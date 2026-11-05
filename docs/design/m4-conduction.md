@@ -16,10 +16,17 @@ source in the tables is marked:
   against this note.
 - `unverified, added`: not in the roadmap reading list; added here because the
   standard form is usually attributed to it.
+- `re-derived, paper not read` (added by #37): the equation was derived again
+  from its stated assumptions and checked numerically (the check is named at
+  the mark). This makes the **equation** trustworthy as physics. It does not
+  verify that the **paper** says this, so the citation is still unchecked.
 
-The check is tracked in #37 (this note does not close the citation criterion of
-#11). The first implementation issue to use a model checks its paper and changes the
-mark. Until then the marks stand and a parameter is not "literature".
+The citation check of #37 found none of the six papers obtainable from its
+environment (only bibliographic records and abstracts, which are not the
+papers). No mark has therefore become "verified against the paper". What #37
+did settle is stated at each source line and in section 9. The first
+implementation issue to use a model reads its paper if it can be had and
+changes the mark; until then a parameter is not "literature".
 
 ## 1. Scope and conventions
 
@@ -67,6 +74,18 @@ added`. The form above is the usual statement of that result for a
 solid-state barrier, e.g. in Lenzlinger and Snow, J. Appl. Phys. 40, 278
 (1969); `unverified, added`.
 
+Checked in #37, `re-derived, paper not read`: `B` follows from the WKB
+exponent `2 ∫ κ dz` over the triangular barrier `U = φ_B − qFz`. `A` follows
+from the zero-temperature limit of the Tsu–Esaki integral (2.2) with the
+linearised exponent and an electrode transverse mass `m_t = m0`, which is
+where the `m0 / m_ox` placement comes from: `m_ox` enters the exponent, `m0`
+the supply. A numerical integral of that limit is within 3% of the closed form
+at `B/F ≈ 29` (the residual is the linearisation, which vanishes as `B/F`
+grows). The form omits image-force lowering and the temperature correction,
+and the papers' own treatment of them was not read. A fit of measured
+slopes therefore gives an `m_ox` that depends on whether those corrections
+are applied; the implementing issue must say which it uses.
+
 ### 2.2 Direct tunnelling
 
 Equation (Tsu–Esaki, WKB transmission, finite temperature), for a barrier
@@ -98,6 +117,13 @@ Source: Tsu and Esaki, Appl. Phys. Lett. 22, 562 (1973); `unverified, added`.
 Simmons, J. Appl. Phys. 34, 1793 (1963), is the analytic alternative;
 `unverified, added`, and not planned unless WKB proves too slow.
 
+Checked in #37, `re-derived, paper not read`: the supply function follows
+from integrating the occupancy difference over the transverse wavevector
+(spin factor 2 included). Its zero-temperature limit uses
+`k_B T ln(1 + e^{x/k_B T}) → x`, and the resulting prefactor
+`q m_t / (2π² ħ³)` reproduces the FN `A` of 2.1, which cross-checks the
+prefactor independently of the paper. The claim about Simmons was not checked.
+
 ### 2.3 Poole–Frenkel emission
 
 Equation (field-lowered emission from a Coulombic trap, the form that gives
@@ -111,9 +137,24 @@ J_PF = q · μ · N_c · F · exp[ −(φ_T − β_PF · sqrt(F)) / (k_B T) ]
 seen by the emitted electron (the high-frequency, optical value), `μ` the
 mobility and `N_c` the effective density of states. The barrier lowering is
 `β_PF · sqrt(F)` with `β_PF = sqrt(q³ / (π ε_PF))`. Regime: bulk-limited, thermally activated, so it matters at
-elevated temperature and moderate field, where tunnelling is small. Some
-authors halve the lowering for traps that are neutral when filled; the note
-leaves the factor as an explicit named switch, not a hidden constant.
+elevated temperature and moderate field, where tunnelling is small. The note
+leaves the lowering factor as an explicit named switch, not a hidden constant;
+see the condition below.
+
+Checked in #37, `re-derived, paper not read`: for an electron escaping a
+fixed point charge of opposite sign (a trap that is charged when empty and
+neutral when filled) the barrier is `U(x) = −q²/(4π ε_PF x) − qFx`. Its maximum
+lies at `x_m = sqrt(q / (4π ε_PF F))` and is lowered by exactly
+`sqrt(q³F / (π ε_PF)) = β_PF sqrt(F)` (a numerical maximum agrees to 1e-9). That
+is the full value, so `β_PF` above is right **for an isolated Coulomb centre**.
+The **halved** lowering, `β_PF / 2 = sqrt(q³ / (4π ε))`, is the Schottky value
+for an image-charge barrier at an electrode. The earlier wording, which tied
+the halving to traps that are "neutral when filled", is withdrawn: those are
+the traps the full value applies to. The switch is therefore
+`lowering = s · β_PF · sqrt(F)` with `s = 1` for an isolated centre and
+`s = 1/2` only when the image-charge (Schottky) form is the intended barrier.
+Whether Frenkel 1938, or a later treatment of closely spaced centres, is the
+right source for any other `s` was not checked.
 
 | Parameter | Role | Source |
 |---|---|---|
@@ -122,7 +163,8 @@ leaves the factor as an explicit named switch, not a hidden constant.
 | `μ N_c` | prefactor (one fit parameter, not two) | `assumed` |
 | native trap density | sets whether PF is present with zero generated defects | `assumed` |
 
-Source: Frenkel, Phys. Rev. 54, 647 (1938); `unverified`.
+Source: Frenkel, Phys. Rev. 54, 647 (1938); `unverified` (paper not read, not
+obtainable in #37).
 
 ### 2.4 Trap-assisted tunnelling (stress-induced leakage current)
 
@@ -178,9 +220,26 @@ transmission is closed form.) The spot is in series with a resistance `R_s`
 (electrodes and the access region), so the voltage across the contact is
 `V_c = V − I · R_s`, solved for `I` by bracketed root finding. The
 widely used simplified form in this family is
-`I = I0 · sinh(α (V − I R_s))`; whether it is the same function as the
-equation above, and under which condition, is **not claimed** here and is
-checked against the paper in the QPC implementation issue (#16).
+`I = I0 · sinh(α_V (V − I R_s))`.
+
+**Relation to the `sinh` form (settled in #37 by derivation; open question 3).**
+The two are **not** the same function. Put `x = α (E_F − Φ)` and `u = α q V / 2`;
+the closed form is `(2qN/(hα)) · [ln(1+e^{x+u}) − ln(1+e^{x−u})]`. When the
+whole bias window lies below the barrier, `e^{x+u} ≪ 1`, then `ln(1+y) ≈ y` and
+
+```
+I_QPC ≈ (4 q N / (h α)) · e^{α (E_F − Φ)} · sinh(α q V / 2)
+```
+
+which is the `sinh` form with `I0 = (4qN/(hα)) e^{α(E_F−Φ)}` and `α_V = α q / 2`.
+The relative error is first order in `e^{x+u}`: 0.1% at `x = −8, u = 2`, 2.5%
+at `x = −8, u = 5`. The forms diverge once the window reaches the barrier: at
+`x = 0, u = 3` the `sinh` form is 6.7 times the Landauer value, which is
+linear in `V` there, while `sinh` grows without bound. The closed form equals
+a direct numerical Landauer integral to rounding. So the `sinh` form is the
+deep-tunnelling limit of the logistic form, with the stated mapping of
+constants. Whether the Miranda–Suñé paper writes its `sinh` with this mapping,
+or fits `α_V` and `I0` freely, was not read.
 
 Regime: low conductance (`G` of order the conductance quantum
 `G0 = 2q²/h` times a few) with a nonlinear I–V.
@@ -191,7 +250,16 @@ Regime: low conductance (`G` of order the conductance quantum
 | `Φ`, `α` | barrier height and curvature | `assumed` |
 | `R_s` | series resistance | `assumed` |
 
-Source: Miranda and Suñé, Microelectron. Reliab. 44, 1 (2004); `unverified`.
+Source: Miranda and Suñé, Microelectron. Reliab. 44, 1 (2004); `unverified`
+(not obtainable in #37). A repository record found in #37 lists the same
+group's earlier Appl. Phys. Lett. 78, 225 (2001) as a QPC soft-breakdown model;
+its abstract-level description (a constriction whose transverse subbands act
+as longitudinal barriers) is consistent with this section. The paper was not
+read, so it is a candidate source only.
+
+Checked in #37, `re-derived, paper not read`: the Landauer integral of the
+logistic `T(E)` over the window `E_F ± qV/2` at `T = 0` is the closed form
+above, including the spin factor 2 (so `α → ∞` gives `G0 = 2q²/h` per mode).
 
 ### 3.2 Soft versus hard breakdown
 
@@ -211,8 +279,10 @@ regime = Soft  if  G_spot < g_c · G0     (QPC applies)
 
 `g_c` is a threshold with no sourced value: it is `assumed` and exposed as a
 parameter. The ohmic hard-breakdown model has one parameter, `R_spot`, which
-M5 produces; M4 treats it as an input. Whether the paper gives a better
-criterion than a conductance threshold is the first thing the QPC issue checks.
+M5 produces; M4 treats it as an input. Whether Lombardo et al. give a better
+criterion than a conductance threshold was **not settled in #37**: the review
+was not obtainable, so the mark stays `unverified` and the threshold stays
+`assumed`. The QPC issue (#16) repeats the attempt when it needs the criterion.
 
 ## 4. Combined I–V
 
@@ -295,7 +365,7 @@ test, never read from a simulator's output (`CONTRIBUTING.md`, Tier B/C).
 |---|---|---|
 | FN | `ln(J / F²)` against `1/F` is a straight line with slope `−B` | the closed form (2.1) |
 | Direct tunnelling | agrees with the exact transfer of a trapezoidal barrier within a stated tolerance; tends to FN as `qV_ox` rises past `φ_B` | Airy-function transmission for a linear potential (analytic) and 2.1 |
-| Poole–Frenkel | `ln(J / F)` against `sqrt(F)` is a straight line with slope `β_PF / (k_B T)` | the closed form (2.3) |
+| Poole–Frenkel | `ln(J / F)` against `sqrt(F)` is a straight line with slope `s · β_PF / (k_B T)` (`s` is the lowering switch of 2.3) | the closed form (2.3) |
 | TAT / SILC | linear in `N_t` at low density; zero at `N_t = 0`; saturation at the slower step | the closed form (2.4) |
 | QPC | for `α → ∞`, conductance steps by `G0` per mode; I–V odd in `V` | the closed form (3.1) |
 | Soft/hard selector | switches exactly at `g_c · G0` | the rule (3.2) |
@@ -359,9 +429,11 @@ re-listed here.
 1. TAT: the exact form (elastic only, as here, versus phonon-assisted steps)
    and the choice of source. Decided in #15.
 2. Double counting between PF and TAT in a defect-containing column (section 4).
-3. Whether the QPC logistic-transmission form and the `sinh` form coincide
-   (section 3.1), and whether the paper gives a better soft/hard criterion
-   than a conductance threshold (section 3.2). Decided in #16.
+3. The QPC logistic-transmission form and the `sinh` form: **settled in
+   #37**. They do not coincide; `sinh` is the deep-tunnelling limit of the
+   logistic form (section 3.1), so #16 implements the logistic form and tests
+   the `sinh` limit. Still open: whether the paper gives a better soft/hard
+   criterion than a conductance threshold (section 3.2). Decided in #16.
 4. Interface from M1: how to read the defect set at an arbitrary time
    (section 5). Needs agreement when #5 lands.
 5. Whether WKB is accurate enough for the thinnest stacks of interest, or the
