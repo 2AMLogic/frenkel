@@ -8,16 +8,17 @@ interfaces.
 ## 0. Verification status of this note (read first)
 
 The M2 issue requires every citation and equation to be checked against the
-paper itself. This is what has and has not been done:
+paper itself. Marks are the shared citation marks of `CONTRIBUTING.md`
+("Citation marks"). This is what has and has not been done:
 
 | Item | Status |
 |---|---|
 | Bibliographic details (authors, journal, volume, pages, year) of all references in section 9 | Checked against Crossref records on 2026-11-05. They match. |
-| Equations and regimes in section 2 | Written from the standard form of each law. **Not yet compared with the paper text**, which the author of this draft could not open. Each is marked `[check]`. |
+| Equations and regimes in section 2 | Written from the standard form of each law. **Not yet compared with the paper text**, which the author of this draft could not open. Each is marked [unchecked]. |
 | Numerical parameter values | **None are quoted.** A value is entered only when someone has read it in the paper, with a `docs/data-provenance.md` row (once #4 lands). Until then it is `assumed`. |
 
 Before any implementation issue in section 8 starts, the reviewer or the
-implementer opens the cited paper and clears the `[check]` marks for that law.
+implementer opens the cited paper and upgrades the [unchecked] marks for that law.
 
 ## 1. Prior art and what is taken from it
 
@@ -49,7 +50,7 @@ generation rate) **accelerates**, which matters in section 3.
 
 ### 2.1 Thermochemical E model
 
-Source: J. W. McPherson and H. C. Mogul, J. Appl. Phys. 84, 1513 (1998). `[check]`
+Source: J. W. McPherson and H. C. Mogul, J. Appl. Phys. 84, 1513 (1998). [unchecked]
 
 - Equation: `TF = A · exp(−γ E_ox) · exp(ΔH₀ / kT)`, with `γ = p_eff / kT`
   where `p_eff` is an effective dipole moment, and `ΔH₀` an activation
@@ -60,7 +61,7 @@ Source: J. W. McPherson and H. C. Mogul, J. Appl. Phys. 84, 1513 (1998). `[check
   separate).
 - Regime: described by the paper as the **low-field** description of
   intrinsic breakdown in SiO₂. The field range and thickness range in which it
-  was tested are to be copied from the paper. `[check]`
+  was tested are to be copied from the paper. [unchecked]
 - Parameters: `A` (prefactor, calibrated, `assumed` until fitted), `ΔH₀`,
   `p_eff`, the local-field factor (dielectric constant). None quoted here.
 - Does not fit: not a current-driven law. It has no oxide-current input.
@@ -68,16 +69,16 @@ Source: J. W. McPherson and H. C. Mogul, J. Appl. Phys. 84, 1513 (1998). `[check
 ### 2.2 1/E (anode hole injection) model
 
 Source: I. C. Chen, S. Holland and C. Hu, IEEE Trans. Electron Devices 32, 413
-(1985). `[check]`
+(1985). [unchecked]
 
 - Equation: `TF = τ₀ · exp(G / E_ox)`, with `G` a field constant. The
   derivation in the paper ties it to the field dependence of the Fowler–Nordheim
   electron current through the oxide, so the law is a statement about the charge
   that must flow.
 - Temperature dependence: weak in the paper's description. Its form and size
-  are to be copied from the paper. `[check]`
+  are to be copied from the paper. [unchecked]
 - Regime: **high-field**, Fowler–Nordheim conduction. Stated limit and thickness
-  range: to be copied from the paper. `[check]` Outside it the law must not be
+  range: to be copied from the paper. [unchecked] Outside it the law must not be
   silently applied (section 7).
 - Parameters: `τ₀`, `G`. Not quoted here.
 - Fit with the trait: it is expressible as an acceleration in `E_ox`, so it fits
@@ -87,14 +88,14 @@ Source: I. C. Chen, S. Holland and C. Hu, IEEE Trans. Electron Devices 32, 413
 
 ### 2.3 Power-law voltage acceleration
 
-Source: E. Y. Wu and J. Suñé, Microelectron. Reliab. 45, 1809 (2005). `[check]`
+Source: E. Y. Wu and J. Suñé, Microelectron. Reliab. 45, 1809 (2005). [unchecked]
 
 - Equation: `TF = A · V^(−n)`, with exponent `n`, and a temperature factor
   `exp(E_a / kT)`. The paper discusses that `n` and `E_a` depend on oxide
-  thickness and that they interact with each other. `[check]`
+  thickness and that they interact with each other. [unchecked]
 - Regime: ultra-thin oxides. The paper is the source of the thickness range.
   Whether `n` is constant over a voltage range or varies with `V` is to be
-  taken from the paper. `[check]`
+  taken from the paper. [unchecked]
 - Parameters: `A`, `n`, `E_a`. Not quoted.
 - Fit with the trait: the drive is a **voltage**, not a local field. The trait
   therefore lets a law declare which drive it reads (section 4).
@@ -104,7 +105,7 @@ Source: E. Y. Wu and J. Suñé, Microelectron. Reliab. 45, 1809 (2005). `[check]
 The roadmap and the issue name no reference. This note chooses:
 D. J. DiMaria and J. H. Stathis, "Anode hole injection, defect generation, and
 breakdown in ultrathin silicon dioxide films", J. Appl. Phys. 89, 5015 (2001).
-`[check]` That paper treats defect generation by carriers injected from the
+[unchecked] That paper treats defect generation by carriers injected from the
 anode, with hydrogen release as part of the mechanism. If, on reading, it does
 not contain a usable rate law, the implementation issue picks another published
 source and states so in its first comment. It must not write down an
@@ -114,10 +115,10 @@ unpublished rate law (CONTRIBUTING, Disclosure).
   creation per unit time is proportional to the flux of the injected carriers
   times a yield that depends on their energy (so on voltage). The cumulative
   defect number is therefore a function of injected charge, not of time alone.
-  `[check]`
-- Temperature dependence: to be copied from the paper. `[check]`
+  [unchecked]
+- Temperature dependence: to be copied from the paper. [unchecked]
 - Regime: ultra-thin oxides at voltages where injection from the anode is
-  possible. Threshold to be copied from the paper. `[check]`
+  possible. Threshold to be copied from the paper. [unchecked]
 - Fit with the trait: needs `J` as a drive. This is the reason the trait takes
   a drive that may carry a current density (section 4).
 
@@ -301,10 +302,10 @@ Assumptions each law adds, to be stated in outputs:
 
 | Law | Assumption that extrapolation relies on |
 |---|---|
-| E | `ln TF` is linear in `E_ox` down to the use field; the paper's validated field range bounds this. `[check]` |
-| 1/E | `ln TF` is linear in `1/E_ox`, which the paper bases on Fowler–Nordheim conduction, so it needs that mechanism at the use field. `[check]` |
-| Power law | The exponent `n` at use voltage equals `n` at stress voltage and thickness. The paper discusses thickness dependence of `n`. `[check]` |
-| Hydrogen release | Injection from the anode still occurs at the use voltage; below the threshold the law gives no generation. `[check]` |
+| E | `ln TF` is linear in `E_ox` down to the use field; the paper's validated field range bounds this. [unchecked] |
+| 1/E | `ln TF` is linear in `1/E_ox`, which the paper bases on Fowler–Nordheim conduction, so it needs that mechanism at the use field. [unchecked] |
+| Power law | The exponent `n` at use voltage equals `n` at stress voltage and thickness. The paper discusses thickness dependence of `n`. [unchecked] |
+| Hydrogen release | Injection from the anode still occurs at the use voltage; below the threshold the law gives no generation. [unchecked] |
 
 The laws are commonly reported to diverge at low field (the E model predicting
 shorter lifetime than 1/E), which is why the M2 done-when asks for a

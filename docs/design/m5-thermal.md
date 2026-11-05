@@ -7,20 +7,10 @@ models; this note only states what M5 needs from them.
 ## 0. Verification status of citations
 
 `docs/roadmap.md` requires every citation to be checked against the paper
-before it is relied on. This note marks each source:
-
-- **[read]**: the full text was read while writing this note, and the claim
-  attributed to it was checked.
-- **[secondhand]**: a result is taken as reported in a **[read]** paper and is
-  attributed as "as reported by". The original was not read. No equation is
-  taken from it, only the statement the reading paper makes about it.
-- **[abstract]**: only the bibliographic record and abstract were seen. The
-  paper is named as a pointer for the implementer, and no equation or number is
-  taken from it.
-- **[textbook]**: a standard heat-conduction result, derived in section 3.
-
-An implementation issue must upgrade any **[abstract]** or **[secondhand]**
-source to **[read]** before using a number from it.
+before it is relied on. This note marks each source with the shared citation
+marks defined in `CONTRIBUTING.md` ("Citation marks"). An implementation issue
+must upgrade any **[abstract]** or **[secondhand]** source to **[read]** before
+using a number from it. **[textbook]** results are derived in section 3.
 
 | Source | Status |
 |---|---|
