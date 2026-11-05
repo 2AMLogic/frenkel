@@ -346,8 +346,9 @@ section says so and does not invent that side.
 **From M3 (#10), required:**
 
 1. The potential energy profile `U(z)` along each column, in J, including the
-   applied voltage. For a 1-D stack this follows from the per-layer fields
-   (continuity of normal `D`, `ε_i F_i = const`), plus the band offset at each
+   applied voltage. For a 1-D stack the per-layer fields come from the M3
+   stack solver (#34), which owns the continuity-of-`D` relation; M4 does not
+   re-derive or re-implement it (section 11). M4 adds the band offset at each
    interface. The offsets are M4 parameters (`assumed`), not M3 outputs.
 2. For a non-uniform geometry, the field per cell (so each column sees its own
    `U(z)`). #10 is a fitness check of geode-fem and has not fixed this
@@ -449,7 +450,7 @@ All filed at `loom:triage`. Dependencies are blocking unless stated.
 
 | # | Title | Scope | Depends on |
 |---|---|---|---|
-| #13 | M4: Conduction interface, stack description and numerical helpers | Stack and potential-profile types, the conduction trait, local Gauss–Legendre and root finder, with tests | #2, #4 |
+| #13 | M4: Conduction interface, stack description and numerical helpers | Conduction-specific stack data (affinity offset, effective mass) attached to #34's layer type; potential profile built from #34's per-layer fields; the conduction trait; local Gauss–Legendre and root finder, with tests (section 11) | #2, #4, #34 |
 | #14 | M4: Pre-breakdown mechanisms: Fowler–Nordheim, direct tunnelling, Poole–Frenkel | Sections 2.1 to 2.3 with their reference tests | #13, #4 |
 | #15 | M4: Trap-assisted tunnelling through generated defects (SILC) | Section 2.4; reads M1's defect set | #5, #13, M3 1-D stack solver issue (filed from #10) |
 | #16 | M4: Post-breakdown conduction: quantum point contact model and regime selector | Section 3 | #5, #13 |
@@ -458,3 +459,38 @@ All filed at `loom:triage`. Dependencies are blocking unless stated.
 The small mechanisms (FN, DT, PF) are batched into one issue (#14) as the
 issue asked; TAT and QPC get their own because each has an open question that
 needs a source check.
+
+## 11. Decision: one layer type and one per-layer field solve ("a block is designed once")
+
+Decided in #40. Two implementation issues described a layered stack: the M3
+1-D stack solver (#34, `docs/design/m3-fields.md`, "1-D multilayer stack
+solver") and the M4 interface issue (#13). Both need a layer's thickness and
+relative permittivity, and both need the per-layer field from the
+normal-`D` interface condition (`eps_i E_i = const`, with the interface-charge
+form for trapped charge). That relation has one owner.
+
+- **M3 (#34) owns** the layer geometry and dielectric data (`t_i`, `eps_i`),
+  their validation (positive, finite, non-empty stack), and the field solve
+  (`E_i`, `V_i`, interface fields). It is the only place in the tree that
+  applies `eps_i E_i = const`.
+- **M4 (#13) owns only** the conduction-specific data of a layer: the
+  electron-affinity (barrier) offset and the effective mass. A conduction
+  layer is #34's layer plus those two fields, by composition or by a type that
+  holds #34's layer; it does not define a second `t`/`eps_r` pair or repeat
+  the validation. The potential-energy profile `U(z)` is built from #34's
+  per-layer fields plus the interface band offsets. #13 does not compute
+  fields.
+- **Ordering:** #13 depends on #34 (and so, transitively, on #2). #15, which
+  already waits on the M3 solver issue, is unchanged.
+- **Not taken:** letting M4 proceed with a local `eps_i F_i = const` and
+  deleting it when #34 lands. M4 has no need to run before M3's analytic
+  solver, which is a short closed form, so the temporary copy would buy
+  nothing. If a schedule reason ever requires it, that is a new written
+  decision here, naming the copy to delete.
+- **Layer-type location:** the concrete type's module follows #34 and the
+  layout from #2; #13 imports it. If #34 stays on plain SI `f64` because the
+  M0 parameter type (#4) has not landed, #13 inherits that and migrates with
+  it.
+
+Check: the field relation is derived only in the M3 note (the owner); this
+note refers to it and does not restate the derivation.
