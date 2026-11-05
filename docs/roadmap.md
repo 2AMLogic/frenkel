@@ -75,7 +75,8 @@ Local field drives local generation.
 - 2-D/3-D electrostatics for device geometries, taken from the sibling engine
   `geode-fem` by a pinned reference. The first step is a fitness check of
   geode-fem for electrostatics, written up with a gap list. Building a
-  second field solver is a written decision, never a default.
+  second field solver is a written decision, never a default. The fitness
+  check is written up in [`docs/design/m3-fields.md`](design/m3-fields.md).
 - Coupling: each cell's generation rate reads its local field, so field
   enhancement at edges and corners localises breakdown. Trapped-charge
   feedback on the field is an optional self-consistent loop.

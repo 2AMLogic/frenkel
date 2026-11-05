@@ -1,0 +1,260 @@
+# M3 design note: field maps — fitness of geode-fem, and the 1-D stack solver
+
+Status: written for issue #10. Roadmap: `docs/roadmap.md`, milestone M3.
+
+This note answers one question from the roadmap: can frenkel take its
+2-D/3-D electrostatics from the sibling engine `geode-fem` by a pinned
+reference, or does it need a written decision to build a second field solver?
+It also specifies the 1-D multilayer stack solver, which needs no FEM.
+
+## Summary
+
+- **Recommendation: take geode-fem by a pinned reference.** The solver
+  already does what M3 needs in 3-D. Five gaps are filed upstream (below).
+  None of them needs a second solver in frenkel. None of them blocks M1 or M2,
+  and the dependency is not taken until the M3 coupling issue.
+- **Pin:** git tag `v0.9.0`, commit `48fc4fea06ea057a86a3ed1601b0e5bca4f1fa14`
+  (the electrostatic API used below is present at that tag). The trials were
+  run on `main` at `9f90ff696ae634f7894f5f430d0917eb4a4d6a7c`.
+- Two gaps are conditions on taking the dependency, not on the physics: the
+  build cost, and one MPL-2.0 crate in the default dependency tree
+  ([#1365](https://github.com/rjwalters/geode-fem/issues/1365)).
+- The 1-D stack solver is specified below. Its implementation is
+  [#34](https://github.com/2AMLogic/frenkel/issues/34).
+
+## What was checked, and how
+
+Source reading is at the commit above. Trials ran in a scratch crate outside
+this tree with a path dependency on `crates/geode-core` (default features,
+rustc 1.99.0). The scratch code is not committed; the construction is given
+under "Reproducing the trials".
+
+| Question | Answer | Evidence |
+|---|---|---|
+| Electrostatic Poisson problem? | **Yes, 3-D tetrahedra, P1 (P2 opt-in).** Solves `-div(eps0 eps_r grad phi) = rho`. | `crates/geode-core/src/assembly/electrostatic.rs`, module docs (lines 1–70); trials 1–3 |
+| Piecewise permittivity? | **Yes.** One scalar `eps_r` per tet (a 3x3 tensor per tet is also supported: `assemble_electrostatic_tensor`). | `assemble_electrostatic(mesh, eps_r, rho, electrodes, ground)`; trial 1: two layers, `eps_r` 1 and 4 |
+| Dirichlet electrode boundaries? | **Yes.** An `Electrode` is a named node set held at a voltage; `ground` is a node set at 0 V. Faces with no Dirichlet node are natural (zero normal field) boundaries. | same file, `Electrode`; trials 1–3 |
+| Space-charge source term? | **Yes, piecewise constant per tet**, with a consistent-mass load. Charge is fixed at assembly time (see gap 3). | `assemble_electrostatic`, doc on `rho`; trial 3 |
+| Sampling onto percolation cells? | **Partly.** `recover_e_field` gives the constant `E` per tet. There is no point location or cell averaging (gap 2). | `recover_e_field`; `crates/geode-core/src/postproc/` has no sampler |
+| 2-D? | **No public 2-D electrostatic path** (gap 1). A 3-D slab with zero-normal-field side walls works. | `analytic/microstrip.rs` `electrostatic_2d` is microstrip-specific |
+| License? | **MIT** (repository `LICENSE`, "Copyright (c) 2026 Robb Walters"; GitHub reports MIT). Tier A of `CONTRIBUTING.md`. | `LICENSE` at the pinned commit |
+| Build cost as a dependency? | **3 min 08 s cold** at `-j2`, 242 crates in `cargo tree -e normal`, because `geode-core` depends on Burn and Bunsen unconditionally (gap 4). No `*-sys` crate, so no C/Fortran build step. | `cargo build --release -j2` from an empty target dir; `cargo tree`; `crates/geode-core/Cargo.toml` |
+| Dependency licenses? | All permissive except `colored` 3.1.1 (MPL-2.0), pulled in by `burn-tensor`. `r-efi` offers `MIT OR Apache-2.0 OR LGPL-2.1-or-later`, so a permissive option exists. | `cargo metadata` on the scratch crate, normal and build edges |
+| Published crate? | **No.** A git dependency pinned by commit or tag (gap 5). | `cargo search geode-core` returned nothing |
+| Bit-identical results across thread counts? | **Not checked.** The solve is a sparse LU in faer, with parallel assembly behind a default feature. This must be checked before M3 coupling, since determinism across thread counts is a tested invariant here. | — |
+| P2 accuracy at the corner, AMG-PCG speed, Gmsh workflow | **Not checked.** | — |
+
+## Toy trials
+
+All lengths are in arbitrary consistent units (the solver bakes in SI
+`eps0`; capacitances below are therefore per unit length squared in those
+units). Meshes are structured: each hexahedron is split into six tetrahedra
+along the main diagonal (Kuhn split), which is conforming.
+
+### 1. Two-layer planar capacitor (permittivity jump)
+
+Layers `d1 = d2 = 1`, `eps_r = 1` and `4`, area 1, top electrode at 1 V,
+bottom at 0. Analytic (continuity of normal `D`, see the stack section):
+`E1 = V eps2 / (eps2 d1 + eps1 d2) = 0.8`, `E2 = 0.2`,
+`C = eps0 / (d1/eps1 + d2/eps2)`.
+
+Metrics: the maximum over tets of the relative error in `|E_z|` per layer, and
+the relative error of the extracted `C` (energy method, `extract_capacitance`).
+
+| cells per unit length `n` | nodes | tets | max rel. error `E1` | max rel. error `E2` | rel. error `C` |
+|---|---|---|---|---|---|
+| 4 | 225 | 768 | 1.1e-14 | 5.9e-14 | 4.9e-14 |
+| 8 | 1377 | 6144 | 4.7e-14 | 3.1e-13 | 2.9e-13 |
+| 16 | 9537 | 49152 | 2.2e-13 | 1.4e-12 | 1.3e-12 |
+
+The match is at round-off. That is expected, not a strong test: the exact
+potential is piecewise linear and a P1 space contains it, as long as the layer
+interface lies on mesh nodes. It confirms the permittivity weighting and the
+Dirichlet handling; it says nothing about accuracy for curved or cornered
+geometry (trial 2 addresses that).
+
+### 2. Space charge between grounded plates
+
+Plates at `z = 0` and `z = 1` at 0 V, uniform `rho = 1e-9 C/m^3`. Analytic:
+`phi(z) = rho z (1 - z) / (2 eps0)`. Metric: the maximum nodal error divided by
+the exact maximum.
+
+| `n` | nodes | max nodal error / exact max |
+|---|---|---|
+| 4 | 125 | 1.9e-15 |
+| 8 | 729 | 9.1e-15 |
+| 16 | 4913 | 3.6e-14 |
+
+Again round-off (the 1-D P1 solution with a consistent load is nodally exact).
+It confirms the sign, units and factor of the `rho` term.
+
+### 3. Stepped electrode edge
+
+Geometry (2-D problem run as a slab, two cells thick in `y`, side walls
+natural): bottom electrode at 0 V on `z = 0`; top electrode at 1 V that is at
+`z = 1` for `x < 0` (gap 1) and steps down to `z = 0.5` for `x > 0` (gap 0.5).
+The domain is `|x| <= 4`. The top conductor for `x > 0` is a block of pinned
+nodes (`z >= 0.5`), so the corner at `(x, z) = (0, 0.5)` is a convex conductor
+corner.
+
+*Expectation, stated before the run.* Far from the step the field is
+`V/gap`: 1.0 for `x < 0` and 2.0 for `x > 0`. Near a convex conductor corner
+the exterior wedge of dielectric has opening angle `3*pi/2`, and the potential
+behaves as `r^(pi/beta)` with `beta = 3*pi/2`, so `|E| ~ r^(-1/3)`:
+singular, and unbounded under refinement (Jackson, *Classical Electrodynamics*,
+3rd ed., section 2.11). The enhancement is therefore **not** read off as a
+single maximum. It is read off two ways: (a) the far-field values against
+`V/gap`, and (b) the log-log slope of `|E|` against distance `r` from the
+corner (maximum per tet in logarithmically spaced bins), expected near -1/3.
+
+Meshes are graded geometrically toward the corner (ratio 1.25 for `n` up to
+32, 1.2 for `n = 48`), `n` cells on each side of the corner in `x` and in `z`.
+
+| `n` | `h_min` | nodes | tets | `E` at `x<0` far (exp. 1) | `E` at `x>0` far (exp. 2) | `max|E| / 2` | slope, `r` in [0.005, 0.05] |
+|---|---|---|---|---|---|---|---|
+| 12 | 7.4e-2 | 1875 | 6912 | 1.00004 | 2.00000 | 1.98 | -0.02 (not resolved) |
+| 16 | 2.9e-2 | 3267 | 12288 | 1.00004 | 2.00000 | 2.71 | -0.34 |
+| 24 | 4.7e-3 | 7203 | 27648 | 1.00003 | 2.00000 | 4.99 | -0.34 |
+| 32 | 7.9e-4 | 12675 | 49152 | 1.00003 | 2.00000 | 9.17 | -0.29 |
+| 48 | 1.3e-4 | 28227 | 110592 | 1.00003 | 2.00000 | 16.94 | -0.29 |
+
+Reading:
+
+- Far-field values agree with `V/gap` to 4e-5. The field ratio across the
+  step, which is what the roadmap's "done when" for M3 uses, is reproduced.
+- `max|E|` grows without bound under refinement, as the singularity requires.
+  From `n = 32` to `n = 48` `h_min` falls by 6.3 and `max|E|` rises by 1.85;
+  `6.3^(1/3) = 1.85`.
+- The fitted slope is -0.29 to -0.34 against the expected -0.333, and depends
+  on the fitting window (over `r` in [0.02, 0.2] it is -0.22 to -0.27, because
+  the window leaves the asymptotic region). Taken as a consistency check, not
+  a measurement of the exponent.
+
+Consequence for the coupling (M3): the generation rate must read a **cell
+average** of the field over each percolation cell, never a point value at the
+corner, or the answer depends on the mesh. This is why the sampling gap (2)
+matters.
+
+## Gap list
+
+Each gap is an issue on `rjwalters/geode-fem`. No workaround code for any of
+them is added to frenkel.
+
+| # | Gap | Upstream issue | Needed for |
+|---|---|---|---|
+| 1 | No public 2-D (`TriMesh`) Poisson solve with `rho` and field recovery | [#1362](https://github.com/rjwalters/geode-fem/issues/1362) | Cheap cross-section field maps. Workaround without new solver code: a thin 3-D slab, at about 6x the elements |
+| 2 | No sampling of the per-tet field onto cells or points | [#1363](https://github.com/rjwalters/geode-fem/issues/1363) | Per-cell field for the rate law (cell averages) |
+| 3 | The LU factorization is not reusable across solves with changed `rho` or voltages | [#1364](https://github.com/rjwalters/geode-fem/issues/1364) | The optional trapped-charge self-consistent loop |
+| 4 | Electrostatics requires the Burn/Bunsen stack: 3 min cold build, 242 crates, one MPL-2.0 crate | [#1365](https://github.com/rjwalters/geode-fem/issues/1365) | The license and build-cost policy in `CONTRIBUTING.md` |
+| 5 | Not published; no stated stability of the electrostatic API | [#1366](https://github.com/rjwalters/geode-fem/issues/1366) | A stable pin |
+
+Gap 4 is the only one that can stop the dependency: `CONTRIBUTING.md` requires
+every dependency to be permissively licensed and enforces that with
+`cargo deny`. Until it is fixed upstream, taking geode-fem needs either a
+written, scoped exception for `colored` in `deny.toml`, or waiting for the
+upstream change. That decision is for the M3 coupling issue, not for this note.
+
+Not a gap, but a consequence: building the input mesh for a device geometry is
+frenkel's side of the interface. `TetMesh` has public fields and the
+trials above built theirs in a few dozen lines. Arbitrary geometry through
+Gmsh was not checked.
+
+## Recommendation
+
+Take geode-fem by a pinned reference, tag `v0.9.0`
+(`48fc4fea06ea057a86a3ed1601b0e5bca4f1fa14`), at the M3 coupling issue, not
+earlier. Do not write a second field solver. Conditions, in order:
+
+1. Gap 4 resolved upstream, or a scoped `cargo deny` exception written down.
+2. Thread-count determinism of `assemble_electrostatic` and `solve` checked
+   (not checked here).
+3. Gap 2 (cell averages) available upstream, since the coupling depends on it.
+
+Gaps 1, 3 and 5 are conveniences for 2-D and the self-consistent loop. If
+gap 2 does not land, the decision to write a sampler in frenkel is a written
+decision of its own.
+
+Housekeeping for the same milestone: `CONTRIBUTING.md` lists geode-fem's
+license as "see its repository". The license is MIT as of the pinned commit,
+and that table row should record it.
+
+## 1-D multilayer stack solver (specification)
+
+Implementation: [#34](https://github.com/2AMLogic/frenkel/issues/34).
+
+A stack of `N` layers between two planar electrodes. Layer `i` has thickness
+`t_i` and relative permittivity `eps_i`. Take `x` normal to the layers, the
+electrode at `x = 0` at potential `V` and the electrode at `x = L = sum t_i`
+at 0. Define `E_i = -d(phi)/dx` in layer `i` (positive when pointing from the
+high-potential electrode toward the low one) and `D_i = eps0 eps_i E_i`.
+
+Laws used (Landau and Lifshitz, *Electrodynamics of Continuous Media*,
+section 3, boundary conditions; Jackson section 4.4):
+
+- Gauss's law across the interface between layers `j` and `j+1`, which carries
+  a free sheet charge density `sigma_j` (zero if none): `D_{j+1} - D_j = sigma_j`.
+- Potential: `sum_i E_i t_i = V`.
+
+**No interface charge.** `D_i = D` is the same in every layer
+(continuity of the normal displacement field, `eps_i E_i = const`). Then
+
+```
+E_i = V / ( eps_i * S ),      S = sum_j t_j / eps_j
+```
+
+the voltage across layer `i` is `V_i = E_i t_i = V (t_i / eps_i) / S`, and
+the capacitance per unit area is `C/A = eps0 / S`.
+
+**With interface charge.** Let `Q_i = sum_{j<i} sigma_j` (`Q_1 = 0`). Then
+`D_i = D_1 + Q_i` and, from the potential law,
+
+```
+D_1 = ( eps0 V - sum_i (t_i / eps_i) Q_i ) / S ,   E_i = ( D_1 + Q_i ) / ( eps0 eps_i )
+```
+
+This is the hook for trapped charge at an interface; it reduces to the
+previous case when all `sigma_j = 0`.
+
+Checks the implementation must pass (also listed in the issue):
+
+- `sum_i E_i t_i = V` to round-off.
+- Two layers with `t = (1, 1)` and `eps = (1, 4)`: `E = (0.8, 0.2) V`
+  (this equals trial 1).
+- Scaling every `t_i` by `k` scales every `E_i` by `1/k`; reversing the layer
+  order reverses the field list and leaves each layer's field unchanged.
+
+Scope limits: a classical continuum model with a uniform field in each layer.
+It does not include quantum corrections near the electrodes, field penetration
+into the electrodes, or lateral variation; those belong to the 2-D/3-D path.
+
+## Reproducing the trials
+
+1. Clone `rjwalters/geode-fem` at the tag above (or the commit used) and create
+   a crate with `geode-core = { path = ".../crates/geode-core" }`.
+2. Build a `geode_core::mesh::TetMesh { nodes, tets, physical_groups }` from
+   three coordinate lists; split each hexahedron into six tets by the six
+   axis permutations of a path from corner `000` to `111`.
+3. Per-tet `eps_r` from the tet centroid; `Electrode { name, nodes, voltage }`
+   from nodes on the electrode surfaces; the ground set from the other
+   surface.
+4. `assemble_electrostatic(&mesh, &eps_r, &rho, &electrodes, &ground)`, then
+   `sys.solve()`, `recover_e_field(&mesh, &phi)`, and
+   `extract_capacitance(&sys, &mesh, &eps_r, &electrodes, &ground, &[])`
+   from `geode_core::assembly::electrostatic`.
+5. For the stepped electrode, `x` and `z` coordinates are graded geometrically
+   toward the corner at `(0, 0.5)` with the grading ratios in the table.
+
+`cargo build --release -j2` on the first build took 3 min 08 s; the trials
+themselves run in about one second.
+
+## Sources
+
+- J. D. Jackson, *Classical Electrodynamics*, 3rd ed. (Wiley, 1999): section
+  2.11 (fields near a conducting corner or wedge), section 4.4 (boundary
+  conditions on `D` and `E` at a dielectric interface).
+- L. D. Landau and E. M. Lifshitz, *Electrodynamics of Continuous Media*, 2nd
+  ed. (Pergamon, 1984), section 3 (boundary conditions).
+- Verify each section number against the book before citing it in code, as
+  the roadmap asks of its reading list.
+
+No data tables or code from any closed or copyleft simulator were used.
