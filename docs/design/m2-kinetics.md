@@ -43,7 +43,7 @@ implementer opens the cited paper and clears the `[check]` marks for that law.
 ## 2. Model survey
 
 Notation: `E_ox` oxide field, `V` gate voltage, `T` temperature, `k` Boltzmann
-constant, `TF` time to failure (a characteristic time of a population, not the
+constant (from the M0 constants module, `m0-constants.md`), `TF` time to failure (a characteristic time of a population, not the
 rate of one cell). Every law below is a statement about how `TF` (and so the
 generation rate) **accelerates**, which matters in section 3.
 
@@ -274,7 +274,10 @@ profile that provides `Drive` at time `t` and, for separable laws, `Γ(t)`.
 - **Ramp.** `V(t) = V₀ + R t` (voltage ramp; a current ramp is the same with
   `J`). `Γ(t)` is closed-form for the power law and the E model and numerical
   (fixed quadrature order, so deterministic) for 1/E. The result is the
-  breakdown voltage distribution (`V_BD = V(t_BD)`) alongside `t_BD`.
+  breakdown voltage distribution (`V_BD = V(t_BD)`) alongside `t_BD`. The
+  quadrature is the fixed-order Gauss–Legendre rule of the shared numerics
+  (#49); #30 does not write its own. This is the one rule M4 uses for its WKB
+  integrals (`m4-conduction.md` section 8).
 
 Held fixed throughout: temperature, ramp rate or current/voltage setpoint. The
 quantity allowed to move when defects change conduction is stated per mode
@@ -323,7 +326,7 @@ implies: the trait itself, and the model comparison that the M2 done-when asks f
 | #26 M2: power-law voltage acceleration | section 2.3 |
 | #28 M2: hydrogen-release model | section 2.4 |
 | #29 M2: time integration (next-reaction KMC with time change) | section 5; depends on #3 for cell addressing |
-| #30 M2: stress modes (constant voltage, ramp) | section 6; CC is deferred to M4 (decision in section 6, #39) |
+| #30 M2: stress modes (constant voltage, ramp) | section 6; CC is deferred to M4 (decision in section 6, #39); depends on #22, #29 and the shared numerics #49 (Gauss–Legendre for the 1/E ramp) |
 | #31 M2: model comparison and extrapolation report | section 7 |
 
 

@@ -67,7 +67,7 @@ interface and the barrier is trapezoidal (section 2.2). Thin films
 |---|---|---|
 | `φ_B` | injecting barrier | `assumed` until a sourced value is chosen per material system |
 | `m_ox` | tunnelling effective mass | `assumed` (also fit-dependent; do not treat as a constant) |
-| `ħ`, `q`, `m0` | constants | CODATA, via the parameter type (M0) |
+| `ħ`, `q`, `m0` | constants | CODATA 2022, from `lindhard::constants` through the M0 constants module (`m0-constants.md`) |
 
 Source: Fowler and Nordheim, Proc. R. Soc. A 119, 173 (1928); `unverified,
 added`. The form above is the usual statement of that result for a
@@ -344,7 +344,7 @@ M5 does not build a second divider or clamp solve
 from this circuit.
 
 - Voltage-driven: `I(V)` is evaluated directly, with the spot current found by
-  the bracketed root finder of the interface issue (#13).
+  the bracketed root finder of the shared numerics (#49).
 - Current-driven or compliance-limited (a clamp `I_c`): find `V` with
   `I(V) = I_target` by bracketed root finding on a monotone `I(V)`. Where the
   spot conductance changes with time (growth, M5), each call is one instant: M4
@@ -411,14 +411,14 @@ different barriers and masses per layer, `V = 0`, and negative `V`.
 Every constant or parameter needs a row in `docs/data-provenance.md`
 (created by #4). From this note:
 
-- Physical constants (`q`, `ħ`, `m0`, `k_B`): CODATA, computed or cited.
+- Physical constants (`q`, `ħ`, `m0`, `k_B`): one CODATA 2022 row each, written once by #4 (see `m0-constants.md`). M4 adds none.
 - All parameters in sections 2 and 3 are `assumed` at this stage. The
   implementation issues add rows when they choose values, each cited to a
   paper or left `assumed`.
 - No measured I–V curve is needed by M4's verification plan. If one is added
   for validation (M6), it gets a provenance row with its uncertainty.
 
-## 8. Decision: no sibling-engine block is reused ("a block is designed once")
+## 8. Decision: no sibling-engine block is reused; one shared numerics module ("a block is designed once")
 
 Checked on 2026-11-05 against local clones of the sibling engines, by reading
 their sources (both MIT):
@@ -448,13 +448,23 @@ requested; it would couple an engine's public API to a few dozen lines) or a
 local copy (a second design of the same block). M4 needs a Gauss–Legendre
 rule for the WKB integrals and a bracketed root finder for the
 series-resistance and compliance solves. Each is a few dozen lines with
-analytic tests, so building them locally (in the interface issue, #13) is the
-smaller departure. If a sibling later publishes a general routine, M4 switches
-to it by pinned reference. This is a written decision as `CLAUDE.md`
-requires; it is not an accident.
+analytic tests, so building them locally is the smaller departure. If a
+sibling later publishes a general routine, the shared module switches to it by
+pinned reference. This is a written decision as `CLAUDE.md` requires; it is not
+an accident.
 
-Constants (`q`, `ħ`, ...) come from the M0 parameter type (#4) and are not
-re-listed here.
+The two helpers are built **once, in frenkel**, in the shared numerics issue
+#49, not in #13 and not per milestone. They serve three consumers: M2 (#30, the
+fixed-order `Γ(t)` of the 1/E ramp), M4 (#14 and #16, WKB integrals; the
+series-resistance and compliance solves) and M5 (#32, the implicit step). #49
+depends only on the workspace (#2), so M2 does not wait for the conduction
+trait and its parameter dependencies. #13 keeps the stack, profile and trait
+types and takes the helpers from #49. No other issue may add a second
+quadrature rule or root finder; a need that #49 does not cover is added to #49.
+
+Constants (`q`, `ħ`, ...) come from the M0 constants module (#4), whose values
+are taken from `lindhard::constants` (`m0-constants.md`), and are not re-listed
+here.
 
 ## 9. Open questions
 
@@ -482,8 +492,8 @@ All filed at `loom:triage`. Dependencies are blocking unless stated.
 
 | # | Title | Scope | Depends on |
 |---|---|---|---|
-| #13 | M4: Conduction interface, stack description and numerical helpers | Conduction-specific stack data (affinity offset, effective mass) attached to #34's layer type; potential profile built from #34's per-layer fields; the conduction trait; local Gauss–Legendre and root finder, with tests (section 11) | #2, #4, #34 |
-| #14 | M4: Pre-breakdown mechanisms: Fowler–Nordheim, direct tunnelling, Poole–Frenkel | Sections 2.1 to 2.3 with their reference tests | #13, #4 |
+| #13 | M4: Conduction interface, stack description and numerical helpers | Conduction-specific stack data (affinity offset, effective mass) attached to #34's layer type; potential profile built from #34's per-layer fields; the conduction trait. Gauss–Legendre and the root finder come from the shared numerics (#49), not built here | #2, #4, #34, #49 |
+| #14 | M4: Pre-breakdown mechanisms: Fowler–Nordheim, direct tunnelling, Poole–Frenkel | Sections 2.1 to 2.3 with their reference tests | #13, #4, #49 |
 | #15 | M4: Trap-assisted tunnelling through generated defects (SILC) | Section 2.4; reads M1's defect set | #5, #13, M3 1-D stack solver issue (filed from #10) |
 | #16 | M4: Post-breakdown conduction: quantum point contact model and branch selector | Section 3 (QPC and conduction branch; no breakdown-regime label, see 3.2) | #5, #13 |
 | #18 | M4: Stack I–V before, during and after breakdown | Section 4; series element, drive modes and compliance clamp (the one circuit, also used by M5); done-when test | #13, #14, #15, #16 |
