@@ -43,7 +43,7 @@ implementer opens the cited paper and clears the `[check]` marks for that law.
 ## 2. Model survey
 
 Notation: `E_ox` oxide field, `V` gate voltage, `T` temperature, `k` Boltzmann
-constant, `TF` time to failure (a characteristic time of a population, not the
+constant (from the M0 constants module, `m0-constants.md`), `TF` time to failure (a characteristic time of a population, not the
 rate of one cell). Every law below is a statement about how `TF` (and so the
 generation rate) **accelerates**, which matters in section 3.
 

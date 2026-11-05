@@ -381,6 +381,9 @@ The pin above is the same one, so M3 and M5 do not disagree about it.
 
 Decisions:
 
+- **Physical constants (`k_B`, `q`)**: taken from `lindhard::constants`
+  through the one M0 constants module, not defined here. The decision and
+  its reasons are in `docs/design/m0-constants.md`.
 - **Time stepping / ODE**: nothing to take. `lindhard` has none. The one in
   `geode-fem` (`driven/transient.rs`) is built on a linear, constant-coefficient
   second-order system from finite-element matrices and a factor-once back-solve,

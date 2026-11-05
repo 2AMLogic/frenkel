@@ -67,7 +67,7 @@ interface and the barrier is trapezoidal (section 2.2). Thin films
 |---|---|---|
 | `φ_B` | injecting barrier | `assumed` until a sourced value is chosen per material system |
 | `m_ox` | tunnelling effective mass | `assumed` (also fit-dependent; do not treat as a constant) |
-| `ħ`, `q`, `m0` | constants | CODATA, via the parameter type (M0) |
+| `ħ`, `q`, `m0` | constants | CODATA 2022, from `lindhard::constants` through the M0 constants module (`m0-constants.md`) |
 
 Source: Fowler and Nordheim, Proc. R. Soc. A 119, 173 (1928); `unverified,
 added`. The form above is the usual statement of that result for a
@@ -379,7 +379,7 @@ different barriers and masses per layer, `V = 0`, and negative `V`.
 Every constant or parameter needs a row in `docs/data-provenance.md`
 (created by #4). From this note:
 
-- Physical constants (`q`, `ħ`, `m0`, `k_B`): CODATA, computed or cited.
+- Physical constants (`q`, `ħ`, `m0`, `k_B`): one CODATA 2022 row each, written once by #4 (see `m0-constants.md`). M4 adds none.
 - All parameters in sections 2 and 3 are `assumed` at this stage. The
   implementation issues add rows when they choose values, each cited to a
   paper or left `assumed`.
@@ -421,8 +421,9 @@ smaller departure. If a sibling later publishes a general routine, M4 switches
 to it by pinned reference. This is a written decision as `CLAUDE.md`
 requires; it is not an accident.
 
-Constants (`q`, `ħ`, ...) come from the M0 parameter type (#4) and are not
-re-listed here.
+Constants (`q`, `ħ`, ...) come from the M0 constants module (#4), whose values
+are taken from `lindhard::constants` (`m0-constants.md`), and are not re-listed
+here.
 
 ## 9. Open questions
 

@@ -25,6 +25,9 @@ The tree every later milestone builds on.
   engine `lindhard` by a pinned reference rather than written again.
 - A parameter type that carries value, unit, source and uncertainty, with an
   `assumed` flag, plus `docs/data-provenance.md` and `docs/architecture.md`.
+- The physical-constants module (`k_B`, `q`, `ħ`, `m0`, `ε0`), wrapping
+  `lindhard::constants` as parameters with source and uncertainty, built once
+  here (`docs/design/m0-constants.md`).
 
 **Done when:** CI is green on an empty-but-real library, the determinism
 helper is wired in, and the provenance and architecture docs exist.
