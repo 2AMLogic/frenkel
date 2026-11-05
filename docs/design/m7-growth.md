@@ -20,7 +20,7 @@ cites them and records no commit of its own.
 |---|---|---|
 | 1 | Tag and order | `M7`, after M6 in numbering; M6's release does **not** wait on it |
 | 2 | Per-step field solve | A lattice stencil solver in frenkel, **written decision** (second solver), scoped to the growth loop only |
-| 3 | Randomness | `lindhard::rng::stream(seed, index)`, one stream per growth step, `index = (sample << 32) \| step`; no new RNG |
+| 3 | Randomness | the #3 keying wrapper over `lindhard::rng`, addressed by `(seed, sample, step)`; no new RNG and no key scheme here |
 | 4 | Model forms | P ∝ E^η at boundary cells; optional threshold field and finite channel conductivity |
 | 5 | Sub-issues | Depends on #5, #58, #57, #61; none blocks this note |
 
@@ -137,31 +137,37 @@ equipotential when it touches it is part of the model-form decision in §4.
 
 ## 3. Randomness
 
-**Recommendation: use `lindhard::rng::stream(seed, index)` (ChaCha8; the
-seed is the key and `index` the stream id, pinned in `CONTRIBUTING.md`). No
-new RNG.**
+**Recommendation: draw from the single stream-keying wrapper that #3 (M0)
+builds over `lindhard::rng` (ChaCha8, pinned in `CONTRIBUTING.md`). This note
+defines no key scheme of its own and calls `lindhard::rng::stream` directly
+nowhere.**
 
-Mapping of a growth step's draw to an index, so that the result depends on
-`(seed, sample, step)` and on nothing else:
+How (sample, sub-index) addresses become a stream, the limits on each
+address, and the proof that distinct addresses cannot collide are owned by
+#3, which also serves M1 (#5) and M2 (`m2-kinetics.md`, section 1). M7 adds
+only these facts:
 
-- One Monte Carlo sample (one run of the growth model) has an index `s`.
-- Growth step `k` of sample `s` draws from `stream(seed, (s << 32) | k)`. It
-  takes **one** uniform draw (`lindhard::rng::uniform`) and picks the new cell
-  by inverting the cumulative growth probability over the boundary cells,
-  taken in a fixed (lexicographic lattice index) order.
-- The stream is created fresh for each step; no generator state is carried
-  from step to step. The draw therefore does not depend on how steps are
-  scheduled, and a run can be resumed from any step.
+- The address of a growth draw is `(seed, sample, step)`: `sample` is the
+  Monte Carlo sample (one run of the growth model) and `step` is the growth
+  step `k`. The result depends on those three values and on nothing else.
+- A step takes **one** uniform draw (`lindhard::rng::uniform`, reached through
+  the wrapper) and picks the new cell by inverting the cumulative growth
+  probability over the boundary cells, taken in a fixed (lexicographic
+  lattice index) order.
+- No generator state is carried from step to step. The draw does not depend
+  on how steps are scheduled, and a run can be resumed from any step. This is
+  a property of the address, so it holds under whichever mapping #3 chooses
+  (packing into the stream index, or seeking within a stream), provided the
+  wrapper can return the draw for `(sample, step)` without drawing the
+  earlier steps.
 - Samples are spread over threads with the per-sample driver pattern of
   `lindhard::rng::run_particles` (fixed chunk size, chunk tallies merged in
   chunk order). The per-step stencil solve uses a fixed sweep and reduction
-  order (§2), so floating-point results are bit-identical across thread
+  order (section 2), so floating-point results are bit-identical across thread
   counts, which is the tested invariant in `CLAUDE.md`.
-- Limits: fewer than 2^32 samples and fewer than 2^32 steps per sample. The
-  implementation checks both and errors out rather than wrapping.
-- Index ranges shared with other draws (for example defect generation) must
-  not overlap; the implementation issue checks this against the M0 stream
-  convention (#3).
+- Other draws in a sample (for example defect generation) use the same
+  wrapper with their own sub-index role. Keeping them from overlapping the
+  step draws is #3's collision-freedom criterion, not a check here.
 
 Rejected: one stream per sample with state carried across steps. It is
 simpler, but it makes the draw at step `k` depend on every earlier draw, so
