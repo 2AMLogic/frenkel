@@ -265,7 +265,10 @@ separable laws, `Γ(t)`.
 - **Ramp.** `V(t) = V₀ + R t` (voltage ramp; a current ramp is the same with
   `J`). `Γ(t)` is closed-form for the power law and the E model and numerical
   (fixed quadrature order, so deterministic) for 1/E. The result is the
-  breakdown voltage distribution (`V_BD = V(t_BD)`) alongside `t_BD`.
+  breakdown voltage distribution (`V_BD = V(t_BD)`) alongside `t_BD`. The
+  quadrature is the fixed-order Gauss–Legendre rule of the shared numerics
+  (#49); #30 does not write its own. This is the one rule M4 uses for its WKB
+  integrals (`m4-conduction.md` section 8).
 
 Held fixed throughout: temperature, ramp rate or current/voltage setpoint. The
 quantity allowed to move when defects change conduction is stated per mode
@@ -314,7 +317,7 @@ implies: the trait itself, and the model comparison that the M2 done-when asks f
 | #26 M2: power-law voltage acceleration | section 2.3 |
 | #28 M2: hydrogen-release model | section 2.4 |
 | #29 M2: time integration (next-reaction KMC with time change) | section 5; depends on #3 for cell addressing |
-| #30 M2: stress modes (CV, CC, ramp) | section 6 |
+| #30 M2: stress modes (CV, CC, ramp) | section 6; depends on #22, #29 and the shared numerics #49 (Gauss–Legendre for the 1/E ramp) |
 | #31 M2: model comparison and extrapolation report | section 7 |
 
 
