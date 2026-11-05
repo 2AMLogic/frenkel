@@ -132,6 +132,31 @@ frenkel as a tool others can run.
 **Done when:** a user can install frenkel, run each milestone's example from
 the docs, and get the validation report.
 
+## M7 — Field-driven growth of the breakdown path
+
+Where the damage goes after the first connection. M6's release does not wait
+on this milestone; it builds on M0, M1, M3 and the conducting-path solve, and
+reaches the CLI through an input-schema addition once it lands. Decisions are
+in [`docs/design/m7-growth.md`](design/m7-growth.md).
+
+- Step-by-step growth of the broken region on the cell lattice, with growth
+  probability proportional to `E^η` at the boundary cells (dielectric
+  breakdown model, Niemeyer, Pietronero and Wiesmann 1984).
+- An optional threshold field and finite channel conductivity (Wiesmann and
+  Zeller 1986), using the conducting-path solve.
+- The field is re-solved after every growth step, by a lattice stencil solver
+  in frenkel scoped to this loop (a written decision in the design note).
+- Stopping on contact with any conductor, or on a set energy, charge or step
+  count. Records per run: which conductors the path connects, its resistance,
+  and the step at which each contact formed.
+- Monte Carlo over seeds gives the probability of each contact outcome for a
+  geometry and bias schedule, bit-identical across thread counts.
+
+**Done when:** the growth reproduces the published fractal dimension of the
+η = 1 model in 2-D (about 1.7; to be re-checked against the primary paper)
+within statistical error, and a three-conductor case shows contact
+probabilities shifting with the bias of the third conductor.
+
 ## Starting reading list
 
 Verify each citation against the paper before citing it in code.
