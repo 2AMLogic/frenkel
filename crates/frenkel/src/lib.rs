@@ -1,0 +1,26 @@
+//! frenkel: a clean-room engine for simulating dielectric breakdown.
+//!
+//! This crate is the library half of the workspace. Physics lands here from
+//! milestone M1 onward; see `docs/roadmap.md`.
+
+#![forbid(unsafe_code)]
+
+/// Returns the crate version string, as set in the workspace manifest.
+///
+/// ```
+/// assert!(!frenkel::version().is_empty());
+/// ```
+#[must_use]
+pub fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::version;
+
+    #[test]
+    fn version_is_nonempty() {
+        assert!(!version().is_empty());
+    }
+}
