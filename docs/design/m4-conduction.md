@@ -218,7 +218,9 @@ I_QPC(V) = (2 q N / (h α)) · ln[ (1 + e^{α (E_F − Φ + qV/2)}) / (1 + e^{α
 (Zero temperature, symmetric bias split; the integral of a logistic
 transmission is closed form.) The spot is in series with a resistance `R_s`
 (electrodes and the access region), so the voltage across the contact is
-`V_c = V − I · R_s`, solved for `I` by bracketed root finding. The
+`V_c = V − I · R_s`, solved for `I` by bracketed root finding. This series
+element and its solve are M4's, built once (section 4, "Series element and
+drive modes"); the QPC supplies only `I_QPC(V_c)`. The
 widely used simplified form in this family is
 `I = I0 · sinh(α_V (V − I R_s))`.
 
@@ -261,28 +263,39 @@ Checked in #37, `re-derived, paper not read`: the Landauer integral of the
 logistic `T(E)` over the window `E_F ± qV/2` at `T = 0` is the closed form
 above, including the spin factor 2 (so `α → ∞` gives `G0 = 2q²/h` per mode).
 
-### 3.2 Soft versus hard breakdown
+### 3.2 Conduction branch of the spot (not the breakdown regime)
 
-Soft breakdown is a low-conductance, nonlinear, noisy post-breakdown state;
-hard breakdown is a high-conductance, nearly ohmic state with larger
-damage (Lombardo et al., J. Appl. Phys. 98, 121301 (2005); `unverified`).
+**Decision (#41): M5 owns the words soft, progressive and hard.** The
+soft, progressive or hard *outcome* of a breakdown is a property of the
+spot's growth over time, classified by M5 from the integrated growth against a
+failure current and an observation window (`docs/design/m5-thermal.md`,
+section 4). M4 does not define, compute or return it. Reasons: the outcome
+needs a trajectory, and M4 evaluates `I(V)` for one instantaneous state with
+no history; and one definition removes the case where a spot is "soft" to M4
+and "progressive" or "hard" to M5.
 
-M4 needs only a **selector** that picks the post-breakdown model from the
-state of the spot, and takes the *transition* between them as an input from M5
-(growth of the spot is M5, #12). The selector is the spot's small-signal
-conductance relative to `G0`:
+What M4 does need is a choice of **conduction law** for the spot at the
+conductance it is handed: the QPC of 3.1, or an ohmic spot. That is a
+**branch** of the model, selected by the spot's small-signal conductance
+relative to `G0`:
 
 ```
-regime = Soft  if  G_spot < g_c · G0     (QPC applies)
-         Hard  otherwise                 (ohmic spot: I = V / (R_spot + R_s))
+branch = Qpc    if  G_spot < g_c · G0     (3.1 applies)
+         Ohmic  otherwise                 (I = V_c / R_spot)
 ```
 
-`g_c` is a threshold with no sourced value: it is `assumed` and exposed as a
-parameter. The ohmic hard-breakdown model has one parameter, `R_spot`, which
-M5 produces; M4 treats it as an input. Whether Lombardo et al. give a better
-criterion than a conductance threshold was **not settled in #37**: the review
-was not obtainable, so the mark stays `unverified` and the threshold stays
-`assumed`. The QPC issue (#16) repeats the attempt when it needs the criterion.
+`g_c` is a threshold with no sourced value: it is `assumed` and exposed as an
+M4 parameter. It is a modelling cut-off between two formulas. It is not a
+claim about which breakdown mode occurred, and nothing in M5 reads it. The
+ohmic branch has one parameter, `R_spot`, which M5 produces from its growth
+state; M4 treats it (or the spot conductance) as an input. The qualitative
+description of the two modes (low-conductance, nonlinear and noisy against
+high-conductance and nearly ohmic; Lombardo et al., J. Appl. Phys. 98, 121301
+(2005); `unverified`) motivates having two branches, and no more. Whether
+that review gives a better criterion for the cut-off than a conductance
+threshold was **not settled in #37**: it was not obtainable, so the mark stays
+`unverified` and `g_c` stays `assumed`. The QPC issue (#16) repeats the
+attempt when it needs the criterion.
 
 ## 4. Combined I–V
 
@@ -317,14 +330,29 @@ the intact columns*:
 I(V) = Σ_{c not in spot} a0² · J_c(V) + I_spot(V)
 ```
 
-where `I_spot` is `I_QPC` (soft) or the ohmic form (hard), with `R_s`. That
+where `I_spot` is `I_QPC` or the ohmic form (the conduction branch of 3.2), with `R_s`. That
 makes the step at breakdown: the current jumps by `I_spot(V)` at the breakdown
 voltage, with no change in the other columns. How long the step takes, and
 how the spot then grows, is M5. The time axis comes from M2.
 
-**Drive modes.** Voltage-driven: `I(V)` is evaluated directly. Current-driven
-(or compliance-limited): find `V` with `I(V) = I_target` by bracketed root
-finding on a monotone `I(V)`. Both are used by the stack-I–V issue (#18).
+**Series element and drive modes (owner: M4, decision #41).** The circuit
+around the spot is built once, here, in the stack-I–V issue (#18): the
+terminal voltage is `V = V_c + I · R_s`, with the other columns (and any
+parallel leakage `G_P`) in parallel with the spot branch, and `R_s = 1 / G_S`.
+M5 does not build a second divider or clamp solve
+(`docs/design/m5-thermal.md`, section 4). It takes `I_BD` and `V_spot = V_c`
+from this circuit.
+
+- Voltage-driven: `I(V)` is evaluated directly, with the spot current found by
+  the bracketed root finder of the interface issue (#13).
+- Current-driven or compliance-limited (a clamp `I_c`): find `V` with
+  `I(V) = I_target` by bracketed root finding on a monotone `I(V)`. Where the
+  spot conductance changes with time (growth, M5), each call is one instant: M4
+  is given `G_spot` or `R_spot` and returns `I` and `V_c`.
+
+Both modes are used by the stack-I–V issue (#18). The closed-form divider that
+M5 derives for an ohmic spot (M5 section 2.1, Eq. M) is an independent check on
+this solve, not a second implementation of it.
 
 ## 5. Inputs from M1 and M3
 
@@ -369,7 +397,7 @@ test, never read from a simulator's output (`CONTRIBUTING.md`, Tier B/C).
 | Poole–Frenkel | `ln(J / F)` against `sqrt(F)` is a straight line with slope `s · β_PF / (k_B T)` (`s` is the lowering switch of 2.3) | the closed form (2.3) |
 | TAT / SILC | linear in `N_t` at low density; zero at `N_t = 0`; saturation at the slower step | the closed form (2.4) |
 | QPC | for `α → ∞`, conductance steps by `G0` per mode; I–V odd in `V` | the closed form (3.1) |
-| Soft/hard selector | switches exactly at `g_c · G0` | the rule (3.2) |
+| Conduction-branch selector | switches exactly at `g_c · G0` | the rule (3.2) |
 | Stack I–V | zero-defect stack equals background; current step at breakdown equals `I_spot` | section 4 |
 
 Edge cases to cover: the direct to FN crossover, a multilayer stack with
@@ -433,8 +461,9 @@ re-listed here.
 3. The QPC logistic-transmission form and the `sinh` form: **settled in
    #37**. They do not coincide; `sinh` is the deep-tunnelling limit of the
    logistic form (section 3.1), so #16 implements the logistic form and tests
-   the `sinh` limit. Still open: whether the paper gives a better soft/hard
-   criterion than a conductance threshold (section 3.2). Decided in #16.
+   the `sinh` limit. Still open: whether the paper gives a better criterion for
+   the QPC/ohmic cut-off than a conductance threshold (section 3.2). Decided in
+   #16.
 4. Interface from M1: how to read the defect set at an arbitrary time
    (section 5). Needs agreement when #5 lands.
 5. Whether WKB is accurate enough for the thinnest stacks of interest, or the
@@ -453,8 +482,8 @@ All filed at `loom:triage`. Dependencies are blocking unless stated.
 | #13 | M4: Conduction interface, stack description and numerical helpers | Conduction-specific stack data (affinity offset, effective mass) attached to #34's layer type; potential profile built from #34's per-layer fields; the conduction trait; local Gauss–Legendre and root finder, with tests (section 11) | #2, #4, #34 |
 | #14 | M4: Pre-breakdown mechanisms: Fowler–Nordheim, direct tunnelling, Poole–Frenkel | Sections 2.1 to 2.3 with their reference tests | #13, #4 |
 | #15 | M4: Trap-assisted tunnelling through generated defects (SILC) | Section 2.4; reads M1's defect set | #5, #13, M3 1-D stack solver issue (filed from #10) |
-| #16 | M4: Post-breakdown conduction: quantum point contact model and regime selector | Section 3 | #5, #13 |
-| #18 | M4: Stack I–V before, during and after breakdown | Section 4; drive modes; done-when test | #13, #14, #15, #16 |
+| #16 | M4: Post-breakdown conduction: quantum point contact model and branch selector | Section 3 (QPC and conduction branch; no breakdown-regime label, see 3.2) | #5, #13 |
+| #18 | M4: Stack I–V before, during and after breakdown | Section 4; series element, drive modes and compliance clamp (the one circuit, also used by M5); done-when test | #13, #14, #15, #16 |
 
 The small mechanisms (FN, DT, PF) are batched into one issue (#14) as the
 issue asked; TAT and QPC get their own because each has an open question that
