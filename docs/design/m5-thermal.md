@@ -364,27 +364,30 @@ implicit step. That choice is made in #32.
 
 ## 6. Reuse decision for sub-blocks
 
-The two sibling engines were inspected at the commits below, by reading their
-license files and searching their source for the three blocks M5 needs. The
-search was for function names and module contents, so it shows what is named
-and exposed, not a proof of absence in every file.
+The two sibling engines were inspected by reading their license files and
+searching their source for the three blocks M5 needs. The search was for
+function names and module contents, so it shows what is named and exposed, not
+a proof of absence in every file. A first pass of this search missed a time
+stepper in `geode-fem` and was corrected by a second search; both engines'
+contents are described as read.
 
 | Sibling | Pinned commit | License (read at that commit) | Contents relevant here |
 |---|---|---|---|
 | `lindhard` | `c0eb1da7d6a1f3dfb376c8f761cddd2c91b5ae05` | MIT (`LICENSE`, "Copyright (c) 2026 Two AM Logic, Inc") | Modules `constants`, `electron`, `elements`, `geometry`, `input`, `ion`, `material`, `rng`, `tally`, `units`. Counter-based per-particle random streams and tallies (the M2 reuse, #29). A Gauss-Legendre quadrature and panel integrator exists, but only as `pub(crate)` inside its inelastic-scattering code. No ODE stepper, no scalar root finder, no heat or radial solver found. |
-| `geode-fem` | `ff3387fb758100be99cdc1adc48f6cdf6d4aaa22` | MIT (`LICENSE`, "Copyright (c) 2026 Robb Walters"; `Cargo.toml` `license = "MIT"`) | Electromagnetic finite elements: Nédélec and de Rham elements, eigen and driven solves, an electrostatic dual assembly, iterative linear solvers (`solver/ksp.rs`, `iterate.rs`), mesh refinement (its "bisect" is tetrahedron edge bisection), shape and L-BFGS-B / MMA optimisation, and a damped-Newton step specific to its quantum objective (`quantum/diffopt.rs`). No heat equation, no time stepper, no 1-D radial solver found. |
+| `geode-fem` | `48fc4fea06ea057a86a3ed1601b0e5bca4f1fa14` (tag `v0.9.0`, the pin chosen for M3 in `docs/design/m3-fields.md`) | MIT (`LICENSE`, "Copyright (c) 2026 Robb Walters") | Electromagnetic finite elements: Nédélec and de Rham elements, eigen and driven solves, an electrostatic assembly, iterative and direct linear solvers, mesh refinement (its "bisect" is tetrahedron edge bisection), and shape and L-BFGS-B / MMA optimisation. One time integrator: `driven/transient.rs`, a generalized-alpha / Newmark-beta stepper for the linear second-order system `M x'' + C x' + K x = f(t)` built from its finite-element matrices (`DrivenOperator`), with the effective matrix factored once. No heat equation, no root finder and no 1-D radial solver found. |
 
-The remote of the local `geode-fem` clone is under a personal account rather
-than the `2AMLogic` organisation, and the repository did not resolve under
-`2AMLogic` on the forge. The pin above is by commit hash from that clone. The
-person wiring the dependency must confirm the canonical URL before it is used
-(this is the same wiring that M3, #10, needs).
+`geode-fem` is taken from `rjwalters/geode-fem`, the repository M3's note names.
+The pin above is the same one, so M3 and M5 do not disagree about it.
 
 Decisions:
 
-- **Time stepping / ODE**: nothing to take. `lindhard` has none, `geode-fem` has
-  none, and M2's stochastic next-reaction integrator (#29) is a different
-  problem from a smooth two-variable ODE. The stepper (a bounded implicit or
+- **Time stepping / ODE**: nothing to take. `lindhard` has none. The one in
+  `geode-fem` (`driven/transient.rs`) is built on a linear, constant-coefficient
+  second-order system from finite-element matrices and a factor-once back-solve,
+  while M5's system is two nonlinear first-order variables (`G_BD`, `T_spot`)
+  with state-dependent rates, so it does not fit and would drag in the mesh
+  stack. M2's stochastic next-reaction integrator (#29) is a different problem
+  again. The stepper (a bounded implicit or
   adaptive explicit step) is small and is written once, in the shared numerics
   if M4's helpers (#13) already provide one. Check #13 first. This is not a
   second design of an existing block, because no sibling has this block.
@@ -396,11 +399,14 @@ Decisions:
   one at the pinned commit, so it would be a new block and would take a written
   decision then.
 - **Field solve for heat (option C)**: `geode-fem` has electrostatic and
-  electromagnetic assembly but no heat equation, so option C would need a new
-  physics module there as well. That reinforces its rejection.
+  electromagnetic assembly and a transient EM integrator, but no heat equation,
+  so option C would need a new physics module there as well. That reinforces
+  its rejection.
 - **Random streams**: none needed. M5 is deterministic once the spot is formed.
 - **Tier A table** in `CONTRIBUTING.md`: the `geode-fem` license is confirmed
-  as MIT at the pinned commit and recorded there by this change.
+  as MIT at the pinned commit and recorded there by this change. M3's note
+  (`docs/design/m3-fields.md`) lists the same housekeeping, so whichever lands
+  second only needs to confirm the row.
 
 ## 7. Parameters
 
@@ -468,4 +474,3 @@ measurements, never from simulator output.
 4. Whether the heat source sits in the film or at the spot ends, and the value
    of `f2` (section 3).
 5. Whether option A is accurate enough once `a` approaches `t_ox`.
-6. The canonical repository URL of `geode-fem` (section 6).
