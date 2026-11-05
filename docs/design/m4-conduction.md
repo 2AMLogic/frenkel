@@ -17,7 +17,8 @@ source in the tables is marked:
 - `unverified, added`: not in the roadmap reading list; added here because the
   standard form is usually attributed to it.
 
-The first implementation issue to use a model checks its paper and changes the
+The check is tracked in #37 (this note does not close the citation criterion of
+#11). The first implementation issue to use a model checks its paper and changes the
 mark. Until then the marks stand and a parameter is not "literature".
 
 ## 1. Scope and conventions
@@ -27,7 +28,7 @@ mark. Until then the marks stand and a parameter is not "literature".
 - `F > 0` means electrons are injected from the cathode (the electrode at lower
   potential) and flow towards the anode. Current is reported positive for
   electron flow in that direction; the sign of the terminal current is fixed
-  at the stack-I–V level (section 7).
+  at the stack-I–V level (section 9, open question 6; issue #18).
 - One **column** is the stack along `z` over one lateral cell of area `a0²`
   (cell size `a0` from M1). Conduction is computed per column and columns are
   independent in parallel (no lateral current in M4). This is the same grid as
@@ -103,10 +104,10 @@ Equation (field-lowered emission from a Coulombic trap, the form that gives
 this project its name):
 
 ```
-J_PF = q · μ · N_c · F · exp[ −q (φ_T − sqrt(q F / (π ε_PF))) / (k_B T) ]
+J_PF = q · μ · N_c · F · exp[ −(φ_T − β_PF · sqrt(F)) / (k_B T) ]
 ```
 
-`φ_T` is the trap depth below the conduction band, `ε_PF` the permittivity
+`φ_T` is the trap depth below the conduction band (in J, as in section 1), `ε_PF` the permittivity
 seen by the emitted electron (the high-frequency, optical value), `μ` the
 mobility and `N_c` the effective density of states. The barrier lowering is
 `β_PF · sqrt(F)` with `β_PF = sqrt(q³ / (π ε_PF))`. Regime: bulk-limited, thermally activated, so it matters at
@@ -320,24 +321,35 @@ Every constant or parameter needs a row in `docs/data-provenance.md`
 Checked on 2026-11-05 against local clones of the sibling engines, by reading
 their sources (both MIT):
 
-- **`lindhard`** (`c7ece93f`) has Gauss–Mehler quadrature and a bracketed
-  bisection, but both live inside its ion-scattering module
-  (`lindhard/src/ion/scattering.rs`), specialised to the scattering-angle
-  integral (an inverse-square-root endpoint weight) and not exposed as a
-  general routine. Its counter-based random stream is what M0 (#3) takes, and
-  M4 needs no random numbers.
-- **`geode-fem`** (`9f90ff69`) is a finite-element code; it has a line search
-  in `geode-optimize` but no general 1-D quadrature or root finder, and
-  M3 (#10) evaluates it for field solves only.
+- **`lindhard`** (`c7ece93f`) has the two blocks, but none is exported:
+  - a plain Gauss–Legendre rule on `[-1, 1]`: private `fn gauss_legendre`
+    (`lindhard/src/electron/elastic.rs:530`) and `pub(crate) struct
+    GaussLegendre` (`lindhard/src/electron/inelastic/quadrature.rs:35`);
+  - a bisection helper, private `fn bisect_switch`
+    (`lindhard/src/electron/inelastic/full_penn.rs:231`), which locates the
+    switch point of a boolean predicate, not a root of a function;
+  - its public quadrature, `theta_quadrature` (`lindhard/src/ion/scattering.rs`),
+    is Gauss–Mehler specialised to the scattering-angle integral.
 
-Decision: M4 does **not** take a numerical block by reference. Its needs are a
-Gauss–Legendre rule for the WKB integrals and a bracketed root finder for the
-series-resistance and compliance solves. They are a few dozen lines each with
-analytic tests. Taking a dependency for them would pull in an engine for an
-endpoint-weighted rule that does not fit, so building them locally (in the
-interface issue, #13) is the smaller departure. If a sibling later publishes a
-general routine, M4 switches to it by pinned reference. This is a written
-decision as `CLAUDE.md` requires; it is not an accident.
+  Its counter-based random stream is what M0 (#3) takes, and M4 needs no
+  random numbers.
+- **`geode-fem`** (`9f90ff69`) likewise has private helpers only: `fn bisect`
+  for a function root (`crates/geode-core/src/analytic/loaded_guide.rs:362`)
+  and `fn gauss_legendre01` (`crates/geode-core/src/assembly/electrostatic_dual.rs:1676`).
+  `geode-optimize/src/line_search.rs` is a strong-Wolfe line search, not a
+  root finder. M3 (#10) evaluates geode-fem for field solves only.
+
+Decision: M4 does **not** take a numerical block by reference. A Gauss–Legendre
+rule and a bracketed root finder exist in the siblings, but as crate-private
+code, so reuse would need either an upstream change that publishes them (not
+requested; it would couple an engine's public API to a few dozen lines) or a
+local copy (a second design of the same block). M4 needs a Gauss–Legendre
+rule for the WKB integrals and a bracketed root finder for the
+series-resistance and compliance solves. Each is a few dozen lines with
+analytic tests, so building them locally (in the interface issue, #13) is the
+smaller departure. If a sibling later publishes a general routine, M4 switches
+to it by pinned reference. This is a written decision as `CLAUDE.md`
+requires; it is not an accident.
 
 Constants (`q`, `ħ`, ...) come from the M0 parameter type (#4) and are not
 re-listed here.
