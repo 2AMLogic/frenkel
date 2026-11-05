@@ -1,0 +1,157 @@
+# Roadmap
+
+frenkel is built **physics-first**. The stochastic percolation core comes
+first, because every later model either feeds it (defect-generation kinetics,
+local fields) or reads its result (conduction and damage at the breakdown
+spot). Analytic models enter as reduced-order checks on the core, not as the
+core itself.
+
+Each milestone ends in something testable against published physics. Work is
+filed as issues titled with the milestone tag (`M1: …`). This page is the
+tracker: when a milestone's done-when holds, mark it done here in the PR
+that completes it.
+
+## M0 — Foundations
+
+The tree every later milestone builds on.
+
+- Cargo workspace: a `frenkel` library crate and a `frenkel-cli` binary.
+  `#![forbid(unsafe_code)]`, a pinned MSRV, and a CHANGELOG.
+- CI: fmt, pinned clippy, test, doc, `cargo deny` (licenses and sources), and
+  a clean-room job that fails on copyleft notices or third-party simulator
+  output headers. Vendored tool trees (`.loom`, `.claude`, `.codex`,
+  `.agents`) are excluded from lint.
+- Counter-based random streams keyed on (seed, index), taken from the sibling
+  engine `lindhard` by a pinned reference rather than written again.
+- A parameter type that carries value, unit, source and uncertainty, with an
+  `assumed` flag, plus `docs/data-provenance.md` and `docs/architecture.md`.
+
+**Done when:** CI is green on an empty-but-real library, the determinism
+helper is wired in, and the provenance and architecture docs exist.
+
+## M1 — Percolation core
+
+The cell-based percolation model of oxide breakdown.
+
+- An oxide as a lattice of cells of size `a0` over area `A` and thickness
+  `t_ox`. Defects are generated at random, and a breakdown is the first
+  defect cluster that connects the two electrodes (union-find over neighbour
+  cells).
+- Per-sample critical defect density `N_BD`, and from many samples its
+  distribution.
+- Weibull statistics: maximum-likelihood fit of the slope β and scale, with
+  confidence bounds, Weibull-plot output, and area scaling under the Poisson
+  (weakest-link) assumption.
+- Determinism: bit-identical results on 1, 2 and 8 threads.
+
+**Done when:** the simulated β against `t_ox/a0` reproduces the published
+analytic cell-based model (Suñé 2001) within statistical error, and agrees
+with the measured trend cited in `docs/data-provenance.md`.
+
+## M2 — Defect-generation kinetics and TDDB
+
+From a defect density to a time.
+
+- One interface for generation-rate laws, with implementations of the
+  published models: the thermochemical E model, the 1/E (anode hole
+  injection) model, and power-law voltage acceleration, each with its
+  temperature dependence.
+- Time integration of generation under constant-voltage, constant-current and
+  ramped stress (kinetic Monte Carlo or Poisson time-stepping, chosen in a
+  design note).
+- Outputs: `t_BD` and `Q_BD` distributions, and extrapolation from stress to
+  use conditions, with each model's assumptions stated.
+
+**Done when:** each rate law reproduces its paper's published acceleration
+behaviour, and a model comparison shows where the laws diverge on
+extrapolation.
+
+## M3 — Field maps
+
+Local field drives local generation.
+
+- 1-D multilayer stacks (for example an interlayer plus a high-k film)
+  solved analytically, giving the field in each layer.
+- 2-D/3-D electrostatics for device geometries, taken from the sibling engine
+  `geode-fem` by a pinned reference. The first step is a fitness check of
+  geode-fem for electrostatics, written up with a gap list. Building a
+  second field solver is a written decision, never a default.
+- Coupling: each cell's generation rate reads its local field, so field
+  enhancement at edges and corners localises breakdown. Trapped-charge
+  feedback on the field is an optional self-consistent loop.
+
+**Done when:** a stack solution matches the analytic result, and a geometry
+with an edge shows breakdown statistics shifted toward the enhanced-field
+region by the amount the field ratio and the rate law predict.
+
+## M4 — Conduction
+
+Current before and after breakdown.
+
+- Pre-breakdown leakage: Fowler–Nordheim and direct tunnelling, Poole–Frenkel
+  emission, and trap-assisted tunnelling through generated defects
+  (stress-induced leakage current).
+- Post-breakdown conduction of the broken spot: the quantum point contact
+  model, and the soft and hard breakdown regimes.
+- I–V output for a stack before, during and after breakdown.
+
+**Done when:** each mechanism reproduces its published characteristic, and a
+stressed sample shows leakage rising with defect density and a step at
+breakdown.
+
+## M5 — Electro-thermal damage
+
+What the breakdown spot does next.
+
+- Joule heating of the conducting path, with heat flow into the surrounding
+  film and electrodes.
+- Progressive breakdown: growth of the spot with time, temperature and
+  current, and the transition from soft to hard breakdown.
+- Compliance dependence: how the limiting current during breakdown sets the
+  final spot resistance.
+
+**Done when:** the growth rate and final resistance against compliance
+current follow the published trends, with every parameter's source stated.
+
+## M6 — Interfaces, validation and release
+
+frenkel as a tool others can run.
+
+- A CLI driven by a TOML input file, with JSON/CSV output.
+- Python bindings.
+- A validation suite against published measured data, each dataset with a
+  provenance row, plus oracle comparisons that commit summary metrics only.
+- User documentation and a release workflow (releases are cut by the
+  operator).
+
+**Done when:** a user can install frenkel, run each milestone's example from
+the docs, and get the validation report.
+
+## Starting reading list
+
+Verify each citation against the paper before citing it in code.
+
+- R. Degraeve et al., "New insights in the relation between electron trap
+  generation and the statistical properties of oxide breakdown," *IEEE Trans.
+  Electron Devices* 45(4), 904 (1998).
+- J. H. Stathis, "Percolation models for gate oxide breakdown," *J. Appl.
+  Phys.* 86, 5757 (1999).
+- J. Suñé, "New physics-based analytic approach to the thin-oxide breakdown
+  statistics," *IEEE Electron Device Lett.* 22(6), 296 (2001).
+- J. W. McPherson and H. C. Mogul, "Underlying physics of the thermochemical
+  E model in describing low-field time-dependent dielectric breakdown in SiO2
+  thin films," *J. Appl. Phys.* 84, 1513 (1998).
+- I. C. Chen, S. Holland and C. Hu, "Electrical breakdown in thin gate and
+  tunneling oxides," *IEEE Trans. Electron Devices* 32(2), 413 (1985).
+- E. Y. Wu and J. Suñé, "Power-law voltage acceleration: a key element for
+  ultra-thin gate oxide reliability," *Microelectron. Reliab.* 45, 1809
+  (2005).
+- E. Miranda and J. Suñé, "Electron transport through broken down ultra-thin
+  SiO2 layers in MOS devices," *Microelectron. Reliab.* 44, 1 (2004).
+- S. Lombardo et al., "Dielectric breakdown mechanisms in gate oxides,"
+  *J. Appl. Phys.* 98, 121301 (2005).
+- J. Frenkel, "On pre-breakdown phenomena in insulators and electronic
+  semi-conductors," *Phys. Rev.* 54, 647 (1938).
+- D. T. Gillespie, "A general method for numerically simulating the
+  stochastic time evolution of coupled chemical reactions," *J. Comput.
+  Phys.* 22, 403 (1976).

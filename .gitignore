@@ -1,0 +1,7 @@
+/target/
+**/*.rs.bk
+/validation/oracle-runs/
+__pycache__/
+*.pyc
+.venv/
+.DS_Store

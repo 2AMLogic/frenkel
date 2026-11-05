@@ -1,0 +1,34 @@
+# frenkel
+
+A clean-room Rust engine for simulating dielectric breakdown: electric-field
+maps, percolation statistics of defect generation, pre- and post-breakdown
+conduction, and electro-thermal damage.
+
+**Status:** pre-alpha, no code yet. The plan is in
+[`docs/roadmap.md`](docs/roadmap.md). The rules for contributing, above all
+the clean-room license tiers, are in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+
+## Scope
+
+frenkel implements published physics of insulator wear-out and breakdown:
+
+- **Percolation statistics:** an oxide generates defects until a conducting
+  path connects the electrodes. This gives Weibull distributions of
+  time-to-breakdown and charge-to-breakdown, and how they scale with
+  thickness and area.
+- **Defect-generation kinetics:** generation laws from the literature that
+  depend on field, voltage, temperature and time, all behind one interface.
+- **Field maps:** electrostatics of stacks and device geometries, including
+  field enhancement at edges and corners and feedback from trapped charge.
+- **Conduction:** tunnelling and trap-assisted leakage before breakdown, and
+  conduction through the broken spot afterwards.
+- **Electro-thermal damage:** Joule heating of the breakdown path, and its
+  growth from soft to hard breakdown.
+
+The name honours Yakov Frenkel. His work on field-assisted emission from traps
+(the Poole–Frenkel effect) underlies one of the conduction mechanisms modelled
+here.
+
+## License
+
+MIT; see [`LICENSE`](LICENSE). The repository is private for now.

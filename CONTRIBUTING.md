@@ -1,0 +1,94 @@
+# Contributing
+
+## The one hard rule: clean room
+
+frenkel is licensed under MIT. So the code, comments, data tables and test
+fixtures in this tree must be either our own work from published methods, or
+ported from a permissively licensed source with its notice kept. We learn from
+other codes, but **how** we may learn depends on each code's license.
+
+**Check a code's license at its source before relying on the tier below.**
+This table is a starting list, not a ruling. A code not listed here is Tier C
+until someone has read its license and recorded it here.
+
+### Tier A: permissive. Read, learn, and port with attribution
+
+Codes under MIT, BSD, Apache-2.0 or a similar permissive license, once the
+license has been confirmed at the source and recorded in this table.
+
+| Code | License | Useful for |
+|---|---|---|
+| geode-fem (sibling engine) | see its repository | 2-D/3-D field solves, taken by a pinned reference rather than re-implemented |
+| lindhard (sibling engine) | MIT | Counter-based random streams, determinism tests, Monte Carlo tally layout |
+
+Porting from a Tier A source is allowed. Keep the upstream copyright notice,
+add the source to `THIRD_PARTY_LICENSES.md`, and put a comment at the port
+site naming the upstream file and commit.
+
+### Tier B: copyleft (GPL, LGPL, AGPL). Papers, manuals and outputs only
+
+Code derived from a copyleft program could never ship under MIT. You may use:
+
+- **The papers and manuals.** Implement from the paper.
+- **Their input/output formats**, as a convenience. A file format is not code.
+- **The programs themselves as oracles.** Run them unmodified on your own
+  machine and compare our results against theirs (see "Oracles" below).
+
+You may not have their source open while writing code here, transcribe it from
+memory, or copy their tables, constants files or test fixtures.
+
+### Tier C: closed or commercial. Published literature only
+
+This tier covers commercial TCAD and reliability simulators (for example
+Synopsys Sentaurus, Silvaco, Applied Materials Ginestra and COMSOL), and any
+code whose license has not been read.
+
+Use only their published papers and manuals. Their output must not be
+committed as reference data, and nothing interpolated or fitted from it may
+enter this tree.
+
+### Oracles
+
+Comparing against third-party programs is encouraged. Regenerate their raw
+outputs locally into `validation/oracle-runs/`, which is gitignored. Commit
+only our own **summary metrics** of a comparison (for example "Weibull slope
+within 5% of oracle X at version Y"), never their tables or curves.
+
+### Data
+
+Every number that enters the tree as data needs a provenance entry in
+`docs/data-provenance.md`. It must be either computed from a published
+formula, or an experimental measurement cited to its paper, with its
+uncertainty. A parameter that cannot be sourced is labelled `assumed`, never
+"literature". "It came from a well-known table" is not provenance.
+
+## Disclosure
+
+This repository is **private today and planned to go public**. Treat
+everything in its history, its issues and its PRs as if it were already
+published, because making the repository public later publishes all of it at
+once. This project implements *published* physics. If you think you have
+devised a method that is genuinely new (one not found in the literature),
+stop and raise it with the operator **before** committing it, filing an issue
+about it, or describing it in a PR. Do not describe the operator's downstream
+applications in this repo either.
+
+## Everything else
+
+These take effect as the code arrives (milestone M0 in `docs/roadmap.md`):
+
+- Rust stable, `cargo fmt`, `cargo test` green, `cargo clippy -- -D warnings`
+  clean, and `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`
+  clean.
+- `#![forbid(unsafe_code)]` in the library.
+- No C/Fortran dependencies in the default build. Every dependency must be
+  permissively licensed and come from crates.io or be a pinned sibling
+  engine. `cargo deny` enforces this.
+- **Reproducibility is a feature.** Every random draw comes from a
+  counter-based stream keyed on (seed, index), so a run gives the same bits on
+  1 thread or 64.
+- Physics constants and model choices cite their source in a doc comment.
+- User-visible changes add a line under `## [Unreleased]` in `CHANGELOG.md`
+  ([Keep a Changelog](https://keepachangelog.com/) style).
+- One PR per issue. PRs are reviewed by Loom's Judge and merged by Champion,
+  using merge commits.
