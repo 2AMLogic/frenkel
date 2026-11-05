@@ -389,11 +389,12 @@ Decisions:
   stack. M2's stochastic next-reaction integrator (#29) is a different problem
   again. The stepper (a bounded implicit or
   adaptive explicit step) is small and is written once, in the shared numerics
-  if M4's helpers (#13) already provide one. Check #13 first. This is not a
-  second design of an existing block, because no sibling has this block.
-- **Root finding**: nothing to take, for the same reason. Use the one in M4's
-  helpers (#13) if present, otherwise a bisection or Brent-type solver in M5,
-  to be moved later.
+  (#49), which also serves M2 and M4. Check #49 first; if it does not cover a
+  stepper, add it there, not privately in M5. This is not a second design of an
+  existing block, because no sibling has this block.
+- **Root finding**: nothing to take, for the same reason. Use the bracketed
+  root finder of the shared numerics (#49), the one M2 and M4 also use. M5 does
+  not write its own.
 - **1-D radial solver**: not needed in this version (option B rejected). If B
   is built later, `geode-fem` is the place to look first and does not contain
   one at the pinned commit, so it would be a new block and would take a written
@@ -459,7 +460,7 @@ measurements, never from simulator output.
 | #21 | M5: Spot thermal model: lumped thermal resistance with radial steady-state closed form | #2, #4 |
 | #27 | M5: Progressive growth law and regime criterion | #21 |
 | #24 | M5: Compliance circuit and final spot resistance | #27 |
-| #32 | M5: Coupling to M4 conduction: spot power in, spot size out | #13, #27 |
+| #32 | M5: Coupling to M4 conduction: spot power in, spot size out | #13, #27, #49 |
 | #33 | M5: Verification against published trends and provenance rows | #21, #24, #27, #32 |
 
 ## 10. Open questions

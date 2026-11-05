@@ -386,7 +386,7 @@ Every constant or parameter needs a row in `docs/data-provenance.md`
 - No measured I–V curve is needed by M4's verification plan. If one is added
   for validation (M6), it gets a provenance row with its uncertainty.
 
-## 8. Decision: no sibling-engine block is reused ("a block is designed once")
+## 8. Decision: no sibling-engine block is reused; one shared numerics module ("a block is designed once")
 
 Checked on 2026-11-05 against local clones of the sibling engines, by reading
 their sources (both MIT):
@@ -416,10 +416,19 @@ requested; it would couple an engine's public API to a few dozen lines) or a
 local copy (a second design of the same block). M4 needs a Gauss–Legendre
 rule for the WKB integrals and a bracketed root finder for the
 series-resistance and compliance solves. Each is a few dozen lines with
-analytic tests, so building them locally (in the interface issue, #13) is the
-smaller departure. If a sibling later publishes a general routine, M4 switches
-to it by pinned reference. This is a written decision as `CLAUDE.md`
-requires; it is not an accident.
+analytic tests, so building them locally is the smaller departure. If a
+sibling later publishes a general routine, the shared module switches to it by
+pinned reference. This is a written decision as `CLAUDE.md` requires; it is not
+an accident.
+
+The two helpers are built **once, in frenkel**, in the shared numerics issue
+#49, not in #13 and not per milestone. They serve three consumers: M2 (#30, the
+fixed-order `Γ(t)` of the 1/E ramp), M4 (#14 and #16, WKB integrals; the
+series-resistance and compliance solves) and M5 (#32, the implicit step). #49
+depends only on the workspace (#2), so M2 does not wait for the conduction
+trait and its parameter dependencies. #13 keeps the stack, profile and trait
+types and takes the helpers from #49. No other issue may add a second
+quadrature rule or root finder; a need that #49 does not cover is added to #49.
 
 Constants (`q`, `ħ`, ...) come from the M0 parameter type (#4) and are not
 re-listed here.
@@ -449,8 +458,8 @@ All filed at `loom:triage`. Dependencies are blocking unless stated.
 
 | # | Title | Scope | Depends on |
 |---|---|---|---|
-| #13 | M4: Conduction interface, stack description and numerical helpers | Stack and potential-profile types, the conduction trait, local Gauss–Legendre and root finder, with tests | #2, #4 |
-| #14 | M4: Pre-breakdown mechanisms: Fowler–Nordheim, direct tunnelling, Poole–Frenkel | Sections 2.1 to 2.3 with their reference tests | #13, #4 |
+| #13 | M4: Conduction interface, stack description and numerical helpers | Stack and potential-profile types and the conduction trait. Gauss–Legendre and the root finder come from the shared numerics (#49), not built here | #2, #4, #49 |
+| #14 | M4: Pre-breakdown mechanisms: Fowler–Nordheim, direct tunnelling, Poole–Frenkel | Sections 2.1 to 2.3 with their reference tests | #13, #4, #49 |
 | #15 | M4: Trap-assisted tunnelling through generated defects (SILC) | Section 2.4; reads M1's defect set | #5, #13, M3 1-D stack solver issue (filed from #10) |
 | #16 | M4: Post-breakdown conduction: quantum point contact model and regime selector | Section 3 | #5, #13 |
 | #18 | M4: Stack I–V before, during and after breakdown | Section 4; drive modes; done-when test | #13, #14, #15, #16 |
