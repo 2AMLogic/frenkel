@@ -36,8 +36,8 @@ source to **[read]** before using a number from it.
 - SI units internally. Lengths in m, power in W, temperature in K.
 - The spot is a conducting filament of radius `a(t)` through a film of
   thickness `t_ox`, between two electrodes held at the ambient temperature `T0`.
-- M5 starts when M1 reports a percolation path and M4's regime selector (#16)
-  hands over a spot. Before that M5 does nothing.
+- M5 starts when M1 reports a percolation path and the spot is handed over
+  (spot size and conductance; M4 labels no regime, see section 4). Before that M5 does nothing.
 - Out of scope: generation kinetics (M2), field solving (M3), the conduction
   models themselves (M4).
 
@@ -245,6 +245,16 @@ conductance `G_S` (access or compliance resistance, `R_S = 1 / G_S`), and `G_P`
 for the leakage in parallel. The voltage in the growth law is the voltage
 across the spot, `V_spot = V - I / G_S`.
 
+**Ownership (decision #41).** The circuit that yields `I_BD` and `V_spot`
+from the applied voltage, `G_S`, `G_P` and the spot conductance is **M4's**
+(`docs/design/m4-conduction.md`, section 4, "Series element and drive modes";
+issue #18). M5 does not build a second divider or clamp solve. It calls that
+circuit and adds only what is M5's: the growth state, the stop criterion, the
+final spot resistance and the regime classification. Eq. M (section 2.1) and
+the `R_spot,final` expressions below are this note's derivations for an ohmic
+spot. They serve as independent checks on M4's solve, not as a parallel
+implementation.
+
 ### Growth law (sourced form, adapted)
 
 Write the growth as `d ln G_BD / dt = alpha`, the Miranda et al. 2011 [read]
@@ -301,6 +311,12 @@ Selection is not a separate switch in the published picture (Suñé and Wu 2005
 [read] argue the same physics covers all of them). The model therefore uses
 one rule with outcomes:
 
+**Ownership (decision #41).** This rule is the **only** definition of soft,
+progressive and hard in the project. M4 keeps a conduction-law *branch*
+(QPC or ohmic, by spot conductance, `docs/design/m4-conduction.md`
+section 3.2) that is not a regime label; nothing here reads it and it reads
+nothing from here.
+
 - **Stable soft**: growth stalls at a low `G_BD`, because the series limit is
   reached or `alpha` is negligible at that `T_spot` (the low-power limit: no
   growth).
@@ -309,7 +325,7 @@ one rule with outcomes:
 - **Hard**: the climb is fast against the observation window.
 
 The criterion is computed from the integrated growth, not set by a threshold
-voltage. Failure is defined by a configurable current threshold, as in Suñé and
+voltage and not by a conductance threshold. Failure is defined by a configurable current threshold, as in Suñé and
 Wu 2005 [read], since failure is application dependent.
 
 ### Compliance
@@ -353,7 +369,7 @@ no type is invented here.
 | Direction | Quantity | Note |
 |---|---|---|
 | M4 to M5 | Spot current `I_BD` and the voltage across the spot `V_spot` | Gives `P` and the `V_spot` in the growth law. How M4 separates spot from series drop is M4's decision. |
-| M4 to M5 | Applied voltage, series and parallel conductance | For the circuit in section 4. |
+| M5 to M4 | Applied voltage, series and parallel conductance | Inputs to M4's circuit (section 4, ownership note). M5 holds `G_S` and `G_P` as inputs and passes them through. |
 | M5 to M4 | Spot conductance or effective radius | Changes M4's spot conduction. M4's quantum-point-contact model (#16) decides which parameter it takes. |
 | M3 to M5 | Nothing in this version | Option C was rejected. Field enhancement is seen only through the voltage M4 reports. |
 
@@ -458,7 +474,7 @@ measurements, never from simulator output.
 |---|---|---|
 | #21 | M5: Spot thermal model: lumped thermal resistance with radial steady-state closed form | #2, #4 |
 | #27 | M5: Progressive growth law and regime criterion | #21 |
-| #24 | M5: Compliance circuit and final spot resistance | #27 |
+| #24 | M5: Compliance circuit and final spot resistance (scope: stop criterion and `R_spot,final` on top of M4's circuit; no divider or clamp solve of its own) | #27, #18 |
 | #32 | M5: Coupling to M4 conduction: spot power in, spot size out | #13, #27 |
 | #33 | M5: Verification against published trends and provenance rows | #21, #24, #27, #32 |
 
