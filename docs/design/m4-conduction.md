@@ -325,6 +325,10 @@ how the spot then grows, is M5. The time axis comes from M2.
 **Drive modes.** Voltage-driven: `I(V)` is evaluated directly. Current-driven
 (or compliance-limited): find `V` with `I(V) = I_target` by bracketed root
 finding on a monotone `I(V)`. Both are used by the stack-I–V issue (#18).
+The current-driven solve is also the voltage unknown of M2's constant-current
+stress mode, which is built on this solve and on the FN form of section 2.1
+rather than on a separate inversion in M2 (decision in the M2 note, section 6,
+#39).
 
 ## 5. Inputs from M1 and M3
 
