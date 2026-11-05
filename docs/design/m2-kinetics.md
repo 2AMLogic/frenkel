@@ -307,16 +307,15 @@ implies: the trait itself, and the model comparison that the M2 done-when asks f
 
 | Issue | Content |
 |---|---|
-| M2: generation-rate trait and drive type | section 4; depends on #4 |
-| M2: thermochemical E model | section 2.1 |
-| M2: 1/E (anode hole injection) model | section 2.2 |
-| M2: power-law voltage acceleration | section 2.3 |
-| M2: hydrogen-release model | section 2.4 |
-| M2: time integration (next-reaction KMC with time change) | section 5; depends on #3 for cell addressing |
-| M2: stress modes (CV, CC, ramp) | section 6 |
-| M2: model comparison and extrapolation report | section 7 |
+| #22 M2: generation-rate trait and drive type | section 4; depends on #4 |
+| #23 M2: thermochemical E model | section 2.1 |
+| #25 M2: 1/E (anode hole injection) model | section 2.2 |
+| #26 M2: power-law voltage acceleration | section 2.3 |
+| #28 M2: hydrogen-release model | section 2.4 |
+| #29 M2: time integration (next-reaction KMC with time change) | section 5; depends on #3 for cell addressing |
+| #30 M2: stress modes (CV, CC, ramp) | section 6 |
+| #31 M2: model comparison and extrapolation report | section 7 |
 
-Issue numbers: filled in by the PR that merges this note (see its description).
 
 ## 9. References
 
