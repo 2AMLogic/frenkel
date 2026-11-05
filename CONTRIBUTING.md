@@ -62,6 +62,29 @@ formula, or an experimental measurement cited to its paper, with its
 uncertainty. A parameter that cannot be sourced is labelled `assumed`, never
 "literature". "It came from a well-known table" is not provenance.
 
+### Citation marks
+
+Design notes mark every source with one of these, and no other, so that a
+mark means the same thing in every note. A mark says how far the citation has
+been checked against the paper (see the reading list in `docs/roadmap.md`).
+
+- **[read]**: the full text was read and the claim attributed to it checked.
+- **[secondhand]**: taken as reported in a **[read]** paper, attributed as "as
+  reported by". No equation is taken from it.
+- **[abstract]**: only the bibliographic record and abstract were seen. The
+  paper is a pointer for the implementer, and no equation or number is taken
+  from it.
+- **[textbook]**: a standard result, derived in the note.
+- **[re-derived]**: the equation was derived again from its stated assumptions
+  and checked, but the paper was not read. The **equation** is sound as
+  physics; the **citation** is still unchecked.
+- **[unchecked]**: named as a source, nothing read or derived. This is the
+  default for a new citation.
+
+An implementation issue upgrades any mark other than **[read]** before it uses
+a number from that source. No mark becomes **[read]** except by reading the
+paper.
+
 ## Disclosure
 
 This repository is **private today and planned to go public**. Treat

@@ -10,23 +10,18 @@ implementation issues, so that no model is chosen by accident while coding.
 before it is relied on. **That check has not been done for this note.** The
 equations below are the standard textbook forms, written out here so a
 reviewer can follow them, and the derivations are short enough to redo. Each
-source in the tables is marked:
-
-- `unverified`: named in the roadmap reading list or issue, paper not yet read
-  against this note.
-- `unverified, added`: not in the roadmap reading list; added here because the
-  standard form is usually attributed to it.
-- `re-derived, paper not read` (added by #37): the equation was derived again
-  from its stated assumptions and checked numerically (the check is named at
-  the mark). This makes the **equation** trustworthy as physics. It does not
-  verify that the **paper** says this, so the citation is still unchecked.
+source is marked with the shared citation marks defined in `CONTRIBUTING.md`
+("Citation marks"). In this note, **[unchecked]** sources are either named in
+the roadmap reading list or added here because the standard form is usually
+attributed to them (stated at the source line), and **[re-derived]** marks
+were added by #37.
 
 The citation check of #37 found none of the six papers obtainable from its
 environment (only bibliographic records and abstracts, which are not the
-papers). No mark has therefore become "verified against the paper". What #37
+papers). No mark has therefore become "read". What #37
 did settle is stated at each source line and in section 9. The first
 implementation issue to use a model reads its paper if it can be had and
-changes the mark; until then a parameter is not "literature".
+upgrades the mark; until then a parameter is not "literature".
 
 ## 1. Scope and conventions
 
@@ -69,12 +64,12 @@ interface and the barrier is trapezoidal (section 2.2). Thin films
 | `m_ox` | tunnelling effective mass | `assumed` (also fit-dependent; do not treat as a constant) |
 | `ħ`, `q`, `m0` | constants | CODATA 2022, from `lindhard::constants` through the M0 constants module (`m0-constants.md`) |
 
-Source: Fowler and Nordheim, Proc. R. Soc. A 119, 173 (1928); `unverified,
-added`. The form above is the usual statement of that result for a
+Source: Fowler and Nordheim, Proc. R. Soc. A 119, 173 (1928); [unchecked]
+(added here). The form above is the usual statement of that result for a
 solid-state barrier, e.g. in Lenzlinger and Snow, J. Appl. Phys. 40, 278
-(1969); `unverified, added`.
+(1969); [unchecked] (added here).
 
-Checked in #37, `re-derived, paper not read`: `B` follows from the WKB
+Checked in #37, [re-derived]: `B` follows from the WKB
 exponent `2 ∫ κ dz` over the triangular barrier `U = φ_B − qFz`. `A` follows
 from the zero-temperature limit of the Tsu–Esaki integral (2.2) with the
 linearised exponent and an electrode transverse mass `m_t = m0`, which is
@@ -113,11 +108,11 @@ trapezoidal barrier is part of the verification plan, not assumed small.
 | `E_F`, `m_t` | electrode | `assumed` |
 | `U(z)` | potential profile | from M3 (section 5) |
 
-Source: Tsu and Esaki, Appl. Phys. Lett. 22, 562 (1973); `unverified, added`.
+Source: Tsu and Esaki, Appl. Phys. Lett. 22, 562 (1973); [unchecked] (added here).
 Simmons, J. Appl. Phys. 34, 1793 (1963), is the analytic alternative;
-`unverified, added`, and not planned unless WKB proves too slow.
+[unchecked] (added here), and not planned unless WKB proves too slow.
 
-Checked in #37, `re-derived, paper not read`: the supply function follows
+Checked in #37, [re-derived]: the supply function follows
 from integrating the occupancy difference over the transverse wavevector
 (spin factor 2 included). Its zero-temperature limit uses
 `k_B T ln(1 + e^{x/k_B T}) → x`, and the resulting prefactor
@@ -141,7 +136,7 @@ elevated temperature and moderate field, where tunnelling is small. The note
 leaves the lowering factor as an explicit named switch, not a hidden constant;
 see the condition below.
 
-Checked in #37, `re-derived, paper not read`: for an electron escaping a
+Checked in #37, [re-derived]: for an electron escaping a
 fixed point charge of opposite sign (a trap that is charged when empty and
 neutral when filled) the barrier is `U(x) = −q²/(4π ε_PF x) − qFx`. Its maximum
 lies at `x_m = sqrt(q / (4π ε_PF F))` and is lowered by exactly
@@ -163,7 +158,7 @@ right source for any other `s` was not checked.
 | `μ N_c` | prefactor (one fit parameter, not two) | `assumed` |
 | native trap density | sets whether PF is present with zero generated defects | `assumed` |
 
-Source: Frenkel, Phys. Rev. 54, 647 (1938); `unverified` (paper not read, not
+Source: Frenkel, Phys. Rev. 54, 647 (1938); [unchecked] (paper not read, not
 obtainable in #37).
 
 ### 2.4 Trap-assisted tunnelling (stress-induced leakage current)
@@ -252,14 +247,14 @@ Regime: low conductance (`G` of order the conductance quantum
 | `Φ`, `α` | barrier height and curvature | `assumed` |
 | `R_s` | series resistance | `assumed` |
 
-Source: Miranda and Suñé, Microelectron. Reliab. 44, 1 (2004); `unverified`
+Source: Miranda and Suñé, Microelectron. Reliab. 44, 1 (2004); [unchecked]
 (not obtainable in #37). A repository record found in #37 lists the same
 group's earlier Appl. Phys. Lett. 78, 225 (2001) as a QPC soft-breakdown model;
 its abstract-level description (a constriction whose transverse subbands act
 as longitudinal barriers) is consistent with this section. The paper was not
 read, so it is a candidate source only.
 
-Checked in #37, `re-derived, paper not read`: the Landauer integral of the
+Checked in #37, [re-derived]: the Landauer integral of the
 logistic `T(E)` over the window `E_F ± qV/2` at `T = 0` is the closed form
 above, including the spin factor 2 (so `α → ∞` gives `G0 = 2q²/h` per mode).
 
@@ -291,10 +286,10 @@ ohmic branch has one parameter, `R_spot`, which M5 produces from its growth
 state; M4 treats it (or the spot conductance) as an input. The qualitative
 description of the two modes (low-conductance, nonlinear and noisy against
 high-conductance and nearly ohmic; Lombardo et al., J. Appl. Phys. 98, 121301
-(2005); `unverified`) motivates having two branches, and no more. Whether
+(2005); [unchecked]) motivates having two branches, and no more. Whether
 that review gives a better criterion for the cut-off than a conductance
 threshold was **not settled in #37**: it was not obtainable, so the mark stays
-`unverified` and `g_c` stays `assumed`. The QPC issue (#16) repeats the
+[unchecked] and `g_c` stays `assumed`. The QPC issue (#16) repeats the
 attempt when it needs the criterion.
 
 ## 4. Combined I–V

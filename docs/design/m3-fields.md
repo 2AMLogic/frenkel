@@ -259,7 +259,8 @@ themselves run in about one second.
   conditions on `D` and `E` at a dielectric interface).
 - L. D. Landau and E. M. Lifshitz, *Electrodynamics of Continuous Media*, 2nd
   ed. (Pergamon, 1984), section 3 (boundary conditions).
-- Verify each section number against the book before citing it in code, as
-  the roadmap asks of its reading list.
+- Both sources are [unchecked] (shared citation marks, `CONTRIBUTING.md`,
+  "Citation marks"). Verify each section number against the book before
+  citing it in code, as the roadmap asks of its reading list.
 
 No data tables or code from any closed or copyleft simulator were used.
