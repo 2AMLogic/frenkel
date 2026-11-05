@@ -18,7 +18,7 @@ license has been confirmed at the source and recorded in this table.
 
 | Code | License | Useful for |
 |---|---|---|
-| geode-fem (sibling engine) | see its repository | 2-D/3-D field solves, taken by a pinned reference rather than re-implemented |
+| geode-fem (sibling engine) | MIT (`LICENSE` read at commit `ff3387fb758100be99cdc1adc48f6cdf6d4aaa22`) | 2-D/3-D field solves, taken by a pinned reference rather than re-implemented |
 | lindhard (sibling engine) | MIT | Counter-based random streams, determinism tests, Monte Carlo tally layout |
 
 Porting from a Tier A source is allowed. Keep the upstream copyright notice,
