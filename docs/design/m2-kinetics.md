@@ -247,21 +247,30 @@ integration issue.
 
 ## 6. Stress modes
 
-All three enter as a stress profile that provides `Drive` at time `t` and, for
-separable laws, `Γ(t)`.
+Constant voltage and ramp (M2) and constant current (M4) enter as a stress
+profile that provides `Drive` at time `t` and, for separable laws, `Γ(t)`.
 
 - **Constant voltage (CV).** `V` held fixed; `T` fixed. Without conduction
   feedback (M2) the field is `V/t_ox`, constant, `Γ(t) = g·t`. With M4, defects
   raise the current at fixed `V`; the field is unchanged, `J` rises, so
   current-driven laws (2.2 with `J`, 2.4) become non-separable and use the
   next-reaction loop. `Q_BD = ∫ J dt` is accumulated in event order.
-- **Constant current (CC).** `J` held fixed; `T` fixed. The voltage is the
-  unknown: it follows from the stack's `J(V)` relation. Until M4, a static
-  Fowler–Nordheim inversion is used and **declared an approximation**. For
-  current-driven laws the rate is constant, and `Q_BD = J · t_BD` exactly. When
-  defects change the conduction, the voltage must fall to hold `J` fixed, so
-  field-driven rates fall during the test. This is why the loop must update
-  rates, and the reason CC is not the same experiment as CV.
+- **Constant current (CC): deferred to M4, not built in M2.** `J` held fixed;
+  `T` fixed. The voltage is the unknown: it follows from the stack's `J(V)`
+  relation, and when defects change the conduction the voltage must fall to
+  hold `J` fixed, so field-driven rates fall during the test. This is why the
+  loop must update rates, and the reason CC is not the same experiment as CV.
+  For current-driven laws the rate is constant and `Q_BD = J · t_BD` exactly.
+
+  *Decision (#39).* M2 does not build a static Fowler–Nordheim inversion as a
+  stopgap. M4 already designs both halves: the FN closed form (M4 note section
+  2.1, issue #14) and the current-driven solve, "find `V` with `I(V) =
+  I_target` by bracketed root finding on a monotone `I(V)`" (M4 note section 4,
+  issue #18). A second `J(V)` inversion in M2 would be deleted when M4 lands,
+  so CC is added once, on top of those, in a follow-on issue (M4 milestone).
+  M2 ships CV and ramp. Neither needs `J(V)`, and the M2 done-when (each rate
+  law's published acceleration behaviour) is covered by them. Current-driven
+  laws (2.2 with `J`, 2.4) are first exercised under CC in M4.
 - **Ramp.** `V(t) = V₀ + R t` (voltage ramp; a current ramp is the same with
   `J`). `Γ(t)` is closed-form for the power law and the E model and numerical
   (fixed quadrature order, so deterministic) for 1/E. The result is the
@@ -317,7 +326,7 @@ implies: the trait itself, and the model comparison that the M2 done-when asks f
 | #26 M2: power-law voltage acceleration | section 2.3 |
 | #28 M2: hydrogen-release model | section 2.4 |
 | #29 M2: time integration (next-reaction KMC with time change) | section 5; depends on #3 for cell addressing |
-| #30 M2: stress modes (CV, CC, ramp) | section 6; depends on #22, #29 and the shared numerics #49 (Gauss–Legendre for the 1/E ramp) |
+| #30 M2: stress modes (constant voltage, ramp) | section 6; CC is deferred to M4 (decision in section 6, #39); depends on #22, #29 and the shared numerics #49 (Gauss–Legendre for the 1/E ramp) |
 | #31 M2: model comparison and extrapolation report | section 7 |
 
 

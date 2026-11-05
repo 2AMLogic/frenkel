@@ -59,9 +59,10 @@ From a defect density to a time.
   published models: the thermochemical E model, the 1/E (anode hole
   injection) model, and power-law voltage acceleration, each with its
   temperature dependence.
-- Time integration of generation under constant-voltage, constant-current and
-  ramped stress (kinetic Monte Carlo or Poisson time-stepping, chosen in a
-  design note).
+- Time integration of generation under constant-voltage and ramped stress
+  (kinetic Monte Carlo or Poisson time-stepping, chosen in a design note).
+  Constant-current stress is added in M4, which owns the current-to-voltage
+  solve.
 - Outputs: `t_BD` and `Q_BD` distributions, and extrapolation from stress to
   use conditions, with each model's assumptions stated.
 

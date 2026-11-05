@@ -350,7 +350,10 @@ from this circuit.
   spot conductance changes with time (growth, M5), each call is one instant: M4
   is given `G_spot` or `R_spot` and returns `I` and `V_c`.
 
-Both modes are used by the stack-I–V issue (#18). The closed-form divider that
+Both modes are used by the stack-I–V issue (#18). The current-driven solve is
+also the voltage unknown of M2's constant-current stress mode, which is built on
+this solve and on the FN form of section 2.1 rather than on a separate inversion
+in M2 (decision in the M2 note, section 6, #39). The closed-form divider that
 M5 derives for an ohmic spot (M5 section 2.1, Eq. M) is an independent check on
 this solve, not a second implementation of it.
 
