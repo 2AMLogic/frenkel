@@ -1,0 +1,348 @@
+# M2 design note: defect-generation kinetics and time integration
+
+Status: draft for review. Milestone: M2 in [`roadmap.md`](../roadmap.md).
+Scope: documentation only. No Rust code exists yet; `lindhard`'s stream (#3),
+the parameter type (#4) and the lattice (#5) are referred to as planned
+interfaces.
+
+## 0. Verification status of this note (read first)
+
+The M2 issue requires every citation and equation to be checked against the
+paper itself. This is what has and has not been done:
+
+| Item | Status |
+|---|---|
+| Bibliographic details (authors, journal, volume, pages, year) of all references in section 9 | Checked against Crossref records on 2026-11-05. They match. |
+| Equations and regimes in section 2 | Written from the standard form of each law. **Not yet compared with the paper text**, which the author of this draft could not open. Each is marked `[check]`. |
+| Numerical parameter values | **None are quoted.** A value is entered only when someone has read it in the paper, with a `docs/data-provenance.md` row (once #4 lands). Until then it is `assumed`. |
+
+Before any implementation issue in section 8 starts, the reviewer or the
+implementer opens the cited paper and clears the `[check]` marks for that law.
+
+## 1. Prior art and what is taken from it
+
+- **Random streams (lindhard, MIT, Tier A).** `lindhard::rng::stream(seed,
+  index)` returns a ChaCha8 stream keyed on `(seed, index)`.
+  `lindhard::rng::run_particles` gives each history its own stream, splits
+  histories into chunks whose size does not depend on the thread count, gives
+  each chunk its own tally and merges the tallies in chunk order. Its
+  determinism test is `lindhard/tests/determinism.rs`. frenkel takes this by a
+  pinned reference (M0) and does **not** design another stream or driver. A
+  frenkel "history" is one oxide sample.
+- **Tally layout.** Integer counts merge exactly; floating-point accumulators
+  merge in chunk order. The M2 outputs (`t_BD`, `Q_BD` per sample) are plain
+  per-sample records, so they merge by concatenation in sample order.
+- **One open interface need.** lindhard keys a stream on one `u64`. Section 5
+  needs a second address inside a sample (the cell). ChaCha allows this by
+  seeking within a stream (word position). #3 must expose it, or state why
+  it cannot. This note does not invent a second key scheme.
+- **Fields (geode-fem).** Which per-cell field a rate law receives from a 2-D/3-D
+  solve, and whether geode-fem can supply it, is the M3 fitness check (#10).
+  This note only fixes what the rate law needs: a scalar local field per cell.
+
+## 2. Model survey
+
+Notation: `E_ox` oxide field, `V` gate voltage, `T` temperature, `k` Boltzmann
+constant, `TF` time to failure (a characteristic time of a population, not the
+rate of one cell). Every law below is a statement about how `TF` (and so the
+generation rate) **accelerates**, which matters in section 3.
+
+### 2.1 Thermochemical E model
+
+Source: J. W. McPherson and H. C. Mogul, J. Appl. Phys. 84, 1513 (1998). `[check]`
+
+- Equation: `TF = A · exp(−γ E_ox) · exp(ΔH₀ / kT)`, with `γ = p_eff / kT`
+  where `p_eff` is an effective dipole moment, and `ΔH₀` an activation
+  enthalpy for bond breakage. The field acting on a dipole is the local field
+  (the paper relates it to `E_ox` by a Clausius–Mossotti-type factor).
+- Temperature dependence: Arrhenius in `ΔH₀`, plus the temperature
+  dependence of `γ` through `1/kT` (the field and temperature terms do not
+  separate).
+- Regime: described by the paper as the **low-field** description of
+  intrinsic breakdown in SiO₂. The field range and thickness range in which it
+  was tested are to be copied from the paper. `[check]`
+- Parameters: `A` (prefactor, calibrated, `assumed` until fitted), `ΔH₀`,
+  `p_eff`, the local-field factor (dielectric constant). None quoted here.
+- Does not fit: not a current-driven law. It has no oxide-current input.
+
+### 2.2 1/E (anode hole injection) model
+
+Source: I. C. Chen, S. Holland and C. Hu, IEEE Trans. Electron Devices 32, 413
+(1985). `[check]`
+
+- Equation: `TF = τ₀ · exp(G / E_ox)`, with `G` a field constant. The
+  derivation in the paper ties it to the field dependence of the Fowler–Nordheim
+  electron current through the oxide, so the law is a statement about the charge
+  that must flow.
+- Temperature dependence: weak in the paper's description. Its form and size
+  are to be copied from the paper. `[check]`
+- Regime: **high-field**, Fowler–Nordheim conduction. Stated limit and thickness
+  range: to be copied from the paper. `[check]` Outside it the law must not be
+  silently applied (section 7).
+- Parameters: `τ₀`, `G`. Not quoted here.
+- Fit with the trait: it is expressible as an acceleration in `E_ox`, so it fits
+  the field-driven interface. Its physics is current-driven, so an
+  implementation that also takes `J` (section 4) can express it more faithfully
+  once M4 supplies a conduction model.
+
+### 2.3 Power-law voltage acceleration
+
+Source: E. Y. Wu and J. Suñé, Microelectron. Reliab. 45, 1809 (2005). `[check]`
+
+- Equation: `TF = A · V^(−n)`, with exponent `n`, and a temperature factor
+  `exp(E_a / kT)`. The paper discusses that `n` and `E_a` depend on oxide
+  thickness and that they interact with each other. `[check]`
+- Regime: ultra-thin oxides. The paper is the source of the thickness range.
+  Whether `n` is constant over a voltage range or varies with `V` is to be
+  taken from the paper. `[check]`
+- Parameters: `A`, `n`, `E_a`. Not quoted.
+- Fit with the trait: the drive is a **voltage**, not a local field. The trait
+  therefore lets a law declare which drive it reads (section 4).
+
+### 2.4 Hydrogen-release model
+
+The roadmap and the issue name no reference. This note chooses:
+D. J. DiMaria and J. H. Stathis, "Anode hole injection, defect generation, and
+breakdown in ultrathin silicon dioxide films", J. Appl. Phys. 89, 5015 (2001).
+`[check]` That paper treats defect generation by carriers injected from the
+anode, with hydrogen release as part of the mechanism. If, on reading, it does
+not contain a usable rate law, the implementation issue picks another published
+source and states so in its first comment. It must not write down an
+unpublished rate law (CONTRIBUTING, Disclosure).
+
+- Form to be fixed from the paper: a **current-driven** law, in which defect
+  creation per unit time is proportional to the flux of the injected carriers
+  times a yield that depends on their energy (so on voltage). The cumulative
+  defect number is therefore a function of injected charge, not of time alone.
+  `[check]`
+- Temperature dependence: to be copied from the paper. `[check]`
+- Regime: ultra-thin oxides at voltages where injection from the anode is
+  possible. Threshold to be copied from the paper. `[check]`
+- Fit with the trait: needs `J` as a drive. This is the reason the trait takes
+  a drive that may carry a current density (section 4).
+
+## 3. From an acceleration law to a per-cell rate
+
+The four papers give how a population's characteristic time scales with
+`E_ox`, `V`, `T`. The percolation model needs the rate at which **one vacant
+cell** becomes a defect. The link, used by every law:
+
+```text
+λ(drive, T) = λ_ref · AF(drive, T),   AF = TF(ref) / TF(drive, T)
+```
+
+- `AF`, the acceleration factor, is what each paper supplies, and is what the
+  M2 done-when ("reproduces its paper's published acceleration behaviour")
+  tests.
+- `λ_ref`, the absolute scale at a reference condition, is **not** supplied by
+  the acceleration papers. It is a calibration constant, marked `assumed` until
+  M6 fits it to a measured, cited dataset. Results of M2 are therefore
+  correct in their *ratios* between conditions, and uncalibrated in absolute
+  time. Outputs must say so.
+- Mean-field link to the percolation core: if breakdown needs a critical number
+  `N_BD` of defects among `K` cells, `t_BD ≈ N_BD / (K λ)`, so `t_BD` scales as
+  `1/λ`, and `AF` carries over to `t_BD` unchanged. The distribution of `t_BD`
+  around that scaling comes from the lattice (M1), not from the rate law.
+
+## 4. Trait proposal (signature sketch, not code)
+
+```rust
+/// What a rate law is allowed to read. Filled per cell by the caller.
+pub struct Drive {
+    pub field: Option<FieldPerCell>,     // V/m, local field of the cell (M3; uniform in M2)
+    pub voltage: Option<Volt>,           // across the stack
+    pub current_density: Option<AmpPerM2>, // through the stack (M4; static J(V) before)
+    pub temperature: Kelvin,
+}
+
+/// Which entries of `Drive` a law needs; the caller checks this once.
+pub enum DriveKind { Field, Voltage, FieldAndCurrent, VoltageAndCurrent }
+
+pub trait GenerationRate: Send + Sync {
+    /// Short name, used in reports and provenance rows.
+    fn name(&self) -> &'static str;
+    fn drive_kind(&self) -> DriveKind;
+    /// Rate at which one vacant cell becomes a defect, in 1/s.
+    fn rate(&self, drive: &Drive) -> PerSecond;
+    /// True if `rate(drive(t)) = shape(cell) · g(t)`: one factor depends on
+    /// the cell, the other on time only. Enables the exact time change in 5.2.
+    fn is_separable(&self) -> bool;
+    /// Parameters with value, unit, source, uncertainty and `assumed` flag (#4).
+    fn parameters(&self) -> &[ParameterRef];
+    /// Validity limits copied from the source paper; the integrator reports
+    /// any step outside them (section 7).
+    fn validity(&self) -> Validity;
+}
+```
+
+Contract:
+
+- **Input:** a `Drive` (local field, voltage, current density, temperature).
+  Stress history is not an argument: the integrator hands the law the drive at
+  time `t`. Laws that depend on history through injected charge get it as
+  `current_density` and the integrator accumulates it (section 5.3).
+- **Output:** a rate per vacant cell in s⁻¹. Absolute scale `λ_ref` is a
+  parameter with `assumed = true` until calibrated (section 3).
+- **How M3's per-cell field arrives:** the caller fills `Drive.field` for each
+  cell from the field map. In M2 the field is uniform (`V/t_ox`, no
+  correction), so the call is the same and nothing changes when M3 lands.
+- **Why each model fits:** E model (field, with `T` in both terms; yes),
+  1/E (field; yes, and `current_density` optional), power law (needs
+  `voltage` rather than `field`; yes through `DriveKind`), hydrogen release
+  (needs `current_density`; yes through `DriveKind`, which is the one place the
+  field-only interface would have failed).
+- **Where it does not fit:** a law whose rate depends on *which* neighbours are
+  already defective (clustering) cannot be written as a function of `Drive`.
+  None of the four is like this. If M3's trapped-charge loop is added, the
+  coupling goes through the field, not through the trait.
+
+## 5. Time integration
+
+### 5.1 Decision
+
+**Kinetic Monte Carlo of the Gillespie family (Gillespie 1976), in the
+next-reaction form (Gibson and Bruck 2000) with one counter-addressed
+unit-exponential variate per cell.** Poisson time-stepping is rejected.
+
+### 5.2 Comparison
+
+Sizing, an **estimate**, with assumed round numbers: `A = 1 µm²`,
+`a₀ = 0.4 nm`, `t_ox = 3 nm` gives `K = (A/a₀²)(t_ox/a₀) ≈ 6.3·10⁶ × 7.5 ≈
+4.7·10⁷` cells. Take a critical occupied fraction of `10⁻²` (assumed; M1
+supplies the real `N_BD/K`): about `5·10⁵` events before breakdown.
+
+| | KMC / next-reaction | Poisson time-stepping |
+|---|---|---|
+| Cost per sample | one event per defect: `~5·10⁵ · log₂K (≈26) ≈ 10⁷` operations | each step touches all vacant cells: `~S · 4.7·10⁷`; `S = 100` steps already gives `~5·10⁹` |
+| Time-varying rate (ramp, constant current) | exact when rates are separable (below); otherwise exact with rate updates for the affected cells | error from holding rates fixed over a step, and several events per cell per step possible; needs small steps where the rate rises fastest, which is exactly near breakdown |
+| Determinism at 1, 2, 8 threads | each cell's variate is recomputable from `(seed, sample, cell)`; ordering by `(time, cell index)` is total | needs a draw per cell per step, so the stream position depends on the step count; fixable, but adds a rule to be kept |
+| Fit to the percolation core | events arrive in time order, so union-find (M1) is updated incrementally and `t_BD` is the time of the event that first connects the electrodes | needs a within-step ordering rule to say which event connected the electrodes |
+
+**Separable rates give an exact time change.** If `rate = shape(cell) · g(t)`,
+with `g` from the stress profile, define `Γ(t) = ∫₀ᵗ g(t′) dt′`. Cell `i`
+becomes a defect at the time `τ_i` solving `shape_i · Γ(τ_i) = E_i`, with
+`E_i` a unit-exponential variate. Sorting by `τ_i` gives the whole event
+sequence with no stepping and no approximation, for any stress profile.
+Where rates are not separable (defects change the current, or trapped charge
+changes the field, M3/M4), the same variates drive a next-reaction loop that
+recomputes only the cells whose drive changed.
+
+Memory: storing `K` variates is `~0.4 GB` at the size above (estimate). Because
+the variates are recomputable from `(seed, sample, cell)`, an implementation
+may keep only cells below a cut-off in `E_i` and extend the cut-off if the
+sample has not broken down. This does not change results. It is a detail of the
+integration issue.
+
+### 5.3 Determinism
+
+- Parallelism is across **samples**, exactly as `run_particles` does across
+  particles: chunk size independent of thread count, merge in chunk order.
+- Inside a sample, variates are addressed by `(seed, sample, cell)` and the
+  sample is processed in one thread (or in parts whose result is reassembled in
+  cell order). Ties break by cell index.
+- Accumulated quantities that depend on order (injected charge `Q`) are
+  integrated in event order inside one sample, which is fixed.
+- The test: the same seed gives bit-identical `t_BD`/`Q_BD` on 1, 2 and 8
+  threads, as lindhard's determinism test does.
+
+## 6. Stress modes
+
+All three enter as a stress profile that provides `Drive` at time `t` and, for
+separable laws, `Γ(t)`.
+
+- **Constant voltage (CV).** `V` held fixed; `T` fixed. Without conduction
+  feedback (M2) the field is `V/t_ox`, constant, `Γ(t) = g·t`. With M4, defects
+  raise the current at fixed `V`; the field is unchanged, `J` rises, so
+  current-driven laws (2.2 with `J`, 2.4) become non-separable and use the
+  next-reaction loop. `Q_BD = ∫ J dt` is accumulated in event order.
+- **Constant current (CC).** `J` held fixed; `T` fixed. The voltage is the
+  unknown: it follows from the stack's `J(V)` relation. Until M4, a static
+  Fowler–Nordheim inversion is used and **declared an approximation**. For
+  current-driven laws the rate is constant, and `Q_BD = J · t_BD` exactly. When
+  defects change the conduction, the voltage must fall to hold `J` fixed, so
+  field-driven rates fall during the test. This is why the loop must update
+  rates, and the reason CC is not the same experiment as CV.
+- **Ramp.** `V(t) = V₀ + R t` (voltage ramp; a current ramp is the same with
+  `J`). `Γ(t)` is closed-form for the power law and the E model and numerical
+  (fixed quadrature order, so deterministic) for 1/E. The result is the
+  breakdown voltage distribution (`V_BD = V(t_BD)`) alongside `t_BD`.
+
+Held fixed throughout: temperature, ramp rate or current/voltage setpoint. The
+quantity allowed to move when defects change conduction is stated per mode
+above. Compliance current (the limit that matters after breakdown) belongs to
+M5.
+
+## 7. Extrapolation to use conditions
+
+For a separable law, the shape of the `t_BD` distribution is unchanged by the
+stress condition and only the scale moves: `t_BD(use) = t_BD(stress) ·
+AF(stress → use)`. So, with `F` the failure fraction,
+
+- the Weibull slope `β` is preserved (it comes from the lattice, M1);
+- the scale at use conditions is `t₆₃(use) = t₆₃(stress) · AF`;
+- the time to a low failure fraction follows from `ln(−ln(1−F))` against
+  `ln t` at slope `β`;
+- area scales by the weakest-link rule, `t₆₃(A) = t₆₃(A₀)(A₀/A)^(1/β)`.
+
+Assumptions each law adds, to be stated in outputs:
+
+| Law | Assumption that extrapolation relies on |
+|---|---|
+| E | `ln TF` is linear in `E_ox` down to the use field; the paper's validated field range bounds this. `[check]` |
+| 1/E | `ln TF` is linear in `1/E_ox`, which the paper bases on Fowler–Nordheim conduction, so it needs that mechanism at the use field. `[check]` |
+| Power law | The exponent `n` at use voltage equals `n` at stress voltage and thickness. The paper discusses thickness dependence of `n`. `[check]` |
+| Hydrogen release | Injection from the anode still occurs at the use voltage; below the threshold the law gives no generation. `[check]` |
+
+The laws are commonly reported to diverge at low field (the E model predicting
+shorter lifetime than 1/E), which is why the M2 done-when asks for a
+comparison. That is a hypothesis to be tested against the papers, not a result.
+`Validity` (section 4) is how an extrapolation outside a law's published range
+is reported, not silently computed.
+
+## 8. Implementation issues
+
+Titled `M2: …`, each filed with `--label loom:triage` and citing this note.
+One per rate law, one for integration, one for stress modes, and two the note
+implies: the trait itself, and the model comparison that the M2 done-when asks for.
+
+| Issue | Content |
+|---|---|
+| M2: generation-rate trait and drive type | section 4; depends on #4 |
+| M2: thermochemical E model | section 2.1 |
+| M2: 1/E (anode hole injection) model | section 2.2 |
+| M2: power-law voltage acceleration | section 2.3 |
+| M2: hydrogen-release model | section 2.4 |
+| M2: time integration (next-reaction KMC with time change) | section 5; depends on #3 for cell addressing |
+| M2: stress modes (CV, CC, ramp) | section 6 |
+| M2: model comparison and extrapolation report | section 7 |
+
+Issue numbers: filled in by the PR that merges this note (see its description).
+
+## 9. References
+
+Bibliographic details checked against Crossref on 2026-11-05; content not yet
+checked against the papers (section 0).
+
+- J. W. McPherson and H. C. Mogul, "Underlying physics of the thermochemical E
+  model in describing low-field time-dependent dielectric breakdown in SiO₂
+  thin films," J. Appl. Phys. 84, 1513 (1998).
+- I. C. Chen, S. Holland and C. Hu, "Electrical breakdown in thin gate and
+  tunneling oxides," IEEE Trans. Electron Devices 32, 413 (1985).
+- E. Y. Wu and J. Suñé, "Power-law voltage acceleration: a key element for
+  ultra-thin gate oxide reliability," Microelectron. Reliab. 45, 1809 (2005).
+- D. J. DiMaria and J. H. Stathis, "Anode hole injection, defect generation,
+  and breakdown in ultrathin silicon dioxide films," J. Appl. Phys. 89, 5015
+  (2001).
+- D. T. Gillespie, "A general method for numerically simulating the stochastic
+  time evolution of coupled chemical reactions," J. Comput. Phys. 22, 403
+  (1976).
+- M. A. Gibson and J. Bruck, "Efficient exact stochastic simulation of chemical
+  systems with many species and many channels," J. Phys. Chem. A 104, 1876
+  (2000).
+- J. K. Salmon, M. A. Moraes, R. O. Dror and D. E. Shaw, "Parallel random
+  numbers: as easy as 1, 2, 3," Proc. SC'11 (2011), as cited in lindhard.
+- J. Suñé, "New physics-based analytic approach to the thin-oxide breakdown
+  statistics," IEEE Electron Device Lett. 22, 296 (2001) (percolation core, M1).
+
+Data provenance: this note quotes no data. When #4 lands, any value added to
+it gets a row in `docs/data-provenance.md`.
