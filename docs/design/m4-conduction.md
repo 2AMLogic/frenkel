@@ -344,7 +344,7 @@ M5 does not build a second divider or clamp solve
 from this circuit.
 
 - Voltage-driven: `I(V)` is evaluated directly, with the spot current found by
-  the bracketed root finder of the interface issue (#13).
+  the bracketed root finder of the shared numerics (#49).
 - Current-driven or compliance-limited (a clamp `I_c`): find `V` with
   `I(V) = I_target` by bracketed root finding on a monotone `I(V)`. Where the
   spot conductance changes with time (growth, M5), each call is one instant: M4
