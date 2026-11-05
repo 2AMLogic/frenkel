@@ -13,9 +13,10 @@ It also specifies the 1-D multilayer stack solver, which needs no FEM.
   already does what M3 needs in 3-D. Five gaps are filed upstream (below).
   None of them needs a second solver in frenkel. None of them blocks M1 or M2,
   and the dependency is not taken until the M3 coupling issue.
-- **Pin:** git tag `v0.9.0`, commit `48fc4fea06ea057a86a3ed1601b0e5bca4f1fa14`
-  (the electrostatic API used below is present at that tag). The trials were
-  run on `main` at `9f90ff696ae634f7894f5f430d0917eb4a4d6a7c`.
+- **Pin:** the geode-fem pin in the Tier A table of `CONTRIBUTING.md` (tag
+  `v0.9.0`; the electrostatic API used below is present at that tag). The
+  trials were run on `main` at `9f90ff696ae634f7894f5f430d0917eb4a4d6a7c`, a
+  trial commit and not a pin.
 - Two gaps are conditions on taking the dependency, not on the physics: the
   build cost, and one MPL-2.0 crate in the default dependency tree
   ([#1365](https://github.com/rjwalters/geode-fem/issues/1365)).

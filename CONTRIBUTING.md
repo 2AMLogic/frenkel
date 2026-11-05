@@ -16,10 +16,17 @@ until someone has read its license and recorded it here.
 Codes under MIT, BSD, Apache-2.0 or a similar permissive license, once the
 license has been confirmed at the source and recorded in this table.
 
-| Code | License | Useful for |
-|---|---|---|
-| geode-fem (sibling engine) | MIT (`LICENSE` read at commit `48fc4fea06ea057a86a3ed1601b0e5bca4f1fa14`, tag `v0.9.0`) | 2-D/3-D field solves, taken by a pinned reference rather than re-implemented |
-| lindhard (sibling engine) | MIT | Counter-based random streams, determinism tests, Monte Carlo tally layout |
+| Code | License | Pinned commit | Exports relevant to frenkel | Useful for |
+|---|---|---|---|---|
+| geode-fem (sibling engine) | MIT (`LICENSE`, "Copyright (c) 2026 Robb Walters", read at the pinned commit) | `48fc4fea06ea057a86a3ed1601b0e5bca4f1fa14` (tag `v0.9.0`) | Finite-element field solves (electrostatic and electromagnetic assembly, linear solvers). No public Gauss-Legendre rule or scalar root finder: `fn bisect` (`crates/geode-core/src/analytic/loaded_guide.rs:362`) and `fn gauss_legendre01` (`crates/geode-core/src/assembly/electrostatic_dual.rs:1676`) are private. Its one time stepper (`driven/transient.rs`) is a linear second-order generalized-alpha stepper. No heat equation. | 2-D/3-D field solves, taken by a pinned reference rather than re-implemented |
+| lindhard (sibling engine) | MIT (`LICENSE`, "Copyright (c) 2026 Two AM Logic, Inc", read at the pinned commit) | `c0eb1da7d6a1f3dfb376c8f761cddd2c91b5ae05` | Public: `lindhard::rng` (`stream`, `run_particles`), `tally`, `constants`, `units`, and `ion::scattering::theta_quadrature`. Crate-private only: Gauss-Legendre (`electron/elastic.rs:530` `fn gauss_legendre`, `electron/inelastic/quadrature.rs:35` `GaussLegendre`) and `bisect_switch` (`electron/inelastic/full_penn.rs:231`, a predicate switch point, not a function root). No ODE stepper, scalar root finder, or heat/radial solver. | Counter-based random streams, determinism tests, Monte Carlo tally layout |
+
+These are the **only** pins. Design notes cite this table and do not record
+their own commit for either engine. The "Exports" column is a claim about the
+pinned commit, from reading its source (names and module contents, not a
+proof of absence in every file). Changing a pin means re-reading each engine
+at the new commit, updating this row, and re-checking every note that relies
+on an "exports" claim.
 
 Porting from a Tier A source is allowed. Keep the upstream copyright notice,
 add the source to `THIRD_PARTY_LICENSES.md`, and put a comment at the port
