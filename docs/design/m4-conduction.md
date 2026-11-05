@@ -1,0 +1,376 @@
+# M4 design note: pre- and post-breakdown conduction
+
+Status: design note for milestone M4 (`docs/roadmap.md`). No code accompanies
+it. It fixes the model set, the regimes, the interfaces to M1 and M3, and the
+implementation issues, so that no model is chosen by accident while coding.
+
+## Verification status of the citations
+
+`docs/roadmap.md` requires each citation to be checked against the paper
+before it is relied on. **That check has not been done for this note.** The
+equations below are the standard textbook forms, written out here so a
+reviewer can follow them, and the derivations are short enough to redo. Each
+source in the tables is marked:
+
+- `unverified`: named in the roadmap reading list or issue, paper not yet read
+  against this note.
+- `unverified, added`: not in the roadmap reading list; added here because the
+  standard form is usually attributed to it.
+
+The first implementation issue to use a model checks its paper and changes the
+mark. Until then the marks stand and a parameter is not "literature".
+
+## 1. Scope and conventions
+
+- SI units internally. Fields `F` in V/m, energies in J (eV at the interface
+  of the parameter type), currents in A, current density `J` in A/m².
+- `F > 0` means electrons are injected from the cathode (the electrode at lower
+  potential) and flow towards the anode. Current is reported positive for
+  electron flow in that direction; the sign of the terminal current is fixed
+  at the stack-I–V level (section 7).
+- One **column** is the stack along `z` over one lateral cell of area `a0²`
+  (cell size `a0` from M1). Conduction is computed per column and columns are
+  independent in parallel (no lateral current in M4). This is the same grid as
+  M1's lattice, so a defective cell belongs to exactly one column.
+- `φ_B` is the barrier height at the injecting interface, `m_ox` the oxide
+  effective mass, `ε` the permittivity, `t_ox` the thickness, `T` the
+  temperature.
+
+## 2. Pre-breakdown mechanisms
+
+Each model gives the current density of a defect-free column unless noted.
+
+### 2.1 Fowler–Nordheim tunnelling
+
+Equation (triangular barrier, WKB, zero temperature):
+
+```
+J_FN = A · F² · exp(−B / F)
+A = q³ · m0 / (16 π² ħ · m_ox · φ_B)      (φ_B in J)
+B = 4 · sqrt(2 · m_ox) · φ_B^(3/2) / (3 · ħ · q)
+```
+
+Regime: the barrier is triangular only when `q·V_ox > φ_B`, i.e. the average
+field `F > φ_B / (q · t_ox)`. Below that the electron exits through the far
+interface and the barrier is trapezoidal (section 2.2). Thin films
+(`t_ox` of a few nm) are in the direct regime over most of their working range.
+
+| Parameter | Role | Source |
+|---|---|---|
+| `φ_B` | injecting barrier | `assumed` until a sourced value is chosen per material system |
+| `m_ox` | tunnelling effective mass | `assumed` (also fit-dependent; do not treat as a constant) |
+| `ħ`, `q`, `m0` | constants | CODATA, via the parameter type (M0) |
+
+Source: Fowler and Nordheim, Proc. R. Soc. A 119, 173 (1928); `unverified,
+added`. The form above is the usual statement of that result for a
+solid-state barrier, e.g. in Lenzlinger and Snow, J. Appl. Phys. 40, 278
+(1969); `unverified, added`.
+
+### 2.2 Direct tunnelling
+
+Equation (Tsu–Esaki, WKB transmission, finite temperature), for a barrier
+profile `U(z)` that may be trapezoidal or multilayer:
+
+```
+J_DT = (q · m_t · k_B · T) / (2 π² ħ³) · ∫ T(E_z) · ln[ (1 + e^{(E_F − E_z)/k_B T})
+                                                  / (1 + e^{(E_F − E_z − qV)/k_B T}) ] dE_z
+T(E_z) = exp( −2 ∫_{z1}^{z2} κ(z, E_z) dz ),   κ = sqrt(2 m_ox(z) (U(z) − E_z)) / ħ
+```
+
+`m_t` is the electrode's transverse effective mass; `z1, z2` are the
+classical turning points, or the interfaces where the electron is above the
+barrier. Regime: any `F`, but it is the controlling mechanism where
+`q·V_ox < φ_B`. At high field the integral tends to the FN result, and that
+crossover is a verification target (section 6).
+
+WKB ignores reflection at interfaces and above-barrier oscillations, so it is a
+reduced-order model. Its error against the exact Airy-function solution of a
+trapezoidal barrier is part of the verification plan, not assumed small.
+
+| Parameter | Role | Source |
+|---|---|---|
+| `φ_B(z)`, `m_ox(z)` per layer | profile | `assumed` per layer until sourced |
+| `E_F`, `m_t` | electrode | `assumed` |
+| `U(z)` | potential profile | from M3 (section 5) |
+
+Source: Tsu and Esaki, Appl. Phys. Lett. 22, 562 (1973); `unverified, added`.
+Simmons, J. Appl. Phys. 34, 1793 (1963), is the analytic alternative;
+`unverified, added`, and not planned unless WKB proves too slow.
+
+### 2.3 Poole–Frenkel emission
+
+Equation (field-lowered emission from a Coulombic trap, the form that gives
+this project its name):
+
+```
+J_PF = q · μ · N_c · F · exp[ −q (φ_T − sqrt(q F / (π ε_PF))) / (k_B T) ]
+```
+
+`φ_T` is the trap depth below the conduction band, `ε_PF` the permittivity
+seen by the emitted electron (the high-frequency, optical value), `μ` the
+mobility and `N_c` the effective density of states. The barrier lowering is
+`β_PF · sqrt(F)` with `β_PF = sqrt(q³ / (π ε_PF))`. Regime: bulk-limited, thermally activated, so it matters at
+elevated temperature and moderate field, where tunnelling is small. Some
+authors halve the lowering for traps that are neutral when filled; the note
+leaves the factor as an explicit named switch, not a hidden constant.
+
+| Parameter | Role | Source |
+|---|---|---|
+| `φ_T` | trap depth | `assumed` |
+| `ε_PF` | optical permittivity | `assumed` |
+| `μ N_c` | prefactor (one fit parameter, not two) | `assumed` |
+| native trap density | sets whether PF is present with zero generated defects | `assumed` |
+
+Source: Frenkel, Phys. Rev. 54, 647 (1938); `unverified`.
+
+### 2.4 Trap-assisted tunnelling (stress-induced leakage current)
+
+Defects generated by stress (M1's defective cells) add a two-step path:
+an electron tunnels from the cathode to a trap and then from the trap to the
+anode. For one trap at depth `z_t` and energy `E_t`:
+
+```
+ν_in  = ν0 · exp( −2 ∫_0^{z_t} κ(z, E_t) dz )          (cathode → trap)
+ν_out = ν0 · exp( −2 ∫_{z_t}^{t_ox} κ(z, E_t) dz )     (trap → anode)
+i_trap = q · ν_in · ν_out / (ν_in + ν_out)             (elastic, occupancy-limited form)
+```
+
+The current of a column is the sum over its defective cells, with the trap
+placed at the cell centre `z_t = (k + 1/2) · a0` for layer `k`, and one trap
+per defective cell. Regime: low field, where it sets the leakage rising
+with stress; it saturates when the series of two tunnel steps is limited by
+the slower step. With `N_t` generated defects in the column the leakage is
+linear in `N_t` to first order, because the traps are independent channels.
+That is the model-level meaning of "leakage rising with defect density" (see
+section 4).
+
+The form is the usual elastic two-step picture. Inelastic (phonon-assisted)
+steps add an energy-loss term and are **out of scope** here; they are listed
+as an open question (section 9).
+
+| Parameter | Role | Source |
+|---|---|---|
+| `E_t` | trap energy | `assumed` |
+| `ν0` | attempt frequency | `assumed` |
+| `κ` profile | as in 2.2 | as in 2.2 |
+| defect positions | cells | M1 (section 5) |
+
+No single source is named: choosing one is the first task of the TAT
+implementation issue (#15), which must verify it before the equation is
+coded.
+
+## 3. Post-breakdown conduction
+
+### 3.1 Quantum point contact model
+
+After breakdown, the conductive path is a narrow constriction. Model it with
+the Landauer formula with `N` conducting modes and a logistic transmission
+for a smooth barrier of effective height `Φ` and curvature `α`:
+
+```
+T(E) = 1 / (1 + exp(−α (E − Φ)))
+I_QPC(V) = (2 q N / (h α)) · ln[ (1 + e^{α (E_F − Φ + qV/2)}) / (1 + e^{α (E_F − Φ − qV/2)}) ]
+```
+
+(Zero temperature, symmetric bias split; the integral of a logistic
+transmission is closed form.) The spot is in series with a resistance `R_s`
+(electrodes and the access region), so the voltage across the contact is
+`V_c = V − I · R_s`, solved for `I` by bracketed root finding. The
+widely used simplified form in this family is
+`I = I0 · sinh(α (V − I R_s))`; whether it is the same function as the
+equation above, and under which condition, is **not claimed** here and is
+checked against the paper in the QPC implementation issue (#16).
+
+Regime: low conductance (`G` of order the conductance quantum
+`G0 = 2q²/h` times a few) with a nonlinear I–V.
+
+| Parameter | Role | Source |
+|---|---|---|
+| `N` | number of modes | `assumed` |
+| `Φ`, `α` | barrier height and curvature | `assumed` |
+| `R_s` | series resistance | `assumed` |
+
+Source: Miranda and Suñé, Microelectron. Reliab. 44, 1 (2004); `unverified`.
+
+### 3.2 Soft versus hard breakdown
+
+Soft breakdown is a low-conductance, nonlinear, noisy post-breakdown state;
+hard breakdown is a high-conductance, nearly ohmic state with larger
+damage (Lombardo et al., J. Appl. Phys. 98, 121301 (2005); `unverified`).
+
+M4 needs only a **selector** that picks the post-breakdown model from the
+state of the spot, and takes the *transition* between them as an input from M5
+(growth of the spot is M5, #12). The selector is the spot's small-signal
+conductance relative to `G0`:
+
+```
+regime = Soft  if  G_spot < g_c · G0     (QPC applies)
+         Hard  otherwise                 (ohmic spot: I = V / (R_spot + R_s))
+```
+
+`g_c` is a threshold with no sourced value: it is `assumed` and exposed as a
+parameter. The ohmic hard-breakdown model has one parameter, `R_spot`, which
+M5 produces; M4 treats it as an input. Whether the paper gives a better
+criterion than a conductance threshold is the first thing the QPC issue checks.
+
+## 4. Combined I–V
+
+**Before breakdown.** For each column `c`:
+
+```
+J_c(V) = J_FN/DT(V) + J_PF(V) + J_TAT(V; defects of c)
+I(V)   = Σ_c a0² · J_c(V)
+```
+
+The channels are **added** (parallel mechanisms through the same area), which
+is a deliberate approximation. FN/DT are one mechanism (the direct integral of
+2.2 contains FN, so the closed form 2.1 is used only as a check, never added to
+2.2). PF and TAT are separate defect-mediated channels. Double counting
+between them (a trap may be both a PF centre and a TAT centre) is an
+accepted error, recorded in section 9. The alternative, a regime switch by
+field, would put a discontinuity in `I(V)`, which a root-finder dislikes, so it
+is rejected.
+
+**What "leakage rising with defect density" means.** The input is the list of
+defective cells per column (M1). Zero generated defects gives `J_TAT = 0` and
+the stack reduces to the background `J_FN/DT + J_PF` (with native traps). Each
+added defect adds an independent TAT channel, so `I` rises with defect count
+`k` and, at low density, linearly in it. That is the testable statement for the
+M4 done-when ("a stressed sample shows leakage rising with defect density").
+
+**At breakdown.** The event is supplied by M1 (the breakdown path exists once
+a cluster connects the electrodes). The spot is a new channel *in parallel with
+the intact columns*:
+
+```
+I(V) = Σ_{c not in spot} a0² · J_c(V) + I_spot(V)
+```
+
+where `I_spot` is `I_QPC` (soft) or the ohmic form (hard), with `R_s`. That
+makes the step at breakdown: the current jumps by `I_spot(V)` at the breakdown
+voltage, with no change in the other columns. How long the step takes, and
+how the spot then grows, is M5. The time axis comes from M2.
+
+**Drive modes.** Voltage-driven: `I(V)` is evaluated directly. Current-driven
+(or compliance-limited): find `V` with `I(V) = I_target` by bracketed root
+finding on a monotone `I(V)`. Both are used by the stack-I–V issue (#18).
+
+## 5. Inputs from M1 and M3
+
+M4 states what it needs. Where an upstream issue has not fixed a type, this
+section says so and does not invent that side.
+
+**From M1 (#5), required:**
+
+1. The cell size `a0`, the layer count `n`, and the lateral cell grid, so
+   each defective cell has a column and a layer index `(ix, iy, k)`.
+2. The set of defective cells at the time of evaluation (not only at
+   breakdown), so leakage can be evaluated along a stress history.
+3. The breakdown path as an ordered list of cells, and whether breakdown has
+   occurred. #5 specifies the path (a shortest path with a fixed neighbour
+   order) and the defect count at breakdown; it does **not** yet fix a Rust
+   type, nor a way to read the defect set at an arbitrary time. M4 requires
+   both; whichever #5 chooses, M4 adapts to it. It does not define them.
+
+**From M3 (#10), required:**
+
+1. The potential energy profile `U(z)` along each column, in J, including the
+   applied voltage. For a 1-D stack this follows from the per-layer fields
+   (continuity of normal `D`, `ε_i F_i = const`), plus the band offset at each
+   interface. The offsets are M4 parameters (`assumed`), not M3 outputs.
+2. For a non-uniform geometry, the field per cell (so each column sees its own
+   `U(z)`). #10 is a fitness check of geode-fem and has not fixed this
+   interface; M4 needs "the field at the centre of each cell" and says so
+   without choosing the sampling method.
+3. Space charge from trapped electrons (optional self-consistency) is **not**
+   needed by M4 and is out of scope.
+
+## 6. Verification plan, per mechanism
+
+Every reference characteristic is computed from the published formula in the
+test, never read from a simulator's output (`CONTRIBUTING.md`, Tier B/C).
+
+| Mechanism | Must reproduce | Reference computed from |
+|---|---|---|
+| FN | `ln(J / F²)` against `1/F` is a straight line with slope `−B` | the closed form (2.1) |
+| Direct tunnelling | agrees with the exact transfer of a trapezoidal barrier within a stated tolerance; tends to FN as `qV_ox` rises past `φ_B` | Airy-function transmission for a linear potential (analytic) and 2.1 |
+| Poole–Frenkel | `ln(J / F)` against `sqrt(F)` is a straight line with slope `β_PF / (k_B T)` | the closed form (2.3) |
+| TAT / SILC | linear in `N_t` at low density; zero at `N_t = 0`; saturation at the slower step | the closed form (2.4) |
+| QPC | for `α → ∞`, conductance steps by `G0` per mode; I–V odd in `V` | the closed form (3.1) |
+| Soft/hard selector | switches exactly at `g_c · G0` | the rule (3.2) |
+| Stack I–V | zero-defect stack equals background; current step at breakdown equals `I_spot` | section 4 |
+
+Edge cases to cover: the direct to FN crossover, a multilayer stack with
+different barriers and masses per layer, `V = 0`, and negative `V`.
+
+## 7. Data and provenance
+
+Every constant or parameter needs a row in `docs/data-provenance.md`
+(created by #4). From this note:
+
+- Physical constants (`q`, `ħ`, `m0`, `k_B`): CODATA, computed or cited.
+- All parameters in sections 2 and 3 are `assumed` at this stage. The
+  implementation issues add rows when they choose values, each cited to a
+  paper or left `assumed`.
+- No measured I–V curve is needed by M4's verification plan. If one is added
+  for validation (M6), it gets a provenance row with its uncertainty.
+
+## 8. Decision: no sibling-engine block is reused ("a block is designed once")
+
+Checked on 2026-11-05 against local clones of the sibling engines, by reading
+their sources (both MIT):
+
+- **`lindhard`** (`c7ece93f`) has Gauss–Mehler quadrature and a bracketed
+  bisection, but both live inside its ion-scattering module
+  (`lindhard/src/ion/scattering.rs`), specialised to the scattering-angle
+  integral (an inverse-square-root endpoint weight) and not exposed as a
+  general routine. Its counter-based random stream is what M0 (#3) takes, and
+  M4 needs no random numbers.
+- **`geode-fem`** (`9f90ff69`) is a finite-element code; it has a line search
+  in `geode-optimize` but no general 1-D quadrature or root finder, and
+  M3 (#10) evaluates it for field solves only.
+
+Decision: M4 does **not** take a numerical block by reference. Its needs are a
+Gauss–Legendre rule for the WKB integrals and a bracketed root finder for the
+series-resistance and compliance solves. They are a few dozen lines each with
+analytic tests. Taking a dependency for them would pull in an engine for an
+endpoint-weighted rule that does not fit, so building them locally (in the
+interface issue, #13) is the smaller departure. If a sibling later publishes a
+general routine, M4 switches to it by pinned reference. This is a written
+decision as `CLAUDE.md` requires; it is not an accident.
+
+Constants (`q`, `ħ`, ...) come from the M0 parameter type (#4) and are not
+re-listed here.
+
+## 9. Open questions
+
+1. TAT: the exact form (elastic only, as here, versus phonon-assisted steps)
+   and the choice of source. Decided in #15.
+2. Double counting between PF and TAT in a defect-containing column (section 4).
+3. Whether the QPC logistic-transmission form and the `sinh` form coincide
+   (section 3.1), and whether the paper gives a better soft/hard criterion
+   than a conductance threshold (section 3.2). Decided in #16.
+4. Interface from M1: how to read the defect set at an arbitrary time
+   (section 5). Needs agreement when #5 lands.
+5. Whether WKB is accurate enough for the thinnest stacks of interest, or the
+   exact transfer-matrix result is needed for the DT channel (section 2.2).
+   The verification plan measures it.
+6. Sign and direction conventions for negative bias (section 1): fixed at the
+   stack-I–V level (#18).
+7. `docs/architecture.md` does not exist yet (#4); link this note from it later.
+
+## 10. Implementation issues
+
+All filed at `loom:triage`. Dependencies are blocking unless stated.
+
+| # | Title | Scope | Depends on |
+|---|---|---|---|
+| #13 | M4: Conduction interface, stack description and numerical helpers | Stack and potential-profile types, the conduction trait, local Gauss–Legendre and root finder, with tests | #2, #4 |
+| #14 | M4: Pre-breakdown mechanisms: Fowler–Nordheim, direct tunnelling, Poole–Frenkel | Sections 2.1 to 2.3 with their reference tests | #13, #4 |
+| #15 | M4: Trap-assisted tunnelling through generated defects (SILC) | Section 2.4; reads M1's defect set | #5, #13, M3 1-D stack solver issue (filed from #10) |
+| #16 | M4: Post-breakdown conduction: quantum point contact model and regime selector | Section 3 | #5, #13 |
+| #18 | M4: Stack I–V before, during and after breakdown | Section 4; drive modes; done-when test | #13, #14, #15, #16 |
+
+The small mechanisms (FN, DT, PF) are batched into one issue (#14) as the
+issue asked; TAT and QPC get their own because each has an open question that
+needs a source check.
