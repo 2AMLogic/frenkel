@@ -143,7 +143,7 @@ in [`docs/design/m7-growth.md`](design/m7-growth.md).
   probability proportional to `E^η` at the boundary cells (dielectric
   breakdown model, Niemeyer, Pietronero and Wiesmann 1984).
 - An optional threshold field and finite channel conductivity (Wiesmann and
-  Zeller 1986), using the conducting-path solve.
+  Zeller 1986), as a per-cell coefficient on the same lattice stencil solver.
 - The field is re-solved after every growth step, by a lattice stencil solver
   in frenkel scoped to this loop (a written decision in the design note).
 - Stopping on contact with any conductor, or on a set energy, charge or step

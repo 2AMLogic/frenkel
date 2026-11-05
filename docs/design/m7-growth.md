@@ -22,13 +22,14 @@ cites them and records no commit of its own.
 | 2 | Per-step field solve | A lattice stencil solver in frenkel, **written decision** (second solver), scoped to the growth loop only |
 | 3 | Randomness | `lindhard::rng::stream(seed, index)`, one stream per growth step, `index = (sample << 32) \| step`; no new RNG |
 | 4 | Model forms | P ∝ E^η at boundary cells; optional threshold field and finite channel conductivity |
-| 5 | Sub-issues | Depends on #5, #58, #57, #61; none blocks this note |
+| 5 | Sub-issues | Depends on #5, #57, #61; #58 is not a dependency (§2); none blocks this note |
 
 ## 1. Tag, and order relative to M6
 
 **Recommendation: tag `M7`, listed after M6 in `docs/roadmap.md`, and M6's
 release does not wait on M7.** M7 needs M0 (random streams, parameter type),
-M1 (the cell lattice, #5), M3 (fields) and the conducting-path solve (#58). It
+M1 (the cell lattice, #5) and M3 (fields). It does not need the
+conducting-path solve (#58); see §2, "One owner". It
 reads M5's progressive-breakdown picture but does not need M5's thermal model
 to be finished: growth here is field-driven only.
 
@@ -49,8 +50,9 @@ DBM re-solves the field after every growth step. In the lattice form, the
 potential `φ` satisfies the discrete Laplace equation on the free cells, with
 `φ` held at each electrode's bias and at the grown path. The path is itself a
 conductor: it is equipotential in the ideal-conductor limit, and in the
-finite-conductivity case (#58) it carries `∇·σ∇φ = 0` inside the grown region
-with a conductivity `σ_ch`. The per-step solve therefore changes its
+finite-conductivity case it carries `∇·σ∇φ = 0` inside the grown region
+with a conductivity `σ_ch`, solved by this same stencil solver (see "One
+owner" below). The per-step solve therefore changes its
 **operator** (which cells are pinned, or which cells carry `σ_ch`), not just
 its right-hand side. A step adds one cell to the set.
 
@@ -114,6 +116,42 @@ Rejected: reusing `geode-fem` for the per-step solve. It would work on a
 Kuhn-split slab with the grown cells pinned, but it re-factorizes every step,
 adds a 3-D mesh for a 2-D problem, and ties the growth core to the M3
 dependency conditions.
+
+### One owner for `∇·(c∇u) = s` (reconciling #58 and #60)
+
+Three places specify a solve of the same operator: the stencil solver above
+(`c = σ`, pinned set growing), #58 (`∇·σ∇φ = 0` in a partly broken region)
+and #60 (steady `−∇·(κ∇T) = q`, on the field-map mesh). They differ in
+coefficient, mesh and consumer, not in the operator. The decision, by
+consumer:
+
+1. **Growth loop, finite channel conductivity: the stencil solver, with a
+   per-cell coefficient.** The solver already takes harmonic-mean face
+   coefficients, so `σ_ch` in the grown cells is a coefficient field on the
+   same solver, not a second solver. #58's solve is **not** a dependency of the
+   growth loop. (This is option (a) of #69: one lattice solver, finite `σ`
+   handled in it.)
+2. **#58 as filed (a broken region in the device-geometry field map):** stays
+   on `geode-fem`, where the device field map lives. It is not built for the
+   growth loop, and it must not grow a lattice mode. If the lattice and the
+   field-map mesh later turn out to be the same grid, #58 for the lattice case
+   is the stencil solver and nothing new is written. Whether
+   `assemble_electrostatic` serves the conducting path stays **[unchecked]**
+   (not run); #58's own design step settles it.
+3. **#60 steady heat:** the stencil solver is the *same operator* with `κ` for
+   `c`, so it must not be re-implemented. It can serve #60 only if the heat
+   problem is on the lattice grid; #60 wants the field-map mesh. That is the
+   open point and it is **not settled here**: M7's reasons against `geode-fem`
+   (re-factorizing per step, a 3-D mesh for a 2-D problem) are about a solve
+   repeated every growth step and need not apply to one heat solve. #60's
+   design step decides between "stencil solver with `κ`" and "`geode-fem` on
+   the field-map mesh", and records the reason; it must not add a third solver.
+   The transient part (mass matrix, time stepper) is outside this note.
+
+The interface requirement that follows: the stencil solver takes a
+coefficient per cell (or face) and a source, not `σ` by name, so the same
+code can carry `κ`. The implementation issue for the solver names it
+accordingly.
 
 ### If geode-fem gap 3 does not land
 
@@ -193,7 +231,7 @@ provenance row when it first gets a value.**
   which the implementation issue does before it uses them.
 - A cell is a candidate only if its field exceeds the threshold `E_c` when a
   threshold is set; with finite `σ_ch`, the grown path is a conductor in the
-  solve (#58), so the field at the tip is reduced along the path.
+  solve (the stencil solver, §2), so the field at the tip is reduced along the path.
 
 Rejected: building an anisotropic or time-dependent growth law (a rate per
 cell) now. The roadmap needs the published model first, and a rate law is
@@ -221,7 +259,7 @@ is flagged in the roadmap as to be re-checked against the primary source.
 | Issue | Role for M7 | Needed by |
 |---|---|---|
 | #5 (M1 cell lattice, defect generation and percolation detection) | The lattice the growth runs on, and the first-connection state it starts from | the stencil solver and the growth loop |
-| #58 (partly broken region as a finite-conductivity conductor in the field solve) | The `∇·σ∇φ = 0` inside the grown path; the path's resistance | finite channel conductivity; the resistance record |
+| #58 (partly broken region as a finite-conductivity conductor in the field solve) | Not a dependency of the growth loop. Finite `σ_ch` in the grown path is a coefficient on the stencil solver (§2, "One owner"). #58 stays the device-geometry (`geode-fem`) case | nothing in M7 |
 | #57 (multi-electrode bias and floating conductors) | Per-conductor bias and the floating constraint (§2) | the three-conductor done-when |
 | #61 (per-conductor bias schedules) | Bias that changes during a run | the bias-schedule statistics |
 
