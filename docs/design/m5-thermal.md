@@ -404,6 +404,11 @@ Decisions:
   electromagnetic assembly and a transient EM integrator, but no heat equation,
   so option C would need a new physics module there as well. That reinforces
   its rejection.
+- **Steady conduction operator**: `-div(kappa grad T) = q` is the operator
+  `div(c grad u) = s` that `docs/design/m7-growth.md` §2 ("One owner")
+  assigns to a single lattice stencil solver with a per-cell coefficient. Any
+  heat solve (#60) either reuses that solver with `kappa` for `c` or runs on
+  the field-map mesh with a stated reason; it does not add a third solver.
 - **Random streams**: none needed. M5 is deterministic once the spot is formed.
 - **Tier A table** in `CONTRIBUTING.md`: the single home of both pins and
   license reads. This note adds none.
