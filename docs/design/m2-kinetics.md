@@ -273,7 +273,8 @@ separable laws, `Γ(t)`.
 Held fixed throughout: temperature, ramp rate or current/voltage setpoint. The
 quantity allowed to move when defects change conduction is stated per mode
 above. Compliance current (the limit that matters after breakdown) belongs to
-M5.
+M4's circuit (the clamp solve) and M5 (its effect on the final spot
+resistance); see `docs/design/m4-conduction.md` section 4.
 
 ## 7. Extrapolation to use conditions
 

@@ -182,6 +182,11 @@ and that table row should record it.
 
 Implementation: [#34](https://github.com/2AMLogic/frenkel/issues/34).
 
+This solver is the single owner of the layer geometry and dielectric data
+(`t_i`, `eps_i`) and of the per-layer field. The M4 conduction code reuses its
+layer type and its fields and adds only the affinity offset and effective mass
+(`docs/design/m4-conduction.md`, section 11).
+
 A stack of `N` layers between two planar electrodes. Layer `i` has thickness
 `t_i` and relative permittivity `eps_i`. Take `x` normal to the layers, the
 electrode at `x = 0` at potential `V` and the electrode at `x = L = sum t_i`
