@@ -1,0 +1,248 @@
+# M7 design note: field-driven growth of the breakdown path
+
+Status: written for issue #62 (parent: #59). Roadmap: `docs/roadmap.md`,
+milestone M7.
+
+M1–M5 say when breakdown happens and what the broken spot does electrically
+and thermally. M7 adds where the damage goes after the first connection: the
+broken region grows cell by cell on the percolation lattice, each step driven
+by the local field, in the published dielectric-breakdown-model (DBM) form.
+This note fixes the design decisions before any growth code. Each decision has
+one recommendation and one `Rejected:` line.
+
+Source marks follow `CONTRIBUTING.md`, "Citation marks". The pins for
+`lindhard` and `geode-fem` are the Tier A rows of `CONTRIBUTING.md`; this note
+cites them and records no commit of its own.
+
+## Summary
+
+| # | Decision | Recommendation |
+|---|---|---|
+| 1 | Tag and order | `M7`, after M6 in numbering; M6's release does **not** wait on it |
+| 2 | Per-step field solve | A lattice stencil solver in frenkel, **written decision** (second solver), scoped to the growth loop only |
+| 3 | Randomness | `lindhard::rng::stream(seed, index)`, one stream per growth step, `index = (sample << 32) \| step`; no new RNG |
+| 4 | Model forms | P ∝ E^η at boundary cells; optional threshold field and finite channel conductivity |
+| 5 | Sub-issues | Depends on #5, #58, #57, #61; none blocks this note |
+
+## 1. Tag, and order relative to M6
+
+**Recommendation: tag `M7`, listed after M6 in `docs/roadmap.md`, and M6's
+release does not wait on M7.** M7 needs M0 (random streams, parameter type),
+M1 (the cell lattice, #5), M3 (fields) and the conducting-path solve (#58). It
+reads M5's progressive-breakdown picture but does not need M5's thermal model
+to be finished: growth here is field-driven only.
+
+M6 is the interface-and-release milestone and its scope is fixed (the issue
+rules out changes to M1–M6). M7 is a model family on top of the M1 core. It
+can proceed in parallel with M6. The M6 CLI and validation suite pick it up
+through an input-schema addition when M7 lands, not through a change to M6's
+"done when".
+
+Rejected: renumbering so growth sits before the release milestone. It renames
+M6 in every existing issue title and design note, for no technical gain.
+
+## 2. Field solve on the lattice
+
+### What the growth loop needs
+
+DBM re-solves the field after every growth step. In the lattice form, the
+potential `φ` satisfies the discrete Laplace equation on the free cells, with
+`φ` held at each electrode's bias and at the grown path. The path is itself a
+conductor: it is equipotential in the ideal-conductor limit, and in the
+finite-conductivity case (#58) it carries `∇·σ∇φ = 0` inside the grown region
+with a conductivity `σ_ch`. The per-step solve therefore changes its
+**operator** (which cells are pinned, or which cells carry `σ_ch`), not just
+its right-hand side. A step adds one cell to the set.
+
+### What was read at the pins
+
+- `geode-fem`: `assembly/electrostatic.rs`, `ElectrostaticSystem::solve`
+  factorizes the reduced stiffness with faer's sparse LU on every call
+  (`self.k.as_ref().sp_lu()`). The refold variant reuses the assembled `K`
+  and re-applies only changed *pinned values* (as the capacitance extraction
+  drives it). That matches `m3-fields.md` gap 3. The mesh is tetrahedral (gap
+  1: no public 2-D path). `assemble_electrostatic` takes a scalar `eps_r` per
+  tet; `∇·σ∇φ = 0` has the same form with `σ` in place of `eps0·eps_r`, so
+  an assembly call could in principle serve the conducting path. This was read,
+  not run.
+- `geode-fem` `solver/ksp.rs`: Krylov solvers exist for the complex-symmetric
+  driven system (COCG). `solver/iterate.rs` holds generic convergence-loop
+  combinators. Neither is a real-SPD Laplace solve on a regular lattice that
+  accepts a changing pinned set. This is a claim about names and module docs at
+  the pin, not a proof of absence in every file.
+- `lindhard`: no Laplace, lattice-field or DBM code (searched for `laplace`,
+  `poisson`, `lattice`, `stencil`, `dbm`; the only hits are an atomic-physics
+  Poisson density in `lindhard-cli` and crystal-lattice fields in a BCA tally,
+  neither a field solver).
+
+### Decision
+
+**Recommendation: a lattice stencil solver in frenkel, as a written second
+field solver, narrowly scoped.** It solves the 5-point (2-D) or 7-point (3-D)
+discrete Laplace (or `∇·σ∇φ = 0`, with harmonic-mean face coefficients) on the
+cell lattice from #5, with a pinned-set that grows. Scope:
+
+- It is used for the **growth loop only**. Device-geometry fields stay with
+  `geode-fem` per `m3-fields.md`; M7 takes those as inputs (boundary values
+  and the layer permittivities as a background) and does not re-solve them
+  per step.
+- It owns no mesh generation and no general geometry: the lattice is the
+  percolation lattice.
+- Each step warm-starts from the previous potential. The change per step is
+  local to the new cell, which is the property that makes a stencil iteration
+  cheap and a fresh sparse factorization not.
+- A fixed summation and sweep order (a deterministic iteration, for example a
+  red-black ordering with fixed-order residual reductions, chosen in the
+  implementation issue) so the result does not depend on thread count.
+
+Reasons, each of which stands without the others:
+
+1. The operator changes every step (pinned set grows), so even a reusable
+   factorization (gap 3) does not give reuse: the refold path only handles
+   changed pinned *values*. This is why the decision does **not** depend on
+   gap 3.
+2. The geometry is a regular lattice that already exists (#5); tetrahedral
+   meshing it adds the meshing step and about 6× the elements for a 2-D case
+   (gap 1 workaround) for no accuracy benefit at lattice resolution.
+3. The dependency cost of `geode-fem` (gap 4: 242 crates, 3 min cold build, one
+   MPL-2.0 crate) is a condition on taking it for M3. M7 should not make it
+   a condition on the growth loop too.
+
+Rejected: reusing `geode-fem` for the per-step solve. It would work on a
+Kuhn-split slab with the grown cells pinned, but it re-factorizes every step,
+adds a 3-D mesh for a 2-D problem, and ties the growth core to the M3
+dependency conditions.
+
+### If geode-fem gap 3 does not land
+
+Nothing in this note changes. The decision above does not use gap 3 (reason
+1). Gap 3 affects only the optional trapped-charge loop in M3 (`m3-fields.md`
+gap list), which is unrelated to growth. If gap 3 lands *and* upstream also
+offers a cheap update for a changed pinned set (not just changed values),
+revisit this decision in a new written note; do not drift into using both.
+
+### Compatibility with multi-conductor bias (#57)
+
+Bias at several electrodes is a Dirichlet value per electrode, which the
+stencil solver supports directly. A **floating** conductor has an unknown
+potential fixed by zero net charge; in the stencil form that is a constraint
+across the cells of that conductor (a rank-one coupling, handled with the
+conductor's potential as one extra unknown). #57 owns that constraint. This
+note only requires the solver interface to expose per-conductor pinned values
+and per-conductor charge, so #57's floating case can be added without changing
+the growth loop. Whether the grown path joins a floating conductor's
+equipotential when it touches it is part of the model-form decision in §4.
+
+## 3. Randomness
+
+**Recommendation: use `lindhard::rng::stream(seed, index)` (ChaCha8; the
+seed is the key and `index` the stream id, pinned in `CONTRIBUTING.md`). No
+new RNG.**
+
+Mapping of a growth step's draw to an index, so that the result depends on
+`(seed, sample, step)` and on nothing else:
+
+- One Monte Carlo sample (one run of the growth model) has an index `s`.
+- Growth step `k` of sample `s` draws from `stream(seed, (s << 32) | k)`. It
+  takes **one** uniform draw (`lindhard::rng::uniform`) and picks the new cell
+  by inverting the cumulative growth probability over the boundary cells,
+  taken in a fixed (lexicographic lattice index) order.
+- The stream is created fresh for each step; no generator state is carried
+  from step to step. The draw therefore does not depend on how steps are
+  scheduled, and a run can be resumed from any step.
+- Samples are spread over threads with the per-sample driver pattern of
+  `lindhard::rng::run_particles` (fixed chunk size, chunk tallies merged in
+  chunk order). The per-step stencil solve uses a fixed sweep and reduction
+  order (§2), so floating-point results are bit-identical across thread
+  counts, which is the tested invariant in `CLAUDE.md`.
+- Limits: fewer than 2^32 samples and fewer than 2^32 steps per sample. The
+  implementation checks both and errors out rather than wrapping.
+- Index ranges shared with other draws (for example defect generation) must
+  not overlap; the implementation issue checks this against the M0 stream
+  convention (#3).
+
+Rejected: one stream per sample with state carried across steps. It is
+simpler, but it makes the draw at step `k` depend on every earlier draw, so
+a resumed or replayed run must replay from step 0, and it breaks the
+"keyed on (seed, index)" rule of `CONTRIBUTING.md`.
+
+## 4. Model forms
+
+**Recommendation: implement growth probability `P ∝ E^η` at boundary cells
+as the base model, with an optional threshold field and finite channel
+conductivity as the extension. Each is a named parameter with its own
+provenance row when it first gets a value.**
+
+- **Base model.** The probability of adding boundary cell `i` is
+  `p_i = E_i^η / Σ_j E_j^η`, where `E_i` is the field magnitude at that cell
+  (the potential difference to the grown path divided by the cell size `a0`
+  in the lattice form) and `η ≥ 0`. `η = 1` is the standard case; `η = 0` is
+  Eden-like growth and large `η` is more path-like. Niemeyer, Pietronero and
+  Wiesmann, *Phys. Rev. Lett.* 52, 1033 (1984). **[abstract]** (see below).
+- **Optional threshold and finite channel conductivity.** Wiesmann and Zeller,
+  *J. Appl. Phys.* 60, 1770 (1986). **[abstract]** for the existence of a
+  breakdown voltage and a region of stable prebreakdown structures. The issue
+  attributes a finite channel conductivity to this paper as well; the abstract
+  seen does not confirm that. That part is **[unchecked]**. Neither paper's
+  equations are used here; the model forms above are the standard textbook
+  statement of DBM, to be re-derived and checked against the paper before the
+  implementation issue uses them.
+- A cell is a candidate only if its field exceeds the threshold `E_c` when a
+  threshold is set; with finite `σ_ch`, the grown path is a conductor in the
+  solve (#58), so the field at the tip is reduced along the path.
+
+Rejected: building an anisotropic or time-dependent growth law (a rate per
+cell) now. The roadmap needs the published model first, and a rate law is
+a second model family that M2's kinetics interface may already cover.
+
+### Citation verification
+
+Checked on 2026-11-05 through a web search that returned bibliographic
+records and abstracts only. Neither full text was read.
+
+| Citation | Mark | What was checked |
+|---|---|---|
+| L. Niemeyer, L. Pietronero, H. J. Wiesmann, "Fractal dimension of dielectric breakdown," *Phys. Rev. Lett.* 52, 1033 (1984) | **[abstract]** | Journal, volume, first page, year, DOI 10.1103/physrevlett.52.1033 and abstract (simplest nontrivial stochastic breakdown model gives fractal patterns). The issue's "about 1.7" for η = 1 comes from a later comment, not the paper. |
+| H. J. Wiesmann, H. R. Zeller, "A fractal model of dielectric breakdown and prebreakdown in solid dielectrics," *J. Appl. Phys.* 60, 1770 (1986) | **[abstract]** | Journal, volume, first page, year and abstract (breakdown voltage; stable prebreakdown structures). Finite channel conductivity: **[unchecked]**. |
+
+Both are marked, not **[read]**, because no full text was available in this
+session. Per `CONTRIBUTING.md`, the implementation issue upgrades the mark
+before it uses a number from either paper, and takes no equation from an
+**[abstract]** source. They are **not** added to the roadmap's reading list
+(which is for verified citations), and the "about 1.7" target in M7's done-when
+is flagged in the roadmap as to be re-checked against the primary source.
+
+## 5. Sub-issues and dependencies
+
+| Issue | Role for M7 | Needed by |
+|---|---|---|
+| #5 (M1 cell lattice, defect generation and percolation detection) | The lattice the growth runs on, and the first-connection state it starts from | the stencil solver and the growth loop |
+| #58 (partly broken region as a finite-conductivity conductor in the field solve) | The `∇·σ∇φ = 0` inside the grown path; the path's resistance | finite channel conductivity; the resistance record |
+| #57 (multi-electrode bias and floating conductors) | Per-conductor bias and the floating constraint (§2) | the three-conductor done-when |
+| #61 (per-conductor bias schedules) | Bias that changes during a run | the bias-schedule statistics |
+
+The follow-up implementation issues (growth loop, stencil solver, records and
+statistics) are filed after this note merges; this note does not file them.
+
+Records per run, as in #59: which conductors the path connects, its
+resistance, and the step at which each contact formed. Stopping: contact with
+any conductor, or a step, charge or energy limit.
+
+## Open questions
+
+- Whether the lattice solve needs a multigrid or a Krylov method at the lattice
+  sizes the validation uses. The decision in §2 fixes the discretization and
+  the determinism rule, not the iteration; the implementation issue picks it
+  and measures.
+- Whether a contact with a floating conductor merges equipotentials (§2, §4).
+  #57 owns the answer; this note requires only that the solver interface can
+  express it.
+
+## Data provenance
+
+No constant or dataset enters the tree with this note, so there is no row for
+`docs/data-provenance.md` (the file does not exist yet; M0 creates it). The
+first parameter values (`η`, `E_c`, `σ_ch`) get rows in the issues that
+introduce them.
+
+No data tables or code from any closed or copyleft simulator were used.
