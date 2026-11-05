@@ -420,26 +420,14 @@ Every constant or parameter needs a row in `docs/data-provenance.md`
 
 ## 8. Decision: no sibling-engine block is reused; one shared numerics module ("a block is designed once")
 
-Checked on 2026-11-05 against local clones of the sibling engines, by reading
-their sources (both MIT):
-
-- **`lindhard`** (`c7ece93f`) has the two blocks, but none is exported:
-  - a plain Gauss–Legendre rule on `[-1, 1]`: private `fn gauss_legendre`
-    (`lindhard/src/electron/elastic.rs:530`) and `pub(crate) struct
-    GaussLegendre` (`lindhard/src/electron/inelastic/quadrature.rs:35`);
-  - a bisection helper, private `fn bisect_switch`
-    (`lindhard/src/electron/inelastic/full_penn.rs:231`), which locates the
-    switch point of a boolean predicate, not a root of a function;
-  - its public quadrature, `theta_quadrature` (`lindhard/src/ion/scattering.rs`),
-    is Gauss–Mehler specialised to the scattering-angle integral.
-
-  Its counter-based random stream is what M0 (#3) takes, and M4 needs no
-  random numbers.
-- **`geode-fem`** (`9f90ff69`) likewise has private helpers only: `fn bisect`
-  for a function root (`crates/geode-core/src/analytic/loaded_guide.rs:362`)
-  and `fn gauss_legendre01` (`crates/geode-core/src/assembly/electrostatic_dual.rs:1676`).
-  `geode-optimize/src/line_search.rs` is a strong-Wolfe line search, not a
-  root finder. M3 (#10) evaluates geode-fem for field solves only.
+Pins, licenses and what each sibling exports are in the Tier A table of
+`CONTRIBUTING.md`; this note does not record its own. At those pins neither
+sibling exports a Gauss-Legendre rule or a scalar root finder (lindhard has
+both a rule and a bisection helper, geode-fem a bisection and a rule, all
+crate-private; `lindhard`'s public `theta_quadrature` is specialised to the
+scattering-angle integral and `geode-optimize`'s line search is not a root
+finder). Lindhard's counter-based random stream is what M0 (#3) takes, and M4
+needs no random numbers. M3 (#10) evaluates geode-fem for field solves only.
 
 Decision: M4 does **not** take a numerical block by reference. A Gauss–Legendre
 rule and a bracketed root finder exist in the siblings, but as crate-private

@@ -17,10 +17,7 @@ constants used by M2, M3, M4 and M5 live, so that no milestone defines its own
 ## 2. Assessment of the sibling engine's constants module
 
 `lindhard` (MIT, Tier A in `CONTRIBUTING.md`) has a public `constants` module.
-Read at commit `c0eb1da7d6a1f3dfb376c8f761cddd2c91b5ae05`, the pin that
-`m5-thermal.md` section 6 uses. `lindhard/src/constants.rs` and
-`lindhard/src/units.rs` are identical at `c7ece93f`, the commit `m4-conduction.md`
-section 8 names, so the two pins give the same constants.
+Read at the lindhard pin in the Tier A table of `CONTRIBUTING.md`.
 
 | Question | Finding |
 |---|---|
@@ -40,11 +37,9 @@ frenkel's, and it is closed in section 3.
 **Take the values from `lindhard::constants` by the same pinned reference as
 the random streams. Do not write a second table of constants in frenkel.**
 
-1. One pin. M0 pins `lindhard` once (#3) and every milestone uses that pin.
-   `c0eb1da7d6a1f3dfb376c8f761cddd2c91b5ae05` is the one `m5-thermal.md` uses;
-   the constants are identical at the commit `m4-conduction.md` names, so the
-   choice does not change any value. Moving the pin is a decision for the M0
-   issue, not for a milestone.
+1. One pin. M0 pins `lindhard` once (#3), in the Tier A table of
+   `CONTRIBUTING.md`, and every milestone uses that pin. Moving the pin is a
+   decision for the M0 issue, not for a milestone.
 2. #4 owns the **wrapping**, once. The M0 parameter type gets one module (for
    example `frenkel::constants`) that exposes each constant as a parameter
    carrying value (from `lindhard::constants`), unit, source

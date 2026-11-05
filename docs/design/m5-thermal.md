@@ -380,20 +380,12 @@ implicit step. That choice is made in #32.
 
 ## 6. Reuse decision for sub-blocks
 
-The two sibling engines were inspected by reading their license files and
-searching their source for the three blocks M5 needs. The search was for
-function names and module contents, so it shows what is named and exposed, not
-a proof of absence in every file. A first pass of this search missed a time
-stepper in `geode-fem` and was corrected by a second search; both engines'
-contents are described as read.
-
-| Sibling | Pinned commit | License (read at that commit) | Contents relevant here |
-|---|---|---|---|
-| `lindhard` | `c0eb1da7d6a1f3dfb376c8f761cddd2c91b5ae05` | MIT (`LICENSE`, "Copyright (c) 2026 Two AM Logic, Inc") | Modules `constants`, `electron`, `elements`, `geometry`, `input`, `ion`, `material`, `rng`, `tally`, `units`. Counter-based per-particle random streams and tallies (the M2 reuse, #29). A Gauss-Legendre quadrature and panel integrator exists, but only as `pub(crate)` inside its inelastic-scattering code. No ODE stepper, no scalar root finder, no heat or radial solver found. |
-| `geode-fem` | `48fc4fea06ea057a86a3ed1601b0e5bca4f1fa14` (tag `v0.9.0`, the pin chosen for M3 in `docs/design/m3-fields.md`) | MIT (`LICENSE`, "Copyright (c) 2026 Robb Walters") | Electromagnetic finite elements: Nédélec and de Rham elements, eigen and driven solves, an electrostatic assembly, iterative and direct linear solvers, mesh refinement (its "bisect" is tetrahedron edge bisection), and shape and L-BFGS-B / MMA optimisation. One time integrator: `driven/transient.rs`, a generalized-alpha / Newmark-beta stepper for the linear second-order system `M x'' + C x' + K x = f(t)` built from its finite-element matrices (`DrivenOperator`), with the effective matrix factored once. No heat equation, no root finder and no 1-D radial solver found. |
-
-`geode-fem` is taken from `rjwalters/geode-fem`, the repository M3's note names.
-The pin above is the same one, so M3 and M5 do not disagree about it.
+Pins, licenses and what each sibling exports are in the Tier A table of
+`CONTRIBUTING.md`; this note does not record its own. The relevant findings at
+those pins: neither engine has an ODE stepper that fits M5 (geode-fem's
+`driven/transient.rs` is a linear second-order generalized-alpha stepper built
+from finite-element matrices), a scalar root finder, a heat equation or a 1-D
+radial solver. A Gauss-Legendre rule exists in lindhard only as `pub(crate)`.
 
 Decisions:
 
@@ -423,10 +415,8 @@ Decisions:
   so option C would need a new physics module there as well. That reinforces
   its rejection.
 - **Random streams**: none needed. M5 is deterministic once the spot is formed.
-- **Tier A table** in `CONTRIBUTING.md`: the `geode-fem` license is confirmed
-  as MIT at the pinned commit and recorded there by this change. M3's note
-  (`docs/design/m3-fields.md`) lists the same housekeeping, so whichever lands
-  second only needs to confirm the row.
+- **Tier A table** in `CONTRIBUTING.md`: the single home of both pins and
+  license reads. This note adds none.
 
 ## 7. Parameters
 

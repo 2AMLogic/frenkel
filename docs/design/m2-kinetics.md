@@ -26,8 +26,8 @@ implementer opens the cited paper and clears the `[check]` marks for that law.
   `lindhard::rng::run_particles` gives each history its own stream, splits
   histories into chunks whose size does not depend on the thread count, gives
   each chunk its own tally and merges the tallies in chunk order. Its
-  determinism test is `lindhard/tests/determinism.rs`. frenkel takes this by a
-  pinned reference (M0) and does **not** design another stream or driver. A
+  determinism test is `lindhard/tests/determinism.rs`. frenkel takes this by the
+  pinned reference in the Tier A table of `CONTRIBUTING.md` (M0) and does **not** design another stream or driver. A
   frenkel "history" is one oxide sample.
 - **Tally layout.** Integer counts merge exactly; floating-point accumulators
   merge in chunk order. The M2 outputs (`t_BD`, `Q_BD` per sample) are plain
