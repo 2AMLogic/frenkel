@@ -60,7 +60,9 @@ its right-hand side. A step adds one cell to the set.
   factorizes the reduced stiffness with faer's sparse LU on every call
   (`self.k.as_ref().sp_lu()`). The refold variant reuses the assembled `K`
   and re-applies only changed *pinned values* (as the capacitance extraction
-  drives it). That matches `m3-fields.md` gap 3. The mesh is tetrahedral (gap
+  drives it). This is not the reuse that `m3-fields.md` gap 3 asks for, which
+  is a factorization reusable across changed `rho` or voltages; the refold
+  variant cannot absorb a changed operator. The mesh is tetrahedral (gap
   1: no public 2-D path). `assemble_electrostatic` takes a scalar `eps_r` per
   tet; `∇·σ∇φ = 0` has the same form with `σ` in place of `eps0·eps_r`, so
   an assembly call could in principle serve the conducting path. This was read,
@@ -179,14 +181,16 @@ provenance row when it first gets a value.**
   in the lattice form) and `η ≥ 0`. `η = 1` is the standard case; `η = 0` is
   Eden-like growth and large `η` is more path-like. Niemeyer, Pietronero and
   Wiesmann, *Phys. Rev. Lett.* 52, 1033 (1984). **[abstract]** (see below).
+  The formula itself is **[unchecked]**: it is not derived in this note and the
+  paper's equations were not seen.
 - **Optional threshold and finite channel conductivity.** Wiesmann and Zeller,
   *J. Appl. Phys.* 60, 1770 (1986). **[abstract]** for the existence of a
   breakdown voltage and a region of stable prebreakdown structures. The issue
   attributes a finite channel conductivity to this paper as well; the abstract
   seen does not confirm that. That part is **[unchecked]**. Neither paper's
-  equations are used here; the model forms above are the standard textbook
-  statement of DBM, to be re-derived and checked against the paper before the
-  implementation issue uses them.
+  equations are used here; the model forms above are the usual statement of
+  DBM, **[unchecked]** until they are re-derived and checked against the paper,
+  which the implementation issue does before it uses them.
 - A cell is a candidate only if its field exceeds the threshold `E_c` when a
   threshold is set; with finite `σ_ch`, the grown path is a conductor in the
   solve (#58), so the field at the tip is reduced along the path.
