@@ -262,12 +262,17 @@ is flagged in the roadmap as to be re-checked against the primary source.
 
 ## 5. Sub-issues and dependencies
 
-| Issue | Role for M7 | Needed by |
-|---|---|---|
-| #5 (M1 cell lattice, defect generation and percolation detection) | The lattice the growth runs on, and the first-connection state it starts from | the stencil solver and the growth loop |
-| #58 (partly broken region as a finite-conductivity conductor in the field solve) | Not a dependency of the growth loop. Finite `σ_ch` in the grown path is a coefficient on the stencil solver (§2, "One owner"). #58 stays the device-geometry (`geode-fem`) case | nothing in M7 |
-| #57 (multi-electrode bias and floating conductors) | Per-conductor bias and the floating constraint (§2) | the three-conductor done-when |
-| #61 (per-conductor bias schedules) | Bias that changes during a run | the bias-schedule statistics |
+The tracker lists the issues and their state. The dependency facts this note
+adds:
+
+- #5 (M1 lattice, defect generation, percolation): the lattice the growth runs
+  on and the first-connection state it starts from. Needed by the stencil
+  solver and the growth loop.
+- #57 (multi-electrode bias, floating conductors): per-conductor bias and the
+  floating constraint (§2). Needed by the three-conductor done-when.
+- #61 (per-conductor bias schedules): bias that changes during a run. Needed by
+  the bias-schedule statistics.
+- #58 is not a dependency (§2, "One owner").
 
 The follow-up implementation issues (growth loop, stencil solver, records and
 statistics) are filed after this note merges; this note does not file them.

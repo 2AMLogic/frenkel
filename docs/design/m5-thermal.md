@@ -459,13 +459,11 @@ measurements, never from simulator output.
 
 ## 9. Implementation issues
 
-| Issue | Title | Depends on |
-|---|---|---|
-| #21 | M5: Spot thermal model: lumped thermal resistance with radial steady-state closed form | #2, #4 |
-| #27 | M5: Progressive growth law and regime criterion | #21 |
-| #24 | M5: Compliance circuit and final spot resistance (scope: stop criterion and `R_spot,final` on top of M4's circuit; no divider or clamp solve of its own) | #27, #18 |
-| #32 | M5: Coupling to M4 conduction: spot power in, spot size out | #13, #27, #49 |
-| #33 | M5: Verification against published trends and provenance rows | #21, #24, #27, #32 |
+Implementation work is filed on the issue tracker with titles beginning
+`M5: ` (see `docs/roadmap.md`). The tracker lists them and their dependencies.
+The compliance-circuit issue is scoped as in section 4's ownership note: the
+stop criterion and `R_spot,final` on top of M4's circuit, with no divider or
+clamp solve of its own.
 
 ## 10. Open questions
 
