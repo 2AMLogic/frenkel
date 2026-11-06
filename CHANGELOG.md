@@ -61,6 +61,15 @@ All notable changes to this project are recorded here. The format follows
   (`DriveKind::Voltage`) after Wu et al., IBM J. Res. Dev. 46, 287 (2002),
   Eq. (4), with an Arrhenius temperature factor and the oxide thickness as a
   constructor input checked against the paper's 1.2–5.0 nm range.
+- M4 pre-breakdown mechanisms implementing `Conduction`:
+  `conduction::FowlerNordheim` (closed form, triangular-barrier regime
+  check), `conduction::DirectTunnelling` (WKB transmission summed over the
+  profile's layers with the Tsu–Esaki supply function) and
+  `conduction::PooleFrenkel` (with an explicit Coulomb-centre or Schottky
+  lowering switch). `ConductionError` gains `OutsideRegime` and
+  `InvalidParameter`. Tests cover the published trend shapes, the direct to
+  Fowler–Nordheim crossover, both bias polarities, and WKB against an exact
+  Airy-function transmission (within a factor of 4 in deep tunnelling).
 - `frenkel::kinetics::thermochemical_e`: the thermochemical E model
   (McPherson and Mogul 1998) as a field-driven `GenerationRate`, with
   caller-supplied parameters and the validity limits its form imposes.
