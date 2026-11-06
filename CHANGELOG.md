@@ -20,3 +20,7 @@ All notable changes to this project are recorded here. The format follows
   threads.
 - CI: the clean-room job also fails on committed COMSOL text-export headers
   (third-party simulator output).
+- `frenkel::stats::weibull`: maximum-likelihood Weibull fit with right
+  censoring and 95 % profile-likelihood bounds on `β` and `η`, Weibull-plot
+  positions (Benard, Johnson) written as CSV, and weakest-link area scaling;
+  method and sample-size note in `docs/weibull-statistics.md`.
