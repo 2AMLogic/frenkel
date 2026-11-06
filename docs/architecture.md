@@ -7,8 +7,9 @@ milestones are in `docs/design/`; the plan is `docs/roadmap.md`.
 
 **Decision.** frenkel depends on the sibling engine
 [`lindhard`](https://github.com/2AMLogic/lindhard) (MIT) as a git dependency
-pinned by full commit `rev` in the workspace `Cargo.toml`, and uses only
-`lindhard::rng`. The pin is the one recorded in the lindhard row of the Tier A
+pinned by full commit `rev` in the workspace `Cargo.toml`, and uses
+`lindhard::rng` (and `lindhard::constants`, see "Physical constants" below).
+The pin is the one recorded in the lindhard row of the Tier A
 table in `CONTRIBUTING.md`; the two change together.
 
 **Why.** CLAUDE.md: a block is designed once. lindhard already builds the
@@ -50,3 +51,115 @@ and 8 rayon threads and asserts the results are bit-identical (`f64::to_bits`).
 Later milestones wrap their parallel workloads in it; the toy workload in
 `crates/frenkel/tests/determinism.rs` shows the pattern: fixed,
 thread-independent chunk size and a sequential merge in chunk order.
+
+## Crate layout
+
+A Cargo workspace (root `Cargo.toml`) with two members:
+
+- `crates/frenkel`: the library, `#![forbid(unsafe_code)]`. All physics,
+  numerics and data types live here.
+- `crates/frenkel-cli`: the binary. It parses input and calls the library;
+  it holds no physics. Its TOML/JSON/CSV interface is M6.
+
+Inside the library, the modules that every milestone shares exist from M0
+or from a design note's "designed once" decision:
+
+| Module | Owns | Decided in |
+|---|---|---|
+| `parameter` | `Parameter` and `Source`: a value with unit, source and uncertainty | this file, "Parameters" |
+| `constants` | `k_B`, `q`, `ħ`, `m0`, `ε0` as `Parameter`s | `docs/design/m0-constants.md` |
+| `rng` | Streams keyed on `(seed, sample, cell)` | this file, "Random streams" |
+| `testing` | The 1/2/8-thread bit-identity helper | this file, "Random streams" |
+| `numerics` | Gauss-Legendre quadrature and the bracketed root finder | `docs/design/m4-conduction.md` section 8 |
+| `fields` | `Layer` and the 1-D stack solve | `docs/design/m3-fields.md`, `docs/design/m4-conduction.md` section 11 |
+
+## Module plan, M1 to M5
+
+One top-level module per milestone, following `docs/roadmap.md`. Names
+other than `fields` are the plan, not yet code; the implementing issue may
+rename one and updates this table when it does.
+
+| Milestone | Module(s) | Reads | Produces |
+|---|---|---|---|
+| M1 percolation | `lattice` (cells of size `a0` over `A` x `t_ox`, neighbours), `percolation` (union-find, first spanning cluster), Weibull statistics | `rng`, `parameter` | `N_BD` per sample, its distribution, Weibull fits |
+| M2 kinetics | `kinetics` (one rate-law interface; E, 1/E, power law; time integration) | M1 lattice, `constants` (`k_B`), M3 local field | `t_BD`, `Q_BD` distributions (`docs/design/m2-kinetics.md`) |
+| M3 fields | `fields` (1-D stack, exists); 2-D/3-D through the pinned `geode-fem` | `parameter`, `constants` (`ε0`) | Per-cell field for M2, per-layer field for M4 (`docs/design/m3-fields.md`) |
+| M4 conduction | `conduction` (FN, direct, Poole-Frenkel, TAT; QPC after breakdown) | `fields`, `numerics`, `constants` (`q`, `ħ`, `m0`) | I-V before, during and after breakdown (`docs/design/m4-conduction.md`) |
+| M5 thermal | `thermal` (Joule heating of the spot, progressive growth, compliance) | M4 current, `numerics`, `constants` (`k_B`, `q`) | Spot growth and final resistance (`docs/design/m5-thermal.md`) |
+
+Dependencies point one way: a later milestone reads an earlier one's types,
+never the reverse, and every physical number reaches a module as a
+`Parameter` or from `constants`.
+
+## Parameters: SI `f64` with provenance
+
+**Decision.** `frenkel::parameter::Parameter` holds `value: f64` in SI,
+`unit: &'static str`, `source: Source` and `uncertainty: Option<f64>`.
+`Source` is `Citation(key)`, `Formula(reference)` or `Assumed`. The fields
+are private and the constructors validate them, so no parameter can lack a
+source except by saying `Assumed`. The uncertainty is the absolute standard
+uncertainty in the value's unit; `Some(0.0)` is exact and `None` is not
+stated. A citation key appears verbatim in the parameter's row in
+`docs/data-provenance.md`, and a test checks this for the constants.
+
+**Units: SI `f64`, the unit as a label.** The unit string is for display,
+provenance checks and documentation. It is not enforced dimensional
+analysis.
+
+- *Why.* The parameter set is small and every model is written in SI already
+  (as `lindhard` is). Plain `f64` keeps signatures simple and compiles with
+  no new dependency, which matters under the `cargo deny` allow list and the
+  dependency weight already taken for `lindhard`.
+- *Rejected: a typed-units crate (`uom`).* It would catch unit mistakes at
+  compile time, but it is generic-heavy, slows compilation, and every model
+  signature and every `geode-fem`/`lindhard` boundary would need converting
+  to and from it. Revisit if a unit bug ever ships; the change would be
+  local to `Parameter`'s value type.
+- *Validation.* The value and the uncertainty must be finite, and the
+  uncertainty non-negative. Negative values are allowed (charges, offsets).
+  The unit must not be empty (`"1"` for dimensionless), and a citation or
+  formula reference must not be blank. `Parameter::new` is a `const fn` that
+  panics on bad input, so a bad `const` parameter fails to compile;
+  `Parameter::try_new` returns a `ParameterError`.
+
+**Block designed once: the sibling search.** Neither sibling engine at its
+pin exports a parameter-with-provenance type. `lindhard` carries the source
+and uncertainty of its constants as doc-comment prose only, and records data
+provenance as strings in its CLI's TOML files. `geode-fem`'s `Provenance`
+struct (`geode-util/src/fixture.rs`) describes where a test fixture's golden
+values came from. It is serde-based fixture metadata with no value, unit or
+uncertainty, and `geode-fem` is not a dependency of frenkel. So this type is
+frenkel's own, built once here.
+
+**Not yet.** Parameters read at run time (from TOML, M6) will need owned
+strings for the unit and the source; that is an M6 change to this type, not
+a second type.
+
+## Physical constants
+
+`frenkel::constants` wraps `lindhard::constants` as `Parameter`s with the
+CODATA 2022 source and standard uncertainty, one provenance row each. M2 to
+M5 import from it and define no constants of their own; `fields::EPS0` is an
+`f64` alias of `constants::VACUUM_PERMITTIVITY`. The decision and the
+reasons not to keep a second table are in `docs/design/m0-constants.md`.
+
+## Parallelism model
+
+- **Unit of parallel work: the Monte Carlo sample.** Samples are independent.
+  Sample `i` draws only from the streams keyed on `(seed, i, cell)` (see
+  "Random streams"), so its result depends on `(seed, i)` and the inputs,
+  never on which thread ran it or when.
+- **Results are stored by sample index and reduced in index order.** A
+  parallel map writes sample `i`'s result to slot `i`; sums, histograms and
+  fits run over the slots sequentially in index order. Floating-point
+  addition is not associative, so a reduction in completion order would make
+  the bits depend on the thread count.
+- **Within a sample the work is sequential** unless a later design note
+  shows a need. If one does, it uses the same rule: a fixed,
+  thread-independent chunk size and a merge in chunk order, as in
+  `crates/frenkel/tests/determinism.rs`.
+- **The thread pool is `rayon`**, the pool `lindhard::rng` already uses. No
+  global mutable state and no interior mutability shared across samples.
+- **The invariant is tested.** Each milestone wraps its parallel workload in
+  `frenkel::testing`, which asserts bit-identical output on 1, 2 and 8
+  threads.
