@@ -1,2 +1,0 @@
-% Model: scratch.mph
-% Version: COMSOL 6.3.0.250
