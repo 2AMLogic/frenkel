@@ -408,4 +408,17 @@ mod tests {
     fn rejects_a_ceiling_that_overflows() {
         let _ = OneOverE::new(1.0, 1.0e9, 1.0e12);
     }
+
+    #[test]
+    fn is_not_scale_separable_and_claims_no_field_scaling() {
+        use crate::kinetics::FieldScaling;
+        let law = OneOverE::new(1.0, 1.0e9, 3.0e9);
+        assert_eq!(law.field_scaling(), FieldScaling::General);
+        // rate(2E) / rate(E) differs between fields, so no power law holds.
+        let ratio = |e: f64| {
+            law.rate(&Drive::new(300.0).with_field(2.0 * e))
+                / law.rate(&Drive::new(300.0).with_field(e))
+        };
+        assert!((ratio(1.0e9) - ratio(5.0e9)).abs() > 0.1 * ratio(1.0e9));
+    }
 }

@@ -5,8 +5,9 @@ members = ["crates/frenkel", "crates/frenkel-cli"]
 [workspace.package]
 version = "0.0.0"
 edition = "2021"
-# 1.89: lindhard (pinned below) declares 1.89.
-rust-version = "1.89"
+# 1.96: geode-core (pinned below) declares 1.96.0 and edition 2024; lindhard
+# declares 1.89, which this supersedes.
+rust-version = "1.96"
 license = "MIT"
 repository = "https://github.com/2AMLogic/frenkel"
 publish = false
@@ -18,3 +19,8 @@ publish = false
 # `lindhard::constants` (through `frenkel::constants`) are used.
 lindhard = { git = "https://github.com/2AMLogic/lindhard", rev = "c0eb1da7d6a1f3dfb376c8f761cddd2c91b5ae05" }
 rayon = "1.12.0"
+# Sibling engine, taken by pinned commit (CONTRIBUTING.md, Tier A table, tag
+# v0.9.0; docs/design/m3-fields.md, "Decision"). Change the pin only together
+# with that table row. Only the electrostatic assembly, solve and field
+# recovery are used (through `frenkel::fieldmap`).
+geode-core = { git = "https://github.com/rjwalters/geode-fem", rev = "48fc4fea06ea057a86a3ed1601b0e5bca4f1fa14" }

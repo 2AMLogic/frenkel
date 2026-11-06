@@ -7,6 +7,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::fieldmap`: the two-electrode field map on the cell lattice
+  (`geode-fem` electrostatics by pinned reference, lattice-aligned mesh,
+  cell-averaged `|E|`) and its coupling to `GenerationRate`
+  (`CellFields::rates`). Raises the workspace MSRV to 1.96 and adds a scoped
+  `cargo deny` exception for `colored` (MPL-2.0).
+- `kinetics::FieldScaling` and the provided `GenerationRate::field_scaling`:
+  the per-cell scaling statement, default `General`.
 - `frenkel::kinetics::one_over_e`: the 1/E law (Chen, Holland and Hu 1985)
   as a field-driven `GenerationRate`, with caller-supplied, assumed
   parameters (the paper was seen in abstract only).
