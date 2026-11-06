@@ -15,7 +15,10 @@
 //!
 //! The pre-breakdown mechanisms of design note sections 2.1 to 2.3 (#14) are
 //! submodules: [`fowler_nordheim`], [`direct_tunnelling`] and
-//! [`poole_frenkel`].
+//! [`poole_frenkel`]. Trap-assisted tunnelling (section 2.4, #15) is
+//! [`silc`], the post-breakdown spot (sections 3.1 and 3.2, #16) is [`qpc`],
+//! and [`stack`] (section 4, #18) combines them into the stack I–V with the
+//! series circuit and the voltage- and current-driven solves.
 //!
 //! It defines no stack, no field solve and no numerical routine. The layer
 //! geometry and dielectric data, their validation and the per-layer field are
@@ -52,8 +55,9 @@
 //! `V > 0` the cathode is the electrode at `z = L`; electrons move towards
 //! decreasing `z`, and the potential part `−q φ` drops by `qV` from the
 //! cathode to the anode. For `V < 0` the roles of the electrodes swap. The
-//! sign of the terminal current is fixed at the stack-I–V level (#18; design
-//! note section 9, open question 6), not here.
+//! sign of the terminal current is fixed at the stack-I–V level, in
+//! [`stack`] (#18; design note section 9, open question 6): positive for
+//! `V > 0`, negative for `V < 0`. Mechanisms return a non-negative magnitude.
 //!
 //! The band diagram itself (conduction-band edge offset by the barrier height
 //! and tilted by the field) is the standard textbook construction, e.g.
@@ -695,6 +699,13 @@ pub mod qpc;
 
 // The WKB exponent shared by the tunnelling channels (#122).
 mod wkb;
+
+// The stack I–V: the channels above on one circuit with the spot, the series
+// resistance and the voltage- and current-driven solves (design note section
+// 4, #18).
+pub mod stack;
+
+pub use stack::{Drive, IvPoint, SeriesCircuit, Spot, SpotModel, StackError, StackIv, StackState};
 
 #[cfg(test)]
 mod tests {

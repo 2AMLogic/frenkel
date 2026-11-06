@@ -83,6 +83,19 @@ Crossref abstract was read. Implementation: `frenkel::kinetics::thermochemical_e
   field, temperature and thickness ranges remain to be copied in.
 - Does not fit: not a current-driven law. It has no oxide-current input.
 
+Full-text attempt for #96, 2026-11-06: not obtained, so the mark stays
+[abstract]. The DOI resolves to the publisher's page (AIP Publishing), which
+refuses a direct request (HTTP 403) and offers the abstract only; the PDF needs
+purchase or institutional sign-in. The Unpaywall record for the DOI lists the
+article as closed (`oa_status: closed`, no open-access or repository copy), and
+a title-and-author search found no author manuscript. No unauthorised copy was
+sought and no number was taken from a secondary source. The equation numbers,
+the local-field relation and the tested field, temperature and thickness
+ranges are therefore still [unchecked]; `ThermochemicalE::with_validity` keeps
+its form-imposed default, and `data-provenance.md` gains no row for `L` or for
+a validity bound. To close this out, someone with licensed access reads the
+paper and repeats the steps in #96; the acceptance criteria there still stand.
+
 ### 2.2 1/E (anode hole injection) model
 
 Source: I. C. Chen, S. Holland and C. Hu, IEEE Trans. Electron Devices 32, 413
@@ -427,6 +440,19 @@ quantity allowed to move when defects change conduction is stated per mode
 above. Compliance current (the limit that matters after breakdown) belongs to
 M4's circuit (the clamp solve) and M5 (its effect on the final spot
 resistance); see `docs/design/m4-conduction.md` section 4.
+
+As built (#30, `crates/frenkel/src/stress.rs`). `ConstantVoltage` and
+`VoltageRamp` implement the integrator's `Stress` with a uniform field
+`V/t_ox` and an optional static current density, set at every `t` or at
+none. The ramp `Γ(t)` closed forms are [textbook] integrals of each law's
+own rate along `V(t)`: power law `[V g(V) − V₀ g(V₀)] / (R (n + 1))`, E model
+`g(0) expm1(c t) / c` with `c = γ(T) R / t_ox`; each is evaluated in its
+expm1 form while the exponent is at most 1. The 1/E ramp uses the
+integrator's quadrature. `R = 0` gives the constant-voltage `Γ` bit for bit.
+This section quotes no paper equation, so no citation mark changes. A
+current-driven law under a rising ramp is refused (the next-reaction path
+needs a piecewise-constant drive); it is first exercised under constant
+current in M4.
 
 ## 7. Extrapolation to use conditions
 

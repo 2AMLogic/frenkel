@@ -8,6 +8,7 @@
 pub mod conduction;
 pub mod constants;
 pub mod fields;
+pub mod integrator;
 pub mod kinetics;
 pub mod lattice;
 pub mod numerics;
@@ -15,6 +16,7 @@ pub mod parameter;
 pub mod percolation;
 pub mod rng;
 pub mod stats;
+pub mod stress;
 pub mod testing;
 pub mod thermal;
 
