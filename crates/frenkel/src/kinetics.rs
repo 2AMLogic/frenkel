@@ -16,7 +16,7 @@
 //! |---|---|---|---|
 //! | Thermochemical E | oxide field `E_ox`, `T` | [`DriveKind::Field`] | McPherson and Mogul (1998) |
 //! | 1/E | oxide field `E_ox` (optionally `J`) | [`DriveKind::Field`] or [`DriveKind::FieldAndCurrent`] | Chen, Holland and Hu (1985) |
-//! | Power law | gate voltage `V`, `T` | [`DriveKind::Voltage`] | Wu and Suñé (2005) |
+//! | Power law | gate voltage `V`, `T` | [`DriveKind::Voltage`] | Wu et al. (2002), [`power_law`] |
 //! | Hydrogen release | injected current density `J`, yield set by `V` | [`DriveKind::VoltageAndCurrent`] | Suñé and Wu (2004), [`hydrogen_release`] |
 //!
 //! A field-only interface would fail the last two; a closure-based rate would
@@ -140,7 +140,7 @@ pub struct Drive {
     /// from the field map once M3 lands, with no change to the call.
     pub field: Option<f64>,
     /// Voltage across the stack, V. The drive of the power-law voltage
-    /// acceleration (Wu and Suñé 2005), and what sets the energy of the
+    /// acceleration (Wu et al. 2002), and what sets the energy of the
     /// injected carriers in hydrogen release (DiMaria and Stathis 2001).
     pub voltage: Option<f64>,
     /// Current density through the stack, A/m². The injected-carrier flux of

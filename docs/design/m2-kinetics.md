@@ -14,9 +14,9 @@ paper itself. Marks are the shared citation marks of `CONTRIBUTING.md`
 | Item | Status |
 |---|---|
 | Bibliographic details (authors, journal, volume, pages, year) of all references in section 9 | Checked against Crossref records on 2026-11-05. They match. |
-| Equations and regimes in section 2 | Written from the standard form of each law. **Not yet compared with the paper text**, which the author of this draft could not open. Each is marked [unchecked], except section 2.2, seen in abstract only [abstract] (#90), and section 2.3, checked by #26 against Wu et al. (2002) [read] and corrected where they differ. |
+| Equations and regimes in section 2 | Written from the standard form of each law. **Not yet compared with the paper text**, which the author of this draft could not open. Each is marked [unchecked], except where a law's issue has since read its source: section 2.1 [abstract] (#23), section 2.2 [abstract] (#90), section 2.3 [read] against Wu et al. (2002), corrected where they differ (#26), and section 2.4 [read] against Suñé and Wu (2004) (#28). Items still marked [unchecked] inside those sections stay so. |
 | Section 4 trait sketch | Checked against sections 2, 5 and 6 by #22 and implemented as `frenkel::kinetics`; the as-built differences are listed at the end of section 4. Section 4 quotes no paper equation, so no citation mark changes. The marks of section 2 stay [unchecked] until each law's own issue reads its paper. |
-| Numerical parameter values | **One is quoted:** `n = 44` (Wu et al. 2002, Fig. 7 caption, [read]), with the validity limits of section 2.3 read or digitized from the same paper. Every other value is `assumed`. A value is entered only when someone has read it in the paper, with a `docs/data-provenance.md` row. |
+| Numerical parameter values | **Two are quoted,** each from a [read] paper: `n = 44` (Wu et al. 2002, Fig. 7 caption; section 2.3) and the exponent 38 of `ζ ∝ E_max^38` (Suñé and Wu 2004, Fig. 2 caption; section 2.4), with the validity limits of those two sections read or digitized from the same papers. Every other value is `assumed`. A value is entered only when someone has read it in the paper, with a `docs/data-provenance.md` row. |
 
 Before any M2 implementation issue (section 8) starts, the reviewer or the
 implementer opens the cited paper and upgrades the [unchecked] marks for that law.
