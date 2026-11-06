@@ -693,6 +693,9 @@ pub use silc::TrapAssistedTunnelling;
 // choice between it and an ohmic spot (design note sections 3.1 and 3.2, #16).
 pub mod qpc;
 
+// The WKB exponent shared by the tunnelling channels (#122).
+mod wkb;
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -93,3 +93,13 @@ All notable changes to this project are recorded here. The format follows
 - `frenkel::kinetics::thermochemical_e`: the thermochemical E model
   (McPherson and Mogul 1998) as a field-driven `GenerationRate`, with
   caller-supplied parameters and the validity limits its form imposes.
+
+### Changed
+
+- Direct tunnelling and trap-assisted tunnelling now share one per-segment
+  WKB integral (crate-private `conduction::wkb`, #122). It uses the
+  `σ = sqrt(U − E)` substitution on every piece, written without
+  cancellation, so no near-flat switch is needed. The public API is
+  unchanged. DT results move by at most 5e-15 relative. TAT exponents move
+  by up to 1.2e-13 relative, which removes the cancellation of the old `σ`
+  form (now within 4e-16 of a 50-digit reference).
