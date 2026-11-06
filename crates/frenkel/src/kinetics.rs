@@ -441,17 +441,19 @@ pub trait GenerationRate: Send + Sync {
     /// (`λ = λ_ref · AF(drive, T)`, note section 3).
     fn rate(&self, drive: &Drive) -> f64;
 
-    /// True if the rate factorises as `rate = shape(cell) · g(t)` under any
-    /// stress profile whose drive does not depend on the defect
-    /// configuration: one factor depends on the cell, the other on time only.
-    /// This enables the exact time change `Γ(t) = ∫₀ᵗ g` of the next-reaction
-    /// integrator (note, section 5.2; Gibson and Bruck 2000).
+    /// True if the rate depends on time only through drive entries that a
+    /// stress profile fixes in advance (field, voltage, temperature). In
+    /// other words, the law does not read [`Drive::current_density`], which
+    /// defects change once conduction feedback exists (M4, note section 6).
     ///
-    /// A law that reads [`Drive::current_density`] returns `false`: defects
-    /// change the current (M4), so its rate cannot be fixed in advance (note,
-    /// section 6). A field-driven law is separable while the field is uniform
-    /// over the cells (M2); the integrator, not the law, decides whether a
-    /// per-cell field (M3) keeps that true for a given stress profile.
+    /// For a drive that is uniform over the cells (M2), such a law's rate is
+    /// `g(t)` with `shape ≡ 1`, so the integrator may use the exact time
+    /// change `Γ(t) = ∫₀ᵗ g` of the next-reaction integrator (note, section
+    /// 5.2; Gibson and Bruck 2000).
+    ///
+    /// The flag claims nothing about per-cell fields (M3). Separability there
+    /// also needs `rate(c·E) = h(c)·rate(E)`. M3 adds that to the trait as
+    /// its own statement and does not reinterpret this flag.
     fn is_separable(&self) -> bool;
 
     /// The law's parameters, each with value, unit, source and uncertainty.
@@ -470,8 +472,10 @@ mod tests {
     use crate::parameter::Source;
 
     // A stub power law in the local field: rate = λ_ref (E / E_ref)^n. Not a
-    // physics model; every constant is assumed. Separable for a per-cell
-    // field E_i(t) = c_i E(t), since rate = λ_ref c_i^n (E(t)/E_ref)^n.
+    // physics model; every constant is assumed. It reads no current density,
+    // so the M2 flag is true. It also has the per-cell scaling property
+    // rate(c·E) = c^n·rate(E), which is beyond the M2 flag (M3 will state it
+    // separately).
     struct FieldStub {
         params: [NamedParameter; 3],
     }
@@ -639,7 +643,7 @@ mod tests {
     fn separable_law_factorises_into_cell_and_time() {
         let law = FieldStub::new();
         assert!(law.is_separable());
-        // Two cells with field factors c, under a ramped uniform field E(t).
+        // Beyond the M2 flag: per-cell scaling. Two cells with field factors c, under a ramped uniform field E(t).
         let cells = [0.7, 1.3];
         let ratio_at = |e: f64| {
             let r = cells.map(|c| law.rate(&Drive::new(300.0).with_field(c * e)));

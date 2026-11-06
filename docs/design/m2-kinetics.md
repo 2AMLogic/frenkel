@@ -218,12 +218,15 @@ Differences from the sketch:
   entry outside its bounds; unset entries are not checked.
 - **The caller's check** is `DriveKind::check(&Drive)`, which names the first
   missing entry. `rate` may assume it passed.
-- **`is_separable`** is stated for stress profiles whose drive does not depend
-  on the defect configuration. A law that reads the current density returns
-  `false` (section 6). A field-driven law is separable while the field is
-  uniform (M2). Whether a per-cell M3 field keeps it separable under a ramp is
-  the integrator's decision, not the law's. An exponential in a field that
-  scales differently per cell does not factorise.
+- **`is_separable`** is true if the rate depends on time only through drive
+  entries that a stress profile fixes in advance (field, voltage,
+  temperature). In other words, the law does not read `current_density`,
+  which defects change once conduction feedback exists (M4, section 6). For a
+  drive that is uniform over the cells (M2), such a law's rate is `g(t)` with
+  `shape = 1`, so the integrator may use the exact time change `Γ(t)`
+  (section 5.2). The flag claims nothing about per-cell fields (M3).
+  Separability there also needs `rate(c·E) = h(c)·rate(E)`; M3 extends the
+  trait with that as its own statement and does not reinterpret this flag.
 
 ## 5. Time integration
 
