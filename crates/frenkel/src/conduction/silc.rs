@@ -145,15 +145,18 @@
 //! No per-column cache of `∫ κ dz` is kept: with the trap riding the band,
 //! `E_abs` and hence `κ` differ from trap to trap, so no integral is shared.
 //!
-//! The WKB integral over a linear segment is also written, privately, by the
-//! direct-tunnelling channel of #14; the two are to be consolidated into one
-//! helper once both are on `main`.
+//! The injecting electrode is found by the shared `Cathode` helper of the
+//! direct-tunnelling channel (#14). The per-segment WKB integral is written
+//! separately here because it takes a sub-interval of a segment and uses the
+//! `σ` substitution on every non-flat piece, which the full-segment integral
+//! of the direct-tunnelling channel does not.
 //!
 //! # Determinism
 //!
 //! Pure: `&self`, no statics, no interior mutability, and the defects are
 //! summed in slice order. Equal inputs give equal bits on any thread count.
 
+use crate::conduction::injection::Cathode;
 use crate::conduction::{ColumnDefect, Conduction, ConductionError, PotentialProfile, Segment};
 use crate::constants;
 use crate::numerics::GaussLegendre;
@@ -389,12 +392,12 @@ impl TrapAssistedTunnelling {
         z: f64,
     ) -> Result<Option<TrapRates>, ConductionError> {
         let e = self.trap_energy(profile, z)?;
-        let Some(cathode_at_far_end) = cathode_at_far_end(profile) else {
+        let Some(cathode) = Cathode::of(profile) else {
             return Ok(None);
         };
         let low_side = self.wkb_exponent(profile, e, 0.0, z);
         let high_side = self.wkb_exponent(profile, e, z, profile.thickness());
-        let (exponent_in, exponent_out) = if cathode_at_far_end {
+        let (exponent_in, exponent_out) = if cathode.at_far_end {
             (high_side, low_side)
         } else {
             (low_side, high_side)
@@ -426,7 +429,7 @@ impl Conduction for TrapAssistedTunnelling {
         defects: &[ColumnDefect],
         _temperature: f64,
     ) -> Result<f64, ConductionError> {
-        if defects.is_empty() || cathode_at_far_end(profile).is_none() {
+        if defects.is_empty() || Cathode::of(profile).is_none() {
             return Ok(0.0);
         }
         let mut sum = 0.0;
@@ -435,23 +438,6 @@ impl Conduction for TrapAssistedTunnelling {
         }
         let a0 = self.cell_size.value();
         Ok(sum / (a0 * a0))
-    }
-}
-
-/// `Some(true)` when the cathode is the electrode at `z = L` (`V > 0`),
-/// `Some(false)` when it is at `z = 0` (`V < 0`), `None` for `V = 0`.
-///
-/// A minimal private equivalent of the injection helper of #14 (same rule:
-/// the sign of the potential-energy rise across the profile); to be merged
-/// with it once both are on `main`.
-fn cathode_at_far_end(profile: &PotentialProfile) -> Option<bool> {
-    let rise: f64 = profile.segments().iter().map(|s| s.u_end - s.u_start).sum();
-    if rise > 0.0 {
-        Some(true)
-    } else if rise < 0.0 {
-        Some(false)
-    } else {
-        None
     }
 }
 
@@ -526,9 +512,12 @@ mod tests {
 
     #[test]
     fn orientation_follows_the_sign_of_v() {
-        assert_eq!(cathode_at_far_end(&profile(1.0)), Some(true));
-        assert_eq!(cathode_at_far_end(&profile(-1.0)), Some(false));
-        assert_eq!(cathode_at_far_end(&profile(0.0)), None);
+        assert_eq!(Cathode::of(&profile(1.0)).map(|c| c.at_far_end), Some(true));
+        assert_eq!(
+            Cathode::of(&profile(-1.0)).map(|c| c.at_far_end),
+            Some(false)
+        );
+        assert!(Cathode::of(&profile(0.0)).is_none());
     }
 
     #[test]

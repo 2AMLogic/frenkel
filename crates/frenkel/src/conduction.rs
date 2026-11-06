@@ -13,6 +13,10 @@
 //! - [`Conduction`]: the calling convention of a mechanism, current density
 //!   from `(profile, defects, temperature)`.
 //!
+//! The pre-breakdown mechanisms of design note sections 2.1 to 2.3 (#14) are
+//! submodules: [`fowler_nordheim`], [`direct_tunnelling`] and
+//! [`poole_frenkel`].
+//!
 //! It defines no stack, no field solve and no numerical routine. The layer
 //! geometry and dielectric data, their validation and the per-layer field are
 //! owned by [`crate::fields`] (design note section 11), and quadrature and
@@ -77,6 +81,15 @@
 
 use std::fmt;
 
+pub mod direct_tunnelling;
+pub mod fowler_nordheim;
+mod injection;
+pub mod poole_frenkel;
+
+pub use direct_tunnelling::{DirectTunnelling, DtQuadrature};
+pub use fowler_nordheim::{FnCoefficients, FowlerNordheim};
+pub use poole_frenkel::{Lowering, PooleFrenkel};
+
 use crate::constants;
 use crate::fields::{Layer, StackSolution};
 use crate::parameter::{Parameter, Source};
@@ -123,6 +136,15 @@ pub enum ConductionError {
     InvalidTemperature(f64),
     /// A mechanism returned a non-finite current density.
     NonFiniteResult,
+    /// The profile or bias lies outside the regime in which a mechanism's
+    /// formula holds (for example Fowler–Nordheim below the triangular-barrier
+    /// threshold, or a single-layer formula given a multilayer profile).
+    OutsideRegime {
+        /// The mechanism that refused.
+        mechanism: &'static str,
+        /// Which condition failed.
+        reason: &'static str,
+    },
     /// A mechanism parameter is out of range (for example a mass or a
     /// permittivity that is not strictly positive), in its SI unit.
     InvalidParameter {
@@ -157,6 +179,12 @@ impl fmt::Display for ConductionError {
                 write!(f, "temperature {t} K is not finite and positive")
             }
             Self::NonFiniteResult => write!(f, "the current density is not finite"),
+            Self::OutsideRegime { mechanism, reason } => {
+                write!(
+                    f,
+                    "{mechanism}: outside the regime of the formula: {reason}"
+                )
+            }
             Self::InvalidParameter { name, value } => {
                 write!(f, "parameter {name} = {value} is out of range")
             }
