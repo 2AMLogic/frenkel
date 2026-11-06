@@ -14,9 +14,13 @@
 //!
 //! - [`quadrature`]: [`GaussLegendre`] rules of caller-chosen order.
 //! - [`roots`]: [`bisect`], a bracketed root finder.
+//! - [`stencil`]: the cell-lattice solver of `m u - div(c grad u) = s`, the
+//!   single owner of that operator (`docs/design/m7-growth.md` section 2,
+//!   "One owner"; `docs/design/m5-thermal.md` section 3).
 
 pub mod quadrature;
 pub mod roots;
+pub mod stencil;
 
 pub use quadrature::{GaussLegendre, QuadratureError};
 pub use roots::{bisect, RootError};
