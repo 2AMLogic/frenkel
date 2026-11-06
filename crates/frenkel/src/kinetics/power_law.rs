@@ -33,7 +33,7 @@
 //!
 //! `n(t_ox) = n_ref + (dn/dt_ox)(t_ox − t_ox,ref)` and
 //! `E_a(t_ox) = E_a,ref + (dE_a/dt_ox)(t_ox − t_ox,ref)`, evaluated once by
-//! [`PowerLaw::new`]. Wu et al. (2002) give both slopes as zero inside
+//! [`PowerLaw::new`] or [`PowerLaw::with_activation_energy`]. Wu et al. (2002) give both slopes as zero inside
 //! 1.2 nm to 5.0 nm: Eq. (5) and the text under it (p. 294) state that the
 //! voltage acceleration at a fixed `T_BD` is the same "irrespective of
 //! temperature or `T_OX`", Fig. 6 puts every thickness on one power law, and
@@ -54,9 +54,10 @@
 //!   Here `n` is constant, read at 140 °C (Fig. 7).
 //! - The temperature dependence is non-Arrhenius, Eq. (6):
 //!   `T_BD = T_BD0(V) exp(a(V)/T + b(V)/T²)`, with voltage-dependent `a`,
-//!   `b`. The paper gives no values for them. Here `E_a` is a single assumed
-//!   constant; only its sign is taken from the paper (Fig. 8: `T_BD` is
-//!   shorter at higher temperature).
+//!   `b`. The paper gives no values for them. Here `E_a` is a single
+//!   constant: by default the `Assumed` placeholder [`E_A_REF`], or the
+//!   caller's own via [`PowerLaw::with_activation_energy`]. Only its sign is
+//!   taken from the paper (Fig. 8: `T_BD` is shorter at higher temperature).
 //!
 //! # Voltage sign
 //!
@@ -66,10 +67,12 @@
 //! such a drive, so `Validity::check` flags it.
 
 use crate::constants::{BOLTZMANN, ELEMENTARY_CHARGE};
+use crate::kinetics::thermochemical_e::InvalidParameter;
 use crate::kinetics::{
     Bounds, Drive, DriveKind, GenerationRate, NamedParameter, OutOfRange, Validity,
 };
 use crate::parameter::{Parameter, Source};
+use std::fmt;
 
 /// Citation key of Wu et al., IBM J. Res. Dev. 46(2/3), 287 (2002). It
 /// appears verbatim in the Source cell of each cited row in
@@ -107,8 +110,9 @@ pub const N_REF: Parameter = Parameter::new(44.0, "1", Source::Citation(WU2002),
 /// 1.2 nm to 5.0 nm). The paper's statement, not a fit.
 pub const DN_DTOX: Parameter = Parameter::new(0.0, "1/m", Source::Citation(WU2002), None);
 
-/// Activation energy `E_a` at `t_ox,ref`, J (1.0 eV). Assumed: a
-/// placeholder. Wu et al. (2002) give no activation energy (Eq. (6) is
+/// Default activation energy `E_a` at `t_ox,ref`, J (1.0 eV), used by
+/// [`PowerLaw::new`]. Overridable: [`PowerLaw::with_activation_energy`] takes
+/// the caller's own value. Assumed: a placeholder. Wu et al. (2002) give no activation energy (Eq. (6) is
 /// non-Arrhenius, with unstated voltage-dependent coefficients); only the
 /// sign, `T_BD` shorter at higher `T` (Fig. 8), is taken from the paper.
 pub const E_A_REF: Parameter =
@@ -135,6 +139,27 @@ pub const VALIDITY: Validity = Validity {
     oxide_thickness: Bounds::new(Some(1.2e-9), Some(5.0e-9)),
 };
 
+/// Why a [`PowerLaw`] could not be built.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PowerLawError {
+    /// The oxide thickness is outside the validated range (or NaN).
+    Thickness(OutOfRange),
+    /// The caller-supplied activation energy has the wrong unit label or is
+    /// not finite and positive.
+    ActivationEnergy(InvalidParameter),
+}
+
+impl fmt::Display for PowerLawError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Thickness(e) => e.fmt(f),
+            Self::ActivationEnergy(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for PowerLawError {}
+
 /// Power-law voltage acceleration for one oxide thickness.
 ///
 /// Reads [`Drive::voltage`] and [`Drive::temperature`] only
@@ -156,12 +181,45 @@ impl PowerLaw {
     /// `t_ox` is outside the validated 1.2 nm to 5.0 nm (or is NaN). The law
     /// does not extrapolate in thickness.
     pub fn new(t_ox: f64) -> Result<Self, OutOfRange> {
+        Self::build(t_ox, E_A_REF)
+    }
+
+    /// As [`PowerLaw::new`], with the caller's activation energy `e_a_ref`
+    /// (at `t_ox,ref`, J) in place of the `Assumed` default [`E_A_REF`].
+    /// The supplied [`Parameter`], with its own source, is recorded as the
+    /// `"E_a_ref"` entry of [`GenerationRate::parameters`].
+    ///
+    /// # Errors
+    ///
+    /// [`PowerLawError::Thickness`] as for [`PowerLaw::new`];
+    /// [`PowerLawError::ActivationEnergy`] when `e_a_ref` is not labelled
+    /// `"J"` (an eV value is refused, not misread) or is not finite and
+    /// strictly positive.
+    pub fn with_activation_energy(t_ox: f64, e_a_ref: Parameter) -> Result<Self, PowerLawError> {
+        let v = e_a_ref.value();
+        let reason = if e_a_ref.unit() != "J" {
+            Some("unit label differs from the SI unit the law expects")
+        } else if !(v.is_finite() && v > 0.0) {
+            Some("must be finite and positive")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            return Err(PowerLawError::ActivationEnergy(InvalidParameter {
+                name: "E_a_ref",
+                reason,
+            }));
+        }
+        Self::build(t_ox, e_a_ref).map_err(PowerLawError::Thickness)
+    }
+
+    fn build(t_ox: f64, e_a_ref: Parameter) -> Result<Self, OutOfRange> {
         if let Some(out) = VALIDITY.check_thickness(t_ox) {
             return Err(out);
         }
         let dt = t_ox - T_OX_REF.value();
         let n = N_REF.value() + DN_DTOX.value() * dt;
-        let e_a = E_A_REF.value() + DEA_DTOX.value() * dt;
+        let e_a = e_a_ref.value() + DEA_DTOX.value() * dt;
         let named = |name, parameter| NamedParameter { name, parameter };
         Ok(Self {
             t_ox,
@@ -172,7 +230,7 @@ impl PowerLaw {
                 named("t_ox_ref", T_OX_REF),
                 named("n_ref", N_REF),
                 named("dn/dt_ox", DN_DTOX),
-                named("E_a_ref", E_A_REF),
+                named("E_a_ref", e_a_ref),
                 named("dE_a/dt_ox", DEA_DTOX),
                 named(
                     "n",
@@ -364,6 +422,73 @@ mod tests {
             // n ln(v2/v1) for consecutive steps: 44 ln(3/2), 44 ln(4/3), ...
             assert!(close(w[0], 44.0 * want.ln(), 1e-10));
         }
+    }
+
+    // The caller's E_a replaces the default: ln AF slope in 1/T is -E_a/k_B.
+    #[test]
+    fn supplied_activation_energy_is_used_and_recorded() {
+        let (t1, t2, v) = (320.0_f64, 440.0_f64, 3.0);
+        let base = law().acceleration_factor(v, t1) / law().acceleration_factor(v, t2);
+        assert!(close(
+            base,
+            ((E_A_REF.value() / BOLTZMANN.value()) * (1.0 / t2 - 1.0 / t1)).exp(),
+            1e-12
+        ));
+        for ev in [0.4_f64, 0.7, 1.3] {
+            let e = ev * ELEMENTARY_CHARGE.value();
+            let given = Parameter::new(e, "J", Source::Citation("doi:test"), None);
+            let law = PowerLaw::with_activation_energy(T_OX, given).unwrap();
+            assert_eq!(law.activation_energy(), e);
+            let ratio = law.acceleration_factor(v, t1) / law.acceleration_factor(v, t2);
+            let want = ((e / BOLTZMANN.value()) * (1.0 / t2 - 1.0 / t1)).exp();
+            assert!(close(ratio, want, 1e-12), "{ev} eV");
+            let rec = law
+                .parameters()
+                .iter()
+                .find(|p| p.name == "E_a_ref")
+                .unwrap();
+            assert_eq!(rec.parameter, given);
+            assert!(!rec.parameter.is_assumed());
+        }
+    }
+
+    #[test]
+    fn default_construction_is_the_assumed_e_a() {
+        let a = PowerLaw::new(T_OX).unwrap();
+        let b = PowerLaw::with_activation_energy(T_OX, E_A_REF).unwrap();
+        assert_eq!(a, b);
+        assert_eq!(a.activation_energy(), E_A_REF.value());
+    }
+
+    #[test]
+    fn invalid_activation_energy_is_rejected() {
+        let ev = ELEMENTARY_CHARGE.value();
+        for v in [0.0, -ev, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let err = PowerLaw::with_activation_energy(
+                T_OX,
+                Parameter::new(v, "J", Source::Assumed, None),
+            )
+            .unwrap_err();
+            assert!(
+                matches!(err, PowerLawError::ActivationEnergy(e) if e.name == "E_a_ref"),
+                "{v}"
+            );
+        }
+        // An eV-labelled value is refused, not misread.
+        let in_ev = Parameter::new(1.0, "eV", Source::Assumed, None);
+        assert!(matches!(
+            PowerLaw::with_activation_energy(T_OX, in_ev),
+            Err(PowerLawError::ActivationEnergy(_))
+        ));
+        // Thickness still checked, at both ends with an override.
+        let ok = Parameter::new(ev, "J", Source::Assumed, None);
+        for t in [1.2e-9, 5.0e-9] {
+            assert!(PowerLaw::with_activation_energy(t, ok).is_ok());
+        }
+        assert!(matches!(
+            PowerLaw::with_activation_energy(6.0e-9, ok),
+            Err(PowerLawError::Thickness(_))
+        ));
     }
 
     #[test]

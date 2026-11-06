@@ -7,6 +7,8 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `PowerLaw::with_activation_energy`: the caller supplies `E_a` (with its
+  own source) in place of the `Assumed` 1.0 eV default; `PowerLawError`.
 - `frenkel::thermal::field`: spatially resolved temperature on the cell
   lattice (steady and backward-Euler transient heat conduction, per-material
   `kappa` and volumetric heat capacity, electrode heat sinks, Joule power
