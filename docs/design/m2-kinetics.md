@@ -15,6 +15,7 @@ paper itself. Marks are the shared citation marks of `CONTRIBUTING.md`
 |---|---|
 | Bibliographic details (authors, journal, volume, pages, year) of all references in section 9 | Checked against Crossref records on 2026-11-05. They match. |
 | Equations and regimes in section 2 | Written from the standard form of each law. **Not yet compared with the paper text**, which the author of this draft could not open. Each is marked [unchecked]. |
+| Section 4 trait sketch | Checked against sections 2, 5 and 6 by #22 and implemented as `frenkel::kinetics`; the as-built differences are listed at the end of section 4. Section 4 quotes no paper equation, so no citation mark changes. The marks of section 2 stay [unchecked] until each law's own issue reads its paper. |
 | Numerical parameter values | **None are quoted.** A value is entered only when someone has read it in the paper, with a `docs/data-provenance.md` row (once #4 lands). Until then it is `assumed`. |
 
 Before any M2 implementation issue (section 8) starts, the reviewer or the
@@ -196,6 +197,36 @@ Contract:
   already defective (clustering) cannot be written as a function of `Drive`.
   None of the four is like this. If M3's trapped-charge loop is added, the
   coupling goes through the field, not through the trait.
+
+As built (#22, `crates/frenkel/src/kinetics.rs`). Checked against sections
+2, 5 and 6: the four laws map onto `DriveKind` as E model → `Field`, 1/E →
+`Field` or `FieldAndCurrent`, power law → `Voltage`, hydrogen release →
+`VoltageAndCurrent` (current-driven, yield set by the voltage, section 2.4).
+Differences from the sketch:
+
+- **Units.** `FieldPerCell`, `Volt`, `AmpPerM2`, `Kelvin` and `PerSecond` are
+  SI `f64` with the unit in the doc comment, as #4 decided for `Parameter`
+  (`docs/architecture.md`, "Parameters: SI `f64` with provenance"). No unit
+  types are defined.
+- **`parameters`** returns `&[NamedParameter]`, a `Parameter` paired with the
+  symbol it has in the paper, since `Parameter` carries no name and a report or
+  provenance row needs one.
+- **`Validity`** holds inclusive `Bounds` on field, voltage, current density,
+  temperature and oxide thickness. Thickness is not a drive entry, but every
+  law in section 2 has a thickness range, so it is checked separately
+  (`Validity::check_thickness`). `Validity::check(&Drive)` lists every set
+  entry outside its bounds; unset entries are not checked.
+- **The caller's check** is `DriveKind::check(&Drive)`, which names the first
+  missing entry. `rate` may assume it passed.
+- **`is_separable`** is true if the rate depends on time only through drive
+  entries that a stress profile fixes in advance (field, voltage,
+  temperature). In other words, the law does not read `current_density`,
+  which defects change once conduction feedback exists (M4, section 6). For a
+  drive that is uniform over the cells (M2), such a law's rate is `g(t)` with
+  `shape = 1`, so the integrator may use the exact time change `Γ(t)`
+  (section 5.2). The flag claims nothing about per-cell fields (M3).
+  Separability there also needs `rate(c·E) = h(c)·rate(E)`; M3 extends the
+  trait with that as its own statement and does not reinterpret this flag.
 
 ## 5. Time integration
 

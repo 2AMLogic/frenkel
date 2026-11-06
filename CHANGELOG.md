@@ -41,3 +41,6 @@ All notable changes to this project are recorded here. The format follows
   `1/(4 kappa_el a)`, the steady spot temperature, the exact first-order
   transient, and a thin-filament validity flag. Constants enter as
   `Parameter`s, with provenance rows.
+- `frenkel::kinetics`: the M2 rate-law interface `GenerationRate`, with
+  `Drive`, `DriveKind` (and its per-law presence check) and `Validity`
+  (`docs/design/m2-kinetics.md`, section 4).
