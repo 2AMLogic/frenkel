@@ -78,8 +78,6 @@
 //! assert!((at_ref / 1.0e-6 - 1.0).abs() < 1e-12);
 //! ```
 
-use std::fmt;
-
 use super::{Bounds, Drive, DriveKind, GenerationRate, NamedParameter, Validity};
 use crate::constants::BOLTZMANN;
 use crate::parameter::Parameter;
@@ -95,26 +93,7 @@ const NAMES: [(&str, &str); 6] = [
     ("L", "1"),
 ];
 
-/// A [`ThermochemicalE`] parameter that the law cannot use.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct InvalidParameter {
-    /// The parameter's symbol, as in [`GenerationRate::parameters`].
-    pub name: &'static str,
-    /// What is wrong with it.
-    pub reason: &'static str,
-}
-
-impl fmt::Display for InvalidParameter {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "thermochemical E parameter {}: {}",
-            self.name, self.reason
-        )
-    }
-}
-
-impl std::error::Error for InvalidParameter {}
+pub use super::InvalidParameter;
 
 /// The thermochemical E model (McPherson and Mogul 1998) as a
 /// [`GenerationRate`] driven by the oxide field and temperature.
@@ -642,7 +621,7 @@ mod tests {
         assert_eq!(err.name, "dH0");
         assert_eq!(
             err.to_string(),
-            "thermochemical E parameter dH0: unit label differs from the SI unit the law expects"
+            "rate-law parameter dH0: unit label differs from the SI unit the law expects"
         );
 
         let mut neg = good;

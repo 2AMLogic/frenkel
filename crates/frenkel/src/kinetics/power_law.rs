@@ -67,7 +67,7 @@
 //! such a drive, so `Validity::check` flags it.
 
 use crate::constants::{BOLTZMANN, ELEMENTARY_CHARGE};
-use crate::kinetics::thermochemical_e::InvalidParameter;
+use crate::kinetics::InvalidParameter;
 use crate::kinetics::{
     Bounds, Drive, DriveKind, GenerationRate, NamedParameter, OutOfRange, Validity,
 };

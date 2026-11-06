@@ -39,6 +39,9 @@
 //! in `λ_ref` (`assumed`, calibrated in M6). Magnitudes are used because the
 //! paper's `E_max` "allows one to cancel the polarity dependence" of `Q_BD`
 //! (p. 087601-2): the yield is set by the energy, not by the sign of the bias.
+//! `|V|` equals the electron energy only for the accumulation polarity, where
+//! the source gives `E_max = qV_G`; the law reads `|V|` as that energy and
+//! does not check the polarity.
 //!
 //! # No zero-yield threshold
 //!

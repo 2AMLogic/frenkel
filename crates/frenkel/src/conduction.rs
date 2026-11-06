@@ -622,6 +622,10 @@ pub trait Conduction: Sync {
     }
 }
 
+// Post-breakdown conduction of the spot: the quantum point contact and the
+// choice between it and an ohmic spot (design note sections 3.1 and 3.2, #16).
+pub mod qpc;
+
 #[cfg(test)]
 mod tests {
     use super::*;

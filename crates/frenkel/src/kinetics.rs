@@ -360,6 +360,10 @@ impl Validity {
     /// Every entry of `drive` that is set and outside its limits, in the
     /// order field, voltage, current density, temperature. Empty when the
     /// drive is in range. Entries that are `None` are not checked.
+    ///
+    /// This allocates a `Vec` on every call. It is meant for set-up and
+    /// diagnostics, not for per-step use. For an allocation-free check use
+    /// [`Validity::check_thickness`] or [`Bounds::contains`].
     #[must_use]
     pub fn check(&self, drive: &Drive) -> Vec<OutOfRange> {
         [
@@ -470,6 +474,29 @@ pub trait GenerationRate: Send + Sync {
     /// sections 4 and 7).
     fn validity(&self) -> Validity;
 }
+
+/// A rate-law parameter that the law cannot use, as reported by the
+/// fallible `try_new` constructors.
+///
+/// Convention: `new` stays where it is infallible or takes trusted literals.
+/// A law whose inputs are validated provides `try_new`, which returns
+/// `Result<Self, InvalidParameter>`; where a panicking `new` also exists it
+/// delegates to `try_new`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidParameter {
+    /// The parameter's symbol, as in [`GenerationRate::parameters`].
+    pub name: &'static str,
+    /// What is wrong with it.
+    pub reason: &'static str,
+}
+
+impl fmt::Display for InvalidParameter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "rate-law parameter {}: {}", self.name, self.reason)
+    }
+}
+
+impl std::error::Error for InvalidParameter {}
 
 #[cfg(test)]
 mod tests {
