@@ -8,6 +8,7 @@
 pub mod conduction;
 pub mod constants;
 pub mod fields;
+pub mod growth;
 pub mod kinetics;
 pub mod lattice;
 pub mod numerics;

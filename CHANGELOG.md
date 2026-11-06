@@ -7,6 +7,11 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::growth` and `frenkel::numerics::ode`: the progressive-growth law
+  `d ln G_BD / dt = alpha(T, V_spot)` (Palumbo et al. 2014, adapted per the
+  M5 design note), the single soft/progressive/hard regime rule, validity
+  flags, and a shared fixed-step RK4 stepper. The typeset check of the paper's
+  Eq. (3) is outstanding (recorded in `docs/data-provenance.md`).
 - `frenkel::kinetics::one_over_e`: the 1/E law (Chen, Holland and Hu 1985)
   as a field-driven `GenerationRate`, with caller-supplied, assumed
   parameters (the paper was seen in abstract only).

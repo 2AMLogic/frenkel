@@ -70,7 +70,7 @@ or from a design note's "designed once" decision:
 | `constants` | `k_B`, `q`, `ħ`, `m0`, `ε0` as `Parameter`s | `docs/design/m0-constants.md` |
 | `rng` | Streams keyed on `(seed, sample, cell)` | this file, "Random streams" |
 | `testing` | The 1/2/8-thread bit-identity helper | this file, "Random streams" |
-| `numerics` | Gauss-Legendre quadrature and the bracketed root finder | `docs/design/m4-conduction.md` section 8 |
+| `numerics` | Gauss-Legendre quadrature, the bracketed root finder and the fixed-step ODE stepper | `docs/design/m4-conduction.md` section 8 |
 | `fields` | `Layer` and the 1-D stack solve | `docs/design/m3-fields.md`, `docs/design/m4-conduction.md` section 11 |
 | `lattice` | M1 cell geometry, indexing and `NeighbourRule` | issue #5, module docs |
 | `percolation` | M1 defect order, union-find breakdown detection, per-sample `N_BD` and path | issue #5, module docs |
@@ -87,7 +87,7 @@ rename one and updates this table when it does.
 | M2 kinetics | `kinetics` (one rate-law interface; E, 1/E, power law; time integration) | M1 lattice, `constants` (`k_B`), M3 local field | `t_BD`, `Q_BD` distributions (`docs/design/m2-kinetics.md`) |
 | M3 fields | `fields` (1-D stack, exists); 2-D/3-D through the pinned `geode-fem` | `parameter`, `constants` (`ε0`) | Per-cell field for M2, per-layer field for M4 (`docs/design/m3-fields.md`) |
 | M4 conduction | `conduction` (FN, direct, Poole-Frenkel, TAT; QPC after breakdown) | `fields`, `numerics`, `constants` (`q`, `ħ`, `m0`) | I-V before, during and after breakdown (`docs/design/m4-conduction.md`) |
-| M5 thermal | `thermal` (Joule heating of the spot, progressive growth, compliance) | M4 current, `numerics`, `constants` (`k_B`, `q`) | Spot growth and final resistance (`docs/design/m5-thermal.md`) |
+| M5 thermal | `thermal` (Joule heating of the spot), `growth` (progressive growth law, regime rule), compliance | M4 current, `numerics`, `constants` (`k_B`, `q`) | Spot growth and final resistance (`docs/design/m5-thermal.md`) |
 
 Dependencies point one way: a later milestone reads an earlier one's types,
 never the reverse, and every physical number reaches a module as a
