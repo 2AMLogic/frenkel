@@ -471,19 +471,10 @@ here.
 
 ## 10. Implementation issues
 
-All filed at `loom:triage`. Dependencies are blocking unless stated.
-
-| # | Title | Scope | Depends on |
-|---|---|---|---|
-| #13 | M4: Conduction interface, stack description and numerical helpers | Conduction-specific stack data (affinity offset, effective mass) attached to #34's layer type; potential profile built from #34's per-layer fields; the conduction trait. Gauss–Legendre and the root finder come from the shared numerics (#49), not built here | #2, #4, #34, #49 |
-| #14 | M4: Pre-breakdown mechanisms: Fowler–Nordheim, direct tunnelling, Poole–Frenkel | Sections 2.1 to 2.3 with their reference tests | #13, #4, #49 |
-| #15 | M4: Trap-assisted tunnelling through generated defects (SILC) | Section 2.4; reads M1's defect set | #5, #13, M3 1-D stack solver issue (filed from #10) |
-| #16 | M4: Post-breakdown conduction: quantum point contact model and branch selector | Section 3 (QPC and conduction branch; no breakdown-regime label, see 3.2) | #5, #13 |
-| #18 | M4: Stack I–V before, during and after breakdown | Section 4; series element, drive modes and compliance clamp (the one circuit, also used by M5); done-when test | #13, #14, #15, #16 |
-
-The small mechanisms (FN, DT, PF) are batched into one issue (#14) as the
-issue asked; TAT and QPC get their own because each has an open question that
-needs a source check.
+Implementation work is filed on the issue tracker with titles beginning
+`M4: ` (see `docs/roadmap.md`). The tracker lists them and their dependencies.
+The small mechanisms (FN, DT, PF) are batched into one issue; TAT and QPC each
+get their own because each has an open question that needs a source check.
 
 ## 11. Decision: one layer type and one per-layer field solve ("a block is designed once")
 

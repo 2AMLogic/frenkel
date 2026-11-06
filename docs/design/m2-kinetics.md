@@ -17,7 +17,7 @@ paper itself. Marks are the shared citation marks of `CONTRIBUTING.md`
 | Equations and regimes in section 2 | Written from the standard form of each law. **Not yet compared with the paper text**, which the author of this draft could not open. Each is marked [unchecked]. |
 | Numerical parameter values | **None are quoted.** A value is entered only when someone has read it in the paper, with a `docs/data-provenance.md` row (once #4 lands). Until then it is `assumed`. |
 
-Before any implementation issue in section 8 starts, the reviewer or the
+Before any M2 implementation issue (section 8) starts, the reviewer or the
 implementer opens the cited paper and upgrades the [unchecked] marks for that law.
 
 ## 1. Prior art and what is taken from it
@@ -315,21 +315,12 @@ is reported, not silently computed.
 
 ## 8. Implementation issues
 
-Titled `M2: …`, each filed with `--label loom:triage` and citing this note.
-One per rate law, one for integration, one for stress modes, and two the note
-implies: the trait itself, and the model comparison that the M2 done-when asks for.
-
-| Issue | Content |
-|---|---|
-| #22 M2: generation-rate trait and drive type | section 4; depends on #4 |
-| #23 M2: thermochemical E model | section 2.1 |
-| #25 M2: 1/E (anode hole injection) model | section 2.2 |
-| #26 M2: power-law voltage acceleration | section 2.3 |
-| #28 M2: hydrogen-release model | section 2.4 |
-| #29 M2: time integration (next-reaction KMC with time change) | section 5; depends on #3 for cell addressing |
-| #30 M2: stress modes (constant voltage, ramp) | section 6; CC is deferred to M4 (decision in section 6, #39); depends on #22, #29 and the shared numerics #49 (Gauss–Legendre for the 1/E ramp) |
-| #31 M2: model comparison and extrapolation report | section 7 |
-
+Implementation work is filed on the issue tracker with titles beginning `M2: `
+(see `docs/roadmap.md`). The tracker, not this note, lists them and their
+dependencies. The decisions that shape them are in sections 4 to 7: the trait
+and drive type, one model per rate law, time integration, stress modes (CC is
+deferred to M4, #39; the 1/E ramp uses the shared Gauss–Legendre numerics,
+#49) and the model comparison.
 
 ## 9. References
 
