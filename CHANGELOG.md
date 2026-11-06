@@ -7,6 +7,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::stress` (M2): the constant-voltage and voltage-ramp stress
+  modes of design note section 6, as `integrator::Stress` impls with a
+  uniform field `V/t_ox` and an optional static current density. Closed-form
+  ramp `Γ(t)` for the power law and the thermochemical E model; 1/E uses the
+  integrator's fixed-order Gauss–Legendre quadrature. `V_BD = V(t_BD)` per
+  sample. The integrator no longer panics when a stress's current density is
+  unset after `t = 0`; it counts as `J = 0`.
 - `frenkel::conduction::stack`: the stack I–V (`StackIv`). It sums the
   pre-breakdown channels per column over the M1 defect set (the cell-to-column
   bridge `cell_column_defect`, `z = (k + 1/2) a0`). After breakdown the spot

@@ -147,11 +147,18 @@ pub fn variate(seed: u64, sample: u32, cell: u32) -> f64 {
 
 /// A stress profile: the drive applied to every cell (uniform in M2) as a
 /// function of time and, for state-dependent stresses, of the number of
-/// defects. The constant-voltage and ramp constructors are separate work
-/// (design note section 6); [`ConstantStress`] is the minimal one.
+/// defects. The M2 stress modes of design note section 6, constant voltage
+/// and voltage ramp, are in [`crate::stress`]; [`ConstantStress`] is the
+/// minimal one.
 pub trait Stress: Send + Sync {
     /// The drive at time `t` (s) with `defects` defective cells. A stress
     /// that is not state-dependent ignores `defects`.
+    ///
+    /// Whether [`Drive::current_density`] is set should not change with `t`
+    /// or `defects`. The integrator reads it once, from `drive(0.0, 0)`, to
+    /// decide whether a sample reports `Q_BD`. A drive that leaves it unset at
+    /// a later time contributes `J = 0` to `Q_BD` there; one that sets it only
+    /// after `t = 0` gives no `Q_BD`. Neither panics.
     fn drive(&self, t: f64, defects: u32) -> Drive;
 
     /// True if [`Stress::drive`] reads `defects`. Such a stress always runs
@@ -596,11 +603,10 @@ fn integrate_sample<V: Fn(u32) -> f64>(
                 result.t_bd = Some(t);
                 result.last_defect = Some(order[k].1);
                 if has_current {
+                    // J unset at a later time counts as zero, as on the
+                    // next-reaction path ([`Stress::drive`]).
                     result.q_bd = Some(integrate(gl, breakpoints, t, |s| {
-                        stress
-                            .drive(s, 0)
-                            .current_density
-                            .expect("checked at t = 0")
+                        stress.drive(s, 0).current_density.unwrap_or(0.0)
                     }));
                 }
             }
@@ -969,6 +975,48 @@ mod tests {
             let r = integrate_sample(&p, &gl, 0, |_| 0.05, None);
             assert!((r.t_bd.unwrap() - 0.05).abs() < 1e-12);
             assert!(r.out_of_range.is_empty());
+        }
+    }
+
+    #[test]
+    fn current_density_that_comes_or_goes_after_t0_does_not_panic() {
+        // Field 1e9 throughout; J set only on one side of t = 0.1.
+        struct Switch {
+            j_first: bool,
+        }
+        impl Stress for Switch {
+            fn drive(&self, t: f64, _: u32) -> Drive {
+                let d = Drive::new(300.0).with_field(1.0e9);
+                if (t < 0.1) == self.j_first {
+                    d.with_current_density(2.0)
+                } else {
+                    d
+                }
+            }
+            fn is_piecewise_constant(&self) -> bool {
+                true
+            }
+            fn breakpoints(&self) -> &[f64] {
+                &[0.1]
+            }
+        }
+        let l = lattice(1, 1);
+        let gl = gauss_legendre();
+        for separable in [true, false] {
+            let law = Flat::new(1.0, separable);
+            // J only before 0.1: Q_BD = 2 * 0.1, the unset part counts as 0.
+            let s = Switch { j_first: true };
+            let p = Problem::new(l, NeighbourRule::Face, &law, &s).unwrap();
+            let r = integrate_sample(&p, &gl, 0, |_| 0.3, None);
+            assert!((r.t_bd.unwrap() - 0.3).abs() < 1e-12);
+            let q = r.q_bd.unwrap();
+            assert!((q - 0.2).abs() < 1e-12, "separable {separable}: {q}");
+            // J only after 0.1: unset at t = 0, so no Q_BD is reported.
+            let s = Switch { j_first: false };
+            let p = Problem::new(l, NeighbourRule::Face, &law, &s).unwrap();
+            let r = integrate_sample(&p, &gl, 0, |_| 0.3, None);
+            assert!((r.t_bd.unwrap() - 0.3).abs() < 1e-12);
+            assert_eq!(r.q_bd, None);
         }
     }
 
