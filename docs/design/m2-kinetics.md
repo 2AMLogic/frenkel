@@ -102,6 +102,17 @@ acceleration. Under the [abstract] mark no number is taken from it, so
 `frenkel::kinetics::one_over_e` ships no value of `G` and enters no thickness
 range or field limit (all `assumed`, supplied by the caller).
 
+Full-text attempt for #95, 2026-11-06: not obtained, so the mark stays
+[abstract]. The DOI resolves to the publisher's page (IEEE Xplore, document
+1484704), which is subscription access. The Unpaywall record for the DOI lists
+the article as closed (`oa_status: closed`, no open-access or repository
+copy). No unauthorised copy was sought and no number was taken from a
+secondary source. The heading, the field limit, the thickness range and any
+temperature dependence are therefore unchanged, `validity()` stays
+domain-only with an unbounded temperature, and `G` stays `assumed`. To close
+this out, someone with licensed access reads the paper and repeats the steps in
+#95; the acceptance criteria there still stand.
+
 - Equation: `TF = τ₀ · exp(G / E_ox)`, with `G` a field constant. The
   derivation in the paper ties it to the field dependence of the Fowler–Nordheim
   electron current through the oxide, so the law is a statement about the charge
@@ -191,7 +202,8 @@ specifically, and it is open.
   through the percolation model, Eq. (1)), depends on the maximum electron
   energy at the anode `E_max` and **not on the current** (Fig. 2; Fig. 3 shows
   it almost independent of `T_ox` at fixed voltage). In the ballistic regime
-  (`T_ox` < 3 nm, FET in accumulation) `E_max = qV_G`. In the low-energy
+  (`T_ox` < 3 nm, FET in accumulation) `E_max = qV_G`; `|V|` equals the electron energy only for that accumulation
+  polarity, and the law reads `|V|` without checking the polarity. In the low-energy
   region `ζ ∝ E_max^38` (Fig. 2 caption, power-law fit). The per-cell rate is
   therefore `λ = λ_ref · (|J|/J_ref) · (|V|/V_ref)^38`, with the flux per cell
   absorbed in `λ_ref`. [read]
@@ -218,7 +230,8 @@ specifically, and it is open.
   `ζ ∼ E_max^38`; the difference is the voltage dependence of `J`, which this
   law takes as a drive rather than folding into the exponent. Under
   constant-voltage stress without conduction feedback the two laws give
-  related accelerations; under constant current (M4) they differ.
+  related accelerations; under constant current (M4) they differ. (This last
+  sentence is this note's own reasoning, not the paper's.)
 
 ## 3. From an acceleration law to a per-cell rate
 

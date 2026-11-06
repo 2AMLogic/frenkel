@@ -28,7 +28,9 @@
 //! electrode.
 //!
 //! Cells are numbered `index = x + nx * (y + ny * z)` as `u32`, so a lattice
-//! holds at most `u32::MAX` cells. The limit matches the per-sample draw index
+//! holds at most `u32::MAX - 1` cells. The limit is one below the `u32` index
+//! range so that the percolation detector's node ids (defects + 2, for the two
+//! electrode nodes) also fit `u32`; it stays within the per-sample draw index
 //! of `frenkel::rng` (one stream per draw, `docs/architecture.md`).
 //!
 //! # Neighbour rule
@@ -156,8 +158,8 @@ pub enum LatticeError {
         /// The non-integer ratio.
         ratio: f64,
     },
-    /// The lattice would have more than `u32::MAX` cells (or the ratio is
-    /// not finite).
+    /// The lattice would have more than `u32::MAX - 1` cells (or the ratio
+    /// is not finite).
     TooManyCells,
 }
 
@@ -172,7 +174,7 @@ impl fmt::Display for LatticeError {
                 f,
                 "{quantity} spans {ratio} cells, not an integer to within a relative {INTEGER_TOLERANCE}"
             ),
-            Self::TooManyCells => write!(f, "lattice has more than {} cells", u32::MAX),
+            Self::TooManyCells => write!(f, "lattice has more than {} cells", MAX_CELLS),
         }
     }
 }
@@ -189,6 +191,10 @@ pub struct Lattice {
     area: Parameter,
     thickness: Parameter,
 }
+
+/// Largest admitted cell count, `u32::MAX - 1`. Detector node ids are
+/// `defects + 2` (two electrode nodes), so this keeps every id within `u32`.
+const MAX_CELLS: u64 = u32::MAX as u64 - 1;
 
 /// Cell count `ratio`, checked to be a positive integer within tolerance and
 /// at most `u32::MAX`.
@@ -228,7 +234,7 @@ impl Lattice {
     ///
     /// Returns a [`LatticeError`] if a quantity is not positive, a cell
     /// count is below one or not an integer to within
-    /// [`INTEGER_TOLERANCE`], or the lattice exceeds `u32::MAX` cells.
+    /// [`INTEGER_TOLERANCE`], or the lattice exceeds `u32::MAX - 1` cells.
     pub fn from_parameters(
         a0: Parameter,
         area: Parameter,
@@ -247,7 +253,7 @@ impl Lattice {
         let lateral = cell_count(Quantity::Area, area.value().sqrt() / a)?;
         let layers = cell_count(Quantity::Thickness, thickness.value() / a)?;
         let total = u64::from(lateral) * u64::from(lateral) * u64::from(layers);
-        if total > u64::from(u32::MAX) {
+        if total > MAX_CELLS {
             return Err(LatticeError::TooManyCells);
         }
         Ok(Self {
@@ -272,10 +278,10 @@ impl Lattice {
         self.nz
     }
 
-    /// Total number of cells, `nx * ny * nz` (at most `u32::MAX`).
+    /// Total number of cells, `nx * ny * nz` (at most `u32::MAX - 1`).
     #[must_use]
     pub const fn cell_count(&self) -> u32 {
-        // Checked against u32::MAX at construction.
+        // Checked against MAX_CELLS at construction.
         self.nx * self.ny * self.nz
     }
 
@@ -490,6 +496,19 @@ mod tests {
             Lattice::from_parameters(m(A0), m2(-1.0), m(1.0e-9)),
             Err(LatticeError::NonPositive(Quantity::Area))
         );
+    }
+
+    #[test]
+    fn cell_cap_is_u32_max_minus_one() {
+        // u32::MAX - 1 = 2 * 2147483647 is squarefree, so the only
+        // nx == ny factorisation is 1 x 1 x N.
+        let cells = |n: f64| Lattice::from_parameters(m(A0), m2(A0 * A0), m(n * A0));
+        let l = cells(f64::from(u32::MAX - 1)).unwrap();
+        assert_eq!(l.cell_count(), u32::MAX - 1);
+        assert_eq!(cells(f64::from(u32::MAX)), Err(LatticeError::TooManyCells));
+        assert!(LatticeError::TooManyCells
+            .to_string()
+            .contains(&(u32::MAX - 1).to_string()));
     }
 
     #[test]
