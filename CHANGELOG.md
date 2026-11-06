@@ -10,6 +10,8 @@ All notable changes to this project are recorded here. The format follows
 - `frenkel::validation` and `examples/percolation_validation.rs`: the M1
   validation of the percolation core against an exact column-spanning model
   and measured β(t_ox), written up in `docs/validation/percolation.md`.
+- `PowerLaw::with_activation_energy`: the caller supplies `E_a` (with its
+  own source) in place of the `Assumed` 1.0 eV default; `PowerLawError`.
 - `frenkel::conduction::qpc`: the post-breakdown spot, a quantum point
   contact (Landauer, logistic transmission, zero temperature, symmetric
   split; closed form with no quadrature), the ohmic spot current, and the
