@@ -18,7 +18,7 @@
 //! The spot sits in series with a resistance `R_s` (electrodes and access
 //! region), so the terminal voltage is `V = V_c + I R_s`. That series element,
 //! its bracketed solve and the voltage- and current-driven modes are built
-//! once, in the stack I–V issue (#18; design note section 4, "Series element
+//! once, in [`super::stack`] (#18; design note section 4, "Series element
 //! and drive modes"). Nothing here takes `R_s` or finds a root: both branches
 //! are evaluated at a given `V_c`. The spot's growth, and which breakdown mode
 //! occurred, are M5's (design note section 3.2, decision #41). The `Qpc` or
@@ -54,7 +54,7 @@
 //!   `V_c = 0`;
 //! - `I_QPC` is strictly increasing in `V_c`: its derivative is
 //!   `(N G0 / 2) (σ(x + u) + σ(x − u)) > 0` for `N > 0`. So the series solve
-//!   of #18, `V = V_c + I_QPC(V_c) R_s` with `R_s ≥ 0`, has exactly one root;
+//!   of [`super::stack`] (#18), `V = V_c + I_QPC(V_c) R_s` with `R_s ≥ 0`, has exactly one root;
 //! - for a deep barrier (`e^{x + u} ≪ 1`) it tends to
 //!   `I0 sinh(α_V V_c)` with `I0 = (4 q N / (h α)) e^{x}` and `α_V = α q / 2`,
 //!   with a relative error of first order in `e^{x + u}` (design note 3.1,
