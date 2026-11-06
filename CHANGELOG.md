@@ -26,3 +26,8 @@ All notable changes to this project are recorded here. The format follows
   via `lindhard::constants`). `docs/architecture.md` gains the crate layout,
   the M1 to M5 module plan and the parallelism model; `docs/data-provenance.md`
   gains its rules, a Notes column and one row per constant.
+- `frenkel::conduction`: the M4 conduction interface. `ConductionLayer` (a
+  `fields::Layer` plus barrier offset and effective mass as `Parameter`s), the
+  exactly piecewise-linear electron potential profile `PotentialProfile` built
+  from a `fields::StackSolution`, `ColumnDefect`, and the `Conduction` trait
+  (current density of one column from profile, defects and temperature).
