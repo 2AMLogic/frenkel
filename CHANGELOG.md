@@ -7,6 +7,14 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::integrator` (M2): the time integrator from a per-cell
+  `GenerationRate` under a `Stress` to `t_BD` and `Q_BD` per sample. One
+  unit-exponential variate per cell from `rng::stream(seed, sample, cell)`;
+  exact time change with one `Γ⁻¹` solve per sample for separable laws
+  (closed-form or fixed-order Gauss–Legendre `Γ`), a next-reaction loop
+  (Gibson and Bruck 2000) for non-separable laws and state-dependent drives,
+  validity reports per sample, and a parallel sample driver that is
+  bit-identical on 1, 2 and 8 threads.
 - `frenkel::kinetics::hydrogen_release`: the current-driven hydrogen-release
   law of Suñé and Wu (Phys. Rev. Lett. 92, 087601, 2004), with the rate
   `λ_ref (J/J_ref)(V/V_ref)^38` and its published validity range
