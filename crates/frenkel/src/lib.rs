@@ -6,6 +6,8 @@
 #![forbid(unsafe_code)]
 
 pub mod numerics;
+pub mod rng;
+pub mod testing;
 
 /// Returns the crate version string, as set in the workspace manifest.
 ///

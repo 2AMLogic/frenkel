@@ -10,9 +10,11 @@ allow = [
 ]
 confidence-threshold = 0.9
 
-# Crates.io only; no git or alternate registries.
+# Crates.io plus the pinned sibling engine below; no other git or alternate
+# registries.
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = []
+# lindhard, pinned by commit in the workspace Cargo.toml (docs/architecture.md).
+allow-git = ["https://github.com/2AMLogic/lindhard"]

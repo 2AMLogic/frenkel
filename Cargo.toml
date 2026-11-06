@@ -5,7 +5,15 @@ members = ["crates/frenkel", "crates/frenkel-cli"]
 [workspace.package]
 version = "0.0.0"
 edition = "2021"
-rust-version = "1.85"
+# 1.89: lindhard (pinned below) declares 1.89.
+rust-version = "1.89"
 license = "MIT"
 repository = "https://github.com/2AMLogic/frenkel"
 publish = false
+
+[workspace.dependencies]
+# Sibling engine, taken by pinned commit (CONTRIBUTING.md, Tier A table; the
+# decision is in docs/architecture.md). Change the pin only together with that
+# table row. Only `lindhard::rng` is used, and only through `frenkel::rng`.
+lindhard = { git = "https://github.com/2AMLogic/lindhard", rev = "c0eb1da7d6a1f3dfb376c8f761cddd2c91b5ae05" }
+rayon = "1.12.0"

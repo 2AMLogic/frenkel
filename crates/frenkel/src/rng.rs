@@ -1,0 +1,119 @@
+//! Reproducible random streams keyed on `(seed, sample, cell)`.
+//!
+//! frenkel does not implement a generator. It takes the counter-based stream
+//! of the sibling engine `lindhard` (`lindhard::rng`, ChaCha8 with the run seed
+//! as the key and a 64-bit stream identifier; Salmon, Moraes, Dror and Shaw,
+//! "Parallel random numbers: as easy as 1, 2, 3", SC'11) by a pinned commit.
+//! The decision is recorded in `docs/architecture.md`. This module is the only
+//! place frenkel names `lindhard::rng`, so a later switch to a factored-out
+//! crate touches this file only.
+//!
+//! # Keying
+//!
+//! lindhard keys a stream on `(seed, index)` with a 64-bit `index`. frenkel
+//! needs one stream per Monte Carlo sample and per cell or event inside that
+//! sample, so [`stream_index`] packs the pair into the index:
+//!
+//! ```text
+//! index = (sample << 32) | cell        (sample, cell: u32)
+//! ```
+//!
+//! The packing is injective: the high 32 bits recover `sample` and the low 32
+//! bits recover `cell`, so two distinct `(sample, cell)` pairs never share an
+//! index. For a fixed `seed`, lindhard's stream for distinct indices are
+//! distinct ChaCha keystreams (the stream identifier is part of the cipher
+//! state), so distinct triples never share a stream. Streams under different
+//! seeds use different cipher keys. Draws depend on the triple alone, never on
+//! thread count or scheduling.
+//!
+//! The price is a limit of 2^32 samples and 2^32 cells or events per sample,
+//! far above any planned run. Callers with larger index spaces must split the
+//! seed instead of widening the packing.
+
+pub use lindhard::rng::ParticleRng;
+
+/// Packs `(sample, cell)` into lindhard's 64-bit stream index.
+///
+/// Injective: see the module documentation.
+///
+/// ```
+/// assert_eq!(frenkel::rng::stream_index(1, 2), (1u64 << 32) | 2);
+/// ```
+#[must_use]
+pub const fn stream_index(sample: u32, cell: u32) -> u64 {
+    ((sample as u64) << 32) | cell as u64
+}
+
+/// The random stream for `cell` of Monte Carlo `sample` in the run `seed`.
+///
+/// The result depends only on `(seed, sample, cell)`.
+#[must_use]
+pub fn stream(seed: u64, sample: u32, cell: u32) -> ParticleRng {
+    lindhard::rng::stream(seed, stream_index(sample, cell))
+}
+
+/// Uniform draw on `[0, 1)` with 53 random bits (the top 53 bits of one 64-bit
+/// word, scaled by `2^-53`). Every sampler in frenkel maps raw words to
+/// uniform variates through this function.
+pub fn uniform(rng: &mut ParticleRng) -> f64 {
+    lindhard::rng::uniform(rng)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{stream, stream_index, uniform};
+
+    fn draws(seed: u64, sample: u32, cell: u32) -> Vec<u64> {
+        let mut rng = stream(seed, sample, cell);
+        (0..16).map(|_| uniform(&mut rng).to_bits()).collect()
+    }
+
+    #[test]
+    fn same_triple_gives_same_draws() {
+        assert_eq!(draws(7, 3, 5), draws(7, 3, 5));
+    }
+
+    #[test]
+    fn different_triples_give_different_streams() {
+        let base = draws(7, 3, 5);
+        assert_ne!(base, draws(8, 3, 5), "seed");
+        assert_ne!(base, draws(7, 4, 5), "sample");
+        assert_ne!(base, draws(7, 3, 6), "cell");
+        // The pair is ordered: swapping sample and cell is another stream.
+        assert_ne!(draws(7, 1, 2), draws(7, 2, 1));
+    }
+
+    #[test]
+    fn packing_is_injective_at_the_edges() {
+        let edges = [0, 1, u32::MAX - 1, u32::MAX];
+        let mut seen = std::collections::HashSet::new();
+        for &s in &edges {
+            for &c in &edges {
+                assert!(seen.insert(stream_index(s, c)), "collision at ({s}, {c})");
+            }
+        }
+        assert_eq!(stream_index(0, 0), 0);
+        assert_eq!(stream_index(u32::MAX, u32::MAX), u64::MAX);
+    }
+
+    #[test]
+    fn extreme_seeds_and_indices_are_valid_and_distinct() {
+        let a = draws(0, 0, 0);
+        let b = draws(u64::MAX, 0, 0);
+        let c = draws(u64::MAX, u32::MAX, u32::MAX);
+        assert_ne!(a, b);
+        assert_ne!(b, c);
+        assert!(a
+            .iter()
+            .all(|&bits| (0.0..1.0).contains(&f64::from_bits(bits))));
+    }
+
+    #[test]
+    fn uniform_stays_in_unit_interval() {
+        let mut rng = stream(42, 0, 0);
+        for _ in 0..10_000 {
+            let u = uniform(&mut rng);
+            assert!((0.0..1.0).contains(&u));
+        }
+    }
+}
