@@ -7,6 +7,11 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::conduction::qpc`: the post-breakdown spot, a quantum point
+  contact (Landauer, logistic transmission, zero temperature, symmetric
+  split; closed form with no quadrature), the ohmic spot current, and the
+  `Qpc`/`Ohmic` branch choice from `G_spot < g_c G0`, all with caller-supplied,
+  assumed parameters. The series-resistance solve is left to #18.
 - `frenkel::kinetics::one_over_e`: the 1/E law (Chen, Holland and Hu 1985)
   as a field-driven `GenerationRate`, with caller-supplied, assumed
   parameters (the paper was seen in abstract only).
