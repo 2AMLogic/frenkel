@@ -52,7 +52,11 @@
 //! The model assumes a thin filament, `a << t_ox`. [`thin_filament`] reports
 //! when `a / t_ox` reaches a ratio the caller chooses; there is no hidden
 //! threshold. [`LumpedSpot`] attaches that report to every result rather than
-//! computing silently. Invalid input (non-finite or non-positive geometry,
+//! computing silently. The second limit of the note, a transient slow against
+//! the radial diffusion time `t_ox^2 / alpha_th`, is reported by
+//! [`slow_transient`] from the caller's `tau`, `t_ox`, thermal diffusivity
+//! `alpha_th` and minimum ratio; it is not wired into [`LumpedSpot`], whose
+//! results already expose `time_constant`. Invalid input (non-finite or non-positive geometry,
 //! conductivity or heat capacity, `a >= b`, negative power or time) is a
 //! [`ThermalError`], never a panic or a NaN.
 //!
@@ -372,11 +376,22 @@ pub fn transient_temperature(
     Ok(t_steady + (t_initial - t_steady) * w)
 }
 
-/// Whether the thin-filament assumption holds.
+/// Whether the validity limits of option A hold.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Validity {
     /// `a / t_ox` is below the caller's ratio.
     ThinFilament,
+    /// `tau / (t_ox^2 / alpha_th)` is at or above the caller's minimum: the
+    /// transient is slow against radial diffusion (see [`slow_transient`]).
+    SlowTransient,
+    /// `tau / (t_ox^2 / alpha_th)` is below the caller's minimum: the
+    /// transient is not slow against radial diffusion, so the lumped
+    /// first-order model is outside its stated validity
+    /// (`docs/design/m5-thermal.md` section 3, "Validity limits").
+    TransientTooFast {
+        /// The ratio `tau / (t_ox^2 / alpha_th)`.
+        ratio: f64,
+    },
     /// `a / t_ox` has reached the caller's ratio: the spot is no longer a thin
     /// filament and the lumped resistance is outside its stated validity
     /// (`docs/design/m5-thermal.md` section 3, "Validity limits").
@@ -387,10 +402,10 @@ pub enum Validity {
 }
 
 impl Validity {
-    /// True for [`Validity::ThinFilament`].
+    /// True for [`Validity::ThinFilament`] and [`Validity::SlowTransient`].
     #[must_use]
     pub const fn is_valid(&self) -> bool {
-        matches!(self, Self::ThinFilament)
+        matches!(self, Self::ThinFilament | Self::SlowTransient)
     }
 }
 
@@ -414,6 +429,43 @@ pub fn thin_filament(a: f64, t_ox: f64, max_ratio: f64) -> Result<Validity, Ther
         Ok(Validity::ThinFilament)
     } else {
         Ok(Validity::FilamentTooWide { ratio })
+    }
+}
+
+/// Checks that the transient is slow against radial heat diffusion: reports
+/// [`Validity::TransientTooFast`] when `tau / (t_ox^2 / alpha_th) < min_ratio`.
+///
+/// The radial diffusion time across the film is `t_diff = t_ox^2 / alpha_th`,
+/// with `alpha_th = kappa / (rho c)` the film's *thermal* diffusivity in m^2/s
+/// (not the atomic diffusivity of the growth law). `tau = R_th C_th` is the
+/// thermal time constant of [`time_constant`]. Option A of
+/// `docs/design/m5-thermal.md` (section 3, "Validity limits") needs `tau` large
+/// against `t_diff`; the threshold is a design choice of that note, not a
+/// paper claim. `alpha_th` and `min_ratio` are the caller's; no default is set
+/// here. A ratio exactly at `min_ratio` is valid, so the flag fires only below
+/// it.
+///
+/// # Errors
+///
+/// [`ThermalError::NotFinite`] or [`ThermalError::NotPositive`] for an input
+/// that is not a positive finite number; [`ThermalError::Overflow`] if the
+/// diffusion time or the ratio overflows.
+pub fn slow_transient(
+    tau: f64,
+    t_ox: f64,
+    alpha_th: f64,
+    min_ratio: f64,
+) -> Result<Validity, ThermalError> {
+    positive("tau", tau)?;
+    positive("t_ox", t_ox)?;
+    positive("alpha_th", alpha_th)?;
+    positive("min_ratio", min_ratio)?;
+    let t_diff = result("t_diff", t_ox * t_ox / alpha_th)?;
+    let ratio = result("ratio", tau / t_diff)?;
+    if ratio < min_ratio {
+        Ok(Validity::TransientTooFast { ratio })
+    } else {
+        Ok(Validity::SlowTransient)
     }
 }
 
@@ -894,6 +946,70 @@ mod tests {
             .unwrap()
             .validity
             .is_valid());
+    }
+
+    #[test]
+    fn slow_transient_flag() {
+        // t_diff = (10e-9)^2 / 1e-6 = 1e-10 s.
+        let t_diff = T_OX * T_OX / 1.0e-6;
+        assert_eq!(
+            slow_transient(100.0 * t_diff, T_OX, 1.0e-6, 10.0).unwrap(),
+            Validity::SlowTransient
+        );
+        let v = slow_transient(0.5 * t_diff, T_OX, 1.0e-6, 10.0).unwrap();
+        assert!(matches!(v, Validity::TransientTooFast { ratio } if close(ratio, 0.5, 1e-12)));
+        assert!(!v.is_valid());
+        // Exactly at the threshold is valid.
+        assert_eq!(
+            slow_transient(4.0, 1.0, 1.0, 4.0).unwrap(),
+            Validity::SlowTransient
+        );
+        assert!(Validity::SlowTransient.is_valid());
+        assert_eq!(
+            slow_transient(3.0, 1.0, 1.0, 4.0).unwrap(),
+            Validity::TransientTooFast { ratio: 3.0 }
+        );
+    }
+
+    #[test]
+    fn slow_transient_invalid_inputs() {
+        use ThermalError::*;
+        assert_eq!(slow_transient(0.0, 1.0, 1.0, 1.0), Err(NotPositive("tau")));
+        assert_eq!(slow_transient(-1.0, 1.0, 1.0, 1.0), Err(NotPositive("tau")));
+        assert_eq!(
+            slow_transient(f64::NAN, 1.0, 1.0, 1.0),
+            Err(NotFinite("tau"))
+        );
+        assert_eq!(
+            slow_transient(1.0, f64::INFINITY, 1.0, 1.0),
+            Err(NotFinite("t_ox"))
+        );
+        assert_eq!(slow_transient(1.0, 0.0, 1.0, 1.0), Err(NotPositive("t_ox")));
+        assert_eq!(
+            slow_transient(1.0, 1.0, -1.0, 1.0),
+            Err(NotPositive("alpha_th"))
+        );
+        assert_eq!(
+            slow_transient(1.0, 1.0, f64::NAN, 1.0),
+            Err(NotFinite("alpha_th"))
+        );
+        assert_eq!(
+            slow_transient(1.0, 1.0, 1.0, 0.0),
+            Err(NotPositive("min_ratio"))
+        );
+        assert_eq!(
+            slow_transient(1.0, 1.0, 1.0, f64::INFINITY),
+            Err(NotFinite("min_ratio"))
+        );
+        // Valid inputs whose result overflows are an error, not inf or NaN.
+        assert_eq!(
+            slow_transient(1.0, 1e200, 1e-200, 1.0),
+            Err(Overflow("t_diff"))
+        );
+        assert_eq!(
+            slow_transient(1e300, 1e-200, 1.0, 1.0),
+            Err(Overflow("ratio"))
+        );
     }
 
     /// Test plan item 7: each invalid-input class has its error.

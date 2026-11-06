@@ -174,7 +174,9 @@ For steady radial conduction in a film of conductivity `kappa` and thickness
 so a film-only spot has `T_spot = T0 + P R_film`. The outer radius `b` stands
 for where the electrodes and the lateral extent make the temperature `T0`. It
 is not measured. It is `assumed`, with `b` of the order of `t_ox` as the first
-choice, and the implementation reports sensitivity to it.
+choice. The implementation adds no sensitivity report: `film_resistance` takes
+`b` as an argument, so a caller bounds its effect by evaluating it at `b`
+scaled by factors of their choice.
 
 A second path takes heat from the ends of the filament into each electrode. For
 a small isothermal contact disc of radius `a` on a half-space of conductivity
@@ -211,8 +213,14 @@ capacity of the heated volume, `assumed` from bulk volumetric heat capacity.
 ### Validity limits (checked in the verification plan)
 
 - Option A is valid when `a << t_ox` and the transient is slow against the
-  radial diffusion time `t_ox^2 / D`. Once `a` approaches `t_ox` the geometry is
-  no longer a thin filament, and the model must refuse or flag the state.
+  radial diffusion time `t_ox^2 / alpha_th`, where `alpha_th = kappa / (rho c)`
+  is the film's *thermal* diffusivity (m^2/s), not the atomic diffusivity `D`
+  of the growth law in sections 2.1 and 4. Once `a` approaches `t_ox` the
+  geometry is no longer a thin filament, and the model must refuse or flag the
+  state. The code flags both limits: `thin_filament` for `a / t_ox`, and
+  `slow_transient` for `tau / (t_ox^2 / alpha_th)` with `tau = R_th C_th`.
+  Both thresholds are the caller's; the limits are design choices of this
+  note, not paper claims.
 - Thin-film `kappa` is lower than bulk. It is a parameter, `assumed` until
   sourced, never a default silently taken from a bulk table.
 - Electron transport in a few-nm spot is not diffusive heating, and where the
