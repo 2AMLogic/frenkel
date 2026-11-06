@@ -191,7 +191,8 @@ specifically, and it is open.
   through the percolation model, Eq. (1)), depends on the maximum electron
   energy at the anode `E_max` and **not on the current** (Fig. 2; Fig. 3 shows
   it almost independent of `T_ox` at fixed voltage). In the ballistic regime
-  (`T_ox` < 3 nm, FET in accumulation) `E_max = qV_G`. In the low-energy
+  (`T_ox` < 3 nm, FET in accumulation) `E_max = qV_G`; `|V|` equals the electron energy only for that accumulation
+  polarity, and the law reads `|V|` without checking the polarity. In the low-energy
   region `ζ ∝ E_max^38` (Fig. 2 caption, power-law fit). The per-cell rate is
   therefore `λ = λ_ref · (|J|/J_ref) · (|V|/V_ref)^38`, with the flux per cell
   absorbed in `λ_ref`. [read]
@@ -218,7 +219,8 @@ specifically, and it is open.
   `ζ ∼ E_max^38`; the difference is the voltage dependence of `J`, which this
   law takes as a drive rather than folding into the exponent. Under
   constant-voltage stress without conduction feedback the two laws give
-  related accelerations; under constant current (M4) they differ.
+  related accelerations; under constant current (M4) they differ. (This last
+  sentence is this note's own reasoning, not the paper's.)
 
 ## 3. From an acceleration law to a per-cell rate
 
