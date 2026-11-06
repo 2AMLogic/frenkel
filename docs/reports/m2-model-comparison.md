@@ -47,7 +47,7 @@ recomputed here, and neither is area scaling.
 
 The [abstract] marks of the E model and 1/E were not cleared: both papers are
 closed access, and reading them is outside this issue (note sections 2.1 and
-2.2; #95). So no number in this report comes from either paper.
+2.2; #96 and #95). So no number in this report comes from either paper.
 
 **No flag is not evidence of validity.** The E model and 1/E ship no field
 or thickness range from their papers, so the table can never flag them for
