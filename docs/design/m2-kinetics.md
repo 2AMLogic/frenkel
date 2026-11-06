@@ -51,20 +51,36 @@ generation rate) **accelerates**, which matters in section 3.
 
 ### 2.1 Thermochemical E model
 
-Source: J. W. McPherson and H. C. Mogul, J. Appl. Phys. 84, 1513 (1998). [unchecked]
+Source: J. W. McPherson and H. C. Mogul, J. Appl. Phys. 84, 1513 (1998),
+doi:10.1063/1.368217. [abstract] The full text could not be opened when #23
+implemented the law (publisher access refused, no open-access copy); only the
+Crossref abstract was read. Implementation: `frenkel::kinetics::thermochemical_e`.
 
 - Equation: `TF = A · exp(−γ E_ox) · exp(ΔH₀ / kT)`, with `γ = p_eff / kT`
   where `p_eff` is an effective dipole moment, and `ΔH₀` an activation
   enthalpy for bond breakage. The field acting on a dipole is the local field
   (the paper relates it to `E_ox` by a Clausius–Mossotti-type factor).
+  [re-derived] from the mechanism the abstract states (dipole-field coupling
+  lowers the activation energy of thermal bond breakage):
+  `ΔH(E_ox) = ΔH₀ − p₀ L E_ox`, `p_eff = p₀ L`, `E_loc = L E_ox`. The exact
+  local-field relation the paper uses is still [unchecked]. No equation
+  number is recorded, since the paper text was not read.
 - Temperature dependence: Arrhenius in `ΔH₀`, plus the temperature
   dependence of `γ` through `1/kT` (the field and temperature terms do not
-  separate).
+  separate). The abstract states both trends for one defect type: `γ` goes as
+  `1/T`, and the activation energy falls linearly with field. [abstract] It
+  also states that a mixture of defect types can give a nearly
+  temperature-independent `γ` and a field-independent `ΔH`; the
+  implementation models one defect type only.
 - Regime: described by the paper as the **low-field** description of
   intrinsic breakdown in SiO₂. The field range and thickness range in which it
   was tested are to be copied from the paper. [unchecked]
 - Parameters: `A` (prefactor, calibrated, `assumed` until fitted), `ΔH₀`,
   `p_eff`, the local-field factor (dielectric constant). None quoted here.
+  The implementation takes `λ_ref`, `E_ref`, `T_ref`, `ΔH₀`, `p₀` and `L` from
+  the caller, so the law holds no numbers; its default validity is only what
+  the form imposes (`0 ≤ E_ox ≤ ΔH₀ / p_eff`, `T > 0`), and the paper's tested
+  field, temperature and thickness ranges remain to be copied in.
 - Does not fit: not a current-driven law. It has no oxide-current input.
 
 ### 2.2 1/E (anode hole injection) model
