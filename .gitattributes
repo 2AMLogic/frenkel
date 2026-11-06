@@ -5,3 +5,18 @@
 # fully re-derived by the next resync regardless of which side "wins".
 .loom/install-metadata.json merge=ours
 # END LOOM-MANAGED (merge drivers, #4528)
+
+# Append-only docs: sibling PRs each add a CHANGELOG bullet and provenance
+# rows at the same spot, so the later PR conflicts although the resolution is
+# always "keep both sides" (#114). `union` makes the local merge of main into
+# a feature branch (what Doctor does) mechanical.
+# Known limits:
+#  - GitHub's server-side mergeability check ignores merge drivers, so a PR
+#    still shows DIRTY until its branch is updated locally.
+#  - Union can duplicate or interleave lines when both sides edit the SAME
+#    existing row or bullet. CHANGELOG bullets are multi-line, so review the
+#    merged bullet. For docs/data-provenance.md the guard is
+#    crates/frenkel/tests/provenance_table.rs: it fails on a duplicated
+#    header, a repeated row or a wrong column count.
+CHANGELOG.md merge=union
+docs/data-provenance.md merge=union

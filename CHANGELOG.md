@@ -14,6 +14,16 @@ All notable changes to this project are recorded here. The format follows
   integrator's fixed-order Gauss–Legendre quadrature. `V_BD = V(t_BD)` per
   sample. The integrator no longer panics when a stress's current density is
   unset after `t = 0`; it counts as `J = 0`.
+- `frenkel::conduction::stack`: the stack I–V (`StackIv`). It sums the
+  pre-breakdown channels per column over the M1 defect set (the cell-to-column
+  bridge `cell_column_defect`, `z = (k + 1/2) a0`). After breakdown the spot
+  replaces the columns its path crosses, and its QPC or ohmic branch comes
+  from #16's selector. The spot sits in parallel with `G_P` and in series
+  with `R_s`. Voltage- and current-driven solves use `numerics::bisect`. The
+  terminal current is positive for `V > 0` and negative for `V < 0`. A
+  current target that bisection can only reach at a jump of `I_tot` (the TAT
+  channel at `V -> 0`) is reported as `StackError::NoRoot`, never as a wrong
+  point.
 - `frenkel::integrator` (M2): the time integrator from a per-cell
   `GenerationRate` under a `Stress` to `t_BD` and `Q_BD` per sample. One
   unit-exponential variate per cell from `rng::stream(seed, sample, cell)`;

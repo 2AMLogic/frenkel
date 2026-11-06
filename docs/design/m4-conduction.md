@@ -345,9 +345,25 @@ I(V) = Σ_{c not in spot} a0² · J_c(V) + I_spot(V)
 ```
 
 where `I_spot` is `I_QPC` or the ohmic form (the conduction branch of 3.2), with `R_s`. That
-makes the step at breakdown: the current jumps by `I_spot(V)` at the breakdown
-voltage, with no change in the other columns. How long the step takes, and
-how the spot then grows, is M5. The time axis comes from M2.
+makes the step at breakdown: the columns the breakdown path crosses are
+replaced by the spot, so the current changes by `I_spot(V)` **minus the
+current those columns carried** (their background and their TAT current),
+with no change in the other columns. The removed columns are small against a
+conducting spot, but the step is not exactly `I_spot` (#18 tests the exact
+difference). How long the step takes, and how the spot then grows, is M5.
+The time axis comes from M2.
+
+**Built in #18** as `conduction::stack` (`StackIv`): the column sum, the spot,
+`G_P`, `R_s` and both drive modes, with the terminal-current sign of section
+9, item 6. It measured one property of the channels that this section had
+assumed: the TAT channel of 2.4 as built in #15 has no supply factor, so its
+current tends to `q ν / 2` per trap as `V → 0` and falls with `|V|` at low
+bias. The stack I–V therefore jumps at `V = 0` once a defect exists and is
+not monotone below a bias plateau. The voltage-driven solve is unaffected in
+practice; a current-driven target below the plateau is reported as having no
+root (`StackError::NoRoot`) rather than solved wrongly. See the
+`conduction::stack` module docs, "Continuity and monotonicity of the
+channels".
 
 **Series element and drive modes (owner: M4, decision #41).** The circuit
 around the spot is built once, here, in the stack-I–V issue (#18): the
@@ -386,6 +402,10 @@ section says so and does not invent that side.
    cathode-origin position `s` of section 1 is then derived from that `z` and
    the sign of `V`. #5 has not fixed which physical electrode `k = 0` is; the
    M1 bridge issue confirms or overrides this, and only this item changes.
+   #88 kept this convention (PR #93), and #18 builds the bridge as
+   `conduction::stack::cell_column_defect`: cell `(ix, iy, k)` is the defect
+   `ColumnDefect { z: (k + 1/2) a0 }` in column `(ix, iy)`; layer `k = 0` is
+   the one `Lattice` calls "top".
 2. The set of defective cells at the time of evaluation (not only at
    breakdown), so leakage can be evaluated along a stress history.
 3. The breakdown path as an ordered list of cells, and whether breakdown has
@@ -421,7 +441,7 @@ test, never read from a simulator's output (`CONTRIBUTING.md`, Tier B/C).
 | TAT / SILC | linear in `N_t` at low density; zero at `N_t = 0`; saturation at the slower step | the closed form (2.4) |
 | QPC | for `α → ∞`, conductance steps by `G0` per mode; I–V odd in `V` | the closed form (3.1) |
 | Conduction-branch selector | switches exactly at `g_c · G0` | the rule (3.2) |
-| Stack I–V | zero-defect stack equals background; current step at breakdown equals `I_spot` | section 4 |
+| Stack I–V | zero-defect stack equals background; current step at breakdown equals `I_spot` minus the current of the columns the spot replaces; series circuit equals the ohmic divider (M5 note, Eq. M) | section 4 |
 
 Edge cases to cover: the direct to FN crossover, a multilayer stack with
 different barriers and masses per layer, `V = 0`, and negative `V`.
@@ -487,11 +507,20 @@ here.
    #16.
 4. Interface from M1: how to read the defect set at an arbitrary time
    (section 5). Needs agreement when #5 lands.
+   **Resolved in #18:** the defect set at a time is a prefix of the insertion
+   order (`Detector::defects()` or the `DefectOrder` draw), and the cell to
+   column bridge is `conduction::stack::cell_column_defect` (section 5,
+   item 1).
 5. Whether WKB is accurate enough for the thinnest stacks of interest, or the
    exact transfer-matrix result is needed for the DT channel (section 2.2).
    The verification plan measures it.
 6. Sign and direction conventions for negative bias (section 1): fixed at the
    stack-I–V level (#18).
+   **Resolved in #18:** the terminal current is positive for `V > 0` and
+   negative for `V < 0`. Mechanisms return a non-negative magnitude and the
+   stack multiplies the column sum by `sign(V_c)`; `I_QPC` and `G_P V_c` are
+   odd. The profile is built for the signed voltage, so an asymmetric stack
+   gets a different `|I|` at `−V`.
 7. `docs/architecture.md` does not exist yet (#4); link this note from it later.
 
 ## 10. Implementation issues
