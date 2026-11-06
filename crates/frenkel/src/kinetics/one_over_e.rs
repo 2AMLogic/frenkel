@@ -71,7 +71,7 @@
 //!   and tunneling oxides," IEEE Trans. Electron Devices 32, 413 (1985),
 //!   doi:10.1109/T-ED.1985.21957. Citation mark \[abstract\].
 
-use super::{Bounds, Drive, DriveKind, GenerationRate, NamedParameter, Validity};
+use super::{Bounds, Drive, DriveKind, GenerationRate, InvalidParameter, NamedParameter, Validity};
 use crate::parameter::{Parameter, Source};
 
 /// The 1/E law: `λ(E) = λ_ref · exp(G · (1/E_ref − 1/E))`.
@@ -110,32 +110,54 @@ impl OneOverE {
     /// (V/m) and field constant `g` (V/m). All three are recorded as
     /// [`Source::Assumed`].
     ///
+    /// Use [`OneOverE::try_new`] for values that come from outside the crate.
+    ///
     /// # Panics
     ///
-    /// Panics unless `lambda_ref ≥ 0`, `e_ref > 0` and `g > 0` are finite,
-    /// and the largest rate the law can return, `lambda_ref · exp(g/e_ref)`
-    /// (reached as `E → ∞`), is finite. The last condition is what keeps
+    /// Panics where [`OneOverE::try_new`] returns an error: unless
+    /// `lambda_ref ≥ 0`, `e_ref > 0` and `g > 0` are finite, and the largest
+    /// rate the law can return, `lambda_ref · exp(g/e_ref)` (reached as
+    /// `E → ∞`), is finite. The last condition is what keeps
     /// [`GenerationRate::rate`] finite for every drive.
     #[must_use]
     pub fn new(lambda_ref: f64, e_ref: f64, g: f64) -> Self {
-        assert!(
-            lambda_ref.is_finite() && lambda_ref >= 0.0,
-            "lambda_ref must be finite and non-negative, got {lambda_ref}"
-        );
-        assert!(
-            e_ref.is_finite() && e_ref > 0.0,
-            "E_ref must be finite and positive, got {e_ref}"
-        );
-        assert!(
-            g.is_finite() && g > 0.0,
-            "G must be finite and positive, got {g}"
-        );
-        assert!(
-            (lambda_ref * (g / e_ref).exp()).is_finite(),
-            "lambda_ref * exp(G / E_ref) overflows: lambda_ref = {lambda_ref}, G / E_ref = {}",
-            g / e_ref
-        );
-        Self {
+        Self::try_new(lambda_ref, e_ref, g).unwrap_or_else(|e| panic!("{} {}", e.name, e.reason))
+    }
+
+    /// The fallible form of [`OneOverE::new`].
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidParameter`] names the first failing parameter, in the order
+    /// `lambda_ref`, `E_ref`, `G`, then the product
+    /// `lambda_ref * exp(G / E_ref)`, when it is not finite or not within
+    /// the ranges `new` documents.
+    pub fn try_new(lambda_ref: f64, e_ref: f64, g: f64) -> Result<Self, InvalidParameter> {
+        if !(lambda_ref.is_finite() && lambda_ref >= 0.0) {
+            return Err(InvalidParameter {
+                name: "lambda_ref",
+                reason: "must be finite and non-negative",
+            });
+        }
+        if !(e_ref.is_finite() && e_ref > 0.0) {
+            return Err(InvalidParameter {
+                name: "E_ref",
+                reason: "must be finite and positive",
+            });
+        }
+        if !(g.is_finite() && g > 0.0) {
+            return Err(InvalidParameter {
+                name: "G",
+                reason: "must be finite and positive",
+            });
+        }
+        if !(lambda_ref * (g / e_ref).exp()).is_finite() {
+            return Err(InvalidParameter {
+                name: "lambda_ref * exp(G / E_ref)",
+                reason: "overflows",
+            });
+        }
+        Ok(Self {
             params: [
                 NamedParameter {
                     name: "lambda_ref",
@@ -150,7 +172,7 @@ impl OneOverE {
                     parameter: Parameter::new(g, "V/m", Source::Assumed, None),
                 },
             ],
-        }
+        })
     }
 
     /// The acceleration factor `AF(E) = exp(G · (1/E_ref − 1/E))` relative to
@@ -407,5 +429,35 @@ mod tests {
     #[should_panic(expected = "overflows")]
     fn rejects_a_ceiling_that_overflows() {
         let _ = OneOverE::new(1.0, 1.0e9, 1.0e12);
+    }
+
+    #[test]
+    fn try_new_reports_each_invalid_parameter() {
+        let name = |l, e, g| OneOverE::try_new(l, e, g).unwrap_err().name;
+        assert_eq!(name(-1.0, 1.0e9, 3.0e10), "lambda_ref");
+        assert_eq!(name(f64::NAN, 1.0e9, 3.0e10), "lambda_ref");
+        assert_eq!(name(f64::INFINITY, 1.0e9, 3.0e10), "lambda_ref");
+        assert_eq!(name(1.0, 0.0, 3.0e10), "E_ref");
+        assert_eq!(name(1.0, -1.0e9, 3.0e10), "E_ref");
+        assert_eq!(name(1.0, f64::NAN, 3.0e10), "E_ref");
+        assert_eq!(name(1.0, 1.0e9, 0.0), "G");
+        assert_eq!(name(1.0, 1.0e9, -3.0), "G");
+        assert_eq!(name(1.0, 1.0e9, f64::INFINITY), "G");
+        let err = OneOverE::try_new(1.0, 1.0e9, 1.0e12).unwrap_err();
+        assert_eq!(err.reason, "overflows");
+        assert_eq!(
+            err.to_string(),
+            "rate-law parameter lambda_ref * exp(G / E_ref): overflows"
+        );
+    }
+
+    #[test]
+    fn try_new_accepts_zero_lambda_ref_and_matches_new() {
+        let zero = OneOverE::try_new(0.0, 1.0e9, 3.0e10).unwrap();
+        assert_eq!(zero.parameters()[0].parameter.value(), 0.0);
+        assert_eq!(
+            OneOverE::try_new(1.0, 1.0e9, 3.0e10).unwrap(),
+            OneOverE::new(1.0, 1.0e9, 3.0e10)
+        );
     }
 }
