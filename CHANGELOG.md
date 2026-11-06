@@ -20,12 +20,21 @@ All notable changes to this project are recorded here. The format follows
   threads.
 - CI: the clean-room job also fails on committed COMSOL text-export headers
   (third-party simulator output).
+- `frenkel::stats::weibull`: maximum-likelihood Weibull fit with right
+  censoring and 95 % profile-likelihood bounds on `β` and `η`, Weibull-plot
+  positions (Benard, Johnson) written as CSV, and weakest-link area scaling;
+  method and sample-size note in `docs/weibull-statistics.md`.
 - `frenkel::parameter`: `Parameter`, a value carrying its unit, source
   (citation, formula or `Assumed`) and standard uncertainty, and
   `frenkel::constants` (`k_B`, `q`, `ħ`, `m0`, `ε0` from CODATA 2022, values
   via `lindhard::constants`). `docs/architecture.md` gains the crate layout,
   the M1 to M5 module plan and the parallelism model; `docs/data-provenance.md`
   gains its rules, a Notes column and one row per constant.
+- `frenkel::conduction`: the M4 conduction interface. `ConductionLayer` (a
+  `fields::Layer` plus barrier offset and effective mass as `Parameter`s), the
+  exactly piecewise-linear electron potential profile `PotentialProfile` built
+  from a `fields::StackSolution`, `ColumnDefect`, and the `Conduction` trait
+  (current density of one column from profile, defects and temperature).
 - `frenkel::thermal`: the M5 spot thermal model. Lumped resistance from the
   film path `ln(b/a)/(2 pi kappa t_ox)` (or the Palumbo et al. 2014 Eq. (6)
   spherical form) in parallel with one or two electrode discs
