@@ -16,6 +16,7 @@ pub mod parameter;
 pub mod percolation;
 pub mod rng;
 pub mod stats;
+pub mod stress;
 pub mod testing;
 pub mod thermal;
 
