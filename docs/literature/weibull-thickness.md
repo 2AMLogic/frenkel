@@ -219,7 +219,7 @@ cannot be used in another without refitting.
 | Value | How it was obtained | Source | Mark |
 |---|---|---|---|
 | ≈ 3 nm | Percolation-model fit to the measured critical defect density N_BD against t_ox (SILC, CV stretch-out, normalised; 5×10⁻⁴ cm², room temperature). It is fitted together with a probability f ≈ 10⁻³ that a percolation path triggers destructive breakdown. The plateau below 3 nm is read as t_ox < a0 (one defect bridges the oxide). Uncertainty: not stated ("a0 ≈ 3 nm"). | Stathis2002, p. 272 and Fig. 9 | [read] |
-| 1.6–1.8 nm | Fits "to the distribution of breakdown times" (Degraeve1995) "or resistances" (Alam2000). Which value comes from which fit is not separated in Stathis2002. | as reported by Stathis2002, p. 272 | [secondhand] |
+| 1.6–1.8 nm | Fits "to the distribution of breakdown times" (Degraeve1995) "or resistances" (Alam2000). Which value comes from which fit is not separated in Stathis2002. | as reported by Stathis2002, p. 272 | Stathis2002 [read]; Degraeve1995, Alam2000 [secondhand] |
 | 0.9 nm | "percolation distance … as predicted by the percolation model", used in a trap-counting argument for 1.5 nm SiON. OConnor2005 argues that three-trap paths would need about 0.6 nm instead. | as reported by OConnor2005 §4.4, citing Degraeve1999 | [secondhand] |
 | ≈ 0.4 nm (4 Å) | Cell-based relation `β = m·t_ox/a0` inverted point by point as `a0 = m·t_ox/β`, with the trap-generation power-law exponent m = 0.26 measured by the same author, applied to SiON β against EOT. a0 rises with thickness (2.3 Å at 9.9 Å EOT) and levels at about 4 Å above about 20 Å. Above 20 Å the plotted points (Nicollian and Wu series) lie between 3.5 and 4.6 Å (digitized). The thesis also explains the rise at thin EOT: breakdown there needs a mix of interface and bulk traps, so no single size can be extracted from the slope. | Nicollian2007 §4.8.4, Fig. 4.56 and text p. 158–159 | [read] |
 
@@ -244,9 +244,9 @@ done-when states.
 2. **Straight-line slopes (derived here, unweighted least squares on the
    digitized points above, not literature values):**
    - Wu2002, all 15 points, 1.2–5.0 nm: dβ/dt_ox ≈ 0.47 /nm, intercept
-     ≈ 0.39. The line reaches β = 0 near t_ox ≈ −0.8 nm. This is the
-     "interfacial layer" offset T_int that Wu2002 (p. 289) reports the
-     cell-based model needs.
+     ≈ 0.39. The line reaches β = 0 near t_ox ≈ −0.8 nm. This offset is
+     consistent with the "interfacial layer" offset T_int that Wu2002
+     (p. 289) introduces for Fig. 3, for which it gives no value.
    - Degraeve1995 as replotted, 2.2–10.8 nm: ≈ 1.05 /nm, intercept ≈ −1.6.
    - Nicollian2007 SiON, EOT < 21 Å: ≈ 0.22 /nm, intercept ≈ 0.9.
    The slopes differ by about a factor of two between SiO2 series. The

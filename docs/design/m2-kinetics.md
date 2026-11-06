@@ -14,9 +14,9 @@ paper itself. Marks are the shared citation marks of `CONTRIBUTING.md`
 | Item | Status |
 |---|---|
 | Bibliographic details (authors, journal, volume, pages, year) of all references in section 9 | Checked against Crossref records on 2026-11-05. They match. |
-| Equations and regimes in section 2 | Written from the standard form of each law. **Not yet compared with the paper text**, which the author of this draft could not open. Each is marked [unchecked]. |
+| Equations and regimes in section 2 | Written from the standard form of each law. **Not yet compared with the paper text**, which the author of this draft could not open. Each is marked [unchecked], except where a law's issue has since read its source: section 2.1 [abstract] (#23), section 2.2 [abstract] (#90), section 2.3 [read] against Wu et al. (2002), corrected where they differ (#26), and section 2.4 [read] against Suñé and Wu (2004) (#28). Items still marked [unchecked] inside those sections stay so. |
 | Section 4 trait sketch | Checked against sections 2, 5 and 6 by #22 and implemented as `frenkel::kinetics`; the as-built differences are listed at the end of section 4. Section 4 quotes no paper equation, so no citation mark changes. The marks of section 2 stay [unchecked] until each law's own issue reads its paper. |
-| Numerical parameter values | **None are quoted.** A value is entered only when someone has read it in the paper, with a `docs/data-provenance.md` row (once #4 lands). Until then it is `assumed`. |
+| Numerical parameter values | **Two are quoted,** each from a [read] paper: `n = 44` (Wu et al. 2002, Fig. 7 caption; section 2.3) and the exponent 38 of `ζ ∝ E_max^38` (Suñé and Wu 2004, Fig. 2 caption; section 2.4), with the validity limits of those two sections read or digitized from the same papers. Every other value is `assumed`. A value is entered only when someone has read it in the paper, with a `docs/data-provenance.md` row. |
 
 Before any M2 implementation issue (section 8) starts, the reviewer or the
 implementer opens the cited paper and upgrades the [unchecked] marks for that law.
@@ -123,17 +123,55 @@ range or field limit (all `assumed`, supplied by the caller).
 
 ### 2.3 Power-law voltage acceleration
 
-Source: E. Y. Wu and J. Suñé, Microelectron. Reliab. 45, 1809 (2005). [unchecked]
+Sources:
 
-- Equation: `TF = A · V^(−n)`, with exponent `n`, and a temperature factor
-  `exp(E_a / kT)`. The paper discusses that `n` and `E_a` depend on oxide
-  thickness and that they interact with each other. [unchecked]
-- Regime: ultra-thin oxides. The paper is the source of the thickness range.
-  Whether `n` is constant over a voltage range or varies with `V` is to be
-  taken from the paper. [unchecked]
-- Parameters: `A`, `n`, `E_a`. Not quoted.
-- Fit with the trait: the drive is a **voltage**, not a local field. The trait
-  therefore lets a law declare which drive it reads (section 4).
+- E. Y. Wu and J. Suñé, Microelectron. Reliab. 45, 1809 (2005),
+  doi:10.1016/j.microrel.2005.04.004. [unchecked]. Not opened by #26: closed
+  access, and the abstract is elided by the publisher in Crossref, the
+  Elsevier API, OpenAlex and Semantic Scholar (checked 2026-11-06). Nothing
+  below is taken from it.
+- E. Y. Wu, E. J. Nowak, A. Vayshenker, W. L. Lai and D. L. Harmon, IBM J.
+  Res. Dev. 46(2/3), 287 (2002), doi:10.1147/rd.462.0287 (Wu2002 in
+  `docs/literature/weibull-thickness.md`, archived publisher copy). [read],
+  sections 4, 6 and 8, Eqs. (4) to (6), Figs. 6 to 8. Its figures are
+  reprinted from Wu et al., IEDM 2000 and IEEE Trans. Device Mater. Reliab.
+  1, 69 (2001) [unchecked].
+
+What Wu et al. (2002) say, and what #26 implements
+(`crates/frenkel/src/kinetics/power_law.rs`):
+
+- Equation: Eq. (4), `(V / T_BD) ∂T_BD/∂V = const = n(T)`, the power law
+  `T_BD ∝ V^(−n)` at fixed temperature. The local exponential slope
+  `γ = −∂ ln T_BD/∂V = n/V` is linear in `1/V` (Fig. 6). `n = 44` for
+  2.67-nm SiO2 at 140 °C (Fig. 7 caption). [read]
+- `n` is constant in `V` over the data (Fig. 6, "without qualification",
+  p. 294); the apparent rise of an exponential-law acceleration at low voltage
+  is the power law (section 4). [read]
+- Thickness: **corrected.** This note said `n` and `E_a` depend on oxide
+  thickness. Wu et al. (2002) say the opposite for 1.2 nm to 5.0 nm: the
+  acceleration at fixed `T_BD` is the same "irrespective of temperature or
+  `T_OX`" (Eq. (5), p. 294), all thicknesses lie on one power law (Fig. 6),
+  the apparent thickness dependence is "an artifact" of stressing thinner
+  oxides at lower voltage (p. 291), and the strong temperature dependence of
+  thin oxides is due to the low stress voltage, not to `T_OX` (p. 293). The
+  law keeps `t_ox` as a constructor input with `dn/dt_ox = dE_a/dt_ox = 0`
+  from these statements. Whether Wu and Suñé (2005) say otherwise is
+  [unchecked]. [read]
+- Temperature: `n` depends on `T` (Eq. (4); larger at lower `T` about a fixed
+  voltage, section 6), and `T_BD = T_BD0(V) exp(a(V)/T + b(V)/T²)` is
+  non-Arrhenius with voltage-dependent coefficients (Eq. (6)), for which no
+  values are given. [read] The implementation simplifies this to a constant
+  `n` (the 140 °C value) and an Arrhenius factor `exp(E_a/kT)` with an
+  `assumed` `E_a`, taking only the sign from Fig. 8 (`T_BD` shorter at higher
+  `T`).
+- Regime (the law's `validity()`): `t_ox` 1.2 nm to 5.0 nm (Fig. 6 caption),
+  `V` 1.9 V to 6.0 V (span of the Fig. 6 data, digitized), `T` 30 °C to 200 °C
+  (Fig. 8). [read]
+- Parameters: `n_ref`, `t_ox_ref` and the two thickness slopes cited; `λ_ref`,
+  `V_ref`, `T_ref` and `E_a` `assumed`. One row each in
+  `docs/data-provenance.md`.
+- Fit with the trait: the drive is a **voltage**, not a local field
+  (`DriveKind::Voltage`, section 4).
 
 ### 2.4 Hydrogen-release model
 
@@ -153,7 +191,8 @@ specifically, and it is open.
   through the percolation model, Eq. (1)), depends on the maximum electron
   energy at the anode `E_max` and **not on the current** (Fig. 2; Fig. 3 shows
   it almost independent of `T_ox` at fixed voltage). In the ballistic regime
-  (`T_ox` < 3 nm, FET in accumulation) `E_max = qV_G`. In the low-energy
+  (`T_ox` < 3 nm, FET in accumulation) `E_max = qV_G`; `|V|` equals the electron energy only for that accumulation
+  polarity, and the law reads `|V|` without checking the polarity. In the low-energy
   region `ζ ∝ E_max^38` (Fig. 2 caption, power-law fit). The per-cell rate is
   therefore `λ = λ_ref · (|J|/J_ref) · (|V|/V_ref)^38`, with the flux per cell
   absorbed in `λ_ref`. [read]
@@ -180,7 +219,8 @@ specifically, and it is open.
   `ζ ∼ E_max^38`; the difference is the voltage dependence of `J`, which this
   law takes as a drive rather than folding into the exponent. Under
   constant-voltage stress without conduction feedback the two laws give
-  related accelerations; under constant current (M4) they differ.
+  related accelerations; under constant current (M4) they differ. (This last
+  sentence is this note's own reasoning, not the paper's.)
 
 ## 3. From an acceleration law to a per-cell rate
 
@@ -394,7 +434,7 @@ Assumptions each law adds, to be stated in outputs:
 |---|---|
 | E | `ln TF` is linear in `E_ox` down to the use field; the paper's validated field range bounds this. [unchecked] |
 | 1/E | `ln TF` is linear in `1/E_ox`, which the paper bases on Fowler–Nordheim conduction, so it needs that mechanism at the use field. [unchecked] |
-| Power law | The exponent `n` at use voltage equals `n` at stress voltage and thickness. The paper discusses thickness dependence of `n`. [unchecked] |
+| Power law | The exponent `n` at use voltage equals `n` at stress voltage. Wu et al. (2002) find `n` independent of `V` and `t_ox` (1.2–5.0 nm) but dependent on `T`; the implementation holds the 140 °C value. [read] |
 | Hydrogen release | `ζ ∝ E_max^38` (Suñé and Wu 2004, Fig. 2) holds down to the use voltage. The paper's data stop at 1.9 V, and the law has no zero-yield threshold, so below 1.9 V it is an extrapolation that `Validity` reports. It also needs `E_max = qV` (ballistic, `T_ox` < 3 nm). [read] |
 
 The laws are commonly reported to diverge at low field (the E model predicting
@@ -412,6 +452,11 @@ and drive type, one model per rate law, time integration, stress modes (CC is
 deferred to M4, #39; the 1/E ramp uses the shared Gauss–Legendre numerics,
 #49) and the model comparison.
 
+Constructor convention: `new` stays where it is infallible or takes trusted
+literals; a law with validated inputs provides `try_new`, returning
+`Result<Self, InvalidParameter>` (one shared error type in `kinetics`), and any
+panicking `new` delegates to it.
+
 ## 9. References
 
 Bibliographic details checked against Crossref on 2026-11-05; content not yet
@@ -424,6 +469,10 @@ checked against the papers (section 0).
   tunneling oxides," IEEE Trans. Electron Devices 32, 413 (1985).
 - E. Y. Wu and J. Suñé, "Power-law voltage acceleration: a key element for
   ultra-thin gate oxide reliability," Microelectron. Reliab. 45, 1809 (2005).
+- E. Y. Wu, E. J. Nowak, A. Vayshenker, W. L. Lai and D. L. Harmon, "CMOS
+  scaling beyond the 100-nm node with silicon-dioxide-based gate
+  dielectrics," IBM J. Res. Dev. 46(2/3), 287 (2002) (power law, section
+  2.3; added by #26).
 - D. J. DiMaria and J. H. Stathis, "Anode hole injection, defect generation,
   and breakdown in ultrathin silicon dioxide films," J. Appl. Phys. 89, 5015
   (2001).
