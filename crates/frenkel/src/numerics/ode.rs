@@ -1,0 +1,201 @@
+//! Fixed-step explicit Runge–Kutta time stepping for small ODE systems.
+//!
+//! The classical fourth-order Runge–Kutta method (see any numerical-analysis
+//! text, e.g. Burden & Faires, *Numerical Analysis*, chapter 5) on a state of
+//! fixed size `N`. It is the smallest stepper that serves the two-variable
+//! growth state of M5 (`docs/design/m5-thermal.md` section 6) and is shared
+//! with M2 and M4 rather than kept privately in any one of them.
+//!
+//! The step size is the caller's. The stepper does not adapt it, so the caller
+//! must keep `h` small against the fastest rate in the system (for the growth
+//! law, `h * alpha` well below 1). It does check that the step is positive and
+//! finite and that every result is finite, so a blown-up step is an error and
+//! not a silent NaN.
+//!
+//! Everything here is a pure function of its inputs: no random numbers,
+//! threads or statics, and times are computed as `k * h` rather than by
+//! accumulation, so equal inputs give bit-identical outputs.
+
+use core::fmt;
+
+/// Error returned by the steppers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OdeError {
+    /// The step size was not a positive finite number.
+    InvalidStep,
+    /// The start time or the initial state was not finite.
+    NonFiniteInput,
+    /// The right-hand side or the stepped state became NaN or infinite.
+    NonFinite,
+}
+
+impl fmt::Display for OdeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidStep => f.write_str("step size must be positive and finite"),
+            Self::NonFiniteInput => f.write_str("start time or initial state is not finite"),
+            Self::NonFinite => f.write_str("non-finite derivative or state during stepping"),
+        }
+    }
+}
+
+impl std::error::Error for OdeError {}
+
+fn all_finite<const N: usize>(y: &[f64; N]) -> bool {
+    y.iter().all(|v| v.is_finite())
+}
+
+fn axpy<const N: usize>(y: &[f64; N], c: f64, k: &[f64; N]) -> [f64; N] {
+    let mut out = *y;
+    for i in 0..N {
+        out[i] += c * k[i];
+    }
+    out
+}
+
+/// One classical RK4 step of `dy/dt = f(t, y)` from `(t, y)` over `h`.
+///
+/// # Errors
+///
+/// [`OdeError::InvalidStep`] if `h` is not positive and finite;
+/// [`OdeError::NonFiniteInput`] if `t` or `y` is not finite;
+/// [`OdeError::NonFinite`] if `f` or the result is not finite.
+pub fn rk4_step<const N: usize, F>(
+    f: &mut F,
+    t: f64,
+    y: &[f64; N],
+    h: f64,
+) -> Result<[f64; N], OdeError>
+where
+    F: FnMut(f64, &[f64; N]) -> [f64; N],
+{
+    if !(h.is_finite() && h > 0.0) {
+        return Err(OdeError::InvalidStep);
+    }
+    if !(t.is_finite() && all_finite(y)) {
+        return Err(OdeError::NonFiniteInput);
+    }
+    let k1 = f(t, y);
+    let k2 = f(t + 0.5 * h, &axpy(y, 0.5 * h, &k1));
+    let k3 = f(t + 0.5 * h, &axpy(y, 0.5 * h, &k2));
+    let k4 = f(t + h, &axpy(y, h, &k3));
+    if !(all_finite(&k1) && all_finite(&k2) && all_finite(&k3) && all_finite(&k4)) {
+        return Err(OdeError::NonFinite);
+    }
+    let mut out = *y;
+    for i in 0..N {
+        out[i] += h / 6.0 * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]);
+    }
+    if all_finite(&out) {
+        Ok(out)
+    } else {
+        Err(OdeError::NonFinite)
+    }
+}
+
+/// Integrates `dy/dt = f(t, y)` from `(t0, y0)` for `steps` steps of size `h`.
+///
+/// Returns the `steps + 1` states at `t0 + k h` (the first is `y0`). The
+/// time at step `k` is computed as `t0 + k * h`, never accumulated.
+///
+/// # Errors
+///
+/// As [`rk4_step`].
+pub fn integrate_rk4<const N: usize, F>(
+    mut f: F,
+    t0: f64,
+    y0: [f64; N],
+    h: f64,
+    steps: usize,
+) -> Result<Vec<[f64; N]>, OdeError>
+where
+    F: FnMut(f64, &[f64; N]) -> [f64; N],
+{
+    let mut out = Vec::with_capacity(steps + 1);
+    out.push(y0);
+    let mut y = y0;
+    for k in 0..steps {
+        let t = t0 + (k as f64) * h;
+        y = rk4_step(&mut f, t, &y, h)?;
+        out.push(y);
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exponential_decay_matches_closed_form() {
+        // dy/dt = -2 y, y(0) = 1  =>  y(1) = e^-2.
+        let ys = integrate_rk4(|_, y| [-2.0 * y[0]], 0.0, [1.0], 0.01, 100).unwrap();
+        let exact = (-2.0f64).exp();
+        assert!((ys[100][0] - exact).abs() < 1e-9, "{}", ys[100][0]);
+    }
+
+    #[test]
+    fn harmonic_oscillator_two_variables() {
+        // y'' = -y as (y, v): y(2 pi) = 1, v(2 pi) = 0.
+        let n = 2000;
+        let h = 2.0 * core::f64::consts::PI / n as f64;
+        let ys = integrate_rk4(|_, s| [s[1], -s[0]], 0.0, [1.0, 0.0], h, n).unwrap();
+        assert!((ys[n][0] - 1.0).abs() < 1e-9);
+        assert!(ys[n][1].abs() < 1e-9);
+    }
+
+    #[test]
+    fn time_dependent_rhs_uses_step_time() {
+        // dy/dt = t  =>  y(2) = 2 exactly for RK4.
+        let ys = integrate_rk4(|t, _| [t], 0.0, [0.0], 0.5, 4).unwrap();
+        assert!((ys[4][0] - 2.0).abs() < 1e-14);
+    }
+
+    #[test]
+    fn fourth_order_convergence() {
+        let err = |n: usize| {
+            let h = 1.0 / n as f64;
+            let ys = integrate_rk4(|_, y| [-y[0]], 0.0, [1.0], h, n).unwrap();
+            (ys[n][0] - (-1.0f64).exp()).abs()
+        };
+        let ratio = err(10) / err(20);
+        assert!((ratio - 16.0).abs() < 1.5, "ratio={ratio}");
+    }
+
+    #[test]
+    fn invalid_step_is_an_error() {
+        for h in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                integrate_rk4(|_, y: &[f64; 1]| *y, 0.0, [1.0], h, 3),
+                Err(OdeError::InvalidStep)
+            );
+        }
+    }
+
+    #[test]
+    fn non_finite_input_and_blow_up_are_errors() {
+        assert_eq!(
+            integrate_rk4(|_, y: &[f64; 1]| *y, f64::NAN, [1.0], 0.1, 1),
+            Err(OdeError::NonFiniteInput)
+        );
+        assert_eq!(
+            integrate_rk4(|_, y: &[f64; 1]| *y, 0.0, [f64::NAN], 0.1, 1),
+            Err(OdeError::NonFiniteInput)
+        );
+        // dy/dt = y^2 from y = 1 blows up at t = 1; a huge step overflows.
+        assert_eq!(
+            integrate_rk4(|_, y| [1e300 * y[0] * y[0]], 0.0, [1.0], 1.0, 3),
+            Err(OdeError::NonFinite)
+        );
+    }
+
+    #[test]
+    fn is_deterministic() {
+        let run = || integrate_rk4(|_, s| [s[1], -s[0]], 0.0, [1.0, 0.3], 0.013, 500).unwrap();
+        let (a, b) = (run(), run());
+        for (x, y) in a.iter().zip(&b) {
+            assert_eq!(x[0].to_bits(), y[0].to_bits());
+            assert_eq!(x[1].to_bits(), y[1].to_bits());
+        }
+    }
+}
