@@ -97,7 +97,8 @@
 //! which `T` is evaluated is `E = ε + E_F,cathode`, and the window starts at
 //! the cathode band bottom. The injection direction is tested with an
 //! asymmetric stack and its mirror under both polarities. The orientation
-//! helper is private to the M4 mechanisms and does not resolve #88.
+//! helper is private to the M4 mechanisms; the map is stated in the design
+//! note `docs/design/m4-conduction.md` section 1 ("Two coordinates").
 
 use crate::conduction::injection::Cathode;
 use crate::conduction::{ColumnDefect, Conduction, ConductionError, PotentialProfile, Segment};

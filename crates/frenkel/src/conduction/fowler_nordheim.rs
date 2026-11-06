@@ -57,7 +57,8 @@
 //!
 //! For one layer both give `φ_B` equal to the layer's barrier offset, and
 //! `F = |V| / t_ox`, so `J(−V) = J(V)`. The orientation helper is private to
-//! the M4 mechanisms and does not resolve #88.
+//! the M4 mechanisms; the map is stated in the design note
+//! `docs/design/m4-conduction.md` section 1 ("Two coordinates").
 
 use crate::conduction::injection::Cathode;
 use crate::conduction::{ColumnDefect, Conduction, ConductionError, PotentialProfile};

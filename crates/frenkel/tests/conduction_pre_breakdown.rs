@@ -397,7 +397,10 @@ fn exact_trapezoid_conserves_flux() {
 /// `|ln(T_WKB / T_exact)|` is 1.37, i.e. WKB is within a factor 3.94 of the
 /// exact transmission. The 2026-11-05 starting guess of "a factor of 2" was
 /// not met. The error is the interface-matching prefactor that WKB without
-/// reflection leaves out, so it is a bounded factor that does not shrink
+/// reflection leaves out: for a one-mass barrier it is
+/// `[4 k1 κ0 / (k1² + κ0²)] [4 k3 κt / (k3² + κt²)]`, each factor at most 2,
+/// so the product is at most 4 (`ln 4 = 1.386`; the measured 1.37 sits at that
+/// ceiling). It is a bounded factor that does not shrink
 /// with barrier depth; it does not grow with the exponent either, which is
 /// what the `ln J` trends below rely on. Tolerance: `|ln| < 1.5` (factor
 /// 4.5). This answers design note open question 5 for this geometry: WKB
@@ -605,7 +608,7 @@ fn single_layer_current_is_even_in_bias() {
     }
 }
 
-/// Injection direction (#88 context): an asymmetric two-layer stack `[A, B]`
+/// Injection direction (design note section 1, "Two coordinates"): an asymmetric two-layer stack `[A, B]`
 /// (A at `z = 0`) and its mirror `[B, A]`. Under `−V` the cathode of `[A, B]`
 /// is at `z = 0` (layer A injects); under `+V` the cathode of `[B, A]` is at
 /// `z = L`, again next to A. Physically the same, so the currents agree. The
@@ -640,8 +643,12 @@ fn dt_injection_direction_follows_the_cathode_under_both_polarities() {
 /// rectangular barrier (3 eV, 0.5 m0), `ln J` against `t_ox` is a straight
 /// line with slope close to `−2κ`, `κ = sqrt(2 m (φ_B − qV/2)) / ħ` (the
 /// barrier height at mid-film, at the Fermi level). Measured at 300 K over
-/// 2 to 4.5 nm: slope within 2.7 % of `−2κ` (the thermal spread of the
-/// tunnelling energies is the residual), largest deviation of `ln J` from the
+/// 2 to 4.5 nm: slope within 2.7 % of `−2κ`. The residual is not thermal. It
+/// is the `1/t` prefactor from integrating the transmission over the Fermi
+/// sea: `∫T dE_z = T(E_F) / (d(2κt)/dE)` and `d(2κt)/dE ∝ t`, so
+/// `J ∝ T(E_F)/t` and the slope is `−2κ − 1/t` (`1/t̄` is about 2.6 % of `2κ`
+/// over this range; an independent Tsu–Esaki integral gives the same at
+/// 10 K). Largest deviation of `ln J` from the
 /// fitted line 0.055. Tolerances: 4 % and 0.08.
 #[test]
 fn dt_ln_j_is_linear_in_thickness_with_slope_minus_two_kappa() {
