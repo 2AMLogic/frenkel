@@ -262,17 +262,20 @@ fn unreachable_target_is_refused_up_front() {
 
 #[test]
 fn target_unreachable_mid_run_stops_the_sample() {
-    // 16 columns of 1 nm^2 with G = 1e16 A/(m^2 V): I(V) = 0.16 V A without
-    // defects. A target of 0.15 A at v_max = 1 V is met without defects; any
-    // two defects bring I(1 V) to at most 0.16 - 0.16/16 = 0.15 A minus a
-    // further 0.005 A, below the target. Breakdown needs 3 defects.
+    // 16 columns of 1 nm^2 with G = 1e16 A/(m^2 V): each carries 0.01 A at
+    // 1 V, and a column with n defects carries 0.01/(1+n). One defect gives
+    // 15(0.01) + 0.005 = 0.155 A at least. Two defects give at most
+    // 15(0.01) + 0.01/3 = 0.1533 A (same column; two columns give 0.15 A). A
+    // target of 0.154 A at v_max = 1 V is therefore met by the defect-free
+    // stack and by every one-defect set, and missed by every two-defect set,
+    // with margin and no rounding tie.
     let g = 1e16;
     let mechanisms: Vec<Box<dyn Conduction>> = vec![Box::new(Shunt { g })];
     let s = StackIv::new(single(), lattice(4, 3), mechanisms, T, circuit(0.0, 0.0)).unwrap();
-    let cc = ConstantCurrent::new(&s, 0.15, 1.0, T_OX, T);
+    let cc = ConstantCurrent::new(&s, 0.154, 1.0, T_OX, T);
     let law = HydrogenRelease::new();
     let problem = Problem::new(*s.lattice(), FACE, &law, &cc).unwrap();
-    for seed in [0, 7, 1, u64::MAX] {
+    for seed in (0..200).chain([u64::MAX]) {
         let (r, events) = run_sample_with_events(&problem, seed, 0);
         assert_eq!(r.t_bd, None);
         assert_eq!(r.q_bd, None);

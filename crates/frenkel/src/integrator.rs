@@ -162,7 +162,9 @@ pub fn variate(seed: u64, sample: u32, cell: u32) -> f64 {
 /// [`crate::stress`]; [`ConstantStress`] is the minimal one.
 pub trait Stress: Send + Sync {
     /// The drive at time `t` (s) with `defects` defective cells. A stress
-    /// that is not state-dependent ignores `defects`.
+    /// that is not state-dependent ignores `defects`. A state-dependent stress
+    /// may need the cells, not a bare count, and may refuse (panic on) a
+    /// positive `defects`; call [`Stress::drive_at`] for it.
     ///
     /// Whether [`Drive::current_density`] is set should not change with `t`
     /// or `defects`. The integrator reads it once, from `drive_at(0.0, &[])`, to
@@ -261,7 +263,8 @@ impl Stress for ConstantStress {
 pub enum StressFailure {
     /// The stress has no operating point with this many defects (constant
     /// current: the target current is not reached within the voltage bound,
-    /// or the solve ends on a jump of the stack current).
+    /// or the solve ends on a jump of the stack current). Any refusal of the
+    /// stack is mapped to this variant, whichever `StackError` it was.
     NoOperatingPoint {
         /// Defective cells when the failure occurred.
         defects: u32,
