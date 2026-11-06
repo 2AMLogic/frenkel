@@ -15,6 +15,12 @@ All notable changes to this project are recorded here. The format follows
   (Gibson and Bruck 2000) for non-separable laws and state-dependent drives,
   validity reports per sample, and a parallel sample driver that is
   bit-identical on 1, 2 and 8 threads.
+- `frenkel::conduction::silc::TrapAssistedTunnelling`: elastic two-step
+  trap-assisted tunnelling (SILC) through generated defects, implementing
+  `Conduction` (design note section 2.4). Cathode-to-trap and trap-to-anode
+  WKB exponents follow the sign of the bias; the trap is a depth below the
+  local band edge; no supply factor. No TAT paper could be read, so the
+  parameters are caller-supplied and assumed.
 - `PowerLaw::with_activation_energy`: the caller supplies `E_a` (with its
   own source) in place of the `Assumed` 1.0 eV default; `PowerLawError`.
 - `frenkel::conduction::qpc`: the post-breakdown spot, a quantum point
