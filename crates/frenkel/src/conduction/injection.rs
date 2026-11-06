@@ -18,7 +18,7 @@
 //!
 //! This is the map stated in the `conduction` module docs ("Coordinate and
 //! sign convention") and in the design note `docs/design/m4-conduction.md`
-//! section 1 ("Two coordinates"). The helper is kept private to the M4
+//! section 1 ("Two coordinates"). The helper is shared by the M4
 //! mechanisms.
 
 use crate::conduction::PotentialProfile;
