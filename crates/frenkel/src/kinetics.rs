@@ -16,7 +16,7 @@
 //! |---|---|---|---|
 //! | Thermochemical E | oxide field `E_ox`, `T` | [`DriveKind::Field`] | McPherson and Mogul (1998) |
 //! | 1/E | oxide field `E_ox` (optionally `J`) | [`DriveKind::Field`] or [`DriveKind::FieldAndCurrent`] | Chen, Holland and Hu (1985) |
-//! | Power law | gate voltage `V`, `T` | [`DriveKind::Voltage`] | Wu and Suñé (2005) |
+//! | Power law | gate voltage `V`, `T` | [`DriveKind::Voltage`] | Wu et al. (2002), [`power_law`] |
 //! | Hydrogen release | injected current density `J`, yield set by `V` | [`DriveKind::VoltageAndCurrent`] | Suñé and Wu (2004), [`hydrogen_release`] |
 //!
 //! A field-only interface would fail the last two; a closure-based rate would
@@ -72,6 +72,7 @@ use crate::parameter::Parameter;
 
 pub mod hydrogen_release;
 pub mod one_over_e;
+pub mod power_law;
 pub mod thermochemical_e;
 
 /// How a law's rate responds when every cell's field is multiplied by one
@@ -160,7 +161,7 @@ pub struct Drive {
     /// from the field map once M3 lands, with no change to the call.
     pub field: Option<f64>,
     /// Voltage across the stack, V. The drive of the power-law voltage
-    /// acceleration (Wu and Suñé 2005), and what sets the energy of the
+    /// acceleration (Wu et al. 2002), and what sets the energy of the
     /// injected carriers in hydrogen release (DiMaria and Stathis 2001).
     pub voltage: Option<f64>,
     /// Current density through the stack, A/m². The injected-carrier flux of
@@ -380,6 +381,10 @@ impl Validity {
     /// Every entry of `drive` that is set and outside its limits, in the
     /// order field, voltage, current density, temperature. Empty when the
     /// drive is in range. Entries that are `None` are not checked.
+    ///
+    /// This allocates a `Vec` on every call. It is meant for set-up and
+    /// diagnostics, not for per-step use. For an allocation-free check use
+    /// [`Validity::check_thickness`] or [`Bounds::contains`].
     #[must_use]
     pub fn check(&self, drive: &Drive) -> Vec<OutOfRange> {
         [
@@ -504,6 +509,29 @@ pub trait GenerationRate: Send + Sync {
     /// sections 4 and 7).
     fn validity(&self) -> Validity;
 }
+
+/// A rate-law parameter that the law cannot use, as reported by the
+/// fallible `try_new` constructors.
+///
+/// Convention: `new` stays where it is infallible or takes trusted literals.
+/// A law whose inputs are validated provides `try_new`, which returns
+/// `Result<Self, InvalidParameter>`; where a panicking `new` also exists it
+/// delegates to `try_new`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InvalidParameter {
+    /// The parameter's symbol, as in [`GenerationRate::parameters`].
+    pub name: &'static str,
+    /// What is wrong with it.
+    pub reason: &'static str,
+}
+
+impl fmt::Display for InvalidParameter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "rate-law parameter {}: {}", self.name, self.reason)
+    }
+}
+
+impl std::error::Error for InvalidParameter {}
 
 #[cfg(test)]
 mod tests {
