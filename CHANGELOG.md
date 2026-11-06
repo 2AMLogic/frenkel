@@ -35,3 +35,12 @@ All notable changes to this project are recorded here. The format follows
   exactly piecewise-linear electron potential profile `PotentialProfile` built
   from a `fields::StackSolution`, `ColumnDefect`, and the `Conduction` trait
   (current density of one column from profile, defects and temperature).
+- M4 pre-breakdown mechanisms implementing `Conduction`:
+  `conduction::FowlerNordheim` (closed form, triangular-barrier regime
+  check), `conduction::DirectTunnelling` (WKB transmission summed over the
+  profile's layers with the Tsu–Esaki supply function) and
+  `conduction::PooleFrenkel` (with an explicit Coulomb-centre or Schottky
+  lowering switch). `ConductionError` gains `OutsideRegime` and
+  `InvalidParameter`. Tests cover the published trend shapes, the direct to
+  Fowler–Nordheim crossover, both bias polarities, and WKB against an exact
+  Airy-function transmission (within a factor of 4 in deep tunnelling).
