@@ -7,6 +7,17 @@
       "known_hosts": []
     }
   },
+  "buildGate": {
+    "enabled": true,
+    "command": "cargo fmt --check && cargo clippy --workspace --all-targets -j 2 -- -D warnings && cargo test --workspace -j 2",
+    "fastCommand": "cargo fmt --check && cargo check --workspace --all-targets -j 2",
+    "realChangeGlobs": [
+      "*.rs",
+      "*.toml",
+      "Cargo.lock"
+    ],
+    "timeoutSeconds": 1800
+  },
   "health_monitoring": {
     "enabled": true,
     "collect_interval_minutes": 5,
