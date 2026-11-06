@@ -7,6 +7,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::kinetics::one_over_e`: the 1/E law (Chen, Holland and Hu 1985)
+  as a field-driven `GenerationRate`, with caller-supplied, assumed
+  parameters (the paper was seen in abstract only).
 - `frenkel::fields`: the 1-D multilayer stack solver (per-layer field and
   voltage drop, interface fields, capacitance per area, optional interface
   sheet charge), with the shared `Layer` type.
