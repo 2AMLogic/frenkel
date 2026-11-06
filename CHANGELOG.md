@@ -12,6 +12,10 @@ All notable changes to this project are recorded here. The format follows
   split; closed form with no quadrature), the ohmic spot current, and the
   `Qpc`/`Ohmic` branch choice from `G_spot < g_c G0`, all with caller-supplied,
   assumed parameters. The series-resistance solve is left to #18.
+- `frenkel::kinetics::hydrogen_release`: the current-driven hydrogen-release
+  law of Suñé and Wu (Phys. Rev. Lett. 92, 087601, 2004), with the rate
+  `λ_ref (J/J_ref)(V/V_ref)^38` and its published validity range
+  (`DriveKind::VoltageAndCurrent`, not separable).
 - `frenkel::kinetics::one_over_e`: the 1/E law (Chen, Holland and Hu 1985)
   as a field-driven `GenerationRate`, with caller-supplied, assumed
   parameters (the paper was seen in abstract only).
@@ -58,3 +62,6 @@ All notable changes to this project are recorded here. The format follows
 - `frenkel::kinetics`: the M2 rate-law interface `GenerationRate`, with
   `Drive`, `DriveKind` (and its per-law presence check) and `Validity`
   (`docs/design/m2-kinetics.md`, section 4).
+- `frenkel::kinetics::thermochemical_e`: the thermochemical E model
+  (McPherson and Mogul 1998) as a field-driven `GenerationRate`, with
+  caller-supplied parameters and the validity limits its form imposes.
