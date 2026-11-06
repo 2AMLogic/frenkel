@@ -14,6 +14,7 @@ publish = false
 [workspace.dependencies]
 # Sibling engine, taken by pinned commit (CONTRIBUTING.md, Tier A table; the
 # decision is in docs/architecture.md). Change the pin only together with that
-# table row. Only `lindhard::rng` is used, and only through `frenkel::rng`.
+# table row. Only `lindhard::rng` (through `frenkel::rng`) and
+# `lindhard::constants` (through `frenkel::constants`) are used.
 lindhard = { git = "https://github.com/2AMLogic/lindhard", rev = "c0eb1da7d6a1f3dfb376c8f761cddd2c91b5ae05" }
 rayon = "1.12.0"
