@@ -147,6 +147,11 @@ consumer:
    design step decides between "stencil solver with `κ`" and "`geode-fem` on
    the field-map mesh", and records the reason; it must not add a third solver.
    The transient part (mass matrix, time stepper) is outside this note.
+   **Settled by #60** (`m5-thermal.md` section 3, "Option C revisited"): the
+   heat solve is on the cell lattice, and #60 built the stencil solver itself as
+   `frenkel::numerics::stencil` (coefficient per cell, source, pinned set, a
+   non-negative diagonal for implicit time steps). The growth loop takes that
+   solver; it does not write another.
 
 The interface requirement that follows: the stencil solver takes a
 coefficient per cell (or face) and a source, not `σ` by name, so the same
