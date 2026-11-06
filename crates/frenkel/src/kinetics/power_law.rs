@@ -463,7 +463,8 @@ mod tests {
     #[test]
     fn invalid_activation_energy_is_rejected() {
         let ev = ELEMENTARY_CHARGE.value();
-        for v in [0.0, -ev, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        // `Parameter` itself refuses NaN and infinities.
+        for v in [0.0, -ev] {
             let err = PowerLaw::with_activation_energy(
                 T_OX,
                 Parameter::new(v, "J", Source::Assumed, None),
