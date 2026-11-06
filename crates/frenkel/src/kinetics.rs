@@ -17,7 +17,7 @@
 //! | Thermochemical E | oxide field `E_ox`, `T` | [`DriveKind::Field`] | McPherson and Mogul (1998) |
 //! | 1/E | oxide field `E_ox` (optionally `J`) | [`DriveKind::Field`] or [`DriveKind::FieldAndCurrent`] | Chen, Holland and Hu (1985) |
 //! | Power law | gate voltage `V`, `T` | [`DriveKind::Voltage`] | Wu and Suñé (2005) |
-//! | Hydrogen release | injected current density `J`, yield set by `V` | [`DriveKind::VoltageAndCurrent`] | DiMaria and Stathis (2001) |
+//! | Hydrogen release | injected current density `J`, yield set by `V` | [`DriveKind::VoltageAndCurrent`] | Suñé and Wu (2004), [`hydrogen_release`] |
 //!
 //! A field-only interface would fail the last two; a closure-based rate would
 //! lose [`GenerationRate::parameters`] and [`GenerationRate::validity`], which
@@ -70,7 +70,9 @@ use std::fmt;
 
 use crate::parameter::Parameter;
 
+pub mod hydrogen_release;
 pub mod one_over_e;
+pub mod thermochemical_e;
 
 /// A drive or device quantity a rate law reads or is limited in.
 ///
