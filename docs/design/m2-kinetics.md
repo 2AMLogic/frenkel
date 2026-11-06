@@ -173,8 +173,9 @@ What Wu et al. (2002) say, and what #26 implements
   non-Arrhenius with voltage-dependent coefficients (Eq. (6)), for which no
   values are given. [read] The implementation simplifies this to a constant
   `n` (the 140 °C value) and an Arrhenius factor `exp(E_a/kT)` with an
-  `assumed` `E_a`, taking only the sign from Fig. 8 (`T_BD` shorter at higher
-  `T`).
+  `assumed` default `E_a` that the caller can override
+  (`PowerLaw::with_activation_energy`), taking only the sign from Fig. 8
+  (`T_BD` shorter at higher `T`).
 - Regime (the law's `validity()`): `t_ox` 1.2 nm to 5.0 nm (Fig. 6 caption),
   `V` 1.9 V to 6.0 V (span of the Fig. 6 data, digitized), `T` 30 °C to 200 °C
   (Fig. 8). [read]
