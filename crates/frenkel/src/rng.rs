@@ -26,6 +26,15 @@
 //! seeds use different cipher keys. Draws depend on the triple alone, never on
 //! thread count or scheduling.
 //!
+//! The key carries no purpose or domain field. Two samplers that key on the
+//! same `(seed, sample, cell)` receive byte-identical streams, so their draws
+//! are identical, not merely correlated. At most one consumer may therefore
+//! use a given `(seed, sample)`; a second consumer must derive a distinct seed.
+//! For example, [`crate::percolation::DefectOrder`] draws from
+//! `(seed, sample, i)` for `i < N`, and the integrator's variate draw takes the
+//! same first uniform of the same triple, so the two must not share a
+//! `(seed, sample)`.
+//!
 //! The price is a limit of 2^32 samples and 2^32 cells or events per sample,
 //! far above any planned run. Callers with larger index spaces must split the
 //! seed instead of widening the packing.

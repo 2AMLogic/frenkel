@@ -185,7 +185,7 @@ anode. For one trap at cathode-origin position `s_t` (section 1) and energy
 ```
 ν_in  = ν0 · exp( −2 ∫_0^{s_t} κ(s, E_t) ds )          (cathode → trap)
 ν_out = ν0 · exp( −2 ∫_{s_t}^{t_ox} κ(s, E_t) ds )     (trap → anode)
-i_trap = q · ν_in · ν_out / (ν_in + ν_out)             (elastic, occupancy-limited form)
+i_trap = q · ν_in · ν_out / (ν_in + ν_out)             (supply-limited form, see "Net current" below)
 ```
 
 The current of a column is the sum over its defective cells, with the trap
@@ -200,6 +200,45 @@ the slower step. With `N_t` generated defects in the column the leakage is
 linear in `N_t` to first order, because the traps are independent channels.
 That is the model-level meaning of "leakage rising with defect density" (see
 section 4).
+
+**Net current: the electrode occupation factor ([re-derived], #131).** The
+form above assumes the cathode always supplies an electron at the trap energy
+`E_abs` and the anode always has an empty state there. It is therefore nonzero
+at `V = 0`, where no net current can flow. Treat the trap as one level at
+`E_abs` seen by both electrodes, with Fermi functions
+`f_c = f(E_abs − E_F,c)` and `f_a = f(E_abs − E_F,a)`,
+`f(x) = 1/(1 + exp(x/kT))`. The trap occupation `f_t` obeys
+
+```
+df_t/dt = ν_in [f_c (1 − f_t) − (1 − f_c) f_t] − ν_out [f_t (1 − f_a) − f_a (1 − f_t)]
+        = ν_in (f_c − f_t) − ν_out (f_t − f_a)
+steady:  f_t   = (ν_in f_c + ν_out f_a) / (ν_in + ν_out)
+i_trap = q ν_out (f_t − f_a) = q ν_in ν_out (f_c − f_a) / (ν_in + ν_out)
+```
+
+so the net current is the supply-limited form multiplied by `f_c − f_a`. This
+is the steady state of a single-level, single-occupancy trap (no Coulomb
+blockade, spin degeneracy folded into `ν0`). Consequences:
+
+- `i_trap = 0` at `V = 0` (`f_c = f_a`) and is continuous through it.
+- `E_F,a = E_F,c − q|V|` (the anode level sits `q|V|` lower in electron
+  energy). At `kT → 0` the factor is 1 for `E_F,c − q|V| < E_abs < E_F,c` and 0
+  outside, so only traps inside the bias window conduct. The old form is the
+  inside-the-window limit (full cathode, empty anode).
+- `E_abs` far above `E_F,c` gives `f_c − f_a → 0`, so the current vanishes.
+- `V < 0` is handled by the same mirroring as `s_t` (above): swap the roles of
+  the two electrodes and use `|V|`.
+
+New inputs: the cathode Fermi level `E_F,c` on the profile's `U` scale
+(a caller-supplied parameter, `assumed` in `docs/data-provenance.md` until a
+source is read) and the temperature, which the `Conduction` trait already
+passes. No source could be read: this is the Shockley–Read–Hall occupation
+balance applied to two tunnel steps, derived here, and the Takagi/Toriumi and
+Larcher papers remain [unchecked]. Whether the factor removes the non-monotone
+low-bias dip of the stack I–V is **not yet measured**: it needs the `silc.rs`
+change, held back until #122 merges. If the dip survives it can be physical
+(the trap riding the band); it is then documented, not removed, and
+`StackError::NoRoot` handling stays in #18.
 
 The form is the usual elastic two-step picture. Inelastic (phonon-assisted)
 steps add an energy-loss term and are **out of scope** here; they are listed
@@ -345,9 +384,25 @@ I(V) = Σ_{c not in spot} a0² · J_c(V) + I_spot(V)
 ```
 
 where `I_spot` is `I_QPC` or the ohmic form (the conduction branch of 3.2), with `R_s`. That
-makes the step at breakdown: the current jumps by `I_spot(V)` at the breakdown
-voltage, with no change in the other columns. How long the step takes, and
-how the spot then grows, is M5. The time axis comes from M2.
+makes the step at breakdown: the columns the breakdown path crosses are
+replaced by the spot, so the current changes by `I_spot(V)` **minus the
+current those columns carried** (their background and their TAT current),
+with no change in the other columns. The removed columns are small against a
+conducting spot, but the step is not exactly `I_spot` (#18 tests the exact
+difference). How long the step takes, and how the spot then grows, is M5.
+The time axis comes from M2.
+
+**Built in #18** as `conduction::stack` (`StackIv`): the column sum, the spot,
+`G_P`, `R_s` and both drive modes, with the terminal-current sign of section
+9, item 6. It measured one property of the channels that this section had
+assumed: the TAT channel of 2.4 as built in #15 has no supply factor, so its
+current tends to `q ν / 2` per trap as `V → 0` and falls with `|V|` at low
+bias. The stack I–V therefore jumps at `V = 0` once a defect exists and is
+not monotone below a bias plateau. The voltage-driven solve is unaffected in
+practice; a current-driven target below the plateau is reported as having no
+root (`StackError::NoRoot`) rather than solved wrongly. See the
+`conduction::stack` module docs, "Continuity and monotonicity of the
+channels".
 
 **Series element and drive modes (owner: M4, decision #41).** The circuit
 around the spot is built once, here, in the stack-I–V issue (#18): the
@@ -386,6 +441,10 @@ section says so and does not invent that side.
    cathode-origin position `s` of section 1 is then derived from that `z` and
    the sign of `V`. #5 has not fixed which physical electrode `k = 0` is; the
    M1 bridge issue confirms or overrides this, and only this item changes.
+   #88 kept this convention (PR #93), and #18 builds the bridge as
+   `conduction::stack::cell_column_defect`: cell `(ix, iy, k)` is the defect
+   `ColumnDefect { z: (k + 1/2) a0 }` in column `(ix, iy)`; layer `k = 0` is
+   the one `Lattice` calls "top".
 2. The set of defective cells at the time of evaluation (not only at
    breakdown), so leakage can be evaluated along a stress history.
 3. The breakdown path as an ordered list of cells, and whether breakdown has
@@ -421,7 +480,7 @@ test, never read from a simulator's output (`CONTRIBUTING.md`, Tier B/C).
 | TAT / SILC | linear in `N_t` at low density; zero at `N_t = 0`; saturation at the slower step | the closed form (2.4) |
 | QPC | for `α → ∞`, conductance steps by `G0` per mode; I–V odd in `V` | the closed form (3.1) |
 | Conduction-branch selector | switches exactly at `g_c · G0` | the rule (3.2) |
-| Stack I–V | zero-defect stack equals background; current step at breakdown equals `I_spot` | section 4 |
+| Stack I–V | zero-defect stack equals background; current step at breakdown equals `I_spot` minus the current of the columns the spot replaces; series circuit equals the ohmic divider (M5 note, Eq. M) | section 4 |
 
 Edge cases to cover: the direct to FN crossover, a multilayer stack with
 different barriers and masses per layer, `V = 0`, and negative `V`.
@@ -477,7 +536,9 @@ here.
 ## 9. Open questions
 
 1. TAT: the exact form (elastic only, as here, versus phonon-assisted steps)
-   and the choice of source. Decided in #15.
+   and the choice of source. Decided in #15. The net-current form with the
+   electrode occupation factor `f_c − f_a` is derived in section 2.4 (#131);
+   it still needs a source and the measurement of the low-bias dip.
 2. Double counting between PF and TAT in a defect-containing column (section 4).
 3. The QPC logistic-transmission form and the `sinh` form: **settled in
    #37**. They do not coincide; `sinh` is the deep-tunnelling limit of the
@@ -487,11 +548,20 @@ here.
    #16.
 4. Interface from M1: how to read the defect set at an arbitrary time
    (section 5). Needs agreement when #5 lands.
+   **Resolved in #18:** the defect set at a time is a prefix of the insertion
+   order (`Detector::defects()` or the `DefectOrder` draw), and the cell to
+   column bridge is `conduction::stack::cell_column_defect` (section 5,
+   item 1).
 5. Whether WKB is accurate enough for the thinnest stacks of interest, or the
    exact transfer-matrix result is needed for the DT channel (section 2.2).
    The verification plan measures it.
 6. Sign and direction conventions for negative bias (section 1): fixed at the
    stack-I–V level (#18).
+   **Resolved in #18:** the terminal current is positive for `V > 0` and
+   negative for `V < 0`. Mechanisms return a non-negative magnitude and the
+   stack multiplies the column sum by `sign(V_c)`; `I_QPC` and `G_P V_c` are
+   odd. The profile is built for the signed voltage, so an asymmetric stack
+   gets a different `|I|` at `−V`.
 7. `docs/architecture.md` does not exist yet (#4); link this note from it later.
 
 ## 10. Implementation issues
