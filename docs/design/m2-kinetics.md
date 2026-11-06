@@ -450,6 +450,11 @@ and drive type, one model per rate law, time integration, stress modes (CC is
 deferred to M4, #39; the 1/E ramp uses the shared Gauss–Legendre numerics,
 #49) and the model comparison.
 
+Constructor convention: `new` stays where it is infallible or takes trusted
+literals; a law with validated inputs provides `try_new`, returning
+`Result<Self, InvalidParameter>` (one shared error type in `kinetics`), and any
+panicking `new` delegates to it.
+
 ## 9. References
 
 Bibliographic details checked against Crossref on 2026-11-05; content not yet
