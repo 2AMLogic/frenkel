@@ -8,9 +8,10 @@
 //! - each table has exactly one header line and exactly one `|---|` separator,
 //!   directly under the header, and no header appears in two tables;
 //! - every row has the header's column count;
-//! - no row key repeats. The key is the first two cells, because the table
-//!   legitimately has rows that share a first cell (the Nicollian
-//!   `EOT = 31.9 Å` rows differ in their second cell).
+//! - no row key repeats. The key is the Name cell alone, so a union merge of
+//!   two Value edits to one row (same Name, different Value) is caught. Rows
+//!   that share a digitized abscissa carry an ordinal suffix in the Name
+//!   (`, point 1 of 2`).
 
 use std::collections::HashSet;
 
@@ -96,7 +97,7 @@ fn problems(doc: &str) -> Vec<String> {
                 "line {hl}: header is not followed by a |---| separator"
             )),
         }
-        let mut keys: HashSet<(String, String)> = HashSet::new();
+        let mut keys: HashSet<String> = HashSet::new();
         for &(ln, line) in table.iter().skip(2) {
             if line.trim() == header.trim() {
                 errs.push(format!("line {ln}: header repeated inside table"));
@@ -113,7 +114,7 @@ fn problems(doc: &str) -> Vec<String> {
                     cs.len()
                 ));
             }
-            let key = (cs[0].clone(), cs.get(1).cloned().unwrap_or_default());
+            let key = cs[0].clone();
             if !keys.insert(key.clone()) {
                 errs.push(format!("line {ln}: repeated row key {key:?}"));
             }
@@ -142,6 +143,25 @@ fn detects_duplicated_row() {
     assert!(problems(&bad)
         .iter()
         .any(|e| e.contains("repeated row key")));
+}
+
+#[test]
+fn detects_value_edit_union_merge() {
+    // A union merge of two Value edits to one row keeps both versions: same
+    // Name, different Value. Use a renamed Nicollian row and a unique one.
+    for prefix in [
+        "| β(t_ox) Nicollian2007, EOT = 31.9 Å, point 2 of 2",
+        "| `BOLTZMANN`",
+    ] {
+        let row = DOC.lines().find(|l| l.starts_with(prefix)).unwrap();
+        let value = &cells(row)[1];
+        let edited = row.replacen(&format!("| {value} |"), "| 9.99 |", 1);
+        assert_ne!(edited, row);
+        let bad = DOC.replacen(row, &format!("{row}\n{edited}"), 1);
+        assert!(problems(&bad)
+            .iter()
+            .any(|e| e.contains("repeated row key")));
+    }
 }
 
 #[test]
