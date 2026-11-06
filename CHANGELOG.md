@@ -26,3 +26,9 @@ All notable changes to this project are recorded here. The format follows
   via `lindhard::constants`). `docs/architecture.md` gains the crate layout,
   the M1 to M5 module plan and the parallelism model; `docs/data-provenance.md`
   gains its rules, a Notes column and one row per constant.
+- `frenkel::lattice` and `frenkel::percolation` (M1): the oxide as a lattice
+  of cubic cells built from `a0`, `A` and `t_ox` parameters, a selectable
+  neighbour rule (6, 18 or 26), random defect order from the keyed streams,
+  incremental union-find breakdown detection, the per-sample defect count,
+  `N_BD` and a shortest breakdown path, and a parallel sample driver that is
+  bit-identical on any thread count.

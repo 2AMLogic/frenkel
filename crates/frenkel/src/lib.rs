@@ -7,8 +7,10 @@
 
 pub mod constants;
 pub mod fields;
+pub mod lattice;
 pub mod numerics;
 pub mod parameter;
+pub mod percolation;
 pub mod rng;
 pub mod testing;
 
