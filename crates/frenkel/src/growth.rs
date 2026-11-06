@@ -32,6 +32,8 @@
 //!   circuit comes in by closure (a [`CircuitState`] from `G_BD`); this module
 //!   builds no divider or clamp solve of its own (decision #41). The
 //!   [`OhmicDivider`] is the note's Eq. M, provided as an independent check.
+//!   [`crate::compliance::StackCircuit`] is the adapter that supplies the
+//!   closure from M4's [`crate::conduction::stack::StackIv`].
 //! - [`classify`]: the one rule for stable soft, progressive and hard
 //!   (decision #41). It reads only the integrated trajectory, never the
 //!   applied voltage or M4's conduction branch.
@@ -42,6 +44,7 @@
 
 use core::fmt;
 
+use crate::conduction::stack::StackError;
 use crate::constants::{BOLTZMANN, ELEMENTARY_CHARGE};
 use crate::numerics::ode::{integrate_rk4, OdeError};
 use crate::parameter::Parameter;
@@ -80,6 +83,10 @@ pub enum GrowthError {
     Thermal(ThermalError),
     /// An error from the time stepper.
     Ode(OdeError),
+    /// An error from M4's stack circuit ([`crate::conduction::stack`]),
+    /// raised when that circuit supplies the [`CircuitState`] (for example
+    /// through [`crate::compliance::StackCircuit`]).
+    Circuit(StackError),
 }
 
 impl fmt::Display for GrowthError {
@@ -99,6 +106,7 @@ impl fmt::Display for GrowthError {
             }
             Self::Thermal(e) => write!(f, "thermal model: {e}"),
             Self::Ode(e) => write!(f, "time stepper: {e}"),
+            Self::Circuit(e) => write!(f, "stack circuit: {e}"),
         }
     }
 }
@@ -114,6 +122,12 @@ impl From<ThermalError> for GrowthError {
 impl From<OdeError> for GrowthError {
     fn from(e: OdeError) -> Self {
         Self::Ode(e)
+    }
+}
+
+impl From<StackError> for GrowthError {
+    fn from(e: StackError) -> Self {
+        Self::Circuit(e)
     }
 }
 

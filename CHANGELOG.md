@@ -7,6 +7,17 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::compliance` (M5): the stop criterion of spot growth
+  (`alpha t_obs < eps`) and the final spot resistance
+  `R_spot,final = V_spot / I_BD` on top of M4's `StackIv` (decision #41: no
+  divider or clamp solve of its own). `StackCircuit` adapts
+  `StackIv::solve` to the growth law's `CircuitState` closure and documents
+  the name map between the two modules (`g_bd`/`g_spot`, `i_bd`/`i_spot`,
+  `v_spot`/`v_c`). `FinalSpot` carries M4's conduction branch, and the
+  note's ohmic closed forms are checked only on the ohmic branch.
+  `GrowthError::Circuit` wraps a `StackError` (`From<StackError>`). Tests
+  check the trend "lower compliance current gives higher final spot
+  resistance" under a series resistor and under a current clamp.
 - `frenkel::growth` and `frenkel::numerics::ode`: the progressive-growth law
   `d ln G_BD / dt = alpha(T, V_spot)` (Palumbo et al. 2014, adapted per the
   M5 design note), the single soft/progressive/hard regime rule, validity

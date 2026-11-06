@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod compliance;
 pub mod conduction;
 pub mod constants;
 pub mod fields;
