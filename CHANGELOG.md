@@ -7,6 +7,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::kinetics::hydrogen_release`: the current-driven hydrogen-release
+  law of Suñé and Wu (Phys. Rev. Lett. 92, 087601, 2004), with the rate
+  `λ_ref (J/J_ref)(V/V_ref)^38` and its published validity range
+  (`DriveKind::VoltageAndCurrent`, not separable).
 - `frenkel::kinetics::one_over_e`: the 1/E law (Chen, Holland and Hu 1985)
   as a field-driven `GenerationRate`, with caller-supplied, assumed
   parameters (the paper was seen in abstract only).
