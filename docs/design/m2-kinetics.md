@@ -14,7 +14,7 @@ paper itself. Marks are the shared citation marks of `CONTRIBUTING.md`
 | Item | Status |
 |---|---|
 | Bibliographic details (authors, journal, volume, pages, year) of all references in section 9 | Checked against Crossref records on 2026-11-05. They match. |
-| Equations and regimes in section 2 | Written from the standard form of each law. **Not yet compared with the paper text**, which the author of this draft could not open. Each is marked [unchecked]. |
+| Equations and regimes in section 2 | Written from the standard form of each law. **Not yet compared with the paper text**, which the author of this draft could not open. Each is marked [unchecked], except section 2.3, checked by #26 against Wu et al. (2002) [read] and corrected where they differ. |
 | Section 4 trait sketch | Checked against sections 2, 5 and 6 by #22 and implemented as `frenkel::kinetics`; the as-built differences are listed at the end of section 4. Section 4 quotes no paper equation, so no citation mark changes. The marks of section 2 stay [unchecked] until each law's own issue reads its paper. |
 | Numerical parameter values | **None are quoted.** A value is entered only when someone has read it in the paper, with a `docs/data-provenance.md` row (once #4 lands). Until then it is `assumed`. |
 
@@ -89,17 +89,55 @@ Source: I. C. Chen, S. Holland and C. Hu, IEEE Trans. Electron Devices 32, 413
 
 ### 2.3 Power-law voltage acceleration
 
-Source: E. Y. Wu and J. Suñé, Microelectron. Reliab. 45, 1809 (2005). [unchecked]
+Sources:
 
-- Equation: `TF = A · V^(−n)`, with exponent `n`, and a temperature factor
-  `exp(E_a / kT)`. The paper discusses that `n` and `E_a` depend on oxide
-  thickness and that they interact with each other. [unchecked]
-- Regime: ultra-thin oxides. The paper is the source of the thickness range.
-  Whether `n` is constant over a voltage range or varies with `V` is to be
-  taken from the paper. [unchecked]
-- Parameters: `A`, `n`, `E_a`. Not quoted.
-- Fit with the trait: the drive is a **voltage**, not a local field. The trait
-  therefore lets a law declare which drive it reads (section 4).
+- E. Y. Wu and J. Suñé, Microelectron. Reliab. 45, 1809 (2005),
+  doi:10.1016/j.microrel.2005.04.004. [unchecked]. Not opened by #26: closed
+  access, and the abstract is elided by the publisher in Crossref, the
+  Elsevier API, OpenAlex and Semantic Scholar (checked 2026-11-06). Nothing
+  below is taken from it.
+- E. Y. Wu, E. J. Nowak, A. Vayshenker, W. L. Lai and D. L. Harmon, IBM J.
+  Res. Dev. 46(2/3), 287 (2002), doi:10.1147/rd.462.0287 (Wu2002 in
+  `docs/literature/weibull-thickness.md`, archived publisher copy). [read],
+  sections 4, 6 and 8, Eqs. (4) to (6), Figs. 6 to 8. Its figures are
+  reprinted from Wu et al., IEDM 2000 and IEEE Trans. Device Mater. Reliab.
+  1, 69 (2001) [unchecked].
+
+What Wu et al. (2002) say, and what #26 implements
+(`crates/frenkel/src/kinetics/power_law.rs`):
+
+- Equation: Eq. (4), `(V / T_BD) ∂T_BD/∂V = const = n(T)`, the power law
+  `T_BD ∝ V^(−n)` at fixed temperature. The local exponential slope
+  `γ = −∂ ln T_BD/∂V = n/V` is linear in `1/V` (Fig. 6). `n = 44` for
+  2.67-nm SiO2 at 140 °C (Fig. 7 caption). [read]
+- `n` is constant in `V` over the data (Fig. 6, "without qualification",
+  p. 294); the apparent rise of an exponential-law acceleration at low voltage
+  is the power law (section 4). [read]
+- Thickness: **corrected.** This note said `n` and `E_a` depend on oxide
+  thickness. Wu et al. (2002) say the opposite for 1.2 nm to 5.0 nm: the
+  acceleration at fixed `T_BD` is the same "irrespective of temperature or
+  `T_OX`" (Eq. (5), p. 294), all thicknesses lie on one power law (Fig. 6),
+  the apparent thickness dependence is "an artifact" of stressing thinner
+  oxides at lower voltage (p. 290), and the strong temperature dependence of
+  thin oxides is due to the low stress voltage, not to `T_OX` (p. 293). The
+  law keeps `t_ox` as a constructor input with `dn/dt_ox = dE_a/dt_ox = 0`
+  from these statements. Whether Wu and Suñé (2005) say otherwise is
+  [unchecked]. [read]
+- Temperature: `n` depends on `T` (Eq. (4); larger at lower `T` about a fixed
+  voltage, section 6), and `T_BD = T_BD0(V) exp(a(V)/T + b(V)/T²)` is
+  non-Arrhenius with voltage-dependent coefficients (Eq. (6)), for which no
+  values are given. [read] The implementation simplifies this to a constant
+  `n` (the 140 °C value) and an Arrhenius factor `exp(E_a/kT)` with an
+  `assumed` `E_a`, taking only the sign from Fig. 8 (`T_BD` shorter at higher
+  `T`).
+- Regime (the law's `validity()`): `t_ox` 1.2 nm to 5.0 nm (Fig. 6 caption),
+  `V` 1.8 V to 6.7 V (span of the Fig. 6 data, digitized), `T` 30 °C to 200 °C
+  (Fig. 8). [read]
+- Parameters: `n_ref`, `t_ox_ref` and the two thickness slopes cited; `λ_ref`,
+  `V_ref`, `T_ref` and `E_a` `assumed`. One row each in
+  `docs/data-provenance.md`.
+- Fit with the trait: the drive is a **voltage**, not a local field
+  (`DriveKind::Voltage`, section 4).
 
 ### 2.4 Hydrogen-release model
 
@@ -335,7 +373,7 @@ Assumptions each law adds, to be stated in outputs:
 |---|---|
 | E | `ln TF` is linear in `E_ox` down to the use field; the paper's validated field range bounds this. [unchecked] |
 | 1/E | `ln TF` is linear in `1/E_ox`, which the paper bases on Fowler–Nordheim conduction, so it needs that mechanism at the use field. [unchecked] |
-| Power law | The exponent `n` at use voltage equals `n` at stress voltage and thickness. The paper discusses thickness dependence of `n`. [unchecked] |
+| Power law | The exponent `n` at use voltage equals `n` at stress voltage. Wu et al. (2002) find `n` independent of `V` and `t_ox` (1.2–5.0 nm) but dependent on `T`; the implementation holds the 140 °C value. [read] |
 | Hydrogen release | Injection from the anode still occurs at the use voltage; below the threshold the law gives no generation. [unchecked] |
 
 The laws are commonly reported to diverge at low field (the E model predicting
@@ -365,6 +403,10 @@ checked against the papers (section 0).
   tunneling oxides," IEEE Trans. Electron Devices 32, 413 (1985).
 - E. Y. Wu and J. Suñé, "Power-law voltage acceleration: a key element for
   ultra-thin gate oxide reliability," Microelectron. Reliab. 45, 1809 (2005).
+- E. Y. Wu, E. J. Nowak, A. Vayshenker, W. L. Lai and D. L. Harmon, "CMOS
+  scaling beyond the 100-nm node with silicon-dioxide-based gate
+  dielectrics," IBM J. Res. Dev. 46(2/3), 287 (2002) (power law, section
+  2.3; added by #26).
 - D. J. DiMaria and J. H. Stathis, "Anode hole injection, defect generation,
   and breakdown in ultrathin silicon dioxide films," J. Appl. Phys. 89, 5015
   (2001).

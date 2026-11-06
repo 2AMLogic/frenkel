@@ -70,6 +70,8 @@ use std::fmt;
 
 use crate::parameter::Parameter;
 
+pub mod power_law;
+
 /// A drive or device quantity a rate law reads or is limited in.
 ///
 /// Used to name a missing [`Drive`] entry ([`MissingDrive`]) and a quantity

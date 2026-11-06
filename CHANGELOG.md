@@ -38,3 +38,7 @@ All notable changes to this project are recorded here. The format follows
 - `frenkel::kinetics`: the M2 rate-law interface `GenerationRate`, with
   `Drive`, `DriveKind` (and its per-law presence check) and `Validity`
   (`docs/design/m2-kinetics.md`, section 4).
+- `frenkel::kinetics::power_law`: power-law voltage acceleration
+  (`DriveKind::Voltage`) after Wu et al., IBM J. Res. Dev. 46, 287 (2002),
+  Eq. (4), with an Arrhenius temperature factor and the oxide thickness as a
+  constructor input checked against the paper's 1.2–5.0 nm range.
