@@ -7,6 +7,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::kinetics::hydrogen_release`: the current-driven hydrogen-release
+  law of Suñé and Wu (Phys. Rev. Lett. 92, 087601, 2004), with the rate
+  `λ_ref (J/J_ref)(V/V_ref)^38` and its published validity range
+  (`DriveKind::VoltageAndCurrent`, not separable).
 - `frenkel::fields`: the 1-D multilayer stack solver (per-layer field and
   voltage drop, interface fields, capacitance per area, optional interface
   sheet charge), with the shared `Layer` type.

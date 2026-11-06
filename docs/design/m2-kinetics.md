@@ -103,25 +103,50 @@ Source: E. Y. Wu and J. Suñé, Microelectron. Reliab. 45, 1809 (2005). [uncheck
 
 ### 2.4 Hydrogen-release model
 
-The roadmap and the issue name no reference. This note chooses:
-D. J. DiMaria and J. H. Stathis, "Anode hole injection, defect generation, and
-breakdown in ultrathin silicon dioxide films", J. Appl. Phys. 89, 5015 (2001).
-[unchecked] That paper treats defect generation by carriers injected from the
-anode, with hydrogen release as part of the mechanism. If, on reading, it does
-not contain a usable rate law, the implementation issue picks another published
-source and states so in its first comment. It must not write down an
-unpublished rate law (CONTRIBUTING, Disclosure).
+Source chosen (#28): J. Suñé and E. Y. Wu, "Hydrogen-release mechanisms in the
+breakdown of thin SiO₂ films", Phys. Rev. Lett. 92, 087601 (2004),
+doi:10.1103/PhysRevLett.92.087601. [read] (open copy, UAB repository record
+114408). Implemented as `frenkel::kinetics::hydrogen_release`.
 
-- Form to be fixed from the paper: a **current-driven** law, in which defect
-  creation per unit time is proportional to the flux of the injected carriers
-  times a yield that depends on their energy (so on voltage). The cumulative
-  defect number is therefore a function of injected charge, not of time alone.
-  [unchecked]
-- Temperature dependence: to be copied from the paper. [unchecked]
-- Regime: ultra-thin oxides at voltages where injection from the anode is
-  possible. Threshold to be copied from the paper. [unchecked]
-- Fit with the trait: needs `J` as a drive. This is the reason the trait takes
-  a drive that may carry a current density (section 4).
+The first choice, D. J. DiMaria and J. H. Stathis, J. Appl. Phys. 89, 5015
+(2001), doi:10.1063/1.1363680, could not be opened (publisher paywall, no open
+copy found). It stays [unchecked], and nothing is taken from it. Suñé and Wu
+was chosen instead because it states a usable law for the release of hydrogen
+specifically, and it is open.
+
+- Law (from the paper): the defect generation efficiency `ζ`, "the number of
+  generated defects per injected carrier" (p. 087601-1, extracted from `Q_BD`
+  through the percolation model, Eq. (1)), depends on the maximum electron
+  energy at the anode `E_max` and **not on the current** (Fig. 2; Fig. 3 shows
+  it almost independent of `T_ox` at fixed voltage). In the ballistic regime
+  (`T_ox` < 3 nm, FET in accumulation) `E_max = qV_G`. In the low-energy
+  region `ζ ∝ E_max^38` (Fig. 2 caption, power-law fit). The per-cell rate is
+  therefore `λ = λ_ref · (|J|/J_ref) · (|V|/V_ref)^38`, with the flux per cell
+  absorbed in `λ_ref`. [read]
+- Threshold, correcting this note's draft: the paper's "energy threshold of
+  about 5–6 eV" (Fig. 2 inset, linear scale) is where `ζ` becomes large, the
+  onset of direct electronic excitation of Si–H. Below it `ζ` is the steep
+  power law, not zero. The law has **no zero-yield cut-off**. It is zero only
+  at `J = 0` or `V = 0`. [read]
+- Temperature dependence: none given. All data are at 140 °C. The paper says
+  release and bulk reaction both depend on temperature, but it gives no form.
+  The law has no `T` term, and its validity in temperature is the point
+  413.15 K. [read]
+- Regime (validity): `V` from 1.9 V (the lowest stressed voltage, p. 087601-3)
+  to about 3.5 V (where the data leave the power-law line in Fig. 2, read by
+  eye). `J` from about 6·10¹ to 3·10⁶ A/m² (ballistic data of Fig. 1(a), read by
+  eye). `T_ox` from 1.4 nm (Figs. 1(a), 2) to 3 nm (ballistic regime). [read]
+- Fit with the trait: `DriveKind::VoltageAndCurrent`, not separable (it reads
+  `J`).
+- Distinct from 2.2 (Hermit question on #28): 2.2 is anode *hole* injection
+  with a `exp(−G/E)` yield. Suñé and Wu attribute the release to hydrogen
+  ("recent results raise serious doubts about the role of holes") with a
+  power-law yield in energy. The law closest to it is 2.3: the same physical
+  picture stated per unit time. The paper notes `T_BD ∼ V_G^−44` against
+  `ζ ∼ E_max^38`; the difference is the voltage dependence of `J`, which this
+  law takes as a drive rather than folding into the exponent. Under
+  constant-voltage stress without conduction feedback the two laws give
+  related accelerations; under constant current (M4) they differ.
 
 ## 3. From an acceleration law to a per-cell rate
 
@@ -336,7 +361,7 @@ Assumptions each law adds, to be stated in outputs:
 | E | `ln TF` is linear in `E_ox` down to the use field; the paper's validated field range bounds this. [unchecked] |
 | 1/E | `ln TF` is linear in `1/E_ox`, which the paper bases on Fowler–Nordheim conduction, so it needs that mechanism at the use field. [unchecked] |
 | Power law | The exponent `n` at use voltage equals `n` at stress voltage and thickness. The paper discusses thickness dependence of `n`. [unchecked] |
-| Hydrogen release | Injection from the anode still occurs at the use voltage; below the threshold the law gives no generation. [unchecked] |
+| Hydrogen release | `ζ ∝ E_max^38` (Suñé and Wu 2004, Fig. 2) holds down to the use voltage. The paper's data stop at 1.9 V, and the law has no zero-yield threshold, so below 1.9 V it is an extrapolation that `Validity` reports. It also needs `E_max = qV` (ballistic, `T_ox` < 3 nm). [read] |
 
 The laws are commonly reported to diverge at low field (the E model predicting
 shorter lifetime than 1/E), which is why the M2 done-when asks for a
@@ -368,6 +393,9 @@ checked against the papers (section 0).
 - D. J. DiMaria and J. H. Stathis, "Anode hole injection, defect generation,
   and breakdown in ultrathin silicon dioxide films," J. Appl. Phys. 89, 5015
   (2001).
+- J. Suñé and E. Y. Wu, "Hydrogen-release mechanisms in the breakdown of thin
+  SiO₂ films," Phys. Rev. Lett. 92, 087601 (2004),
+  doi:10.1103/PhysRevLett.92.087601 (read in full for #28; section 2.4).
 - D. T. Gillespie, "A general method for numerically simulating the stochastic
   time evolution of coupled chemical reactions," J. Comput. Phys. 22, 403
   (1976).
