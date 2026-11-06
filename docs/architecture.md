@@ -72,6 +72,8 @@ or from a design note's "designed once" decision:
 | `testing` | The 1/2/8-thread bit-identity helper | this file, "Random streams" |
 | `numerics` | Gauss-Legendre quadrature and the bracketed root finder; the cell-lattice stencil solver of `m u - div(c grad u) = s` (`numerics::stencil`) | `docs/design/m4-conduction.md` section 8; `docs/design/m7-growth.md` section 2 and `docs/design/m5-thermal.md` section 3 for the stencil solver |
 | `fields` | `Layer` and the 1-D stack solve | `docs/design/m3-fields.md`, `docs/design/m4-conduction.md` section 11 |
+| `lattice` | M1 cell geometry, indexing and `NeighbourRule` | issue #5, module docs |
+| `percolation` | M1 defect order, union-find breakdown detection, per-sample `N_BD` and path | issue #5, module docs |
 
 ## Module plan, M1 to M5
 

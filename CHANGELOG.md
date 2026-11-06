@@ -14,6 +14,10 @@ All notable changes to this project are recorded here. The format follows
   diffusion-time results. `frenkel::numerics::stencil`: the single
   cell-lattice solver of `m u - div(c grad u) = s` that the heat field and the
   M7 growth loop share.
+- `frenkel::kinetics::hydrogen_release`: the current-driven hydrogen-release
+  law of Suñé and Wu (Phys. Rev. Lett. 92, 087601, 2004), with the rate
+  `λ_ref (J/J_ref)(V/V_ref)^38` and its published validity range
+  (`DriveKind::VoltageAndCurrent`, not separable).
 - `frenkel::kinetics::one_over_e`: the 1/E law (Chen, Holland and Hu 1985)
   as a field-driven `GenerationRate`, with caller-supplied, assumed
   parameters (the paper was seen in abstract only).
@@ -40,6 +44,12 @@ All notable changes to this project are recorded here. The format follows
   via `lindhard::constants`). `docs/architecture.md` gains the crate layout,
   the M1 to M5 module plan and the parallelism model; `docs/data-provenance.md`
   gains its rules, a Notes column and one row per constant.
+- `frenkel::lattice` and `frenkel::percolation` (M1): the oxide as a lattice
+  of cubic cells built from `a0`, `A` and `t_ox` parameters, a selectable
+  neighbour rule (6, 18 or 26), random defect order from the keyed streams,
+  incremental union-find breakdown detection, the per-sample defect count,
+  `N_BD` and a shortest breakdown path, and a parallel sample driver that is
+  bit-identical on any thread count.
 - `frenkel::conduction`: the M4 conduction interface. `ConductionLayer` (a
   `fields::Layer` plus barrier offset and effective mass as `Parameter`s), the
   exactly piecewise-linear electron potential profile `PotentialProfile` built
@@ -54,3 +64,6 @@ All notable changes to this project are recorded here. The format follows
 - `frenkel::kinetics`: the M2 rate-law interface `GenerationRate`, with
   `Drive`, `DriveKind` (and its per-law presence check) and `Validity`
   (`docs/design/m2-kinetics.md`, section 4).
+- `frenkel::kinetics::thermochemical_e`: the thermochemical E model
+  (McPherson and Mogul 1998) as a field-driven `GenerationRate`, with
+  caller-supplied parameters and the validity limits its form imposes.
