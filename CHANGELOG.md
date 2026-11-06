@@ -26,3 +26,9 @@ All notable changes to this project are recorded here. The format follows
   via `lindhard::constants`). `docs/architecture.md` gains the crate layout,
   the M1 to M5 module plan and the parallelism model; `docs/data-provenance.md`
   gains its rules, a Notes column and one row per constant.
+- `frenkel::thermal`: the M5 spot thermal model. Lumped resistance from the
+  film path `ln(b/a)/(2 pi kappa t_ox)` (or the Palumbo et al. 2014 Eq. (6)
+  spherical form) in parallel with one or two electrode discs
+  `1/(4 kappa_el a)`, the steady spot temperature, the exact first-order
+  transient, and a thin-filament validity flag. Constants enter as
+  `Parameter`s, with provenance rows.
