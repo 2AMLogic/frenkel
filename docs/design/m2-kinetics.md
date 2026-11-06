@@ -83,6 +83,19 @@ Crossref abstract was read. Implementation: `frenkel::kinetics::thermochemical_e
   field, temperature and thickness ranges remain to be copied in.
 - Does not fit: not a current-driven law. It has no oxide-current input.
 
+Full-text attempt for #96, 2026-11-06: not obtained, so the mark stays
+[abstract]. The DOI resolves to the publisher's page (AIP Publishing), which
+refuses a direct request (HTTP 403) and offers the abstract only; the PDF needs
+purchase or institutional sign-in. The Unpaywall record for the DOI lists the
+article as closed (`oa_status: closed`, no open-access or repository copy), and
+a title-and-author search found no author manuscript. No unauthorised copy was
+sought and no number was taken from a secondary source. The equation numbers,
+the local-field relation and the tested field, temperature and thickness
+ranges are therefore still [unchecked]; `ThermochemicalE::with_validity` keeps
+its form-imposed default, and `data-provenance.md` gains no row for `L` or for
+a validity bound. To close this out, someone with licensed access reads the
+paper and repeats the steps in #96; the acceptance criteria there still stand.
+
 ### 2.2 1/E (anode hole injection) model
 
 Source: I. C. Chen, S. Holland and C. Hu, IEEE Trans. Electron Devices 32, 413
