@@ -41,3 +41,6 @@ All notable changes to this project are recorded here. The format follows
   exactly piecewise-linear electron potential profile `PotentialProfile` built
   from a `fields::StackSolution`, `ColumnDefect`, and the `Conduction` trait
   (current density of one column from profile, defects and temperature).
+- `frenkel::kinetics`: the M2 rate-law interface `GenerationRate`, with
+  `Drive`, `DriveKind` (and its per-law presence check) and `Validity`
+  (`docs/design/m2-kinetics.md`, section 4).
