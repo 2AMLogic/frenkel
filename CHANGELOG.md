@@ -7,6 +7,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::conduction::silc::TrapAssistedTunnelling`: elastic two-step
+  trap-assisted tunnelling (SILC) through generated defects, implementing
+  `Conduction` (design note section 2.4). Cathode-to-trap and trap-to-anode
+  WKB exponents follow the sign of the bias; the trap is a depth below the
+  local band edge; no supply factor. `ConductionError` gains
+  `InvalidParameter`. No TAT paper could be read, so the parameters are
+  caller-supplied and assumed.
 - `frenkel::kinetics::hydrogen_release`: the current-driven hydrogen-release
   law of Suñé and Wu (Phys. Rev. Lett. 92, 087601, 2004), with the rate
   `λ_ref (J/J_ref)(V/V_ref)^38` and its published validity range

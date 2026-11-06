@@ -123,6 +123,14 @@ pub enum ConductionError {
     InvalidTemperature(f64),
     /// A mechanism returned a non-finite current density.
     NonFiniteResult,
+    /// A mechanism parameter is out of range (for example a mass or a
+    /// permittivity that is not strictly positive), in its SI unit.
+    InvalidParameter {
+        /// The parameter's name.
+        name: &'static str,
+        /// The rejected value.
+        value: f64,
+    },
 }
 
 impl fmt::Display for ConductionError {
@@ -149,6 +157,9 @@ impl fmt::Display for ConductionError {
                 write!(f, "temperature {t} K is not finite and positive")
             }
             Self::NonFiniteResult => write!(f, "the current density is not finite"),
+            Self::InvalidParameter { name, value } => {
+                write!(f, "parameter {name} = {value} is out of range")
+            }
         }
     }
 }
@@ -582,6 +593,12 @@ pub trait Conduction: Sync {
         }
     }
 }
+
+// Trap-assisted tunnelling through generated defects (design note section
+// 2.4, #15).
+pub mod silc;
+
+pub use silc::TrapAssistedTunnelling;
 
 #[cfg(test)]
 mod tests {
