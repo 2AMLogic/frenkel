@@ -20,6 +20,10 @@ All notable changes to this project are recorded here. The format follows
   threads.
 - CI: the clean-room job also fails on committed COMSOL text-export headers
   (third-party simulator output).
+- `frenkel::stats::weibull`: maximum-likelihood Weibull fit with right
+  censoring and 95 % profile-likelihood bounds on `β` and `η`, Weibull-plot
+  positions (Benard, Johnson) written as CSV, and weakest-link area scaling;
+  method and sample-size note in `docs/weibull-statistics.md`.
 - `frenkel::parameter`: `Parameter`, a value carrying its unit, source
   (citation, formula or `Assumed`) and standard uncertainty, and
   `frenkel::constants` (`k_B`, `q`, `ħ`, `m0`, `ε0` from CODATA 2022, values
@@ -32,3 +36,8 @@ All notable changes to this project are recorded here. The format follows
   incremental union-find breakdown detection, the per-sample defect count,
   `N_BD` and a shortest breakdown path, and a parallel sample driver that is
   bit-identical on any thread count.
+- `frenkel::conduction`: the M4 conduction interface. `ConductionLayer` (a
+  `fields::Layer` plus barrier offset and effective mass as `Parameter`s), the
+  exactly piecewise-linear electron potential profile `PotentialProfile` built
+  from a `fields::StackSolution`, `ColumnDefect`, and the `Conduction` trait
+  (current density of one column from profile, defects and temperature).

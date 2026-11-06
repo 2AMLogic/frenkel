@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod conduction;
 pub mod constants;
 pub mod fields;
 pub mod lattice;
@@ -12,6 +13,7 @@ pub mod numerics;
 pub mod parameter;
 pub mod percolation;
 pub mod rng;
+pub mod stats;
 pub mod testing;
 
 /// Returns the crate version string, as set in the workspace manifest.
