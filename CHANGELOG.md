@@ -53,3 +53,6 @@ All notable changes to this project are recorded here. The format follows
 - `frenkel::kinetics`: the M2 rate-law interface `GenerationRate`, with
   `Drive`, `DriveKind` (and its per-law presence check) and `Validity`
   (`docs/design/m2-kinetics.md`, section 4).
+- `frenkel::kinetics::thermochemical_e`: the thermochemical E model
+  (McPherson and Mogul 1998) as a field-driven `GenerationRate`, with
+  caller-supplied parameters and the validity limits its form imposes.

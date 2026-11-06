@@ -71,6 +71,7 @@ use std::fmt;
 use crate::parameter::Parameter;
 
 pub mod one_over_e;
+pub mod thermochemical_e;
 
 /// A drive or device quantity a rate law reads or is limited in.
 ///
