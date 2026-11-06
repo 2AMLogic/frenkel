@@ -13,6 +13,8 @@ All notable changes to this project are recorded here. The format follows
   WKB exponents follow the sign of the bias; the trap is a depth below the
   local band edge; no supply factor. No TAT paper could be read, so the
   parameters are caller-supplied and assumed.
+- `PowerLaw::with_activation_energy`: the caller supplies `E_a` (with its
+  own source) in place of the `Assumed` 1.0 eV default; `PowerLawError`.
 - `frenkel::conduction::qpc`: the post-breakdown spot, a quantum point
   contact (Landauer, logistic transmission, zero temperature, symmetric
   split; closed form with no quadrature), the ohmic spot current, and the

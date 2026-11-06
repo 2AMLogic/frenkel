@@ -349,7 +349,7 @@ fn silc_opposite_bias_equals_mirrored_defects_on_a_symmetric_stack() {
 
 #[test]
 fn silc_no_defects_or_no_bias_gives_exactly_zero() {
-    // #14 (background) is not on main: the TAT term alone is exactly zero,
+    // The background term (#14) is separate: the TAT term alone is exactly zero,
     // and #18 carries the combined background check.
     let t = tat(1.0);
     for v in [-2.0, 0.0, 0.1, 3.0] {
