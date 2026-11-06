@@ -51,7 +51,7 @@
 //! # Next-reaction path
 //!
 //! Otherwise (a non-separable law such as hydrogen release, or a stress whose
-//! drive depends on the defect count), the drive must be constant between
+//! drive depends on the defect state), the drive must be constant between
 //! stress breakpoints and events ([`Stress::is_piecewise_constant`]), and a
 //! next-reaction loop runs. In Gibson and Bruck's form each vacant cell has a
 //! putative time `τ_i`; when its rate changes from `r_old` to `r_new` at
@@ -67,6 +67,14 @@
 //! checks this against a brute-force reference that keeps every cell's
 //! putative time and rescales all of them at every event.
 //!
+//! The loop keeps the defect cells in event order and asks the stress for
+//! the drive through [`Stress::try_drive_at`] at `t = 0`, at each breakpoint
+//! and, for a state-dependent stress, after each event. A stress that cannot
+//! supply a drive for the present defect set (constant current with no
+//! operating point) stops the sample there: it is reported in
+//! [`SampleResult::stress_failure`] with `t_bd = None`, never clamped and
+//! never a panic.
+//!
 //! # Charge, validity and calibration
 //!
 //! `Q_BD = ∫₀^{t_BD} J dt` with `J` the stress's current density. It is
@@ -75,12 +83,14 @@
 //! a fixed function of the sample. A stress that sets no current density
 //! gives no `Q_BD`.
 //!
-//! [`Validity::check`] allocates, so it is called once per drive change and
-//! never per event: on the separable path at `t = 0`, at each stress
+//! [`Validity::check`] allocates, so it is called once per drive change: on
+//! the separable path at `t = 0`, at each stress
 //! breakpoint before `t_BD` and at `t_BD` (the drive is monotone between
 //! breakpoints, [`Stress::breakpoints`], so the ends of a segment bound it);
 //! on the next-reaction path whenever the drive differs from the last one
-//! checked. Each quantity found out of range is reported once per sample in
+//! checked. Only a state-dependent stress can change the drive at an event,
+//! and then the check costs far less than the stress's own update (a stack
+//! solve, for constant current). Each quantity found out of range is reported once per sample in
 //! [`SampleResult::out_of_range`], together with the oxide thickness if it
 //! is outside [`Validity::oxide_thickness`] (design note sections 4 and 7:
 //! extrapolation is reported, not silent).
@@ -146,23 +156,56 @@ pub fn variate(seed: u64, sample: u32, cell: u32) -> f64 {
 }
 
 /// A stress profile: the drive applied to every cell (uniform in M2) as a
-/// function of time and, for state-dependent stresses, of the number of
-/// defects. The M2 stress modes of design note section 6, constant voltage
-/// and voltage ramp, are in [`crate::stress`]; [`ConstantStress`] is the
-/// minimal one.
+/// function of time and, for state-dependent stresses, of the defect set
+/// ([`Stress::drive_at`]). The stress modes of design note section 6,
+/// constant voltage, voltage ramp and constant current, are in
+/// [`crate::stress`]; [`ConstantStress`] is the minimal one.
 pub trait Stress: Send + Sync {
     /// The drive at time `t` (s) with `defects` defective cells. A stress
     /// that is not state-dependent ignores `defects`.
     ///
     /// Whether [`Drive::current_density`] is set should not change with `t`
-    /// or `defects`. The integrator reads it once, from `drive(0.0, 0)`, to
+    /// or `defects`. The integrator reads it once, from `drive_at(0.0, &[])`, to
     /// decide whether a sample reports `Q_BD`. A drive that leaves it unset at
     /// a later time contributes `J = 0` to `Q_BD` there; one that sets it only
     /// after `t = 0` gives no `Q_BD`. Neither panics.
     fn drive(&self, t: f64, defects: u32) -> Drive;
 
-    /// True if [`Stress::drive`] reads `defects`. Such a stress always runs
-    /// on the next-reaction path.
+    /// The drive at time `t` (s) with the defective cells `defects` (M1
+    /// cell indices, in the order they became defects). The next-reaction
+    /// path calls this (through [`Stress::try_drive_at`]) rather than
+    /// [`Stress::drive`], so a stress that needs the defect *set*, not only
+    /// its size, can read it. Default: `self.drive(t, defects.len())`, so a
+    /// stress that does not override it behaves exactly as before.
+    ///
+    /// # Panics
+    ///
+    /// The default panics if `defects.len()` exceeds `u32::MAX`, which no
+    /// lattice reaches.
+    fn drive_at(&self, t: f64, defects: &[u32]) -> Drive {
+        self.drive(
+            t,
+            u32::try_from(defects.len()).expect("defect count fits u32"),
+        )
+    }
+
+    /// The fallible form of [`Stress::drive_at`], for a state-dependent
+    /// stress whose drive may not exist for some defect set (constant
+    /// current with no operating point, [`crate::stress::ConstantCurrent`]).
+    /// Default: `Ok(self.drive_at(t, defects))`.
+    ///
+    /// # Errors
+    ///
+    /// [`StressFailure`] when the stress cannot be applied to this defect
+    /// set. The integrator then stops the sample at this point:
+    /// [`SampleResult::t_bd`] is `None` and [`SampleResult::stress_failure`]
+    /// records the failure.
+    fn try_drive_at(&self, t: f64, defects: &[u32]) -> Result<Drive, StressFailure> {
+        Ok(self.drive_at(t, defects))
+    }
+
+    /// True if [`Stress::drive`] (or [`Stress::drive_at`]) reads `defects`.
+    /// Such a stress always runs on the next-reaction path.
     fn is_state_dependent(&self) -> bool {
         false
     }
@@ -208,6 +251,37 @@ impl Stress for ConstantStress {
         true
     }
 }
+
+/// Why a state-dependent stress could not supply a drive
+/// ([`Stress::try_drive_at`]). A sample that meets one stops there and
+/// reports it in [`SampleResult::stress_failure`]; it is never a panic and
+/// never a clamped drive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum StressFailure {
+    /// The stress has no operating point with this many defects (constant
+    /// current: the target current is not reached within the voltage bound,
+    /// or the solve ends on a jump of the stack current).
+    NoOperatingPoint {
+        /// Defective cells when the failure occurred.
+        defects: u32,
+    },
+}
+
+impl fmt::Display for StressFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoOperatingPoint { defects } => {
+                write!(
+                    f,
+                    "the stress has no operating point with {defects} defects"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for StressFailure {}
 
 /// A closed-form `Γ(t) = ∫₀ᵗ g` for the separable path.
 pub type Cumulative<'a> = &'a (dyn Fn(f64) -> f64 + Sync);
@@ -305,7 +379,7 @@ impl<'a> Problem<'a> {
         law: &'a dyn GenerationRate,
         stress: &'a dyn Stress,
     ) -> Result<Self, IntegratorError> {
-        law.drive_kind().check(&stress.drive(0.0, 0))?;
+        law.drive_kind().check(&stress.drive_at(0.0, &[]))?;
         let path = if law.is_separable() && !stress.is_state_dependent() {
             Path::TimeChange
         } else {
@@ -377,6 +451,11 @@ pub struct SampleResult {
     /// absolute times and charges are uncalibrated and only ratios between
     /// conditions are meaningful (design note section 3; M6 calibrates).
     pub time_calibrated: bool,
+    /// Set when the stress could not supply a drive
+    /// ([`Stress::try_drive_at`]); the sample stopped there, with
+    /// [`SampleResult::t_bd`] `None` and [`SampleResult::defects`] the
+    /// defects present at that point. `None` otherwise.
+    pub stress_failure: Option<StressFailure>,
 }
 
 /// Collects out-of-range reports, one per quantity.
@@ -395,7 +474,7 @@ impl Report {
     }
 
     /// Runs [`Validity::check`], which allocates. Called once per drive
-    /// change, never per event (see the module documentation).
+    /// change (see the module documentation).
     fn check(&mut self, drive: &Drive) {
         for o in self.validity.check(drive) {
             if !self.found.iter().any(|f| f.quantity == o.quantity) {
@@ -540,7 +619,7 @@ fn integrate_sample<V: Fn(u32) -> f64>(
     let mut detector = Detector::new(lattice, rule);
     let breakpoints = stress.breakpoints();
     let end = stress.end_time();
-    let has_current = stress.drive(0.0, 0).current_density.is_some();
+    let has_current = stress.drive_at(0.0, &[]).current_density.is_some();
 
     let mut result = SampleResult {
         sample,
@@ -550,6 +629,7 @@ fn integrate_sample<V: Fn(u32) -> f64>(
         last_defect: None,
         out_of_range: Vec::new(),
         time_calibrated: time_calibrated(law),
+        stress_failure: None,
     };
 
     match path {
@@ -616,8 +696,20 @@ fn integrate_sample<V: Fn(u32) -> f64>(
             let mut h = 0.0_f64; // consumed hazard, shared by every vacant cell
             let mut q = 0.0_f64;
             let mut n = 0_u32;
+            // The defect cells in event order, the defect set that
+            // [`Stress::drive_at`] reads. Event order is the `(E_i, i)`
+            // order, so it does not depend on the thread count.
+            let state_dependent = stress.is_state_dependent();
+            let mut cells: Vec<u32> = Vec::new();
             let mut next_bp = breakpoints.iter().copied().filter(|&b| b > 0.0).peekable();
-            let mut drive = stress.drive(t, n);
+            let mut drive = match stress.try_drive_at(t, &cells) {
+                Ok(d) => d,
+                Err(f) => {
+                    result.stress_failure = Some(f);
+                    result.out_of_range = report.found;
+                    return result;
+                }
+            };
             // Drive change: one validity check and one rate evaluation.
             report.check(&drive);
             let mut r = law.rate(&drive);
@@ -642,7 +734,10 @@ fn integrate_sample<V: Fn(u32) -> f64>(
                         // The stress stops (or the rate is zero forever)
                         // before this event.
                         if barrier.is_finite() {
-                            report.check(&stress.drive(barrier, n));
+                            match stress.try_drive_at(barrier, &cells) {
+                                Ok(d) => report.check(&d),
+                                Err(f) => result.stress_failure = Some(f),
+                            }
                         }
                         break 'events;
                     }
@@ -650,7 +745,13 @@ fn integrate_sample<V: Fn(u32) -> f64>(
                     q += j * (barrier - t);
                     t = barrier;
                     next_bp.next();
-                    let d = stress.drive(t, n);
+                    let d = match stress.try_drive_at(t, &cells) {
+                        Ok(d) => d,
+                        Err(f) => {
+                            result.stress_failure = Some(f);
+                            break 'events;
+                        }
+                    };
                     if d != drive {
                         drive = d;
                         report.check(&drive);
@@ -659,6 +760,7 @@ fn integrate_sample<V: Fn(u32) -> f64>(
                     }
                 }
                 n += 1;
+                cells.push(cell);
                 if let Some(ev) = events.as_deref_mut() {
                     ev.push(Event { time: t, cell });
                 }
@@ -670,8 +772,16 @@ fn integrate_sample<V: Fn(u32) -> f64>(
                     }
                     break;
                 }
-                if stress.is_state_dependent() {
-                    let d = stress.drive(t, n);
+                if state_dependent {
+                    let d = match stress.try_drive_at(t, &cells) {
+                        Ok(d) => d,
+                        Err(f) => {
+                            // No drive for this defect set: the sample stops
+                            // here, not broken down.
+                            result.stress_failure = Some(f);
+                            break;
+                        }
+                    };
                     if d != drive {
                         // Gibson–Bruck rescaling of every vacant cell, done
                         // lazily: the unconsumed hazard E_i - H is kept and
@@ -1018,6 +1128,73 @@ mod tests {
             assert!((r.t_bd.unwrap() - 0.3).abs() < 1e-12);
             assert_eq!(r.q_bd, None);
         }
+    }
+
+    #[test]
+    fn default_drive_at_reads_the_count() {
+        struct Count;
+        impl Stress for Count {
+            fn drive(&self, _t: f64, n: u32) -> Drive {
+                Drive::new(300.0).with_field(f64::from(n))
+            }
+            fn is_piecewise_constant(&self) -> bool {
+                true
+            }
+        }
+        assert_eq!(Count.drive_at(1.0, &[4, 9, 2]), Count.drive(1.0, 3));
+        assert_eq!(Count.try_drive_at(1.0, &[]), Ok(Count.drive(1.0, 0)));
+    }
+
+    #[test]
+    fn stress_failure_stops_the_sample() {
+        // Rate 1 per cell; the stress has no drive once two cells are
+        // defects. A 2 x 2 x 2 lattice needs at least 2 defects to break
+        // down along a column, so with cells 0 and 1 first (distinct columns)
+        // the sample stops at the second event.
+        struct Fails;
+        impl Stress for Fails {
+            fn drive(&self, _t: f64, _n: u32) -> Drive {
+                Drive::new(300.0)
+                    .with_field(1.0e9)
+                    .with_current_density(1.0)
+            }
+            fn try_drive_at(&self, t: f64, cells: &[u32]) -> Result<Drive, StressFailure> {
+                if cells.len() >= 2 {
+                    Err(StressFailure::NoOperatingPoint {
+                        defects: u32::try_from(cells.len()).unwrap(),
+                    })
+                } else {
+                    Ok(self.drive_at(t, cells))
+                }
+            }
+            fn is_state_dependent(&self) -> bool {
+                true
+            }
+            fn is_piecewise_constant(&self) -> bool {
+                true
+            }
+        }
+        let l = lattice(2, 2);
+        let law = Flat::new(1.0, true);
+        let p = Problem::new(l, NeighbourRule::Face, &law, &Fails).unwrap();
+        assert_eq!(p.path(), Path::NextReaction);
+        let gl = gauss_legendre();
+        let mut ev = Vec::new();
+        let r = integrate_sample(&p, &gl, 0, |c| 0.1 * f64::from(c + 1), Some(&mut ev));
+        assert_eq!(r.t_bd, None);
+        assert_eq!(r.q_bd, None);
+        assert_eq!(r.last_defect, None);
+        assert_eq!(r.defects, 2);
+        assert_eq!(
+            r.stress_failure,
+            Some(StressFailure::NoOperatingPoint { defects: 2 })
+        );
+        assert_eq!(ev.iter().map(|e| e.cell).collect::<Vec<_>>(), [0, 1]);
+        assert!(r.stress_failure.unwrap().to_string().contains("2 defects"));
+        // The default path never fails.
+        let s = stress();
+        let p = Problem::new(l, NeighbourRule::Face, &law, &s).unwrap();
+        assert_eq!(run_sample(&p, 0, 0).stress_failure, None);
     }
 
     #[test]

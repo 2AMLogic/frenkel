@@ -441,6 +441,30 @@ current-driven law under a rising ramp is refused (the next-reaction path
 needs a piecewise-constant drive); it is first exercised under constant
 current in M4.
 
+As built (#45, `crates/frenkel/src/stress.rs`). Constant current is
+`ConstantCurrent`, beside `ConstantVoltage` and `VoltageRamp`; the "deferred
+to M4" text above is the decision that led here, and CC now exists. It holds
+the terminal current `I` and `T` fixed and calls the stack's current-driven
+solve (`StackIv::solve` with `Drive::Current`, M4 note section 4) on the
+present defect set after every defect event; it builds no `J(V)` of its own
+and no inversion. The drive is `J = I / A` (bit-for-bit the same at every
+event), `V = V_c` (the voltage across the stack; the `R_s` drop is not seen
+by the oxide), `E = V_c / t_ox` and `T`. The integrator's `Stress` trait
+gained `drive_at(t, cells)` and a fallible `try_drive_at`, both defaulting to
+the old `drive(t, n)`, so CV and ramp are unchanged; the next-reaction loop
+keeps the defect cells in event order. CC is state-dependent, so every law,
+separable or not, runs on the next-reaction path. On the "`Q_BD = J · t_BD`"
+line above: the identity holds because `J` is constant, for every law. The
+rate of a current-driven law is *not* constant: hydrogen release reads
+`|V|^38`, and `V_c` falls as defects raise conduction, so its rate falls with
+it. A target the stack cannot meet is refused at construction without
+defects, and stops the sample later (`SampleResult::stress_failure`, `t_BD`
+`None`), never clamped. The trap-assisted tunnelling channel as merged is
+non-zero as `V_c → 0`, so a target below its low-bias plateau, which rises
+with the defect count, has no root; that limit is documented on the type and
+left to #131. This paragraph quotes no paper equation, so no citation mark
+changes.
+
 ## 7. Extrapolation to use conditions
 
 For a separable law, the shape of the `t_BD` distribution is unchanged by the
