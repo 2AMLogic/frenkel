@@ -15,6 +15,11 @@ All notable changes to this project are recorded here. The format follows
   (Gibson and Bruck 2000) for non-separable laws and state-dependent drives,
   validity reports per sample, and a parallel sample driver that is
   bit-identical on 1, 2 and 8 threads.
+- `frenkel::conduction::qpc`: the post-breakdown spot, a quantum point
+  contact (Landauer, logistic transmission, zero temperature, symmetric
+  split; closed form with no quadrature), the ohmic spot current, and the
+  `Qpc`/`Ohmic` branch choice from `G_spot < g_c G0`, all with caller-supplied,
+  assumed parameters. The series-resistance solve is left to #18.
 - `frenkel::thermal::field`: spatially resolved temperature on the cell
   lattice (steady and backward-Euler transient heat conduction, per-material
   `kappa` and volumetric heat capacity, electrode heat sinks, Joule power
