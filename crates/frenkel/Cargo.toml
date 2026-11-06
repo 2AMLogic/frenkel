@@ -11,3 +11,6 @@ publish.workspace = true
 [dependencies]
 lindhard.workspace = true
 rayon.workspace = true
+
+[dev-dependencies]
+proptest = "1"

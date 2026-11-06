@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod fields;
 pub mod numerics;
 pub mod rng;
 pub mod testing;
