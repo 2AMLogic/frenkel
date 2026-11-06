@@ -7,6 +7,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::thermal::field`: spatially resolved temperature on the cell
+  lattice (steady and backward-Euler transient heat conduction, per-material
+  `kappa` and volumetric heat capacity, electrode heat sinks, Joule power
+  density as input), checked against the textbook point, line, slab and
+  diffusion-time results. `frenkel::numerics::stencil`: the single
+  cell-lattice solver of `m u - div(c grad u) = s` that the heat field and the
+  M7 growth loop share.
 - `frenkel::kinetics::one_over_e`: the 1/E law (Chen, Holland and Hu 1985)
   as a field-driven `GenerationRate`, with caller-supplied, assumed
   parameters (the paper was seen in abstract only).
