@@ -118,6 +118,12 @@ type CellMap<V> = HashMap<u32, V, BuildHasherDefault<CellHasher>>;
 /// without replacement, for one `(seed, sample)`. See the module
 /// documentation for the draw and its bias.
 ///
+/// Draw `i` consumes the stream `(seed, sample, i)` for `i < N`, where `N` is
+/// `cell_count`. The stream key has no purpose field, so a `DefectOrder` must be
+/// the only consumer of its `(seed, sample)`: any other sampler keyed on the
+/// same triple would receive identical streams. A second consumer must derive a
+/// distinct seed. See the `# Keying` section of [`crate::rng`].
+///
 /// ```
 /// use frenkel::percolation::DefectOrder;
 ///
