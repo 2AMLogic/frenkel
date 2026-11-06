@@ -55,8 +55,10 @@ use std::fmt;
 /// CODATA 2022 recommended value, 8.854 187 8188(14) x 10^-12 F/m (standard
 /// uncertainty 1.4 x 10^-21 F/m): P. J. Mohr et al., Rev. Mod. Phys. 97,
 /// 025002 (2025), doi:10.1103/RevModPhys.97.025002. See
-/// `docs/data-provenance.md`.
-pub const EPS0: f64 = 8.854_187_818_8e-12;
+/// `docs/data-provenance.md`. The value is
+/// [`crate::constants::VACUUM_PERMITTIVITY`], the one constants block
+/// (`docs/design/m0-constants.md`); this is a plain `f64` alias for it.
+pub const EPS0: f64 = crate::constants::VACUUM_PERMITTIVITY.value();
 
 /// One dielectric layer of a planar stack.
 ///

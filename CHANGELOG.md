@@ -24,3 +24,9 @@ All notable changes to this project are recorded here. The format follows
   censoring and 95 % profile-likelihood bounds on `β` and `η`, Weibull-plot
   positions (Benard, Johnson) written as CSV, and weakest-link area scaling;
   method and sample-size note in `docs/weibull-statistics.md`.
+- `frenkel::parameter`: `Parameter`, a value carrying its unit, source
+  (citation, formula or `Assumed`) and standard uncertainty, and
+  `frenkel::constants` (`k_B`, `q`, `ħ`, `m0`, `ε0` from CODATA 2022, values
+  via `lindhard::constants`). `docs/architecture.md` gains the crate layout,
+  the M1 to M5 module plan and the parallelism model; `docs/data-provenance.md`
+  gains its rules, a Notes column and one row per constant.
