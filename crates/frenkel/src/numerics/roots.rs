@@ -1,0 +1,215 @@
+//! Bracketed root finding by bisection.
+//!
+//! Plain bisection (see any numerical-analysis text, e.g. Burden & Faires,
+//! *Numerical Analysis*, chapter 2) is used: it needs only a sign change, is
+//! unconditionally convergent on a continuous function, and is the smallest
+//! design that meets the series-resistance, compliance and implicit-step
+//! solves that consume it.
+
+use core::fmt;
+
+/// Error returned by [`bisect`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RootError {
+    /// `f(a)` and `f(b)` have the same strict sign, so no root is bracketed.
+    NotBracketed,
+    /// The function returned NaN or an infinity, or a bound was non-finite.
+    NonFinite,
+    /// The tolerance was not a positive finite number.
+    InvalidTolerance,
+    /// The iteration cap was reached before the interval shrank to the
+    /// tolerance.
+    NoConvergence,
+}
+
+impl fmt::Display for RootError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotBracketed => f.write_str("f(a) and f(b) have the same sign"),
+            Self::NonFinite => f.write_str("non-finite function value or bracket bound"),
+            Self::InvalidTolerance => f.write_str("tolerance must be positive and finite"),
+            Self::NoConvergence => f.write_str("iteration cap reached before convergence"),
+        }
+    }
+}
+
+impl std::error::Error for RootError {}
+
+/// Finds a root of `f` in the bracket between `a` and `b` by bisection.
+///
+/// The bracket may be given in either order (`a > b` is accepted). Behaviour:
+///
+/// - If `f(a)` or `f(b)` is exactly zero, that endpoint is returned
+///   immediately.
+/// - If `f(a)` and `f(b)` have the same sign, returns
+///   [`RootError::NotBracketed`].
+/// - Otherwise the bracket is halved until its half-width is at most `tol`
+///   (absolute), and the midpoint is returned. An exact zero at a midpoint
+///   ends the search early.
+/// - A NaN or infinite value of `f` (or a non-finite bound) gives
+///   [`RootError::NonFinite`]; a `tol` that is not positive and finite gives
+///   [`RootError::InvalidTolerance`]; exhausting `max_iter` halvings gives
+///   [`RootError::NoConvergence`]. The function never hangs or panics.
+///
+/// `f` is evaluated at both endpoints first, then once per iteration.
+///
+/// # Errors
+///
+/// See the cases above.
+pub fn bisect<F: FnMut(f64) -> f64>(
+    mut f: F,
+    a: f64,
+    b: f64,
+    tol: f64,
+    max_iter: usize,
+) -> Result<f64, RootError> {
+    if !(tol.is_finite() && tol > 0.0) {
+        return Err(RootError::InvalidTolerance);
+    }
+    if !(a.is_finite() && b.is_finite()) {
+        return Err(RootError::NonFinite);
+    }
+    let (mut lo, mut hi) = if a <= b { (a, b) } else { (b, a) };
+    let mut f_lo = f(lo);
+    if !f_lo.is_finite() {
+        return Err(RootError::NonFinite);
+    }
+    if f_lo == 0.0 {
+        return Ok(lo);
+    }
+    let f_hi = f(hi);
+    if !f_hi.is_finite() {
+        return Err(RootError::NonFinite);
+    }
+    if f_hi == 0.0 {
+        return Ok(hi);
+    }
+    if (f_lo < 0.0) == (f_hi < 0.0) {
+        return Err(RootError::NotBracketed);
+    }
+    for _ in 0..max_iter {
+        let mid = lo + 0.5 * (hi - lo);
+        if 0.5 * (hi - lo) <= tol {
+            return Ok(mid);
+        }
+        let f_mid = f(mid);
+        if !f_mid.is_finite() {
+            return Err(RootError::NonFinite);
+        }
+        if f_mid == 0.0 {
+            return Ok(mid);
+        }
+        if (f_mid < 0.0) == (f_lo < 0.0) {
+            lo = mid;
+            f_lo = f_mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let mid = lo + 0.5 * (hi - lo);
+    if 0.5 * (hi - lo) <= tol {
+        Ok(mid)
+    } else {
+        Err(RootError::NoConvergence)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sqrt_two() {
+        let r = bisect(|x| x * x - 2.0, 0.0, 2.0, 1e-14, 200).unwrap();
+        assert!((r - core::f64::consts::SQRT_2).abs() <= 1e-13, "r={r}");
+    }
+
+    #[test]
+    fn dottie_number() {
+        let r = bisect(|x| x.cos() - x, 0.0, 1.0, 1e-14, 200).unwrap();
+        assert!((r - 0.739_085_133_215_160_6).abs() <= 1e-13, "r={r}");
+    }
+
+    #[test]
+    fn root_at_endpoint_returns_immediately() {
+        let mut calls = 0;
+        let r = bisect(
+            |x| {
+                calls += 1;
+                x - 1.0
+            },
+            1.0,
+            3.0,
+            1e-12,
+            100,
+        );
+        assert_eq!(r, Ok(1.0));
+        assert_eq!(calls, 1);
+        assert_eq!(bisect(|x| x - 3.0, 1.0, 3.0, 1e-12, 100), Ok(3.0));
+    }
+
+    #[test]
+    fn same_sign_bracket_is_an_error() {
+        assert_eq!(
+            bisect(|x| x * x + 1.0, -1.0, 1.0, 1e-12, 100),
+            Err(RootError::NotBracketed)
+        );
+    }
+
+    #[test]
+    fn reversed_bracket_is_accepted() {
+        let r = bisect(|x| x * x - 2.0, 2.0, 0.0, 1e-14, 200).unwrap();
+        assert!((r - core::f64::consts::SQRT_2).abs() <= 1e-13);
+    }
+
+    #[test]
+    fn non_finite_value_is_an_error() {
+        assert_eq!(
+            bisect(|_| f64::NAN, 0.0, 1.0, 1e-12, 100),
+            Err(RootError::NonFinite)
+        );
+        assert_eq!(
+            bisect(
+                |x| if x > 0.4 && x < 0.6 {
+                    f64::INFINITY
+                } else {
+                    x - 0.5
+                },
+                0.0,
+                1.0,
+                1e-12,
+                100
+            ),
+            Err(RootError::NonFinite)
+        );
+        assert_eq!(
+            bisect(|x| x, f64::NAN, 1.0, 1e-12, 100),
+            Err(RootError::NonFinite)
+        );
+    }
+
+    #[test]
+    fn iteration_cap_is_an_error_not_a_hang() {
+        assert_eq!(
+            bisect(|x| x - 0.3, 0.0, 1.0, 1e-15, 3),
+            Err(RootError::NoConvergence)
+        );
+    }
+
+    #[test]
+    fn invalid_tolerance_is_an_error() {
+        for tol in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                bisect(|x| x - 0.5, 0.0, 1.0, tol, 100),
+                Err(RootError::InvalidTolerance)
+            );
+        }
+    }
+
+    #[test]
+    fn is_deterministic() {
+        let a = bisect(|x| x.cos() - x, 0.0, 1.0, 1e-12, 100).unwrap();
+        let b = bisect(|x| x.cos() - x, 0.0, 1.0, 1e-12, 100).unwrap();
+        assert_eq!(a.to_bits(), b.to_bits());
+    }
+}
