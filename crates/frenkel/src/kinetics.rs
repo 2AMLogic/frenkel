@@ -1,0 +1,737 @@
+//! Defect-generation kinetics: the one rate-law interface of milestone M2.
+//!
+//! Every M2 rate law implements [`GenerationRate`]: the thermochemical E
+//! model, the 1/E (anode hole injection) model, the power-law voltage
+//! acceleration and hydrogen release. The time integrator and the stress
+//! modes consume it. Design: `docs/design/m2-kinetics.md`, section 4; the
+//! laws are surveyed in section 2 of that note.
+//!
+//! # What a law reads
+//!
+//! A law reads a [`Drive`]: a local field, a voltage across the stack, a
+//! current density through it, and a temperature. The four laws need
+//! different entries (note, section 2):
+//!
+//! | Law | Drive it reads | [`DriveKind`] | Source |
+//! |---|---|---|---|
+//! | Thermochemical E | oxide field `E_ox`, `T` | [`DriveKind::Field`] | McPherson and Mogul (1998) |
+//! | 1/E | oxide field `E_ox` (optionally `J`) | [`DriveKind::Field`] or [`DriveKind::FieldAndCurrent`] | Chen, Holland and Hu (1985) |
+//! | Power law | gate voltage `V`, `T` | [`DriveKind::Voltage`] | Wu and Suñé (2005) |
+//! | Hydrogen release | injected current density `J`, yield set by `V` | [`DriveKind::VoltageAndCurrent`] | DiMaria and Stathis (2001) |
+//!
+//! A field-only interface would fail the last two; a closure-based rate would
+//! lose [`GenerationRate::parameters`] and [`GenerationRate::validity`], which
+//! provenance and extrapolation reports need (note, section 4).
+//!
+//! # Units
+//!
+//! All quantities are SI `f64`, as decided for `frenkel::parameter` in
+//! `docs/architecture.md` ("Parameters: SI `f64` with provenance"): field in
+//! V/m, voltage in V, current density in A/m², temperature in K, rate in
+//! 1/s, oxide thickness in m.
+//!
+//! # The rate is a per-cell rate
+//!
+//! The papers give how a population's time to failure accelerates. The rate
+//! a law returns is the rate at which **one vacant cell** becomes a defect,
+//! `λ = λ_ref · AF(drive, T)`, with the absolute scale `λ_ref` a calibration
+//! parameter marked `assumed` until fitted (note, section 3).
+//!
+//! # Example
+//!
+//! ```
+//! use frenkel::kinetics::{Drive, DriveKind, Quantity};
+//!
+//! // A uniform field of 10 MV/cm at 300 K; no voltage or current is set.
+//! let drive = Drive::new(300.0).with_field(1.0e9);
+//! assert!(DriveKind::Field.check(&drive).is_ok());
+//!
+//! // A law that also reads the current density refuses this drive.
+//! let err = DriveKind::FieldAndCurrent.check(&drive).unwrap_err();
+//! assert_eq!(err.quantity, Quantity::CurrentDensity);
+//! ```
+//!
+//! # References
+//!
+//! Bibliographic details as in `docs/design/m2-kinetics.md`, section 9. The
+//! citation marks of each law are kept in that note; this module takes no
+//! equation and no number from any of them.
+//!
+//! - J. W. McPherson and H. C. Mogul, J. Appl. Phys. 84, 1513 (1998).
+//! - I. C. Chen, S. Holland and C. Hu, IEEE Trans. Electron Devices 32, 413
+//!   (1985).
+//! - E. Y. Wu and J. Suñé, Microelectron. Reliab. 45, 1809 (2005).
+//! - D. J. DiMaria and J. H. Stathis, J. Appl. Phys. 89, 5015 (2001).
+//! - D. T. Gillespie, J. Comput. Phys. 22, 403 (1976), and M. A. Gibson and
+//!   J. Bruck, J. Phys. Chem. A 104, 1876 (2000), for the time integration
+//!   that [`GenerationRate::is_separable`] serves.
+
+use std::fmt;
+
+use crate::parameter::Parameter;
+
+pub mod one_over_e;
+
+/// A drive or device quantity a rate law reads or is limited in.
+///
+/// Used to name a missing [`Drive`] entry ([`MissingDrive`]) and a quantity
+/// outside a law's [`Validity`] ([`OutOfRange`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Quantity {
+    /// Local field of the cell, V/m ([`Drive::field`]).
+    Field,
+    /// Voltage across the stack, V ([`Drive::voltage`]).
+    Voltage,
+    /// Current density through the stack, A/m² ([`Drive::current_density`]).
+    CurrentDensity,
+    /// Temperature, K ([`Drive::temperature`]).
+    Temperature,
+    /// Oxide thickness, m. Not a drive entry: a device property the papers
+    /// state their validity in (note, section 2).
+    OxideThickness,
+}
+
+impl Quantity {
+    /// The SI unit label of the quantity.
+    #[must_use]
+    pub const fn unit(self) -> &'static str {
+        match self {
+            Self::Field => "V/m",
+            Self::Voltage => "V",
+            Self::CurrentDensity => "A/m^2",
+            Self::Temperature => "K",
+            Self::OxideThickness => "m",
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Field => "field",
+            Self::Voltage => "voltage",
+            Self::CurrentDensity => "current density",
+            Self::Temperature => "temperature",
+            Self::OxideThickness => "oxide thickness",
+        }
+    }
+}
+
+impl fmt::Display for Quantity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+/// What a rate law is allowed to read, filled per cell by the caller.
+///
+/// Note, section 4. Entries a law does not read stay `None`; the caller
+/// checks once per law, with [`DriveKind::check`], that the entries the law
+/// needs are present. Stress history is not part of the drive: the integrator
+/// hands the law the drive at time `t`, and a law that depends on injected
+/// charge reads it through `current_density`, which the integrator
+/// accumulates (note, section 5.3).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Drive {
+    /// Local field of the cell, V/m. The oxide field `E_ox` of the
+    /// thermochemical E model (McPherson and Mogul 1998) and of the 1/E
+    /// model (Chen, Holland and Hu 1985). Uniform `V/t_ox` in M2; per cell
+    /// from the field map once M3 lands, with no change to the call.
+    pub field: Option<f64>,
+    /// Voltage across the stack, V. The drive of the power-law voltage
+    /// acceleration (Wu and Suñé 2005), and what sets the energy of the
+    /// injected carriers in hydrogen release (DiMaria and Stathis 2001).
+    pub voltage: Option<f64>,
+    /// Current density through the stack, A/m². The injected-carrier flux of
+    /// hydrogen release (DiMaria and Stathis 2001) and the Fowler–Nordheim
+    /// current behind the 1/E model (Chen, Holland and Hu 1985). Supplied by
+    /// conduction (M4); unused in M2 outside tests.
+    pub current_density: Option<f64>,
+    /// Temperature, K. Every law reads it (the Arrhenius and `1/kT` factors
+    /// of section 2), so it is not optional.
+    pub temperature: f64,
+}
+
+impl Drive {
+    /// A drive at `temperature` (K) with no field, voltage or current set.
+    #[must_use]
+    pub const fn new(temperature: f64) -> Self {
+        Self {
+            field: None,
+            voltage: None,
+            current_density: None,
+            temperature,
+        }
+    }
+
+    /// Sets the local field, V/m.
+    #[must_use]
+    pub const fn with_field(mut self, field: f64) -> Self {
+        self.field = Some(field);
+        self
+    }
+
+    /// Sets the voltage across the stack, V.
+    #[must_use]
+    pub const fn with_voltage(mut self, voltage: f64) -> Self {
+        self.voltage = Some(voltage);
+        self
+    }
+
+    /// Sets the current density through the stack, A/m².
+    #[must_use]
+    pub const fn with_current_density(mut self, current_density: f64) -> Self {
+        self.current_density = Some(current_density);
+        self
+    }
+
+    /// The value of a drive quantity, or `None` if it is not set.
+    /// [`Quantity::OxideThickness`] is not a drive entry and is always `None`.
+    #[must_use]
+    pub const fn get(&self, quantity: Quantity) -> Option<f64> {
+        match quantity {
+            Quantity::Field => self.field,
+            Quantity::Voltage => self.voltage,
+            Quantity::CurrentDensity => self.current_density,
+            Quantity::Temperature => Some(self.temperature),
+            Quantity::OxideThickness => None,
+        }
+    }
+}
+
+/// Which entries of [`Drive`] a law needs (note, section 4).
+///
+/// Temperature is always present in a [`Drive`], so it is not named here.
+/// Which law uses which kind is in the module documentation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DriveKind {
+    /// The local field (thermochemical E, 1/E).
+    Field,
+    /// The voltage across the stack (power law).
+    Voltage,
+    /// The local field and the current density (1/E with `J`).
+    FieldAndCurrent,
+    /// The voltage and the current density (hydrogen release).
+    VoltageAndCurrent,
+}
+
+impl DriveKind {
+    /// The [`Drive`] entries this kind requires, in a fixed order.
+    #[must_use]
+    pub const fn required(self) -> &'static [Quantity] {
+        match self {
+            Self::Field => &[Quantity::Field],
+            Self::Voltage => &[Quantity::Voltage],
+            Self::FieldAndCurrent => &[Quantity::Field, Quantity::CurrentDensity],
+            Self::VoltageAndCurrent => &[Quantity::Voltage, Quantity::CurrentDensity],
+        }
+    }
+
+    /// Checks that `drive` carries every entry this kind requires.
+    ///
+    /// The caller runs this once per law and drive layout, before the
+    /// integration loop, so [`GenerationRate::rate`] need not check.
+    /// Entries the kind does not name may be set or not; they are ignored.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first missing entry, in the order of
+    /// [`DriveKind::required`].
+    pub fn check(self, drive: &Drive) -> Result<(), MissingDrive> {
+        match self.required().iter().find(|q| drive.get(**q).is_none()) {
+            Some(&quantity) => Err(MissingDrive {
+                kind: self,
+                quantity,
+            }),
+            None => Ok(()),
+        }
+    }
+}
+
+/// A [`Drive`] lacks an entry its law's [`DriveKind`] requires.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MissingDrive {
+    /// The kind that was checked.
+    pub kind: DriveKind,
+    /// The entry that is `None`.
+    pub quantity: Quantity,
+}
+
+impl fmt::Display for MissingDrive {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "drive kind {:?} requires the {}, which is not set",
+            self.kind, self.quantity
+        )
+    }
+}
+
+impl std::error::Error for MissingDrive {}
+
+/// One parameter of a rate law, with the name it has in the law's paper.
+///
+/// [`Parameter`] carries value, unit, source and uncertainty but no name; a
+/// report and a `docs/data-provenance.md` row need one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NamedParameter {
+    /// The symbol or short name, as in the source (for example `"dH0"`).
+    pub name: &'static str,
+    /// The value with its unit, source and uncertainty.
+    pub parameter: Parameter,
+}
+
+/// Inclusive limits on one quantity. A side that is `None` is unbounded.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Bounds {
+    /// Lowest value in range, inclusive.
+    pub min: Option<f64>,
+    /// Highest value in range, inclusive.
+    pub max: Option<f64>,
+}
+
+impl Bounds {
+    /// No limit on either side.
+    pub const UNBOUNDED: Self = Self {
+        min: None,
+        max: None,
+    };
+
+    /// Limits `[min, max]`.
+    #[must_use]
+    pub const fn new(min: Option<f64>, max: Option<f64>) -> Self {
+        Self { min, max }
+    }
+
+    /// True when `value` is within the limits. A NaN is never in range.
+    #[must_use]
+    pub fn contains(&self, value: f64) -> bool {
+        if value.is_nan() {
+            return false;
+        }
+        self.min.is_none_or(|lo| value >= lo) && self.max.is_none_or(|hi| value <= hi)
+    }
+}
+
+/// The range in which a law was validated by its source paper.
+///
+/// Note, sections 4 and 7: the integrator reports any step outside these
+/// limits, so an extrapolation beyond a law's published range is reported,
+/// not silently computed. The limits are copied from the paper by the law's
+/// own implementation; this type holds none. Default: unbounded everywhere.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Validity {
+    /// Local field, V/m.
+    pub field: Bounds,
+    /// Voltage across the stack, V.
+    pub voltage: Bounds,
+    /// Current density, A/m².
+    pub current_density: Bounds,
+    /// Temperature, K.
+    pub temperature: Bounds,
+    /// Oxide thickness, m. Each of the four papers states a thickness range
+    /// (note, section 2); it is checked with [`Validity::check_thickness`].
+    pub oxide_thickness: Bounds,
+}
+
+impl Validity {
+    /// No limits on any quantity.
+    pub const UNBOUNDED: Self = Self {
+        field: Bounds::UNBOUNDED,
+        voltage: Bounds::UNBOUNDED,
+        current_density: Bounds::UNBOUNDED,
+        temperature: Bounds::UNBOUNDED,
+        oxide_thickness: Bounds::UNBOUNDED,
+    };
+
+    /// The limits on `quantity`.
+    #[must_use]
+    pub const fn bounds(&self, quantity: Quantity) -> Bounds {
+        match quantity {
+            Quantity::Field => self.field,
+            Quantity::Voltage => self.voltage,
+            Quantity::CurrentDensity => self.current_density,
+            Quantity::Temperature => self.temperature,
+            Quantity::OxideThickness => self.oxide_thickness,
+        }
+    }
+
+    /// Every entry of `drive` that is set and outside its limits, in the
+    /// order field, voltage, current density, temperature. Empty when the
+    /// drive is in range. Entries that are `None` are not checked.
+    #[must_use]
+    pub fn check(&self, drive: &Drive) -> Vec<OutOfRange> {
+        [
+            Quantity::Field,
+            Quantity::Voltage,
+            Quantity::CurrentDensity,
+            Quantity::Temperature,
+        ]
+        .into_iter()
+        .filter_map(|quantity| {
+            let value = drive.get(quantity)?;
+            self.out_of_range(quantity, value)
+        })
+        .collect()
+    }
+
+    /// `Some` when the oxide thickness `t_ox` (m) is outside the limits.
+    #[must_use]
+    pub fn check_thickness(&self, t_ox: f64) -> Option<OutOfRange> {
+        self.out_of_range(Quantity::OxideThickness, t_ox)
+    }
+
+    fn out_of_range(&self, quantity: Quantity, value: f64) -> Option<OutOfRange> {
+        let bounds = self.bounds(quantity);
+        (!bounds.contains(value)).then_some(OutOfRange {
+            quantity,
+            value,
+            bounds,
+        })
+    }
+}
+
+/// A quantity outside a law's [`Validity`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OutOfRange {
+    /// The quantity out of range.
+    pub quantity: Quantity,
+    /// Its value, in [`Quantity::unit`].
+    pub value: f64,
+    /// The limits it violates.
+    pub bounds: Bounds,
+}
+
+impl fmt::Display for OutOfRange {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let side = |b: Option<f64>| b.map_or_else(|| "unbounded".to_owned(), |v| format!("{v:e}"));
+        write!(
+            f,
+            "{} {:e} {} is outside the validated range [{}, {}]",
+            self.quantity,
+            self.value,
+            self.quantity.unit(),
+            side(self.bounds.min),
+            side(self.bounds.max)
+        )
+    }
+}
+
+/// A defect-generation rate law (note, section 4).
+///
+/// Object-safe and `Send + Sync`, so the integrator can hold a
+/// `Box<dyn GenerationRate>` and share it across sample threads.
+///
+/// Contract:
+///
+/// - **Input.** A [`Drive`] that has passed [`DriveKind::check`] for
+///   [`GenerationRate::drive_kind`]. A law may panic on a drive that has not.
+/// - **Output.** The rate at which one vacant cell becomes a defect, in 1/s,
+///   finite and non-negative. A law that gives no generation in some regime
+///   (hydrogen release below its injection threshold, note section 7)
+///   returns `0.0` there.
+/// - **Physics.** Each implementation cites its paper and copies its
+///   equation, parameters and validity range from it (`CONTRIBUTING.md`,
+///   "Citation marks"). A law whose rate depends on which neighbours are
+///   defective cannot be written against this trait (note, section 4).
+pub trait GenerationRate: Send + Sync {
+    /// Short name, used in reports and provenance rows.
+    fn name(&self) -> &'static str;
+
+    /// Which [`Drive`] entries [`GenerationRate::rate`] reads.
+    fn drive_kind(&self) -> DriveKind;
+
+    /// Rate at which one vacant cell becomes a defect, 1/s
+    /// (`λ = λ_ref · AF(drive, T)`, note section 3).
+    fn rate(&self, drive: &Drive) -> f64;
+
+    /// True if the rate depends on time only through drive entries that a
+    /// stress profile fixes in advance (field, voltage, temperature). In
+    /// other words, the law does not read [`Drive::current_density`], which
+    /// defects change once conduction feedback exists (M4, note section 6).
+    ///
+    /// For a drive that is uniform over the cells (M2), such a law's rate is
+    /// `g(t)` with `shape ≡ 1`, so the integrator may use the exact time
+    /// change `Γ(t) = ∫₀ᵗ g` of the next-reaction integrator (note, section
+    /// 5.2; Gibson and Bruck 2000).
+    ///
+    /// The flag claims nothing about per-cell fields (M3). Separability there
+    /// also needs `rate(c·E) = h(c)·rate(E)`. M3 adds that to the trait as
+    /// its own statement and does not reinterpret this flag.
+    fn is_separable(&self) -> bool;
+
+    /// The law's parameters, each with value, unit, source and uncertainty.
+    /// The absolute scale `λ_ref` is among them, `assumed` until calibrated
+    /// (note, section 3).
+    fn parameters(&self) -> &[NamedParameter];
+
+    /// The range in which the source paper validated the law (note,
+    /// sections 4 and 7).
+    fn validity(&self) -> Validity;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parameter::Source;
+
+    // A stub power law in the local field: rate = λ_ref (E / E_ref)^n. Not a
+    // physics model; every constant is assumed. It reads no current density,
+    // so the M2 flag is true. It also has the per-cell scaling property
+    // rate(c·E) = c^n·rate(E), which is beyond the M2 flag (M3 will state it
+    // separately).
+    struct FieldStub {
+        params: [NamedParameter; 3],
+    }
+
+    impl FieldStub {
+        fn new() -> Self {
+            Self {
+                params: [
+                    NamedParameter {
+                        name: "lambda_ref",
+                        parameter: Parameter::new(2.0, "1/s", Source::Assumed, None),
+                    },
+                    NamedParameter {
+                        name: "E_ref",
+                        parameter: Parameter::new(1.0e9, "V/m", Source::Assumed, None),
+                    },
+                    NamedParameter {
+                        name: "n",
+                        parameter: Parameter::new(3.0, "1", Source::Assumed, None),
+                    },
+                ],
+            }
+        }
+    }
+
+    impl GenerationRate for FieldStub {
+        fn name(&self) -> &'static str {
+            "field-stub"
+        }
+        fn drive_kind(&self) -> DriveKind {
+            DriveKind::Field
+        }
+        fn rate(&self, drive: &Drive) -> f64 {
+            let [lambda, e_ref, n] = self.params.map(|p| p.parameter.value());
+            let e = drive.field.expect("checked by DriveKind::check");
+            lambda * (e / e_ref).powf(n)
+        }
+        fn is_separable(&self) -> bool {
+            true
+        }
+        fn parameters(&self) -> &[NamedParameter] {
+            &self.params
+        }
+        fn validity(&self) -> Validity {
+            Validity {
+                field: Bounds::new(Some(0.0), Some(2.0e9)),
+                temperature: Bounds::new(Some(250.0), Some(450.0)),
+                oxide_thickness: Bounds::new(Some(2.0e-9), Some(1.0e-8)),
+                ..Validity::UNBOUNDED
+            }
+        }
+    }
+
+    // A stub current-driven law: rate = k J (1 + V / V_ref). Not separable.
+    struct CurrentStub;
+
+    impl GenerationRate for CurrentStub {
+        fn name(&self) -> &'static str {
+            "current-stub"
+        }
+        fn drive_kind(&self) -> DriveKind {
+            DriveKind::VoltageAndCurrent
+        }
+        fn rate(&self, drive: &Drive) -> f64 {
+            let j = drive.current_density.expect("checked");
+            let v = drive.voltage.expect("checked");
+            1.0e-3 * j * (1.0 + v / 4.0)
+        }
+        fn is_separable(&self) -> bool {
+            false
+        }
+        fn parameters(&self) -> &[NamedParameter] {
+            &[]
+        }
+        fn validity(&self) -> Validity {
+            Validity::default()
+        }
+    }
+
+    const KINDS: [DriveKind; 4] = [
+        DriveKind::Field,
+        DriveKind::Voltage,
+        DriveKind::FieldAndCurrent,
+        DriveKind::VoltageAndCurrent,
+    ];
+
+    #[test]
+    fn each_kind_accepts_exactly_the_drives_with_its_entries() {
+        let t = 300.0;
+        let drives = [
+            (Drive::new(t), [false, false, false, false]),
+            (Drive::new(t).with_field(1e9), [true, false, false, false]),
+            (Drive::new(t).with_voltage(3.0), [false, true, false, false]),
+            (
+                Drive::new(t).with_current_density(1.0),
+                [false, false, false, false],
+            ),
+            (
+                Drive::new(t).with_field(1e9).with_current_density(1.0),
+                [true, false, true, false],
+            ),
+            (
+                Drive::new(t).with_voltage(3.0).with_current_density(1.0),
+                [false, true, false, true],
+            ),
+            (
+                Drive::new(t)
+                    .with_field(1e9)
+                    .with_voltage(3.0)
+                    .with_current_density(1.0),
+                [true, true, true, true],
+            ),
+        ];
+        for (drive, expected) in drives {
+            for (kind, ok) in KINDS.into_iter().zip(expected) {
+                assert_eq!(kind.check(&drive).is_ok(), ok, "{kind:?} on {drive:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn field_and_current_with_only_a_field_names_the_current() {
+        let drive = Drive::new(300.0).with_field(1e9);
+        let err = DriveKind::FieldAndCurrent.check(&drive).unwrap_err();
+        assert_eq!(
+            err,
+            MissingDrive {
+                kind: DriveKind::FieldAndCurrent,
+                quantity: Quantity::CurrentDensity,
+            }
+        );
+        assert_eq!(
+            err.to_string(),
+            "drive kind FieldAndCurrent requires the current density, which is not set"
+        );
+    }
+
+    #[test]
+    fn empty_drive_reports_the_first_required_entry() {
+        let drive = Drive::new(300.0);
+        assert_eq!(
+            DriveKind::VoltageAndCurrent
+                .check(&drive)
+                .unwrap_err()
+                .quantity,
+            Quantity::Voltage
+        );
+    }
+
+    #[test]
+    fn rate_on_a_known_drive() {
+        let law = FieldStub::new();
+        let drive = Drive::new(300.0).with_field(2.0e9);
+        law.drive_kind().check(&drive).unwrap();
+        // 2 * (2e9 / 1e9)^3 = 16.
+        assert_eq!(law.rate(&drive), 16.0);
+        let drive = Drive::new(300.0)
+            .with_voltage(4.0)
+            .with_current_density(10.0);
+        // 1e-3 * 10 * (1 + 1) = 0.02.
+        assert!((CurrentStub.rate(&drive) - 0.02).abs() < 1e-15);
+    }
+
+    #[test]
+    fn separable_law_factorises_into_cell_and_time() {
+        let law = FieldStub::new();
+        assert!(law.is_separable());
+        // Beyond the M2 flag: per-cell scaling. Two cells with field factors c, under a ramped uniform field E(t).
+        let cells = [0.7, 1.3];
+        let ratio_at = |e: f64| {
+            let r = cells.map(|c| law.rate(&Drive::new(300.0).with_field(c * e)));
+            r[0] / r[1]
+        };
+        let r0 = ratio_at(0.5e9);
+        for e in [0.8e9, 1.1e9, 1.7e9] {
+            assert!((ratio_at(e) / r0 - 1.0).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn current_driven_law_is_not_separable() {
+        let law = CurrentStub;
+        assert!(law
+            .drive_kind()
+            .required()
+            .contains(&Quantity::CurrentDensity));
+        assert!(!law.is_separable());
+    }
+
+    #[test]
+    fn laws_are_usable_as_trait_objects() {
+        let laws: Vec<Box<dyn GenerationRate>> =
+            vec![Box::new(FieldStub::new()), Box::new(CurrentStub)];
+        let drive = Drive::new(300.0)
+            .with_field(1.0e9)
+            .with_voltage(4.0)
+            .with_current_density(10.0);
+        let names: Vec<_> = laws.iter().map(|l| l.name()).collect();
+        assert_eq!(names, ["field-stub", "current-stub"]);
+        for law in &laws {
+            law.drive_kind().check(&drive).unwrap();
+            assert!(law.rate(&drive).is_finite());
+        }
+        fn assert_send_sync<T: Send + Sync + ?Sized>() {}
+        assert_send_sync::<dyn GenerationRate>();
+    }
+
+    #[test]
+    fn stub_parameters_are_assumed() {
+        let law = FieldStub::new();
+        let names: Vec<_> = law.parameters().iter().map(|p| p.name).collect();
+        assert_eq!(names, ["lambda_ref", "E_ref", "n"]);
+        assert!(law.parameters().iter().all(|p| p.parameter.is_assumed()));
+    }
+
+    #[test]
+    fn validity_reports_out_of_range_entries() {
+        let v = FieldStub::new().validity();
+        assert!(v.check(&Drive::new(300.0).with_field(1.0e9)).is_empty());
+        let out = v.check(&Drive::new(500.0).with_field(3.0e9).with_voltage(1e6));
+        let q: Vec<_> = out.iter().map(|o| o.quantity).collect();
+        // Voltage is unbounded for this law, so only field and temperature.
+        assert_eq!(q, [Quantity::Field, Quantity::Temperature]);
+        assert_eq!(out[0].value, 3.0e9);
+        assert_eq!(
+            out[0].to_string(),
+            "field 3e9 V/m is outside the validated range [0e0, 2e9]"
+        );
+        assert!(v.check_thickness(5.0e-9).is_none());
+        assert_eq!(
+            v.check_thickness(1.0e-9).map(|o| o.quantity),
+            Some(Quantity::OxideThickness)
+        );
+    }
+
+    #[test]
+    fn bounds_are_inclusive_and_refuse_nan() {
+        let b = Bounds::new(Some(1.0), Some(2.0));
+        assert!(b.contains(1.0) && b.contains(2.0));
+        assert!(!b.contains(0.999) && !b.contains(2.001) && !b.contains(f64::NAN));
+        assert!(Bounds::UNBOUNDED.contains(f64::INFINITY));
+        assert!(!Bounds::UNBOUNDED.contains(f64::NAN));
+        let upper_only = Bounds::new(None, Some(0.0));
+        assert!(upper_only.contains(-1.0e30) && !upper_only.contains(1.0e-30));
+        assert_eq!(Bounds::default(), Bounds::UNBOUNDED);
+    }
+
+    #[test]
+    fn unset_entries_are_not_range_checked() {
+        let v = Validity {
+            voltage: Bounds::new(Some(10.0), None),
+            ..Validity::UNBOUNDED
+        };
+        assert!(v.check(&Drive::new(300.0)).is_empty());
+        assert_eq!(Drive::new(300.0).get(Quantity::OxideThickness), None);
+    }
+}
