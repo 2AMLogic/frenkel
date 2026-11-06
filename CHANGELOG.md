@@ -7,6 +7,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::validation` and `examples/percolation_validation.rs`: the M1
+  validation of the percolation core against an exact column-spanning model
+  and measured β(t_ox), written up in `docs/validation/percolation.md`.
 - `frenkel::kinetics::hydrogen_release`: the current-driven hydrogen-release
   law of Suñé and Wu (Phys. Rev. Lett. 92, 087601, 2004), with the rate
   `λ_ref (J/J_ref)(V/V_ref)^38` and its published validity range
