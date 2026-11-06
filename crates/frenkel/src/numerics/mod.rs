@@ -1,9 +1,9 @@
 //! Shared numerics: the single owner of frenkel's fixed-order Gauss–Legendre
-//! quadrature and bracketed root finder.
+//! quadrature, bracketed root finder and fixed-step ODE stepper.
 //!
-//! These two blocks are designed once, here. The WKB integrals (M4), the
+//! These blocks are designed once, here. The WKB integrals (M4), the
 //! fixed-order `Γ(t)` of the 1/E ramp (M2), the series-resistance and
-//! compliance solves (M4) and the implicit step (M5) take them from this
+//! compliance solves (M4) and the growth time stepping (M5) take them from this
 //! module rather than keeping private copies (`CLAUDE.md`, "A block is
 //! designed once"; `docs/design/m4-conduction.md` section 8).
 //!
@@ -14,13 +14,17 @@
 //!
 //! - [`quadrature`]: [`GaussLegendre`] rules of caller-chosen order.
 //! - [`roots`]: [`bisect`], a bracketed root finder.
+//! - [`ode`]: [`rk4_step`] and [`integrate_rk4`], a fixed-step Runge–Kutta
+//!   stepper for small systems.
 //! - [`stencil`]: the cell-lattice solver of `m u - div(c grad u) = s`, the
 //!   single owner of that operator (`docs/design/m7-growth.md` section 2,
 //!   "One owner"; `docs/design/m5-thermal.md` section 3).
 
+pub mod ode;
 pub mod quadrature;
 pub mod roots;
 pub mod stencil;
 
+pub use ode::{integrate_rk4, rk4_step, OdeError};
 pub use quadrature::{GaussLegendre, QuadratureError};
 pub use roots::{bisect, RootError};
