@@ -441,6 +441,35 @@ current-driven law under a rising ramp is refused (the next-reaction path
 needs a piecewise-constant drive); it is first exercised under constant
 current in M4.
 
+**Bias schedules (#61, `crates/frenkel/src/stress/schedule.rs`).** A
+`Schedule` is an ordered, non-empty list of segments. Each segment has a
+duration (finite, positive), one entry per conductor, `Driven { start, end }`
+or `Floating`, and an optional current compliance. Decisions:
+
+- *Segments are linear in time, not constant.* A ramp is then one segment,
+  and CV and ramp are one-segment schedules. A `ScheduledStress` evaluates
+  each segment with the #30 `VoltageRamp` in the segment's own time, so there
+  is one drive code path and one set of closed forms. `Γ` accumulates across
+  boundaries, `Γ(t) = Γ_k + γ_k(t − t_k)` [textbook], with the offsets summed
+  once at construction. A one-segment schedule reproduces #30's `t_BD` bit
+  for bit, provided the segment ends after `2 t_BD` and after `37 / g(0)`
+  (the root solve's first bracket), and the rate round-trips exactly.
+- *Compliance is carried, not enforced.* It is validated and stored; it is
+  read only once M4's stack current and M5's compliance circuit exist.
+- *M2 runs the two-conductor uniform-field stack only.* `V = φ₀ − φ₁` and
+  `E = V / t_ox`. A floating entry, a conductor count other than two, or a
+  segment whose bias changes sign inside it is refused with a typed
+  `ScheduleError`. The floating and N-conductor field solve is #57.
+- *State across a boundary.* Variates and the consumed hazard run on, so
+  the defect set and the order of defects are unchanged at a boundary.
+  Temperature is held at its setpoint (M5 evolves it: #21, #60).
+- *Polarity is `assumed` symmetric.* The drive carries `|V|` and `|E|`.
+  Hydrogen release reads `|V|` from its source (section 2.4). For the power
+  law (Wu et al. 2002) and the E model (McPherson and Mogul 1998), no
+  statement on polarity has been checked against the paper. Settling this
+  is #140; until it is settled, a bipolar
+  train ages the oxide as the unipolar train of the same magnitude.
+
 ## 7. Extrapolation to use conditions
 
 For a separable law, the shape of the `t_BD` distribution is unchanged by the
