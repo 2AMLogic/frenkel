@@ -17,6 +17,14 @@ All notable changes to this project are recorded here. The format follows
   current target that bisection can only reach at a jump of `I_tot` (the TAT
   channel at `V -> 0`) is reported as `StackError::NoRoot`, never as a wrong
   point.
+- `frenkel::integrator` (M2): the time integrator from a per-cell
+  `GenerationRate` under a `Stress` to `t_BD` and `Q_BD` per sample. One
+  unit-exponential variate per cell from `rng::stream(seed, sample, cell)`;
+  exact time change with one `Γ⁻¹` solve per sample for separable laws
+  (closed-form or fixed-order Gauss–Legendre `Γ`), a next-reaction loop
+  (Gibson and Bruck 2000) for non-separable laws and state-dependent drives,
+  validity reports per sample, and a parallel sample driver that is
+  bit-identical on 1, 2 and 8 threads.
 - `frenkel::conduction::silc::TrapAssistedTunnelling`: elastic two-step
   trap-assisted tunnelling (SILC) through generated defects, implementing
   `Conduction` (design note section 2.4). Cathode-to-trap and trap-to-anode
