@@ -251,7 +251,8 @@ impl Detector {
     /// Number of defective cells.
     #[must_use]
     pub fn defect_count(&self) -> u32 {
-        // At most cell_count() <= u32::MAX distinct cells.
+        // At most Lattice::cell_count() <= u32::MAX - 1 distinct cells (the
+        // lattice cap), so the count fits u32.
         u32::try_from(self.cells.len()).expect("defect count fits u32")
     }
 
@@ -311,6 +312,8 @@ impl Detector {
         if self.node.contains_key(&cell) {
             return self.broken;
         }
+        // Node ids are defects + 2 (TOP and BOTTOM take 0 and 1). The lattice
+        // caps cells at u32::MAX - 1, so the largest id, u32::MAX, fits u32.
         let id = u32::try_from(self.parent.len()).expect("node count fits u32");
         self.parent.push(id);
         self.size.push(1);

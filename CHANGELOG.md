@@ -7,6 +7,11 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::conduction::qpc`: the post-breakdown spot, a quantum point
+  contact (Landauer, logistic transmission, zero temperature, symmetric
+  split; closed form with no quadrature), the ohmic spot current, and the
+  `Qpc`/`Ohmic` branch choice from `G_spot < g_c G0`, all with caller-supplied,
+  assumed parameters. The series-resistance solve is left to #18.
 - `frenkel::thermal::field`: spatially resolved temperature on the cell
   lattice (steady and backward-Euler transient heat conduction, per-material
   `kappa` and volumetric heat capacity, electrode heat sinks, Joule power
@@ -64,6 +69,10 @@ All notable changes to this project are recorded here. The format follows
 - `frenkel::kinetics`: the M2 rate-law interface `GenerationRate`, with
   `Drive`, `DriveKind` (and its per-law presence check) and `Validity`
   (`docs/design/m2-kinetics.md`, section 4).
+- `frenkel::kinetics::power_law`: power-law voltage acceleration
+  (`DriveKind::Voltage`) after Wu et al., IBM J. Res. Dev. 46, 287 (2002),
+  Eq. (4), with an Arrhenius temperature factor and the oxide thickness as a
+  constructor input checked against the paper's 1.2–5.0 nm range.
 - M4 pre-breakdown mechanisms implementing `Conduction`:
   `conduction::FowlerNordheim` (closed form, triangular-barrier regime
   check), `conduction::DirectTunnelling` (WKB transmission summed over the
