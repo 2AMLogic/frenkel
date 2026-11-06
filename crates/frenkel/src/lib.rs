@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod fields;
 pub mod numerics;
 
 /// Returns the crate version string, as set in the workspace manifest.

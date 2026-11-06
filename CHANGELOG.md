@@ -7,6 +7,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::fields`: the 1-D multilayer stack solver (per-layer field and
+  voltage drop, interface fields, capacitance per area, optional interface
+  sheet charge), with the shared `Layer` type.
 - Cargo workspace with the `frenkel` library (`#![forbid(unsafe_code)]`) and
   the `frenkel-cli` binary, a pinned toolchain and an MSRV.
 - CI: fmt, clippy, test, doc, MSRV, `cargo deny` (licenses and sources) and a
