@@ -12,6 +12,13 @@ All notable changes to this project are recorded here. The format follows
   M5 design note), the single soft/progressive/hard regime rule, validity
   flags, and a shared fixed-step RK4 stepper. The typeset check of the paper's
   Eq. (3) is outstanding (recorded in `docs/data-provenance.md`).
+- `frenkel::thermal::field`: spatially resolved temperature on the cell
+  lattice (steady and backward-Euler transient heat conduction, per-material
+  `kappa` and volumetric heat capacity, electrode heat sinks, Joule power
+  density as input), checked against the textbook point, line, slab and
+  diffusion-time results. `frenkel::numerics::stencil`: the single
+  cell-lattice solver of `m u - div(c grad u) = s` that the heat field and the
+  M7 growth loop share.
 - `frenkel::kinetics::hydrogen_release`: the current-driven hydrogen-release
   law of Suñé and Wu (Phys. Rev. Lett. 92, 087601, 2004), with the rate
   `λ_ref (J/J_ref)(V/V_ref)^38` and its published validity range
@@ -62,6 +69,10 @@ All notable changes to this project are recorded here. The format follows
 - `frenkel::kinetics`: the M2 rate-law interface `GenerationRate`, with
   `Drive`, `DriveKind` (and its per-law presence check) and `Validity`
   (`docs/design/m2-kinetics.md`, section 4).
+- `frenkel::kinetics::power_law`: power-law voltage acceleration
+  (`DriveKind::Voltage`) after Wu et al., IBM J. Res. Dev. 46, 287 (2002),
+  Eq. (4), with an Arrhenius temperature factor and the oxide thickness as a
+  constructor input checked against the paper's 1.2–5.0 nm range.
 - M4 pre-breakdown mechanisms implementing `Conduction`:
   `conduction::FowlerNordheim` (closed form, triangular-barrier regime
   check), `conduction::DirectTunnelling` (WKB transmission summed over the

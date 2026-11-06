@@ -70,7 +70,7 @@ or from a design note's "designed once" decision:
 | `constants` | `k_B`, `q`, `ħ`, `m0`, `ε0` as `Parameter`s | `docs/design/m0-constants.md` |
 | `rng` | Streams keyed on `(seed, sample, cell)` | this file, "Random streams" |
 | `testing` | The 1/2/8-thread bit-identity helper | this file, "Random streams" |
-| `numerics` | Gauss-Legendre quadrature, the bracketed root finder and the fixed-step ODE stepper | `docs/design/m4-conduction.md` section 8 |
+| `numerics` | Gauss-Legendre quadrature, the bracketed root finder and the fixed-step ODE stepper (`numerics::ode`); the cell-lattice stencil solver of `m u - div(c grad u) = s` (`numerics::stencil`) | `docs/design/m4-conduction.md` section 8; `docs/design/m7-growth.md` section 2 and `docs/design/m5-thermal.md` section 3 for the stencil solver |
 | `fields` | `Layer` and the 1-D stack solve | `docs/design/m3-fields.md`, `docs/design/m4-conduction.md` section 11 |
 | `lattice` | M1 cell geometry, indexing and `NeighbourRule` | issue #5, module docs |
 | `percolation` | M1 defect order, union-find breakdown detection, per-sample `N_BD` and path | issue #5, module docs |

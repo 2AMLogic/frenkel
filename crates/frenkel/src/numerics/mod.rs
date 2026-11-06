@@ -16,10 +16,14 @@
 //! - [`roots`]: [`bisect`], a bracketed root finder.
 //! - [`ode`]: [`rk4_step`] and [`integrate_rk4`], a fixed-step Runge–Kutta
 //!   stepper for small systems.
+//! - [`stencil`]: the cell-lattice solver of `m u - div(c grad u) = s`, the
+//!   single owner of that operator (`docs/design/m7-growth.md` section 2,
+//!   "One owner"; `docs/design/m5-thermal.md` section 3).
 
 pub mod ode;
 pub mod quadrature;
 pub mod roots;
+pub mod stencil;
 
 pub use ode::{integrate_rk4, rk4_step, OdeError};
 pub use quadrature::{GaussLegendre, QuadratureError};
