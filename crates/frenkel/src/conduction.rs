@@ -683,6 +683,12 @@ pub trait Conduction: Sync {
     }
 }
 
+// Trap-assisted tunnelling through generated defects (design note section
+// 2.4, #15).
+pub mod silc;
+
+pub use silc::TrapAssistedTunnelling;
+
 // Post-breakdown conduction of the spot: the quantum point contact and the
 // choice between it and an ohmic spot (design note sections 3.1 and 3.2, #16).
 pub mod qpc;
