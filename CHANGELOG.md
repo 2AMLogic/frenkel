@@ -20,3 +20,9 @@ All notable changes to this project are recorded here. The format follows
   threads.
 - CI: the clean-room job also fails on committed COMSOL text-export headers
   (third-party simulator output).
+- `frenkel::parameter`: `Parameter`, a value carrying its unit, source
+  (citation, formula or `Assumed`) and standard uncertainty, and
+  `frenkel::constants` (`k_B`, `q`, `ħ`, `m0`, `ε0` from CODATA 2022, values
+  via `lindhard::constants`). `docs/architecture.md` gains the crate layout,
+  the M1 to M5 module plan and the parallelism model; `docs/data-provenance.md`
+  gains its rules, a Notes column and one row per constant.
