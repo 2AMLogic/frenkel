@@ -37,7 +37,7 @@
 //! 1.2 nm to 5.0 nm: Eq. (5) and the text under it (p. 294) state that the
 //! voltage acceleration at a fixed `T_BD` is the same "irrespective of
 //! temperature or `T_OX`", Fig. 6 puts every thickness on one power law, and
-//! p. 290 calls the apparent thickness dependence of an exponential-law
+//! p. 291 calls the apparent thickness dependence of an exponential-law
 //! acceleration "an artifact" of stressing thinner oxides at lower voltage.
 //! Section 6 (p. 293) attributes the strong temperature dependence of thin
 //! oxides "not \[to\] the small value of `T_OX` ... but rather \[to\] the low
@@ -122,14 +122,14 @@ pub const DEA_DTOX: Parameter = Parameter::new(0.0, "J/m", Source::Citation(WU20
 /// The validated range of Wu et al. (2002).
 ///
 /// - Oxide thickness 1.2 nm to 5.0 nm: Fig. 6 caption.
-/// - Voltage 1.8 V to 6.7 V: the span of the Fig. 6 data, `1/V_G` from about
-///   0.15 to 0.55 1/V (digitized, ±0.01 1/V).
+/// - Voltage 1.9 V to 6.0 V: the span of the Fig. 6 data, `1/V_G` from about
+///   0.167 to 0.527 1/V (digitized, ±0.01 1/V).
 /// - Temperature 303.15 K to 473.15 K: Fig. 8, 30 °C to 200 °C.
 ///
 /// Field and current density are not read and stay unbounded.
 pub const VALIDITY: Validity = Validity {
     field: Bounds::UNBOUNDED,
-    voltage: Bounds::new(Some(1.8), Some(6.7)),
+    voltage: Bounds::new(Some(1.9), Some(6.0)),
     current_density: Bounds::UNBOUNDED,
     temperature: Bounds::new(Some(303.15), Some(473.15)),
     oxide_thickness: Bounds::new(Some(1.2e-9), Some(5.0e-9)),
