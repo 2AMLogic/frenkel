@@ -925,7 +925,9 @@ pub fn parse_measured(provenance_md: &str) -> Vec<MeasuredBeta> {
         let Ok(x) = num.parse::<f64>() else {
             continue;
         };
-        let thickness_nm = match unit {
+        // A repeated abscissa carries a `, point k of n` suffix, so the unit
+        // can be followed by a comma.
+        let thickness_nm = match unit.trim_end_matches(',') {
             "nm" => x,
             "Å" => x / 10.0,
             _ => continue,
