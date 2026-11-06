@@ -185,7 +185,7 @@ anode. For one trap at cathode-origin position `s_t` (section 1) and energy
 ```
 ν_in  = ν0 · exp( −2 ∫_0^{s_t} κ(s, E_t) ds )          (cathode → trap)
 ν_out = ν0 · exp( −2 ∫_{s_t}^{t_ox} κ(s, E_t) ds )     (trap → anode)
-i_trap = q · ν_in · ν_out / (ν_in + ν_out)             (elastic, occupancy-limited form)
+i_trap = q · ν_in · ν_out / (ν_in + ν_out)             (supply-limited form, see "Net current" below)
 ```
 
 The current of a column is the sum over its defective cells, with the trap
@@ -200,6 +200,45 @@ the slower step. With `N_t` generated defects in the column the leakage is
 linear in `N_t` to first order, because the traps are independent channels.
 That is the model-level meaning of "leakage rising with defect density" (see
 section 4).
+
+**Net current: the electrode occupation factor ([re-derived], #131).** The
+form above assumes the cathode always supplies an electron at the trap energy
+`E_abs` and the anode always has an empty state there. It is therefore nonzero
+at `V = 0`, where no net current can flow. Treat the trap as one level at
+`E_abs` seen by both electrodes, with Fermi functions
+`f_c = f(E_abs − E_F,c)` and `f_a = f(E_abs − E_F,a)`,
+`f(x) = 1/(1 + exp(x/kT))`. The trap occupation `f_t` obeys
+
+```
+df_t/dt = ν_in [f_c (1 − f_t) − (1 − f_c) f_t] − ν_out [f_t (1 − f_a) − f_a (1 − f_t)]
+        = ν_in (f_c − f_t) − ν_out (f_t − f_a)
+steady:  f_t   = (ν_in f_c + ν_out f_a) / (ν_in + ν_out)
+i_trap = q ν_out (f_t − f_a) = q ν_in ν_out (f_c − f_a) / (ν_in + ν_out)
+```
+
+so the net current is the supply-limited form multiplied by `f_c − f_a`. This
+is the steady state of a single-level, single-occupancy trap (no Coulomb
+blockade, spin degeneracy folded into `ν0`). Consequences:
+
+- `i_trap = 0` at `V = 0` (`f_c = f_a`) and is continuous through it.
+- `E_F,a = E_F,c − q|V|` (the anode level sits `q|V|` lower in electron
+  energy). At `kT → 0` the factor is 1 for `E_F,c − q|V| < E_abs < E_F,c` and 0
+  outside, so only traps inside the bias window conduct. The old form is the
+  inside-the-window limit (full cathode, empty anode).
+- `E_abs` far above `E_F,c` gives `f_c − f_a → 0`, so the current vanishes.
+- `V < 0` is handled by the same mirroring as `s_t` (above): swap the roles of
+  the two electrodes and use `|V|`.
+
+New inputs: the cathode Fermi level `E_F,c` on the profile's `U` scale
+(a caller-supplied parameter, `assumed` in `docs/data-provenance.md` until a
+source is read) and the temperature, which the `Conduction` trait already
+passes. No source could be read: this is the Shockley–Read–Hall occupation
+balance applied to two tunnel steps, derived here, and the Takagi/Toriumi and
+Larcher papers remain [unchecked]. Whether the factor removes the non-monotone
+low-bias dip of the stack I–V is **not yet measured**: it needs the `silc.rs`
+change, held back until #122 merges. If the dip survives it can be physical
+(the trap riding the band); it is then documented, not removed, and
+`StackError::NoRoot` handling stays in #18.
 
 The form is the usual elastic two-step picture. Inelastic (phonon-assisted)
 steps add an energy-loss term and are **out of scope** here; they are listed
@@ -497,7 +536,9 @@ here.
 ## 9. Open questions
 
 1. TAT: the exact form (elastic only, as here, versus phonon-assisted steps)
-   and the choice of source. Decided in #15.
+   and the choice of source. Decided in #15. The net-current form with the
+   electrode occupation factor `f_c − f_a` is derived in section 2.4 (#131);
+   it still needs a source and the measurement of the low-bias dip.
 2. Double counting between PF and TAT in a defect-containing column (section 4).
 3. The QPC logistic-transmission form and the `sinh` form: **settled in
    #37**. They do not coincide; `sinh` is the deep-tunnelling limit of the
