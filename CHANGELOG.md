@@ -11,6 +11,9 @@ All notable changes to this project are recorded here. The format follows
   law of Suñé and Wu (Phys. Rev. Lett. 92, 087601, 2004), with the rate
   `λ_ref (J/J_ref)(V/V_ref)^38` and its published validity range
   (`DriveKind::VoltageAndCurrent`, not separable).
+- `frenkel::kinetics::one_over_e`: the 1/E law (Chen, Holland and Hu 1985)
+  as a field-driven `GenerationRate`, with caller-supplied, assumed
+  parameters (the paper was seen in abstract only).
 - `frenkel::fields`: the 1-D multilayer stack solver (per-layer field and
   voltage drop, interface fields, capacitance per area, optional interface
   sheet charge), with the shared `Layer` type.
@@ -39,6 +42,12 @@ All notable changes to this project are recorded here. The format follows
   exactly piecewise-linear electron potential profile `PotentialProfile` built
   from a `fields::StackSolution`, `ColumnDefect`, and the `Conduction` trait
   (current density of one column from profile, defects and temperature).
+- `frenkel::thermal`: the M5 spot thermal model. Lumped resistance from the
+  film path `ln(b/a)/(2 pi kappa t_ox)` (or the Palumbo et al. 2014 Eq. (6)
+  spherical form) in parallel with one or two electrode discs
+  `1/(4 kappa_el a)`, the steady spot temperature, the exact first-order
+  transient, and a thin-filament validity flag. Constants enter as
+  `Parameter`s, with provenance rows.
 - `frenkel::kinetics`: the M2 rate-law interface `GenerationRate`, with
   `Drive`, `DriveKind` (and its per-law presence check) and `Validity`
   (`docs/design/m2-kinetics.md`, section 4).

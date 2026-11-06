@@ -14,6 +14,7 @@ pub mod parameter;
 pub mod rng;
 pub mod stats;
 pub mod testing;
+pub mod thermal;
 
 /// Returns the crate version string, as set in the workspace manifest.
 ///

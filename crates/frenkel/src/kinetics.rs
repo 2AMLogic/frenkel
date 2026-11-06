@@ -66,11 +66,12 @@
 //!   J. Bruck, J. Phys. Chem. A 104, 1876 (2000), for the time integration
 //!   that [`GenerationRate::is_separable`] serves.
 
-pub mod hydrogen_release;
-
 use std::fmt;
 
 use crate::parameter::Parameter;
+
+pub mod hydrogen_release;
+pub mod one_over_e;
 
 /// A drive or device quantity a rate law reads or is limited in.
 ///
