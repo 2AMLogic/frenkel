@@ -15,6 +15,8 @@
 #    still shows DIRTY until its branch is updated locally.
 #  - Union can duplicate or interleave lines when both sides edit the SAME
 #    existing row or bullet. CHANGELOG bullets are multi-line, so review the
-#    merged bullet; the provenance row tests catch most row problems.
+#    merged bullet. For docs/data-provenance.md the guard is
+#    crates/frenkel/tests/provenance_table.rs: it fails on a duplicated
+#    header, a repeated row or a wrong column count.
 CHANGELOG.md merge=union
 docs/data-provenance.md merge=union
