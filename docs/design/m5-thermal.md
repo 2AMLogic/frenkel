@@ -20,6 +20,7 @@ using a number from it. **[textbook]** results are derived in section 3.
 | B. Linder, S. Lombardo, J. H. Stathis, A. Vayshenker and D. J. Frank, IRPS 2003 (growth and scaling of oxide conduction after breakdown) | [secondhand], as reported by Palumbo et al. 2014: `dI_BD/dt = I_BD / tau`, a strong voltage dependence at low voltage, and a thickness dependence of one decade per 0.3 nm. The title and venue were seen in a bibliographic record only. |
 | S. Lombardo, J. H. Stathis, B. P. Linder, K. L. Pey, F. Palumbo and G. Tung, "Dielectric breakdown mechanisms in gate oxides," *J. Appl. Phys.* 98, 121301 (2005), doi 10.1063/1.2147714 | [abstract]. It describes progressive breakdown as gradual growth of the spot and of the gate leakage below a threshold stress voltage. **Full text was not reachable.** Attempts that failed: the publisher page (HTTP 403 for the DOI redirect and for the PDF URL), ResearchGate (403), academia.edu (403), and the CNR-IMM institutional record (no file attached). Nothing is taken from this review beyond its abstract. |
 | H. S. Carslaw and J. C. Jaeger, *Conduction of Heat in Solids*, 2nd ed. (Oxford, 1959) | [textbook] |
+| S. V. Patankar, *Numerical Heat Transfer and Fluid Flow* (Hemisphere, 1980): cell-centred finite volumes, harmonic-mean face conductivity, fully implicit time step (section 3, "Option C revisited") | [textbook] |
 
 ## 1. Scope and conventions
 
@@ -225,6 +226,74 @@ capacity of the heated volume, `assumed` from bulk volumetric heat capacity.
   The model therefore carries `f2` as a parameter and allows the heat source to
   sit at the spot ends, which changes only where `P` enters, not the form of A.
 
+### Option C revisited: the spatial heat field (#60)
+
+Option A gives one spot temperature and no reach. Whether neighbouring
+dielectric is weakened depends on how far the heating extends, so #60 builds a
+temperature field. This is the written decision the table above asks for. A
+stays the spot model of the growth law; C is added beside it, not in its place.
+
+**Equation** (Carslaw and Jaeger 1959 **[textbook]**):
+`rho c dT/dt = div(kappa grad T) + q`, with `q` the Joule power density (W/m^3)
+given per cell, electrodes as cells held at a fixed temperature, and adiabatic
+outer faces. Steady state drops the time derivative. The transient is one fully
+implicit (backward Euler) step per call (Patankar 1980, chapter 4
+**[textbook]**), which is unconditionally stable from nanosecond pulses to the
+steady limit.
+
+**1. Where the solve lives: the cell-lattice stencil solver, in
+`frenkel::numerics::stencil`.** Steady `-div(kappa grad T) = q` is the operator
+that `docs/design/m7-growth.md` §2 ("One owner") assigns to a single lattice
+stencil solver with a per-cell coefficient. That solver did not exist on main
+when #60 started (the M7 growth issue is blocked), so #60 writes it once, under
+the name and interface the M7 note requires (a coefficient per cell, a source, a
+pinned set, no physical quantity by name), and M7 takes it from there. The
+transient adds only a non-negative diagonal `rho c / dt` and a source term
+`(rho c / dt) T_old` to that same solve, so there is no separate time stepper
+and no mass matrix to assemble. Reasons against `geode-fem` for this solve:
+
+- It is not a dependency of frenkel. Taking it is the M3 coupling issue (#65),
+  which carries the conditions of `docs/design/m3-fields.md` (gap 4: the build
+  stack and one MPL-2.0 crate). A heat solve should not take those on first.
+- `assemble_electrostatic` at the pin bakes `eps0` into the element stiffness
+  (`eps_t = EPS_0 * eps_r[t]`, `assembly/electrostatic.rs`, read at the pin, not
+  run). Steady heat would have to pass `kappa / eps0` as `eps_r`, which works but
+  is a disguise, and transient needs a mass matrix and a first-order stepper
+  that the pin does not have (the one stepper is the second-order
+  generalized-alpha EM integrator, section 6). A search of the pinned tree for a
+  heat equation or thermal conductivity found nothing.
+- The consumer is per cell: the generation-rate laws read a temperature per
+  lattice cell (#66). A solve on the cell lattice gives that directly, with no
+  sampling step (geode-fem gap 2).
+
+**2. Mesh: the M1 cell lattice.** The grid is a regular grid of cubic cells
+numbered `x + nx (y + ny z)`, the M1 lattice's numbering, so a temperature is a
+per-cell array the rate laws can index. "The same mesh as the field map" holds
+in the sense the M3 note gives the field map: a per-cell field for the rate
+laws (`m3-fields.md`, gap 2, "cell averages"). When the device-geometry field
+comes from `geode-fem` (#65), it reaches the cells through that per-cell
+sampling, and the temperature is already on the cells. If a later design needs
+temperature on the tetrahedral mesh itself, that is a new written decision.
+
+**3. What it is checked against.**
+
+| Check | Reference |
+|---|---|
+| Steady point source | `T - T0 = P / (4 pi kappa r)` (**[textbook]**; from `P = -4 pi r^2 kappa dT/dr`), outer layer held at that value. Relative error 1.9e-2 at `r = 4h`, 4.0e-3 at `r = 8h` on the doubled grid (second order) |
+| Steady line source | Option A's film path: `T - T0 = P R_film(kappa, t_ox, r, b)` with `t_ox` the line length, so the field solve and option A share the closed form. Error 2.9e-3, then 6.3e-4 on the doubled grid |
+| Electrodes as sinks | Uniform source between two sinks: `T = T0 + q z (L - z) / (2 kappa)`, exact on the three-point stencil (to round-off) |
+| Interface | A 27:1 `kappa` ratio (Palumbo et al. 2014 Table I, HfO2 and Al2O3) between two sinks: the exact series profile and equal flux through every face |
+| Energy balance | Heat into the sinks equals the source power, including a source next to a sink |
+| Transient | The slab mode `sin(pi z / L)` decays as `exp(-pi^2 D t / L^2)` (**[textbook]**; separation of variables in `dT/dt = D d^2T/dz^2`), so the measured time constant gives `L^2 / D` within 4.5e-4; a pulse switched on approaches the steady field and equals it after many `L^2 / D` |
+| Thread count | Bit-identical on 1, 2 and 8 threads (the solve is sequential, fixed-order) |
+
+The 1-D radial option B is not built: the line-source check is the radial
+profile it would have given. Parameters are section 7's `kappa` and a new
+volumetric heat capacity `rho c` (J/(m^3 K)), `assumed` until sourced, one
+provenance row each. Coupling the field into the rate laws is #66;
+temperature-dependent `kappa`, melting and feedback into conduction are out of
+scope.
+
 ## 4. Growth law, regime and compliance
 
 ### State
@@ -409,6 +478,8 @@ Decisions:
   assigns to a single lattice stencil solver with a per-cell coefficient. Any
   heat solve (#60) either reuses that solver with `kappa` for `c` or runs on
   the field-map mesh with a stated reason; it does not add a third solver.
+  Decided in section 3, "Option C revisited": #60 builds that solver once, as
+  `frenkel::numerics::stencil`, and the heat field uses it with `kappa`.
 - **Random streams**: none needed. M5 is deterministic once the spot is formed.
 - **Tier A table** in `CONTRIBUTING.md`: the single home of both pins and
   license reads. This note adds none.

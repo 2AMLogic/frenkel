@@ -10,6 +10,18 @@ All notable changes to this project are recorded here. The format follows
 - `frenkel::validation` and `examples/percolation_validation.rs`: the M1
   validation of the percolation core against an exact column-spanning model
   and measured β(t_ox), written up in `docs/validation/percolation.md`.
+- `frenkel::conduction::qpc`: the post-breakdown spot, a quantum point
+  contact (Landauer, logistic transmission, zero temperature, symmetric
+  split; closed form with no quadrature), the ohmic spot current, and the
+  `Qpc`/`Ohmic` branch choice from `G_spot < g_c G0`, all with caller-supplied,
+  assumed parameters. The series-resistance solve is left to #18.
+- `frenkel::thermal::field`: spatially resolved temperature on the cell
+  lattice (steady and backward-Euler transient heat conduction, per-material
+  `kappa` and volumetric heat capacity, electrode heat sinks, Joule power
+  density as input), checked against the textbook point, line, slab and
+  diffusion-time results. `frenkel::numerics::stencil`: the single
+  cell-lattice solver of `m u - div(c grad u) = s` that the heat field and the
+  M7 growth loop share.
 - `frenkel::kinetics::hydrogen_release`: the current-driven hydrogen-release
   law of Suñé and Wu (Phys. Rev. Lett. 92, 087601, 2004), with the rate
   `λ_ref (J/J_ref)(V/V_ref)^38` and its published validity range
@@ -60,6 +72,19 @@ All notable changes to this project are recorded here. The format follows
 - `frenkel::kinetics`: the M2 rate-law interface `GenerationRate`, with
   `Drive`, `DriveKind` (and its per-law presence check) and `Validity`
   (`docs/design/m2-kinetics.md`, section 4).
+- `frenkel::kinetics::power_law`: power-law voltage acceleration
+  (`DriveKind::Voltage`) after Wu et al., IBM J. Res. Dev. 46, 287 (2002),
+  Eq. (4), with an Arrhenius temperature factor and the oxide thickness as a
+  constructor input checked against the paper's 1.2–5.0 nm range.
+- M4 pre-breakdown mechanisms implementing `Conduction`:
+  `conduction::FowlerNordheim` (closed form, triangular-barrier regime
+  check), `conduction::DirectTunnelling` (WKB transmission summed over the
+  profile's layers with the Tsu–Esaki supply function) and
+  `conduction::PooleFrenkel` (with an explicit Coulomb-centre or Schottky
+  lowering switch). `ConductionError` gains `OutsideRegime` and
+  `InvalidParameter`. Tests cover the published trend shapes, the direct to
+  Fowler–Nordheim crossover, both bias polarities, and WKB against an exact
+  Airy-function transmission (within a factor of 4 in deep tunnelling).
 - `frenkel::kinetics::thermochemical_e`: the thermochemical E model
   (McPherson and Mogul 1998) as a field-driven `GenerationRate`, with
   caller-supplied parameters and the validity limits its form imposes.

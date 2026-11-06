@@ -19,6 +19,9 @@
 //! [`transient_temperature`] with time constant `tau = R_th C_th`
 //! ([`time_constant`]). No solver, mesh or ODE stepper is involved.
 //!
+//! The spatially resolved temperature field (option C, revisited in the
+//! design note) is the submodule [`field`].
+//!
 //! `P` is the **heat** power: the caller applies the heat fraction `f2`
 //! (design note section 3, validity limits). The growth law, `f2` and the
 //! coupling to M4 are not in this module.
@@ -82,6 +85,8 @@
 //! assert!(s.temperature > 300.0);
 //! assert!((s.temperature - 300.0 - 1.0e-5 * s.resistance).abs() < 1e-9);
 //! ```
+
+pub mod field;
 
 use crate::parameter::{Parameter, Source};
 use std::f64::consts::PI;
