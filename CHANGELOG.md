@@ -7,6 +7,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::comparison` (M2): the four rate laws extrapolated from stress to
+  use conditions on one isothermal grid, anchored by matching each law's
+  local slope `d ln λ / d ln V` to the sourced `n = 44` at the stress
+  voltage. Ratios `t_use / t_stress` only, with out-of-range points flagged
+  and not clamped. Report: `docs/reports/m2-model-comparison.md`, generated
+  by `cargo run --example m2_model_comparison`.
+
 - `frenkel::stress` (M2): the constant-voltage and voltage-ramp stress
   modes of design note section 6, as `integrator::Stress` impls with a
   uniform field `V/t_ox` and an optional static current density. Closed-form
