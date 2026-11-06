@@ -7,6 +7,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::comparison` (M2): the four rate laws extrapolated from stress to
+  use conditions on one isothermal grid, anchored by matching each law's
+  local slope `d ln λ / d ln V` to the sourced `n = 44` at the stress
+  voltage. Ratios `t_use / t_stress` only, with out-of-range points flagged
+  and not clamped. Report: `docs/reports/m2-model-comparison.md`, generated
+  by `cargo run --example m2_model_comparison`.
+
 - `frenkel::growth` and `frenkel::numerics::ode`: the progressive-growth law
   `d ln G_BD / dt = alpha(T, V_spot)` (Palumbo et al. 2014, adapted per the
   M5 design note), the single soft/progressive/hard regime rule, validity
