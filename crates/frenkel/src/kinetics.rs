@@ -314,6 +314,17 @@ impl Bounds {
     }
 }
 
+/// Relative slack applied to the oxide-thickness limits in
+/// [`Validity::check_thickness`].
+///
+/// A thickness is built as an integer number of layers times a lattice
+/// constant, and that product rounds: `3.0 * 1e-9` is `3.0000000000000004e-9`,
+/// one ulp above `3e-9`. Without slack a stack that sits exactly on an
+/// inclusive limit would be reported as extrapolating. Four machine epsilons
+/// cover the rounding of a short product and are far below any physical
+/// difference in thickness.
+pub const THICKNESS_REL_TOL: f64 = 4.0 * f64::EPSILON;
+
 /// The range in which a law was validated by its source paper.
 ///
 /// Note, sections 4 and 7: the integrator reports any step outside these
@@ -382,8 +393,22 @@ impl Validity {
 
     /// `Some` when the oxide thickness `t_ox` (m) is outside the limits.
     #[must_use]
+    ///
+    /// The limits are widened by [`THICKNESS_REL_TOL`] so that a thickness
+    /// built as `n * a0` and equal to a limit in exact arithmetic is not
+    /// reported because of rounding. The returned [`OutOfRange::bounds`] are
+    /// the published, unwidened limits.
     pub fn check_thickness(&self, t_ox: f64) -> Option<OutOfRange> {
-        self.out_of_range(Quantity::OxideThickness, t_ox)
+        let bounds = self.bounds(Quantity::OxideThickness);
+        let widened = Bounds {
+            min: bounds.min.map(|lo| lo - lo.abs() * THICKNESS_REL_TOL),
+            max: bounds.max.map(|hi| hi + hi.abs() * THICKNESS_REL_TOL),
+        };
+        (!widened.contains(t_ox)).then_some(OutOfRange {
+            quantity: Quantity::OxideThickness,
+            value: t_ox,
+            bounds,
+        })
     }
 
     fn out_of_range(&self, quantity: Quantity, value: f64) -> Option<OutOfRange> {
@@ -741,6 +766,27 @@ mod tests {
             v.check_thickness(1.0e-9).map(|o| o.quantity),
             Some(Quantity::OxideThickness)
         );
+    }
+
+    #[test]
+    fn thickness_limits_tolerate_product_rounding() {
+        let limits = Bounds::new(Some(1.4e-9), Some(3.0e-9));
+        let v = Validity {
+            oxide_thickness: limits,
+            ..Validity::UNBOUNDED
+        };
+        // 3 * 1e-9 is one ulp above 3e-9 in binary floating point.
+        assert_ne!(3.0 * 1e-9, 3.0e-9);
+        assert!(v.check_thickness(3.0 * 1e-9).is_none());
+        assert!(v.check_thickness(14.0 * 1e-10).is_none());
+        assert!(v.check_thickness(3.0e-9 * (1.0 + f64::EPSILON)).is_none());
+        assert!(v.check_thickness(1.4e-9 * (1.0 - f64::EPSILON)).is_none());
+        for bad in [4.2e-9, 1.0e-9, 3.0e-9 * 1.001, 1.4e-9 * 0.999, f64::NAN] {
+            let out = v.check_thickness(bad).expect("outside the limits");
+            assert_eq!(out.bounds, limits);
+        }
+        // Bounds::contains itself stays exact.
+        assert!(!limits.contains(3.0 * 1e-9));
     }
 
     #[test]
