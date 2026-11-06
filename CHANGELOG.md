@@ -18,6 +18,11 @@ All notable changes to this project are recorded here. The format follows
   inside a segment are refused with a typed `ScheduleError`. The drive
   carries `|V|`; the polarity convention is `assumed`.
 
+- `frenkel::growth` and `frenkel::numerics::ode`: the progressive-growth law
+  `d ln G_BD / dt = alpha(T, V_spot)` (Palumbo et al. 2014, adapted per the
+  M5 design note), the single soft/progressive/hard regime rule, validity
+  flags, and a shared fixed-step RK4 stepper. The typeset check of the paper's
+  Eq. (3) is outstanding (recorded in `docs/data-provenance.md`).
 - `frenkel::stress` (M2): the constant-voltage and voltage-ramp stress
   modes of design note section 6, as `integrator::Stress` impls with a
   uniform field `V/t_ox` and an optional static current density. Closed-form
