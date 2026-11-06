@@ -7,6 +7,7 @@
 
 pub mod constants;
 pub mod fields;
+pub mod kinetics;
 pub mod numerics;
 pub mod parameter;
 pub mod rng;
