@@ -102,6 +102,17 @@ acceleration. Under the [abstract] mark no number is taken from it, so
 `frenkel::kinetics::one_over_e` ships no value of `G` and enters no thickness
 range or field limit (all `assumed`, supplied by the caller).
 
+Full-text attempt for #95, 2026-11-06: not obtained, so the mark stays
+[abstract]. The DOI resolves to the publisher's page (IEEE Xplore, document
+1484704), which is subscription access. The Unpaywall record for the DOI lists
+the article as closed (`oa_status: closed`, no open-access or repository
+copy). No unauthorised copy was sought and no number was taken from a
+secondary source. The heading, the field limit, the thickness range and any
+temperature dependence are therefore unchanged, `validity()` stays
+domain-only with an unbounded temperature, and `G` stays `assumed`. To close
+this out, someone with licensed access reads the paper and repeats the steps in
+#95; the acceptance criteria there still stand.
+
 - Equation: `TF = τ₀ · exp(G / E_ox)`, with `G` a field constant. The
   derivation in the paper ties it to the field dependence of the Fowler–Nordheim
   electron current through the oxide, so the law is a statement about the charge
