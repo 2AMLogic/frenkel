@@ -355,6 +355,69 @@ resolution that cannot exclude 1.752; agreement is not demonstrated.
 `docs/roadmap.md` restates M7's dimension criterion on this basis as a
 written decision.
 
+### 3.2 Reference search and the bond-counting screen (#192)
+
+**Step A: a read lattice reference.** A search on 2026-11-07 for an open
+square-lattice DLA or DBM study that reports `D` at 10^2 to 10^3 cells found
+nothing that can be read as such a source:
+
+- Loh, arXiv:1407.2586, **[read]** (section 3.1 above): lattice DLA, `D`
+  falls from 1.71 for small disk-shaped clusters towards 3/2 as anisotropy
+  takes over. It gives no value at 1000 cells or below, so it supports
+  neither 1.712 nor 1.752 at these sizes.
+- Somfai et al., arXiv:cond-mat/0210637, **[read]**: off-lattice; its
+  finite-size analysis is the one already used.
+- B. B. Mandelbrot, B. Kol and A. Aharony, arXiv:cond-mat/0109426: off-lattice
+  DLA, an effective dimension near 1.66 at intermediate gap sizes.
+  **[unchecked]**: only a search-result summary was seen, not the paper, so no
+  number is taken from it, and it is off-lattice in any case.
+- Witten and Sander (1983), Meakin (1983, 1987), Tolman and Meakin (1989) and
+  Evertsz (1990) stay **[unchecked]** (no open copy; section 3.1).
+
+**Step A result:** no open, read square-lattice source gives `D` at these
+sizes. The question "is the lattice dimension 1.712 or 1.752 at 1000 cells"
+has no published answer to compare against here.
+
+**Step B: screening a bond-counting weight.** The candidate weighs a cell by
+`n_f E`, with `n_f` its number of faces on the grown set or the seed (one
+weight per grown-free face), against the library's largest face field `E`.
+It lives only in `crates/frenkel/examples/m7_dbm_screen.rs`; the library
+rule, `DbmRecord` and the determinism tests are unchanged. Small clusters:
+rim radius 30, masses 20 to 100 (8 masses), 32 runs, seed 192001, `eta` = 1,
+the centre-of-mass ensemble-rms estimator of section 3.1.
+Regenerate with `cargo run --release --example m7_dbm_screen` (about
+1 minute on 2 threads; the output is byte-identical on 1 and 2 threads).
+
+```text
+Replay check: the largest-face arm reproduces the library's grown cells in 32 of 32 runs.
+
+| rule | `D` (ensemble rms, centre of mass) | SE_D | `R_M / R_gyr` (N = 25) | `R_M / R_gyr` (N = 50) | `R_M / R_gyr` (N = 100) |
+|---|---|---|---|---|---|
+| library (`dbm::run`) | 1.785 | 0.031 | 0.431 | 0.374 | 0.310 |
+| largest face (replay) | 1.785 | 0.031 | 0.431 | 0.374 | 0.310 |
+| bond counting | 1.849 | 0.038 | 0.491 | 0.400 | 0.306 |
+| off-lattice DLA (published fits) | 1.699 | range 1.673 to 1.719 | 0.264 | 0.218 | 0.181 |
+```
+
+The DLA fits are extrapolated below `N` = 66 here (section 3.1), so that row
+is indicative only.
+
+**Recommendation: do not adopt the bond-counting weight.** It does not move
+the model towards DLA. Its `D` is 0.064 higher (about 1.5 combined standard
+errors, so not resolved), and its `R_M / R_gyr` is higher at 25 and 50 cells
+and equal within what 32 runs can show at 100 (0.306 against 0.310). The
+largest-face rule stays.
+
+**What is concluded for M7.** The equal-size gap to off-lattice DLA is
+still **not explained**: finite size is ruled in but unresolved, anisotropy
+and the rim are ruled out (section 3.1), and the one cheap alternative weight
+tried here does not close it. The screen is 32 runs at 100 cells, so it
+excludes a large effect only. Whether the lattice `D_inf` is 1.712 or
+1.752 needs either a read lattice reference (none found) or the larger
+run (about 1300 runs at 1000 cells, near 4.4 hours on 16 threads) which
+needs an operator-approved budget and is filed as its own issue. M7 stays
+open.
+
 ## 4. What these checks do and do not show
 
 - The reference is an asymptotic, off-lattice value. The clusters here are

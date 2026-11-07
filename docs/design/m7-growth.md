@@ -240,6 +240,10 @@ provenance row when it first gets a value.**
   equations are used here; the model forms above are the usual statement of
   DBM, **[unchecked]** until they are re-derived and checked against the paper,
   which the implementation issue does before it uses them.
+- **Bond-counting weight (one weight per grown-free face).** Screened in
+  #192 (`crates/frenkel/examples/m7_dbm_screen.rs`, report section 3.2) and
+  not adopted. No read source states this form for DBM: **[unchecked]**. A
+  search on 2026-11-07 found no open source that could upgrade it.
 - A cell is a candidate only if its field is `≥ E_c` when a threshold is
   set; with finite `σ_ch`, the grown path is a conductor in the solve (the
   stencil solver, §2), so the field at the tip is reduced along the path.
