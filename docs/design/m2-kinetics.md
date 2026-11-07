@@ -14,9 +14,9 @@ paper itself. Marks are the shared citation marks of `CONTRIBUTING.md`
 | Item | Status |
 |---|---|
 | Bibliographic details (authors, journal, volume, pages, year) of all references in section 9 | Checked against Crossref records on 2026-11-05. They match. |
-| Equations and regimes in section 2 | Written from the standard form of each law. **Not yet compared with the paper text**, which the author of this draft could not open. Each is marked [unchecked], except where a law's issue has since read its source: section 2.1 [abstract] (#23), section 2.2 [abstract] (#90), section 2.3 [read] against Wu et al. (2002), corrected where they differ (#26), and section 2.4 [read] against Suñé and Wu (2004) (#28). Items still marked [unchecked] inside those sections stay so. |
+| Equations and regimes in section 2 | Written from the standard form of each law. **Not yet compared with the paper text**, which the author of this draft could not open. Each is marked [unchecked], except where a law's issue has since read its source: section 2.1 [read] against McPherson and Mogul (1998), whose full text confirmed the form #23 had re-derived (#96), section 2.2 [abstract] (#90), section 2.3 [read] against Wu et al. (2002), corrected where they differ (#26), and section 2.4 [read] against Suñé and Wu (2004) (#28). Items still marked [unchecked] inside those sections stay so. |
 | Section 4 trait sketch | Checked against sections 2, 5 and 6 by #22 and implemented as `frenkel::kinetics`; the as-built differences are listed at the end of section 4. Section 4 quotes no paper equation, so no citation mark changes. The marks of section 2 stay [unchecked] until each law's own issue reads its paper. |
-| Numerical parameter values | **Two are quoted,** each from a [read] paper: `n = 44` (Wu et al. 2002, Fig. 7 caption; section 2.3) and the exponent 38 of `ζ ∝ E_max^38` (Suñé and Wu 2004, Fig. 2 caption; section 2.4), with the validity limits of those two sections read or digitized from the same papers. Every other value is `assumed`. A value is entered only when someone has read it in the paper, with a `docs/data-provenance.md` row. |
+| Numerical parameter values | **Two are quoted,** each from a [read] paper: `n = 44` (Wu et al. 2002, Fig. 7 caption; section 2.3) and the exponent 38 of `ζ ∝ E_max^38` (Suñé and Wu 2004, Fig. 2 caption; section 2.4), with the validity limits of those two sections read or digitized from the same papers. Section 2.1 records McPherson and Mogul's (1998) `ΔH₀ = 1.15 eV` and `a = 7.2 e·Å` and the field and temperature range of the data they compare against (read from Figs. 9 and 10); the law stores none of these, and the range ships as an opt-in `Validity`. Every other value is `assumed`. A value is entered only when someone has read it in the paper, with a `docs/data-provenance.md` row. |
 
 Before any M2 implementation issue (section 8) starts, the reviewer or the
 implementer opens the cited paper and upgrades the [unchecked] marks for that law.
@@ -52,49 +52,88 @@ generation rate) **accelerates**, which matters in section 3.
 ### 2.1 Thermochemical E model
 
 Source: J. W. McPherson and H. C. Mogul, J. Appl. Phys. 84, 1513 (1998),
-doi:10.1063/1.368217. [abstract] The full text could not be opened when #23
-implemented the law (publisher access refused, no open-access copy); only the
-Crossref abstract was read. Implementation: `frenkel::kinetics::thermochemical_e`.
+doi:10.1063/1.368217. [read] The full text (pp. 1513–1523, with the appendix
+and references) was read for #96 from a licensed copy supplied by the
+operator. Earlier attempts to obtain it (#23, #96 first and second passes,
+2026-11-06) found it closed access: the publisher page offers the abstract
+only, and Unpaywall lists no open copy. Implementation:
+`frenkel::kinetics::thermochemical_e`.
 
-- Equation: `TF = A · exp(−γ E_ox) · exp(ΔH₀ / kT)`, with `γ = p_eff / kT`
-  where `p_eff` is an effective dipole moment, and `ΔH₀` an activation
-  enthalpy for bond breakage. The field acting on a dipole is the local field
-  (the paper relates it to `E_ox` by a Clausius–Mossotti-type factor).
-  [re-derived] from the mechanism the abstract states (dipole-field coupling
-  lowers the activation energy of thermal bond breakage):
-  `ΔH(E_ox) = ΔH₀ − p₀ L E_ox`, `p_eff = p₀ L`, `E_loc = L E_ox`. The exact
-  local-field relation the paper uses is still [unchecked]. No equation
-  number is recorded, since the paper text was not read.
-- Temperature dependence: Arrhenius in `ΔH₀`, plus the temperature
-  dependence of `γ` through `1/kT` (the field and temperature terms do not
-  separate). The abstract states both trends for one defect type: `γ` goes as
-  `1/T`, and the activation energy falls linearly with field. [abstract] It
-  also states that a mixture of defect types can give a nearly
-  temperature-independent `γ` and a field-independent `ΔH`; the
-  implementation models one defect type only.
-- Regime: described by the paper as the **low-field** description of
-  intrinsic breakdown in SiO₂. The field range and thickness range in which it
-  was tested are to be copied from the paper. [unchecked]
+- Equation, as the paper writes it. The local field is
+  `E_loc = E_ox + L(P/ε₀) = (1 + Lχ) E_ox` (Eq. (7)), with `L` the Lorentz
+  factor, 1/3 for cubic symmetry and "generally assumed for SiO₂", and `χ`
+  the electric susceptibility, 2.9 (p. 1515); hence
+  `E_loc = ((3 + χ)/3) E_ox` (Eq. (18)). The activation enthalpy of Si–Si
+  bond breakage at an oxygen vacancy is lowered by the permanent-dipole
+  energy, `ΔH = ΔH₀ − p E_loc` with `p = 3(z*e)(1.2 Å)` (Eqs. (20), (21)).
+  The induced-dipole term `½αE_loc²` of Eqs. (19)–(20) is dropped, shown to
+  be below 1 % of `p E_loc` at 10 MV/cm (Eq. (22)). First-order breakage
+  `dN/dt = −kN` (Eq. (23)) with `k = ν₀ exp(−(ΔH₀ − a E_ox)/kT)` and
+  effective dipole moment `a = (1 + Lχ) p` (Eq. (24)) gives
+  `TF = ln(1/f_c)/k` (Eq. (25)), and so
+  `TF = A₀ exp[(ΔH₀ − a E_ox)/kT]` (Eq. (27)). The field acceleration
+  parameter is `γ = a/kT` (Fig. 10; Eq. (38) for one defect type). [read]
+- **Agreement with the implementation.** The #23 law, [re-derived] from the
+  abstract as `ΔH(E_ox) = ΔH₀ − p₀ L E_ox`, `p_eff = p₀ L`,
+  `E_loc = L E_ox`, is the paper's law: `p₀` is the paper's `p`, `p_eff` its
+  `a`, and `A` its `A₀ = ln(1/f_c)/ν₀`. Neither the code nor the tests had
+  to change. One naming difference is documented, not changed: the code's
+  `L` is the paper's whole factor `1 + Lχ`, not its Lorentz factor `L`. With
+  `χ = κ − 1` (the paper uses `ε_r = 3.9`, Eq. (8), and `χ = 2.9`) the
+  paper's relation is `1 + χ/3 = (2 + κ)/3`, the [textbook] Lorentz
+  relation; 1.967 for SiO₂.
+- Values in the paper, for the Si–Si bond of an oxygen vacancy (Eq. (27)
+  and p. 1518). `z* ≈ 1`, justified as Si–O being very polar; note that the
+  paper's own estimate from Eq. (5) is `Z* = 0.7` (p. 1515), and Eq. (27)
+  does not use it. `ΔH₀ = 1.15 eV` per bond, "estimated from the average
+  Si–Si binding energy from bulk samples" and given as 450 kJ/mole (its
+  Ref. 25, K. Ralls, T. Courtney and J. Wulff, *Introduction to Materials
+  Science and Engineering*, Wiley 1976, p. 38 [unchecked]). The two figures
+  do not convert into each other directly: 450 kJ/mol is 4.66 eV, about four
+  times 1.15 eV; the paper does not show the step. `a = 7.2 e·Å`, from
+  `3 × 1.2 e·Å × 2` (Fig. 10), that is with `(3 + χ)/3` rounded to 2; the
+  unrounded factor gives 7.08 e·Å. The paper stresses that no parameter was
+  optimized against the data. [read] Provenance rows record these; the law
+  still stores none of them.
+- Temperature dependence: Arrhenius in `ΔH₀`, plus `γ ∝ 1/T`; the field and
+  temperature terms do not separate. For one defect type, `ΔH` falls
+  linearly with `E_ox` (Eq. (21), Fig. 9) and `γ` goes as `1/T` (Fig. 10).
+  [read]
+- Defect mixing, not implemented: with several disturbed-bond types `j`,
+  each with its own `(ΔH₀)_j` and `a_j = p_j(1 + L_j χ)` (Eqs. (28), (29)),
+  the effective `γ_eff` and `(ΔH)_eff` are rate-weighted averages
+  (Eqs. (30)–(40)), with populations quenched in at the growth temperature
+  (Eq. (41)). Two-state mixing gives a nearly temperature-independent `γ`
+  and a field-independent `ΔH` over part of the range (Figs. 12–15;
+  mixing parameter `η`, Eqs. (43), (44)). The paper's two-state examples are
+  `a₂ = 3.0 e·Å`, `(ΔH₀)₂ = 1.25 eV`, `a₁ = 6.8 e·Å`, `(ΔH₀)₁ = 1.7 eV`
+  (Figs. 12, 13), and a fit to Suehle and Chaparala's data (its Ref. 27;
+  the Fig. 14 legend says "Ref. 25", which looks like a misprint) with
+  `a₂ = 7.4 e·Å`, `(ΔH₀)₂ = 1.3 eV`, `a₁ = 13.0 e·Å`, `(ΔH₀)₁ = 1.95 eV`,
+  `T_growth = 850 °C`. The implementation is one defect type; these values
+  are not entered. [read]
+- Regime and validity. The paper ran no experiment of its own. It compares
+  Eq. (27) with M. Kimura's TDDB data (IRPS 1997, p. 190, its Ref. 15)
+  [secondhand] in Figs. 9 and 10. As reported there, those data span about
+  9 to 11 MV/cm (three points, read from Fig. 9, ±0.2 MV/cm) and 298 to
+  398 K (three points at `1000/T` ≈ 3.37, 2.88, 2.51, read from Fig. 10,
+  ±0.03, about ±3 K). The model points beside them reproduce
+  `1.15 eV − 7.2 e·Å·E` at 9, 10 and 11 MV/cm and `7.2 e·Å/kT` at 298, 348
+  and 398 K, which confirms both readings. The paper states **no oxide
+  thickness** for these data, so none is entered. Its introduction calls
+  `≤ 10 MV/cm` "low field" for the E model in general; that is a regime
+  label, not a tested range. The cited range ships as
+  `thermochemical_e::FIGS_9_10_VALIDITY`, applied through
+  `ThermochemicalE::with_validity`; the default validity remains the form's
+  own (`0 ≤ E_ox ≤ ΔH₀ / p_eff`, `T > 0`). One provenance row per bound.
 - Parameters: `A` (prefactor, calibrated, `assumed` until fitted), `ΔH₀`,
-  `p_eff`, the local-field factor (dielectric constant). None quoted here.
-  The implementation takes `λ_ref`, `E_ref`, `T_ref`, `ΔH₀`, `p₀` and `L` from
-  the caller, so the law holds no numbers; its default validity is only what
-  the form imposes (`0 ≤ E_ox ≤ ΔH₀ / p_eff`, `T > 0`), and the paper's tested
-  field, temperature and thickness ranges remain to be copied in.
-- Does not fit: not a current-driven law. It has no oxide-current input.
-
-Full-text attempt for #96, 2026-11-06: not obtained, so the mark stays
-[abstract]. The DOI resolves to the publisher's page (AIP Publishing), which
-refuses a direct request (HTTP 403) and offers the abstract only; the PDF needs
-purchase or institutional sign-in. The Unpaywall record for the DOI lists the
-article as closed (`oa_status: closed`, no open-access or repository copy), and
-a title-and-author search found no author manuscript. No unauthorised copy was
-sought and no number was taken from a secondary source. The equation numbers,
-the local-field relation and the tested field, temperature and thickness
-ranges are therefore still [unchecked]; `ThermochemicalE::with_validity` keeps
-its form-imposed default, and `data-provenance.md` gains no row for `L` or for
-a validity bound. To close this out, someone with licensed access reads the
-paper and repeats the steps in #96; the acceptance criteria there still stand.
+  `p₀` and `L`. The implementation takes `λ_ref`, `E_ref`, `T_ref`, `ΔH₀`,
+  `p₀` and `L` from the caller, so the law holds no numbers; a caller using
+  the paper's values cites them under the key `doi:10.1063/1.368217`.
+- Polarity: the paper treats the field magnitude and makes no statement that
+  the rate depends on its sign (section 6).
+- Does not fit: not a current-driven law. It has no oxide-current input. The
+  paper argues that field, not current, drives low-field TDDB (Summary).
 
 ### 2.2 1/E (anode hole injection) model
 
@@ -547,10 +586,14 @@ what each source says about it, checked 2026-11-06.
   polarity-dependent; the `|V|` convention is **consistent with, not confirmed by**
   the source, and stays `assumed` for any polarity other than the one `n = 44`
   was read for.
-- *Thermochemical E model (2.1).* McPherson and Mogul (1998) is [abstract]. Its
-  full text was not obtainable (see section 2.1, #96, 2026-11-06). Polarity not
-  checkable from the source; remains `assumed`. Nothing is inferred from the
-  abstract.
+- *Thermochemical E model (2.1).* McPherson and Mogul (1998) is [read] (#96).
+  The paper works with the field magnitude `E_ox = V_ox / t_ox` (Fig. 4) and
+  makes no statement that the rate depends on the field's sign or on which
+  electrode injects. In its mechanism one half of the O₃≡Si–Si≡O₃ pair is
+  antiparallel to the local field (Fig. 7(a), Eqs. (19), (20)); that this
+  holds for either sign is this note's reading, not the paper's statement.
+  Outcome: the `|V|` convention is **consistent with, not confirmed by** the
+  source, and stays `assumed`.
 - *Hydrogen release (2.4).* See section 2.4: `|V|` equals the electron energy
   only for the accumulation polarity. Not re-derived here.
 
@@ -559,8 +602,8 @@ carry the sign through `Drive`. The only law with a recorded polarity
 restriction is 2.4, and it is already stated there. No number was taken, so
 `docs/data-provenance.md` changes no row. The `assumed` note in
 `crates/frenkel/src/stress/schedule.rs` (#61) says that the check was made on
-2026-11-06, found no polarity statement for the power law, and was not possible
-for the E model.
+2026-11-06, found no polarity statement for the power law, and (after #96 read
+the full text) none for the E model either.
 
 ## 7. Extrapolation to use conditions
 
@@ -640,7 +683,8 @@ checked against the papers (section 0).
 
 - J. W. McPherson and H. C. Mogul, "Underlying physics of the thermochemical E
   model in describing low-field time-dependent dielectric breakdown in SiO₂
-  thin films," J. Appl. Phys. 84, 1513 (1998).
+  thin films," J. Appl. Phys. 84, 1513 (1998). Full text read for #96
+  (section 2.1).
 - I. C. Chen, S. Holland and C. Hu, "Electrical breakdown in thin gate and
   tunneling oxides," IEEE Trans. Electron Devices 32, 413 (1985).
 - E. Y. Wu and J. Suñé, "Power-law voltage acceleration: a key element for

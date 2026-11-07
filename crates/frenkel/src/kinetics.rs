@@ -341,8 +341,9 @@ pub struct Validity {
     pub current_density: Bounds,
     /// Temperature, K.
     pub temperature: Bounds,
-    /// Oxide thickness, m. Each of the four papers states a thickness range
-    /// (note, section 2); it is checked with [`Validity::check_thickness`].
+    /// Oxide thickness, m. Most of the M2 papers state a thickness range
+    /// (note, section 2; McPherson and Mogul 1998 do not); it is checked
+    /// with [`Validity::check_thickness`].
     pub oxide_thickness: Bounds,
 }
 

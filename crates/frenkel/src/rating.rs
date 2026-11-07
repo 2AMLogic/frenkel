@@ -91,9 +91,11 @@
 //! Each found rating carries every entry of the drive at its peak bias, and
 //! the oxide thickness, that lies outside the law's
 //! [`Validity`](crate::kinetics::Validity), and it still carries the value.
-//! [`Law::bounds_read`] records whether the bounds were read from the law's
-//! paper: for the E model and 1/E they were not, so "no flag" there means
-//! "no bound known", as in #31.
+//! [`Law::bounds_read`] records whether the law is checked against bounds
+//! read from its paper: for the E model and 1/E it is not, so "no flag"
+//! there means "no bound applied", as in #31. (The E model's paper is
+//! \[read\] and its compared range is read, but the anchored law keeps the
+//! form's own limit; see [`Law::bounds_read`].)
 //!
 //! # The laws
 //!
@@ -266,7 +268,7 @@ pub struct Rating {
     /// As [`Outcome::out_of_range`].
     pub out_of_range: Vec<OutOfRange>,
     /// [`Law::bounds_read`]: whether "no flag" means "inside the paper's
-    /// range" (true) or "no bound known" (false).
+    /// range" (true) or "no bound applied" (false).
     pub bounds_read: bool,
 }
 
@@ -988,8 +990,10 @@ pub fn render_markdown(rows: &[Row]) -> String {
          with `beta` independent of the schedule and the same oxide and temperature \
          throughout; for hydrogen release the current is the assumed `J(V)` of the \
          comparison anchor. Only `n = 44` is sourced: the E-model and 1/E constants and \
-         `J ~ V^6` are the anchor's assumptions. The E-model and 1/E validity bounds are \
-         unread, so a cell without **OUT** in those columns means \"no bound known\".\n"
+         `J ~ V^6` are the anchor's assumptions. No paper validity bounds are applied to \
+         the E model (its compared range is read but not applied to the anchored law) or \
+         to 1/E (its bounds are unread), so a cell without **OUT** in those columns means \
+         \"no bound applied\".\n"
     );
     s.push_str(
         "Rated peak bias (V) per law; **OUT** marks a value outside the law's `Validity` \

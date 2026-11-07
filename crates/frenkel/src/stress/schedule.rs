@@ -101,8 +101,9 @@
 //! \[read\] makes no statement that `n` or the voltage acceleration depends
 //! on polarity, so the convention is consistent with the source but not
 //! confirmed by it. For the thermochemical E model, McPherson and Mogul
-//! (1998) is \[abstract\] and its full text could not be obtained, so the
-//! check was not possible. Hydrogen release reads `|V|` from its own source
+//! (1998) \[read\] (#96) work with the field magnitude and make no
+//! statement that the rate depends on its sign, so the convention is again
+//! consistent with the source but not confirmed by it. Hydrogen release reads `|V|` from its own source
 //! ([`crate::kinetics::hydrogen_release`]), where `|V|` is the electron
 //! energy only for the accumulation polarity (design note, section 2.4). No
 //! source makes a law polarity-dependent, so the sign is not carried
