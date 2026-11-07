@@ -49,6 +49,7 @@ use crate::dbm_stats::{
     DimensionEstimate, FourfoldHarmonic, GyrationCentre, GyrationWindow, LocalDimensions,
     MonotoneCheck, Proportion, RmsDimension, SizeExtrapolation, StatsError, Z_95,
 };
+use crate::numerics::line_fit;
 use crate::numerics::stencil::{Grid, Settings};
 use crate::parameter::{Parameter, Source};
 
@@ -600,14 +601,7 @@ pub fn dla_effective_dimension(
             }
         })
         .collect();
-    let n = ln_n.len() as f64;
-    let (mx, my) = (ln_n.iter().sum::<f64>() / n, ln_r.iter().sum::<f64>() / n);
-    let (mut sxy, mut sxx) = (0.0, 0.0);
-    for (x, y) in ln_n.iter().zip(&ln_r) {
-        sxy += (x - mx) * (y - my);
-        sxx += (x - mx) * (x - mx);
-    }
-    sxx / sxy
+    line_fit(&ln_n, &ln_r).map_or(f64::NAN, |f| 1.0 / f.slope)
 }
 
 /// The range of [`dla_effective_dimension`] when each coefficient of

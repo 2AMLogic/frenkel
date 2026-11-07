@@ -135,6 +135,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::dbm::{self, DbmError, DbmRecord, DbmSpec};
+use crate::numerics::line_fit;
 use crate::numerics::stencil::Grid;
 use crate::rng::{self, TooManySamples};
 
@@ -659,18 +660,11 @@ impl DimensionEstimate {
     }
 }
 
-/// The least-squares slope of `y` on `x`, summed in order.
+/// The least-squares slope of `y` on `x` ([`line_fit`]). Every caller fits at
+/// least two distinct abscissae, so the degenerate `None` is unreachable; it
+/// maps to NaN so that it could not pass unnoticed.
 fn ols_slope(x: &[f64], y: &[f64]) -> f64 {
-    let n = x.len() as f64;
-    let mx = x.iter().sum::<f64>() / n;
-    let my = y.iter().sum::<f64>() / n;
-    let mut sxy = 0.0;
-    let mut sxx = 0.0;
-    for (a, b) in x.iter().zip(y) {
-        sxy += (a - mx) * (b - my);
-        sxx += (a - mx) * (a - mx);
-    }
-    sxy / sxx
+    line_fit(x, y).map_or(f64::NAN, |f| f.slope)
 }
 
 /// The radius-of-gyration estimate of the fractal dimension over `records`
