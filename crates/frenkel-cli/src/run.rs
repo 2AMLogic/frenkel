@@ -290,6 +290,11 @@ fn run_integrator(
                     .collect(),
             ),
         ),
+        // A sample with no breakdown is censored at the stress end time. An
+        // open-ended stress whose rate stays zero (a rest at 0 V, a constant
+        // 0 V) ends at `f64::INFINITY`: the sample never breaks down, and
+        // the cell is `inf` with `censored = true`, the documented encoding
+        // (docs/design/m6-cli.md, Output).
         (
             "t_BD",
             Column::Float(results.iter().map(|r| r.t_bd.unwrap_or(end)).collect()),

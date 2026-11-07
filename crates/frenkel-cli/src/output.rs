@@ -3,6 +3,11 @@
 //! Floats are written shortest-round-trip (serde_json's `ryu` formatting in
 //! the JSON, `{:e}` in the CSV), never with fixed precision, so reading a
 //! value back gives the same bits.
+//!
+//! The CSV's one non-finite value is `t_BD = inf` on a `censored = true` row:
+//! a sample that never breaks down under an open-ended stress. Every number
+//! in the JSON is finite; it has no per-sample `t_BD`, and its only `null`
+//! is an absent `uncertainty`.
 
 use std::fmt::Write as _;
 
@@ -212,7 +217,8 @@ pub enum Column {
     Index(Vec<u32>),
     /// Integer count.
     Count(Vec<u32>),
-    /// Float, written shortest-round-trip.
+    /// Float, written shortest-round-trip (`{:e}`); positive infinity is
+    /// written `inf`.
     Float(Vec<f64>),
     /// Float that a sample may not have; an empty cell when absent.
     OptionalFloat(Vec<Option<f64>>),
@@ -290,7 +296,9 @@ impl Report {
     ///
     /// # Panics
     ///
-    /// Never in practice: every value is finite by construction.
+    /// Never: serialising these types to a `String` cannot fail. Every float
+    /// in the summary is finite (inputs are checked finite on reading, and
+    /// no per-sample `t_BD` is in it), so none is written as `null`.
     #[must_use]
     pub fn summary_json(&self) -> String {
         let mut s = serde_json::to_string_pretty(&self.summary).expect("summary serialises");

@@ -83,7 +83,8 @@ two-conductor stack M2 runs. `start` is the bias (V) at the segment start;
 rate, and with neither it is held at `start`. `duration` (s) is required on
 every segment but the last, which without it runs until breakdown (the
 library's open-ended segment). Writing "open-ended" as an absent key, not
-`inf`, keeps every reported value finite. Current compliance is not an input
+`inf`, keeps every input value finite; the one non-finite output is the
+`t_BD = inf` of a sample that never breaks down (Output, below). Current compliance is not an input
 key: the library carries it inert in M2.
 
 A key that belongs to another law or mode is refused, and so is a missing
@@ -140,11 +141,22 @@ Columns a section does not produce are absent, not blank.
   breakdown is a row with `censored` = `true`, never dropped or blanked.
 - Integrator: `sample,defects,N_BD,t_BD,Q_BD,censored`, with `Q_BD` present
   only when the stress sets a current density. `N_BD` is `defects` over the
-  lattice volume, as for percolation. A sample that did not break down
-  before the stress ended (a finite schedule) has `censored` = `true`, `t_BD`
-  equal to the stress end time (where observation stopped, the Weibull
-  convention above) and `defects` at that time; its `Q_BD` cell is empty,
-  since the library reports no charge without breakdown.
+  lattice volume, as for percolation. A sample with no breakdown has
+  `censored` = `true`, `defects` at the end of observation and an empty
+  `Q_BD` cell, since the library reports no charge without breakdown. Its
+  `t_BD` is the stress end time, where observation stopped (the Weibull
+  convention above). Under a stress with a finite end (a schedule whose last
+  segment has a `duration`) that is a finite time. Under an open-ended
+  stress (`constant_voltage`, `voltage_ramp`, a schedule whose last segment
+  has no `duration`) the end time is infinite, and a sample can still fail
+  to break down: the rate can stay zero for good, as in a schedule that
+  ends resting at 0 V, or a constant 0 V. Such a sample never breaks down,
+  and the row says so: `censored` = `true`, `t_BD` = `inf`. `inf` is the
+  only non-finite value the CSV can hold; Rust's `str::parse`, Python's
+  `float` and numpy all read it as positive infinity. Such a row cannot go
+  into a Weibull fit: no Weibull law survives to infinite time with nonzero
+  probability, and `[weibull].samples` refuses a non-finite value. To fit,
+  end the stress at a finite time, so the sample is censored there.
 - `[stack]` has no per-sample rows. A run with no per-sample rows writes no
   `samples.csv`.
 
@@ -160,13 +172,21 @@ typed is not a calibration the library can vouch for. `out_of_range` lists
 each quantity the library found outside the law's validated range in any
 sample, once, as the library's message.
 
+`summary.json` carries no per-sample values, so no `t_BD`: a sample that
+never breaks down shows there only as the gap between `broken_down` and
+`samples`. Every number in `summary.json` is finite. Input values are
+checked finite on reading, and the stack solution of finite, valid layers is
+finite. JSON has no infinity (serde_json would write a non-finite `f64` as
+`null`), so this is part of the contract: a `null` in `summary.json` is only
+ever an absent `uncertainty`, never a non-finite number. A test pins it
+on the never-breaks-down runs above.
+
 Floats are written shortest-round-trip (serde_json in the JSON, `{:e}` in the
 CSV), never fixed-precision, so a correctly rounding reader gets the same
 bits back. The tests compare the CSV values with the library's `N_BD`,
-`t_BD` and `Q_BD`, and the JSON stack fields with `solve_stack`, by
-`f64::to_bits`, reading the text with Rust's `str::parse`. (serde_json's
-default float parser is not correctly rounding and can be one ulp off; the
-writer is exact.)
+`t_BD` and `Q_BD` by `f64::to_bits`, read with Rust's `str::parse`, and the
+JSON stack fields with `solve_stack`, read through `serde_json::Value` with
+serde_json's `float_roundtrip` feature (a correctly rounding parser).
 
 ## Provenance of input values
 

@@ -387,17 +387,45 @@ fn stack_cli_matches_solve_stack() {
                     .collect::<Vec<_>>()
             )
         );
-        // Through the JSON text too: shortest round-trip keeps every bit.
-        // The numbers are read with `str::parse`, which rounds correctly;
-        // serde_json's default float parser can be one ulp off.
-        let text = report.summary_json();
-        let start = text.find("\"field\": [").unwrap() + "\"field\": [".len();
-        let end = start + text[start..].find(']').unwrap();
-        let fields_json: Vec<u64> = text[start..end]
-            .split(',')
-            .map(|c| c.trim().parse::<f64>().unwrap().to_bits())
+        // Through the JSON text too, read as a consumer would: shortest
+        // round-trip keeps every bit, and serde_json's `float_roundtrip`
+        // parser (enabled for the tests) rounds correctly.
+        let json: serde_json::Value = serde_json::from_str(&report.summary_json()).unwrap();
+        let stack = &json["stack"];
+        let floats = |v: &serde_json::Value| {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x.as_f64().unwrap().to_bits())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(floats(&stack["field"]), b(&want.field));
+        assert_eq!(floats(&stack["voltage_drop"]), b(&want.voltage_drop));
+        assert_eq!(
+            stack["capacitance_per_area"].as_f64().unwrap().to_bits(),
+            want.capacitance_per_area.to_bits()
+        );
+        let iface_json: Vec<u64> = stack["interface_field"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|f| {
+                [
+                    f["below"].as_f64().unwrap().to_bits(),
+                    f["above"].as_f64().unwrap().to_bits(),
+                ]
+            })
             .collect();
-        assert_eq!(fields_json, b(&want.field));
+        assert_eq!(
+            iface_json,
+            iface(
+                &want
+                    .interface_field
+                    .iter()
+                    .map(|f| (f.below, f.above))
+                    .collect::<Vec<_>>()
+            )
+        );
     };
     let layers = [Layer::new(1.0e-9, 3.9), Layer::new(2.0e-9, 22.0)];
     check(&example("stack.toml"), &layers, 1.5, &[]);
@@ -507,6 +535,63 @@ fn a_sample_stopped_before_breakdown_is_censored_at_the_stress_end() {
         &format!("{sched}\ncurrent_density = 1.0"),
     );
     let csv = run_text(&text).unwrap().samples_csv();
+    assert!(column(&csv, "Q_BD").iter().all(String::is_empty));
+}
+
+/// Every `null` in `summary.json` is an absent `uncertainty`: no float in it
+/// was non-finite (serde_json writes a non-finite `f64` as `null`).
+fn assert_summary_has_no_non_finite_number(json: &serde_json::Value, path: &str) {
+    match json {
+        serde_json::Value::Null => assert!(
+            path.ends_with(".uncertainty"),
+            "null at {path}: a non-finite number in summary.json"
+        ),
+        serde_json::Value::Number(n) => {
+            assert!(n.as_f64().is_some_and(f64::is_finite), "{path}: {n}");
+        }
+        serde_json::Value::Array(a) => {
+            for (i, v) in a.iter().enumerate() {
+                assert_summary_has_no_non_finite_number(v, &format!("{path}[{i}]"));
+            }
+        }
+        serde_json::Value::Object(o) => {
+            for (k, v) in o {
+                assert_summary_has_no_non_finite_number(v, &format!("{path}.{k}"));
+            }
+        }
+        serde_json::Value::Bool(_) | serde_json::Value::String(_) => {}
+    }
+}
+
+#[test]
+fn a_sample_that_never_breaks_down_is_censored_at_infinity() {
+    // Under an open-ended stress whose rate stays zero the sample never
+    // breaks down: `t_BD = inf`, `censored = true` (docs/design/m6-cli.md).
+    // Stress for 1 ps, then rest at 0 V for good: the power law's rate is 0
+    // at E = 0.
+    let rest = "mode = \"schedule\"\ntemperature = 300.0\ncurrent_density = 1.0\n\
+                segments = [{ duration = 1.0e-12, start = 4.0 }, { start = 0.0 }]";
+    // A constant 0 V.
+    let zero = "mode = \"constant_voltage\"\nvoltage = 0.0\ntemperature = 300.0";
+    for stress in [rest, zero] {
+        let report = run_text(&with_law_and_stress("law = \"power_law\"", stress)).unwrap();
+        let csv = report.samples_csv();
+        let t_bd = column(&csv, "t_BD");
+        assert!(t_bd.iter().all(|c| c == "inf"), "{stress}\n{csv}");
+        assert!(t_bd
+            .iter()
+            .all(|c| c.parse::<f64>().unwrap() == f64::INFINITY));
+        assert!(column(&csv, "censored").iter().all(|c| c == "true"));
+        // In the JSON it is only the count: valid JSON, every number finite.
+        let json: serde_json::Value = serde_json::from_str(&report.summary_json()).unwrap();
+        assert_eq!(json["integrator"]["broken_down"], 0);
+        assert_eq!(json["integrator"]["samples"], 8);
+        assert_summary_has_no_non_finite_number(&json, "summary");
+    }
+    // The rest schedule sets a current density: no breakdown, no charge.
+    let csv = run_text(&with_law_and_stress("law = \"power_law\"", rest))
+        .unwrap()
+        .samples_csv();
     assert!(column(&csv, "Q_BD").iter().all(String::is_empty));
 }
 
