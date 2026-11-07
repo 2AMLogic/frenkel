@@ -491,3 +491,51 @@ fn the_n_conductor_map_is_bit_identical_across_thread_counts() {
     });
     assert!(out.iter().any(|v| *v > 0.0));
 }
+
+/// `scales_linearly` (the precondition of `integrator::Problem::with_fields`)
+/// holds for neutral floating plates and one non-zero driven potential, and
+/// fails for a charged plate or a second non-zero driven potential.
+#[test]
+fn scales_linearly_flags_charged_plates_and_second_biases() {
+    assert!(floating_plate(0.0).scales_linearly());
+    assert!(!floating_plate(0.01).scales_linearly());
+    let mid = |v3| {
+        multi_electrode_map(&stack(N, &EPS, V, vec![(1, Conductor::driven("mid", v3))])).unwrap()
+    };
+    assert!(mid(0.0).scales_linearly());
+    assert!(!mid(0.3).scales_linearly());
+
+    // The `true` case is what it claims: doubling the one bias doubles
+    // every cell field (rounding level, the problem is exactly 1-D).
+    let neutral = floating_plate(0.0);
+    let doubled = multi_electrode_map(&stack(
+        N,
+        &EPS,
+        2.0 * V,
+        vec![(1, Conductor::floating("plate", 0.0))],
+    ))
+    .unwrap();
+    for (a, b) in neutral.as_slice().iter().zip(doubled.as_slice()) {
+        if let (Some(a), Some(b)) = (a, b) {
+            assert!(close(*b, 2.0 * a, 1e-9));
+        }
+    }
+    // And the `false` case fails it: a charged plate does not double.
+    let q = 0.01 * area(N);
+    let charged = |v| {
+        multi_electrode_map(&stack(
+            N,
+            &EPS,
+            v,
+            vec![(1, Conductor::floating("plate", q))],
+        ))
+        .unwrap()
+    };
+    let (one, two) = (charged(V), charged(2.0 * V));
+    let c0 = layer(one.lattice(), 0)[0];
+    assert!(!close(
+        two.get(c0).unwrap(),
+        2.0 * one.get(c0).unwrap(),
+        1e-3
+    ));
+}

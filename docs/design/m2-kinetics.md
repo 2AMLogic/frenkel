@@ -521,8 +521,30 @@ cell. A map of a linear electrostatic problem scales with the applied
 voltage, so it is read as the field at the stress's field at `t = 0`,
 `E_ref`, and cell `i` reads the stress's drive with its field `E(t)`
 replaced by `E(t) · E_i / E_ref`: only the voltage scale varies in time, not
-the shape (M3, `docs/design/m3-fields.md`, "Decision"). The cases follow
-section 5.4:
+the shape (M3, `docs/design/m3-fields.md`, "Decision").
+
+**Limit.** The rescaling is exact only when every cell field is
+proportional to the stress's one applied voltage: every driven potential of
+the map's problem follows the stress and every floating conductor is
+uncharged. The two-electrode `CellFields` always satisfies this. A
+`MultiElectrodeMap` (#57) does not in two cases:
+
+- a floating conductor with net charge `Q_F != 0`: by superposition the
+  field is affine in `V`, `E_i = a_i V + b_i Q_F`, not linear;
+- several driven electrodes whose potentials do not all follow the stress,
+  for example a fixed gate bias beside a ramped drain.
+
+Such a map is valid only while the stress stays at `E_ref`. For any other
+`E(t)` (a step, a ramp, a state-dependent stress) every cell field is wrong,
+and `with_fields`, which receives only the slice, cannot refuse it. The
+written caveat is the guard, with one cheap check:
+`MultiElectrodeMap::scales_linearly()` reports `true` when no floating
+conductor is charged and at most one driven conductor is at a non-zero
+potential, and callers check it before passing the map. It is conservative:
+several driven potentials that are all meant to follow the stress are
+reported `false`. Re-solving the map at each time step is M4's.
+
+The cases follow section 5.4:
 
 1. **Uniform dielectric field `E_u`.** Every dielectric cell shares the
    clock, which reads the field `E(t) · E_u / E_ref`. For `E_u = E_ref` the
@@ -545,7 +567,9 @@ section 5.4:
    voltage-driven law). `Path::PerCellHazards` of 5.4 case 2, with each
    cell reading its own field and temperature, under a piecewise-constant
    stress that is not state-dependent; refused with
-   `IntegratorError::NonUniformField` otherwise (5.4 case 3).
+   `IntegratorError::NonUniformField` otherwise (5.4 case 3). Only the field
+   is scaled per cell, so under a voltage-driven law every dielectric cell
+   sees the same voltage, and the map only removes the conductor cells.
 
 Validity is checked with the drive's field scaled by the lowest and highest
 `E_i / E_ref`, at the same points as before. One helper,

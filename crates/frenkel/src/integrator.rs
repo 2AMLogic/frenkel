@@ -162,12 +162,27 @@
 //! (V/m), `None` for a conductor cell: the `as_slice()` of a
 //! [`crate::fieldmap::CellFields`] or a
 //! [`crate::fieldmap::multi_electrode::MultiElectrodeMap`]. The map is
-//! linear in the applied voltage, so it is read as the field at the
-//! stress's field at `t = 0`, `E_ref`, and cell `i` reads the stress's drive
-//! with its field `E(t)` replaced by `E(t) · E_i / E_ref` (only the voltage
-//! scale varies in time; the shape of the field does not). Design:
-//! `docs/design/m2-kinetics.md`, section 5.5. The cases mirror those of the
-//! temperature, chosen once, never silently:
+//! read as the field at the stress's field at `t = 0`, `E_ref`, and cell `i`
+//! reads the stress's drive with its field `E(t)` replaced by
+//! `E(t) · E_i / E_ref` (only the voltage scale varies in time; the shape of
+//! the field does not). Design: `docs/design/m2-kinetics.md`, section 5.5.
+//!
+//! **Limit: the map must scale with the one applied voltage.** That
+//! rescaling is exact only if every cell field is proportional to the
+//! stress's voltage: every driven potential follows the stress and every
+//! floating conductor is uncharged. A two-electrode
+//! [`crate::fieldmap::CellFields`] always is. A
+//! [`crate::fieldmap::multi_electrode::MultiElectrodeMap`] is not when a
+//! floating conductor carries a net charge `Q_F != 0` (the field is then
+//! affine, `a_i V + b_i Q_F`) or when several driven electrodes have
+//! potentials that do not all follow the stress (a fixed gate bias beside a
+//! ramped drain). Such a map is valid only while the stress stays at
+//! `E_ref`; for any other `E(t)` every cell field is wrong, and nothing
+//! here can tell, since only the slice is passed. Check
+//! [`crate::fieldmap::multi_electrode::MultiElectrodeMap::scales_linearly`]
+//! first. Re-solving the map per time step is M4's.
+//!
+//! The cases mirror those of the temperature, chosen once, never silently:
 //!
 //! - **Uniform dielectric field** (every `E_i` equal to `E_u`): the clock
 //!   reads the field `E(t) · E_u / E_ref`. At `E_u = E_ref` that factor is
@@ -189,7 +204,10 @@
 //!   field follows the temperature's cases: [`Path::PerCellHazards`] under a
 //!   piecewise-constant stress that is not state-dependent (each cell reads
 //!   its own temperature and field), else refused with
-//!   [`IntegratorError::NonUniformField`].
+//!   [`IntegratorError::NonUniformField`]. A voltage-driven law reads no
+//!   field, and only the field is scaled per cell, so every dielectric cell
+//!   sees the same voltage: under such a law the map only removes the
+//!   conductor cells.
 //!
 //! Every dielectric weight is checked to be a positive finite `f64` once per
 //! problem ([`IntegratorError::FieldWeightOutOfRange`]), whichever of
@@ -821,11 +839,24 @@ impl<'a> Problem<'a> {
     /// [`crate::fieldmap::multi_electrode::MultiElectrodeMap::as_slice`]) of
     /// a map solved at the stress's field at `t = 0`, `E_ref`. Cell `i`
     /// reads the stress's drive with its field `E(t)` replaced by
-    /// `E(t) · E_i / E_ref` (the map is linear in the applied voltage), and
-    /// a conductor cell never fires. Picks the case of the module
+    /// `E(t) · E_i / E_ref`, and a conductor cell never fires. Picks the case of the module
     /// documentation ("Per-cell field"): uniform dielectric field, weighted
     /// shared clock with `h_i = h_E,i · h_T,i`, or [`Path::PerCellHazards`].
     /// May be called before or after [`Problem::with_temperatures`].
+    ///
+    /// **The map must scale with the one applied voltage.** The rescaling
+    /// is exact only if every driven potential of the map's problem is
+    /// proportional to the stress's voltage and every floating conductor is
+    /// uncharged. For a [`crate::fieldmap::multi_electrode::MultiElectrodeMap`]
+    /// with a charged floating conductor (field `a_i V + b_i Q_F`) or with
+    /// several driven electrodes whose potentials do not all follow the
+    /// stress, the map is valid only while the stress stays at `E_ref`, and
+    /// every cell field is silently wrong otherwise: this function sees only
+    /// the slice and cannot refuse it. Check
+    /// [`crate::fieldmap::multi_electrode::MultiElectrodeMap::scales_linearly`]
+    /// before passing such a map. Re-solving the map per time step is M4's.
+    /// Under a voltage-driven law every dielectric cell sees the same
+    /// voltage, so the map only removes the conductor cells.
     ///
     /// # Errors
     ///
