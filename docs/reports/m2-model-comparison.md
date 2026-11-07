@@ -38,21 +38,29 @@ recomputed here, and neither is area scaling.
 |---|---|---|---|---|
 | Equation | `TF ∝ exp(−γ E_ox)`, `γ = p_eff / kT` | `TF ∝ exp(G / E_ox)` | `T_BD ∝ V^(−n)` (Eq. (4)) | `λ ∝ J · V^m` (`ζ ∝ E_max^m`, `E_max = qV`) |
 | Drive read | field (`DriveKind::Field`) | field (`Field`) | voltage (`Voltage`) | voltage and current density (`VoltageAndCurrent`) |
-| Temperature dependence | Arrhenius in `ΔH₀` and `γ ∝ 1/T`; not exercised (isothermal grid) | none modelled (paper's statement unread) | `n` at 140 °C, assumed Arrhenius `E_a`; not exercised | none; valid at 140 °C only |
+| Temperature dependence | Arrhenius in `ΔH₀` and `γ ∝ 1/T` (Eqs. (21), (27), Figs. 9, 10); not exercised (isothermal grid) | none modelled (paper's statement unread) | `n` at 140 °C, assumed Arrhenius `E_a`; not exercised | none; valid at 140 °C only |
 | Extrapolation assumption (note section 7) | `ln TF` linear in `E_ox` down to the use field | `ln TF` linear in `1/E_ox`, which needs Fowler–Nordheim conduction at the use field | `n` at the use voltage equals `n` at the stress voltage; Wu et al. find `n` independent of `V` and `t_ox` (1.2–5.0 nm) | `ζ ∝ E_max^38` holds down to the use voltage; data stop at 1.9 V; ballistic (`t_ox` < 3 nm) |
 | Source | McPherson and Mogul, J. Appl. Phys. 84, 1513 (1998), doi:10.1063/1.368217 | Chen, Holland and Hu, IEEE Trans. Electron Devices 32, 413 (1985), doi:10.1109/T-ED.1985.21957 | Wu et al., IBM J. Res. Dev. 46, 287 (2002), doi:10.1147/rd.462.0287; Wu and Suñé, Microelectron. Reliab. 45, 1809 (2005) | Suñé and Wu, Phys. Rev. Lett. 92, 087601 (2004), doi:10.1103/PhysRevLett.92.087601 |
-| Citation mark (note section 2) | [abstract]; equations [re-derived] | [abstract] | Wu 2002 [read]; Wu and Suñé 2005 [unchecked] | [read] |
-| Validity bounds | **unread**: only the form's own limit `0 ≤ E ≤ ΔH₀ / p_eff` | **unread**: only the domain `E > 0`, `t_ox > 0` | **read**: V 1.9–6.0 V, T 30–200 °C, `t_ox` 1.2–5.0 nm | **read**: V 1.9–3.5 V, J 6e1–3e6 A/m², T 140 °C, `t_ox` 1.4–3 nm |
+| Citation mark (note section 2) | [read] (#96); the [re-derived] form is the paper's Eqs. (24), (27) | [abstract] | Wu 2002 [read]; Wu and Suñé 2005 [unchecked] | [read] |
+| Validity bounds | **read, not applied**: data compared in Figs. 9, 10 span 9–11 MV/cm, 298–398 K, no `t_ox` stated (`FIGS_9_10_VALIDITY`); here only the form's own limit `0 ≤ E ≤ ΔH₀ / p_eff` | **unread**: only the domain `E > 0`, `t_ox > 0` | **read**: V 1.9–6.0 V, T 30–200 °C, `t_ox` 1.2–5.0 nm | **read**: V 1.9–3.5 V, J 6e1–3e6 A/m², T 140 °C, `t_ox` 1.4–3 nm |
 | Separable | yes | yes | yes | no (reads `J`) |
 
-The [abstract] marks of the E model and 1/E were not cleared: both papers are
-closed access, and reading them is outside this issue (note sections 2.1 and
-2.2; #96 and #95). So no number in this report comes from either paper.
+The 1/E paper is still [abstract] (note section 2.2, #95). The E-model paper
+was read in full for #96 (note section 2.1): its law is the form used here, so
+no number in this report changed. No number in this report comes from either
+paper. For scale only: the paper's effective dipole moment `a = 7.2 e·Å`
+(1.15e-28 C m, Eq. (27)) is 0.5 to 0.8 times the anchored `p_eff` (1.5e-28
+to 2.2e-28 C m), and so its `γ` at 413.15 K, `a / kT` ≈ 2.0 cm/MV, is 0.5 to
+0.8 times the anchored `44 / E_s` (2.6 to 3.9 cm/MV).
 
-**No flag is not evidence of validity.** The E model and 1/E ship no field
-or thickness range from their papers, so the table can never flag them for
-leaving one. For those two laws a cell without **OUT** means "no bound
-known", not "inside the tested range".
+**No flag is not evidence of validity.** The 1/E law ships no field or
+thickness range from its paper. The E model's compared range is read (9 to
+11 MV/cm, 298 to 398 K, no thickness stated; Kimura's data as reported in
+McPherson and Mogul 1998, Figs. 9 and 10) but is opt-in
+(`ThermochemicalE::with_validity`), and the anchored law here keeps the form's
+own limit: at the grid's 413.15 K every point would lie outside that range. So
+for those two laws a cell without **OUT** means "no bound applied", not
+"inside the tested range".
 
 ## 3. Grid and anchor
 
