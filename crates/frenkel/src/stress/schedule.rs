@@ -1,0 +1,888 @@
+//! Bias schedules: a stress written as an ordered list of segments, each
+//! giving a potential for every conductor over a duration (#61).
+//!
+//! Design: `docs/design/m2-kinetics.md`, section 6 ("Bias schedules"). A
+//! [`Schedule`] is plain data: one [`Terminal`] per conductor per
+//! [`Segment`], `Driven { start, end }` (linear in time across the segment,
+//! constant when `start == end`) or `Floating`, a duration and an optional
+//! current compliance. A [`ScheduledStress`] is a schedule set on the M2
+//! two-conductor stack, ready for the integrator: it is an
+//! [`integrator::Stress`](crate::integrator::Stress), so the integrator reads
+//! `Drive(t)` and, for a separable law, the cumulative
+//! `Γ(t) = ∫₀ᵗ g(t′) dt′` through it.
+//!
+//! # Linear segments
+//!
+//! A segment is linear in time, not constant, so that a voltage ramp is one
+//! segment and the constant-voltage and ramp stresses of #30 are one-segment
+//! schedules ([`Schedule::constant_voltage`], [`Schedule::voltage_ramp`]).
+//! Every segment of a [`ScheduledStress`] is evaluated by a [`VoltageRamp`]
+//! in the segment's own time `τ = t − t_k`: the drive and the closed-form
+//! `Γ` of each segment are #30's, not a second implementation, and a ramp
+//! with rate zero is #30's constant voltage bit for bit. A one-segment
+//! schedule therefore reproduces #30's `t_BD` bit for bit
+//! (`crates/frenkel/tests/stress_schedule.rs`) under two conditions. The
+//! segment must end after `2 t_BD` of every sample and after `37 / g(0)`:
+//! the integrator's root solve starts its bracket at `E / g(0)`
+//! (`E ≤ 53 ln 2 ≈ 36.7`) and clamps it at the end of the stress, so an
+//! earlier end changes the bracket and the last bits of `t_BD`. And
+//! `(V_end − V_start) / duration` must be the ramp rate exactly.
+//!
+//! # `Γ` across segments
+//!
+//! `Γ` accumulates; it does not restart at a boundary. With segment `k`
+//! starting at `t_k` and its own closed form `γ_k(τ)`,
+//!
+//! ```text
+//! Γ(t) = Γ_k + γ_k(t − t_k),   Γ_{k+1} = Γ_k + γ_k(d_k),   Γ_0 = 0
+//! ```
+//!
+//! **\[textbook\]**: the integral of a piecewise function is the sum of its
+//! pieces. The offsets `Γ_k` are summed once, in segment order, when the
+//! closure is built, so `Γ` is continuous at each boundary bit for bit (the
+//! left limit `Γ_k + γ_k(d_k)` is the same sum as `Γ_{k+1} + γ_{k+1}(0)`).
+//! Closed forms: [`ScheduledStress::power_law_cumulative`] and
+//! [`ScheduledStress::thermochemical_e_cumulative`]. Any other separable law
+//! uses the integrator's fixed-order quadrature, which is cut at the segment
+//! boundaries ([`Stress::breakpoints`]).
+//!
+//! Known gap: the integrator checks validity at `drive(b)`, the right limit of
+//! a breakpoint `b`, so a peak that exists only at the left limit goes
+//! unchecked; see #141.
+//!
+//! # State across a boundary
+//!
+//! The integrator holds one variate per cell for the whole sample and one
+//! consumed hazard shared by every vacant cell, so a boundary changes only
+//! the rate. The defect set (every cell with `E_i ≤ Γ(t)`), and with it the
+//! broken region, which in M2 is the percolation path that ends the sample,
+//! is the same just before and just after a boundary. Temperature is state
+//! that M2 holds at its setpoint: it is the same in every segment. Updating
+//! it from Joule heating is M5 (#21, #60).
+//!
+//! # What M2 can run
+//!
+//! A schedule may hold any number of conductors and floating entries; that
+//! is the shape the N-conductor field map (#57) reads. M2 has only the
+//! uniform field of a two-electrode stack, `E = V / t_ox` with
+//! `V = φ₀ − φ₁` (conductor 0 against conductor 1). [`ScheduledStress::new`]
+//! refuses a floating entry or a conductor count other than two with a
+//! typed [`ScheduleError`]; it solves no field. It also refuses a segment
+//! whose bias changes sign inside it: write a sign change as two segments
+//! that meet at `0 V`, so that `|V|` is linear within every segment.
+//!
+//! # Polarity: assumed
+//!
+//! The drive carries the magnitudes `|V|` and `|E| = |V| / t_ox`, so a
+//! negative bias ages the oxide exactly as a positive one of the same size.
+//! This convention is `assumed`. The sources were checked on 2026-11-06
+//! (#140; design note, section 6). For the power law, Wu et al. (2002)
+//! \[read\] makes no statement that `n` or the voltage acceleration depends
+//! on polarity, so the convention is consistent with the source but not
+//! confirmed by it. For the thermochemical E model, McPherson and Mogul
+//! (1998) is \[abstract\] and its full text could not be obtained, so the
+//! check was not possible. Hydrogen release reads `|V|` from its own source
+//! ([`crate::kinetics::hydrogen_release`]), where `|V|` is the electron
+//! energy only for the accumulation polarity (design note, section 2.4). No
+//! source makes a law polarity-dependent, so the sign is not carried
+//! through the drive.
+//!
+//! # Compliance: carried, inert
+//!
+//! A segment may carry a current compliance (A). It is validated and
+//! stored, and nothing reads it in M2: enforcing it needs the stack's
+//! current (M4) and the compliance circuit (M5).
+//!
+//! # Determinism
+//!
+//! A [`ScheduledStress`] is immutable once built, has no interior
+//! mutability and draws no random numbers. Segment lookup is a binary
+//! search on the cumulative end times stored at construction, never a
+//! running sum, so a time maps to the same segment on every thread.
+
+use std::fmt;
+
+use super::{check_common, check_current_density, VoltageRamp};
+use crate::integrator::{SampleResult, Stress};
+use crate::kinetics::power_law::PowerLaw;
+use crate::kinetics::thermochemical_e::ThermochemicalE;
+use crate::kinetics::{Drive, InvalidParameter};
+
+/// What one conductor does during a [`Segment`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Terminal {
+    /// Driven to a potential (V) that moves linearly from `start` at the
+    /// beginning of the segment to `end` at its end.
+    Driven {
+        /// Potential at the start of the segment, V.
+        start: f64,
+        /// Potential at the end of the segment, V.
+        end: f64,
+    },
+    /// Not driven: the potential follows from the field solve (#57).
+    Floating,
+}
+
+impl Terminal {
+    /// Driven and held at `potential` (V) for the whole segment.
+    #[must_use]
+    pub const fn held(potential: f64) -> Self {
+        Self::Driven {
+            start: potential,
+            end: potential,
+        }
+    }
+}
+
+/// One segment of a [`Schedule`]: a duration, one [`Terminal`] per
+/// conductor and an optional current compliance. Validated by
+/// [`Schedule::new`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Segment {
+    duration: f64,
+    terminals: Vec<Terminal>,
+    compliance: Option<f64>,
+}
+
+impl Segment {
+    /// A segment of `duration` (s) with one entry per conductor.
+    #[must_use]
+    pub fn new(duration: f64, terminals: impl Into<Vec<Terminal>>) -> Self {
+        Self {
+            duration,
+            terminals: terminals.into(),
+            compliance: None,
+        }
+    }
+
+    /// Sets the current compliance (A). Carried and validated, not enforced
+    /// in M2 (module documentation).
+    #[must_use]
+    pub const fn with_compliance(mut self, current: f64) -> Self {
+        self.compliance = Some(current);
+        self
+    }
+
+    /// The duration, s.
+    #[must_use]
+    pub const fn duration(&self) -> f64 {
+        self.duration
+    }
+
+    /// One entry per conductor.
+    #[must_use]
+    pub fn terminals(&self) -> &[Terminal] {
+        &self.terminals
+    }
+
+    /// The current compliance, A, if set. Inert in M2.
+    #[must_use]
+    pub const fn compliance(&self) -> Option<f64> {
+        self.compliance
+    }
+}
+
+/// Why a [`Schedule`] or a [`ScheduledStress`] was refused. `segment` and
+/// `conductor` are 0-based indices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScheduleError {
+    /// The schedule has no segments.
+    Empty,
+    /// A segment has no conductor entries.
+    NoConductors {
+        /// The segment.
+        segment: usize,
+    },
+    /// A segment's conductor count differs from the first segment's.
+    ConductorCount {
+        /// The segment.
+        segment: usize,
+        /// The first segment's count.
+        expected: usize,
+        /// This segment's count.
+        found: usize,
+    },
+    /// A duration is not finite and positive.
+    Duration {
+        /// The segment.
+        segment: usize,
+    },
+    /// A segment's end time does not lie strictly after its start in `f64`
+    /// (the duration is lost to rounding), or is not finite.
+    EndTime {
+        /// The segment.
+        segment: usize,
+    },
+    /// A driven potential is not finite.
+    Potential {
+        /// The segment.
+        segment: usize,
+        /// The conductor.
+        conductor: usize,
+    },
+    /// A compliance is not finite and positive.
+    Compliance {
+        /// The segment.
+        segment: usize,
+    },
+    /// M2: a floating conductor needs the field solve of #57.
+    Floating {
+        /// The segment.
+        segment: usize,
+        /// The conductor.
+        conductor: usize,
+    },
+    /// M2: the uniform-field stack has exactly two conductors.
+    NotTwoConductors {
+        /// The schedule's conductor count.
+        found: usize,
+    },
+    /// M2: the bias `φ₀ − φ₁`, or its rate over the segment, is not finite.
+    Bias {
+        /// The segment.
+        segment: usize,
+    },
+    /// M2: the bias changes sign inside a segment.
+    CrossesZero {
+        /// The segment.
+        segment: usize,
+    },
+    /// M2: an oxide thickness, temperature or current density the stress
+    /// cannot use.
+    Parameter(InvalidParameter),
+}
+
+impl fmt::Display for ScheduleError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Empty => f.write_str("a schedule needs at least one segment"),
+            Self::NoConductors { segment } => {
+                write!(f, "segment {segment} has no conductor entries")
+            }
+            Self::ConductorCount {
+                segment,
+                expected,
+                found,
+            } => write!(
+                f,
+                "segment {segment} has {found} conductors, the first segment has {expected}"
+            ),
+            Self::Duration { segment } => {
+                write!(f, "segment {segment}: duration must be finite and positive")
+            }
+            Self::EndTime { segment } => write!(
+                f,
+                "segment {segment}: end time is not finite or not after its start"
+            ),
+            Self::Potential { segment, conductor } => write!(
+                f,
+                "segment {segment}, conductor {conductor}: potential must be finite"
+            ),
+            Self::Compliance { segment } => write!(
+                f,
+                "segment {segment}: compliance must be finite and positive"
+            ),
+            Self::Floating { segment, conductor } => write!(
+                f,
+                "segment {segment}, conductor {conductor}: a floating conductor needs the \
+                 field solve (#57), which M2 does not have"
+            ),
+            Self::NotTwoConductors { found } => write!(
+                f,
+                "M2 runs a two-conductor stack; the schedule has {found} conductors"
+            ),
+            Self::Bias { segment } => write!(f, "segment {segment}: bias is not finite"),
+            Self::CrossesZero { segment } => write!(
+                f,
+                "segment {segment}: the bias changes sign; split it at 0 V into two segments"
+            ),
+            Self::Parameter(p) => write!(f, "{p}"),
+        }
+    }
+}
+
+impl std::error::Error for ScheduleError {}
+
+impl From<InvalidParameter> for ScheduleError {
+    fn from(p: InvalidParameter) -> Self {
+        Self::Parameter(p)
+    }
+}
+
+/// The segment containing `t`, from the cumulative end times `ends`.
+/// Segment `k` covers `[t_k, t_{k+1})`; a time at a boundary belongs to the
+/// segment that starts there. Times before 0 map to the first segment,
+/// times at or past the end to the last.
+fn segment_at(ends: &[f64], t: f64) -> usize {
+    ends.partition_point(|&e| e <= t).min(ends.len() - 1)
+}
+
+/// An ordered, non-empty list of [`Segment`]s with the same conductor count.
+/// Immutable once built.
+///
+/// ```
+/// use frenkel::stress::schedule::{Schedule, Segment, Terminal};
+///
+/// // A unipolar pulse: 2 V for 1 ms, then 0 V for 1 ms.
+/// let s = Schedule::new(vec![
+///     Segment::new(1e-3, [Terminal::held(2.0), Terminal::held(0.0)]),
+///     Segment::new(1e-3, [Terminal::held(0.0), Terminal::held(0.0)]),
+/// ])
+/// .unwrap();
+/// assert_eq!(s.conductors(), 2);
+/// assert_eq!(s.end_time(), 2e-3);
+/// assert_eq!(s.segment_at(1e-3), 1);
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+pub struct Schedule {
+    segments: Vec<Segment>,
+    ends: Vec<f64>,
+}
+
+impl Schedule {
+    /// Validates `segments` and stores their cumulative end times once.
+    ///
+    /// # Errors
+    ///
+    /// The first of: [`ScheduleError::Empty`]; for each segment in order,
+    /// [`ScheduleError::NoConductors`], [`ScheduleError::ConductorCount`],
+    /// [`ScheduleError::Duration`], [`ScheduleError::Potential`],
+    /// [`ScheduleError::Compliance`], [`ScheduleError::EndTime`].
+    pub fn new(segments: Vec<Segment>) -> Result<Self, ScheduleError> {
+        let expected = segments
+            .first()
+            .ok_or(ScheduleError::Empty)?
+            .terminals
+            .len();
+        let mut ends = Vec::with_capacity(segments.len());
+        let mut start = 0.0_f64;
+        for (segment, s) in segments.iter().enumerate() {
+            let found = s.terminals.len();
+            if found == 0 {
+                return Err(ScheduleError::NoConductors { segment });
+            }
+            if found != expected {
+                return Err(ScheduleError::ConductorCount {
+                    segment,
+                    expected,
+                    found,
+                });
+            }
+            if !(s.duration.is_finite() && s.duration > 0.0) {
+                return Err(ScheduleError::Duration { segment });
+            }
+            for (conductor, t) in s.terminals.iter().enumerate() {
+                if let Terminal::Driven { start, end } = *t {
+                    if !(start.is_finite() && end.is_finite()) {
+                        return Err(ScheduleError::Potential { segment, conductor });
+                    }
+                }
+            }
+            if let Some(c) = s.compliance {
+                if !(c.is_finite() && c > 0.0) {
+                    return Err(ScheduleError::Compliance { segment });
+                }
+            }
+            let end = start + s.duration;
+            if !(end.is_finite() && end > start) {
+                return Err(ScheduleError::EndTime { segment });
+            }
+            ends.push(end);
+            start = end;
+        }
+        Ok(Self { segments, ends })
+    }
+
+    /// One segment of `duration` (s) holding conductor 0 at `voltage` (V)
+    /// against conductor 1 at 0 V: #30's constant voltage as a schedule.
+    ///
+    /// # Errors
+    ///
+    /// As [`Schedule::new`].
+    pub fn constant_voltage(voltage: f64, duration: f64) -> Result<Self, ScheduleError> {
+        Self::voltage_ramp(voltage, voltage, duration)
+    }
+
+    /// One segment of `duration` (s) taking conductor 0 linearly from
+    /// `start` to `end` (V) against conductor 1 at 0 V: #30's voltage ramp
+    /// as a schedule, with ramp rate `(end − start) / duration`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Schedule::new`].
+    pub fn voltage_ramp(start: f64, end: f64, duration: f64) -> Result<Self, ScheduleError> {
+        Self::new(vec![Segment::new(
+            duration,
+            [Terminal::Driven { start, end }, Terminal::held(0.0)],
+        )])
+    }
+
+    /// The segments, in order.
+    #[must_use]
+    pub fn segments(&self) -> &[Segment] {
+        &self.segments
+    }
+
+    /// The number of conductors (the same in every segment).
+    #[must_use]
+    pub fn conductors(&self) -> usize {
+        self.segments[0].terminals.len()
+    }
+
+    /// The cumulative end time of each segment, s, strictly increasing.
+    #[must_use]
+    pub fn segment_ends(&self) -> &[f64] {
+        &self.ends
+    }
+
+    /// The end of the last segment, s: when the stress stops.
+    #[must_use]
+    pub fn end_time(&self) -> f64 {
+        self.ends[self.ends.len() - 1]
+    }
+
+    /// The index of the segment containing `t` (s). A boundary time belongs
+    /// to the segment that starts there; times before 0 map to the first
+    /// segment and times at or past [`Schedule::end_time`] to the last.
+    #[must_use]
+    pub fn segment_at(&self, t: f64) -> usize {
+        segment_at(&self.ends, t)
+    }
+}
+
+/// One segment of a [`ScheduledStress`]: #30's ramp in the segment's own
+/// time, for the magnitude `|V|`, and the sign of the bias.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Piece {
+    start: f64,
+    duration: f64,
+    sign: f64,
+    ramp: VoltageRamp,
+}
+
+impl Piece {
+    /// The segment's own time `τ = t − t_k`, clamped to `[0, d_k]`.
+    fn local(&self, t: f64) -> f64 {
+        (t - self.start).clamp(0.0, self.duration)
+    }
+}
+
+/// A [`Schedule`] on the M2 two-conductor stack: a uniform field
+/// `|E| = |V| / t_ox` with `V = φ₀ − φ₁`, temperature held at its setpoint
+/// and an optional static current density. Implements
+/// [`Stress`] for the integrator.
+///
+/// Past [`Stress::end_time`] the stress has stopped: [`Stress::drive`]
+/// returns the final drive (the integrator reads it there only to check
+/// validity) and the cumulative closed forms stay at `Γ(end)`.
+///
+/// ```
+/// use frenkel::integrator::Stress;
+/// use frenkel::stress::schedule::{Schedule, ScheduledStress, Segment, Terminal};
+///
+/// // Bipolar: +3 V then -3 V, 1 s each, on a 2 nm oxide at 300 K.
+/// let s = Schedule::new(vec![
+///     Segment::new(1.0, [Terminal::held(3.0), Terminal::held(0.0)]),
+///     Segment::new(1.0, [Terminal::held(-3.0), Terminal::held(0.0)]),
+/// ])
+/// .unwrap();
+/// let stress = ScheduledStress::new(&s, 2.0e-9, 300.0).unwrap();
+/// assert_eq!(stress.bias(0.5), 3.0);
+/// assert_eq!(stress.bias(1.5), -3.0);
+/// // The drive carries the magnitude (polarity convention: assumed).
+/// assert_eq!(stress.drive(1.5, 0).voltage, Some(3.0));
+/// assert_eq!(stress.breakpoints(), &[1.0]);
+/// assert_eq!(stress.end_time(), 2.0);
+/// assert!(stress.is_piecewise_constant());
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScheduledStress {
+    pieces: Vec<Piece>,
+    ends: Vec<f64>,
+}
+
+impl ScheduledStress {
+    /// Sets `schedule` across an oxide of thickness `oxide_thickness` (m)
+    /// at temperature `temperature` (K).
+    ///
+    /// # Errors
+    ///
+    /// [`ScheduleError::NotTwoConductors`] unless the schedule has two
+    /// conductors; [`ScheduleError::Parameter`] for a `t_ox` or `T` that is
+    /// not finite and positive; then, per segment in order,
+    /// [`ScheduleError::Floating`], [`ScheduleError::Bias`] and
+    /// [`ScheduleError::CrossesZero`] (module documentation).
+    pub fn new(
+        schedule: &Schedule,
+        oxide_thickness: f64,
+        temperature: f64,
+    ) -> Result<Self, ScheduleError> {
+        let found = schedule.conductors();
+        if found != 2 {
+            return Err(ScheduleError::NotTwoConductors { found });
+        }
+        check_common(oxide_thickness, temperature)?;
+        let mut pieces = Vec::with_capacity(schedule.segments.len());
+        let mut start = 0.0;
+        for (segment, (s, &end_time)) in schedule.segments.iter().zip(&schedule.ends).enumerate() {
+            let potential = |conductor: usize| match s.terminals[conductor] {
+                Terminal::Driven { start, end } => Ok((start, end)),
+                Terminal::Floating => Err(ScheduleError::Floating { segment, conductor }),
+            };
+            let (a, b) = (potential(0)?, potential(1)?);
+            let (v_start, v_end) = (a.0 - b.0, a.1 - b.1);
+            if !(v_start.is_finite() && v_end.is_finite()) {
+                return Err(ScheduleError::Bias { segment });
+            }
+            if (v_start < 0.0 && v_end > 0.0) || (v_start > 0.0 && v_end < 0.0) {
+                return Err(ScheduleError::CrossesZero { segment });
+            }
+            let sign = if v_start < 0.0 || v_end < 0.0 {
+                -1.0
+            } else {
+                1.0
+            };
+            let (m_start, m_end) = (v_start.abs(), v_end.abs());
+            let ramp_rate = (m_end - m_start) / s.duration;
+            if !ramp_rate.is_finite() {
+                return Err(ScheduleError::Bias { segment });
+            }
+            // A falling ramp is built here although `VoltageRamp::try_new`
+            // refuses one: the segment stops at |V| = 0, so the voltage
+            // never crosses zero, and #30's closed forms hold for R < 0.
+            let ramp = VoltageRamp {
+                v0: m_start,
+                ramp_rate,
+                oxide_thickness,
+                temperature,
+                current_density: None,
+            };
+            pieces.push(Piece {
+                start,
+                duration: s.duration,
+                sign,
+                ramp,
+            });
+            start = end_time;
+        }
+        Ok(Self {
+            pieces,
+            ends: schedule.ends.clone(),
+        })
+    }
+
+    /// Adds a static current density `j` (A/m²), the same at every `t`.
+    ///
+    /// # Panics
+    ///
+    /// Where [`ScheduledStress::try_with_current_density`] returns an error.
+    #[must_use]
+    pub fn with_current_density(self, j: f64) -> Self {
+        self.try_with_current_density(j)
+            .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// The fallible form of [`ScheduledStress::with_current_density`].
+    ///
+    /// # Errors
+    ///
+    /// [`ScheduleError::Parameter`] named `J` unless `j` is finite and
+    /// non-negative.
+    pub fn try_with_current_density(mut self, j: f64) -> Result<Self, ScheduleError> {
+        check_current_density(j)?;
+        for p in &mut self.pieces {
+            p.ramp.current_density = Some(j);
+        }
+        Ok(self)
+    }
+
+    fn piece(&self, t: f64) -> &Piece {
+        &self.pieces[segment_at(&self.ends, t)]
+    }
+
+    /// The index of the segment containing `t` (s), as
+    /// [`Schedule::segment_at`].
+    #[must_use]
+    pub fn segment_at(&self, t: f64) -> usize {
+        segment_at(&self.ends, t)
+    }
+
+    /// The signed bias `V(t) = φ₀ − φ₁`, V.
+    #[must_use]
+    pub fn bias(&self, t: f64) -> f64 {
+        let p = self.piece(t);
+        p.sign * p.ramp.voltage(p.local(t)).max(0.0)
+    }
+
+    /// The signed bias at breakdown, `V(t_BD)`, V, or `None` if the sample
+    /// did not break down. As uncalibrated as `t_BD`
+    /// ([`SampleResult::time_calibrated`]).
+    #[must_use]
+    pub fn breakdown_bias(&self, result: &SampleResult) -> Option<f64> {
+        result.t_bd.map(|t| self.bias(t))
+    }
+
+    /// The closed-form `Γ(t)` of the power law through the schedule: #30's
+    /// ramp closed form per segment, accumulated (module documentation).
+    /// For [`Problem::with_cumulative`](crate::integrator::Problem::with_cumulative).
+    pub fn power_law_cumulative<'a>(&self, law: &'a PowerLaw) -> impl Fn(f64) -> f64 + Sync + 'a {
+        let parts: Vec<_> = self
+            .pieces
+            .iter()
+            .map(|p| p.ramp.power_law_cumulative(law))
+            .collect();
+        self.chain(parts)
+    }
+
+    /// The closed-form `Γ(t)` of the thermochemical E model through the
+    /// schedule: #30's ramp closed form per segment, accumulated (module
+    /// documentation). For
+    /// [`Problem::with_cumulative`](crate::integrator::Problem::with_cumulative).
+    pub fn thermochemical_e_cumulative<'a>(
+        &self,
+        law: &'a ThermochemicalE,
+    ) -> impl Fn(f64) -> f64 + Sync + 'a {
+        let parts: Vec<_> = self
+            .pieces
+            .iter()
+            .map(|p| p.ramp.thermochemical_e_cumulative(law))
+            .collect();
+        self.chain(parts)
+    }
+
+    /// `Γ(t) = Γ_k + γ_k(t − t_k)` from the per-segment closed forms
+    /// `parts`, with the offsets `Γ_k` summed once, in segment order.
+    fn chain<'a, F>(&self, parts: Vec<F>) -> impl Fn(f64) -> f64 + Sync + 'a
+    where
+        F: Fn(f64) -> f64 + Sync + 'a,
+    {
+        let pieces = self.pieces.clone();
+        let ends = self.ends.clone();
+        let mut offsets = Vec::with_capacity(parts.len());
+        let mut acc = 0.0_f64;
+        for (p, f) in pieces.iter().zip(&parts) {
+            offsets.push(acc);
+            acc += f(p.duration);
+        }
+        move |t: f64| {
+            if t <= 0.0 {
+                return 0.0;
+            }
+            let k = segment_at(&ends, t);
+            offsets[k] + parts[k](pieces[k].local(t))
+        }
+    }
+}
+
+impl Stress for ScheduledStress {
+    /// #30's ramp drive of the segment containing `t`, in the segment's own
+    /// time. `|V|` is clamped at zero, so a segment that falls to `0 V`
+    /// gives no negative magnitude from rounding at its end.
+    fn drive(&self, t: f64, _defects: u32) -> Drive {
+        let p = self.piece(t);
+        let mut d = p.ramp.drive(p.local(t), 0);
+        if d.voltage.is_some_and(|v| v < 0.0) {
+            d.voltage = Some(0.0);
+            d.field = Some(0.0);
+        }
+        d
+    }
+
+    /// True when every segment holds its bias constant.
+    fn is_piecewise_constant(&self) -> bool {
+        self.pieces.iter().all(|p| p.ramp.ramp_rate() == 0.0)
+    }
+
+    /// The segment boundaries: every cumulative end time but the last.
+    fn breakpoints(&self) -> &[f64] {
+        &self.ends[..self.ends.len() - 1]
+    }
+
+    /// The end of the last segment.
+    fn end_time(&self) -> f64 {
+        self.ends[self.ends.len() - 1]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn two(a: Terminal) -> [Terminal; 2] {
+        [a, Terminal::held(0.0)]
+    }
+
+    #[test]
+    fn construction_refuses_bad_schedules() {
+        let ok = || Segment::new(1.0, two(Terminal::held(1.0)));
+        assert_eq!(Schedule::new(vec![]), Err(ScheduleError::Empty));
+        assert_eq!(
+            Schedule::new(vec![Segment::new(1.0, [])]),
+            Err(ScheduleError::NoConductors { segment: 0 })
+        );
+        assert_eq!(
+            Schedule::new(vec![ok(), Segment::new(1.0, [Terminal::held(1.0)])]),
+            Err(ScheduleError::ConductorCount {
+                segment: 1,
+                expected: 2,
+                found: 1
+            })
+        );
+        for d in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                Schedule::new(vec![ok(), Segment::new(d, two(Terminal::held(1.0)))]),
+                Err(ScheduleError::Duration { segment: 1 })
+            );
+        }
+        for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let bad = Terminal::Driven { start: 1.0, end: v };
+            assert_eq!(
+                Schedule::new(vec![Segment::new(1.0, [Terminal::held(0.0), bad])]),
+                Err(ScheduleError::Potential {
+                    segment: 0,
+                    conductor: 1
+                })
+            );
+        }
+        for c in [0.0, -1e-3, f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                Schedule::new(vec![ok().with_compliance(c)]),
+                Err(ScheduleError::Compliance { segment: 0 })
+            );
+        }
+        // A duration lost to rounding against its start time, and an end
+        // time that overflows.
+        assert_eq!(
+            Schedule::new(vec![ok(), Segment::new(1e-30, two(Terminal::held(1.0)))]),
+            Err(ScheduleError::EndTime { segment: 1 })
+        );
+        let big = Segment::new(f64::MAX, two(Terminal::held(1.0)));
+        assert_eq!(
+            Schedule::new(vec![big.clone(), big]),
+            Err(ScheduleError::EndTime { segment: 1 })
+        );
+    }
+
+    #[test]
+    fn compliance_and_floating_entries_are_carried() {
+        let s = Schedule::new(vec![Segment::new(
+            1.0,
+            [Terminal::held(1.0), Terminal::Floating, Terminal::held(0.0)],
+        )
+        .with_compliance(1e-3)])
+        .unwrap();
+        assert_eq!(s.conductors(), 3);
+        assert_eq!(s.segments()[0].compliance(), Some(1e-3));
+        assert_eq!(s.segments()[0].terminals()[1], Terminal::Floating);
+    }
+
+    #[test]
+    fn m2_refuses_what_it_cannot_run() {
+        let three = Schedule::new(vec![Segment::new(
+            1.0,
+            [
+                Terminal::held(1.0),
+                Terminal::held(0.0),
+                Terminal::held(0.0),
+            ],
+        )])
+        .unwrap();
+        assert_eq!(
+            ScheduledStress::new(&three, 2e-9, 300.0),
+            Err(ScheduleError::NotTwoConductors { found: 3 })
+        );
+        let floating = Schedule::new(vec![
+            Segment::new(1.0, two(Terminal::held(1.0))),
+            Segment::new(1.0, [Terminal::held(1.0), Terminal::Floating]),
+        ])
+        .unwrap();
+        assert_eq!(
+            ScheduledStress::new(&floating, 2e-9, 300.0),
+            Err(ScheduleError::Floating {
+                segment: 1,
+                conductor: 1
+            })
+        );
+        let crossing = Schedule::voltage_ramp(1.0, -1.0, 1.0).unwrap();
+        assert_eq!(
+            ScheduledStress::new(&crossing, 2e-9, 300.0),
+            Err(ScheduleError::CrossesZero { segment: 0 })
+        );
+        let overflow = Schedule::new(vec![Segment::new(
+            1.0,
+            [Terminal::held(f64::MAX), Terminal::held(-f64::MAX)],
+        )])
+        .unwrap();
+        assert_eq!(
+            ScheduledStress::new(&overflow, 2e-9, 300.0),
+            Err(ScheduleError::Bias { segment: 0 })
+        );
+        let cv = Schedule::constant_voltage(1.0, 1.0).unwrap();
+        assert!(matches!(
+            ScheduledStress::new(&cv, 0.0, 300.0),
+            Err(ScheduleError::Parameter(InvalidParameter {
+                name: "t_ox",
+                ..
+            }))
+        ));
+        let s = ScheduledStress::new(&cv, 2e-9, 300.0).unwrap();
+        assert!(matches!(
+            s.try_with_current_density(-1.0),
+            Err(ScheduleError::Parameter(InvalidParameter { name: "J", .. }))
+        ));
+    }
+
+    #[test]
+    fn boundaries_belong_to_the_next_segment() {
+        let s = Schedule::new(vec![
+            Segment::new(1.0, two(Terminal::held(1.0))),
+            Segment::new(2.0, two(Terminal::held(-2.0))),
+            Segment::new(
+                1.0,
+                two(Terminal::Driven {
+                    start: 0.0,
+                    end: 4.0,
+                }),
+            ),
+        ])
+        .unwrap();
+        assert_eq!(s.segment_ends(), &[1.0, 3.0, 4.0]);
+        let st = ScheduledStress::new(&s, 2e-9, 300.0).unwrap();
+        for (t, k, v) in [
+            (-1.0, 0, 1.0),
+            (0.0, 0, 1.0),
+            (0.999, 0, 1.0),
+            (1.0, 1, -2.0),
+            (3.0, 2, 0.0),
+            (3.5, 2, 2.0),
+            (4.0, 2, 4.0),
+            (10.0, 2, 4.0),
+        ] {
+            assert_eq!(st.segment_at(t), k, "t {t}");
+            assert_eq!(st.bias(t), v, "t {t}");
+            assert_eq!(st.drive(t, 0).voltage, Some(v.abs()), "t {t}");
+            assert_eq!(st.drive(t, 0).temperature, 300.0);
+        }
+        assert_eq!(st.breakpoints(), &[1.0, 3.0]);
+        assert_eq!(st.end_time(), 4.0);
+        assert!(!st.is_piecewise_constant());
+    }
+
+    #[test]
+    fn falling_segment_never_gives_a_negative_magnitude() {
+        // 0.3 V down to 0 over 0.7 s: the ramp rate does not round-trip.
+        let s = Schedule::new(vec![Segment::new(
+            0.7,
+            two(Terminal::Driven {
+                start: -0.3,
+                end: 0.0,
+            }),
+        )])
+        .unwrap();
+        let st = ScheduledStress::new(&s, 2e-9, 300.0).unwrap();
+        let d = st.drive(0.7, 0);
+        assert!(d.voltage.unwrap() >= 0.0 && d.field.unwrap() >= 0.0);
+        assert!(st.bias(0.7) <= 0.0);
+        assert_eq!(st.bias(0.0), -0.3);
+    }
+}

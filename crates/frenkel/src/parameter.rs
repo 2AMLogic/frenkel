@@ -110,6 +110,32 @@ impl fmt::Display for ParameterError {
 
 impl std::error::Error for ParameterError {}
 
+/// A [`Parameter`] carries a unit label other than the one a model requires.
+///
+/// The one shared shape of the unit check; each domain error wraps it in its
+/// `WrongUnit` variant. Returned by [`Parameter::expect_unit`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnitMismatch {
+    /// Which parameter.
+    pub name: &'static str,
+    /// The unit the model requires.
+    pub expected: &'static str,
+    /// The unit the parameter carries.
+    pub found: &'static str,
+}
+
+impl fmt::Display for UnitMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{}: unit is {:?}, expected {:?}",
+            self.name, self.found, self.expected
+        )
+    }
+}
+
+impl std::error::Error for UnitMismatch {}
+
 /// A physical value in SI units with its unit, source and uncertainty.
 ///
 /// The fields are private so every `Parameter` has passed validation; see the
@@ -209,6 +235,30 @@ impl Parameter {
         self.unit
     }
 
+    /// Checks the unit label and returns the value.
+    ///
+    /// Positivity and other range rules differ per quantity and stay with the
+    /// caller.
+    ///
+    /// # Errors
+    ///
+    /// [`UnitMismatch`] (carrying `name`) if the unit is not `expected`.
+    pub fn expect_unit(
+        &self,
+        name: &'static str,
+        expected: &'static str,
+    ) -> Result<f64, UnitMismatch> {
+        if self.unit == expected {
+            Ok(self.value)
+        } else {
+            Err(UnitMismatch {
+                name,
+                expected,
+                found: self.unit,
+            })
+        }
+    }
+
     /// Where the value comes from.
     #[must_use]
     pub const fn source(&self) -> Source {
@@ -254,6 +304,22 @@ mod tests {
     use super::*;
 
     const DOI: &str = "doi:10.1103/RevModPhys.97.025002";
+
+    #[test]
+    fn expect_unit_returns_the_value_or_names_the_mismatch() {
+        let p = Parameter::new(2.0, "m", Source::Assumed, None);
+        assert_eq!(p.expect_unit("x", "m"), Ok(2.0));
+        let e = p.expect_unit("x", "kg").unwrap_err();
+        assert_eq!(
+            e,
+            UnitMismatch {
+                name: "x",
+                expected: "kg",
+                found: "m"
+            }
+        );
+        assert_eq!(e.to_string(), "x: unit is \"m\", expected \"kg\"");
+    }
 
     #[test]
     fn cited_parameter_keeps_its_fields() {

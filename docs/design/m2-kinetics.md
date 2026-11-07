@@ -454,6 +454,34 @@ current-driven law under a rising ramp is refused (the next-reaction path
 needs a piecewise-constant drive); it is first exercised under constant
 current in M4.
 
+**Bias schedules (#61, `crates/frenkel/src/stress/schedule.rs`).** A
+`Schedule` is an ordered, non-empty list of segments. Each segment has a
+duration (finite, positive), one entry per conductor, `Driven { start, end }`
+or `Floating`, and an optional current compliance. Decisions:
+
+- *Segments are linear in time, not constant.* A ramp is then one segment,
+  and CV and ramp are one-segment schedules. A `ScheduledStress` evaluates
+  each segment with the #30 `VoltageRamp` in the segment's own time, so there
+  is one drive code path and one set of closed forms. `Γ` accumulates across
+  boundaries, `Γ(t) = Γ_k + γ_k(t − t_k)` [textbook], with the offsets summed
+  once at construction. A one-segment schedule reproduces #30's `t_BD` bit
+  for bit, provided the segment ends after `2 t_BD` and after `37 / g(0)`
+  (the root solve's first bracket), and the rate round-trips exactly.
+- *Compliance is carried, not enforced.* It is validated and stored; it is
+  read only once M4's stack current and M5's compliance circuit exist.
+- *M2 runs the two-conductor uniform-field stack only.* `V = φ₀ − φ₁` and
+  `E = V / t_ox`. A floating entry, a conductor count other than two, or a
+  segment whose bias changes sign inside it is refused with a typed
+  `ScheduleError`. The floating and N-conductor field solve is #57.
+- *State across a boundary.* Variates and the consumed hazard run on, so
+  the defect set and the order of defects are unchanged at a boundary.
+  Temperature is held at its setpoint (M5 evolves it: #21, #60).
+- *Polarity is `assumed` symmetric.* The drive carries `|V|` and `|E|`, so
+  a bipolar train ages the oxide as the unipolar train of the same
+  magnitude. Hydrogen release reads `|V|` from its source (section 2.4). The
+  sources of the power law and the E model were checked for polarity in
+  #140; the outcome is the polarity paragraph below.
+
 As built (#45, `crates/frenkel/src/stress.rs`). Constant current is
 `ConstantCurrent`, beside `ConstantVoltage` and `VoltageRamp`; the "deferred
 to M4" text above is the decision that led here, and CC now exists. It holds
@@ -472,10 +500,14 @@ rate of a current-driven law is *not* constant: hydrogen release reads
 `|V|^38`, and `V_c` falls as defects raise conduction, so its rate falls with
 it. A target the stack cannot meet is refused at construction without
 defects, and stops the sample later (`SampleResult::stress_failure`, `t_BD`
-`None`), never clamped. The trap-assisted tunnelling channel as merged is
-non-zero as `V_c → 0`, so a target below its low-bias plateau, which rises
-with the defect count, has no root; that limit is documented on the type and
-left to #131. This paragraph quotes no paper equation, so no citation mark
+`None`), never clamped. Since #131 the trap-assisted tunnelling channel is
+zero and continuous at `V_c = 0` (no plateau, no jump). With deep conducting
+traps `I_tot` can still fall over a bias range (M4 note, section 2.4), so a target
+there has several roots and the solve returns one of them; `NoRoot` stays as
+the guard, and #148 (tiny roots misreported as `NoRoot`) can affect very small
+targets. The measured 1 nA example moves `V_c` from 3.799779 V to 3.799766 V
+over 15 defects; the stack module docs ("Continuity and monotonicity of the
+channels") carry the detail. This paragraph quotes no paper equation, so no citation mark
 changes.
 
 **Polarity under bipolar stress (#140).** The bias schedules (#61) hand `|V|`
@@ -512,10 +544,9 @@ No law was found to be polarity-dependent in its source, so no issue is filed to
 carry the sign through `Drive`. The only law with a recorded polarity
 restriction is 2.4, and it is already stated there. No number was taken, so
 `docs/data-provenance.md` changes no row. The `assumed` note in
-`crates/frenkel/src/stress/schedule.rs` belongs to PR #142 and is not on `main`,
-so it is left alone; when #142 merges, its wording should say the check was
-attempted on 2026-11-06 and found no polarity statement for the power law and was
-not possible for the E model.
+`crates/frenkel/src/stress/schedule.rs` (#61) says that the check was made on
+2026-11-06, found no polarity statement for the power law, and was not possible
+for the E model.
 
 ## 7. Extrapolation to use conditions
 

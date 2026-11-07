@@ -22,6 +22,7 @@ pub mod stats;
 pub mod stress;
 pub mod testing;
 pub mod thermal;
+pub mod validation;
 
 /// Returns the crate version string, as set in the workspace manifest.
 ///

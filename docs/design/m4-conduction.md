@@ -217,8 +217,9 @@ i_trap = q ν_out (f_t − f_a) = q ν_in ν_out (f_c − f_a) / (ν_in + ν_out
 ```
 
 so the net current is the supply-limited form multiplied by `f_c − f_a`. This
-is the steady state of a single-level, single-occupancy trap (no Coulomb
-blockade, spin degeneracy folded into `ν0`). Consequences:
+is the steady state of a single spinless level that holds zero or one
+electron (no Coulomb blockade). A spin-degenerate level is not the same form
+with a rescaled `ν0`: see "Source" below. Consequences:
 
 - `i_trap = 0` at `V = 0` (`f_c = f_a`) and is continuous through it.
 - `E_F,a = E_F,c − q|V|` (the anode level sits `q|V|` lower in electron
@@ -229,16 +230,56 @@ blockade, spin degeneracy folded into `ν0`). Consequences:
 - `V < 0` is handled by the same mirroring as `s_t` (above): swap the roles of
   the two electrodes and use `|V|`.
 
-New inputs: the cathode Fermi level `E_F,c` on the profile's `U` scale
-(a caller-supplied parameter, `assumed` in `docs/data-provenance.md` until a
-source is read) and the temperature, which the `Conduction` trait already
-passes. No source could be read: this is the Shockley–Read–Hall occupation
-balance applied to two tunnel steps, derived here, and the Takagi/Toriumi and
-Larcher papers remain [unchecked]. Whether the factor removes the non-monotone
-low-bias dip of the stack I–V is **not yet measured**: it needs the `silc.rs`
-change, held back until #122 merges. If the dip survives it can be physical
-(the trap riding the band); it is then documented, not removed, and
-`StackError::NoRoot` handling stays in #18.
+**Inputs (built in #131).** No new parameter. The profile's `U` scale is
+referenced to the electrode Fermi levels (section 1 and the `conduction`
+module docs): `U = 0` is the Fermi level of the electrode at `z = L`, and
+the electrode at `z = 0` sits at `−qV`. So `E_F,c` and `E_F,a = E_F,c − q|V|`
+follow from the profile, through the same cathode helper as the
+direct-tunnelling supply function. An earlier draft of this section planned
+`E_F,c` as a caller-supplied parameter; that is not needed. The temperature
+is the one the `Conduction` trait already passes.
+
+**Source (#131).** A. Campera, G. Iannaccone and F. Crupi, arXiv:cond-mat/0609403
+(2006), doi:10.1109/TED.2006.887202, [read] (the arXiv preprint, TAT model,
+Eqs. 6–8). Per electrode `i` they write a generation rate
+`g_i = 2 ∫ ν ρ f dβ`, a recombination rate `r_i = ∫ ν ρ (1 − f) dβ` and the
+current `J = q (g_1 r_2 − g_2 r_1) / (g_1 + g_2 + r_1 + r_2)`, attributed to
+Iannaccone, Crupi, Neri and Lombardo, IEEE Trans. Electron Devices 50, 1363
+(2003) [unchecked]. For one elastic energy (a simplification: their model is
+inelastic, a Lorentzian of width Γ integrated over electrode states, and the
+single-energy form is its Γ → 0 specialisation of Eqs. 6–8) with
+`g_i = ν_i f_i` (no spin factor) this is exactly the `i_trap` above, so the form derived here agrees
+with theirs for a spinless level. With their factor 2 it is
+`2 q ν_in ν_out (f_c − f_a) / (ν_in (1 + f_c) + ν_out (1 + f_a))`: the same zero
+at `V = 0`, continuity and bias window, but a magnitude between 1 and 2 times
+larger. M4 keeps the spinless form; `ν0` is `assumed`, so the difference lies
+inside its uncertainty. The Takagi/Toriumi and Larcher papers remain
+[unchecked].
+
+**The low-bias dip: measured in #131.** On the example of the issue (a 3 nm,
+3 eV, 0.5 m0 layer, 1 eV traps, a 4 x 4 x 3 lattice, seed 9, before breakdown,
+300 K):
+
+- The net current is zero at `V = 0` and linear through it (about 1.3e-51 A at
+  `1e-9 V` against 1.38e-10 A for the #15 form), so the jump is gone, and it
+  rises with `|V|` where the #15 form fell (0 to 1.1 V).
+- The channel alone is still **not monotone**. When a trap's level falls below
+  `E_F,c` its factor saturates at 1 and the #15 fall with `|V|` returns for
+  that trap (the trap riding the band). On the example the summed TAT current
+  peaks at 2.5 V, falls to 3.2 V and rises again.
+- In the stack I–V the 1 eV traps sit about 2 eV above `E_F,c` and carry at
+  least three orders of magnitude less than direct tunnelling and
+  Poole–Frenkel up to 4 V, so `I_tot` is monotone there. With 2.5 eV traps,
+  which conduct, TAT dominates and `I_tot` falls with `|V|` over about 1.3 to
+  2.3 V.
+
+So the factor removes the discontinuity, not the non-monotonicity. The dip is
+a property of the elastic model with band-riding traps; it is documented in
+the `silc` and `stack` module docs and pinned by tests, not removed, and the
+`StackError::NoRoot` residual guard of #18 stays. A visible SILC now needs
+traps within reach of the electrode Fermi levels (`φ_t` close to the barrier
+height); traps far above `E_F,c` contribute almost nothing in an elastic
+model.
 
 The form is the usual elastic two-step picture. Inelastic (phonon-assisted)
 steps add an energy-loss term and are **out of scope** here; they are listed
@@ -251,9 +292,9 @@ as an open question (section 9).
 | `κ` profile | as in 2.2 | as in 2.2 |
 | defect positions | cells | M1 (section 5) |
 
-No single source is named: choosing one is the first task of the TAT
-implementation issue (#15), which must verify it before the equation is
-coded.
+No source was readable for the two-rate form in #15. The net-current form
+was checked in #131 against Campera, Iannaccone and Crupi (above, [read]),
+whose Eq. 8 it matches for a spinless level.
 
 ## 3. Post-breakdown conduction
 
@@ -395,14 +436,16 @@ The time axis comes from M2.
 **Built in #18** as `conduction::stack` (`StackIv`): the column sum, the spot,
 `G_P`, `R_s` and both drive modes, with the terminal-current sign of section
 9, item 6. It measured one property of the channels that this section had
-assumed: the TAT channel of 2.4 as built in #15 has no supply factor, so its
-current tends to `q ν / 2` per trap as `V → 0` and falls with `|V|` at low
-bias. The stack I–V therefore jumps at `V = 0` once a defect exists and is
-not monotone below a bias plateau. The voltage-driven solve is unaffected in
-practice; a current-driven target below the plateau is reported as having no
-root (`StackError::NoRoot`) rather than solved wrongly. See the
-`conduction::stack` module docs, "Continuity and monotonicity of the
-channels".
+assumed: the TAT channel of 2.4 as built in #15 had no supply factor, so its
+current tended to `q ν / 2` per trap as `V → 0` and fell with `|V|` at low
+bias, and the stack I–V jumped at `V = 0`. **#131** added the occupation
+factor of 2.4: the TAT channel is now zero at `V = 0` and continuous, so
+`I_tot` has no jump. It is still not monotone in every stack: where traps
+that conduct dominate, `I_tot` can fall with `|V|` over a bias range (2.4,
+"The low-bias dip"). There a current-driven target has several roots and
+the bisection returns one of them; the residual check
+(`StackError::NoRoot`) stays as a guard. See the `conduction::stack`
+module docs, "Continuity and monotonicity of the channels".
 
 **Series element and drive modes (owner: M4, decision #41).** The circuit
 around the spot is built once, here, in the stack-I–V issue (#18): the
@@ -477,7 +520,7 @@ test, never read from a simulator's output (`CONTRIBUTING.md`, Tier B/C).
 | FN | `ln(J / F²)` against `1/F` is a straight line with slope `−B` | the closed form (2.1) |
 | Direct tunnelling | agrees with the exact transfer of a trapezoidal barrier within a stated tolerance; tends to FN as `qV_ox` rises past `φ_B` | Airy-function transmission for a linear potential (analytic) and 2.1 |
 | Poole–Frenkel | `ln(J / F)` against `sqrt(F)` is a straight line with slope `s · β_PF / (k_B T)` (`s` is the lowering switch of 2.3) | the closed form (2.3) |
-| TAT / SILC | linear in `N_t` at low density; zero at `N_t = 0`; saturation at the slower step | the closed form (2.4) |
+| TAT / SILC | linear in `N_t` at low density; zero at `N_t = 0`; saturation at the slower step; zero and continuous at `V = 0`; the supply-limited form in the full-cathode / empty-anode limit (#131) | the closed form (2.4) |
 | QPC | for `α → ∞`, conductance steps by `G0` per mode; I–V odd in `V` | the closed form (3.1) |
 | Conduction-branch selector | switches exactly at `g_c · G0` | the rule (3.2) |
 | Stack I–V | zero-defect stack equals background; current step at breakdown equals `I_spot` minus the current of the columns the spot replaces; series circuit equals the ohmic divider (M5 note, Eq. M) | section 4 |
@@ -537,8 +580,12 @@ here.
 
 1. TAT: the exact form (elastic only, as here, versus phonon-assisted steps)
    and the choice of source. Decided in #15. The net-current form with the
-   electrode occupation factor `f_c − f_a` is derived in section 2.4 (#131);
-   it still needs a source and the measurement of the low-bias dip.
+   electrode occupation factor `f_c − f_a` is derived in section 2.4 and
+   **built in #131**. It agrees with Eq. 8 of Campera, Iannaccone and Crupi
+   (arXiv:cond-mat/0609403, [read]) for a spinless level; their spin factor 2
+   would change the magnitude by at most a factor 2 and is not adopted. The
+   low-bias dip was measured: the jump at `V = 0` is gone, a dip at higher
+   bias survives and is documented (section 2.4).
 2. Double counting between PF and TAT in a defect-containing column (section 4).
 3. The QPC logistic-transmission form and the `sinh` form: **settled in
    #37**. They do not coincide; `sinh` is the deep-tunnelling limit of the

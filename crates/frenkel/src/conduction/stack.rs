@@ -101,9 +101,13 @@
 //!   never a wrong value. `v_max` has no default.
 //!
 //! Both use [`crate::numerics::bisect`], the one root finder of the crate
-//! (design note section 8), with an absolute tolerance on `V_c` of
-//! [`SOLVE_RELATIVE_TOLERANCE`] times `|V|` (or `v_max`) and at most
-//! [`SOLVE_MAX_ITER`] halvings. The point found is then checked: a relative
+//! (design note section 8), through its relative stop
+//! [`crate::numerics::bisect_rel`]: the bracket is halved until its half-width
+//! is at most [`SOLVE_RELATIVE_TOLERANCE`] times the current `|V_c|`, with an
+//! absolute floor of [`SOLVE_ABSOLUTE_FLOOR`], and at most
+//! [`SOLVE_MAX_ITER`] halvings. A root far below the bracket width (a
+//! conducting spot driven at a small current) is thus located to its own
+//! relative accuracy. The point found is then checked: a relative
 //! residual above [`RESIDUAL_TOLERANCE`] is [`StackError::NoRoot`]. The root
 //! is unique when `I_tot` is continuous and non-decreasing in `V_c`; see the
 //! next section for which channels are.
@@ -116,22 +120,27 @@
 //!   and `G_P V_c` are linear. Direct tunnelling and Poole–Frenkel increase
 //!   with `|V_c|` and vanish at `V_c = 0`. A stack of these alone gives a
 //!   unique root in both drive modes.
-//! - **The trap-assisted tunnelling channel of #15 does not.** Its elastic
-//!   two-step form has no supply or occupation factor ([`super::silc`],
-//!   "Limitations"), so a trap's current tends to `q ν / 2` (both rates equal)
-//!   as `V_c → 0`, not to zero, while the channel returns exactly `0.0` at
-//!   `V_c = 0`. `I_tot` therefore **jumps** at `V_c = 0` once there is a
-//!   defect, and it **falls** with `|V_c|` over the bias range where the
-//!   cathode-to-trap step limits the traps (the trap rides the band down, so
-//!   that barrier grows), until direct tunnelling and Poole–Frenkel take over.
-//!   Consequences: a voltage-driven solve is unaffected unless `R_s I_tot` is
-//!   comparable to `V` at the jump (`g` stays increasing while
-//!   `1 + R_s dI_tot/dV_c > 0`). A current-driven target below the
-//!   low-bias plateau of `I_tot` can have several roots or none; bisection
-//!   from `V_c = 0` may then end on the jump at `0⁺`, which the residual check
-//!   reports as [`StackError::NoRoot`] rather than as a wrong operating point.
-//!   Targets above the plateau have a unique root. This is a property of the
-//!   TAT model as merged, recorded here and not changed by this module.
+//! - **The trap-assisted tunnelling channel is continuous but not
+//!   guaranteed monotone.** Since #131 it carries the electrode occupation
+//!   factor `f_c − f_a` ([`super::silc`], "Equation"), so it is exactly zero
+//!   at `V_c = 0`, linear through it, and `I_tot` no longer jumps there (the
+//!   #15 form tended to `q ν / 2` per trap and made `I_tot` jump). The
+//!   channel alone can still **fall** with `|V_c|` over a bias range: once a
+//!   trap's level drops below the cathode Fermi level its factor saturates
+//!   and the cathode-to-trap barrier keeps growing as the trap rides the
+//!   band ([`super::silc`], "Limitations", with the measured example).
+//!   Measured in `tests/conduction_stack.rs` on a 3 nm, 3 eV layer: with
+//!   1 eV traps (about 2 eV above the cathode Fermi level) TAT is orders of
+//!   magnitude below direct tunnelling and Poole–Frenkel and `I_tot` is
+//!   strictly increasing on the grid, defects included; with 2.5 eV traps
+//!   TAT dominates and `I_tot` **falls** with `|V_c|` over roughly 1.3 to
+//!   2.3 V. So the occupation factor removed the jump, not the
+//!   non-monotonicity. A voltage-driven solve is unaffected while
+//!   `1 + R_s dI_tot/dV_c > 0`. A current-driven target in a falling range
+//!   has several roots and bisection returns one of them (which one is not
+//!   specified); since `I_tot` is continuous it does not end on a jump. The
+//!   residual check stays as the guard that reports [`StackError::NoRoot`]
+//!   if a solve ever ends away from a root.
 //!
 //! `V = 0` and `I_target = 0` give exactly `0.0` currents (no mechanism is
 //! evaluated). A non-finite `V`, `I_target` or `v_max` is an error.
@@ -192,19 +201,25 @@ use crate::conduction::{
 };
 use crate::fields::{solve_stack_uncharged, FieldError, Layer};
 use crate::lattice::{Lattice, INTEGER_TOLERANCE};
-use crate::numerics::{bisect, RootError};
-use crate::parameter::Parameter;
+use crate::numerics::{bisect_rel, RootError};
+use crate::parameter::{Parameter, UnitMismatch};
 
-/// Absolute tolerance of the bracketed solves on `V_c`, as a fraction of the
-/// bracket width (`|V|` for [`Drive::Voltage`], `v_max` for
-/// [`Drive::Current`]). Small enough that a root far below the bracket width
-/// (a conducting spot driven at a small current) keeps its relative accuracy.
-/// Numerical, not physical.
+/// Relative tolerance of the bracketed solves on `V_c`: bisection stops when
+/// the half-width of the bracket is at most this fraction of `|V_c|` (or at
+/// [`SOLVE_ABSOLUTE_FLOOR`], whichever is larger). A root far below the
+/// bracket width (a conducting spot driven at a small current) thus keeps its
+/// relative accuracy. Numerical, not physical.
 pub const SOLVE_RELATIVE_TOLERANCE: f64 = 1e-15;
 
+/// Absolute floor of the bracketed solves on `V_c`, in volts: far below any
+/// physical bias, it only ends the search when the root is exactly (or
+/// indistinguishably from) zero. Numerical, not physical.
+pub const SOLVE_ABSOLUTE_FLOOR: f64 = 1e-30;
+
 /// Iteration cap of the bracketed solves. Bisection reaches
-/// [`SOLVE_RELATIVE_TOLERANCE`] in about 50 halvings, so the cap is never
-/// reached for a finite bracket. Numerical, not physical.
+/// [`SOLVE_RELATIVE_TOLERANCE`] in about 50 halvings for a root of the order
+/// of the bracket, and in about 100 down to [`SOLVE_ABSOLUTE_FLOOR`], so the
+/// cap is never reached for a bracket of a few volts. Numerical, not physical.
 pub const SOLVE_MAX_ITER: usize = 200;
 
 /// Largest relative residual a bracketed solve accepts: `|I_tot − I_target|`
@@ -235,14 +250,7 @@ pub enum StackError {
         lattice: f64,
     },
     /// A circuit [`Parameter`] carries the wrong unit label.
-    WrongUnit {
-        /// Which parameter.
-        name: &'static str,
-        /// The unit it requires.
-        expected: &'static str,
-        /// The unit it carries.
-        found: &'static str,
-    },
+    WrongUnit(UnitMismatch),
     /// The series resistance is negative (a [`Parameter`] is always finite),
     /// in ohm.
     InvalidSeriesResistance(f64),
@@ -307,11 +315,7 @@ impl fmt::Display for StackError {
                 f,
                 "layer thicknesses sum to {layers} m but the lattice is {lattice} m thick"
             ),
-            Self::WrongUnit {
-                name,
-                expected,
-                found,
-            } => write!(f, "{name}: unit is {found:?}, expected {expected:?}"),
+            Self::WrongUnit(e) => fmt::Display::fmt(&e, f),
             Self::InvalidSeriesResistance(r) => {
                 write!(f, "series resistance {r} ohm is negative")
             }
@@ -353,6 +357,12 @@ impl fmt::Display for StackError {
 
 impl std::error::Error for StackError {}
 
+impl From<UnitMismatch> for StackError {
+    fn from(e: UnitMismatch) -> Self {
+        Self::WrongUnit(e)
+    }
+}
+
 impl From<ConductionError> for StackError {
     fn from(e: ConductionError) -> Self {
         Self::Conduction(e)
@@ -386,18 +396,6 @@ pub struct SeriesCircuit {
     g_parallel: Parameter,
 }
 
-fn check_unit(name: &'static str, p: Parameter, expected: &'static str) -> Result<(), StackError> {
-    if p.unit() == expected {
-        Ok(())
-    } else {
-        Err(StackError::WrongUnit {
-            name,
-            expected,
-            found: p.unit(),
-        })
-    }
-}
-
 impl SeriesCircuit {
     /// Builds the circuit.
     ///
@@ -409,8 +407,8 @@ impl SeriesCircuit {
     /// [`Parameter`] is always finite ([`Parameter::try_new`] refuses
     /// anything else), so a non-finite value cannot reach this point.
     pub fn new(r_series: Parameter, g_parallel: Parameter) -> Result<Self, StackError> {
-        check_unit("r_series", r_series, RESISTANCE_UNIT)?;
-        check_unit("g_parallel", g_parallel, CONDUCTANCE_UNIT)?;
+        r_series.expect_unit("r_series", RESISTANCE_UNIT)?;
+        g_parallel.expect_unit("g_parallel", CONDUCTANCE_UNIT)?;
         // `!(x >= 0)` also catches a NaN, should one ever get through.
         if !(r_series.value() >= 0.0 && r_series.value().is_finite()) {
             return Err(StackError::InvalidSeriesResistance(r_series.value()));
@@ -824,8 +822,7 @@ impl StackIv {
         F: Fn(&IvPoint) -> f64,
     {
         let mut stored: Option<StackError> = None;
-        let tol = SOLVE_RELATIVE_TOLERANCE * (hi - lo).abs();
-        let root = bisect(
+        let root = bisect_rel(
             |v_c| match self.point(prep, v_c) {
                 Ok(p) => f(&p),
                 Err(e) => {
@@ -835,7 +832,8 @@ impl StackIv {
             },
             lo,
             hi,
-            tol,
+            SOLVE_ABSOLUTE_FLOOR,
+            SOLVE_RELATIVE_TOLERANCE,
             SOLVE_MAX_ITER,
         );
         if let Some(e) = stored {
@@ -952,10 +950,10 @@ mod tests {
         assert!(SeriesCircuit::new(p(0.0, "ohm"), p(0.0, "S")).is_ok());
         assert!(matches!(
             SeriesCircuit::new(p(1.0, "kohm"), p(0.0, "S")),
-            Err(StackError::WrongUnit {
+            Err(StackError::WrongUnit(UnitMismatch {
                 name: "r_series",
                 ..
-            })
+            }))
         ));
         assert_eq!(
             SeriesCircuit::new(p(-1.0, "ohm"), p(0.0, "S")),

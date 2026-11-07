@@ -96,6 +96,8 @@
 //! random numbers, so sharing one across sample threads cannot change a
 //! result (`crates/frenkel/tests/stress_modes.rs` checks 1, 2 and 8 threads).
 
+pub mod schedule;
+
 use std::fmt;
 
 use crate::conduction::stack::{self, IvPoint, StackError, StackIv, StackState};
@@ -376,8 +378,10 @@ impl VoltageRamp {
             if ramp.ramp_rate == 0.0 {
                 return g0 * t;
             }
-            // x = (n + 1) ln(1 + R t / V0); infinite for V0 = 0.
-            let x = n1 * (ramp.ramp_rate * t / ramp.v0).ln_1p();
+            // x = (n + 1) ln(1 + R t / V0); infinite for V0 = 0. The clamp
+            // at -1 is a no-op for R >= 0; it keeps a falling schedule
+            // segment (`schedule`) that ends at 0 V from rounding past -1.
+            let x = n1 * (ramp.ramp_rate * t / ramp.v0).max(-1.0).ln_1p();
             ramp_gamma(ramp.v0 * g0, x, ramp.ramp_rate * n1, || {
                 let v = ramp.voltage(t);
                 v * law.rate(&ramp.drive_at(t))
@@ -499,16 +503,19 @@ impl From<StackError> for ConstantCurrentError {
 ///
 /// # Limit of the TAT channel (#131)
 ///
-/// The trap-assisted tunnelling channel as merged (#15) is non-zero as
-/// `V_c → 0` and falls with `|V_c|` at low bias
+/// Since #131 the trap-assisted tunnelling channel carries the electrode
+/// occupation factor, so it is zero and continuous at `V_c = 0`: there is no
+/// low-bias plateau and no jump in `I_tot`
 /// ([`crate::conduction::stack`], "Continuity and monotonicity of the
-/// channels"). A target below that low-bias plateau has no root the solve can
-/// find, and is reported as [`StackError::NoRoot`]. The plateau **rises as
-/// defects accumulate** (each trap adds up to about `q ν / 2` at low bias),
-/// so a target solvable without defects can become unsolvable later in the
-/// same run; that is reported through
-/// [`SampleResult::stress_failure`], not clamped. Targets above the plateau
-/// have a unique root. Fixing the channel is #131.
+/// channels"). It is still not guaranteed monotone: with deep, conducting
+/// traps `I_tot` can fall over a bias range, so a target in that range has
+/// several roots and the solve returns one of them (which one is not
+/// specified). [`StackError::NoRoot`] stays as the guard if a solve ends away
+/// from a root, and a failure later in a run is reported through
+/// [`SampleResult::stress_failure`], not clamped. Tiny roots can be
+/// misreported as `NoRoot` (#148), which can affect very small targets. In
+/// the measured 1 nA example on the #138 stack, `V_c` moves from 3.799779 V
+/// to 3.799766 V over 15 defects.
 ///
 /// # Cost and determinism
 ///
