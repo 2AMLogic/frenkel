@@ -429,6 +429,10 @@ uncertainty.
   with confidence bounds, extending `stats::weibull` from a single
   distribution to a stress-dependent family (Lawless 2002, [unchecked];
   Meeker and Escobar 1998, [unchecked]).
+  A first slice, the coverage of the single-distribution bounds on
+  censored samples (issue #215), is reported in
+  [`reports/m11-coverage.md`](reports/m11-coverage.md); it feeds "Done when"
+  (a) and is not a replacement for it.
 - Model selection among the M2 laws by AIC and BIC (Akaike 1974,
   [abstract]; Schwarz 1978, open), reporting where the data cannot tell
   the laws apart, which Wu and Suñé's comparisons warn of (2009,
