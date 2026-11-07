@@ -214,9 +214,9 @@ const V_GRID: [f64; 4] = [0.5, 1.0, 2.0, 4.0];
 
 /// The growth rate rises with spot temperature at fixed `V_spot`.
 ///
-/// **Form assumed, direction published.** The form of `alpha` is the design
-/// form of Palumbo et al. 2014, Eq. (3), which agrees with the typeset
-/// equation (`docs/data-provenance.md`). The direction is the paper's:
+/// **Form checked, direction published.** The form of `alpha` is that of
+/// Palumbo et al. 2014, Eq. (3), and agrees with the typeset equation
+/// (`docs/data-provenance.md`). The direction is the paper's:
 /// Arrhenius diffusion, `D = D0 exp(-E_a / (k_B T))` with `E_a` of 0.3 to 0.7
 /// eV, and a growth rate that rises with temperature. This is not a
 /// reproduction of a curve.
