@@ -6,28 +6,18 @@
 //! range ending at `u32::MAX`. The geometry and law constants are
 //! illustrative and `assumed` (`docs/data-provenance.md`).
 
+mod common;
+
 use frenkel::integrator::{run, ConstantStress, Path, Problem, SampleResult};
 use frenkel::kinetics::hydrogen_release::HydrogenRelease;
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::{Drive, GenerationRate};
 use frenkel::lattice::{Lattice, NeighbourRule};
-use frenkel::parameter::{Parameter, Source};
 use frenkel::testing::assert_f64_bits_identical_across_threads;
 
 const SAMPLES: u64 = 512;
 const SEEDS: [u64; 3] = [0, 1, u64::MAX];
 const FIRSTS: [u32; 2] = [0, u32::MAX - (SAMPLES as u32 - 1)];
-
-fn lattice(side: u32) -> Lattice {
-    let a0 = 1.0e-9;
-    let s = f64::from(side) * a0;
-    Lattice::from_parameters(
-        Parameter::new(a0, "m", Source::Assumed, None),
-        Parameter::new(s * s, "m^2", Source::Assumed, None),
-        Parameter::new(s, "m", Source::Assumed, None),
-    )
-    .unwrap()
-}
 
 /// Per sample: index, `k` and last defect (exact in `f64`), then `t_BD` and
 /// `Q_BD`; `-1` for none.
@@ -57,6 +47,11 @@ fn check(problem: &Problem<'_>, seed: u64, first: u32, samples: u64) {
         values[values.len() - 5],
         f64::from(first + (samples as u32 - 1))
     );
+}
+
+/// Cube of `side` cells.
+fn lattice(side: u32) -> Lattice {
+    common::lattice(side, side)
 }
 
 #[test]

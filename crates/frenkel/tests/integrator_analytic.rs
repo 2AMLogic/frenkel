@@ -15,6 +15,9 @@
 //! Every constant here is illustrative and `assumed` (`a0` = 1 nm,
 //! `λ_ref`, `E_ref`, `G`, `t0`); see `docs/data-provenance.md`.
 
+mod common;
+
+use common::lattice;
 use frenkel::integrator::{
     run, run_sample_with_events, variate, ConstantStress, Path, Problem, Stress,
 };
@@ -26,17 +29,6 @@ use frenkel::stats::weibull::fit;
 
 const LAMBDA: f64 = 0.5;
 const E_REF: f64 = 1.0e9;
-
-fn lattice(lateral: u32, layers: u32) -> Lattice {
-    let a0 = 1.0e-9;
-    let side = f64::from(lateral) * a0;
-    Lattice::from_parameters(
-        Parameter::new(a0, "m", Source::Assumed, None),
-        Parameter::new(side * side, "m^2", Source::Assumed, None),
-        Parameter::new(f64::from(layers) * a0, "m", Source::Assumed, None),
-    )
-    .unwrap()
-}
 
 /// The 1/E law at its reference field: rate exactly `LAMBDA`.
 fn one_over_e() -> OneOverE {

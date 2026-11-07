@@ -13,6 +13,9 @@
 //! defects becomes unreachable within `v_max` mid-run without relying on the
 //! trap-assisted tunnelling channel (#131).
 
+mod common;
+
+use common::{lattice, p, rel};
 use std::sync::Mutex;
 
 use frenkel::conduction::stack::{
@@ -29,8 +32,8 @@ use frenkel::integrator::{
 };
 use frenkel::kinetics::hydrogen_release::HydrogenRelease;
 use frenkel::kinetics::{Drive, GenerationRate};
-use frenkel::lattice::{Lattice, NeighbourRule};
-use frenkel::parameter::{Parameter, Source};
+use frenkel::lattice::NeighbourRule;
+use frenkel::parameter::Source;
 use frenkel::stress::{ConstantCurrent, ConstantCurrentError};
 use frenkel::testing::assert_f64_bits_identical_across_threads;
 use rayon::prelude::*;
@@ -48,29 +51,6 @@ const I_TARGET: f64 = 1e-9;
 /// Inside the Poole–Frenkel regime of `pf()`, and above the 1e-9 A point.
 const V_MAX: f64 = 4.0;
 const FACE: NeighbourRule = NeighbourRule::Face;
-
-fn p(v: f64, unit: &'static str) -> Parameter {
-    Parameter::new(v, unit, Source::Assumed, None)
-}
-
-fn rel(a: f64, b: f64) -> f64 {
-    if a == b {
-        0.0
-    } else {
-        (a - b).abs() / a.abs().max(b.abs())
-    }
-}
-
-/// `n x n` columns of `nz` layers of 1 nm cells.
-fn lattice(n: u32, nz: u32) -> Lattice {
-    let side = f64::from(n) * A0;
-    Lattice::from_parameters(
-        p(A0, "m"),
-        p(side * side, "m^2"),
-        p(f64::from(nz) * A0, "m"),
-    )
-    .unwrap()
-}
 
 /// One 3 nm layer: 3 eV barrier, 0.5 m0.
 fn single() -> Vec<ConductionLayer> {

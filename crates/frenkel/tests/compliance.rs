@@ -6,6 +6,9 @@
 //! computed in the test, never simulator output. Every input is illustrative
 //! (`Source::Assumed`), not material data (`docs/data-provenance.md`).
 
+mod common;
+
+use common::{lattice, p, rel};
 use frenkel::compliance::{final_spot, stop_index, FinalSpot, StackCircuit, StopCriterion};
 use frenkel::conduction::qpc::{BranchThreshold, QuantumPointContact, SpotBranch};
 use frenkel::conduction::stack::{Drive, SeriesCircuit, SpotModel, StackError, StackIv};
@@ -16,30 +19,12 @@ use frenkel::growth::{
     GrowthError, GrowthLaw, OhmicDivider, Sample, SpotHeating, Trajectory, ValidityLimits,
 };
 use frenkel::lattice::Lattice;
-use frenkel::parameter::{Parameter, Source};
+use frenkel::parameter::Source;
 use frenkel::testing::assert_f64_bits_identical_across_threads;
 
 const Q: f64 = ELEMENTARY_CHARGE.value();
 const KB: f64 = 1.380_649e-23;
-const A0: f64 = 1e-9;
 const T_OX: f64 = 2e-9;
-
-fn p(v: f64, unit: &'static str) -> Parameter {
-    Parameter::new(v, unit, Source::Assumed, None)
-}
-
-fn rel(a: f64, b: f64) -> f64 {
-    if a == b {
-        0.0
-    } else {
-        (a - b).abs() / a.abs().max(b.abs())
-    }
-}
-
-/// 2 x 2 columns of two 1 nm cells: `t_ox` = 2 nm.
-fn lattice() -> Lattice {
-    Lattice::from_parameters(p(A0, "m"), p(4.0 * A0 * A0, "m^2"), p(T_OX, "m")).unwrap()
-}
 
 fn layers() -> Vec<ConductionLayer> {
     vec![ConductionLayer::from_ev(
@@ -64,7 +49,7 @@ fn spot_model(g_c: f64) -> SpotModel {
 fn bare_stack(r_s: f64, g_p: f64) -> StackIv {
     StackIv::new(
         layers(),
-        lattice(),
+        lattice(2, 2),
         Vec::new(),
         300.0,
         SeriesCircuit::new(p(r_s, "ohm"), p(g_p, "S")).unwrap(),
@@ -126,7 +111,7 @@ fn finish(c: &StackCircuit<'_, '_>, r_th: f64) -> (Trajectory, FinalSpot) {
 /// (`G_P` = 0), with `R_th` = 2e8 K/W.
 fn final_series(v: f64, r_s: f64) -> (Trajectory, FinalSpot) {
     let stack = bare_stack(r_s, 0.0);
-    let pth = path(&lattice());
+    let pth = path(&lattice(2, 2));
     finish(
         &StackCircuit::new(&stack, &[], &pth, Drive::Voltage(v)),
         2e8,
@@ -137,7 +122,7 @@ fn final_series(v: f64, r_s: f64) -> (Trajectory, FinalSpot) {
 /// `R_th` = 2e7 K/W.
 fn final_clamp(i_c: f64) -> (Trajectory, FinalSpot) {
     let stack = bare_stack(0.0, 0.0);
-    let pth = path(&lattice());
+    let pth = path(&lattice(2, 2));
     let drive = Drive::Current {
         i_target: i_c,
         v_max: 100.0,
@@ -164,7 +149,7 @@ fn adapter_matches_eq_m_with_leakage() {
     // a relative tolerance of 1e-15 of V, so 1e-9 is loose.
     let (v, r_s, g_p) = (2.0, 1e5, 1e-7);
     let stack = bare_stack(r_s, g_p);
-    let pth = path(&lattice());
+    let pth = path(&lattice(2, 2));
     let c = StackCircuit::new(&stack, &[], &pth, Drive::Voltage(v));
     let div = OhmicDivider::new(v, 1.0 / r_s, g_p).unwrap();
     for k in 0..=12 {
@@ -189,13 +174,13 @@ fn adapter_matches_eq_m_with_leakage() {
 fn stack_errors_reach_the_growth_law_as_circuit_errors() {
     let no_model = StackIv::new(
         layers(),
-        lattice(),
+        lattice(2, 2),
         Vec::new(),
         300.0,
         SeriesCircuit::new(p(1e5, "ohm"), p(0.0, "S")).unwrap(),
     )
     .unwrap();
-    let pth = path(&lattice());
+    let pth = path(&lattice(2, 2));
     let c = StackCircuit::new(&no_model, &[], &pth, Drive::Voltage(2.0));
     assert_eq!(
         c.state(G0),
@@ -292,14 +277,14 @@ fn qpc_branch_is_reported_and_the_ohmic_forms_do_not_apply() {
     // whose current does not depend on g_spot.
     let stack = StackIv::new(
         layers(),
-        lattice(),
+        lattice(2, 2),
         Vec::new(),
         300.0,
         SeriesCircuit::new(p(1e3, "ohm"), p(0.0, "S")).unwrap(),
     )
     .unwrap()
     .with_spot_model(spot_model(1e3));
-    let pth = path(&lattice());
+    let pth = path(&lattice(2, 2));
     let c = StackCircuit::new(&stack, &[], &pth, Drive::Voltage(0.5));
     let tr = Trajectory {
         samples: vec![sample(1e-6, 0.0)],
@@ -314,7 +299,7 @@ fn qpc_branch_is_reported_and_the_ohmic_forms_do_not_apply() {
 #[test]
 fn growth_that_has_not_stopped_gives_none() {
     let stack = bare_stack(1e5, 0.0);
-    let pth = path(&lattice());
+    let pth = path(&lattice(2, 2));
     let c = StackCircuit::new(&stack, &[], &pth, Drive::Voltage(2.0));
     let tr = Trajectory {
         samples: vec![sample(1e-6, 1.0), sample(2e-6, 0.06)],
@@ -351,7 +336,7 @@ fn invalid_inputs_are_errors() {
     // A zero drive: the spot carries no current, so no resistance is
     // reported.
     let stack = bare_stack(1e5, 0.0);
-    let pth = path(&lattice());
+    let pth = path(&lattice(2, 2));
     let c = StackCircuit::new(&stack, &[], &pth, Drive::Voltage(0.0));
     let tr = Trajectory {
         samples: vec![sample(1e-6, 0.0)],
@@ -387,7 +372,7 @@ fn final_spot_is_bit_identical_on_1_2_and_8_threads() {
         )]
     };
     let out = assert_f64_bits_identical_across_threads(|| {
-        let l = lattice();
+        let l = lattice(2, 2);
         let stack = StackIv::new(
             layers(),
             l,
