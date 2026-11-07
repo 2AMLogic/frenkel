@@ -71,6 +71,24 @@ All notable changes to this project are recorded here. The format follows
   `SampleResult::out_of_range`. The left limit is checked only when it
   differs from `drive(b)`; `t_BD`, `Q_BD` and the reports of existing
   stresses are unchanged.
+- Closed-form `Γ` checked against the shared clock (#177): `integrator::run`
+  now compares a `Problem::with_cumulative` closed form with the quadrature
+  of the shared clock (`Problem::clock`: the reference temperature, and the
+  field scaled by `E_u / E_ref` under a uniform field map) whenever a
+  temperature field or a clock scale other than 1 is set, and returns the
+  new `IntegratorError::CumulativeReference` if they differ by more than
+  the new `integrator::CUMULATIVE_REL_TOL` (1e-7 relative) at any probe.
+  The probes are every breakpoint, the finite end time (else twice the last
+  breakpoint), and the time where the clock's `Γ` first reaches about 1
+  (doubling or halving from `1 / g(0)`, or from 1 s when `g(0) = 0`;
+  capped at the end time), so a ramp from a low or zero voltage and the
+  last segment of a step or schedule are covered. A probe where both are 0
+  is skipped; one where the quadrature is not finite moves earlier. The
+  shipped ramp closed forms agree with the quadrature to 8.4e-15 or better
+  at the probes. A `Γ` written for another temperature or field was
+  previously used silently. Results of a matching closed form are
+  unchanged. The weighted next-reaction path
+  has a new 1/2/8-thread determinism test.
 
 ### Added
 
