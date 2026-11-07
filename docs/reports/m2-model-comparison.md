@@ -47,8 +47,8 @@ recomputed here, and neither is area scaling.
 
 The 1/E paper is still [abstract] (note section 2.2, #95). The E-model paper
 was read in full for #96 (note section 2.1): its law is the form used here, so
-no number in this report changed. No number in this report comes from either
-paper. For scale only: the paper's effective dipole moment `a = 7.2 e·Å`
+no number in this report changed. No computed number in this report comes from
+either paper. One paper value is quoted for scale only: the paper's effective dipole moment `a = 7.2 e·Å`
 (1.15e-28 C m, Eq. (27)) is 0.5 to 0.8 times the anchored `p_eff` (1.5e-28
 to 2.2e-28 C m), and so its `γ` at 413.15 K, `a / kT` ≈ 2.0 cm/MV, is 0.5 to
 0.8 times the anchored `44 / E_s` (2.6 to 3.9 cm/MV).
