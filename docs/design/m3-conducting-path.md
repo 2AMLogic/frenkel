@@ -179,7 +179,7 @@ All are in `crates/frenkel/tests/fieldmap_conducting.rs`.
 | Bridging one-cell channel, `sigma_c / sigma_d = 1e3`, 5 x 5 x 4 cells, refine 2 | `phi = V (1 - z/d)` along the axis; `I = V (sigma_c + 24 sigma_d) a0^2 / d` into the bottom, minus that into the top; `E = V/d` everywhere | `1e-12 V` (nodes), `1e-9` relative (current, field) | `sigma` varies only laterally, so the uniform field solves the problem exactly, and P1 holds linear fields exactly |
 | Full-width channel over layers 0..2 of 4 (a planar tip), ratios `1, 10, 1e3, 1e6` | `E_d = V / (d_c sigma_d / sigma_c + d_d)`, `E_c = E_d sigma_d / sigma_c`, tip potential `V - E_c d_c`, `I = sigma_d E_d A` | `1e-9 E_d`; tip and current `1e-9` relative; current balance `1e-12 + 1e-14 ratio` | The 1-D series stack. The potential is piecewise linear in `z`, with a kink on a mesh plane |
 | Uniform conductivity | `E = V/d` | `1e-9` | Parallel plate |
-| Floating conducting cell at the centre of 5 layers, ratio `1e6` | cell potential `V/2` | `1e-9` (round-off `~1e-16 ratio`) | Symmetry `z -> d - z`, `phi -> V - phi` |
+| Floating conducting cell at the centre of 5 layers, ratio `1e6` | cell potential `V/2` | `1e-9` (round-off `~1e-16 ratio`) | Point inversion `(x, y, z) -> (n - x, n - y, d - z)`, `phi -> V - phi` (the Kuhn mesh has it; a plain `z -> d - z` mirror it lacks) |
 
 The planar tip is the case with a closed-form tip field. The tip of a thin
 channel has none, because the field at a convex conductor corner is singular.
