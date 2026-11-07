@@ -2,6 +2,16 @@
 resolver = "2"
 members = ["crates/frenkel", "crates/frenkel-cli"]
 
+# Test builds are optimised: the Monte Carlo statistics tests are
+# compute-bound and ran ~19 min in CI at opt-level 0. A plain build setting;
+# it does not change IEEE results (no fast-math), so the bit-identical
+# determinism tests are unaffected.
+# No debuginfo: keeps the optimised test/doctest artifacts small (the doctest
+# phase's linker was killed by SIGBUS on CI with debuginfo at opt-level 2).
+[profile.test]
+opt-level = 2
+debug = false
+
 [workspace.package]
 version = "0.0.0"
 edition = "2021"

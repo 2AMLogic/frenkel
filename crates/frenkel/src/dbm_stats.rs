@@ -179,8 +179,9 @@ pub enum StatsError {
     RunTooShort {
         /// Index of the run in the record slice.
         run: usize,
-        /// Cells it grew.
-        steps: u32,
+        /// Length of the run's `grown` list: the cells it actually grew,
+        /// the quantity checked against `needed` (not `DbmRecord::steps`).
+        grown: usize,
         /// Cells the window needs.
         needed: u32,
     },
@@ -207,8 +208,8 @@ impl fmt::Display for StatsError {
                 f,
                 "window starts at mass {n_min}, below the {origin_cells} origin cells"
             ),
-            Self::RunTooShort { run, steps, needed } => {
-                write!(f, "run {run} grew {steps} cells, the window needs {needed}")
+            Self::RunTooShort { run, grown, needed } => {
+                write!(f, "run {run} grew {grown} cells, the window needs {needed}")
             }
             Self::InvalidPrecision => {
                 f.write_str("half-width must be in (0, 1/2] and z positive and finite")
@@ -715,7 +716,7 @@ pub fn gyration_dimension(
         if (r.grown.len() as u64) < u64::from(needed) {
             return Err(StatsError::RunTooShort {
                 run,
-                steps: r.steps,
+                grown: r.grown.len(),
                 needed,
             });
         }
@@ -1253,6 +1254,7 @@ pub fn rms_gyration_dimension(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dbm::StopReason;
 
     #[test]
     fn wilson_matches_the_closed_form_and_stays_in_the_unit_interval() {
@@ -1394,6 +1396,35 @@ mod tests {
         assert_eq!(
             runs_for_half_width(0.6, Z_95),
             Err(StatsError::InvalidPrecision)
+        );
+    }
+
+    #[test]
+    fn run_too_short_reports_the_grown_length_not_the_step_count() {
+        let grid = Grid::new(8, 8, 1, 1.0).unwrap();
+        let id = |x, y| grid.index(x, y, 0).unwrap() as u32;
+        // `steps` deliberately disagrees with `grown.len()` (2).
+        let record = DbmRecord {
+            stop: StopReason::StepLimit,
+            steps: 99,
+            grown: vec![id(1, 0), id(2, 0)],
+            chosen_field: vec![1.0, 1.0],
+            contacts: Vec::new(),
+        };
+        let window = GyrationWindow {
+            n_min: 2,
+            n_max: 10,
+            points: 3,
+        };
+        let err =
+            gyration_dimension(&grid, &[id(0, 0)], &[record.clone(), record], window).unwrap_err();
+        assert_eq!(
+            err,
+            StatsError::RunTooShort {
+                run: 0,
+                grown: 2,
+                needed: 9
+            }
         );
     }
 

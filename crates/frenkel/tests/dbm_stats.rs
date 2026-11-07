@@ -300,8 +300,10 @@ fn reduced_radial_case_meets_the_dimension_criterion() {
         e.dimension,
         e.dimension_standard_error
     );
-    // The criterion must not pass vacuously: the error stays below 0.1.
-    assert!(e.dimension_standard_error < 0.1, "{e:?}");
+    // The criterion must not pass vacuously: the reduced case's standard
+    // error is about 0.044 (above), so 0.06 leaves ~35 % margin while
+    // still failing a pipeline whose error has blown up.
+    assert!(e.dimension_standard_error < 0.06, "{e:?}");
     assert!(e.mean_radius.windows(2).all(|w| w[0] < w[1]));
 }
 
