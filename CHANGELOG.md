@@ -71,15 +71,21 @@ All notable changes to this project are recorded here. The format follows
   makes grown cells free stencil cells with coefficient
   `sigma_ch / sigma_d` on the same `numerics::stencil` solver; a candidate's
   field is then the stencil face flux over its own coefficient. The record
-  gains `path_resistance` (finite mode: `n_path h / (sigma_ch h^2)` along
-  the parent chain, an upper bound on the network resistance),
+  gains `path_resistance` (finite mode: `(n_path + 1) h / (sigma_ch h^2)`
+  along the parent chain, counting both conductor faces, an upper bound on
+  the stencil network's resistance),
   `terminal_charge` and `energy` (ideal mode with a permittivity, F/m), and
   `StopReason::ChargeBudget` / `EnergyBudget` stop on a `Budget` in C or J.
   The field cutoff is re-derived for finite mode (coefficient-weighted
   `beta`, diagonal floor). `dbm::candidate_fields` returns the candidates
-  of a forced grown set. New `DbmError` variants for the new inputs. The
-  finite large-ratio limit converges but differs from the ideal path by a
-  half-cell offset (module documentation, "Large-ratio limit").
+  of a forced grown set. New `DbmError` variants for the new inputs.
+  Finite mode refuses a ratio above `dbm::MAX_CONDUCTIVITY_RATIO = 1e6`
+  (`DbmError::ConductivityRatioAboveCeiling`), where the cutoff would
+  otherwise drop real candidates silently; use the ceiling for any larger
+  physical ratio. The finite large-ratio limit converges but differs from
+  the ideal path by a half-cell offset. Ideal mode is the reference
+  convention; finite runs are not compared with it (module documentation,
+  "Large-ratio limit"; #187).
 - Per-cell temperature in the generation-rate laws (#66):
   `kinetics::TemperatureScaling` (`General` or `Arrhenius { activation_energy }`)
   with the provided `GenerationRate::temperature_scaling` (default `General`;

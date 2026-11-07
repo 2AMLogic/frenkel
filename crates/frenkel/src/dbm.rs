@@ -107,7 +107,24 @@
 //! is 0.28 at `ratio` 1e4 and 1e6 (tip field higher, the cells beside the
 //! origin lower), and it does not shrink with `ratio`. The issue expected
 //! agreement; this is the measured result, with the unchanged stencil.
-//! Reconciling the two conventions is a modelling question left open here.
+//!
+//! **Conventions: what to compare with what.**
+//!
+//! - [`Channel::Ideal`] is the **reference convention**: slice 1, kept bit
+//!   for bit, and the mode the fractal-dimension validation runs on.
+//! - [`Channel::Finite`] at large ratio is **not** a refinement of ideal
+//!   mode and must not be compared with it. Compare finite runs only with
+//!   other finite runs. Expect the half-cell offset above: about 28% at the
+//!   tip on the 15 x 15 test, smaller as `h / gap` shrinks.
+//! - Finite mode itself **mixes the two conventions**. Conductors, the
+//!   origin included, stay pinned at their cell centres, while high-ratio
+//!   grown cells fill to their faces. The path resistance's `n_path + 1`
+//!   count ("Path resistance") has the same root.
+//! - **No paper read so far settles which convention is right.** Every
+//!   candidate source above stays **\[abstract\]** or **\[unchecked\]**.
+//!   Reconciling the conventions is tracked in issue #187; it needs a
+//!   stencil change or a break in slice 1's bit identity, both outside
+//!   issue #178.
 //!
 //! # Field cutoff (a numerical choice, not physics)
 //!
@@ -191,26 +208,92 @@
 //! a pocket inside a high-ratio channel, whose true field falls as
 //! `1 / ratio`, drops below it, which is the ideal limit's behaviour.
 //!
+//! # Conductivity-ratio ceiling (a numerical choice, not physics)
+//!
+//! Because the cutoff grows about linearly with `ratio`, a large enough
+//! ratio drops real candidates, not only unresolved ones, and a run then
+//! ends with an ordinary-looking [`StopReason::NoCandidate`]. Measured at
+//! the default `tol = 1e-12` (Judge review of PR #186, `candidate_fields`
+//! on forced paths and `run_with` on a radial grid):
+//!
+//! - up to `1e7` every candidate is kept on every test geometry;
+//! - at `1e8` a plate origin on 61 x 61 loses 6 of 79 candidates (1.4% of
+//!   the `eta = 1` weight);
+//! - at `1e9` it loses 76 of 79 (83% of the weight);
+//! - from `1e10` no candidate survives a forced path, and at `1e12` a radial
+//!   run stops as `NoCandidate` after one cell, on every sample.
+//!
+//! The solver is not at fault: its stop is relative to a `|b|` about
+//! `ratio` times the ideal one, so above about `1e-4 / tol` the dielectric
+//! potentials really are unresolved. A breakdown channel against an
+//! insulator has a physical ratio of `1e15` or more, so the failure would
+//! be silent on physical input. [`Channel::Finite`] therefore refuses any
+//! ratio above [`MAX_CONDUCTIVITY_RATIO`] = `1e6` with
+//! [`DbmError::ConductivityRatioAboveCeiling`].
+//!
+//! - **Why `1e6`.** It is two decades below the first measured loss
+//!   (`1e8`) and one below the last clean measurement (`1e7`).
+//! - **Why nothing is lost.** The finite-mode fields have converged by
+//!   then. On the 15 x 15 test with a 3-cell path, the largest relative
+//!   difference between the fields at `1e4` and `1e6` is `1.18e-3`, about
+//!   `1 / ratio` (test `large_ratio_fields_converge_and_their_offset_to_ideal_is_stated`).
+//!   Above `1e6` the fields would move by about `1e-6` relative.
+//! - **Use the ceiling for any larger physical ratio.** Pass
+//!   `MAX_CONDUCTIVITY_RATIO` times `sigma_d` as the channel conductivity.
+//!   The potentials and fields are those of the physical ratio to about
+//!   `1e-6`. The path resistance is computed from the `sigma_ch` passed, so
+//!   compute it from the physical `sigma_ch` yourself:
+//!   `R_physical = R sigma_ch,passed / sigma_ch,physical`.
+//! - **The margin is stated at `tol = 1e-12`.** The onset scales as
+//!   `1 / tol`. A coarser [`Settings::tolerance`] moves it down in
+//!   proportion, so keep `ratio tol` well below `1e-4`. The ceiling is a
+//!   fixed constant and does not check this.
+//!
 //! # Path resistance (a curator's definition, not from a paper)
 //!
 //! In finite mode a contact formed by grown cell `c` records the resistance
 //!
-//! `R = n_path h / (sigma_ch h^2)`,
+//! `R = (n_path + 1) h / (sigma_ch h^2)`,
 //!
 //! with `n_path` the number of grown cells on the parent chain from `c` back
-//! to the origin conductor, `c` included: each cell a resistor
-//! `h / (sigma_ch h^2)` in series (series resistance, **\[textbook\]**),
-//! with cross-section `h^2` also in 2-D (`nz = 1`, a slab one cell thick).
-//! The interface half-cells at the two ends are not counted. This is the
-//! resistance of one tree path, **not** the network resistance between the
-//! two conductors: by Rayleigh's monotonicity law (P. G. Doyle and
-//! J. L. Snell, *Random Walks and Electric Networks* (Math. Assoc. America,
-//! 1984), **\[textbook\]**, not re-read for this module) adding the rest of
-//! the grown cluster and the dielectric in parallel can only lower the
-//! resistance, so `R` is an **upper bound** on it. The definition is the
-//! issue curator's (#178). No published formula for this quantity was
-//! found, so it is **\[unchecked\]** as to any paper. A contact the origin
-//! conductor already has at step 0 has `n_path = 0` and `R = 0`.
+//! to the origin conductor, `c` included, and cross-section `h^2` also in
+//! 2-D (`nz = 1`, a slab one cell thick). The `n_path + 1` faces are the
+//! series faces of that chain in the stencil's own network: the face from
+//! the origin conductor to the first grown cell, the `n_path - 1` faces
+//! between grown cells, and the face from `c` to the conductor it touches.
+//! The stencil gives a face between a free cell and a pinned conductor the
+//! free cell's coefficient over the full centre distance `h`
+//! ([`crate::numerics::stencil`]), and conductors are pinned at their cell
+//! *centres*, so each of the two conductor faces is a full resistor
+//! `h / (sigma_ch h^2)`, like a face between two grown cells (series
+//! resistance, **\[textbook\]**). On a line there is no parallel path and
+//! `R` is exactly the network resistance the engine solves; the test
+//! `path_resistance_counts_the_faces_of_a_straight_path` checks it against an
+//! independent stencil solve.
+//!
+//! *Departure from the issue text.* Issue #178 wrote
+//! `R = n_path h / (sigma h^2)` and also required `R` to be an upper bound
+//! on the network resistance. With conductors pinned at cell centres the
+//! two contradict each other: `n_path` units omit the two conductor faces
+//! and fall below the network's own series value (by half at
+//! `n_path = 1`). The upper-bound requirement is kept and the count is
+//! `n_path + 1`; this overrides the issue's literal formula (Judge review
+//! of PR #186). `n_path` units would be the bound only for conductor
+//! surfaces at cell faces, the other convention of "Large-ratio limit".
+//!
+//! `R` is the resistance of one tree path, **not** the network resistance
+//! between the two conductors: by Rayleigh's monotonicity law (P. G. Doyle
+//! and J. L. Snell, *Random Walks and Electric Networks* (Math. Assoc.
+//! America, 1984), **\[textbook\]**, not re-read for this module) adding
+//! the rest of the grown cluster and the dielectric in parallel to the
+//! path's own faces can only lower the resistance, so `R` is an **upper
+//! bound** on the resistance of the stencil's network (conductor surfaces
+//! at cell centres). It is not a bound for a continuum geometry with
+//! conductor surfaces at the cell faces. The definition is the issue
+//! curator's (#178), with the count above. No published formula for this
+//! quantity was found, so it is **\[unchecked\]** as to any paper. A
+//! contact the origin conductor already has at step 0 has `n_path = 0` and
+//! `R = 0`: a face between two pinned cells carries no stencil resistance.
 //!
 //! # Terminal charge and energy (ideal mode, definitions)
 //!
@@ -292,6 +375,18 @@ pub const ENERGY_UNIT: &str = "J";
 /// Unit label required of the permittivity.
 pub const PERMITTIVITY_UNIT: &str = "F/m";
 
+/// The largest conductivity ratio `sigma_ch / sigma_d` that
+/// [`Channel::Finite`] accepts: `1e6`. A numerical ceiling, not physics
+/// (module documentation, "Conductivity-ratio ceiling"). Above it a run is
+/// refused with [`DbmError::ConductivityRatioAboveCeiling`]. For any larger
+/// physical ratio (a breakdown channel against an insulator is `1e15` or
+/// more) pass this ceiling: the finite-mode fields differ by `1.18e-3`
+/// between ratios `1e4` and `1e6` on the convergence test and change about
+/// as `1 / ratio` beyond. The check allows `4 eps` relative slack, so a
+/// channel conductivity of `MAX_CONDUCTIVITY_RATIO * sigma_d` always passes
+/// whatever the rounding of `sigma_ch / sigma_d`.
+pub const MAX_CONDUCTIVITY_RATIO: f64 = 1e6;
+
 /// Why a growth run was refused or failed.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum DbmError {
@@ -349,6 +444,11 @@ pub enum DbmError {
     /// The ratio `sigma_ch / sigma_d` overflows or underflows (it must be
     /// positive and finite).
     ConductivityRatioOutOfRange(f64),
+    /// The ratio `sigma_ch / sigma_d` is above [`MAX_CONDUCTIVITY_RATIO`],
+    /// where the field cutoff would silently drop real candidates (module
+    /// documentation, "Conductivity-ratio ceiling"). Pass the ceiling for
+    /// any larger physical ratio.
+    ConductivityRatioAboveCeiling(f64),
     /// The permittivity is not positive and finite.
     NonPositivePermittivity(f64),
     /// A charge or energy budget is not positive and finite.
@@ -411,6 +511,11 @@ impl fmt::Display for DbmError {
             Self::ConductivityRatioOutOfRange(r) => write!(
                 f,
                 "conductivity ratio {r} must be positive and finite"
+            ),
+            Self::ConductivityRatioAboveCeiling(r) => write!(
+                f,
+                "conductivity ratio {r} is above the ceiling {MAX_CONDUCTIVITY_RATIO}; \
+                 pass the ceiling for any larger physical ratio"
             ),
             Self::NonPositivePermittivity(e) => {
                 write!(f, "permittivity {e} F/m must be positive and finite")
@@ -499,7 +604,12 @@ pub enum Channel {
     Ideal,
     /// Grown cells are free cells of conductivity `channel` in a dielectric
     /// of conductivity `dielectric`, both unit [`CONDUCTIVITY_UNIT`],
-    /// positive and finite. No default for either.
+    /// positive and finite, with ratio at most [`MAX_CONDUCTIVITY_RATIO`].
+    /// No default for either.
+    ///
+    /// Not a refinement of [`Channel::Ideal`]: at large ratio it converges
+    /// to a different convention, a half cell away (module documentation,
+    /// "Large-ratio limit"). Compare finite runs only with finite runs.
     Finite {
         /// The channel conductivity `sigma_ch`.
         channel: Parameter,
@@ -575,8 +685,9 @@ pub struct DbmRecord {
     /// by `(step, conductor)`. Conductors outside the stop set appear too.
     pub contacts: Vec<Contact>,
     /// `(conductor, R in ohm)` for every contact, aligned with `contacts`,
-    /// in finite mode (module documentation, "Path resistance": an upper
-    /// bound, not the network resistance). Empty in ideal mode.
+    /// in finite mode: `(n_path + 1) h / (sigma_ch h^2)` (module
+    /// documentation, "Path resistance": an upper bound on the stencil
+    /// network's resistance, not that resistance). Empty in ideal mode.
     pub path_resistance: Vec<(u32, f64)>,
     /// The terminal charge `Q_k` (C) of every conductor, indexed like
     /// [`DbmSpec::conductors`], from the run's last solve. Empty unless the
@@ -690,6 +801,10 @@ fn check(spec: &DbmSpec, options: &DbmOptions) -> Result<Checked, DbmError> {
             let ratio = sigma / sigma_d;
             if !(ratio.is_finite() && ratio > 0.0) {
                 return Err(DbmError::ConductivityRatioOutOfRange(ratio));
+            }
+            // 4 eps: the rounding of (ceiling * sigma_d) / sigma_d.
+            if ratio > MAX_CONDUCTIVITY_RATIO * (1.0 + 4.0 * f64::EPSILON) {
+                return Err(DbmError::ConductivityRatioAboveCeiling(ratio));
             }
             Mode::Finite { ratio, sigma }
         }
@@ -1019,10 +1134,14 @@ fn terminal_charges(
     (q, w)
 }
 
-/// The path resistance `n_path h / (sigma_ch h^2)` (module documentation,
-/// "Path resistance").
+/// The path resistance `(n_path + 1) h / (sigma_ch h^2)` of a contact
+/// formed through `n_path >= 1` grown cells, and 0 for a contact the origin
+/// has at step 0 (`n_path = 0`; module documentation, "Path resistance").
 fn path_resistance(n_path: u32, h: f64, sigma: f64) -> f64 {
-    f64::from(n_path) * h / (sigma * h * h)
+    if n_path == 0 {
+        return 0.0;
+    }
+    (f64::from(n_path) + 1.0) * h / (sigma * h * h)
 }
 
 /// One DBM growth run with the slice-1 defaults: an ideal path, no budget,
@@ -1060,6 +1179,7 @@ pub fn run(spec: &DbmSpec, seed: u64, sample: u32) -> Result<DbmRecord, DbmError
 /// Those of [`run`], and for `options`: a wrong unit label,
 /// [`DbmError::InvalidConductivity`],
 /// [`DbmError::ConductivityRatioOutOfRange`],
+/// [`DbmError::ConductivityRatioAboveCeiling`],
 /// [`DbmError::NonPositivePermittivity`], [`DbmError::NonPositiveBudget`],
 /// [`DbmError::BudgetNeedsIdealPath`], [`DbmError::BudgetNeedsPermittivity`]
 /// and [`DbmError::PermittivityNeedsIdealPath`].

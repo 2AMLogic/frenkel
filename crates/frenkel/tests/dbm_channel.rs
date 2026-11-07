@@ -8,7 +8,7 @@
 use frenkel::dbm::{
     candidate_fields, run, run_with, Budget, Channel, Conductor, Contact, DbmError, DbmOptions,
     DbmSpec, StopReason, StopSet, CHARGE_UNIT, CONDUCTIVITY_UNIT, ENERGY_UNIT, EXPONENT_UNIT,
-    PERMITTIVITY_UNIT, VOLTAGE_UNIT,
+    MAX_CONDUCTIVITY_RATIO, PERMITTIVITY_UNIT, VOLTAGE_UNIT,
 };
 use frenkel::numerics::stencil::{self, Grid, Problem, Settings};
 use frenkel::parameter::{Parameter, ParameterError, Source};
@@ -254,17 +254,56 @@ fn ratio_one_runs_like_a_dielectric_and_terminates() {
     assert!((e_path - want).abs() <= 1e-9 * want, "{e_path} vs {want}");
 }
 
+/// `n_path` grown cells give `n_path + 1` series faces in the stencil's
+/// network: origin to the first cell, the internal faces, and the last cell
+/// to the counter-electrode, each `h / (sigma_ch h^2)` (module
+/// documentation of `dbm`, "Path resistance"). On a line there is no
+/// parallel path, so `R` is exactly the network resistance, which an
+/// independent stencil solve of the grown line confirms.
 #[test]
-fn path_resistance_counts_the_cells_of_a_straight_path() {
-    let sigma = 1e3 * SIGMA_D;
-    let rec = run_with(&line(10, 50), &finite(1e3), SEED, 0).unwrap();
+fn path_resistance_counts_the_faces_of_a_straight_path() {
+    let ratio = 1e3;
+    let sigma = ratio * SIGMA_D;
+    let len = 10;
+    let rec = run_with(&line(len, 50), &finite(ratio), SEED, 0).unwrap();
     assert_eq!(rec.stop, StopReason::Contact);
     assert_eq!(rec.steps, 8);
     assert_eq!(rec.path_resistance.len(), 1);
     let (k, r) = rec.path_resistance[0];
     assert_eq!(k, 1);
-    let want = 8.0 * H / (sigma * H * H);
+    let want = 9.0 * H / (sigma * H * H);
     assert!((r - want).abs() <= want * f64::EPSILON, "{r} vs {want}");
+
+    // The network the engine solves at contact: cells 1..=8 grown
+    // (coefficient `ratio`), origin at 1 V, counter-electrode at 0 V. The
+    // current through the last face is sigma_d * ratio * h^2 * u_8 / h.
+    let grid = Grid::new(len, 1, 1, H).unwrap();
+    let mut coefficient = vec![1.0; len];
+    for c in coefficient.iter_mut().take(len - 1).skip(1) {
+        *c = ratio;
+    }
+    let mut pinned = vec![None; len];
+    pinned[0] = Some(1.0);
+    pinned[len - 1] = Some(0.0);
+    let u = stencil::solve(
+        &grid,
+        &Problem {
+            coefficient: &coefficient,
+            shift: None,
+            source: &vec![0.0; len],
+            pinned: &pinned,
+        },
+        None,
+        Settings::default(),
+    )
+    .unwrap()
+    .values;
+    let current = SIGMA_D * ratio * H * H * u[len - 2] / H;
+    let network = 1.0 / current;
+    assert!(
+        (r - network).abs() <= 1e-9 * network,
+        "{r} vs network {network}"
+    );
     // Empty in ideal mode.
     assert!(run(&line(10, 50), SEED, 0)
         .unwrap()
@@ -276,7 +315,7 @@ fn path_resistance_counts_the_cells_of_a_straight_path() {
 fn two_branches_use_their_own_path_length() {
     // 9 x 1: A (0 V) at x = 0, origin (1 V) at x = 3, B (0 V) at x = 8.
     // Nothing stops on contact, so both branches grow: A is reached through
-    // cells 2, 1 and B through cells 4..=7.
+    // cells 2, 1 (3 faces) and B through cells 4..=7 (5 faces).
     let grid = Grid::new(9, 1, 1, H).unwrap();
     let mut s = spec(
         grid,
@@ -298,11 +337,11 @@ fn two_branches_use_their_own_path_length() {
     assert_eq!(got[0].0, 1);
     assert_eq!(got[1].0, 2);
     assert!(
-        (got[0].1 - r(2.0)).abs() <= r(2.0) * f64::EPSILON,
+        (got[0].1 - r(3.0)).abs() <= r(3.0) * f64::EPSILON,
         "{got:?}"
     );
     assert!(
-        (got[1].1 - r(4.0)).abs() <= r(4.0) * f64::EPSILON,
+        (got[1].1 - r(5.0)).abs() <= r(5.0) * f64::EPSILON,
         "{got:?}"
     );
     // Aligned with the contacts.
@@ -489,4 +528,43 @@ fn slice_2_inputs_are_refused_with_typed_errors() {
     let mut o = with_charge();
     o.budget.energy = Some(p(1.0, "eV"));
     assert!(wrong(o));
+}
+
+/// Finite mode refuses a ratio above [`MAX_CONDUCTIVITY_RATIO`] (module
+/// documentation of `dbm`, "Conductivity-ratio ceiling"): above about
+/// `1e8` at the default tolerance the field cutoff drops real candidates
+/// and a run would end as `NoCandidate` without an error. At the ceiling a
+/// run still grows to contact with every candidate kept.
+#[test]
+fn ratio_above_the_ceiling_is_refused_and_the_ceiling_runs() {
+    assert_eq!(MAX_CONDUCTIVITY_RATIO, 1e6);
+
+    // At the ceiling, built as a user would: ceiling times sigma_d.
+    let at = finite(MAX_CONDUCTIVITY_RATIO);
+    for sample in 0..4 {
+        let rec = run_with(&radial(200), &at, SEED, sample).unwrap();
+        assert_eq!(rec.stop, StopReason::Contact, "sample {sample}");
+        assert_eq!(rec.path_resistance.len(), rec.contacts.len());
+    }
+    // Every face neighbour of a forced path is a candidate at the ceiling,
+    // as at ratio 10: nothing is cut.
+    let (s, path, _) = point_over_plate(15, 3);
+    let n_at = candidate_fields(&s, &at, &path).unwrap().len();
+    let n_low = candidate_fields(&s, &finite(10.0), &path).unwrap().len();
+    assert_eq!(n_at, n_low);
+
+    // Above it: refused, with a typed error, by both entry points.
+    for ratio in [2.0 * MAX_CONDUCTIVITY_RATIO, 1e8, 1e12, 1e15] {
+        let o = finite(ratio);
+        match run_with(&radial(200), &o, SEED, 0) {
+            Err(DbmError::ConductivityRatioAboveCeiling(r)) => {
+                assert!((r - ratio).abs() <= 1e-12 * ratio, "{r} vs {ratio}");
+            }
+            other => panic!("ratio {ratio}: {other:?}"),
+        }
+        assert!(matches!(
+            candidate_fields(&s, &o, &path),
+            Err(DbmError::ConductivityRatioAboveCeiling(_))
+        ));
+    }
 }

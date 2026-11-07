@@ -269,7 +269,22 @@ provenance row when it first gets a value.**
     potential at the cell centres, the finite limit fills the grown cells to
     their faces, half a cell closer to every candidate. On a 15 × 15 test
     with a 3-cell path the largest relative difference is 0.28 and does not
-    shrink with `ratio`. Reconciling the two conventions is left open.
+    shrink with `ratio`.
+  - *Conventions: what to compare with what.*
+    - `Channel::Ideal` is the **reference convention**: slice 1, kept bit
+      for bit, and the mode the fractal-dimension validation (#64) runs on.
+    - `Channel::Finite` at large ratio is **not** a refinement of ideal
+      mode and must not be compared with it. Compare finite runs only with
+      other finite runs, and expect the half-cell offset: about 28% at the
+      tip on the 15 × 15 test, smaller as `h / gap` shrinks.
+    - Finite mode itself **mixes the conventions**: conductors, the origin
+      included, stay pinned at their cell centres, while high-ratio grown
+      cells fill to their faces. The path resistance's `n_path + 1` count
+      below has the same root.
+    - **No paper read so far settles which convention is right**: every
+      candidate source stays **[abstract]** or **[unchecked]**.
+      Reconciling them is tracked in #187. It needs a stencil change or a
+      break in slice 1's bit identity, both outside #178.
   - *Cutoff.* Re-derived (the issue's option (a)), not restricted: the
     same form, with `β` weighted by each free cell's coefficient (a grown
     cell next to a conductor carries `ratio` in `b`) and divided by the
@@ -279,11 +294,35 @@ provenance row when it first gets a value.**
     the cutoff grows up to about `ratio` times the ideal one, because the
     solver's relative stop is against that larger `|b|`. Ideal mode keeps
     slice 1's cutoff bit for bit.
-  - *Path resistance* (finite mode, the issue curator's definition):
-    `n_path h / (σ_ch h²)` along the parent chain of the contacting cell,
-    cross-section `h²` also in 2-D. Series resistors **[textbook]**; by
-    Rayleigh monotonicity (Doyle and Snell 1984, **[textbook]**, not
-    re-read) an upper bound on the network resistance.
+  - *Ratio ceiling.* Because the cutoff grows with `ratio`, at the default
+    `tol = 1e-12` it starts to drop real candidates from about `1e8` (1.4%
+    of the `η = 1` weight lost on a 61 × 61 plate origin), loses 83% at
+    `1e9`, and from `1e10` to `1e12` runs end as `NoCandidate` after one
+    cell (Judge measurements on PR #186). Physical ratios are `1e15` or
+    more, so finite mode refuses any ratio above `MAX_CONDUCTIVITY_RATIO =
+    1e6` with `DbmError::ConductivityRatioAboveCeiling`: two decades below
+    the first loss, one below the last clean measurement (`1e7`). Nothing is
+    lost by it: the fields differ by `1.18e-3` between `1e4` and `1e6` on
+    the convergence test, about `1 / ratio`. **Use the ceiling for any larger
+    physical ratio**, and scale the recorded path resistance by
+    `σ_ch,passed / σ_ch,physical`. The onset scales as `1 / tol`, so with a
+    coarser tolerance keep `ratio · tol` well below `1e-4`.
+  - *Path resistance* (finite mode, the issue curator's definition, with
+    the count changed): `(n_path + 1) h / (σ_ch h²)` along the parent chain
+    of the contacting cell, cross-section `h²` also in 2-D. The `n_path + 1`
+    faces are origin → first cell, the `n_path − 1` internal faces, and last
+    cell → counter-electrode: the stencil gives a free–pinned face the free
+    cell's coefficient over the full `h`, because conductors are pinned at
+    cell centres. On a line this is exactly the engine's network resistance
+    (tested against a stencil solve). This **overrides the issue's literal
+    `n_path h/(σ h²)`**, which omits the two conductor faces, falls below
+    the network's own series value (by half at `n_path = 1`), and so
+    contradicts the issue's upper-bound requirement. Series resistors
+    **[textbook]**; by Rayleigh monotonicity (Doyle and Snell 1984,
+    **[textbook]**, not re-read) `(n_path + 1)` units are an upper bound on
+    the resistance of the stencil network, with conductor surfaces at cell
+    centres. A step-0 contact keeps `R = 0`: a pinned–pinned face carries
+    no stencil resistance.
   - *Charge and energy* (ideal mode with a permittivity, the curator's
     definitions): `Q_k = ε Σ (u_i − u_j) h` over the faces of conductor `k`
     to free cells, the grown set counted with the origin, and
