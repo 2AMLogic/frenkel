@@ -16,7 +16,7 @@
 use frenkel::constants::BOLTZMANN;
 use frenkel::integrator::{
     run, run_sample_with_events, variate, ConstantStress, Event, IntegratorError, Path, Problem,
-    SampleResult, Stress,
+    SampleResult, Stress, BOUND_BINS,
 };
 use frenkel::kinetics::hydrogen_release::HydrogenRelease;
 use frenkel::kinetics::one_over_e::OneOverE;
@@ -551,12 +551,15 @@ fn per_cell_time_change_censors_at_the_end_time() {
     assert!(broken > 0 && broken < 25, "{broken} of 25 broke down");
 }
 
-/// A `General` law whose rate peaks at 420 K, so it is not monotone in `T`
-/// over the hot spot: `rate = λ (E / 1e9) exp(−((T − 420 K) / 20 K)²)`.
-/// The bound is refused at setup, every cell is solved, and the result is
-/// still the closed-form one (`Γ_i = c_i (e0 t + s t² / 2)` on a single
-/// linear segment).
+/// A `General` law whose rate peaks at `centre`, so it is not monotone in
+/// `T` over the hot spot: `rate = λ (E / 1e9) exp(−((T − centre) / 20 K)²)`.
+/// Separable in `E` and `T`, so on a single linear segment the result has
+/// the closed form `Γ_i = c_i (e0 t + s t² / 2)`. Whether the bound may be
+/// used depends on where the peak falls among the bins: centred on a cell
+/// temperature strictly inside a bin it breaks that bin's envelope and the
+/// bound is refused; elsewhere the envelope may hold.
 struct Peaked {
+    centre: f64,
     params: [frenkel::kinetics::NamedParameter; 1],
 }
 
@@ -568,7 +571,153 @@ impl GenerationRate for Peaked {
         frenkel::kinetics::DriveKind::Field
     }
     fn rate(&self, d: &Drive) -> f64 {
-        d.field.unwrap() / 1.0e9 * (-((d.temperature - 420.0) / 20.0).powi(2)).exp()
+        d.field.unwrap() / 1.0e9 * (-((d.temperature - self.centre) / 20.0).powi(2)).exp()
+    }
+    fn is_separable(&self) -> bool {
+        true
+    }
+    fn parameters(&self) -> &[frenkel::kinetics::NamedParameter] {
+        &self.params
+    }
+    fn validity(&self) -> frenkel::kinetics::Validity {
+        frenkel::kinetics::Validity::UNBOUNDED
+    }
+}
+
+/// A single linear field segment `E = 6·10⁸ V/m (1 + t / 1 s)`.
+const LINEAR: LinearRamp = LinearRamp {
+    e0: 6.0e8,
+    s0: 6.0e8,
+    s1: 6.0e8,
+    at: [1.0e9],
+    end: f64::INFINITY,
+};
+
+/// The cell temperature nearest `near` that has both a colder and a hotter
+/// cell in its own bound bin (equal-width bins in `T`, as the integrator
+/// builds them), and the hottest cell temperature.
+fn inside_a_bin(temps: &[f64], near: f64) -> (f64, f64) {
+    let (min, max) = temps.iter().fold((f64::INFINITY, 0.0_f64), |(lo, hi), &t| {
+        (lo.min(t), hi.max(t))
+    });
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    let bin_of =
+        |t: f64| (((t - min) / (max - min) * BOUND_BINS as f64) as usize).min(BOUND_BINS - 1);
+    let inner = temps
+        .iter()
+        .copied()
+        .filter(|&t| {
+            let b = bin_of(t);
+            temps.iter().any(|&u| bin_of(u) == b && u < t)
+                && temps.iter().any(|&u| bin_of(u) == b && u > t)
+        })
+        .min_by(|a, b| (a - near).abs().total_cmp(&(b - near).abs()))
+        .expect("a bin with three distinct temperatures");
+    (inner, max)
+}
+
+#[test]
+fn a_law_not_monotone_in_temperature_still_matches_with_or_without_the_bound() {
+    let l = lattice(8, 4);
+    let temps = hot_spot(&l);
+    let (inner, _) = inside_a_bin(&temps, 420.0);
+    // Peak at 420 K: no cell lies strictly inside a bin above both of its
+    // bin's endpoints, so the envelope holds and the bound is used.
+    // Peak on a cell temperature inside a bin: that bin's envelope misses
+    // it, the bound is refused and every cell is solved.
+    for (centre, bound) in [(420.0, true), (inner, false)] {
+        let law = Peaked {
+            centre,
+            params: [frenkel::kinetics::NamedParameter {
+                name: "lambda_ref",
+                parameter: assumed(1.0, "1/s"),
+            }],
+        };
+        assert_eq!(law.temperature_scaling(), TemperatureScaling::General);
+        let p = Problem::new(l, NeighbourRule::Face, &law, &LINEAR)
+            .unwrap()
+            .with_temperatures(&temps)
+            .unwrap();
+        assert_eq!(p.path(), Path::PerCellTimeChange);
+        assert_eq!(p.early_exit(), bound, "peak at {centre} K");
+        check_single_segment_closed_form(&p, l, &law, &temps, LINEAR.e0, LINEAR.s0, 10);
+    }
+}
+
+/// Checks `samples` samples of `p` (a separable `General` law of the form
+/// `rate = k(T) E / 1e9` under the single linear segment `E = e0 + s t`)
+/// against the closed form `Γ_i = c_i (e0 t + s t² / 2)`, `c_i = k(T_i) / 1e9`:
+/// events, their times and `t_BD`.
+fn check_single_segment_closed_form(
+    p: &Problem<'_>,
+    l: Lattice,
+    law: &dyn GenerationRate,
+    temps: &[f64],
+    e0: f64,
+    s: f64,
+    samples: u32,
+) {
+    for sample in 0..samples {
+        let (r, events) = run_sample_with_events(p, SEED, sample);
+        let mut fire: Vec<(f64, u32)> = (0..l.cell_count())
+            .map(|c| {
+                let k = law.rate(&Drive::new(temps[c as usize]).with_field(1.0e9));
+                let e = variate(SEED, sample, c);
+                // c (e0 t + s t² / 2) = E with c = k / 1e9: the positive root.
+                let (a, b) = (0.5 * s * k / 1.0e9, e0 * k / 1.0e9);
+                (2.0 * e / (b + (b * b + 4.0 * a * e).sqrt()), c)
+            })
+            .collect();
+        fire.sort_unstable_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        let mut detector = Detector::new(l, NeighbourRule::Face);
+        let k = fire.iter().position(|f| detector.add(f.1)).unwrap();
+        assert_eq!(events.len(), k + 1, "sample {sample}");
+        for (ev, w) in events.iter().zip(&fire) {
+            assert_eq!(ev.cell, w.1, "sample {sample}");
+            assert!(close(ev.time, w.0, 1e-12), "{} vs {}", ev.time, w.0);
+        }
+        assert!(
+            close(r.t_bd.unwrap(), fire[k].0, 1e-12),
+            "sample {sample}: {} vs {}",
+            r.t_bd.unwrap(),
+            fire[k].0
+        );
+    }
+}
+
+/// A `General` law whose rate lies between its rates at the coldest and the
+/// hottest cell but is not monotone in `T`: `rate = (E / 1e9) w(T)` with
+/// `w = 100` at the hottest cell temperature, `w = 50` at one temperature
+/// inside a bound bin (a bin with both colder and hotter cells) and `w = 1`
+/// elsewhere. A check against the global extremes alone passes it, yet the
+/// per-bin envelope misses the `w = 50` cells (the Judge's reproducer on
+/// PR #181).
+struct Sandwiched {
+    hottest: f64,
+    inner: f64,
+    params: [frenkel::kinetics::NamedParameter; 1],
+}
+
+impl GenerationRate for Sandwiched {
+    fn name(&self) -> &'static str {
+        "sandwiched"
+    }
+    fn drive_kind(&self) -> frenkel::kinetics::DriveKind {
+        frenkel::kinetics::DriveKind::Field
+    }
+    fn rate(&self, d: &Drive) -> f64 {
+        let w = if d.temperature == self.hottest {
+            100.0
+        } else if d.temperature == self.inner {
+            50.0
+        } else {
+            1.0
+        };
+        d.field.unwrap() / 1.0e9 * w
     }
     fn is_separable(&self) -> bool {
         true
@@ -582,51 +731,29 @@ impl GenerationRate for Peaked {
 }
 
 #[test]
-fn a_law_not_monotone_in_temperature_solves_every_cell_and_still_matches() {
-    let l = lattice(4, 3);
+fn a_law_sandwiched_but_not_monotone_inside_a_bin_still_matches() {
+    let l = lattice(8, 4);
     let temps = hot_spot(&l);
-    let law = Peaked {
+    let (inner, hottest) = inside_a_bin(&temps, 383.495);
+    assert!((inner - 383.495).abs() < 0.01, "inner {inner}");
+    let law = Sandwiched {
+        hottest,
+        inner,
         params: [frenkel::kinetics::NamedParameter {
             name: "lambda_ref",
             parameter: assumed(1.0, "1/s"),
         }],
     };
     assert_eq!(law.temperature_scaling(), TemperatureScaling::General);
-    let (e0, s) = (6.0e8, 6.0e8);
-    let ramp = LinearRamp {
-        e0,
-        s0: s,
-        s1: s,
-        at: [1.0e9],
-        end: f64::INFINITY,
-    };
-    let p = Problem::new(l, NeighbourRule::Face, &law, &ramp)
+    let p = Problem::new(l, NeighbourRule::Face, &law, &LINEAR)
         .unwrap()
         .with_temperatures(&temps)
         .unwrap();
     assert_eq!(p.path(), Path::PerCellTimeChange);
+    // Every rate lies between those at the coldest and the hottest cell, but
+    // the bin envelope does not hold, so the bound must be refused.
     assert!(!p.early_exit());
-    for sample in 0..10 {
-        let (r, events) = run_sample_with_events(&p, SEED, sample);
-        let mut fire: Vec<(f64, u32)> = (0..l.cell_count())
-            .map(|c| {
-                let k = law.rate(&Drive::new(temps[c as usize]).with_field(1.0e9));
-                let e = variate(SEED, sample, c);
-                // c (e0 t + s t² / 2) = E with c = k / 1e9: the positive root.
-                let (a, b) = (0.5 * s * k / 1.0e9, e0 * k / 1.0e9);
-                (2.0 * e / (b + (b * b + 4.0 * a * e).sqrt()), c)
-            })
-            .collect();
-        fire.sort_unstable_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
-        let mut detector = Detector::new(l, NeighbourRule::Face);
-        let k = fire.iter().position(|f| detector.add(f.1)).unwrap();
-        assert_eq!(events.len(), k + 1);
-        for (ev, w) in events.iter().zip(&fire) {
-            assert_eq!(ev.cell, w.1);
-            assert!(close(ev.time, w.0, 1e-12), "{} vs {}", ev.time, w.0);
-        }
-        assert!(close(r.t_bd.unwrap(), fire[k].0, 1e-12));
-    }
+    check_single_segment_closed_form(&p, l, &law, &temps, LINEAR.e0, LINEAR.s0, 20);
 }
 
 /// Everything a result carries, as bits.

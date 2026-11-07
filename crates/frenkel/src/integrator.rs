@@ -160,22 +160,36 @@
 //!   solved lazily, in increasing `E_i`, behind a bound: the cells are put
 //!   into [`BOUND_BINS`] bins of equal width in `T`, and the envelope rate
 //!   of bin `b` is `ĝ_b(t) = max(rate at the bin's lowest T, rate at its
-//!   highest T) · (1 + BOUND_RATE_SLACK)`. **Assumption:** for every drive
-//!   the law's rate is monotone in `T` between the lowest and the highest
-//!   cell temperature (the assumption the validity check below already
-//!   makes; for the thermochemical E model `rate ∝ exp(−ΔH(E)/k_B T)` is
-//!   monotone in `T` for either sign of `ΔH(E)`). Then `r_i ≤ ĝ_b` at every
-//!   quadrature node, so `Γ_i(t) ≤ Γ̂_b(t)` on the same nodes for every
-//!   cell of the bin. The earliest solved firing time `τ` is final once
-//!   every bin's next unsolved cell has `E > Γ̂_b(τ (1 + BOUND_TIME_SLACK))`:
-//!   no unsolved cell can fire before it. The result is the one a sweep of
-//!   all `K` cells gives, bit for bit (tested), and the cells solved are
-//!   about those with `E_i ≤ Γ̂_b(t_BD)` in their bin. The assumption is
-//!   checked once in [`Problem::with_temperatures`], on the drives at
-//!   `t = 0`, at every breakpoint (both limits) and at a finite end time,
-//!   against every cell temperature; if it fails there the bound is not
-//!   used and every cell is solved ([`Problem::early_exit`] is `false`).
-//!   Design note section 5.4 gives the measured cost.
+//!   highest T) · (1 + BOUND_RATE_SLACK)`. **Assumption:** at every drive
+//!   of the stress, every cell's rate lies between the rates at its bin's
+//!   lowest and highest temperature; a rate monotone in `T` (either way)
+//!   at each drive is enough. Then `r_i ≤ ĝ_b` at every quadrature node,
+//!   so `Γ_i(t) ≤ Γ̂_b(t)` on the same nodes for every cell of the bin.
+//!   The earliest solved firing time `τ` is final once every bin's next
+//!   unsolved cell has `E > Γ̂_b(τ (1 + BOUND_TIME_SLACK))`: no unsolved
+//!   cell can fire before it. Under the assumption the result is the one a
+//!   sweep of all `K` cells gives, bit for bit (tested), and the cells
+//!   solved are about those with `E_i ≤ Γ̂_b(t_BD)` in their bin. A NaN
+//!   envelope never closes a bin.
+//!
+//!   **Why it holds for the thermochemical E model**, the only shipped
+//!   `General` law: for a fixed field, `rate = λ_ref exp(C − ΔH(E)/(k_B T))`
+//!   with `C` independent of `T`, which is monotone in `T` for every
+//!   `T > 0` (rising for `ΔH(E) > 0`, falling for `ΔH(E) < 0`). The
+//!   envelope is taken separately at each quadrature node, so a sign flip
+//!   of `ΔH(E)` part-way through a ramp is harmless: at each node the rate
+//!   is monotone, only the direction changes.
+//!
+//!   **What is checked:** [`Problem::with_temperatures`] checks the
+//!   assumption once, at the drives at `t = 0`, at every breakpoint (both
+//!   limits) and at a finite end time, for every cell against its own bin's
+//!   endpoint rates; if it fails there the bound is not used and every cell
+//!   is solved ([`Problem::early_exit`] is `false`). This is a spot check,
+//!   a necessary condition and not a proof. A third-party `General` law
+//!   (the trait default) relies on it: one that passes at the checked
+//!   drives but breaks the envelope at a drive in between gets a silently
+//!   wrong result (an opt-in declaration on the law is issue #183). Design
+//!   note section 5.4 gives the measured cost.
 //! - A `General` law under a non-uniform field with a state-dependent
 //!   stress would change every cell's rate at every event. That is refused
 //!   with [`IntegratorError::NonUniformTemperature`], not approximated
@@ -708,7 +722,7 @@ impl<'a> Problem<'a> {
                 } else {
                     self.path = Path::PerCellTimeChange;
                     thermal.early_exit =
-                        monotone_in_temperature(self.law, self.stress, temperatures, min, max);
+                        envelope_holds(self.law, self.stress, temperatures, min, max, BOUND_BINS);
                 }
             } else {
                 let mut all_one = true;
@@ -752,10 +766,19 @@ impl<'a> Problem<'a> {
 
     /// True if [`Path::PerCellTimeChange`] solves the cells lazily behind the
     /// early-exit bound (module documentation, "Per-cell temperature"):
-    /// the law's rate was found monotone in `T` between the lowest and the
-    /// highest cell temperature on every drive checked. `false` on every
-    /// other path, and when the check failed, in which case every cell's
-    /// root is solved. Either way the results are the same.
+    /// on every drive checked, every cell's rate was found between the rates
+    /// at the lowest and the highest temperature of its own bound bin.
+    /// `false` on every other path, and when the check failed, in which case
+    /// every cell's root is solved.
+    ///
+    /// The check is a spot check at those drives (`t = 0`, the breakpoints
+    /// and a finite end time), a necessary condition and not a proof. The
+    /// results equal those of solving every cell, bit for bit, when the
+    /// envelope holds at **every** drive of the stress. For the shipped
+    /// `General` law, [`crate::kinetics::thermochemical_e::ThermochemicalE`],
+    /// it does (module documentation); a third-party
+    /// [`TemperatureScaling::General`] law that passes the spot check but is
+    /// not monotone in `T` at some drive in between gets a wrong result.
     #[must_use]
     pub fn early_exit(&self) -> bool {
         self.thermal.is_some_and(|t| t.early_exit)
@@ -1324,18 +1347,40 @@ fn per_cell_hazards<V: Fn(u32) -> f64>(
     }
 }
 
-/// The assumption of the early-exit bound of [`Path::PerCellTimeChange`]:
-/// for every drive checked, every cell's rate lies between the rates at the
-/// lowest and the highest cell temperature (so the rate is monotone in `T`
-/// as far as these cells can tell). The drives checked are those at
-/// `t = 0`, at every positive breakpoint (both limits) and at a finite end
-/// time. A rate that is not finite fails the check.
-fn monotone_in_temperature(
+/// The bin of the early-exit bound that holds a cell at temperature `t`:
+/// `bins` bins of equal width in `T` from `min` to `max`. The setup check
+/// ([`envelope_holds`]) and the integrator ([`per_cell_time_change`]) both
+/// use this one function, so they see the same bins.
+fn bound_bin(t: f64, min: f64, max: f64, bins: usize) -> usize {
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    let b = ((t - min) / (max - min) * bins as f64) as usize;
+    b.min(bins - 1)
+}
+
+/// The setup check of the early-exit bound of [`Path::PerCellTimeChange`]
+/// with `bins` bins: for every drive checked, every cell's rate lies between
+/// the rates at the lowest and the highest temperature of **its own bin**
+/// (the property the bin's envelope `ĝ_b` relies on; a rate that only lies
+/// between the rates at the global extremes is not enough once there is
+/// more than one bin). The drives checked are those at `t = 0`, at every
+/// positive breakpoint (both limits) and at a finite end time. A rate that
+/// is not finite, or a comparison with NaN, fails the check.
+///
+/// This is a **spot check** at those drives, a necessary condition and not
+/// a proof: the bound also needs the envelope to hold at every quadrature
+/// node in between, which a law has to deliver itself (module
+/// documentation, "Per-cell temperature").
+fn envelope_holds(
     law: &dyn GenerationRate,
     stress: &dyn Stress,
     temperatures: &[f64],
     min: f64,
     max: f64,
+    bins: usize,
 ) -> bool {
     let end = stress.end_time();
     let mut drives = vec![stress.drive(0.0, 0)];
@@ -1345,16 +1390,33 @@ fn monotone_in_temperature(
     if end.is_finite() {
         drives.extend([stress.drive_before(end, 0), stress.drive(end, 0)]);
     }
+    // Each bin's lowest and highest cell temperature, as the integrator
+    // builds them.
+    let bins = bins.max(1);
+    let mut edges = vec![(f64::INFINITY, 0.0_f64); bins];
+    for &t in temperatures {
+        let e = &mut edges[bound_bin(t, min, max, bins)];
+        *e = (e.0.min(t), e.1.max(t));
+    }
     drives.iter().all(|d| {
         let at = |temperature: f64| law.rate(&Drive { temperature, ..*d });
-        let (a, b) = (at(min), at(max));
-        let (lo, hi) = (a.min(b), a.max(b));
-        lo.is_finite()
-            && hi.is_finite()
-            && temperatures.iter().all(|&t| {
-                let r = at(t);
-                r >= lo && r <= hi
+        let limits: Vec<Option<(f64, f64)>> = edges
+            .iter()
+            .map(|&(t_lo, t_hi)| {
+                if t_lo > t_hi {
+                    return Some((0.0, 0.0)); // an empty bin holds no cell
+                }
+                let (a, b) = (at(t_lo), at(t_hi));
+                (a.is_finite() && b.is_finite()).then(|| (a.min(b), a.max(b)))
             })
+            .collect();
+        temperatures.iter().all(|&t| {
+            let Some((lo, hi)) = limits[bound_bin(t, min, max, bins)] else {
+                return false;
+            };
+            let r = at(t);
+            r >= lo && r <= hi
+        })
     })
 }
 
@@ -1392,7 +1454,9 @@ struct Bin {
 /// of every cell, solved lazily behind the early-exit bound with `bins`
 /// temperature bins when `bins` is `Some` (at least 1), and for every cell
 /// when it is `None` (module documentation, "Per-cell temperature"). The
-/// result does not depend on `bins`. Returns the number of root solves, the
+/// result does not depend on `bins` as long as the envelope assumption holds
+/// for that bin count at every drive (the public path checks it, by spot
+/// check, for [`BOUND_BINS`] only). Returns the number of root solves, the
 /// cost the bound saves (design note section 5.4).
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn per_cell_time_change<V: Fn(u32) -> f64>(
@@ -1428,15 +1492,7 @@ fn per_cell_time_change<V: Fn(u32) -> f64>(
         });
     let early_exit = bins.is_some();
     let bins_wanted = bins.unwrap_or(1).max(1);
-    let bin_of = |t: f64| -> usize {
-        #[allow(
-            clippy::cast_possible_truncation,
-            clippy::cast_sign_loss,
-            clippy::cast_precision_loss
-        )]
-        let b = ((t - min) / (max - min) * bins_wanted as f64) as usize;
-        b.min(bins_wanted - 1)
-    };
+    let bin_of = |t: f64| bound_bin(t, min, max, bins_wanted);
     let mut bins: Vec<Bin> = (0..bins_wanted)
         .map(|_| Bin {
             cells: Vec::new(),
@@ -1487,7 +1543,9 @@ fn per_cell_time_change<V: Fn(u32) -> f64>(
                             v
                         }
                     };
-                    e <= bound
+                    // Fail safe: only a definite `E > Γ̂_b` closes the
+                    // bin, so a NaN bound leaves the cell open (solved).
+                    e.partial_cmp(&bound) != Some(std::cmp::Ordering::Greater)
                 };
                 open.then(|| {
                     bin.next += 1;

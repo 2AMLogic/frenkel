@@ -513,11 +513,17 @@ by `T_i`. Four cases, chosen once per problem and never silently:
    increasing `E_i`, and the earliest solved time is accepted once no
    unsolved cell can fire before it. That needs a bound
    `Γ_i(t) ≤ Γ̂(t)` for the unsolved cells, and a `General` law declares
-   nothing that gives one. The assumption used is the one the validity
-   check already makes: **for every drive, the rate is monotone in `T`
-   between the lowest and the highest cell temperature.** For the
-   thermochemical E model it holds for either sign of `ΔH(E)`
-   (`rate ∝ exp(−ΔH(E)/k_B T)`, section 2.1). Then
+   nothing that gives one. The assumption used: **at every drive of the
+   stress, the rate is monotone in `T` between the lowest and the highest
+   cell temperature** (with bins, below, what is needed is that every
+   cell's rate lies between the rates at its own bin's endpoints, which
+   monotonicity gives). For the thermochemical E model it holds at every
+   drive, not only at sampled ones: for a fixed field,
+   `rate = λ_ref exp(C − ΔH(E)/(k_B T))` with `C` independent of `T`
+   (section 2.1), which is monotone in `T` for every `T > 0`, rising for
+   `ΔH(E) > 0` and falling for `ΔH(E) < 0`. A sign flip of `ΔH(E)` part-way
+   through a ramp is harmless, because the envelope is taken separately at
+   each quadrature node. Then
    `ĝ(t) = max(rate at T_min, rate at T_max)` bounds every `r_i(t)`, and
    because the Gauss–Legendre weights are positive, `Γ̂` on the same nodes
    bounds every `Γ_i`. A cell with `E_i > Γ̂(τ)` cannot fire by `τ`.
@@ -529,13 +535,31 @@ by `T_i`. Four cases, chosen once per problem and never silently:
    final when every bin's next unsolved cell is above its bin's bound.
    Two numerical margins (envelope rate `× (1 + 10⁻¹²)`, candidate time
    `× (1 + 4·TIME_REL_TOL)`) cover rounding and the root-solve tolerance,
-   so the bound changes the cost and never the result: the events, `t_BD`
-   and `Q_BD` are bit-identical to a sweep of every cell, for 1, 4 and 16
-   bins (tested). The assumption is checked once at `Problem` setup, on
-   the drives at `t = 0`, at each breakpoint (both limits) and at a finite
-   end time, against every cell temperature. If it fails the bound is not
-   used and every cell is solved (`Problem::early_exit` is `false`; tested
-   with a law whose rate peaks inside the temperature range).
+   so when the assumption holds the bound changes the cost and never the
+   result: the events, `t_BD` and `Q_BD` are bit-identical to a sweep of
+   every cell, for 1, 4 and 16 bins (tested). A NaN envelope never closes a
+   bin. At `Problem` setup the assumption is checked in the form the 16
+   bins use: on the drives at `t = 0`, at each breakpoint (both limits)
+   and at a finite end time, every cell's rate must lie between the rates
+   at its own bin's lowest and highest temperature. A check against only
+   the global `T_min` and `T_max` is not enough with more than one bin: a
+   law whose rate stays between those two but peaks at a temperature
+   inside a bin passes it, and the bin's envelope then misses that cell
+   (found in review of #181; tested with such a law on an 8 × 8 × 4
+   lattice). If the check fails the bound is not used and every cell is
+   solved (`Problem::early_exit` is `false`). This is tested with that law
+   and with a smooth law peaked on a cell temperature inside a bin. The
+   same smooth law peaked at 420 K keeps the bound, because no cell lies
+   above both of its bin's endpoints. All three match the closed form.
+
+   **The setup check is a spot check, not a proof.** It is a necessary
+   condition at the sampled drives. It says nothing about the drives in
+   between. For the E model the argument above covers every drive. A
+   third-party `General` law (the trait default) relies on the spot check
+   alone: one that passes at the sampled drives but breaks the envelope at
+   an intermediate drive would get a silently wrong `t_BD`. Making the
+   bound opt-in through a law declaration, with the spot check kept as a
+   guard against a false declaration, is #183.
 
    Measured cost (release build, one thread, the thermochemical test law
    of `tests/integrator_thermal.rs` under a field ramp
