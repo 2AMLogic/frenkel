@@ -1,14 +1,16 @@
 # M6 design note: the command-line front end
 
-Status: written for issue #211 (first M6 slice). Roadmap: `docs/roadmap.md`,
-milestone M6. Python bindings, the release workflow, the validation suite and
-the `[rate_law]`, `[stress]`, `[integrator]` and `[stack]` sections (#216) are
-later slices.
+Status: written for issue #211 (first M6 slice) and extended by #216
+(second slice). Roadmap: `docs/roadmap.md`, milestone M6. Python bindings,
+the release workflow and the validation suite are later slices.
 
 `frenkel-cli run input.toml` reads a versioned TOML file, runs the sections
-present on the library, and writes `summary.json` and `samples.csv`. This
-slice runs the M1 sections: `[lattice]` + `[percolation]` and `[weibull]`.
-Each decision below has one choice and a `Rejected:` line.
+present on the library, and writes `summary.json` and `samples.csv`. The M1
+sections are `[lattice]` + `[percolation]` and `[weibull]` (#211); the M2
+sections `[rate_law]` + `[stress]` + `[integrator]` and the M3 section
+`[stack]` were added by #216 as new optional sections of
+`schema_version = 1`. Each decision below has one choice and a `Rejected:`
+line.
 
 ## Input contract (`schema_version = 1`)
 
@@ -29,12 +31,92 @@ A number is a bare value or `{ value = ..., uncertainty = ... }`.
 | `[weibull].censored` | array of booleans, same length | `true`: stopped before breakdown. Default none. |
 | `[weibull].quantity` | `t_BD` (s, default), `Q_BD` (C/m^2), `N_BD` (m^-3) | What `samples` are. |
 
-`[lattice]` and `[percolation]` go together. A `[weibull]` without `samples`
-fits the `N_BD` of the percolation run; with `samples` it fits your data and
-cannot be combined with `[percolation]` (the CSV has one table, one row per
-sample, so it cannot hold both). A run needs at least one of `[percolation]`
-and `[weibull]`. A thread count is not an input key: `--threads N` sets only
-the rayon pool size and cannot change results.
+`[lattice]` goes together with `[percolation]` or `[integrator]`. A
+`[weibull]` without `samples` fits the `N_BD` of the percolation run; with
+`samples` it fits your data and cannot be combined with `[percolation]` or
+`[integrator]` (the CSV has one table, one row per sample, so it cannot hold
+both). For the same reason `[percolation]` and `[integrator]` cannot be
+combined. A run needs at least one of `[percolation]`, `[integrator]`,
+`[weibull]` and `[stack]`. A thread count is not an input key: `--threads N`
+sets only the rayon pool size and cannot change results.
+
+### `[rate_law]`, `[stress]` and `[integrator]` (M2, #216)
+
+The three go together, with `[lattice]`. They build a
+`frenkel::integrator::Problem` from a `frenkel::kinetics` law and a
+`frenkel::stress` mode on the lattice and run `integrator::run`. The oxide
+thickness `t_ox` of the law (power law) and of the stress (`E = V / t_ox`)
+is `[lattice].thickness`: there is one oxide, so it is given once.
+
+| Key | Type / unit | Meaning |
+|---|---|---|
+| `[rate_law].law` | `power_law`, `thermochemical_e`, `one_over_e`, `hydrogen_release`; required | The law. |
+| `[integrator].seed` | integer, 0 to 2^63-1 | Random seed. |
+| `[integrator].samples` | integer, at least 1 | Number of samples. |
+| `[integrator].first_sample` | integer, default 0 | Index of the first sample. |
+| `[stress].mode` | `constant_voltage`, `voltage_ramp`, `schedule`; required | The stress. |
+| `[stress].temperature` | number, K, required | Stress temperature. |
+| `[stress].current_density` | number, A/m^2, optional | Static current density at every `t`. Needed by `hydrogen_release`; gives the `Q_BD` column. |
+
+The keys of each law are the parameter names the library law reports
+(`GenerationRate::parameters`), so a key in the input and a name in
+`parameters` agree:
+
+| `law` | Keys | Library |
+|---|---|---|
+| `power_law` | `E_a_ref` (J), optional | `PowerLaw::new(t_ox)`, or `PowerLaw::with_activation_energy` with `E_a_ref`. Every other parameter is the library's. |
+| `thermochemical_e` | `lambda_ref` (1/s), `E_ref` (V/m), `T_ref` (K), `dH0` (J), `p0` (C m), `L` (1), all required | `ThermochemicalE::new`, with its model validity. |
+| `one_over_e` | `lambda_ref` (1/s), `E_ref` (V/m), `G` (V/m), all required | `OneOverE::try_new`. |
+| `hydrogen_release` | none | `HydrogenRelease::new()`. |
+
+The keys of each stress mode, besides `temperature` and `current_density`:
+
+| `mode` | Keys | Library |
+|---|---|---|
+| `constant_voltage` | `voltage` (V) | `stress::ConstantVoltage` |
+| `voltage_ramp` | `v0` (V), `ramp_rate` (V/s) | `stress::VoltageRamp` |
+| `schedule` | `segments`, an array of `{ duration, start, end }` or `{ duration, start, rate }` | `stress::schedule::ScheduledStress` |
+
+A schedule segment drives conductor 0 against conductor 1 held at 0 V, the
+two-conductor stack M2 runs. `start` is the bias (V) at the segment start;
+`end` (V) makes it linear across the segment, `rate` (V/s) ramps it at a
+rate, and with neither it is held at `start`. `duration` (s) is required on
+every segment but the last, which without it runs until breakdown (the
+library's open-ended segment). Writing "open-ended" as an absent key, not
+`inf`, keeps every input value finite; the one non-finite output is the
+`t_BD = inf` of a sample that never breaks down (Output, below). Current compliance is not an input
+key: the library carries it inert in M2.
+
+A key that belongs to another law or mode is refused, and so is a missing
+one, with the key path in the message (`` `stress.ramp_rate` is required when
+`stress.mode = "voltage_ramp"` ``). An unsupported `law` or `mode` names the
+supported values. A value the library refuses is reported against the input
+key it came from (`stress.voltage: must be finite and non-negative`). The
+library's own errors from `Problem::new` and `integrator::run` (a law under a
+stress it cannot run on, such as hydrogen release without a current density
+or under a ramp) are printed after `[integrator]:`.
+
+Decision: the CLI does not set a closed-form `Γ`
+(`Problem::with_cumulative`); every separable run uses the integrator's
+fixed-order quadrature. The CLI has no temperature or field maps, so the
+`IntegratorError::CumulativeReference` check of #206 could not fire, and
+quadrature works for every law and stress. Rejected: a `closed_form` key now
+(more input to validate for a speed-up the example sizes do not need). It
+can be added later as a new optional key; if it is, a
+`CumulativeReference` error is printed like any other `[integrator]` error.
+
+### `[stack]` (M3, #216)
+
+| Key | Type / unit | Meaning |
+|---|---|---|
+| `[stack].voltage` | number, V | Applied on the electrode before the first layer; the last electrode is at 0 V. |
+| `[stack].layers` | array of `{ thickness, eps_r }`, m and dimensionless | Layers in order from the electrode at `voltage`. |
+| `[stack].sheet_charge` | array of numbers, C/m^2, optional | One per interface (one fewer than the layers), or absent for none. |
+
+The stack is solved by `frenkel::fields::solve_stack`. It is independent of
+the other sections and may run alone or beside them. It is not yet the field
+of `[integrator]`: the integrator's uniform field is `V / t_ox` of
+`[stress]`. Joining the two is a later schema addition.
 
 ### Versioning policy
 
@@ -57,10 +139,54 @@ Columns a section does not produce are absent, not blank.
   sections (#216) and appear when those land.
 - Weibull of your data: `sample,<quantity>,censored`. A sample stopped before
   breakdown is a row with `censored` = `true`, never dropped or blanked.
+- Integrator: `sample,defects,N_BD,t_BD,Q_BD,censored`, with `Q_BD` present
+  only when the stress sets a current density. `N_BD` is `defects` over the
+  lattice volume, as for percolation. A sample with no breakdown has
+  `censored` = `true`, `defects` at the end of observation and an empty
+  `Q_BD` cell, since the library reports no charge without breakdown. Its
+  `t_BD` is the stress end time, where observation stopped (the Weibull
+  convention above). Under a stress with a finite end (a schedule whose last
+  segment has a `duration`) that is a finite time. Under an open-ended
+  stress (`constant_voltage`, `voltage_ramp`, a schedule whose last segment
+  has no `duration`) the end time is infinite, and a sample can still fail
+  to break down: the rate can stay zero for good, as in a schedule that
+  ends resting at 0 V, or a constant 0 V. Such a sample never breaks down,
+  and the row says so: `censored` = `true`, `t_BD` = `inf`. `inf` is the
+  only non-finite value the CSV can hold; Rust's `str::parse`, Python's
+  `float` and numpy all read it as positive infinity. Such a row cannot go
+  into a Weibull fit: no Weibull law survives to infinite time with nonzero
+  probability, and `[weibull].samples` refuses a non-finite value. To fit,
+  end the stress at a finite time, so the sample is censored there.
+- `[stack]` has no per-sample rows. A run with no per-sample rows writes no
+  `samples.csv`.
+
+`summary.json` has an `integrator` block (law, stress mode, the path the
+library chose, seed, samples, cells, how many samples broke down,
+`time_calibrated` and `out_of_range`) and a `stack` block (`field`,
+`voltage_drop` and `interface_field` per layer and interface,
+`capacitance_per_area`), the fields of `fields::StackSolution`.
+`time_calibrated` is `SampleResult::time_calibrated`: false when the law's
+`lambda_ref` is `assumed`. A user `lambda_ref` is `assumed` inside the
+library (next section), so it is reported `false` too: a value the user
+typed is not a calibration the library can vouch for. `out_of_range` lists
+each quantity the library found outside the law's validated range in any
+sample, once, as the library's message.
+
+`summary.json` carries no per-sample values, so no `t_BD`: a sample that
+never breaks down shows there only as the gap between `broken_down` and
+`samples`. Every number in `summary.json` is finite. Input values are
+checked finite on reading, and the stack solution of finite, valid layers is
+finite. JSON has no infinity (serde_json would write a non-finite `f64` as
+`null`), so this is part of the contract: a `null` in `summary.json` is only
+ever an absent `uncertainty`, never a non-finite number. A test pins it
+on the never-breaks-down runs above.
 
 Floats are written shortest-round-trip (serde_json in the JSON, `{:e}` in the
-CSV), never fixed-precision, so a reader gets the same bits back. The tests
-compare the CSV values with the library's `N_BD` by `f64::to_bits`.
+CSV), never fixed-precision, so a correctly rounding reader gets the same
+bits back. The tests compare the CSV values with the library's `N_BD`,
+`t_BD` and `Q_BD` by `f64::to_bits`, read with Rust's `str::parse`, and the
+JSON stack fields with `solve_stack`, read through `serde_json::Value` with
+serde_json's `float_roundtrip` feature (a correctly rounding parser).
 
 ## Provenance of input values
 
@@ -68,7 +194,14 @@ Every parameter read from the input, or filled from a library default, is in
 `parameters` with `name`, `value`, `unit`, `uncertainty` (or `null`) and
 `source`: `user`, `citation`, `formula` or `assumed`. A citation or formula
 also has `reference`. A default keeps the source the library gave it (today
-`a0` is `assumed`).
+`a0` is `assumed`). For `[rate_law]`, every parameter the library law holds
+is reported as `rate_law.<name>`: the ones the input gave as `user`, the
+rest with the law's own source (for the power law, `n_ref` is a `citation`
+of Wu et al. 2002, `lambda_ref` is `assumed`, and the thickness-evaluated
+`n` and `E_a` are `formula`). Every number of `[stress]` and `[stack]` is
+`user`, under its key path (`stress.segments[1].rate`,
+`stack.layers[0].eps_r`). The CLI cites nothing of its own: every
+reference in the report comes from a library law.
 
 Decision: `frenkel::parameter::Source` is left unchanged, and the CLI report
 layer carries its own `Origin` enum with the extra `user` value. A
@@ -101,9 +234,10 @@ stable enough to test).
 
 ## Determinism
 
-`percolation::run` returns results in sample order and nothing is reduced in
-parallel (`docs/architecture.md`, "Parallelism model"). The CLI's means are
+`percolation::run` and `integrator::run` return results in sample order and
+nothing is reduced in parallel (`docs/architecture.md`, "Parallelism model"). The CLI's means are
 sequential sums in that order. The tests check that the CLI output text is
-identical on 1, 2 and 8 threads (`frenkel::testing::on_threads`) and equal to
-the library's `N_BD` bit for bit. The Weibull fit draws no random numbers; its
+identical on 1, 2 and 8 threads (`frenkel::testing::on_threads`, and
+`assert_identical_across_threads` for the integrator) and equal to the
+library's `N_BD`, `t_BD` and `Q_BD` bit for bit. The Weibull fit draws no random numbers; its
 `beta` and `eta` are checked equal to `stats::weibull::fit` by `f64::to_bits`.

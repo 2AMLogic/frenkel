@@ -14,3 +14,9 @@ rayon.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
+
+[dev-dependencies]
+# float_roundtrip makes the tests' JSON parser correctly rounding, so a
+# stack field read back through serde_json::Value keeps every bit. It
+# changes parsing only; the writer is unchanged.
+serde_json = { workspace = true, features = ["float_roundtrip"] }

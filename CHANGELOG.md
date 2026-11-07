@@ -7,6 +7,11 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `stack` (#212, M8 first slice): a weakest-link Monte Carlo of a layered
+  stack. Each layer is its own lattice under its field from
+  `fields::solve_stack_uncharged`, integrated by `integrator`; `t_BD` is the
+  minimum over layers, each layer under `stack::layer_seed(seed, layer)`.
+  Design note `docs/design/m8-stacks.md`; roadmap M8 gains a status line.
 - `stats::weibull_coverage` and the `m11_weibull_coverage` example (#215): a
   1000-replicate coverage study of the Weibull 95 % bounds under Type I and
   Type II censoring, with the report `docs/reports/m11-coverage.md`. Bounds
