@@ -192,27 +192,24 @@ is not compared with it directly. Instead:
   section 3.1). The asymptotic dimension is the quantity "the published
   fractal dimension" names.
 
-**Result.** `D_inf = 1.723 ± 0.046` is consistent with 1.712
-(|D_inf − 1.712| = 0.011, bound 0.093). Its uncertainty is too large to tell
-1.712 from 1.752, which would also pass the same bound
-(|1.723 − 1.752| = 0.029), so **agreement is not demonstrated**. The value
-also depends on fixing `x` at DLA's 0.33; with `x` free it is undetermined
-(1.725 ± 0.521), and this model's size corrections are not DLA's. The
-matched equal-size comparison shows a 4-standard-error excess over
-off-lattice DLA: the effective dimension 1.752 stands 0.04 above the matched
-expectation 1.713. That excess is real and specific to the lattice model at
-these sizes; the fit window, the rim and the lattice anisotropy are ruled
-out as its cause.
+**Result.** `D_inf = 1.723 ± 0.046` is consistent with 1.712 within its
+uncertainty. That uncertainty is too large to tell 1.712 from 1.752, so
+**agreement is not demonstrated**. The value also depends on fixing `x` at
+DLA's 0.33; with `x` free it is undetermined. The effective dimension 1.752
+stands 0.04 above the matched off-lattice expectation 1.713, a 4-standard-error
+excess at equal size. It is real and specific to the lattice model at these
+sizes; the fit window, the rim and the lattice anisotropy are not its cause,
+and the gap itself is unexplained. **M7 stays open pending #192.**
 
 **Limit of the check.** At 64 runs the extrapolation cannot tell 1.712
 from 1.752, so it shows consistency, not agreement to the reference's
 precision. A test that could tell them apart needs about 20 times the
-runs, and the candidate-weight test (a growth-rule change) is deferred as
-well. Both are follow-up work (#192).
+runs. It is follow-up work (#192), and M7 waits on it.
 
-**Status (issue #188): M7 stays open pending #192.** The three-conductor
-sweep meets its criterion. The fractal-dimension criterion is not shown to
-hold. The floating third conductor stays unavailable, as recorded above.
+**Status (issue #188): open.** The three-conductor sweep meets its
+criterion. The dimension criterion is restated but not shown to hold, so M7
+stays open until #192 resolves it. The floating third conductor stays
+unavailable, as recorded above.
 
 ## Starting reading list
 
