@@ -38,6 +38,13 @@ All notable changes to this project are recorded here. The format follows
   cell-averaged `|E|`) and its coupling to `GenerationRate`
   (`CellFields::rates`). Raises the workspace MSRV to 1.96 and adds a scoped
   `cargo deny` exception for `colored` (MPL-2.0).
+- `frenkel::fieldmap::conducting` (M3, #58): a broken path of finite
+  conductivity. `conducting_map` solves `div(sigma grad phi) = 0` with a
+  per-cell conductivity (channel and dielectric leak are both inputs) through
+  the same `geode-fem` assembly and lattice-aligned mesh as `field_map`, and
+  returns the potential along a path, the cell fields, the current into each
+  electrode, and a `CellFields` for `GenerationRate`. Design note:
+  `docs/design/m3-conducting-path.md`.
 - `kinetics::FieldScaling` and the provided `GenerationRate::field_scaling`:
   the per-cell scaling statement, default `General`.
 - `frenkel::rating` (M2, #71): voltage rating for a bounded stress budget.
