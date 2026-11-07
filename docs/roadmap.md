@@ -141,7 +141,9 @@ Local field drives local generation.
 
 **Done when:** a stack solution matches the analytic result, and a geometry
 with an edge shows breakdown statistics shifted toward the enhanced-field
-region by the amount the field ratio and the rate law predict.
+region by the amount the field ratio and the rate law predict. The second
+clause is met for a power-law stub on a stepped geometry
+([`reports/m3-edge-localisation.md`](reports/m3-edge-localisation.md)).
 
 **Status: partly.** The stack clause holds (`crates/frenkel/src/fields.rs`
 closed-form tests,
