@@ -315,14 +315,56 @@ applies to its shared clock (`docs/design/m2-kinetics.md`, sections 4 and
 rate ratio of the Arrhenius formula to 1e-12, and the rate falls
 monotonically with distance from a point source (the reach of the heating).
 
-**Deferred: Joule-power feedback.** The loop `defects → conduction (M4) →
-Joule power q → HeatField::steady/step → T_i → rates` makes `T_i` depend on
-the defect count. Then every event changes every cell's weight, so the
-shared clock no longer applies even for an `Arrhenius` law, and a naive loop
-costs one heat solve per event. The follow-up freezes the weights and
-refreshes them when the injected power has changed by a set fraction
-(operator splitting), with a convergence test against the fully coupled
-small case. It needs M4's current and the growth law's power source.
+**Joule-power feedback (#172).** The loop `defects -> conduction (M4) -> Joule
+power q -> HeatField::steady -> T_i -> rates` makes `T_i` depend on the defect
+set, so every event can change every cell's rate and the shared clock no
+longer applies, even for an `Arrhenius` law. Solving the heat field at every
+event is the fully coupled reference and is kept only as the test oracle.
+
+*Rule (operator splitting).* `Problem::with_joule_feedback(model, epsilon_P)`
+takes a `JouleFeedback` model (the caller's M4 operating point and heat solve;
+the power is M4's `v_c * i_total`, not a second divider, decision #41). The
+rates are frozen between refreshes. After each event the integrator asks the
+model for `P`; if `|P - P_last| > epsilon_P |P_last|` it asks for the field of
+the defect set so far (one heat solve), advances every vacant cell's
+unconsumed hazard to the event at its old rate and continues at the new
+rates (Gibson and Bruck's rescaling, the loop of #180, `per_cell_hazards`:
+no second refresh loop). `P_last` starts as `P` at zero defects, where the
+caller's field applies. `P = 0` never refreshes (no division). The path is
+`PerCellHazards` for any law; the shared clock is used only between refreshes
+in the sense that rates are frozen.
+
+*Default.* There is none: `epsilon_P` is chosen by the caller. `epsilon_P = 0`
+is exact (a refresh at every event that changes `P`). From the tests below
+the `t_BD` error is first order in it, about 1.0 to 1.4 `epsilon_P` for the
+stronger coupling of the tests, so `epsilon_P = 0.05` is a
+sensible starting value for a few-percent `t_BD`. This is `Assumed`, a
+measurement on one illustrative case, not a bound.
+
+*Measured* (`integrator_thermal_feedback.rs`: 4 x 4 x 4 film between 400 K
+planes, power in the central cell rising 2% per defect, thermochemical law,
+8 samples, seed 7; reference = `epsilon_P = 0`):
+
+| `epsilon_P` | worst `t_BD` error | heat solves (reference 132) |
+|---|---|---|
+| 0.2 | 28% | 8 |
+| 0.1 | 12% | 19 |
+| 0.05 | 5.0% | 38 |
+| 0.02 | 2.4% | 69 |
+| 0.01 | 0 (identical) | 132 |
+
+A weaker coupling (a tenth of the power) gives 2.3%, 1.2%, 0.4%, 0.2% and 0
+at the same thresholds with 9 to 158 solves.
+
+*Limit.* The trigger sees only the total power. When the power also moves in
+space (shared over the defect cells instead of staying in one cell), a
+trial run of this case gave 28% at `epsilon_P = 0.02`, so a total-power
+threshold is not enough there; a per-region trigger is the follow-up
+(not built).
+
+Out of scope: temperature-dependent `kappa`, melting, feedback into the
+conduction models, `General`-law feedback beyond what `PerCellHazards`
+already does, and the post-breakdown spot heating (section 4).
 
 ## 4. Growth law, regime and compliance
 
