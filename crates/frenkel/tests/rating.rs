@@ -523,7 +523,7 @@ fn the_table_has_flagged_points_and_states_its_scope() {
     assert!(text.contains("**OUT: V**"));
     assert!(text.contains("relative to the stated reference"));
     assert!(text.contains("linear damage summation"));
-    assert!(text.contains("validity bounds are unread"));
+    assert!(text.contains("No paper validity bounds are applied to the E model"));
     for row in &rows {
         for r in &row.ratings {
             assert_eq!(r.bounds_read, r.law.bounds_read());
