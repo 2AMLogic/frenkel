@@ -577,61 +577,6 @@ impl GyrationWindow {
     }
 }
 
-/// The radius of gyration (in cell edges) of the cluster made of
-/// `origin_cells` and the first grown cells of `grown`, at each of
-/// `masses` (ascending, each at least `origin_cells.len()` and at most
-/// `origin_cells.len() + grown.len()`).
-///
-/// # Panics
-///
-/// Panics if a mass is out of that range or the masses are not ascending.
-#[must_use]
-pub fn gyration_radii(
-    grid: &Grid,
-    origin_cells: &[u32],
-    grown: &[u32],
-    masses: &[u32],
-) -> Vec<f64> {
-    let (x0, y0, z0) = grid.coords(origin_cells[0] as usize);
-    let rel = |cell: u32| -> [i64; 3] {
-        let (x, y, z) = grid.coords(cell as usize);
-        [
-            x as i64 - x0 as i64,
-            y as i64 - y0 as i64,
-            z as i64 - z0 as i64,
-        ]
-    };
-    let mut sum = [0_i128; 3];
-    let mut sum_sq = 0_i128;
-    let mut mass = 0_u64;
-    let add = |cell: u32, sum: &mut [i128; 3], sum_sq: &mut i128, mass: &mut u64| {
-        let r = rel(cell);
-        for d in 0..3 {
-            sum[d] += i128::from(r[d]);
-            *sum_sq += i128::from(r[d] * r[d]);
-        }
-        *mass += 1;
-    };
-    for &c in origin_cells {
-        add(c, &mut sum, &mut sum_sq, &mut mass);
-    }
-    let mut next = 0_usize;
-    let mut out = Vec::with_capacity(masses.len());
-    for &m in masses {
-        let m = u64::from(m);
-        assert!(m >= mass, "masses must be ascending and cover the origin");
-        while mass < m {
-            add(grown[next], &mut sum, &mut sum_sq, &mut mass);
-            next += 1;
-        }
-        // N^2 R_g^2 = N sum |r|^2 - |sum r|^2, exact in integers.
-        let n = i128::from(mass);
-        let num = n * sum_sq - (sum[0] * sum[0] + sum[1] * sum[1] + sum[2] * sum[2]);
-        out.push(((num as f64) / ((n * n) as f64)).sqrt());
-    }
-    out
-}
-
 /// The fractal-dimension estimate of [`gyration_dimension`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct DimensionEstimate {
@@ -714,7 +659,12 @@ pub fn gyration_dimension(
                 needed,
             });
         }
-        let radii = gyration_radii(grid, &origin, &r.grown, &masses);
+        // The radius about the centre of mass is the root of the second
+        // entry of each `squared_radii` pair.
+        let radii: Vec<f64> = squared_radii(grid, &origin, &r.grown, &masses)
+            .iter()
+            .map(|&(_, about_centre_of_mass)| about_centre_of_mass.sqrt())
+            .collect();
         for (s, rg) in radius_sum.iter_mut().zip(&radii) {
             *s += rg;
         }
@@ -1430,13 +1380,13 @@ mod tests {
         let grid = Grid::new(8, 8, 1, 1.0).unwrap();
         let id = |x, y| grid.index(x, y, 0).unwrap() as u32;
         // A 2 x 2 square: every centre is sqrt(2) / 2 from the middle.
-        let r = gyration_radii(&grid, &[id(3, 3)], &[id(4, 3), id(3, 4), id(4, 4)], &[4]);
-        assert!((r[0] - 0.5_f64.sqrt()).abs() < 1e-15);
+        let r = squared_radii(&grid, &[id(3, 3)], &[id(4, 3), id(3, 4), id(4, 4)], &[4]);
+        assert!((r[0].1.sqrt() - 0.5_f64.sqrt()).abs() < 1e-15);
         // A line of L cells: R_g^2 = (L^2 - 1) / 12.
         let line: Vec<u32> = (1..8).map(|x| id(x, 0)).collect();
-        let r = gyration_radii(&grid, &[id(0, 0)], &line, &[2, 5, 8]);
-        for (rg, l) in r.iter().zip([2.0_f64, 5.0, 8.0]) {
-            assert!((rg - ((l * l - 1.0) / 12.0).sqrt()).abs() < 1e-15);
+        let r = squared_radii(&grid, &[id(0, 0)], &line, &[2, 5, 8]);
+        for (&(_, rg2), l) in r.iter().zip([2.0_f64, 5.0, 8.0]) {
+            assert!((rg2.sqrt() - ((l * l - 1.0) / 12.0).sqrt()).abs() < 1e-15);
         }
     }
 
