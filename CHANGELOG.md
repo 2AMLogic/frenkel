@@ -25,6 +25,16 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::rating` (M2, #71): voltage rating for a bounded stress budget.
+  Given a schedule shape (or one duration), an area, a failure fraction, a
+  Weibull slope and a caller-supplied `Reference`, `rate` returns the largest
+  peak bias per #31 anchored law, relative to the reference (`λ_ref`
+  cancels). Root find by `numerics::bisect` on the log of the bias scale;
+  `Γ` from the #61 closed forms (power law, E model) or fixed-order
+  Gauss–Legendre (1/E, hydrogen release); linear damage summation, stated.
+  A bracket with no root is `NoLimit::{BracketTop, BracketBottom}`; validity
+  is flagged, never clamped; bad input is a typed `RatingError`. Report
+  `docs/reports/m2-rating.md` and `examples/m2_rating.rs`.
 - `frenkel::stress::schedule` (M2, #61): bias schedules. A `Schedule` is an
   ordered list of segments, each with a duration, a `Driven { start, end }`
   (linear) or `Floating` entry per conductor, and an optional compliance

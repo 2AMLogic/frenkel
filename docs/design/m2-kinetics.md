@@ -587,6 +587,23 @@ matched, the spread is the functional form alone. This compares forms under
 one anchor; it is not a test against data, and the E-model and 1/E bounds
 are unread, so their lack of flags means no bound is known.
 
+Outcome (rating, #71, [`docs/reports/m2-rating.md`](../reports/m2-rating.md),
+`frenkel::rating`). The same laws run backward: the largest bias a stress
+budget (a #61 schedule shape, its biases scaled together) may carry on area
+`A` at failure fraction `F`. The rating is **relative** to a caller-supplied
+reference (`V_ref` held `t_ref` on `A_ref` fails `F_ref`), so `λ_ref` cancels;
+it is absolute only if the reference is measured. The failure damage is
+`Γ_F = λ(V_ref) t_ref (A_ref/A)^(1/β) (ln(1−F)/ln(1−F_ref))^(1/β)` through
+`stats::weibull` (weakest link, [textbook]); the root of `ln Γ(s) = ln Γ_F`
+is bisected on `ln s`. Accumulation is linear damage summation, exact for a
+separable law; `β` independent of the schedule and one oxide and temperature
+for all segments are assumed. A bracket with no root is a typed "no limit",
+never a clamp, and validity is flagged at the rated peak bias. As built
+(2.67 nm, 140 °C, assumed reference 3.0 V / 1e4 s / 1e-12 m² / 0.5, rated
+1e-8 m² at `F` = 1e-6, `β` = 1.7, 1 s to ten years), the #31 ordering
+reappears reversed: E rates lowest, 1/E highest, the power law between, with
+a spread from 0.02 V at 1 s to 0.57 V at ten years.
+
 ## 8. Implementation issues
 
 Implementation work is filed on the issue tracker with titles beginning `M2: `
