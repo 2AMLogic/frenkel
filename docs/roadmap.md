@@ -129,6 +129,9 @@ current follow the published trends, with every parameter's source stated.
 frenkel as a tool others can run.
 
 - A CLI driven by a TOML input file, with JSON/CSV output.
+  First slice (#211): `frenkel-cli run` with the versioned input schema,
+  the JSON/CSV writers and the M1 sections (`docs/design/m6-cli.md`). The
+  M2 and M3 sections follow in #216.
 - Python bindings.
 - A validation suite against published measured data, each dataset with a
   provenance row, plus oracle comparisons that commit summary metrics only.
