@@ -163,6 +163,17 @@ in [`docs/design/m7-growth.md`](design/m7-growth.md).
 within statistical error, and a three-conductor case shows contact
 probabilities shifting with the bias of the third conductor.
 
+**Status (issue #64):** the statistics layer (`dbm_stats`, bit-identical on
+1, 2 and 8 threads) and both checks are in place, with numbers in
+[`reports/m7-dbm-statistics.md`](reports/m7-dbm-statistics.md). The
+three-conductor sweep meets its monotone criterion; the floating third
+conductor is unavailable, because the lattice stencil has no floating
+constraint. The fractal dimension does **not** yet agree. Against the 2-D
+DLA value 1.712 ± 0.002 (Somfai, Ball, DeVita and Sander 2003, [read]; the
+Niemeyer, Pietronero and Wiesmann value stays [abstract]), clusters of up to
+1000 cells give `D = 1.752 ± 0.010`, about 4 standard errors high. Not
+marked done until that is resolved (#188).
+
 ## Starting reading list
 
 Verify each citation against the paper before citing it in code.

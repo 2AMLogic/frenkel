@@ -10,6 +10,8 @@ pub mod compliance;
 pub mod conduction;
 pub mod constants;
 pub mod dbm;
+pub mod dbm_stats;
+pub mod dbm_validation;
 pub mod fieldmap;
 pub mod fields;
 pub mod growth;
