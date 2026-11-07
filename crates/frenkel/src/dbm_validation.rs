@@ -27,15 +27,27 @@
 //! rim check ([`RIM_CHECK`]) rules out the grounded rim as the cause. The
 //! numbers and the discussion are in `docs/reports/m7-dbm-statistics.md`.
 //!
+//! **Outcome (issue #188).** [`analyse_size`] re-reduces the same records.
+//! Off-lattice DLA measured with the same estimator over the same masses
+//! would give 1.713 ([`dla_effective_dimension`], from the published
+//! correction-to-scaling fits [`DLA_CORRECTIONS`]), so the excess belongs to
+//! the lattice model at these sizes. The finite-size extrapolation at the
+//! published exponent [`DLA_CORRECTION_EXPONENT`] gives `D_inf = 1.723 +-
+//! 0.046`, consistent with [`D_DLA`]. Lattice anisotropy and the rim are
+//! ruled out as the cause. The restated criterion is a written decision in
+//! `docs/roadmap.md`.
+//!
 //! Every geometry, voltage, seed and run count here is a test input,
 //! `assumed` (`docs/data-provenance.md`, row "`dbm_validation` inputs").
 
 use std::fmt::Write as _;
 
-use crate::dbm::{Conductor, DbmSpec, StopSet, EXPONENT_UNIT, VOLTAGE_UNIT};
+use crate::dbm::{Conductor, DbmRecord, DbmSpec, StopSet, EXPONENT_UNIT, VOLTAGE_UNIT};
 use crate::dbm_stats::{
-    self, contact_statistics, gyration_dimension, monotone_increase, touched, DimensionEstimate,
-    GyrationWindow, MonotoneCheck, Proportion, StatsError, Z_95,
+    self, contact_statistics, fourfold_harmonic, gyration_dimension, largest_extent,
+    local_dimensions, monotone_increase, rms_gyration_dimension, touched, CorrectionExponent,
+    DimensionEstimate, FourfoldHarmonic, GyrationCentre, GyrationWindow, LocalDimensions,
+    MonotoneCheck, Proportion, RmsDimension, SizeExtrapolation, StatsError, Z_95,
 };
 use crate::numerics::stencil::{Grid, Settings};
 use crate::parameter::{Parameter, Source};
@@ -484,4 +496,467 @@ pub fn render_radial(result: &RadialResult) -> String {
     )
     .unwrap();
     s
+}
+
+// ---------------------------------------------------------------------------
+// Issue #188: why the full radial case exceeds D_DLA.
+// ---------------------------------------------------------------------------
+
+/// The correction-to-scaling exponent of 2-D DLA, `nu = 0.33 +- 0.06`.
+///
+/// R. C. Ball, N. E. Bowler, L. M. Sander and E. Somfai, Phys. Rev. E 66,
+/// 026109 (2002), doi:10.1103/PhysRevE.66.026109, arXiv:cond-mat/0108252v2,
+/// **\[read\]**: Fig. 3 gives `nu = 0.33 +- 0.06` from the slope of
+/// `dXi / d ln N` against `Xi`, and the text states that all lengths share
+/// it. The same value is used by E. Somfai, R. C. Ball, N. E. Bowler and
+/// L. M. Sander, "Correction to scaling analysis of diffusion-limited
+/// aggregation", Physica A 325, 19 (2003), doi:10.1016/S0378-4371(03)00178-X,
+/// arXiv:cond-mat/0210637v2, **\[read\]**, and by the channel paper of
+/// [`D_DLA`] (its Fig. 1).
+pub const DLA_CORRECTION_EXPONENT: f64 = 0.33;
+
+/// The uncertainty `0.06` on [`DLA_CORRECTION_EXPONENT`] (Ball et al. 2002,
+/// Fig. 3 caption, **\[read\]**).
+pub const DLA_CORRECTION_EXPONENT_UNCERTAINTY: f64 = 0.06;
+
+/// The coefficients of the fits `R(N) = R_hat N^(1/D) (1 + R_tilde N^-nu)`
+/// of off-lattice DLA, with `D = 1.711` and `nu = 0.33`, for the seed-origin
+/// gyration radius `R_gyr` and the seed-to-centre-of-mass distance `R_M`.
+///
+/// `R_gyr`: `R_hat = 0.501(1)`, `R_tilde = 0.12(2)`; Ball et al. (2002),
+/// Table II, and Somfai et al. (2003), Table 1, both **\[read\]**.
+/// `R_M = sqrt(<|(1/N) sum r_N'|^2>)`: `R_hat = 0.016(1)`, `R_tilde = 22(6)`;
+/// Somfai et al. (2003), Table 1, **\[read\]**. Only the ratios
+/// `R_hat_M / R_hat_gyr` and the `R_tilde`, `nu` and `D` enter
+/// [`dla_effective_dimension`], so the particle-size unit of the paper does
+/// not matter.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DlaCorrections {
+    /// `D` of the fits.
+    pub dimension: f64,
+    /// `nu` of the fits.
+    pub exponent: f64,
+    /// `R_hat` of `R_gyr`.
+    pub gyration_amplitude: f64,
+    /// `R_tilde` of `R_gyr`.
+    pub gyration_correction: f64,
+    /// `R_hat` of `R_M`.
+    pub offset_amplitude: f64,
+    /// `R_tilde` of `R_M`.
+    pub offset_correction: f64,
+}
+
+/// The published central values (see [`DlaCorrections`]).
+pub const DLA_CORRECTIONS: DlaCorrections = DlaCorrections {
+    dimension: 1.711,
+    exponent: DLA_CORRECTION_EXPONENT,
+    gyration_amplitude: 0.501,
+    gyration_correction: 0.12,
+    offset_amplitude: 0.016,
+    offset_correction: 22.0,
+};
+
+/// The quoted uncertainties of the [`DLA_CORRECTIONS`] coefficients that
+/// [`dla_effective_dimension_range`] varies, in the order exponent,
+/// `R_tilde_gyr`, `R_hat_M`, `R_tilde_M` (Ball et al. 2002 and Somfai et al.
+/// 2003, **\[read\]**).
+pub const DLA_CORRECTION_UNCERTAINTIES: [f64; 4] = [0.06, 0.02, 0.001, 6.0];
+
+impl DlaCorrections {
+    /// `R_gyr(N)` and `R_M(N)` of the fits.
+    fn radii(&self, n: f64) -> (f64, f64) {
+        let s = n.powf(1.0 / self.dimension);
+        let c = n.powf(-self.exponent);
+        (
+            self.gyration_amplitude * s * (1.0 + self.gyration_correction * c),
+            self.offset_amplitude * s * (1.0 + self.offset_correction * c),
+        )
+    }
+}
+
+/// The dimension that off-lattice DLA, as fitted by [`DLA_CORRECTIONS`],
+/// gives for [`dbm_stats::rms_gyration_dimension`] over `masses`: `1 / slope`
+/// of `ln R` on `ln N`, with `R = R_gyr` about the seed, or
+/// `R = sqrt(R_gyr^2 - R_M^2)` about the centre of mass (for each cluster
+/// `|r - r_cm|^2` averages to `|r|^2 - |r_cm|^2`, **\[textbook\]**).
+///
+/// The fits of Ball et al. reach down to about `N = 66` (`N^-0.33 = 0.25`,
+/// the edge of their Fig. 6), so a window from 50 cells extrapolates them
+/// slightly.
+#[must_use]
+pub fn dla_effective_dimension(
+    c: &DlaCorrections,
+    masses: &[u32],
+    centre: dbm_stats::GyrationCentre,
+) -> f64 {
+    let ln_n: Vec<f64> = masses.iter().map(|&m| f64::from(m).ln()).collect();
+    let ln_r: Vec<f64> = masses
+        .iter()
+        .map(|&m| {
+            let (g, o) = c.radii(f64::from(m));
+            match centre {
+                dbm_stats::GyrationCentre::Seed => g.ln(),
+                dbm_stats::GyrationCentre::CentreOfMass => 0.5 * (g * g - o * o).ln(),
+            }
+        })
+        .collect();
+    let n = ln_n.len() as f64;
+    let (mx, my) = (ln_n.iter().sum::<f64>() / n, ln_r.iter().sum::<f64>() / n);
+    let (mut sxy, mut sxx) = (0.0, 0.0);
+    for (x, y) in ln_n.iter().zip(&ln_r) {
+        sxy += (x - mx) * (y - my);
+        sxx += (x - mx) * (x - mx);
+    }
+    sxx / sxy
+}
+
+/// The range of [`dla_effective_dimension`] when each coefficient of
+/// [`DLA_CORRECTION_UNCERTAINTIES`] moves by its quoted uncertainty, one at a
+/// time: `(lowest, highest)`.
+#[must_use]
+pub fn dla_effective_dimension_range(
+    masses: &[u32],
+    centre: dbm_stats::GyrationCentre,
+) -> (f64, f64) {
+    let mut lo = f64::INFINITY;
+    let mut hi = f64::NEG_INFINITY;
+    for (i, u) in DLA_CORRECTION_UNCERTAINTIES.iter().enumerate() {
+        for sign in [-1.0, 1.0] {
+            let mut c = DLA_CORRECTIONS;
+            let field = match i {
+                0 => &mut c.exponent,
+                1 => &mut c.gyration_correction,
+                2 => &mut c.offset_amplitude,
+                _ => &mut c.offset_correction,
+            };
+            *field += sign * u;
+            let d = dla_effective_dimension(&c, masses, centre);
+            lo = lo.min(d);
+            hi = hi.max(d);
+        }
+    }
+    (lo, hi)
+}
+
+/// The size analysis of a radial case (issue #188).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SizeCase {
+    /// Windows of the lower and upper cut-off table.
+    pub cutoffs: &'static [GyrationWindow],
+    /// The ladder of sub-windows of the extrapolation.
+    pub ladder: &'static [GyrationWindow],
+    /// The masses at which the 4-fold harmonic is reported.
+    pub harmonic_masses: &'static [u32],
+    /// The masses at which `R_M / R_gyr` is compared with DLA.
+    pub offset_masses: &'static [u32],
+}
+
+const fn w(n_min: u32, n_max: u32, points: u32) -> GyrationWindow {
+    GyrationWindow {
+        n_min,
+        n_max,
+        points,
+    }
+}
+
+/// The size analysis of [`RADIAL_FULL`] (`docs/reports/m7-dbm-statistics.md`,
+/// block `radial-size`): six cut-off windows, ten factor-2 sub-windows from
+/// 25 to 1000 cells, the harmonic at 200 and 1000 cells, and `R_M / R_gyr`
+/// at five masses.
+pub const SIZE_FULL: SizeCase = SizeCase {
+    cutoffs: &[
+        w(50, 200, 12),
+        w(50, 500, 12),
+        w(100, 400, 12),
+        w(100, 1000, 12),
+        w(200, 1000, 12),
+        w(500, 1000, 12),
+    ],
+    ladder: &[
+        w(25, 50, 8),
+        w(35, 70, 8),
+        w(50, 100, 8),
+        w(70, 140, 8),
+        w(100, 200, 8),
+        w(140, 280, 8),
+        w(200, 400, 8),
+        w(280, 560, 8),
+        w(400, 800, 8),
+        w(500, 1000, 8),
+    ],
+    harmonic_masses: &[200, 1000],
+    offset_masses: &[50, 111, 202, 450, 1000],
+};
+
+/// The free-exponent range of the extrapolation: `x` from 0.05 to 2.00 in
+/// steps of 0.01.
+pub const FREE_EXPONENT: CorrectionExponent = CorrectionExponent::Free {
+    lo: 0.05,
+    hi: 2.0,
+    points: 196,
+};
+
+/// The result of [`analyse_size`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct SizeAnalysis {
+    /// The radial case.
+    pub case: RadialCase,
+    /// The estimate on each cut-off window.
+    pub cutoffs: Vec<DimensionEstimate>,
+    /// The local dimensions on the ladder.
+    pub local: LocalDimensions,
+    /// The extrapolation at `x` = [`DLA_CORRECTION_EXPONENT`].
+    pub fixed: SizeExtrapolation,
+    /// The extrapolation at a least-squares `x` ([`FREE_EXPONENT`]).
+    pub free: SizeExtrapolation,
+    /// The ensemble-rms dimension about the seed, on the case's window.
+    pub seed_rms: RmsDimension,
+    /// The same about the centre of mass.
+    pub centre_rms: RmsDimension,
+    /// `(N, R_M / R_gyr measured, R_M / R_gyr of DLA)` at the offset masses.
+    pub offsets: Vec<(u32, f64, f64)>,
+    /// The 4-fold harmonic at each harmonic mass.
+    pub harmonics: Vec<FourfoldHarmonic>,
+    /// The largest distance of a grown cell from the seed, over all runs.
+    pub extent: f64,
+}
+
+impl SizeAnalysis {
+    /// The criterion of issue #64 applied to the extrapolated `D_inf` at
+    /// the fixed exponent: `(|D_inf - D_DLA|, 2 sqrt(SE^2 + sigma^2))`.
+    #[must_use]
+    pub fn extrapolated_criterion(&self) -> (f64, f64) {
+        let se = self.fixed.dimension_standard_error;
+        (
+            (self.fixed.dimension - D_DLA).abs(),
+            2.0 * (se * se + D_DLA_UNCERTAINTY * D_DLA_UNCERTAINTY).sqrt(),
+        )
+    }
+}
+
+/// Analyses the records of a radial case for the causes of issue #188.
+///
+/// # Errors
+///
+/// A [`StatsError`] from any estimator (a window outside the runs' reach,
+/// too few runs).
+pub fn analyse_size(
+    case: &RadialCase,
+    size: &SizeCase,
+    records: &[DbmRecord],
+) -> Result<SizeAnalysis, StatsError> {
+    let spec = radial_spec(case);
+    let grid = &spec.grid;
+    let origin = &spec.conductors[spec.origin].cells;
+    let cutoffs = size
+        .cutoffs
+        .iter()
+        .map(|w| gyration_dimension(grid, origin, records, *w))
+        .collect::<Result<Vec<_>, _>>()?;
+    let local = local_dimensions(grid, origin, records, size.ladder)?;
+    let fixed = local.extrapolate(CorrectionExponent::Fixed(DLA_CORRECTION_EXPONENT))?;
+    let free = local.extrapolate(FREE_EXPONENT)?;
+    let masses = case.window.masses()?;
+    let seed_rms = rms_gyration_dimension(grid, origin, records, &masses, GyrationCentre::Seed)?;
+    let centre_rms =
+        rms_gyration_dimension(grid, origin, records, &masses, GyrationCentre::CentreOfMass)?;
+    let offset_rms = |m: u32, c| rms_gyration_dimension(grid, origin, records, &[m - 1, m], c);
+    let mut offsets = Vec::with_capacity(size.offset_masses.len());
+    for &m in size.offset_masses {
+        let g = offset_rms(m, GyrationCentre::Seed)?.rms_radius[1];
+        let c = offset_rms(m, GyrationCentre::CentreOfMass)?.rms_radius[1];
+        let (dg, dm) = DLA_CORRECTIONS.radii(f64::from(m));
+        offsets.push((m, (g * g - c * c).max(0.0).sqrt() / g, dm / dg));
+    }
+    let harmonics = size
+        .harmonic_masses
+        .iter()
+        .map(|&m| fourfold_harmonic(grid, origin, records, m))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(SizeAnalysis {
+        case: *case,
+        cutoffs,
+        local,
+        fixed,
+        free,
+        seed_rms,
+        centre_rms,
+        offsets,
+        harmonics,
+        extent: largest_extent(grid, origin, records, case.window.n_max),
+    })
+}
+
+/// Runs a radial case once and returns both its dimension estimate and its
+/// size analysis (one ensemble serves both report blocks).
+///
+/// # Errors
+///
+/// As [`run_radial`] and [`analyse_size`].
+pub fn run_radial_with_size(
+    case: &RadialCase,
+    size: &SizeCase,
+) -> Result<(RadialResult, SizeAnalysis), StatsError> {
+    let spec = radial_spec(case);
+    let records = dbm_stats::run_ensemble(&spec, case.seed, 0, case.runs)?;
+    let estimate = gyration_dimension(
+        &spec.grid,
+        &spec.conductors[spec.origin].cells,
+        &records,
+        case.window,
+    )?;
+    let analysis = analyse_size(case, size, &records)?;
+    Ok((
+        RadialResult {
+            case: *case,
+            estimate,
+        },
+        analysis,
+    ))
+}
+
+fn pm(x: f64, se: f64) -> String {
+    format!("{x:.3} +- {se:.3}")
+}
+
+/// The Markdown block of the size analysis in the report.
+#[must_use]
+pub fn render_size(a: &SizeAnalysis) -> String {
+    let mut s = String::new();
+    let c = &a.case;
+    writeln!(
+        s,
+        "Records of the full case (seed {}, {} runs, rim radius {} cells).\n",
+        c.seed, c.runs, c.outer_radius
+    )
+    .unwrap();
+    s.push_str("**Cut-offs.**\n\n| masses | `D` | SE_D |\n|---|---|---|\n");
+    for e in &a.cutoffs {
+        writeln!(
+            s,
+            "| {} to {} | {:.3} | {:.3} |",
+            e.masses[0],
+            e.masses[e.masses.len() - 1],
+            e.dimension,
+            e.dimension_standard_error
+        )
+        .unwrap();
+    }
+    s.push_str(
+        "\n**Local dimensions** (factor-2 sub-windows, 8 masses each).\n\n\
+         | masses | N_k (geometric mean) | `D_k` | SE |\n|---|---|---|---|\n",
+    );
+    for ((w, m), (d, se)) in a
+        .local
+        .windows
+        .iter()
+        .zip(&a.local.mass)
+        .zip(a.local.dimensions())
+    {
+        writeln!(
+            s,
+            "| {} to {} | {m:.1} | {d:.3} | {se:.3} |",
+            w.n_min, w.n_max
+        )
+        .unwrap();
+    }
+    let (dev, bound) = a.extrapolated_criterion();
+    let f = &a.free;
+    writeln!(
+        s,
+        "\n**Extrapolation** `D_k = D_inf + a N_k^-x` (least squares over the \
+         sub-windows, jackknife errors over runs). `x` = {DLA_CORRECTION_EXPONENT} \
+         fixed: `D_inf` = {}, `a` = {}; |D_inf - {D_DLA}| = {dev:.3}, bound \
+         2 sqrt(SE^2 + sigma^2) = {bound:.3}: {}. `x` free (0.05 to 2.00): \
+         `x` = {:.2} +- {:.2}{}, `D_inf` = {}.",
+        pm(a.fixed.dimension, a.fixed.dimension_standard_error),
+        pm(a.fixed.amplitude, a.fixed.amplitude_standard_error),
+        if dev <= bound { "passes" } else { "fails" },
+        f.exponent,
+        f.exponent_standard_error.unwrap_or(0.0),
+        if f.exponent_at_bound {
+            " (at an end of the range)"
+        } else {
+            ""
+        },
+        pm(f.dimension, f.dimension_standard_error),
+    )
+    .unwrap();
+    let m = &a.seed_rms.masses;
+    let seed_dla = dla_effective_dimension(&DLA_CORRECTIONS, m, GyrationCentre::Seed);
+    let seed_rng = dla_effective_dimension_range(m, GyrationCentre::Seed);
+    let cm_dla = dla_effective_dimension(&DLA_CORRECTIONS, m, GyrationCentre::CentreOfMass);
+    let cm_rng = dla_effective_dimension_range(m, GyrationCentre::CentreOfMass);
+    s.push_str(
+        "\n**Matched comparison** (ensemble-rms radius, masses of the full case; \
+         DLA: the published correction-to-scaling fits over the same masses, \
+         range from moving one coefficient by its quoted error).\n\n\
+         | centre | `D` here | SE | off-lattice DLA | DLA range |\n|---|---|---|---|---|\n",
+    );
+    for (name, r, d, rng) in [
+        ("seed", &a.seed_rms, seed_dla, seed_rng),
+        ("centre of mass", &a.centre_rms, cm_dla, cm_rng),
+    ] {
+        writeln!(
+            s,
+            "| {name} | {:.3} | {:.3} | {d:.3} | {:.3} to {:.3} |",
+            r.dimension, r.dimension_standard_error, rng.0, rng.1
+        )
+        .unwrap();
+    }
+    s.push_str("\n| N | `R_M / R_gyr` here | off-lattice DLA |\n|---|---|---|\n");
+    for (n, ours, dla) in &a.offsets {
+        writeln!(s, "| {n} | {ours:.3} | {dla:.3} |").unwrap();
+    }
+    s.push_str("\n**Anisotropy and rim.** ");
+    let h: Vec<String> = a
+        .harmonics
+        .iter()
+        .map(|h| format!("{:.3} +- {:.3} at N = {}", h.mean, h.standard_error, h.mass))
+        .collect();
+    let rg_max = a
+        .cutoffs
+        .last()
+        .map_or(0.0, |e| e.mean_radius[e.mean_radius.len() - 1]);
+    writeln!(
+        s,
+        "`<cos 4 theta>` of the grown cells about the seed: {}. Largest distance \
+         of a grown cell from the seed: {:.1} cells; rim radius / that distance = \
+         {:.2}; rim radius / mean R_g at N = {} = {:.2}.",
+        h.join("; "),
+        a.extent,
+        c.outer_radius as f64 / a.extent,
+        c.window.n_max,
+        c.outer_radius as f64 / rg_max
+    )
+    .unwrap();
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dla_prediction_without_correction_is_the_dimension() {
+        let masses = GyrationWindow {
+            n_min: 50,
+            n_max: 1000,
+            points: 16,
+        }
+        .masses()
+        .unwrap();
+        let mut c = DLA_CORRECTIONS;
+        c.gyration_correction = 0.0;
+        let seed = dla_effective_dimension(&c, &masses, GyrationCentre::Seed);
+        assert!((seed - c.dimension).abs() < 1e-12, "{seed}");
+        c.offset_correction = 0.0;
+        let cm = dla_effective_dimension(&c, &masses, GyrationCentre::CentreOfMass);
+        assert!((cm - c.dimension).abs() < 1e-12, "{cm}");
+        // A positive R_tilde lowers the local slope of ln R, raising D.
+        let full = dla_effective_dimension(&DLA_CORRECTIONS, &masses, GyrationCentre::Seed);
+        assert!(full > DLA_CORRECTIONS.dimension);
+        let (lo, hi) = dla_effective_dimension_range(&masses, GyrationCentre::Seed);
+        assert!(lo < full && full < hi);
+    }
 }

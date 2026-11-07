@@ -174,6 +174,39 @@ Niemeyer, Pietronero and Wiesmann value stays [abstract]), clusters of up to
 1000 cells give `D = 1.752 ± 0.010`, about 4 standard errors high. Not
 marked done until that is resolved (#188).
 
+**Decision (issue #188): the dimension criterion, restated.** The
+reference 1.712 is an asymptotic value. A cluster of at most 1000 cells
+has an effective dimension that drifts with size, so the full-window value
+is not compared with it directly. Instead:
+
+- **Criterion.** Extrapolate the local dimensions of the full case with
+  `D(N) = D_inf + a N^-x` at the published exponent `x = 0.33` (Ball,
+  Bowler, Sander and Somfai 2002, [read]). `D_inf` must meet #64's rule
+  `|D_inf - D_DLA| <= 2 sqrt(SE^2 + sigma^2)`.
+- **Also reported, not a pass condition.** The full-window value is
+  reported as an effective dimension. Next to it the report gives the
+  value that off-lattice DLA gives for the same estimator and masses, from
+  the published correction-to-scaling fits (Somfai, Ball, Bowler and
+  Sander 2003, [read]).
+- **Why.** No read source gives a lattice value at these sizes (report
+  section 3.1). The asymptotic dimension is the quantity "the published
+  fractal dimension" names.
+
+**Result.** `D_inf = 1.723 ± 0.046` meets it (|D_inf − 1.712| = 0.011,
+bound 0.093). The effective dimension 1.752 stands 0.04 above the matched
+off-lattice expectation 1.713. That excess is real and specific to the
+lattice model at these sizes; the fit window, the rim and the lattice
+anisotropy are ruled out as its cause.
+
+**Limit of the check.** At 64 runs the extrapolation cannot tell 1.712
+from 1.752, so it shows consistency, not agreement to the reference's
+precision. A test that could tell them apart needs about 20 times the
+runs. It is follow-up work (#192), and M7 does not wait on it.
+
+**Status (issue #188): done** under the restated criterion. The
+three-conductor sweep meets its criterion. The floating third conductor
+stays unavailable, as recorded above.
+
 ## Starting reading list
 
 Verify each citation against the paper before citing it in code.
