@@ -32,8 +32,9 @@
 //!   Airy-function transmission of a trapezoidal barrier is measured in
 //!   `tests/conduction_pre_breakdown.rs` (design note open question 5).
 //! - **Any field and any number of layers.** The exponent is a sum over the
-//!   profile's [`Segment`]s, since `U` is exactly linear in each layer. At
-//!   high field it tends to Fowler–Nordheim (design note section 6, tested).
+//!   profile's [`Segment`](super::Segment)s, since `U` is exactly linear
+//!   in each layer. At high field it tends to Fowler–Nordheim (design note
+//!   section 6, tested).
 //! - **No barrier.** A profile entirely at or below the cathode Fermi level
 //!   has `T = 1` over the window, and the result is the full supply-limited
 //!   (ballistic) Tsu–Esaki current of the window. It is finite and defined,
@@ -55,15 +56,13 @@
 //!
 //! [`crate::numerics::GaussLegendre`] only (design note section 8).
 //!
-//! - **Space.** In a segment `κ²` is linear in `z`, so the turning point is
-//!   known exactly. The segment is cut there, and on the classically
-//!   forbidden piece the substitution `z = z_t ∓ σ²` (with `z_t` the zero of
-//!   the linear `U − E`) turns `sqrt(U − E) dz` into `2 sqrt|dU/dz| σ² dσ`,
-//!   which removes the square-root endpoint singularity; the rule of order
-//!   `space_order >= 2` is then exact up to rounding. When `z_t` lies further
-//!   from the piece than the piece's length (or the segment is flat) the
-//!   integrand is analytic on a neighbourhood of the piece and the plain rule
-//!   in `z` is used, which avoids cancellation in `σ`.
+//! - **Space.** The per-segment WKB integral is the one shared with the
+//!   trap-assisted channel (crate-private `conduction::wkb`, #122): each
+//!   segment is cut at its exact turning point and integrated in
+//!   `σ = sqrt(U − E)`, where `sqrt(U − E) dz` becomes a polynomial in `σ`,
+//!   written so that it neither cancels on a nearly flat segment nor needs a
+//!   switch to a plain rule in `z`. The rule of order `space_order >= 2` is
+//!   then exact up to rounding.
 //! - **Energy.** Composite Gauss–Legendre of order `energy_order` (default 8)
 //!   on panels no wider than `panel_width` (default 0.02 eV). Panel edges are
 //!   placed at the window ends, at both Fermi levels (`ε = 0`, `ε = −q|V|`)
@@ -101,7 +100,8 @@
 //! note `docs/design/m4-conduction.md` section 1 ("Two coordinates").
 
 use crate::conduction::injection::Cathode;
-use crate::conduction::{ColumnDefect, Conduction, ConductionError, PotentialProfile, Segment};
+use crate::conduction::wkb;
+use crate::conduction::{ColumnDefect, Conduction, ConductionError, PotentialProfile};
 use crate::constants;
 use crate::numerics::GaussLegendre;
 use crate::parameter::Parameter;
@@ -258,11 +258,7 @@ impl DirectTunnelling {
     /// `z = L`, the cathode for `V > 0`). Dimensionless, non-negative.
     #[must_use]
     pub fn wkb_exponent(&self, profile: &PotentialProfile, energy: f64) -> f64 {
-        2.0 * profile
-            .segments()
-            .iter()
-            .map(|s| segment_kappa_integral(s, energy, &self.space_rule))
-            .sum::<f64>()
+        wkb::wkb_exponent(profile, energy, 0.0, profile.thickness(), &self.space_rule)
     }
 
     /// The WKB transmission `exp(−wkb_exponent)` at `energy` on the
@@ -292,48 +288,6 @@ impl DirectTunnelling {
         pts.sort_by(f64::total_cmp);
         pts.dedup();
         pts
-    }
-}
-
-/// `∫ κ dz` over one segment at the energy `e` (profile scale), with the
-/// turning-point substitution of the module docs.
-fn segment_kappa_integral(seg: &Segment, e: f64, rule: &GaussLegendre) -> f64 {
-    let len = seg.z_end - seg.z_start;
-    let ga = seg.u_start - e;
-    let gb = seg.u_end - e;
-    if ga <= 0.0 && gb <= 0.0 {
-        return 0.0;
-    }
-    let c = (2.0 * seg.effective_mass).sqrt() / constants::HBAR.value();
-    if ga == gb {
-        return rule.integrate(|_| c * ga.sqrt(), 0.0, len);
-    }
-    // g(x) = U - e on local x in [0, len], linear with slope k and zero x0.
-    let k = (gb - ga) / len;
-    let x0 = -ga / k;
-    let (p0, p1) = if ga > 0.0 && gb > 0.0 {
-        (0.0, len)
-    } else if ga > 0.0 {
-        (0.0, x0.clamp(0.0, len))
-    } else {
-        (x0.clamp(0.0, len), len)
-    };
-    let piece = p1 - p0;
-    if piece <= 0.0 {
-        return 0.0;
-    }
-    // Distance from the zero of g to the near end of the forbidden piece.
-    let dist = if k < 0.0 { x0 - p1 } else { p0 - x0 }.max(0.0);
-    if dist <= piece {
-        // x = x0 -+ sigma^2, g = |k| sigma^2, dx = 2 sigma d sigma.
-        let ck = c * k.abs().sqrt();
-        rule.integrate(
-            |s| ck * s.abs() * 2.0 * s,
-            dist.sqrt(),
-            (dist + piece).sqrt(),
-        )
-    } else {
-        rule.integrate(|x| c * (ga + k * x).max(0.0).sqrt(), p0, p1)
     }
 }
 
@@ -426,31 +380,5 @@ mod tests {
         assert_eq!(softplus(1000.0), 1000.0);
         assert_eq!(softplus(-1000.0), 0.0);
         assert!((softplus(0.0) - 2f64.ln()).abs() < 1e-15);
-    }
-
-    #[test]
-    fn segment_integral_closed_form() {
-        // Linear g from 2 to -1 over 3 units with mass such that c = 1:
-        // integral of sqrt(2 - x) from 0 to 2 = (2/3) 2^{3/2}.
-        let hbar = constants::HBAR.value();
-        let m = hbar * hbar / 2.0;
-        let seg = Segment {
-            layer: 0,
-            z_start: 0.0,
-            z_end: 3.0,
-            u_start: 2.0,
-            u_end: -1.0,
-            effective_mass: m,
-        };
-        let r = GaussLegendre::new(4).unwrap();
-        let got = segment_kappa_integral(&seg, 0.0, &r);
-        let want = 2.0 / 3.0 * 2f64.powf(1.5);
-        assert!((got - want).abs() < 1e-14 * want, "{got} vs {want}");
-        // Below the whole segment: plain rule on a smooth integrand.
-        let got = segment_kappa_integral(&seg, -10.0, &GaussLegendre::new(16).unwrap());
-        let want = 2.0 / 3.0 * (12f64.powf(1.5) - 9f64.powf(1.5)) / 1.0;
-        assert!((got - want).abs() < 1e-13 * want, "{got} vs {want}");
-        // Above the whole segment: zero.
-        assert_eq!(segment_kappa_integral(&seg, 5.0, &r), 0.0);
     }
 }

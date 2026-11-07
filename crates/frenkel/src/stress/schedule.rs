@@ -46,6 +46,10 @@
 //! uses the integrator's fixed-order quadrature, which is cut at the segment
 //! boundaries ([`Stress::breakpoints`]).
 //!
+//! Known gap: the integrator checks validity at `drive(b)`, the right limit of
+//! a breakpoint `b`, so a peak that exists only at the left limit goes
+//! unchecked; see #141.
+//!
 //! # State across a boundary
 //!
 //! The integrator holds one variate per cell for the whole sample and one
