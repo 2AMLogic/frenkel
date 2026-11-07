@@ -17,8 +17,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
-- `field_map` (#167): assembly, solve and field recovery now run on a rayon pool
-  of one thread, so the map is bit-identical across caller thread counts. On a
+- `field_map` (#167): assembly, solve and field recovery now run through
+  `fieldmap::deterministic` (the one-thread pool helper shared with
+  `multi_electrode_map`), so the map is bit-identical across caller thread counts. On a
   12 x 12 x 4, `refine = 2` mesh faer's parallel sparse LU gave last-bit
   differences between 1 and 2 threads. New `FieldMapError::ThreadPool(String)`
   for a pool that cannot be built. Decision (b) of `docs/design/m3-fields.md`

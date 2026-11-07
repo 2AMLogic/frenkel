@@ -570,20 +570,16 @@ pub fn field_map(spec: &FieldMapSpec) -> Result<CellFields, FieldMapError> {
         nodes: top,
         voltage: spec.voltage,
     }];
-    // Assembly, solve and recovery run on a one-thread pool of their own, so
-    // the map does not depend on the caller's pool: faer's parallel sparse LU
-    // (`geode-core`'s default `faer-parallel` feature) is not bit-reproducible
-    // across thread counts on larger meshes (docs/design/m3-fields.md, (b)).
-    let e = rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .map_err(|err| FieldMapError::ThreadPool(err.to_string()))?
-        .install(|| {
-            let system = assemble_electrostatic(mesh, &eps_tet, &rho, &electrodes, &bottom)
-                .map_err(FieldMapError::Solver)?;
-            let phi = system.solve().map_err(FieldMapError::Solver)?;
-            Ok::<_, FieldMapError>(recover_e_field(mesh, &phi))
-        })?;
+    // Assembly, solve and recovery run through `deterministic`, the one place
+    // that pins a solve to one thread, so the map does not depend on the
+    // caller's pool (docs/design/m3-fields.md, (b)).
+    let e = deterministic(|| {
+        let system = assemble_electrostatic(mesh, &eps_tet, &rho, &electrodes, &bottom)
+            .map_err(FieldMapError::Solver)?;
+        let phi = system.solve().map_err(FieldMapError::Solver)?;
+        Ok::<_, FieldMapError>(recover_e_field(mesh, &phi))
+    })
+    .map_err(|err| FieldMapError::ThreadPool(err.to_string()))??;
 
     let max_tet_field = e.iter().map(magnitude).fold(0.0, f64::max);
     let fields = lm.cell_mean_magnitude(&e);

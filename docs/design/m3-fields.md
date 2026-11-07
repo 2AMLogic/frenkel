@@ -173,8 +173,9 @@ that solver reducing in a thread-count-dependent order (not traced further
 here). The knob is the rayon pool the helper installs (`on_threads`), which
 `geode-core` and faer use as the current pool.
 
-**Decision:** `field_map` runs assembly, solve and recovery inside a rayon
-pool of one thread, so its result no longer depends on the caller's pool. The
+**Decision:** `field_map` runs assembly, solve and recovery through
+`fieldmap::deterministic`, the one place that pins a solve to a rayon pool of
+one thread, so its result no longer depends on the caller's pool. The
 cost is a serial solve; performance tuning is out of scope. The
 `geode-core` `default-features = false` fallback (serial assembly and solve)
 was not taken: it changes the pinned dependency's features for every consumer
@@ -257,10 +258,8 @@ parallel sparse LU gives results that differ in the last bits between 1 and
 2 threads. The 12 x 12 x 2 case of decision (b) still passes.
 `multi_electrode_map` runs its solves on a one-thread rayon pool, which
 gives the serial solve without the manifest change that decision (b) names.
-The pool is the crate-private helper `fieldmap::deterministic`, so that
-`field_map` and `conducting_map` can take the same helper rather than a
-second copy.
-`field_map` is follow-up #167.
+The pool is the crate-private helper `fieldmap::deterministic`, the single
+place that pins a solve to one thread; `field_map` calls it too (#167).
 
 A voltage-driven law (the power law of #26) is refused by
 `MultiElectrodeMap::rates`. With more than two terminals there is no single
