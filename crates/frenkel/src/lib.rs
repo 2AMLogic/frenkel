@@ -9,6 +9,7 @@ pub mod comparison;
 pub mod compliance;
 pub mod conduction;
 pub mod constants;
+pub mod dbm;
 pub mod fieldmap;
 pub mod fields;
 pub mod growth;

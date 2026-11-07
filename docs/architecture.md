@@ -76,6 +76,7 @@ or from a design note's "designed once" decision:
 | `lattice` | M1 cell geometry, indexing and `NeighbourRule` | issue #5, module docs |
 | `percolation` | M1 defect order, union-find breakdown detection, per-sample `N_BD` and path | issue #5, module docs |
 | `validation` | M1 column-spanning reference model, the seeded validation sweep, measured-β comparison | issue #7, `docs/validation/percolation.md` |
+| `dbm` | M7 dielectric-breakdown-model growth run: an ideal-conductor path grown cell by cell, `P ∝ E^eta`, optional threshold, contact/step/no-candidate stops, `DbmRecord`. Builds no solver and no RNG: each step is a warm-started `numerics::stencil::solve` and one draw of `rng::stream(seed, sample, step)` | `docs/design/m7-growth.md` sections 2 to 4, issue #63 |
 
 ## Module plan, M1 to M5
 
