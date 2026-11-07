@@ -46,6 +46,17 @@ All notable changes to this project are recorded here. The format follows
   `Arrhenius` law, the new `Path::PerCellHazards` for a `General` law under
   a piecewise-constant stress, and `IntegratorError::NonUniformTemperature`
   otherwise; validity is checked at the lowest and highest cell temperature.
+- Thermochemical E model (#96): McPherson and Mogul (1998) read in full; the
+  law's form is the paper's (Eqs. (21), (24), (27)), so rates are unchanged.
+  New `thermochemical_e::FIGS_9_10_VALIDITY` (9 to 11 MV/cm, 298 to 398 K,
+  no thickness bound; Kimura's data as reported in the paper's Figs. 9 and
+  10, read from the figures), opt-in through `ThermochemicalE::with_validity`,
+  and the citation key `thermochemical_e::MCPHERSON_MOGUL1998`. The docs now
+  state that the law's `L` is the paper's whole factor `1 + Lχ = (3 + χ)/3`.
+  `comparison::Law::bounds_read` is unchanged (false for the E model) but now
+  means "checked against read bounds"; the M2 rating report's generated note
+  was reworded accordingly, with no rated value changed.
+
 - `frenkel::fieldmap`: the two-electrode field map on the cell lattice
   (`geode-fem` electrostatics by pinned reference, lattice-aligned mesh,
   cell-averaged `|E|`) and its coupling to `GenerationRate`
