@@ -1,6 +1,7 @@
 //! Trend and closed-form tests of the elastic trap-assisted tunnelling (SILC)
-//! channel, `frenkel::conduction::silc` (#15; design note
-//! `docs/design/m4-conduction.md` section 2.4).
+//! channel, `frenkel::conduction::silc` (#15, net current with the electrode
+//! occupation factor from #131; design note `docs/design/m4-conduction.md`
+//! section 2.4).
 //!
 //! Every reference value is computed in the test from the closed forms of the
 //! model, never from a simulator. All barrier offsets, masses, thicknesses,
@@ -13,7 +14,7 @@ use frenkel::conduction::silc::{TrapAssistedTunnelling, TrapRates, DEFAULT_QUADR
 use frenkel::conduction::{
     ColumnDefect, Conduction, ConductionError, ConductionLayer, PotentialProfile,
 };
-use frenkel::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE, HBAR};
+use frenkel::constants::{BOLTZMANN, ELECTRON_MASS, ELEMENTARY_CHARGE, HBAR};
 use frenkel::fields::{solve_stack_uncharged, Layer};
 use frenkel::lattice::Lattice;
 use frenkel::parameter::{Parameter, Source};
@@ -70,6 +71,21 @@ fn closed(g0: f64, z0: f64, s: f64, a: f64, b: f64) -> f64 {
 
 const SINGLE: [L4; 1] = [(4e-9, 3.9, 3.0, 0.5)];
 
+/// `f(x) = 1 / (1 + e^x)`, the Fermi function in units of `k_B T`.
+fn fermi(x: f64) -> f64 {
+    1.0 / (1.0 + x.exp())
+}
+
+/// `f_c − f_a` at trap energy `e_abs` (J) on a profile at bias `v` (V),
+/// written out from the electrode levels of the module docs: `E_F,c = 0` for
+/// `V > 0`, `q|V|` for `V < 0`, and `E_F,a = E_F,c − q|V|`.
+fn occupation(e_abs: f64, v: f64, temperature: f64) -> f64 {
+    let kt = BOLTZMANN.value() * temperature;
+    let ef_c = if v > 0.0 { 0.0 } else { Q * v.abs() };
+    let ef_a = ef_c - Q * v.abs();
+    fermi((e_abs - ef_c) / kt) - fermi((e_abs - ef_a) / kt)
+}
+
 #[test]
 fn silc_exponents_and_current_match_the_closed_form() {
     let l = 4e-9;
@@ -97,10 +113,16 @@ fn silc_exponents_and_current_match_the_closed_form() {
         assert!(e_in < 1e-12 && e_out < 1e-12);
         let nu_in = NU0 * (-want_in).exp();
         let nu_out = NU0 * (-want_out).exp();
-        let want_i = Q * nu_in * nu_out / (nu_in + nu_out);
-        let e_i = rel(t.trap_current(&p, zt).unwrap(), want_i);
+        let supply = Q * nu_in * nu_out / (nu_in + nu_out);
+        assert!(rel(r.current(), supply) < 1e-11);
+        // Net current: the supply-limited form times f_c - f_a (#131). The
+        // trap is above the cathode Fermi level here, so f_c - f_a is tiny
+        // but representable, and the direct difference does not cancel.
+        let e_abs = t.trap_energy(&p, zt).unwrap();
+        let want_i = supply * occupation(e_abs, v, T);
+        let e_i = rel(t.trap_current(&p, zt, T).unwrap(), want_i);
         println!("V = {v}: rel. error of i_trap {e_i:.1e}");
-        assert!(e_i < 1e-11);
+        assert!(e_i < 1e-10);
     }
 }
 
@@ -134,6 +156,11 @@ fn silc_injection_direction_swaps_with_the_sign_of_v() {
         assert!(rel(r_neg.exponent_in, r_mir.exponent_in) < 1e-12);
         assert!(rel(r_neg.exponent_out, r_mir.exponent_out) < 1e-12);
         assert!(rel(r_neg.current(), r_mir.current()) < 1e-10);
+        let (i_neg, i_mir) = (
+            t.trap_current(&neg, z, T).unwrap(),
+            t.trap_current(&profile(&mirror, v), l - z, T).unwrap(),
+        );
+        assert!(rel(i_neg, i_mir) < 1e-9, "{i_neg} vs {i_mir}");
         // A trap near the cathode fills faster than it empties, and vice versa.
         let near_cathode = rates(&t, &pos, 4.5e-9);
         assert!(near_cathode.exponent_in < near_cathode.exponent_out);
@@ -171,7 +198,9 @@ fn silc_current_peaks_at_the_midpoint_and_is_symmetric() {
     let n = 20;
     let step = 0.45 * l / f64::from(n);
     let zs: Vec<f64> = (-n..=n).map(|i| 0.5 * l + f64::from(i) * step).collect();
-    let i: Vec<f64> = zs.iter().map(|&z| t.trap_current(&p, z).unwrap()).collect();
+    // The supply-limited factor: the occupation factor varies by ~4e-5 across
+    // the layer at V = 1e-6 V and is tested separately.
+    let i: Vec<f64> = zs.iter().map(|&z| rates(&t, &p, z).current()).collect();
     let peak = i
         .iter()
         .enumerate()
@@ -201,8 +230,10 @@ fn silc_current_peaks_at_the_midpoint_and_is_symmetric() {
 fn silc_log_current_falls_with_thickness_at_slope_minus_kappa() {
     // Near-flat barrier, midpoint trap: ln i = ln(q nu0 / 2) - kappa d, half
     // the slope -2 kappa of the direct-tunnelling exponent at the same
-    // energy, so TAT / DT grows as exp(kappa d). No supply factor enters, so
-    // there is no 1/d prefactor term to separate (unlike the DT channel).
+    // energy, so TAT / DT grows as exp(kappa d). This is the supply-limited
+    // factor; the occupation factor of a midpoint trap does not depend on d
+    // at a near-flat barrier, so there is no 1/d prefactor term to separate
+    // (unlike the DT channel).
     let depth = 1.0;
     let kappa = (2.0 * 0.5 * M0 * depth * Q).sqrt() / HB;
     let t = tat(depth);
@@ -253,7 +284,7 @@ fn silc_current_counts_defects() {
     assert!(rel(jab, ja + jb) < 1e-15);
     assert!(jab > ja.max(jb));
     // J = i_trap / a0^2.
-    let i = t.trap_current(&p, 2e-9).unwrap();
+    let i = t.trap_current(&p, 2e-9, T).unwrap();
     assert!(rel(one, i / (A0 * A0)) < 1e-15);
 }
 
@@ -313,7 +344,7 @@ fn silc_mean_leakage_is_linear_in_defect_count_and_thread_independent() {
         });
         // Each defect's layer is uniform, so E[I(k)] = k * mean_layer i_trap.
         let i_bar: f64 = (0..nz)
-            .map(|kz| t.trap_current(&p, (f64::from(kz) + 0.5) * A0).unwrap())
+            .map(|kz| t.trap_current(&p, (f64::from(kz) + 0.5) * A0, T).unwrap())
             .sum::<f64>()
             / f64::from(nz);
         let n = f64::from(samples);
@@ -400,7 +431,7 @@ fn silc_edge_cases() {
         }
         // Both electrodes are valid trap positions.
         for z in [0.0, 5e-9] {
-            assert!(t.trap_current(&p, z).unwrap().is_finite());
+            assert!(t.trap_current(&p, z, T).unwrap().is_finite());
         }
     }
 
@@ -510,4 +541,133 @@ fn silc_parameters_are_validated() {
         t.current_density(&p, &[ColumnDefect::new(-1e-10)], T),
         Err(ConductionError::InvalidDefect { index: 0, .. })
     ));
+}
+
+/// The trap of the issue's example (#131): a 3 nm, 3 eV, 0.5 m0 layer and a
+/// 1 eV trap at mid-layer.
+const EXAMPLE: [L4; 1] = [(3e-9, 3.9, 3.0, 0.5)];
+
+#[test]
+fn silc_current_is_zero_and_continuous_at_zero_bias() {
+    let t = tat(1.0);
+    let z = 1.5e-9;
+    let q_nu_half = Q * NU0 / 2.0;
+    for sign in [1.0, -1.0] {
+        let at = |v: f64| t.trap_current(&profile(&EXAMPLE, sign * v), z, T).unwrap();
+        assert_eq!(at(0.0), 0.0);
+        let near = at(1e-9);
+        println!(
+            "V = {:+e} V: i_trap {near:.4e} A (q nu0 / 2 = {q_nu_half:.4e} A)",
+            sign * 1e-9
+        );
+        assert!(near > 0.0 && near < 1e-30 * q_nu_half, "{near:e}");
+        // Linear through the origin: i / V tends to a constant.
+        let (g9, g6) = (near / 1e-9, at(1e-6) / 1e-6);
+        assert!(rel(g9, g6) < 1e-3, "{g9:e} vs {g6:e}");
+    }
+    // The supply-limited (#15) form does not vanish: it tends to q nu / 2.
+    let r = rates(&t, &profile(&EXAMPLE, 1e-9), z);
+    assert!(rel(r.current(), Q * r.nu_in() / 2.0) < 1e-6);
+}
+
+#[test]
+fn silc_full_cathode_and_empty_anode_give_the_supply_limited_form() {
+    // V = 3 V on the example layer: a 2.5 eV trap at mid-layer sits at
+    // E_abs = 1.5 - 2.5 = -1 eV, 1 eV inside the window [-3 eV, 0]. At 300 K
+    // f_c = 1 and f_a = 0 to ~1e-17, so the net current is the #15 form.
+    let p = profile(&EXAMPLE, 3.0);
+    let t = tat(2.5);
+    let z = 1.5e-9;
+    assert!(rel(t.trap_energy(&p, z).unwrap(), -Q) < 1e-12);
+    for (pp, zz) in [(p.clone(), z), (profile(&EXAMPLE, -3.0), z)] {
+        let r = rates(&t, &pp, zz);
+        let i = t.trap_current(&pp, zz, T).unwrap();
+        assert!(rel(i, r.current()) < 1e-14, "{i:e} vs {:e}", r.current());
+        assert_eq!(
+            t.ln_occupation(&pp, zz, T)
+                .unwrap()
+                .map(|x| x.abs() < 1e-15),
+            Some(true)
+        );
+    }
+    // Below the anode level both electrodes are full: no net current. At
+    // V = 3 V a 4 eV trap at z = 0.1 nm (anode side) sits at
+    // E_abs = 0.1 - 4 = -3.9 eV, 0.9 eV below E_F,a = -3 eV.
+    let below = tat(4.0);
+    let zb = 0.1e-9;
+    assert!(rel(below.trap_energy(&p, zb).unwrap(), -3.9 * Q) < 1e-12);
+    let i = below.trap_current(&p, zb, T).unwrap();
+    let supply = rates(&below, &p, zb).current();
+    assert!(i < 1e-12 * supply, "{i:e} vs {supply:e}");
+}
+
+#[test]
+fn silc_trap_far_above_the_cathode_fermi_level_carries_no_current() {
+    // A shallow trap (0.1 eV) in a 3 eV barrier: E_abs about 2.85 eV above
+    // E_F,c, so f_c ~ exp(-110) at 300 K.
+    let t = tat(0.1);
+    let p = profile(&EXAMPLE, 0.1);
+    let z = 1.5e-9;
+    let ln_occ = t.ln_occupation(&p, z, T).unwrap().unwrap();
+    let kt = BOLTZMANN.value() * T;
+    let x_c = t.trap_energy(&p, z).unwrap() / kt;
+    assert!(ln_occ.is_finite() && ln_occ < -100.0);
+    // ln(f_c - f_a) -> -x_c + ln(1 - e^{-delta}) for x_c >> 1.
+    let delta = Q * 0.1 / kt;
+    assert!(rel(ln_occ, -x_c + (-(-delta).exp()).ln_1p()) < 1e-12);
+    let i = t.trap_current(&p, z, T).unwrap();
+    assert!(i < 1e-40 * rates(&t, &p, z).current());
+    // Thick oxide and a trap far above E_F,c: underflow to 0.0, never NaN.
+    let thick = profile(&[(200e-9, 3.9, 3.0, 0.5)], 1e-3);
+    let deep = tat(2.0);
+    let ln_i = rates(&deep, &thick, 100e-9).ln_current()
+        + deep.ln_occupation(&thick, 100e-9, T).unwrap().unwrap();
+    assert!(ln_i.is_finite() && ln_i < -745.0, "{ln_i}");
+    assert_eq!(deep.trap_current(&thick, 100e-9, T).unwrap(), 0.0);
+    // Bad temperatures are refused.
+    assert!(matches!(
+        t.trap_current(&p, z, 0.0),
+        Err(ConductionError::InvalidTemperature(_))
+    ));
+    assert!(matches!(
+        t.trap_current(&p, z, f64::NAN),
+        Err(ConductionError::InvalidTemperature(_))
+    ));
+}
+
+#[test]
+fn silc_low_bias_dip_is_gone_but_a_dip_survives_where_traps_enter_the_window() {
+    // Measured on the 4 x 4 x 3 example of #131: the three trap layers of a
+    // 3 nm layer, 1 eV deep. The #15 form fell with |V| from V -> 0; the net
+    // current rises from zero. Recorded here, not hidden (design note s2.4):
+    // once a trap's level falls below E_F,c its occupation factor saturates
+    // at 1 and the #15 fall with |V| returns, so the channel alone is not
+    // monotone at higher bias. If this assert starts failing, update the
+    // silc "Limitations" and the design note.
+    let t = tat(1.0);
+    let zs = [0.5e-9, 1.5e-9, 2.5e-9];
+    let sum = |v: f64| -> f64 {
+        let p = profile(&EXAMPLE, v);
+        zs.iter().map(|&z| t.trap_current(&p, z, T).unwrap()).sum()
+    };
+    let old = |v: f64| -> f64 {
+        let p = profile(&EXAMPLE, v);
+        zs.iter().map(|&z| rates(&t, &p, z).current()).sum()
+    };
+    let grid: Vec<f64> = (1..=40).map(|i| f64::from(i) * 0.1).collect();
+    let new: Vec<f64> = grid.iter().map(|&v| sum(v)).collect();
+    for (v, i) in grid.iter().zip(&new) {
+        println!(
+            "V = {v:.1} V: net {i:.4e} A, supply-limited {:.4e} A",
+            old(*v)
+        );
+    }
+    // Rising from zero up to 2.4 V (the old form fell over 0 to 1.1 V).
+    assert!(new[..24].windows(2).all(|w| w[1] > w[0]));
+    assert!(old(1e-9) > old(1.1));
+    // Then a dip: the anode-side trap enters the window near 2.4 V.
+    assert!(
+        new[24..].windows(2).any(|w| w[1] < w[0]),
+        "the TAT channel became monotone on the example; update the docs"
+    );
 }

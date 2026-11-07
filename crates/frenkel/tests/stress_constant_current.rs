@@ -40,8 +40,10 @@ const M0: f64 = ELECTRON_MASS.value();
 const A0: f64 = 1e-9;
 const T: f64 = 300.0;
 const T_OX: f64 = 3e-9;
-/// Above the TAT low-bias plateau for every defect count of a 4 x 4 x 3
-/// lattice (about 2e-10 A when every cell is a trap), so the root is unique.
+/// With the 1 eV traps of `tat()` on this 3 nm, 3 eV layer, TAT is orders of
+/// magnitude below direct tunnelling and Poole–Frenkel and `I_tot` is
+/// strictly increasing for every defect count (stack module docs,
+/// "Continuity and monotonicity of the channels"), so the root is unique.
 const I_TARGET: f64 = 1e-9;
 /// Inside the Poole–Frenkel regime of `pf()`, and above the 1e-9 A point.
 const V_MAX: f64 = 4.0;

@@ -161,6 +161,22 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- `conduction::silc::TrapAssistedTunnelling` (#131): the trap current is now
+  the net current `q ν_in ν_out (f_c − f_a) / (ν_in + ν_out)`, with the
+  electrode Fermi functions at the trap energy taken from the profile and
+  the `temperature` argument (previously ignored). It is zero at `V = 0`
+  and continuous there, and the old form is its full-cathode / empty-anode
+  limit (`TrapRates::current`). Checked against Campera, Iannaccone and
+  Crupi, arXiv:cond-mat/0609403, Eq. 8 (equal for a spinless level).
+  **Breaking:** `trap_current` takes a temperature; new
+  `ln_occupation`, `occupation_difference` and `ln_occupation_difference`.
+  Traps far above the cathode Fermi level now carry almost no current, so
+  the 1 eV example traps no longer show SILC. The stack I–V no longer jumps
+  at `V = 0`, but a dip at higher bias survives where conducting traps
+  dominate; it is documented and tested, and `StackError::NoRoot` stays as
+  a guard. Stack tests updated (`tat_jump_at_zero_bias_is_reported_not_solved`
+  replaced by `tat_channel_is_continuous_at_zero_bias_and_low_targets_solve`).
+
 - Direct tunnelling and trap-assisted tunnelling now share one per-segment
   WKB integral (crate-private `conduction::wkb`, #122). It uses the
   `σ = sqrt(U − E)` substitution on every piece, written without
