@@ -218,6 +218,19 @@
 //! same points as without a field, and each quantity is still reported once
 //! per sample.
 //!
+//! # Joule-power feedback (issue #172)
+//!
+//! [`Problem::with_joule_feedback`] lets the temperature depend on the
+//! defects: a [`JouleFeedback`] model gives the injected power `P` and the
+//! field for a defect set. [`Path::PerCellHazards`] runs the loop above and,
+//! after each event, refreshes every vacant cell's rate (the same
+//! rescaling of the unconsumed hazards) when `P` has moved by more than the
+//! relative threshold `epsilon_P` since the last refresh; between refreshes
+//! the rates are frozen. `epsilon_P = 0` is exact (one heat solve per event
+//! that changes `P`); a larger value is a first-order approximation measured
+//! in `docs/design/m5-thermal.md`, section 3, with no proved bound. The
+//! trigger sees the total power only.
+//!
 //! # Parallelism and determinism
 //!
 //! [`run`] maps samples in parallel, exactly as [`crate::percolation::run`]
@@ -514,6 +527,12 @@ pub enum IntegratorError {
     /// The refresh tolerance of [`Problem::with_refresh_tolerance`] is not
     /// finite and non-negative.
     BadRefreshTolerance(f64),
+    /// [`Problem::with_joule_feedback`] was called without a temperature
+    /// field ([`Problem::with_temperatures`]) to start from.
+    FeedbackNeedsTemperatures,
+    /// The power threshold `epsilon_P` of [`Problem::with_joule_feedback`]
+    /// is not finite and non-negative.
+    BadPowerThreshold(f64),
 }
 
 impl fmt::Display for IntegratorError {
@@ -555,6 +574,12 @@ impl fmt::Display for IntegratorError {
             Self::BadRefreshTolerance(d) => {
                 write!(f, "refresh tolerance {d} is not finite and non-negative")
             }
+            Self::FeedbackNeedsTemperatures => f.write_str(
+                "Joule feedback starts from a temperature field: call with_temperatures first",
+            ),
+            Self::BadPowerThreshold(e) => {
+                write!(f, "power threshold {e} is not finite and non-negative")
+            }
         }
     }
 }
@@ -565,6 +590,57 @@ impl From<MissingDrive> for IntegratorError {
     fn from(m: MissingDrive) -> Self {
         Self::MissingDrive(m)
     }
+}
+
+/// The electro-thermal loop of a sample (issue #172; module documentation,
+/// "Joule-power feedback"): the power the defect set injects, and the
+/// temperature field that power makes. Implemented by the caller from M4's
+/// operating point (`conduction::stack::StackIv`) and
+/// [`crate::thermal::field::HeatField`] mapped by
+/// [`crate::thermal::coupling::LatticeOnGrid`]; the integrator owns only the
+/// decision of when to ask for a new field.
+///
+/// Both methods must be pure functions of their arguments (the same bits for
+/// the same input, on every thread), because samples run in parallel and
+/// each calls them.
+pub trait JouleFeedback: Sync {
+    /// The total injected power `P = v_c * i_total`, W, at `drive` with the
+    /// cells in `defects` (event order) defective. The refresh rule reads
+    /// only this number.
+    ///
+    /// # Errors
+    ///
+    /// A [`StressFailure`] when there is no operating point; the sample
+    /// stops there (reported, never clamped).
+    fn power(&self, drive: &Drive, defects: &[u32]) -> Result<f64, StressFailure>;
+
+    /// Writes `T_i`, K, of every lattice cell (lattice order, finite and
+    /// positive) into `out`, for the same inputs as [`JouleFeedback::power`].
+    /// One heat solve.
+    ///
+    /// # Errors
+    ///
+    /// As [`JouleFeedback::power`].
+    fn temperatures(
+        &self,
+        drive: &Drive,
+        defects: &[u32],
+        out: &mut [f64],
+    ) -> Result<(), StressFailure>;
+}
+
+/// A feedback model and its refresh threshold `epsilon_P`.
+#[derive(Clone, Copy)]
+struct Feedback<'a> {
+    model: &'a dyn JouleFeedback,
+    epsilon: f64,
+}
+
+/// True if `now` differs from `last` by more than `epsilon` times `|last|`.
+/// At `last = 0` any change counts and no division is made; `0 -> 0` is not
+/// a change.
+fn power_moved(last: f64, now: f64, epsilon: f64) -> bool {
+    (now - last).abs() > epsilon * last.abs()
 }
 
 /// The per-cell temperature of a [`Problem`] (module documentation,
@@ -630,6 +706,7 @@ pub struct Problem<'a> {
     path: Path,
     thermal: Option<Thermal<'a>>,
     refresh_tolerance: f64,
+    feedback: Option<Feedback<'a>>,
 }
 
 impl fmt::Debug for Problem<'_> {
@@ -642,6 +719,7 @@ impl fmt::Debug for Problem<'_> {
             .field("path", &self.path)
             .field("thermal", &self.thermal)
             .field("refresh_tolerance", &self.refresh_tolerance)
+            .field("power_threshold", &self.feedback.map(|f| f.epsilon))
             .finish()
     }
 }
@@ -682,6 +760,7 @@ impl<'a> Problem<'a> {
             path,
             thermal: None,
             refresh_tolerance: 0.0,
+            feedback: None,
         })
     }
 
@@ -809,6 +888,47 @@ impl<'a> Problem<'a> {
             return Err(IntegratorError::BadRefreshTolerance(delta));
         }
         self.refresh_tolerance = delta;
+        Ok(self)
+    }
+
+    /// Closes the electro-thermal loop (issue #172; module documentation,
+    /// "Joule-power feedback"): `model` gives the injected power and the
+    /// temperature field for a defect set, and the field is recomputed when
+    /// `P` has moved by more than the relative threshold `epsilon_p` since
+    /// the last refresh. Call after [`Problem::with_temperatures`]: that
+    /// array is the field at zero defects, where every sample starts.
+    ///
+    /// The path becomes [`Path::PerCellHazards`] (an `Arrhenius` law too:
+    /// the weights are no longer static, so the shared clock does not
+    /// apply). `epsilon_p = 0` refreshes whenever `P` changes, the fully
+    /// coupled reference; a larger value freezes the rates in between, an
+    /// approximation whose error is measured in design note section 3.
+    ///
+    /// # Errors
+    ///
+    /// [`IntegratorError::FeedbackNeedsTemperatures`] without a field,
+    /// [`IntegratorError::BadPowerThreshold`] unless `epsilon_p` is finite
+    /// and not negative, [`IntegratorError::NotPiecewiseConstant`] for a
+    /// stress that is not piecewise constant.
+    pub fn with_joule_feedback(
+        mut self,
+        model: &'a dyn JouleFeedback,
+        epsilon_p: f64,
+    ) -> Result<Self, IntegratorError> {
+        if self.thermal.is_none() {
+            return Err(IntegratorError::FeedbackNeedsTemperatures);
+        }
+        if !(epsilon_p.is_finite() && epsilon_p >= 0.0) {
+            return Err(IntegratorError::BadPowerThreshold(epsilon_p));
+        }
+        if !self.stress.is_piecewise_constant() {
+            return Err(IntegratorError::NotPiecewiseConstant);
+        }
+        self.path = Path::PerCellHazards;
+        self.feedback = Some(Feedback {
+            model,
+            epsilon: epsilon_p,
+        });
         Ok(self)
     }
 
@@ -1088,6 +1208,7 @@ fn integrate_sample<V: Fn(u32) -> f64>(
         path,
         thermal,
         refresh_tolerance,
+        feedback,
     } = *problem;
     // The drive of the shared clock: the stress's drive at `T_ref` with a
     // temperature field, the stress's drive itself without one (unchanged,
@@ -1309,6 +1430,7 @@ fn integrate_sample<V: Fn(u32) -> f64>(
                 law,
                 temperatures,
                 refresh_tolerance,
+                feedback,
                 &variates,
                 &mut detector,
                 &mut report,
@@ -1368,6 +1490,7 @@ fn per_cell_hazards<V: Fn(u32) -> f64>(
     law: &dyn GenerationRate,
     temperatures: &[f64],
     delta: f64,
+    feedback: Option<Feedback<'_>>,
     variates: &V,
     detector: &mut Detector,
     report: &mut Report,
@@ -1379,6 +1502,12 @@ fn per_cell_hazards<V: Fn(u32) -> f64>(
     let has_current = stress.drive_at(0.0, &[]).current_density.is_some();
     let state_dependent = stress.is_state_dependent();
     let cells = temperatures.len();
+    // The field of the segment: the caller's, until a Joule refresh replaces
+    // it (issue #172).
+    let mut temps = temperatures.to_vec();
+    // The heat solves a refresh needs and the power they were made at.
+    let tracked = state_dependent || feedback.is_some();
+    let mut p_last = 0.0_f64;
     let cell_id = |i: usize| u32::try_from(i).expect("lattice cells fit u32");
     // Unconsumed hazard of each cell; NaN once the cell is a defect.
     let mut left: Vec<f64> = (0..cells).map(|c| variates(cell_id(c))).collect();
@@ -1393,6 +1522,15 @@ fn per_cell_hazards<V: Fn(u32) -> f64>(
     let mut drive = stress.drive(t, 0);
     report.check(&drive);
     let mut checked = drive;
+    if let Some(fb) = feedback {
+        match fb.model.power(&drive, &[]) {
+            Ok(p) => p_last = p,
+            Err(failure) => {
+                result.stress_failure = Some(failure);
+                return;
+            }
+        }
+    }
     'segments: loop {
         let j = drive.current_density.unwrap_or(0.0);
         // State-dependent only: the current of the latest drive, and the
@@ -1401,7 +1539,7 @@ fn per_cell_hazards<V: Fn(u32) -> f64>(
         let mut j_now = j;
         let mut t_q = t;
         let mut firing: Vec<Reverse<Firing>> = Vec::new();
-        for (c, (&temperature, rate)) in temperatures.iter().zip(&mut rates).enumerate() {
+        for (c, (&temperature, rate)) in temps.iter().zip(&mut rates).enumerate() {
             if left[c].is_nan() {
                 continue;
             }
@@ -1426,6 +1564,8 @@ fn per_cell_hazards<V: Fn(u32) -> f64>(
             if state_dependent {
                 q += j_now * (tau - t_q);
                 t_q = tau;
+            }
+            if tracked {
                 defects.push(cell);
             }
             if detector.add(cell) {
@@ -1441,31 +1581,70 @@ fn per_cell_hazards<V: Fn(u32) -> f64>(
                 result.defects = n;
                 return;
             }
-            if state_dependent {
-                let d = match stress.try_drive_at(tau, &defects) {
-                    Ok(d) => d,
-                    Err(f) => {
-                        // No drive for this defect set: the sample stops
-                        // here, not broken down.
-                        result.stress_failure = Some(f);
-                        result.defects = n;
-                        return;
+            if tracked {
+                let mut d = drive;
+                if state_dependent {
+                    d = match stress.try_drive_at(tau, &defects) {
+                        Ok(d) => d,
+                        Err(f) => {
+                            // No drive for this defect set: the sample stops
+                            // here, not broken down.
+                            result.stress_failure = Some(f);
+                            result.defects = n;
+                            return;
+                        }
+                    };
+                    if d != checked {
+                        report.check(&d);
+                        checked = d;
                     }
-                };
-                if d != checked {
-                    report.check(&d);
-                    checked = d;
+                    j_now = d.current_density.unwrap_or(0.0);
                 }
-                j_now = d.current_density.unwrap_or(0.0);
-                if drive_moved(&drive, &d, delta) {
+                let mut refresh = state_dependent && drive_moved(&drive, &d, delta);
+                if let Some(fb) = feedback {
+                    let moved = match fb.model.power(&d, &defects) {
+                        Ok(p) if power_moved(p_last, p, fb.epsilon) => {
+                            p_last = p;
+                            true
+                        }
+                        Ok(_) => false,
+                        Err(f) => {
+                            result.stress_failure = Some(f);
+                            result.defects = n;
+                            return;
+                        }
+                    };
+                    if moved {
+                        // One heat solve at the defect set so far.
+                        if let Err(f) = fb.model.temperatures(&d, &defects, &mut temps) {
+                            result.stress_failure = Some(f);
+                            result.defects = n;
+                            return;
+                        }
+                        let lo = temps.iter().copied().fold(f64::INFINITY, f64::min);
+                        let hi = temps.iter().copied().fold(0.0, f64::max);
+                        if let Some((rlo, rhi)) = report.temperatures {
+                            if lo < rlo || hi > rhi {
+                                report.temperatures = Some((rlo.min(lo), rhi.max(hi)));
+                                report.check(&d);
+                            }
+                        }
+                        refresh = true;
+                    }
+                }
+                if refresh {
                     // Refresh: every vacant cell is advanced to the event
                     // at its own rate (Gibson and Bruck's rescaling), and
-                    // the next segment takes the new drive's rates.
+                    // the next segment takes the new drive's and field's
+                    // rates.
                     let dt = tau - t;
                     for (l, &r) in left.iter_mut().zip(&rates) {
                         if !l.is_nan() {
                             *l = (*l - r * dt).max(0.0);
                         }
+                    }
+                    if !state_dependent {
+                        q += j * dt;
                     }
                     t = tau;
                     drive = d;
