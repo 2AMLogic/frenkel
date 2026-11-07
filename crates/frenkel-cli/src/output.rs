@@ -127,6 +127,61 @@ pub struct WeibullSummary {
     pub log_likelihood: f64,
 }
 
+/// Summary of the integrator run.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct IntegratorSummary {
+    /// The input name of the law (`rate_law.law`).
+    pub law: String,
+    /// The stress mode (`stress.mode`).
+    pub stress: String,
+    /// The integration path the library chose: `time_change` or
+    /// `next_reaction`.
+    pub path: String,
+    /// Seed.
+    pub seed: u64,
+    /// Index of the first sample.
+    pub first_sample: u32,
+    /// Number of samples.
+    pub samples: u64,
+    /// Neighbour rule (`face`, `face_edge`, `face_edge_corner`).
+    pub neighbour_rule: String,
+    /// Lattice cells `[nx, ny, nz]`.
+    pub cells: [u32; 3],
+    /// Samples that broke down before the stress ended.
+    pub broken_down: u64,
+    /// False when the law's `lambda_ref` is `assumed`: absolute `t_BD` and
+    /// `Q_BD` are then uncalibrated and only ratios between conditions mean
+    /// anything (`frenkel::integrator::SampleResult::time_calibrated`).
+    pub time_calibrated: bool,
+    /// Every quantity found outside the law's validated range in any
+    /// sample, once each, in the order found (sample order).
+    pub out_of_range: Vec<String>,
+}
+
+/// Field on both sides of one interface (V/m).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct InterfaceField {
+    /// In the layer on the high-potential side.
+    pub below: f64,
+    /// In the layer on the low-potential side.
+    pub above: f64,
+}
+
+/// Summary of the 1-D stack solve (`frenkel::fields::StackSolution`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StackSummary {
+    /// Applied voltage (V).
+    pub voltage: f64,
+    /// Field in each layer (V/m), in layer order.
+    pub field: Vec<f64>,
+    /// Potential drop across each layer (V).
+    pub voltage_drop: Vec<f64>,
+    /// Field on both sides of each interface.
+    pub interface_field: Vec<InterfaceField>,
+    /// Capacitance per unit area (F/m^2).
+    pub capacitance_per_area: f64,
+}
+
 /// The whole `summary.json`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Summary {
@@ -139,9 +194,15 @@ pub struct Summary {
     /// Present when `[percolation]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub percolation: Option<PercolationSummary>,
+    /// Present when `[integrator]` ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub integrator: Option<IntegratorSummary>,
     /// Present when `[weibull]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weibull: Option<WeibullSummary>,
+    /// Present when `[stack]` ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stack: Option<StackSummary>,
 }
 
 /// One column of `samples.csv`.
@@ -153,6 +214,8 @@ pub enum Column {
     Count(Vec<u32>),
     /// Float, written shortest-round-trip.
     Float(Vec<f64>),
+    /// Float that a sample may not have; an empty cell when absent.
+    OptionalFloat(Vec<Option<f64>>),
     /// Censoring flag, `true` for a run stopped before breakdown.
     Flag(Vec<bool>),
 }
@@ -162,6 +225,7 @@ impl Column {
         match self {
             Self::Index(v) | Self::Count(v) => v.len(),
             Self::Float(v) => v.len(),
+            Self::OptionalFloat(v) => v.len(),
             Self::Flag(v) => v.len(),
         }
     }
@@ -171,6 +235,10 @@ impl Column {
         let _ = match self {
             Self::Index(v) | Self::Count(v) => write!(out, "{}", v[row]),
             Self::Float(v) => write!(out, "{:e}", v[row]),
+            Self::OptionalFloat(v) => match v[row] {
+                Some(x) => write!(out, "{x:e}"),
+                None => Ok(()),
+            },
             Self::Flag(v) => write!(out, "{}", v[row]),
         };
     }
@@ -188,6 +256,9 @@ impl SampleTable {
     #[must_use]
     pub fn to_csv(&self) -> String {
         let mut out = String::new();
+        if self.columns.is_empty() {
+            return out;
+        }
         let header: Vec<&str> = self.columns.iter().map(|(h, _)| *h).collect();
         out.push_str(&header.join(","));
         out.push('\n');
@@ -227,7 +298,9 @@ impl Report {
         s
     }
 
-    /// `samples.csv` text.
+    /// `samples.csv` text. Empty (no header) for a run with no per-sample
+    /// rows, such as `[stack]` alone; [`crate::run::write_report`] then
+    /// writes no `samples.csv`.
     #[must_use]
     pub fn samples_csv(&self) -> String {
         self.samples.to_csv()

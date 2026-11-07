@@ -2,17 +2,29 @@
 
 use std::path::Path;
 
+use frenkel::fields::{self, Layer};
+use frenkel::integrator::{self, Path as IntegrationPath, Problem, Stress};
+use frenkel::kinetics::hydrogen_release::HydrogenRelease;
+use frenkel::kinetics::one_over_e::OneOverE;
+use frenkel::kinetics::power_law::PowerLaw;
+use frenkel::kinetics::thermochemical_e::ThermochemicalE;
+use frenkel::kinetics::{GenerationRate, InvalidParameter, OutOfRange};
 use frenkel::lattice::Lattice;
 use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation;
 use frenkel::stats::weibull::{self, WeibullFit};
+use frenkel::stress::schedule::{Schedule, ScheduledStress, Segment, Terminal};
+use frenkel::stress::{ConstantVoltage, VoltageRamp};
 use frenkel::validation::SWEEP_A0;
 
 use crate::error::CliError;
-use crate::input::{Input, LatticeSection, Number, Quantity};
+use crate::input::{
+    Input, IntegratorSection, LatticeSection, LawName, Number, Quantity, RateLawSection,
+    StackSection, StressMode, StressSection,
+};
 use crate::output::{
-    Bounds, Column, PercolationSummary, Report, ReportedParameter, SampleTable, Summary,
-    WeibullSummary,
+    Bounds, Column, IntegratorSummary, InterfaceField, PercolationSummary, Report,
+    ReportedParameter, SampleTable, StackSummary, Summary, WeibullSummary,
 };
 
 /// A user number as a library parameter. The library `Source` has no user
@@ -43,6 +55,320 @@ fn build_lattice(l: &LatticeSection) -> Result<(Lattice, Vec<ReportedParameter>)
     let lattice = Lattice::from_parameters(a0, area, thickness)
         .map_err(|e| CliError::Run(format!("[lattice]: {e}")))?;
     Ok((lattice, reported))
+}
+
+/// A user number reported as `user`, returned as a library parameter.
+fn reported_user(
+    reported: &mut Vec<ReportedParameter>,
+    key: &str,
+    n: Number,
+    unit: &'static str,
+) -> Result<Parameter, CliError> {
+    let p = user_parameter(key, n, unit)?;
+    reported.push(ReportedParameter::user(key, &p));
+    Ok(p)
+}
+
+/// The rate law of `[rate_law]` for an oxide of thickness `t_ox` (m), and
+/// its parameters: the user's as `user`, every other one the law holds with
+/// its own source.
+fn build_law(
+    r: &RateLawSection,
+    t_ox: f64,
+) -> Result<(Box<dyn GenerationRate>, Vec<ReportedParameter>), CliError> {
+    let law = r.law_name();
+    let mut reported = Vec::new();
+    let mut user = |key: &str| -> Result<Option<Parameter>, CliError> {
+        r.get(key)
+            .map(|(unit, n)| reported_user(&mut reported, &format!("rate_law.{key}"), n, unit))
+            .transpose()
+    };
+    let refused = |e: InvalidParameter| {
+        if law.keys().iter().any(|(k, _)| *k == e.name) {
+            CliError::Invalid(format!("rate_law.{}: {}", e.name, e.reason))
+        } else {
+            CliError::Invalid(format!(
+                "[rate_law] {}: {} {}",
+                law.name(),
+                e.name,
+                e.reason
+            ))
+        }
+    };
+    let thickness = |e: OutOfRange| {
+        CliError::Run(format!(
+            "[rate_law] {} at lattice.thickness: {e}",
+            law.name()
+        ))
+    };
+    // A required key is present: `Input::parse` checked it.
+    let required = "required key checked by Input::parse";
+    let boxed: Box<dyn GenerationRate> = match law {
+        LawName::PowerLaw => match user("E_a_ref")? {
+            None => Box::new(PowerLaw::new(t_ox).map_err(thickness)?),
+            Some(e_a) => Box::new(PowerLaw::with_activation_energy(t_ox, e_a).map_err(
+                |e| match e {
+                    frenkel::kinetics::power_law::PowerLawError::Thickness(o) => thickness(o),
+                    frenkel::kinetics::power_law::PowerLawError::ActivationEnergy(p) => refused(p),
+                },
+            )?),
+        },
+        LawName::ThermochemicalE => {
+            let mut p = Vec::with_capacity(6);
+            for (key, _) in law.keys() {
+                p.push(user(key)?.expect(required));
+            }
+            Box::new(ThermochemicalE::new(p[0], p[1], p[2], p[3], p[4], p[5]).map_err(refused)?)
+        }
+        LawName::OneOverE => {
+            let mut v = Vec::with_capacity(3);
+            for (key, _) in law.keys() {
+                v.push(user(key)?.expect(required).value());
+            }
+            Box::new(OneOverE::try_new(v[0], v[1], v[2]).map_err(refused)?)
+        }
+        LawName::HydrogenRelease => Box::new(HydrogenRelease::new()),
+    };
+    for p in boxed.parameters() {
+        if r.get(p.name).is_none() {
+            reported.push(ReportedParameter::library(
+                &format!("rate_law.{}", p.name),
+                &p.parameter,
+            ));
+        }
+    }
+    Ok((boxed, reported))
+}
+
+/// The input key of a stress parameter the library refused.
+fn stress_key(name: &str) -> &'static str {
+    match name {
+        "V" => "stress.voltage",
+        "V0" => "stress.v0",
+        "R" => "stress.ramp_rate",
+        "t_ox" => "lattice.thickness",
+        "T" => "stress.temperature",
+        "J" => "stress.current_density",
+        _ => "[stress]",
+    }
+}
+
+fn stress_refused(e: InvalidParameter) -> CliError {
+    CliError::Invalid(format!("{}: {}", stress_key(e.name), e.reason))
+}
+
+/// The stress of `[stress]` across an oxide of thickness `t_ox` (m), and
+/// its parameters (all `user`).
+fn build_stress(
+    s: &StressSection,
+    t_ox: f64,
+) -> Result<(Box<dyn Stress>, Vec<ReportedParameter>), CliError> {
+    let mut reported = Vec::new();
+    let mut user = |key: &str, n: Number, unit: &'static str| -> Result<f64, CliError> {
+        reported_user(&mut reported, key, n, unit).map(|p| p.value())
+    };
+    let given = "checked by Input::parse";
+    let temperature = user("stress.temperature", s.temperature.expect(given), "K")?;
+    let j = s
+        .current_density
+        .map(|n| user("stress.current_density", n, "A/m^2"))
+        .transpose()?;
+    let boxed: Box<dyn Stress> = match s.mode_name() {
+        StressMode::ConstantVoltage => {
+            let v = user("stress.voltage", s.voltage.expect(given), "V")?;
+            let cv = ConstantVoltage::try_new(v, t_ox, temperature).map_err(stress_refused)?;
+            Box::new(match j {
+                Some(j) => cv.try_with_current_density(j).map_err(stress_refused)?,
+                None => cv,
+            })
+        }
+        StressMode::VoltageRamp => {
+            let v0 = user("stress.v0", s.v0.expect(given), "V")?;
+            let rate = user("stress.ramp_rate", s.ramp_rate.expect(given), "V/s")?;
+            let ramp = VoltageRamp::try_new(v0, rate, t_ox, temperature).map_err(stress_refused)?;
+            Box::new(match j {
+                Some(j) => ramp.try_with_current_density(j).map_err(stress_refused)?,
+                None => ramp,
+            })
+        }
+        StressMode::Schedule => {
+            let segments = s.segments.as_deref().expect(given);
+            let mut built = Vec::with_capacity(segments.len());
+            for (i, seg) in segments.iter().enumerate() {
+                let key = |k: &str| format!("stress.segments[{i}].{k}");
+                let duration = match seg.duration {
+                    Some(n) => user(&key("duration"), n, "s")?,
+                    None => f64::INFINITY,
+                };
+                let start = user(&key("start"), seg.start, "V")?;
+                let terminal = match (seg.end, seg.rate) {
+                    (Some(e), _) => Terminal::Driven {
+                        start,
+                        end: user(&key("end"), e, "V")?,
+                    },
+                    (None, Some(r)) => Terminal::Ramping {
+                        start,
+                        rate: user(&key("rate"), r, "V/s")?,
+                    },
+                    (None, None) => Terminal::held(start),
+                };
+                built.push(Segment::new(duration, [terminal, Terminal::held(0.0)]));
+            }
+            let schedule_error = |e| CliError::Invalid(format!("stress.segments: {e}"));
+            let schedule = Schedule::new(built).map_err(schedule_error)?;
+            let stress =
+                ScheduledStress::new(&schedule, t_ox, temperature).map_err(schedule_error)?;
+            Box::new(match j {
+                Some(j) => stress
+                    .try_with_current_density(j)
+                    .map_err(|e| CliError::Invalid(format!("stress.current_density: {e}")))?,
+                None => stress,
+            })
+        }
+    };
+    Ok((boxed, reported))
+}
+
+const fn path_name(path: IntegrationPath) -> &'static str {
+    match path {
+        IntegrationPath::TimeChange => "time_change",
+        IntegrationPath::NextReaction => "next_reaction",
+        IntegrationPath::PerCellHazards => "per_cell_hazards",
+        IntegrationPath::PerCellTimeChange => "per_cell_time_change",
+    }
+}
+
+/// What `[integrator]` adds to the report: its summary, its parameters and
+/// its CSV columns.
+type IntegratorOutput = (
+    IntegratorSummary,
+    Vec<ReportedParameter>,
+    Vec<(&'static str, Column)>,
+);
+
+/// Runs `[integrator]`.
+fn run_integrator(
+    lattice: Lattice,
+    rule: crate::input::NeighbourRule,
+    r: &RateLawSection,
+    s: &StressSection,
+    i: &IntegratorSection,
+) -> Result<IntegratorOutput, CliError> {
+    let t_ox = lattice.thickness().value();
+    let (law, mut reported) = build_law(r, t_ox)?;
+    let (stress, stress_reported) = build_stress(s, t_ox)?;
+    reported.extend(stress_reported);
+    let problem = Problem::new(lattice, rule.to_library(), law.as_ref(), stress.as_ref())
+        .map_err(|e| CliError::Run(format!("[integrator]: {e}")))?;
+    let first = i.first_sample.unwrap_or(0);
+    let results = integrator::run(&problem, i.seed, first, i.samples)
+        .map_err(|e| CliError::Run(format!("[integrator]: {e}")))?;
+
+    let end = stress.end_time();
+    let volume = lattice.volume();
+    let mut out_of_range: Vec<OutOfRange> = Vec::new();
+    for o in results.iter().flat_map(|r| &r.out_of_range) {
+        if !out_of_range.iter().any(|f| f.quantity == o.quantity) {
+            out_of_range.push(*o);
+        }
+    }
+    let mut columns = vec![
+        (
+            "sample",
+            Column::Index(results.iter().map(|r| r.sample).collect()),
+        ),
+        (
+            "defects",
+            Column::Count(results.iter().map(|r| r.defects).collect()),
+        ),
+        (
+            "N_BD",
+            Column::Float(
+                results
+                    .iter()
+                    .map(|r| f64::from(r.defects) / volume)
+                    .collect(),
+            ),
+        ),
+        (
+            "t_BD",
+            Column::Float(results.iter().map(|r| r.t_bd.unwrap_or(end)).collect()),
+        ),
+    ];
+    if stress.drive_at(0.0, &[]).current_density.is_some() {
+        columns.push((
+            "Q_BD",
+            Column::OptionalFloat(results.iter().map(|r| r.q_bd).collect()),
+        ));
+    }
+    columns.push((
+        "censored",
+        Column::Flag(results.iter().map(|r| r.t_bd.is_none()).collect()),
+    ));
+    let (nx, ny, nz) = lattice.dims();
+    let summary = IntegratorSummary {
+        law: r.law_name().name().to_owned(),
+        stress: s.mode_name().name().to_owned(),
+        path: path_name(problem.path()).to_owned(),
+        seed: i.seed,
+        first_sample: first,
+        samples: i.samples,
+        neighbour_rule: rule.name().to_owned(),
+        cells: [nx, ny, nz],
+        broken_down: results.iter().filter(|r| r.t_bd.is_some()).count() as u64,
+        time_calibrated: results.iter().all(|r| r.time_calibrated),
+        out_of_range: out_of_range.iter().map(ToString::to_string).collect(),
+    };
+    Ok((summary, reported, columns))
+}
+
+/// Solves `[stack]`: its summary and its parameters.
+fn run_stack(s: &StackSection) -> Result<(StackSummary, Vec<ReportedParameter>), CliError> {
+    let mut reported = Vec::new();
+    let voltage = reported_user(&mut reported, "stack.voltage", s.voltage, "V")?.value();
+    let mut layers = Vec::with_capacity(s.layers.len());
+    for (i, l) in s.layers.iter().enumerate() {
+        let t = reported_user(
+            &mut reported,
+            &format!("stack.layers[{i}].thickness"),
+            l.thickness,
+            "m",
+        )?;
+        let e = reported_user(
+            &mut reported,
+            &format!("stack.layers[{i}].eps_r"),
+            l.eps_r,
+            "1",
+        )?;
+        layers.push(Layer::new(t.value(), e.value()));
+    }
+    let mut sheet = Vec::new();
+    for (j, &q) in s.sheet_charge.iter().flatten().enumerate() {
+        let p = reported_user(
+            &mut reported,
+            &format!("stack.sheet_charge[{j}]"),
+            q,
+            "C/m^2",
+        )?;
+        sheet.push(p.value());
+    }
+    let sol = fields::solve_stack(&layers, voltage, &sheet)
+        .map_err(|e| CliError::Run(format!("[stack]: {e}")))?;
+    let summary = StackSummary {
+        voltage,
+        field: sol.field,
+        voltage_drop: sol.voltage_drop,
+        interface_field: sol
+            .interface_field
+            .iter()
+            .map(|f| InterfaceField {
+                below: f.below,
+                above: f.above,
+            })
+            .collect(),
+        capacitance_per_area: sol.capacitance_per_area,
+    };
+    Ok((summary, reported))
 }
 
 fn weibull_summary(fit: &WeibullFit, quantity: Quantity, data_source: &str) -> WeibullSummary {
@@ -78,10 +404,29 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
     let mut weibull_summary_out = None;
     let mut columns: Vec<(&'static str, Column)> = Vec::new();
     let mut n_bd: Vec<f64> = Vec::new();
+    let mut integrator_summary = None;
+    let mut stack_summary = None;
+
+    if let (Some(l), Some(r), Some(s), Some(i)) = (
+        &input.lattice,
+        &input.rate_law,
+        &input.stress,
+        &input.integrator,
+    ) {
+        let (lattice, reported) = build_lattice(l)?;
+        parameters.extend(reported);
+        let rule = l
+            .neighbour_rule
+            .unwrap_or(crate::input::NeighbourRule::Face);
+        let (summary, reported, cols) = run_integrator(lattice, rule, r, s, i)?;
+        parameters.extend(reported);
+        integrator_summary = Some(summary);
+        columns = cols;
+    }
 
     if let (Some(l), Some(p)) = (&input.lattice, &input.percolation) {
         let (lattice, reported) = build_lattice(l)?;
-        parameters = reported;
+        parameters.extend(reported);
         let rule = l
             .neighbour_rule
             .unwrap_or(crate::input::NeighbourRule::Face);
@@ -138,13 +483,21 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
         }
     }
 
+    if let Some(st) = &input.stack {
+        let (summary, reported) = run_stack(st)?;
+        parameters.extend(reported);
+        stack_summary = Some(summary);
+    }
+
     Ok(Report {
         summary: Summary {
             frenkel_version: frenkel::version().to_owned(),
             schema_version: input.schema_version,
             parameters,
             percolation: percolation_summary,
+            integrator: integrator_summary,
             weibull: weibull_summary_out,
+            stack: stack_summary,
         },
         samples: SampleTable { columns },
     })
@@ -159,7 +512,8 @@ pub fn run_text(text: &str) -> Result<Report, CliError> {
     execute(&Input::parse(text)?)
 }
 
-/// Writes `summary.json` and `samples.csv` into `dir`, creating it.
+/// Writes `summary.json` and `samples.csv` into `dir`, creating it. A run
+/// with no per-sample rows (`[stack]` alone) writes no `samples.csv`.
 ///
 /// # Errors
 ///
@@ -169,7 +523,9 @@ pub fn write_report(report: &Report, dir: &Path) -> Result<(), CliError> {
     std::fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
     let summary = dir.join("summary.json");
     std::fs::write(&summary, report.summary_json()).map_err(|e| io(&summary, e))?;
-    let samples = dir.join("samples.csv");
-    std::fs::write(&samples, report.samples_csv()).map_err(|e| io(&samples, e))?;
+    if !report.samples.columns.is_empty() {
+        let samples = dir.join("samples.csv");
+        std::fs::write(&samples, report.samples_csv()).map_err(|e| io(&samples, e))?;
+    }
     Ok(())
 }

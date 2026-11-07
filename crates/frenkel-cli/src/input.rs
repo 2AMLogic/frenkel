@@ -178,6 +178,251 @@ pub struct WeibullSection {
     pub quantity: Option<Quantity>,
 }
 
+/// A rate law of `frenkel::kinetics` (M2), as named by `rate_law.law`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LawName {
+    /// `frenkel::kinetics::power_law::PowerLaw` (Wu et al. 2002).
+    PowerLaw,
+    /// `frenkel::kinetics::thermochemical_e::ThermochemicalE` (McPherson
+    /// and Mogul 1998).
+    ThermochemicalE,
+    /// `frenkel::kinetics::one_over_e::OneOverE` (Chen, Holland and Hu
+    /// 1985).
+    OneOverE,
+    /// `frenkel::kinetics::hydrogen_release::HydrogenRelease` (Suñé and Wu
+    /// 2004).
+    HydrogenRelease,
+}
+
+impl LawName {
+    /// Every law, in the order the error message lists them.
+    pub const ALL: [Self; 4] = [
+        Self::PowerLaw,
+        Self::ThermochemicalE,
+        Self::OneOverE,
+        Self::HydrogenRelease,
+    ];
+
+    /// The name used in the input.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::PowerLaw => "power_law",
+            Self::ThermochemicalE => "thermochemical_e",
+            Self::OneOverE => "one_over_e",
+            Self::HydrogenRelease => "hydrogen_release",
+        }
+    }
+
+    /// The `[rate_law]` keys this law takes, with `true` for a required one.
+    /// Every key is the parameter's name in the library law
+    /// (`GenerationRate::parameters`), so the input and the report agree.
+    #[must_use]
+    pub const fn keys(self) -> &'static [(&'static str, bool)] {
+        match self {
+            Self::PowerLaw => &[("E_a_ref", false)],
+            Self::ThermochemicalE => &[
+                ("lambda_ref", true),
+                ("E_ref", true),
+                ("T_ref", true),
+                ("dH0", true),
+                ("p0", true),
+                ("L", true),
+            ],
+            Self::OneOverE => &[("lambda_ref", true), ("E_ref", true), ("G", true)],
+            Self::HydrogenRelease => &[],
+        }
+    }
+}
+
+/// `[rate_law]`: the defect-generation law (M2). Which keys apply depends
+/// on `law` ([`LawName::keys`]); a key that does not apply is refused.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RateLawSection {
+    /// `power_law`, `thermochemical_e`, `one_over_e` or `hydrogen_release`.
+    pub law: Option<String>,
+    /// Rate per vacant cell at the reference condition (1/s).
+    pub lambda_ref: Option<Number>,
+    /// Reference oxide field (V/m).
+    #[serde(rename = "E_ref")]
+    pub e_ref: Option<Number>,
+    /// Reference temperature (K).
+    #[serde(rename = "T_ref")]
+    pub t_ref: Option<Number>,
+    /// Zero-field activation enthalpy (J).
+    #[serde(rename = "dH0")]
+    pub dh0: Option<Number>,
+    /// Bond dipole moment (C m).
+    pub p0: Option<Number>,
+    /// Local-field factor (dimensionless).
+    #[serde(rename = "L")]
+    pub l: Option<Number>,
+    /// Field constant of the 1/E law (V/m).
+    #[serde(rename = "G")]
+    pub g: Option<Number>,
+    /// Activation energy of the power law at `t_ox,ref` (J).
+    #[serde(rename = "E_a_ref")]
+    pub e_a_ref: Option<Number>,
+}
+
+impl RateLawSection {
+    /// Every numeric key with its unit and value, in a fixed order.
+    #[must_use]
+    pub const fn entries(&self) -> [(&'static str, &'static str, Option<Number>); 8] {
+        [
+            ("lambda_ref", "1/s", self.lambda_ref),
+            ("E_ref", "V/m", self.e_ref),
+            ("T_ref", "K", self.t_ref),
+            ("dH0", "J", self.dh0),
+            ("p0", "C m", self.p0),
+            ("L", "1", self.l),
+            ("G", "V/m", self.g),
+            ("E_a_ref", "J", self.e_a_ref),
+        ]
+    }
+
+    /// The value of `key`, if given.
+    #[must_use]
+    pub fn get(&self, key: &str) -> Option<(&'static str, Number)> {
+        self.entries()
+            .into_iter()
+            .find(|(k, _, _)| *k == key)
+            .and_then(|(_, unit, n)| n.map(|n| (unit, n)))
+    }
+
+    /// The law, once [`Input::parse`] has validated the section.
+    ///
+    /// # Panics
+    ///
+    /// If called on a section that did not pass validation.
+    #[must_use]
+    pub fn law_name(&self) -> LawName {
+        parse_law(self.law.as_deref()).expect("validated by Input::parse")
+    }
+}
+
+/// A stress mode of `frenkel::stress` (M2), as named by `stress.mode`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StressMode {
+    /// `frenkel::stress::ConstantVoltage`.
+    ConstantVoltage,
+    /// `frenkel::stress::VoltageRamp`.
+    VoltageRamp,
+    /// `frenkel::stress::schedule::ScheduledStress`.
+    Schedule,
+}
+
+impl StressMode {
+    /// Every mode, in the order the error message lists them.
+    pub const ALL: [Self; 3] = [Self::ConstantVoltage, Self::VoltageRamp, Self::Schedule];
+
+    /// The name used in the input and the summary.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::ConstantVoltage => "constant_voltage",
+            Self::VoltageRamp => "voltage_ramp",
+            Self::Schedule => "schedule",
+        }
+    }
+
+    /// The `[stress]` keys this mode takes besides `temperature` and
+    /// `current_density`, with `true` for a required one.
+    #[must_use]
+    pub const fn keys(self) -> &'static [(&'static str, bool)] {
+        match self {
+            Self::ConstantVoltage => &[("voltage", true)],
+            Self::VoltageRamp => &[("v0", true), ("ramp_rate", true)],
+            Self::Schedule => &[("segments", true)],
+        }
+    }
+}
+
+/// One segment of a `schedule` stress: conductor 0 against conductor 1 held
+/// at 0 V, the two-conductor stack M2 runs.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SegmentInput {
+    /// Duration (s). Required except on the last segment, which without it
+    /// runs until breakdown.
+    pub duration: Option<Number>,
+    /// Bias at the start of the segment (V).
+    pub start: Number,
+    /// Bias at the end of the segment (V): linear across the segment.
+    pub end: Option<Number>,
+    /// Rate of change of the bias (V/s), in place of `end`.
+    pub rate: Option<Number>,
+}
+
+/// `[stress]`: the stress profile (M2). Which keys apply depends on `mode`
+/// ([`StressMode::keys`]); a key that does not apply is refused.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StressSection {
+    /// `constant_voltage`, `voltage_ramp` or `schedule`.
+    pub mode: Option<String>,
+    /// Temperature (K), every mode.
+    pub temperature: Option<Number>,
+    /// Static current density (A/m^2), every mode, optional.
+    pub current_density: Option<Number>,
+    /// Voltage (V), `constant_voltage`.
+    pub voltage: Option<Number>,
+    /// Start voltage (V), `voltage_ramp`.
+    pub v0: Option<Number>,
+    /// Ramp rate (V/s), `voltage_ramp`.
+    pub ramp_rate: Option<Number>,
+    /// Segments, `schedule`.
+    pub segments: Option<Vec<SegmentInput>>,
+}
+
+impl StressSection {
+    /// The mode, once [`Input::parse`] has validated the section.
+    ///
+    /// # Panics
+    ///
+    /// If called on a section that did not pass validation.
+    #[must_use]
+    pub fn mode_name(&self) -> StressMode {
+        parse_mode(self.mode.as_deref()).expect("validated by Input::parse")
+    }
+}
+
+/// `[integrator]`: the time-integrated Monte Carlo run (M2).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IntegratorSection {
+    /// Random seed (a TOML integer, so at most `2^63 - 1`).
+    pub seed: u64,
+    /// Number of samples, at least one.
+    pub samples: u64,
+    /// Index of the first sample. Default 0.
+    pub first_sample: Option<u32>,
+}
+
+/// One layer of `[stack]`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayerInput {
+    /// Thickness (m).
+    pub thickness: Number,
+    /// Relative permittivity (dimensionless).
+    pub eps_r: Number,
+}
+
+/// `[stack]`: a planar dielectric stack solved in 1-D (M3).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StackSection {
+    /// Applied voltage (V) on the electrode before the first layer.
+    pub voltage: Number,
+    /// Layers, from the electrode at `voltage` to the electrode at 0 V.
+    pub layers: Vec<LayerInput>,
+    /// Sheet charge density at each interface (C/m^2): none, or one fewer
+    /// than the layers. Default none.
+    pub sheet_charge: Option<Vec<Number>>,
+}
+
 /// A whole input file.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -190,6 +435,83 @@ pub struct Input {
     pub percolation: Option<PercolationSection>,
     /// `[weibull]`.
     pub weibull: Option<WeibullSection>,
+    /// `[rate_law]`.
+    pub rate_law: Option<RateLawSection>,
+    /// `[stress]`.
+    pub stress: Option<StressSection>,
+    /// `[integrator]`.
+    pub integrator: Option<IntegratorSection>,
+    /// `[stack]`.
+    pub stack: Option<StackSection>,
+}
+
+fn names<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> String {
+    all.iter().map(|&v| name(v)).collect::<Vec<_>>().join(", ")
+}
+
+fn parse_law(law: Option<&str>) -> Result<LawName, CliError> {
+    let law = law.ok_or_else(|| {
+        CliError::Invalid(format!(
+            "`rate_law.law` is required; supported laws: {}",
+            names(&LawName::ALL, LawName::name)
+        ))
+    })?;
+    LawName::ALL
+        .into_iter()
+        .find(|l| l.name() == law)
+        .ok_or_else(|| {
+            CliError::Invalid(format!(
+                "`rate_law.law = \"{law}\"` is not supported; supported laws: {}",
+                names(&LawName::ALL, LawName::name)
+            ))
+        })
+}
+
+fn parse_mode(mode: Option<&str>) -> Result<StressMode, CliError> {
+    let mode = mode.ok_or_else(|| {
+        CliError::Invalid(format!(
+            "`stress.mode` is required; supported modes: {}",
+            names(&StressMode::ALL, StressMode::name)
+        ))
+    })?;
+    StressMode::ALL
+        .into_iter()
+        .find(|m| m.name() == mode)
+        .ok_or_else(|| {
+            CliError::Invalid(format!(
+                "`stress.mode = \"{mode}\"` is not supported; supported modes: {}",
+                names(&StressMode::ALL, StressMode::name)
+            ))
+        })
+}
+
+/// Checks the keys present in a section against the ones that apply.
+/// `present` lists every optional key of the section with whether it is
+/// given; `applies` the keys of the chosen variant, `true` if required;
+/// `always` keys that apply to every variant.
+fn check_keys(
+    section: &str,
+    selector: &str,
+    choice: &str,
+    present: &[(&str, bool)],
+    applies: &[(&str, bool)],
+    always: &[&str],
+) -> Result<(), CliError> {
+    for &(key, required) in applies {
+        if required && !present.iter().any(|&(k, p)| k == key && p) {
+            return Err(CliError::Invalid(format!(
+                "`{section}.{key}` is required when `{section}.{selector} = \"{choice}\"`"
+            )));
+        }
+    }
+    for &(key, given) in present {
+        if given && !always.contains(&key) && !applies.iter().any(|&(k, _)| k == key) {
+            return Err(CliError::Invalid(format!(
+                "`{section}.{key}` does not apply when `{section}.{selector} = \"{choice}\"`"
+            )));
+        }
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -234,15 +556,38 @@ impl Input {
     }
 
     fn validate(&self) -> Result<(), CliError> {
-        if self.percolation.is_none() && self.weibull.is_none() {
+        self.validate_integrator()?;
+        if self.percolation.is_none()
+            && self.weibull.is_none()
+            && self.integrator.is_none()
+            && self.stack.is_none()
+        {
             return Err(CliError::Invalid(
-                "nothing to run: give [percolation] and/or [weibull]".into(),
+                "nothing to run: give [percolation], [integrator], [weibull] and/or [stack]".into(),
             ));
         }
-        if self.percolation.is_some() != self.lattice.is_some() {
+        if self.percolation.is_some() && self.integrator.is_some() {
             return Err(CliError::Invalid(
-                "[lattice] and [percolation] go together: give both or neither".into(),
+                "[percolation] and [integrator] cannot be combined: \
+                 samples.csv holds one table, one row per sample"
+                    .into(),
             ));
+        }
+        if (self.percolation.is_some() || self.integrator.is_some()) != self.lattice.is_some() {
+            return Err(CliError::Invalid(
+                "[lattice] and [percolation] (or [integrator]) go together: give both or neither"
+                    .into(),
+            ));
+        }
+        if let Some(s) = &self.stack {
+            check_number("stack.voltage", s.voltage)?;
+            for (i, l) in s.layers.iter().enumerate() {
+                check_number(&format!("stack.layers[{i}].thickness"), l.thickness)?;
+                check_number(&format!("stack.layers[{i}].eps_r"), l.eps_r)?;
+            }
+            for (j, &q) in s.sheet_charge.iter().flatten().enumerate() {
+                check_number(&format!("stack.sheet_charge[{j}]"), q)?;
+            }
         }
         if let Some(l) = &self.lattice {
             for (key, n) in [
@@ -263,6 +608,13 @@ impl Input {
             }
         }
         if let Some(w) = &self.weibull {
+            if w.samples.is_some() && self.integrator.is_some() {
+                return Err(CliError::Invalid(
+                    "weibull.samples cannot be combined with [integrator]: \
+                     samples.csv holds one table, one row per sample"
+                        .into(),
+                ));
+            }
             match (&w.samples, self.percolation.is_some()) {
                 (Some(_), true) => {
                     return Err(CliError::Invalid(
@@ -304,6 +656,112 @@ impl Input {
         }
         Ok(())
     }
+}
+
+impl Input {
+    /// `[integrator]`, `[rate_law]` and `[stress]`: all three or none, and
+    /// the keys of the chosen law and mode.
+    fn validate_integrator(&self) -> Result<(), CliError> {
+        let given = [
+            ("[integrator]", self.integrator.is_some()),
+            ("[rate_law]", self.rate_law.is_some()),
+            ("[stress]", self.stress.is_some()),
+        ];
+        if given.iter().any(|g| g.1) {
+            if let Some((name, _)) = given.iter().find(|g| !g.1) {
+                return Err(CliError::Invalid(format!(
+                    "[integrator], [rate_law] and [stress] go together: {name} is missing"
+                )));
+            }
+        }
+        if let Some(i) = &self.integrator {
+            if i.samples == 0 {
+                return Err(CliError::Invalid(
+                    "integrator.samples must be at least 1".into(),
+                ));
+            }
+        }
+        if let Some(r) = &self.rate_law {
+            let law = parse_law(r.law.as_deref())?;
+            let present: Vec<(&str, bool)> =
+                r.entries().iter().map(|e| (e.0, e.2.is_some())).collect();
+            check_keys("rate_law", "law", law.name(), &present, law.keys(), &[])?;
+            for (key, _, n) in r.entries() {
+                if let Some(n) = n {
+                    check_number(&format!("rate_law.{key}"), n)?;
+                }
+            }
+        }
+        if let Some(s) = &self.stress {
+            let mode = parse_mode(s.mode.as_deref())?;
+            let scalars = [
+                ("temperature", s.temperature),
+                ("current_density", s.current_density),
+                ("voltage", s.voltage),
+                ("v0", s.v0),
+                ("ramp_rate", s.ramp_rate),
+            ];
+            let mut present: Vec<(&str, bool)> =
+                scalars.iter().map(|(k, n)| (*k, n.is_some())).collect();
+            present.push(("segments", s.segments.is_some()));
+            if s.temperature.is_none() {
+                return Err(CliError::Invalid("`stress.temperature` is required".into()));
+            }
+            check_keys(
+                "stress",
+                "mode",
+                mode.name(),
+                &present,
+                mode.keys(),
+                &["temperature", "current_density"],
+            )?;
+            for (key, n) in scalars {
+                if let Some(n) = n {
+                    check_number(&format!("stress.{key}"), n)?;
+                }
+            }
+            if let Some(segments) = &s.segments {
+                validate_segments(segments)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn validate_segments(segments: &[SegmentInput]) -> Result<(), CliError> {
+    if segments.is_empty() {
+        return Err(CliError::Invalid(
+            "`stress.segments` needs at least one segment".into(),
+        ));
+    }
+    let last = segments.len() - 1;
+    for (i, seg) in segments.iter().enumerate() {
+        let key = |k: &str| format!("stress.segments[{i}].{k}");
+        if seg.duration.is_none() && i != last {
+            return Err(CliError::Invalid(format!(
+                "`{}` is required: only the last segment may omit it and run until breakdown",
+                key("duration")
+            )));
+        }
+        if seg.end.is_some() && seg.rate.is_some() {
+            return Err(CliError::Invalid(format!(
+                "`{}` and `{}` cannot both be given",
+                key("end"),
+                key("rate")
+            )));
+        }
+        for (k, n) in [
+            ("duration", seg.duration),
+            ("start", Some(seg.start)),
+            ("end", seg.end),
+            ("rate", seg.rate),
+        ] {
+            if let Some(n) = n {
+                check_number(&key(k), n)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn check_number(key: &str, n: Number) -> Result<(), CliError> {
