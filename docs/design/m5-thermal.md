@@ -16,7 +16,7 @@ using a number from it. **[textbook]** results are derived in section 3.
 |---|---|
 | J. Suñé and E. Y. Wu, "Temperature-dependent transition to progressive breakdown in thin silicon dioxide based gate dielectrics," *Appl. Phys. Lett.* 86, 193502 (2005) | [read] |
 | E. Miranda, D. Jiménez and J. Suñé, "Progressive breakdown dynamics and entropy production in ultrathin SiO2 gate oxides," *Appl. Phys. Lett.* 98, 253504 (2011) | [read] |
-| F. Palumbo, S. Lombardo and M. Eizenberg, "Physical mechanism of progressive breakdown in gate oxides," *J. Appl. Phys.* 115, 224101 (2014), doi 10.1063/1.4882116 | [read]. Open-access full text, all 8 pages. Text was machine-extracted from the PDF. Several glyphs of Eq. (3) came out garbled, so the form used in section 4 was reconstructed from the printed derivation (Eqs. (1) and (2) and the mass-conservation step) and checked for dimensional consistency (`q V / (k_B T)` is dimensionless, `D / t_ox^2` is a rate). The implementer must compare it with the typeset equation in #27. |
+| F. Palumbo, S. Lombardo and M. Eizenberg, "Physical mechanism of progressive breakdown in gate oxides," *J. Appl. Phys.* 115, 224101 (2014), doi 10.1063/1.4882116 | [read]. Open-access full text, all 8 pages. Text was first machine-extracted from the PDF, and several glyphs of Eq. (3) came out garbled, so the form used in section 4 was reconstructed from the printed derivation. It was then compared with the typeset equation in the open repository copy (CONICET Digital, hdl:11336/35508) in #119: no difference. Table I of the paper lists permittivity, thermal conductivity, melting temperature, substrate and gate only; the fit parameters are in its text. |
 | B. Linder, S. Lombardo, J. H. Stathis, A. Vayshenker and D. J. Frank, IRPS 2003 (growth and scaling of oxide conduction after breakdown) | [secondhand], as reported by Palumbo et al. 2014: `dI_BD/dt = I_BD / tau`, a strong voltage dependence at low voltage, and a thickness dependence of one decade per 0.3 nm. The title and venue were seen in a bibliographic record only. |
 | S. Lombardo, J. H. Stathis, B. P. Linder, K. L. Pey, F. Palumbo and G. Tung, "Dielectric breakdown mechanisms in gate oxides," *J. Appl. Phys.* 98, 121301 (2005), doi 10.1063/1.2147714 | [abstract]. It describes progressive breakdown as gradual growth of the spot and of the gate leakage below a threshold stress voltage. **Full text was not reachable.** Attempts that failed: the publisher page (HTTP 403 for the DOI redirect and for the PDF URL), ResearchGate (403), academia.edu (403), and the CNR-IMM institutional record (no file attached). Nothing is taken from this review beyond its abstract. |
 | H. S. Carslaw and J. C. Jaeger, *Conduction of Heat in Solids*, 2nd ed. (Oxford, 1959) | [textbook] |
@@ -82,7 +82,7 @@ the first one, because it is what the model must still assume.
      Eq. (1) (the electro-migration atomic flux), Eq. (2)
      (`dI_BD/dt = a I_BD (1/A) dA/dt`, with `a` taken as 1, since
      co-tunnelling gives `a = 4` and the Ohmic filament gives `a = 1`) and mass
-     conservation, giving its Eq. (3), which in the extraction reads as
+     conservation, giving its Eq. (3), which in the typeset copy reads
      `dI_BD/dt = (q V / (k_B T)) (f1 / t_ox^2) D I_BD`, where `f1 = n_e lambda_e
      sigma_e` is of order 1 (fixed at 1 in the fits) and `D` is the diffusivity
      of the dominant diffuser.
@@ -578,8 +578,9 @@ clamp solve of its own.
    currents (first candidate: Linder et al., VLSI 2000, behind the Stathis
    statement; then the Lombardo 2005 review) would settle the magnitude. If
    access is the obstacle, an operator can supply the paper.
-2. Typeset check of Palumbo et al. 2014, Eq. (3) (section 0), and the reading of
-   its fit parameters against the paper's own figure and table, in #27.
+2. ~~Typeset check of Palumbo et al. 2014, Eq. (3)~~ Closed in #119: the typeset
+   Eq. (3) agrees with section 4. Narrowed remainder: the paper's Fig. 4 fit
+   curves were not digitised, and its fit gives order of magnitude only.
 3. Thin-film thermal conductivity and the effective outer radius `b`.
 4. Whether the heat source sits in the film or at the spot ends, and the value
    of `f2` (section 3).

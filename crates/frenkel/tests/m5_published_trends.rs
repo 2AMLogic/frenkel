@@ -215,8 +215,8 @@ const V_GRID: [f64; 4] = [0.5, 1.0, 2.0, 4.0];
 /// The growth rate rises with spot temperature at fixed `V_spot`.
 ///
 /// **Form assumed, direction published.** The form of `alpha` is the design
-/// note's reconstruction of Palumbo et al. 2014, Eq. (3) (typeset check
-/// outstanding, `docs/data-provenance.md`). The direction is the paper's:
+/// form of Palumbo et al. 2014, Eq. (3), which agrees with the typeset
+/// equation (`docs/data-provenance.md`). The direction is the paper's:
 /// Arrhenius diffusion, `D = D0 exp(-E_a / (k_B T))` with `E_a` of 0.3 to 0.7
 /// eV, and a growth rate that rises with temperature. This is not a
 /// reproduction of a curve.
@@ -233,8 +233,8 @@ fn growth_rate_rises_with_spot_temperature() {
 
 /// The growth rate rises with the voltage across the spot at fixed `T_spot`.
 ///
-/// **Form assumed, direction published.** As above, the form is the note's
-/// reconstruction of Palumbo et al. 2014, Eq. (3); the direction (growth rises
+/// **Form assumed, direction published.** As above, the form is that of
+/// Palumbo et al. 2014, Eq. (3); the direction (growth rises
 /// steeply with voltage in every system) is the paper's, and the residual
 /// time falling as the stress voltage rises is Suñé and Wu 2005. The rise
 /// here is at fixed temperature only; the heating feedback is in the sweep

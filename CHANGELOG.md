@@ -31,6 +31,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- The typeset check of Palumbo et al. 2014, Eq. (3), is done (#119): it agrees
+  with `GrowthLaw::alpha` term by term, so the code is unchanged. The
+  provenance rows, the `growth.rs` module doc and the design note record the
+  copy used.
 - Parameter unit checks (#146): one shared `Parameter::expect_unit` and
   `parameter::UnitMismatch { name, expected, found }` replace eight private
   helpers. The `WrongUnit` variants of `ConductionError`, `QpcError`,
