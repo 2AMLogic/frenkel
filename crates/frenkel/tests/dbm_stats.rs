@@ -9,7 +9,8 @@
 //!   reported unavailable.
 //! - The reduced radial fractal-dimension case meets the pass criterion
 //!   against the 2-D DLA value at its low power; the full case, which fails
-//!   it, and the rim check are `#[ignore]`d for their cost.
+//!   it, its size analysis (issue #188) and the rim check are `#[ignore]`d
+//!   for their cost.
 //! - The generated blocks of `docs/reports/m7-dbm-statistics.md` equal the
 //!   library's output byte for byte.
 //!
@@ -20,13 +21,14 @@ use std::sync::OnceLock;
 
 use frenkel::dbm::{Contact, DbmRecord, StopReason};
 use frenkel::dbm_stats::{
-    contact_statistics, gyration_dimension, run_ensemble, runs_for_half_width, GyrationWindow,
-    Proportion, StatsError, Z_95,
+    contact_statistics, fourfold_harmonic, gyration_dimension, local_dimensions,
+    rms_gyration_dimension, run_ensemble, runs_for_half_width, CorrectionExponent, GyrationCentre,
+    GyrationWindow, Proportion, StatsError, Z_95,
 };
 use frenkel::dbm_validation::{
-    radial_spec, render_radial, render_rim_check, render_sweep, run_radial, run_sweep, sweep_case,
-    three_conductor_spec, RadialCase, RadialResult, SweepResult, D_DLA, FLOATING_UNAVAILABLE,
-    RADIAL_CI, RADIAL_FULL, RIM_CHECK,
+    radial_spec, render_radial, render_rim_check, render_size, render_sweep, run_radial,
+    run_radial_with_size, run_sweep, sweep_case, three_conductor_spec, RadialCase, RadialResult,
+    SweepResult, D_DLA, FLOATING_UNAVAILABLE, RADIAL_CI, RADIAL_FULL, RIM_CHECK, SIZE_FULL,
 };
 use frenkel::testing::{assert_identical_across_threads, DEFAULT_THREAD_COUNTS};
 
@@ -131,6 +133,47 @@ fn ensembles_and_reductions_are_bit_identical_on_1_2_and_8_threads() {
             ]
             .map(f64::to_bits),
         );
+        // The #188 reductions: local dimensions and their extrapolation
+        // (fixed and free exponent), the ensemble-rms dimension and the
+        // 4-fold harmonic.
+        let ladder: Vec<GyrationWindow> = [(5, 10), (7, 14), (10, 20), (15, 30)]
+            .iter()
+            .map(|&(n_min, n_max)| GyrationWindow {
+                n_min,
+                n_max,
+                points: 4,
+            })
+            .collect();
+        let origin = &rspec.conductors[0].cells;
+        let local = local_dimensions(&rspec.grid, origin, &rrecords, &ladder).unwrap();
+        for x in [
+            CorrectionExponent::Fixed(0.33),
+            CorrectionExponent::Free {
+                lo: 0.05,
+                hi: 2.0,
+                points: 40,
+            },
+        ] {
+            let f = local.extrapolate(x).unwrap();
+            bits.extend(
+                [
+                    f.exponent,
+                    f.dimension,
+                    f.dimension_standard_error,
+                    f.amplitude,
+                    f.amplitude_standard_error,
+                ]
+                .map(f64::to_bits),
+            );
+        }
+        let masses = RADIAL_TINY.window.masses().unwrap();
+        for c in [GyrationCentre::Seed, GyrationCentre::CentreOfMass] {
+            let r = rms_gyration_dimension(&rspec.grid, origin, &rrecords, &masses, c).unwrap();
+            bits.push(r.dimension.to_bits());
+            bits.push(r.dimension_standard_error.to_bits());
+        }
+        let h = fourfold_harmonic(&rspec.grid, origin, &rrecords, 30).unwrap();
+        bits.extend([h.mean, h.standard_error].map(f64::to_bits));
         (
             records.iter().map(key).collect::<Vec<Key>>(),
             outcomes,
@@ -295,16 +338,54 @@ fn radial_ci_block_of_the_report_is_the_library_output() {
     assert_block("radial-ci", &render_radial(r));
 }
 
+/// The full radial case (issue #64) and its size analysis (issue #188),
+/// from one ensemble. Every printed number of both blocks is checked to sit
+/// clear of a rounding boundary.
 #[test]
-#[ignore = "full radial case: about 15 minutes on 16 threads in a release build"]
-fn radial_full_block_of_the_report_is_the_library_output() {
-    let r = run_radial(&RADIAL_FULL).unwrap();
+#[ignore = "full radial case: about 13 minutes on 16 threads in a release build"]
+fn radial_full_and_size_blocks_of_the_report_are_the_library_output() {
+    let (r, size) = run_radial_with_size(&RADIAL_FULL, &SIZE_FULL).unwrap();
     let (dev, bound) = r.criterion();
     eprintln!(
         "D = {} +- {} (|D - {D_DLA}| = {dev}, bound {bound})",
         r.estimate.dimension, r.estimate.dimension_standard_error
     );
+    eprintln!("{size:#?}");
     assert_block("radial-full", &render_radial(&r));
+    assert_block("radial-size", &render_size(&size));
+    // The rim stays at least 4 R_g away at the largest mass (issue #188).
+    let rg = r.estimate.mean_radius[r.estimate.mean_radius.len() - 1];
+    assert!(RADIAL_FULL.outer_radius as f64 >= 4.0 * rg, "{rg}");
+    assert!(size.extent < RADIAL_FULL.outer_radius as f64);
+    for e in &size.cutoffs {
+        assert_clear_of_rounding(e.dimension, 3);
+        assert_clear_of_rounding(e.dimension_standard_error, 3);
+    }
+    for (d, se) in size.local.dimensions() {
+        assert_clear_of_rounding(d, 3);
+        assert_clear_of_rounding(se, 3);
+    }
+    for f in [size.fixed, size.free] {
+        assert_clear_of_rounding(f.dimension, 3);
+        assert_clear_of_rounding(f.dimension_standard_error, 3);
+    }
+    assert_clear_of_rounding(size.fixed.amplitude, 3);
+    assert_clear_of_rounding(size.fixed.amplitude_standard_error, 3);
+    let (dev, bound) = size.extrapolated_criterion();
+    assert_clear_of_rounding(dev, 3);
+    assert_clear_of_rounding(bound, 3);
+    for rms in [&size.seed_rms, &size.centre_rms] {
+        assert_clear_of_rounding(rms.dimension, 3);
+        assert_clear_of_rounding(rms.dimension_standard_error, 3);
+    }
+    for &(_, ours, dla) in &size.offsets {
+        assert_clear_of_rounding(ours, 3);
+        assert_clear_of_rounding(dla, 3);
+    }
+    for h in &size.harmonics {
+        assert_clear_of_rounding(h.mean, 3);
+        assert_clear_of_rounding(h.standard_error, 3);
+    }
 }
 
 #[test]

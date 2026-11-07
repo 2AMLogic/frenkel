@@ -7,6 +7,15 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Finite-size and matched-reference analysis of the M7 fractal dimension
+  (#188). `dbm_stats::local_dimensions` and `LocalDimensions::extrapolate`
+  fit `D(N) = D_inf + a N^-x` (fixed or least-squares `x`, jackknife errors);
+  `rms_gyration_dimension` (seed or centre of mass), `fourfold_harmonic`,
+  `cos_4theta` and `largest_extent` are new. `dbm_validation` adds the
+  published off-lattice DLA correction-to-scaling coefficients
+  (`DLA_CORRECTIONS`, `dla_effective_dimension`), `analyse_size`,
+  `run_radial_with_size` and the report block `radial-size`. Growth records
+  are unchanged (bit-identical).
 - A `General` law (the thermochemical E model) under a non-uniform temperature
   and a state-dependent stress runs on `Path::PerCellHazards` instead of
   returning `IntegratorError::NonUniformTemperature` (#180). Every event
