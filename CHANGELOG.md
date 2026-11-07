@@ -30,6 +30,17 @@ All notable changes to this project are recorded here. The format follows
   `SampleResult::out_of_range`. The left limit is checked only when it
   differs from `drive(b)`; `t_BD`, `Q_BD` and the reports of existing
   stresses are unchanged.
+- Closed-form `Γ` under a temperature field (#177): `integrator::run` now
+  compares a `Problem::with_cumulative` closed form with the quadrature of
+  the shared clock at `Problem::reference_temperature` at one probe time
+  (the last breakpoint, else the end time, else `1 / g(0)`) and returns the
+  new `IntegratorError::CumulativeReference` if they differ by more than the
+  new `integrator::CUMULATIVE_REL_TOL` (1e-8 relative). A `Γ` written for
+  another temperature was previously used silently. Results of a matching
+  closed form are unchanged. The weighted shared clock no longer allocates
+  a `K`-long weight array per sample (each weight is computed inside its
+  key; bit-identical results), and its next-reaction path has a 1/2/8-thread
+  determinism test.
 
 ### Added
 

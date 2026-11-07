@@ -131,10 +131,11 @@
 //!   cell in O(1) by changing `g`. This holds for a state-dependent stress
 //!   too, because the weights do not depend on the defects. The field is
 //!   validated (and every weight checked to be a positive finite `f64`)
-//!   once per [`Problem`], which borrows the array and stays `Copy`; the
-//!   weights are then recomputed once per sample by the same formula (one
-//!   `exp` per cell, cheaper than the sort of the keys), so they have the
-//!   same bits in every sample and on every thread. A weight of `1` everywhere (`E_a = 0`, a
+//!   once per [`Problem`], which borrows the array and stays `Copy`; each
+//!   weight is then recomputed inside its key, once per cell and sample, by
+//!   the same formula (one `exp` per cell, cheaper than the sort of the
+//!   keys, and no `K`-long array per sample), so it has the same bits in
+//!   every sample and on every thread. A weight of `1` everywhere (`E_a = 0`, a
 //!   law that reads no temperature) gives `κ_i = E_i` exactly.
 //! - **Per-cell hazards**, a [`TemperatureScaling::General`] law (the
 //!   thermochemical E model, whose activation energy depends on the field)
@@ -188,6 +189,16 @@ pub const QUADRATURE_PANELS: usize = 8;
 /// the bracket's upper end. Numerical parameter, `assumed`
 /// (`docs/data-provenance.md`).
 pub const TIME_REL_TOL: f64 = 1.0e-13;
+
+/// Relative tolerance of the check in [`run`] that a closed-form `Γ`
+/// ([`Problem::with_cumulative`]) under a temperature field is `Γ` at
+/// [`Problem::reference_temperature`]. Numerical parameter, `assumed`
+/// (`docs/data-provenance.md`): a thousand times the measured agreement of
+/// correct closed forms with the quadrature (1e-11 or better on ramps and
+/// schedules, exact to rounding on a constant stress), and far below what a
+/// temperature error gives (a 1 mK error moves an Arrhenius `Γ` with
+/// `E_a = 0.5 eV` at 400 K by about 4e-5).
+pub const CUMULATIVE_REL_TOL: f64 = 1.0e-8;
 
 /// Iteration cap of the bisection (far above the ~45 halvings that
 /// [`TIME_REL_TOL`] needs).
@@ -421,6 +432,16 @@ pub enum IntegratorError {
     /// constant, so every cell's rate would change at every event or
     /// instant. Not approximated (module documentation).
     NonUniformTemperature,
+    /// The closed form of [`Problem::with_cumulative`] disagrees with the
+    /// quadrature of the shared clock at [`Problem::reference_temperature`]
+    /// by more than [`CUMULATIVE_REL_TOL`] at the probe time of [`run`]:
+    /// it was most likely written for another temperature.
+    CumulativeReference {
+        /// The temperature, K, at which the closed form must be `Γ`.
+        expected_k: f64,
+        /// `|Γ_closed − Γ_quad| / max(|Γ_closed|, |Γ_quad|)` at the probe.
+        relative_error: f64,
+    },
 }
 
 impl fmt::Display for IntegratorError {
@@ -458,6 +479,14 @@ impl fmt::Display for IntegratorError {
             Self::NonUniformTemperature => f.write_str(
                 "a law without a temperature scaling under a non-uniform temperature needs a \
                  piecewise-constant stress that is not state-dependent",
+            ),
+            Self::CumulativeReference {
+                expected_k,
+                relative_error,
+            } => write!(
+                f,
+                "the closed-form cumulative rate is not the one at the reference temperature \
+                 {expected_k} K (relative error {relative_error:e} against quadrature)"
             ),
         }
     }
@@ -503,16 +532,21 @@ impl fmt::Debug for Thermal<'_> {
 }
 
 impl Thermal<'_> {
-    /// `h_i` of every cell, in cell order, or `None` when all are `1`. The
-    /// same formula and inputs every call, so the same bits.
-    fn weights(&self) -> Option<Vec<f64>> {
+    /// `h_i` of cell `cell`, or `None` when every weight is `1`. The same
+    /// formula and inputs every call, so the same bits; the integrator calls
+    /// it once per cell and sample inside the key, with no `K`-long array.
+    fn weight(&self, cell: u32) -> Option<f64> {
         let scaling = self.weighted?;
-        Some(
-            self.temperatures
-                .iter()
-                .map(|&t| scaling.weight(self.reference, t).expect("Arrhenius"))
-                .collect(),
-        )
+        let t = self.temperatures[cell as usize];
+        Some(scaling.weight(self.reference, t).expect("Arrhenius"))
+    }
+
+    /// `h_i` of every cell, in cell order, or `None` when all are `1`
+    /// ([`Problem::weights`], a diagnostic).
+    fn weights(&self) -> Option<Vec<f64>> {
+        self.weighted?;
+        let cells = u32::try_from(self.temperatures.len()).expect("cell index fits u32");
+        (0..cells).map(|c| self.weight(c)).collect()
     }
 }
 
@@ -681,6 +715,9 @@ impl<'a> Problem<'a> {
     /// Uses the closed form `gamma(t) = ∫₀ᵗ rate(drive(t')) dt'` instead of
     /// quadrature on the [`Path::TimeChange`] path. `gamma` must be
     /// non-decreasing with `gamma(0) = 0`. Ignored on the next-reaction path.
+    /// With a temperature field the drive is taken at
+    /// [`Problem::reference_temperature`], and [`run`] checks that at one
+    /// probe time ([`IntegratorError::CumulativeReference`]).
     #[must_use]
     pub fn with_cumulative(mut self, gamma: Cumulative<'a>) -> Self {
         self.cumulative = Some(gamma);
@@ -923,10 +960,13 @@ fn integrate_sample<V: Fn(u32) -> f64>(
         },
         None => d,
     };
-    // Keys of the shared clock: `E_i`, or `E_i / h_i` with weights.
-    let order = || match thermal.and_then(|th| th.weights()) {
+    // Keys of the shared clock: `E_i`, or `E_i / h_i` with weights, each
+    // `h_i` computed inside its key (no per-sample `K`-long array).
+    let order = || match thermal.filter(|th| th.weighted.is_some()) {
         None => sorted_variates(lattice.cell_count(), &variates),
-        Some(h) => sorted_variates(lattice.cell_count(), |c| variates(c) / h[c as usize]),
+        Some(th) => sorted_variates(lattice.cell_count(), |c| {
+            variates(c) / th.weight(c).expect("weighted")
+        }),
     };
     let mut report = Report::new(law.validity(), &lattice, thermal.map(|th| (th.min, th.max)));
     let mut detector = Detector::new(lattice, rule);
@@ -1226,6 +1266,66 @@ fn per_cell_hazards<V: Fn(u32) -> f64>(
     }
 }
 
+/// Checks a closed-form `Γ` under a temperature field against the
+/// quadrature of the shared clock `g(t) = rate(drive(t) at T_ref)` at one
+/// probe time `t_p`, before any sample runs. It reads only the problem, so
+/// it is deterministic and leaves every result of a matching problem
+/// unchanged; it costs one quadrature per [`run`].
+///
+/// `t_p` is the last finite positive stress breakpoint, so the quadrature
+/// crosses every segment of the stress up to its last change (each segment
+/// is integrated piecewise, as in the integrator); else the stress's finite
+/// end time; else `1 / g(0)`, the time at which the expected hazard of a
+/// cell is about `1`, the scale of the variates `E_i`. With none of these
+/// (`g(0)` zero or not finite, no breakpoint, no end), or a quadrature that
+/// is not finite, there is nothing to compare and the check passes.
+/// Only the [`Path::TimeChange`] path with a field and a closed form is
+/// checked: elsewhere the closed form is unused or there is no field.
+fn check_cumulative(problem: &Problem<'_>, gl: &GaussLegendre) -> Result<(), IntegratorError> {
+    let (Some(gamma), Some(th), Path::TimeChange) =
+        (problem.cumulative, problem.thermal, problem.path)
+    else {
+        return Ok(());
+    };
+    let stress = problem.stress;
+    let g = |t: f64| {
+        problem.law.rate(&Drive {
+            temperature: th.reference,
+            ..stress.drive(t, 0)
+        })
+    };
+    let breakpoints = stress.breakpoints();
+    let end = stress.end_time();
+    let probe = breakpoints
+        .iter()
+        .copied()
+        .filter(|b| b.is_finite() && *b > 0.0)
+        .reduce(f64::max)
+        .or_else(|| (end.is_finite() && end > 0.0).then_some(end))
+        .or_else(|| {
+            let g0 = g(0.0);
+            (g0 > 0.0 && (1.0 / g0).is_finite()).then(|| 1.0 / g0)
+        });
+    let Some(t_p) = probe else {
+        return Ok(());
+    };
+    let quad = integrate(gl, breakpoints, t_p, g);
+    let closed = gamma(t_p);
+    if !quad.is_finite() || closed == quad {
+        return Ok(());
+    }
+    let relative_error = (closed - quad).abs() / closed.abs().max(quad.abs());
+    // A NaN or infinite closed form fails too: `!(x <= tol)`.
+    if relative_error <= CUMULATIVE_REL_TOL {
+        Ok(())
+    } else {
+        Err(IntegratorError::CumulativeReference {
+            expected_k: th.reference,
+            relative_error,
+        })
+    }
+}
+
 fn gauss_legendre() -> GaussLegendre {
     GaussLegendre::new(QUADRATURE_ORDER).expect("fixed order is valid")
 }
@@ -1268,7 +1368,10 @@ pub fn run_sample_with_events(
 /// # Errors
 ///
 /// [`IntegratorError::TooManySamples`] if a sample index would exceed
-/// `u32::MAX`.
+/// `u32::MAX`; [`IntegratorError::CumulativeReference`] if a closed-form
+/// `Γ` under a temperature field is not `Γ` at the reference temperature
+/// (one probe time, before any sample runs). [`run_sample`] and [`run_sample_with_events`] do
+/// not check.
 pub fn run(
     problem: &Problem<'_>,
     seed: u64,
@@ -1276,6 +1379,7 @@ pub fn run(
     count: u64,
 ) -> Result<Vec<SampleResult>, IntegratorError> {
     let gl = gauss_legendre();
+    check_cumulative(problem, &gl)?;
     run_samples(first, count, |s| {
         integrate_sample(problem, &gl, s, |c| variate(seed, s, c), None)
     })

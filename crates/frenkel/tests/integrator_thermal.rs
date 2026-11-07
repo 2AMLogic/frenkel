@@ -15,8 +15,8 @@
 
 use frenkel::constants::BOLTZMANN;
 use frenkel::integrator::{
-    run, run_sample_with_events, variate, ConstantStress, Event, IntegratorError, Path, Problem,
-    SampleResult, Stress,
+    run, run_sample, run_sample_with_events, variate, ConstantStress, Event, IntegratorError, Path,
+    Problem, SampleResult, Stress, CUMULATIVE_REL_TOL,
 };
 use frenkel::kinetics::hydrogen_release::HydrogenRelease;
 use frenkel::kinetics::one_over_e::OneOverE;
@@ -630,4 +630,84 @@ fn zero_rate_under_weights_never_breaks_down() {
         .unwrap();
     let r = run(&p, SEED, 0, 3).unwrap();
     assert!(r.iter().all(|r| r.t_bd.is_none() && r.defects == 0));
+}
+
+/// `run` returns `Ok` and the same bits as `run_sample` (which does not
+/// probe), so the probe changes no result of a matching closed form.
+fn runs_unchanged(p: &Problem<'_>) {
+    let r = run(p, SEED, 0, 8).expect("closed form at the reference");
+    for (sample, a) in (0..).zip(&r) {
+        let b = run_sample(p, SEED, sample);
+        assert_eq!(a.t_bd.map(f64::to_bits), b.t_bd.map(f64::to_bits));
+        assert_eq!(a.q_bd.map(f64::to_bits), b.q_bd.map(f64::to_bits));
+        assert_eq!((a.defects, a.last_defect), (b.defects, b.last_defect));
+    }
+}
+
+fn refused_at(p: &Problem<'_>, reference: f64) {
+    match run(p, SEED, 0, 8).unwrap_err() {
+        IntegratorError::CumulativeReference {
+            expected_k,
+            relative_error,
+        } => {
+            assert_eq!(expected_k, reference);
+            assert!(relative_error > CUMULATIVE_REL_TOL, "{relative_error}");
+        }
+        e => panic!("{e}"),
+    }
+}
+
+#[test]
+fn closed_form_at_another_temperature_is_refused() {
+    let l = lattice(4, 3);
+    let k = l.cell_count() as usize;
+    let pl = power_law();
+    let at = |t: f64| Drive::new(t).with_voltage(3.6).with_current_density(1.0);
+    let s = ConstantStress(at(T_REF));
+    let g_ref = pl.rate(&at(T_REF));
+    let g_hot = pl.rate(&at(450.0));
+    let gamma_ref = move |t: f64| g_ref * t;
+    let gamma_hot = move |t: f64| g_hot * t;
+    let base = Problem::new(l, NeighbourRule::Face, &pl, &s).unwrap();
+    // Non-uniform field: T_ref is the stress's temperature. No breakpoint
+    // and no end, so the probe is at 1 / g(0).
+    let hot = hot_spot(&l);
+    let field = base.with_temperatures(&hot).unwrap();
+    assert_eq!(field.reference_temperature(), Some(T_REF));
+    runs_unchanged(&field.with_cumulative(&gamma_ref));
+    refused_at(&field.with_cumulative(&gamma_hot), T_REF);
+    // Uniform field at 450 K under a stress at T_REF: T_ref is the field's
+    // value, so the stress's own Γ is the wrong one.
+    let uniform = vec![450.0; k];
+    let field = base.with_temperatures(&uniform).unwrap();
+    assert_eq!(field.reference_temperature(), Some(450.0));
+    runs_unchanged(&field.with_cumulative(&gamma_hot));
+    let err = run(&field.with_cumulative(&gamma_ref), SEED, 0, 1).unwrap_err();
+    refused_at(&field.with_cumulative(&gamma_ref), 450.0);
+    assert!(err.to_string().contains("450 K"), "{err}");
+    // Without a field a closed form is not probed.
+    assert!(run(&base.with_cumulative(&gamma_hot), SEED, 0, 1).is_ok());
+    // A step: the probe is at the breakpoint and the quadrature crosses the
+    // first segment, so a Γ that misses the step's lower rate is refused.
+    let step = Step {
+        a: at(T_REF),
+        b: at(T_REF).with_voltage(3.8),
+        at: [2.0 / g_ref],
+    };
+    let (ga, gb, t1) = (pl.rate(&step.a), pl.rate(&step.b), step.at[0]);
+    let gamma_step = move |t: f64| {
+        if t < t1 {
+            ga * t
+        } else {
+            ga * t1 + gb * (t - t1)
+        }
+    };
+    let gamma_b = move |t: f64| gb * t;
+    let field = Problem::new(l, NeighbourRule::Face, &pl, &step)
+        .unwrap()
+        .with_temperatures(&hot)
+        .unwrap();
+    assert_eq!(field.path(), Path::TimeChange);
+    runs_unchanged(&field.with_cumulative(&gamma_step));
+    refused_at(&field.with_cumulative(&gamma_b), T_REF);
 }
