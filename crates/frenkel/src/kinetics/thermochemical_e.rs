@@ -602,6 +602,65 @@ mod tests {
     }
 
     #[test]
+    fn keeps_the_general_temperature_scaling() {
+        // dH(E) = dH0 - p_eff E: the ratio between two temperatures depends
+        // on the field, so no constant E_a can be declared (issue #66).
+        assert_eq!(
+            law().temperature_scaling(),
+            crate::kinetics::TemperatureScaling::General
+        );
+    }
+
+    /// The law with a false declaration, `E_a = ΔH(E_ref)`: right at
+    /// `E_ref`, wrong at every other field.
+    struct WronglyArrhenius(ThermochemicalE);
+
+    impl GenerationRate for WronglyArrhenius {
+        fn name(&self) -> &'static str {
+            "thermochemical-e, wrongly declared"
+        }
+        fn drive_kind(&self) -> DriveKind {
+            self.0.drive_kind()
+        }
+        fn rate(&self, drive: &Drive) -> f64 {
+            self.0.rate(drive)
+        }
+        fn is_separable(&self) -> bool {
+            true
+        }
+        fn temperature_scaling(&self) -> crate::kinetics::TemperatureScaling {
+            crate::kinetics::TemperatureScaling::Arrhenius {
+                activation_energy: self.0.activation_energy(E_REF),
+            }
+        }
+        fn parameters(&self) -> &[NamedParameter] {
+            self.0.parameters()
+        }
+        fn validity(&self) -> Validity {
+            self.0.validity()
+        }
+    }
+
+    #[test]
+    fn wrong_declaration_passes_only_at_the_reference_field() {
+        let law = WronglyArrhenius(law());
+        crate::kinetics::tests::assert_declared_temperature_scaling(
+            &law,
+            &[Drive::new(400.0).with_field(E_REF)],
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "declared")]
+    fn wrong_declaration_fails_the_helper() {
+        let law = WronglyArrhenius(law());
+        crate::kinetics::tests::assert_declared_temperature_scaling(
+            &law,
+            &[Drive::new(400.0).with_field(7.0e8)],
+        );
+    }
+
+    #[test]
     fn invalid_parameters_are_refused() {
         let k = BOLTZMANN.value();
         let good = [

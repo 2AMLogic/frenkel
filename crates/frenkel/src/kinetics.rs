@@ -37,6 +37,14 @@
 //! `λ = λ_ref · AF(drive, T)`, with the absolute scale `λ_ref` a calibration
 //! parameter marked `assumed` until fitted (note, section 3).
 //!
+//! # Per-cell temperature
+//!
+//! A temperature per cell (the M5 heat field) enters through the same call:
+//! one [`Drive`] per cell with that cell's [`Drive::temperature`]
+//! ([`cell_rates`]). Whether the integrator may still share one clock across
+//! cells is the law's [`GenerationRate::temperature_scaling`]
+//! ([`TemperatureScaling`], issue #66; note, section 4).
+//!
 //! # Example
 //!
 //! ```
@@ -68,6 +76,7 @@
 
 use std::fmt;
 
+use crate::constants::BOLTZMANN;
 use crate::parameter::Parameter;
 
 pub mod hydrogen_release;
@@ -94,6 +103,97 @@ pub enum FieldScaling {
         /// The exponent `n` of the scaling.
         exponent: f64,
     },
+}
+
+/// How a law's rate responds when the temperature of one cell changes, with
+/// every other drive entry fixed (issue #66, `docs/design/m2-kinetics.md`,
+/// section 4, "Per-cell temperature").
+///
+/// The sibling of [`FieldScaling`]: a static per-cell temperature `T_i`
+/// enters the rate as a constant weight `h_i` only if the law declares
+/// [`TemperatureScaling::Arrhenius`]. Then
+/// `rate(d at T_i) = h_i · rate(d at T_ref)` for every drive `d`, with
+/// `h_i = exp[(E_a / k_B)(1/T_ref − 1/T_i)]` ([`TemperatureScaling::weight`]),
+/// and the shared clock of the time integrator survives a non-uniform
+/// temperature with keys `E_i / h_i`. The factor is the thermal-activation
+/// form of the design note, section 2.3 \[textbook\].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TemperatureScaling {
+    /// No claim. The default; always safe. The integrator keeps one hazard
+    /// per cell, or refuses, when the temperature is not uniform.
+    General,
+    /// `rate(d, T) / rate(d, T') = exp[(E_a / k_B)(1/T' − 1/T)]` for every
+    /// drive `d` in the validity range and every `T, T' > 0`.
+    Arrhenius {
+        /// `E_a`, J. A constant of the law: it may not depend on the drive.
+        /// `0.0` means the law reads no temperature.
+        activation_energy: f64,
+    },
+}
+
+impl TemperatureScaling {
+    /// The weight `h = exp[(E_a / k_B)(1/T_ref − 1/T)]` of a cell at
+    /// `temperature` (K) against the clock at `reference` (K), computed from
+    /// the declared `E_a`, never from a rate ratio (which can be `0/0`, for
+    /// example hydrogen release at zero current). `None` for
+    /// [`TemperatureScaling::General`].
+    ///
+    /// A cell at `temperature == reference` gets exactly `1.0` (the
+    /// exponent is `0.0`), and so does every cell when `E_a = 0`. The result
+    /// may overflow to infinity or underflow to zero at extreme
+    /// temperatures; the caller checks it.
+    ///
+    /// ```
+    /// use frenkel::kinetics::TemperatureScaling;
+    ///
+    /// let s = TemperatureScaling::Arrhenius { activation_energy: 0.0 };
+    /// assert_eq!(s.weight(300.0, 450.0), Some(1.0));
+    /// assert_eq!(TemperatureScaling::General.weight(300.0, 450.0), None);
+    /// ```
+    #[must_use]
+    pub fn weight(self, reference: f64, temperature: f64) -> Option<f64> {
+        match self {
+            Self::General => None,
+            Self::Arrhenius { activation_energy } => {
+                if activation_energy == 0.0 {
+                    return Some(1.0);
+                }
+                let x =
+                    activation_energy / BOLTZMANN.value() * (1.0 / reference - 1.0 / temperature);
+                Some(x.exp())
+            }
+        }
+    }
+}
+
+/// The rate of every cell under one drive, with each cell's own temperature:
+/// cell `i` reads `drive` with [`Drive::temperature`] replaced by
+/// `temperatures[i]`. `None` where the temperature is `None` (a cell that is
+/// not dielectric, for example a heat sink).
+///
+/// This is how a per-cell temperature enters a rate law (issue #66): no new
+/// input, one [`Drive`] per cell, and the law's own temperature dependence.
+///
+/// # Errors
+///
+/// [`MissingDrive`] if `drive` lacks an entry the law reads (checked once).
+pub fn cell_rates(
+    law: &dyn GenerationRate,
+    drive: &Drive,
+    temperatures: &[Option<f64>],
+) -> Result<Vec<Option<f64>>, MissingDrive> {
+    law.drive_kind().check(drive)?;
+    Ok(temperatures
+        .iter()
+        .map(|t| {
+            t.map(|temperature| {
+                law.rate(&Drive {
+                    temperature,
+                    ..*drive
+                })
+            })
+        })
+        .collect())
 }
 
 /// A drive or device quantity a rate law reads or is limited in.
@@ -525,6 +625,19 @@ pub trait GenerationRate: Send + Sync {
         FieldScaling::General
     }
 
+    /// How the rate responds when a cell's temperature changes, other drive
+    /// entries fixed (see [`TemperatureScaling`]).
+    ///
+    /// Provided, so a law that makes no claim keeps the default
+    /// [`TemperatureScaling::General`]. A separate statement from
+    /// [`GenerationRate::is_separable`], which is not changed. A law whose
+    /// activation energy depends on the field or the current (the
+    /// thermochemical E model, `ΔH(E) = ΔH₀ − p_eff E`) keeps the default:
+    /// its ratio between two temperatures changes with the drive.
+    fn temperature_scaling(&self) -> TemperatureScaling {
+        TemperatureScaling::General
+    }
+
     /// The law's parameters, each with value, unit, source and uncertainty.
     /// The absolute scale `λ_ref` is among them, `assumed` until calibrated
     /// (note, section 3).
@@ -668,6 +781,137 @@ mod tests {
                 law.name()
             );
         }
+    }
+
+    /// Temperatures of the grid on which [`assert_declared_temperature_scaling`]
+    /// checks a declaration, K. Illustrative, `assumed`.
+    pub(crate) const TEMPERATURE_GRID: [f64; 6] = [250.0, 300.0, 350.0, 413.15, 500.0, 700.0];
+
+    /// Checks a declared [`TemperatureScaling::Arrhenius`] against the law
+    /// itself: for every drive in `drives` and every pair `T, T'` of
+    /// [`TEMPERATURE_GRID`], `rate(d, T) / rate(d, T') = exp[(E_a/k)(1/T' −
+    /// 1/T)]` to 1e-12 relative, wherever `rate(d, T')` is non-zero, and the
+    /// rate is zero at `T` wherever it is zero at `T'`. The temperature of
+    /// each drive is ignored. Panics for a law that declares
+    /// [`TemperatureScaling::General`], and for a false declaration.
+    pub(crate) fn assert_declared_temperature_scaling(law: &dyn GenerationRate, drives: &[Drive]) {
+        let scaling = law.temperature_scaling();
+        let TemperatureScaling::Arrhenius { activation_energy } = scaling else {
+            panic!("{} declares no Arrhenius temperature scaling", law.name());
+        };
+        assert!(
+            activation_energy.is_finite(),
+            "{}: E_a not finite",
+            law.name()
+        );
+        let mut checked = 0;
+        for d in drives {
+            law.drive_kind()
+                .check(d)
+                .expect("drive carries the law's entries");
+            let at = |t: f64| {
+                law.rate(&Drive {
+                    temperature: t,
+                    ..*d
+                })
+            };
+            for &t in &TEMPERATURE_GRID {
+                for &t_prime in &TEMPERATURE_GRID {
+                    let (r, r_prime) = (at(t), at(t_prime));
+                    if r_prime == 0.0 {
+                        assert_eq!(
+                            r,
+                            0.0,
+                            "{}: zero at {t_prime} K but not at {t} K",
+                            law.name()
+                        );
+                        continue;
+                    }
+                    // The weight of a cell at T against a clock at T'.
+                    let want = scaling.weight(t_prime, t).expect("Arrhenius");
+                    let got = r / r_prime;
+                    assert!(
+                        (got - want).abs() <= 1e-12 * want,
+                        "{}: rate({t} K) / rate({t_prime} K) = {got}, declared {want}",
+                        law.name()
+                    );
+                    checked += 1;
+                }
+            }
+        }
+        assert!(
+            checked > 0,
+            "{}: every rate on the grid is zero",
+            law.name()
+        );
+    }
+
+    #[test]
+    fn arrhenius_weight_is_the_formula_and_exactly_one_at_the_reference() {
+        let e_a = 1.0e-19; // J, assumed
+        let s = TemperatureScaling::Arrhenius {
+            activation_energy: e_a,
+        };
+        for t in TEMPERATURE_GRID {
+            assert_eq!(s.weight(t, t), Some(1.0));
+        }
+        let k = BOLTZMANN.value();
+        let want = (e_a / k * (1.0 / 300.0 - 1.0 / 400.0)).exp();
+        let got = s.weight(300.0, 400.0).unwrap();
+        assert!((got - want).abs() <= 1e-15 * want);
+        assert!(got > 1.0, "a hotter cell is faster for E_a > 0");
+        assert_eq!(TemperatureScaling::General.weight(300.0, 400.0), None);
+        assert_eq!(
+            CurrentStub.temperature_scaling(),
+            TemperatureScaling::General
+        );
+    }
+
+    /// The field stub with a false temperature declaration: its rate reads
+    /// no temperature, so any `E_a > 0` is wrong.
+    struct FalselyArrhenius(FieldStub);
+
+    impl GenerationRate for FalselyArrhenius {
+        fn name(&self) -> &'static str {
+            "falsely-arrhenius"
+        }
+        fn drive_kind(&self) -> DriveKind {
+            self.0.drive_kind()
+        }
+        fn rate(&self, drive: &Drive) -> f64 {
+            self.0.rate(drive)
+        }
+        fn is_separable(&self) -> bool {
+            true
+        }
+        fn temperature_scaling(&self) -> TemperatureScaling {
+            TemperatureScaling::Arrhenius {
+                activation_energy: 1.0e-19,
+            }
+        }
+        fn parameters(&self) -> &[NamedParameter] {
+            self.0.parameters()
+        }
+        fn validity(&self) -> Validity {
+            self.0.validity()
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "declared")]
+    fn a_false_temperature_declaration_fails_the_helper() {
+        let law = FalselyArrhenius(FieldStub::new());
+        assert_declared_temperature_scaling(&law, &[Drive::new(300.0).with_field(1.0e9)]);
+    }
+
+    #[test]
+    fn cell_rates_reads_each_cells_temperature() {
+        let law = FieldStub::new();
+        let drive = Drive::new(300.0).with_field(2.0e9);
+        let rates = cell_rates(&law, &drive, &[Some(300.0), None, Some(400.0)]).unwrap();
+        assert_eq!(rates, [Some(16.0), None, Some(16.0)]);
+        let err = cell_rates(&CurrentStub, &drive, &[Some(300.0)]).unwrap_err();
+        assert_eq!(err.quantity, Quantity::Voltage);
     }
 
     #[test]

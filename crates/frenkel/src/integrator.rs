@@ -106,6 +106,56 @@
 //! until calibration (M6; design note section 3).
 //! [`SampleResult::time_calibrated`] records this per result.
 //!
+//! # Per-cell temperature (issue #66)
+//!
+//! [`Problem::with_temperatures`] gives every cell its own static
+//! temperature `T_i` (for example a steady field from
+//! [`crate::thermal::field::HeatField::steady`], mapped onto the lattice by
+//! [`crate::thermal::coupling`]). Cell `i` then reads the stress's drive with
+//! [`Drive::temperature`] replaced by `T_i`; the stress's own temperature is
+//! not read except as the reference `T_ref` below. Design:
+//! `docs/design/m2-kinetics.md`, section 5.4. Three cases, chosen once, in
+//! [`Problem::with_temperatures`], never silently:
+//!
+//! - **Uniform** (every `T_i` equal): the clock is the uniform rate at that
+//!   temperature, `T_ref = T_i`, and nothing else changes. At the stress's own
+//!   temperature the result is bit-identical to the run without a field.
+//! - **Weighted shared clock**, a law that declares
+//!   [`TemperatureScaling::Arrhenius`]: the rate of cell `i` is `h_i g(t)`
+//!   with `g` the rate at `T_ref` (the stress's temperature at `t = 0`) and
+//!   the static weight `h_i = exp[(E_a/k_B)(1/T_ref − 1/T_i)]`
+//!   ([`TemperatureScaling::weight`]). Cell `i` fires when the shared
+//!   hazard reaches the key `κ_i = E_i / h_i`; events are the order of
+//!   `(κ_i, i)` and `t_BD = Γ⁻¹(κ_(k))`, still one root solve per sample on
+//!   the time-change path, and the next-reaction path still rescales every
+//!   cell in O(1) by changing `g`. This holds for a state-dependent stress
+//!   too, because the weights do not depend on the defects. The field is
+//!   validated (and every weight checked to be a positive finite `f64`)
+//!   once per [`Problem`], which borrows the array and stays `Copy`; the
+//!   weights are then recomputed once per sample by the same formula (one
+//!   `exp` per cell, cheaper than the sort of the keys), so they have the
+//!   same bits in every sample and on every thread. A weight of `1` everywhere (`E_a = 0`, a
+//!   law that reads no temperature) gives `κ_i = E_i` exactly.
+//! - **Per-cell hazards**, a [`TemperatureScaling::General`] law (the
+//!   thermochemical E model, whose activation energy depends on the field)
+//!   under a stress that is piecewise constant and not state-dependent
+//!   ([`Path::PerCellHazards`]): the cells are independent, so each vacant
+//!   cell keeps its own unconsumed hazard `E_i − H_i`. On each stress segment
+//!   every vacant cell gets its rate `r_i`, its firing time
+//!   `t + (E_i − H_i)/r_i` is ordered by `(time, cell)`, and at the
+//!   breakpoint `H_i += r_i Δt` (Gibson and Bruck's rescaling applied to
+//!   every cell). This costs `K` rate evaluations and a sort of the cells
+//!   that fire per segment, and three `K`-long arrays per sample.
+//! - A `General` law under a non-uniform field with a ramp or a
+//!   state-dependent stress would change every cell's rate at every instant
+//!   or every event. That is refused with
+//!   [`IntegratorError::NonUniformTemperature`], not approximated.
+//!
+//! Validity is checked with the lowest and the highest `T_i` in place of the
+//! drive's temperature (the laws are monotone in `T` between them), at the
+//! same points as without a field, and each quantity is still reported once
+//! per sample.
+//!
 //! # Parallelism and determinism
 //!
 //! [`run`] maps samples in parallel, exactly as [`crate::percolation::run`]
@@ -116,7 +166,9 @@
 
 use std::fmt;
 
-use crate::kinetics::{Drive, GenerationRate, MissingDrive, OutOfRange, Validity};
+use crate::kinetics::{
+    Drive, GenerationRate, MissingDrive, OutOfRange, TemperatureScaling, Validity,
+};
 use crate::lattice::{Lattice, NeighbourRule};
 use crate::numerics::quadrature::panel_edges;
 use crate::numerics::{bisect, GaussLegendre};
@@ -319,6 +371,10 @@ pub enum Path {
     TimeChange,
     /// Next-reaction loop with rate updates at each drive change.
     NextReaction,
+    /// One unconsumed hazard per cell, for a law without a temperature
+    /// scaling under a non-uniform temperature (module documentation,
+    /// "Per-cell temperature").
+    PerCellHazards,
 }
 
 /// Why a [`Problem`] or a [`run`] was refused.
@@ -337,6 +393,34 @@ pub enum IntegratorError {
         /// Number of samples asked for.
         count: u64,
     },
+    /// The temperature field does not have one entry per lattice cell.
+    TemperatureCount {
+        /// Cells in the lattice.
+        expected: usize,
+        /// Entries given.
+        found: usize,
+    },
+    /// A temperature (K) is not finite and positive. `cell` is `None` for
+    /// the stress's own temperature, the reference of the shared clock.
+    BadTemperature {
+        /// The cell, or `None` for the reference.
+        cell: Option<u32>,
+        /// The value.
+        value: f64,
+    },
+    /// The Arrhenius weight of a cell overflows to infinity or underflows
+    /// to zero: its temperature is too far from the reference for `f64`.
+    WeightOutOfRange {
+        /// The cell.
+        cell: u32,
+        /// Its temperature, K.
+        temperature: f64,
+    },
+    /// The law declares no temperature scaling, the temperature is not
+    /// uniform, and the stress is state-dependent or not piecewise
+    /// constant, so every cell's rate would change at every event or
+    /// instant. Not approximated (module documentation).
+    NonUniformTemperature,
 }
 
 impl fmt::Display for IntegratorError {
@@ -351,6 +435,30 @@ impl fmt::Display for IntegratorError {
                 count: *count,
             }
             .fmt(f),
+            Self::TemperatureCount { expected, found } => {
+                write!(f, "{found} temperatures for {expected} cells")
+            }
+            Self::BadTemperature {
+                cell: Some(c),
+                value,
+            } => {
+                write!(
+                    f,
+                    "temperature {value} K of cell {c} is not finite and positive"
+                )
+            }
+            Self::BadTemperature { cell: None, value } => write!(
+                f,
+                "reference temperature {value} K of the stress is not finite and positive"
+            ),
+            Self::WeightOutOfRange { cell, temperature } => write!(
+                f,
+                "Arrhenius weight of cell {cell} at {temperature} K is outside the range of f64"
+            ),
+            Self::NonUniformTemperature => f.write_str(
+                "a law without a temperature scaling under a non-uniform temperature needs a \
+                 piecewise-constant stress that is not state-dependent",
+            ),
         }
     }
 }
@@ -363,8 +471,54 @@ impl From<MissingDrive> for IntegratorError {
     }
 }
 
+/// The per-cell temperature of a [`Problem`] (module documentation,
+/// "Per-cell temperature"), validated once per problem. It borrows the
+/// caller's array so that [`Problem`] stays `Copy`.
+#[derive(Clone, Copy)]
+struct Thermal<'a> {
+    /// `T_i`, K, one per lattice cell.
+    temperatures: &'a [f64],
+    /// `T_ref`, K: the temperature at which the shared clock `g` is
+    /// evaluated.
+    reference: f64,
+    /// The lowest and highest `T_i`, K, for the validity checks.
+    min: f64,
+    max: f64,
+    /// The declared scaling when the weights `h_i` are not all exactly `1`;
+    /// `None` otherwise. Every weight was checked to be a positive finite
+    /// `f64` in [`Problem::with_temperatures`].
+    weighted: Option<TemperatureScaling>,
+}
+
+impl fmt::Debug for Thermal<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Thermal")
+            .field("cells", &self.temperatures.len())
+            .field("reference", &self.reference)
+            .field("min", &self.min)
+            .field("max", &self.max)
+            .field("weighted", &self.weighted)
+            .finish()
+    }
+}
+
+impl Thermal<'_> {
+    /// `h_i` of every cell, in cell order, or `None` when all are `1`. The
+    /// same formula and inputs every call, so the same bits.
+    fn weights(&self) -> Option<Vec<f64>> {
+        let scaling = self.weighted?;
+        Some(
+            self.temperatures
+                .iter()
+                .map(|&t| scaling.weight(self.reference, t).expect("Arrhenius"))
+                .collect(),
+        )
+    }
+}
+
 /// A law under a stress on a lattice: everything a sample needs except the
-/// seed and sample index.
+/// seed and sample index. A per-cell temperature field
+/// ([`Problem::with_temperatures`]) is borrowed, not copied.
 #[derive(Clone, Copy)]
 pub struct Problem<'a> {
     lattice: Lattice,
@@ -373,6 +527,7 @@ pub struct Problem<'a> {
     stress: &'a dyn Stress,
     cumulative: Option<Cumulative<'a>>,
     path: Path,
+    thermal: Option<Thermal<'a>>,
 }
 
 impl fmt::Debug for Problem<'_> {
@@ -383,6 +538,7 @@ impl fmt::Debug for Problem<'_> {
             .field("law", &self.law.name())
             .field("closed_form_cumulative", &self.cumulative.is_some())
             .field("path", &self.path)
+            .field("thermal", &self.thermal)
             .finish()
     }
 }
@@ -421,7 +577,105 @@ impl<'a> Problem<'a> {
             stress,
             cumulative: None,
             path,
+            thermal: None,
         })
+    }
+
+    /// Gives every cell its own static temperature, K, one entry per lattice
+    /// cell in lattice order, and picks the case of the module documentation
+    /// ("Per-cell temperature"): uniform, weighted shared clock, or
+    /// [`Path::PerCellHazards`].
+    ///
+    /// The reference `T_ref` of the weighted clock is the stress's
+    /// temperature at `t = 0`; for a uniform field it is the field's value.
+    /// A closed form set with [`Problem::with_cumulative`] must be `Γ` at
+    /// [`Problem::reference_temperature`].
+    ///
+    /// # Errors
+    ///
+    /// [`IntegratorError::TemperatureCount`] for the wrong length,
+    /// [`IntegratorError::BadTemperature`] for a value (or a stress
+    /// temperature, when it is used as the reference) that is not finite
+    /// and positive, [`IntegratorError::WeightOutOfRange`] for a weight
+    /// that is not a positive finite `f64`, and
+    /// [`IntegratorError::NonUniformTemperature`] for the refused case.
+    pub fn with_temperatures(mut self, temperatures: &'a [f64]) -> Result<Self, IntegratorError> {
+        let cells = self.lattice.cell_count() as usize;
+        if temperatures.len() != cells {
+            return Err(IntegratorError::TemperatureCount {
+                expected: cells,
+                found: temperatures.len(),
+            });
+        }
+        let cell_id = |i: usize| u32::try_from(i).expect("lattice cells fit u32");
+        let positive = |t: f64| t.is_finite() && t > 0.0;
+        if let Some(i) = temperatures.iter().position(|&t| !positive(t)) {
+            return Err(IntegratorError::BadTemperature {
+                cell: Some(cell_id(i)),
+                value: temperatures[i],
+            });
+        }
+        let min = temperatures.iter().copied().fold(f64::INFINITY, f64::min);
+        let max = temperatures.iter().copied().fold(0.0, f64::max);
+        let mut thermal = Thermal {
+            temperatures,
+            reference: min,
+            min,
+            max,
+            weighted: None,
+        };
+        if min != max {
+            let reference = self.stress.drive_at(0.0, &[]).temperature;
+            if !positive(reference) {
+                return Err(IntegratorError::BadTemperature {
+                    cell: None,
+                    value: reference,
+                });
+            }
+            thermal.reference = reference;
+            let scaling = self.law.temperature_scaling();
+            if scaling == TemperatureScaling::General {
+                if self.stress.is_state_dependent() || !self.stress.is_piecewise_constant() {
+                    return Err(IntegratorError::NonUniformTemperature);
+                }
+                self.path = Path::PerCellHazards;
+            } else {
+                let mut all_one = true;
+                for (i, &t) in temperatures.iter().enumerate() {
+                    let h = scaling.weight(reference, t).expect("Arrhenius");
+                    if !(h.is_finite() && h > 0.0) {
+                        return Err(IntegratorError::WeightOutOfRange {
+                            cell: cell_id(i),
+                            temperature: t,
+                        });
+                    }
+                    all_one &= h == 1.0;
+                }
+                if !all_one {
+                    thermal.weighted = Some(scaling);
+                }
+            }
+        }
+        self.thermal = Some(thermal);
+        Ok(self)
+    }
+
+    /// The temperature (K) at which the shared clock `g(t)` is evaluated:
+    /// `None` without a temperature field (the stress's own temperature is
+    /// used), otherwise `T_ref` of [`Problem::with_temperatures`].
+    #[must_use]
+    pub fn reference_temperature(&self) -> Option<f64> {
+        self.thermal.map(|t| t.reference)
+    }
+
+    /// The Arrhenius weights `h_i` of the weighted shared clock, in cell
+    /// order, or `None` when there are none (no field, a uniform field,
+    /// every weight `1`, or [`Path::PerCellHazards`]). Computed on each call
+    /// from the declared activation energy; the integrator computes the same
+    /// values once per sample.
+    #[must_use]
+    pub fn weights(&self) -> Option<Vec<f64>> {
+        self.thermal.and_then(|t| t.weights())
     }
 
     /// Uses the closed form `gamma(t) = ∫₀ᵗ rate(drive(t')) dt'` instead of
@@ -488,20 +742,47 @@ pub struct SampleResult {
 struct Report {
     validity: Validity,
     found: Vec<OutOfRange>,
+    /// The lowest and highest cell temperature, checked in place of the
+    /// drive's own when a temperature field is set.
+    temperatures: Option<(f64, f64)>,
 }
 
 impl Report {
-    fn new(validity: Validity, lattice: &Lattice) -> Self {
+    fn new(validity: Validity, lattice: &Lattice, temperatures: Option<(f64, f64)>) -> Self {
         let found = validity
             .check_thickness(lattice.thickness().value())
             .into_iter()
             .collect();
-        Self { validity, found }
+        Self {
+            validity,
+            found,
+            temperatures,
+        }
     }
 
     /// Runs [`Validity::check`], which allocates. Called once per drive
-    /// change (see the module documentation).
+    /// change (see the module documentation); with a temperature field,
+    /// once at the lowest and, if different, once at the highest cell
+    /// temperature.
     fn check(&mut self, drive: &Drive) {
+        match self.temperatures {
+            None => self.record(drive),
+            Some((lo, hi)) => {
+                self.record(&Drive {
+                    temperature: lo,
+                    ..*drive
+                });
+                if hi != lo {
+                    self.record(&Drive {
+                        temperature: hi,
+                        ..*drive
+                    });
+                }
+            }
+        }
+    }
+
+    fn record(&mut self, drive: &Drive) {
         for o in self.validity.check(drive) {
             if !self.found.iter().any(|f| f.quantity == o.quantity) {
                 self.found.push(o);
@@ -630,9 +911,24 @@ fn integrate_sample<V: Fn(u32) -> f64>(
         stress,
         cumulative,
         path,
+        thermal,
     } = *problem;
-    let order = sorted_variates(lattice.cell_count(), variates);
-    let mut report = Report::new(law.validity(), &lattice);
+    // The drive of the shared clock: the stress's drive at `T_ref` with a
+    // temperature field, the stress's drive itself without one (unchanged,
+    // so a run without a field is bit-identical to before #66).
+    let clock = |d: Drive| match thermal {
+        Some(th) => Drive {
+            temperature: th.reference,
+            ..d
+        },
+        None => d,
+    };
+    // Keys of the shared clock: `E_i`, or `E_i / h_i` with weights.
+    let order = || match thermal.and_then(|th| th.weights()) {
+        None => sorted_variates(lattice.cell_count(), &variates),
+        Some(h) => sorted_variates(lattice.cell_count(), |c| variates(c) / h[c as usize]),
+    };
+    let mut report = Report::new(law.validity(), &lattice, thermal.map(|th| (th.min, th.max)));
     let mut detector = Detector::new(lattice, rule);
     let breakpoints = stress.breakpoints();
     let end = stress.end_time();
@@ -651,7 +947,8 @@ fn integrate_sample<V: Fn(u32) -> f64>(
 
     match path {
         Path::TimeChange => {
-            let g = |t: f64| law.rate(&stress.drive(t, 0));
+            let order = order();
+            let g = |t: f64| law.rate(&clock(stress.drive(t, 0)));
             let gamma = |t: f64| match cumulative {
                 Some(c) => c(t),
                 None => integrate(gl, breakpoints, t, g),
@@ -721,6 +1018,7 @@ fn integrate_sample<V: Fn(u32) -> f64>(
             }
         }
         Path::NextReaction => {
+            let order = order();
             let mut t = 0.0_f64;
             let mut h = 0.0_f64; // consumed hazard, shared by every vacant cell
             let mut q = 0.0_f64;
@@ -741,7 +1039,7 @@ fn integrate_sample<V: Fn(u32) -> f64>(
             };
             // Drive change: one validity check and one rate evaluation.
             report.check(&drive);
-            let mut r = law.rate(&drive);
+            let mut r = law.rate(&clock(drive));
             let mut j = drive.current_density.unwrap_or(0.0);
             'events: for &(e, cell) in &order {
                 // Advance H to E_i, crossing breakpoints as needed.
@@ -750,7 +1048,9 @@ fn integrate_sample<V: Fn(u32) -> f64>(
                     let need = (e - h).max(0.0);
                     if r > 0.0 {
                         let dt = need / r;
-                        if t + dt <= barrier {
+                        // An infinite key (weight underflow is refused, but
+                        // `E_i / h_i` may still overflow) never fires.
+                        if dt.is_finite() && t + dt <= barrier {
                             t += dt;
                             q += j * dt;
                             h = e;
@@ -784,7 +1084,7 @@ fn integrate_sample<V: Fn(u32) -> f64>(
                     if d != drive {
                         drive = d;
                         report.check(&drive);
-                        r = law.rate(&drive);
+                        r = law.rate(&clock(drive));
                         j = drive.current_density.unwrap_or(0.0);
                     }
                 }
@@ -817,16 +1117,113 @@ fn integrate_sample<V: Fn(u32) -> f64>(
                         // only the common rate changes.
                         drive = d;
                         report.check(&drive);
-                        r = law.rate(&drive);
+                        r = law.rate(&clock(drive));
                         j = drive.current_density.unwrap_or(0.0);
                     }
                 }
             }
             result.defects = n;
         }
+        Path::PerCellHazards => {
+            let temperatures = thermal
+                .expect("the per-cell path is set with a temperature field")
+                .temperatures;
+            per_cell_hazards(
+                stress,
+                law,
+                temperatures,
+                &variates,
+                &mut detector,
+                &mut report,
+                &mut result,
+                events,
+            );
+        }
     }
     result.out_of_range = report.found;
     result
+}
+
+/// [`Path::PerCellHazards`]: one unconsumed hazard `E_i − H_i` per vacant
+/// cell, advanced segment by segment (module documentation, "Per-cell
+/// temperature"). The stress is piecewise constant and not state-dependent,
+/// so within a segment every cell's rate is fixed and the cells that fire
+/// there are taken in `(time, cell)` order.
+#[allow(clippy::too_many_arguments)]
+fn per_cell_hazards<V: Fn(u32) -> f64>(
+    stress: &dyn Stress,
+    law: &dyn GenerationRate,
+    temperatures: &[f64],
+    variates: &V,
+    detector: &mut Detector,
+    report: &mut Report,
+    result: &mut SampleResult,
+    mut events: Option<&mut Vec<Event>>,
+) {
+    let end = stress.end_time();
+    let has_current = stress.drive_at(0.0, &[]).current_density.is_some();
+    let cells = temperatures.len();
+    let cell_id = |i: usize| u32::try_from(i).expect("lattice cells fit u32");
+    // Unconsumed hazard of each cell; NaN once the cell is a defect.
+    let mut left: Vec<f64> = (0..cells).map(|c| variates(cell_id(c))).collect();
+    let mut rates = vec![0.0_f64; cells];
+    let mut firing: Vec<(f64, u32)> = Vec::new();
+    let mut next_bp = stress.breakpoints().iter().copied().filter(|&b| b > 0.0);
+    let (mut t, mut q, mut n) = (0.0_f64, 0.0_f64, 0_u32);
+    loop {
+        let drive = stress.drive(t, 0);
+        report.check(&drive);
+        let j = drive.current_density.unwrap_or(0.0);
+        let barrier = next_bp.next().unwrap_or(f64::INFINITY).min(end);
+        firing.clear();
+        for (c, (&temperature, rate)) in temperatures.iter().zip(&mut rates).enumerate() {
+            if left[c].is_nan() {
+                continue;
+            }
+            *rate = law.rate(&Drive {
+                temperature,
+                ..drive
+            });
+            if *rate > 0.0 {
+                let tau = t + left[c] / *rate;
+                if tau.is_finite() && tau <= barrier {
+                    firing.push((tau, cell_id(c)));
+                }
+            }
+        }
+        firing.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        for &(tau, cell) in &firing {
+            left[cell as usize] = f64::NAN;
+            n += 1;
+            if let Some(ev) = events.as_deref_mut() {
+                ev.push(Event { time: tau, cell });
+            }
+            if detector.add(cell) {
+                result.t_bd = Some(tau);
+                result.last_defect = Some(cell);
+                if has_current {
+                    result.q_bd = Some(q + j * (tau - t));
+                }
+                result.defects = n;
+                return;
+            }
+        }
+        if barrier >= end {
+            if barrier.is_finite() {
+                report.check(&stress.drive(barrier, 0));
+            }
+            result.defects = n;
+            return;
+        }
+        let dt = barrier - t;
+        for (l, &r) in left.iter_mut().zip(&rates) {
+            if !l.is_nan() {
+                *l = (*l - r * dt).max(0.0);
+            }
+        }
+        q += j * dt;
+        t = barrier;
+    }
 }
 
 fn gauss_legendre() -> GaussLegendre {

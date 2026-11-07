@@ -352,6 +352,33 @@ Differences from the sketch:
   Separability there also needs `rate(c·E) = h(c)·rate(E)`; M3 extends the
   trait with that as its own statement and does not reinterpret this flag.
 
+**Per-cell temperature (#66).** A static temperature per cell (from the M5
+heat field, `thermal::field`) needs no new input: `Drive::temperature` is
+already the cell's temperature. The caller builds one `Drive` per cell
+(`kinetics::cell_rates`, `thermal::coupling::LatticeOnGrid::rates`) and the
+law's own temperature dependence gives the activation. Whether the shared
+clock of section 5.2 survives is a separate statement, the sibling of M3's
+`FieldScaling`: the provided method `temperature_scaling()` returns
+`TemperatureScaling::General` (no claim, the default) or
+`TemperatureScaling::Arrhenius { activation_energy }`, meaning
+`rate(d, T) / rate(d, T') = exp[(E_a/k_B)(1/T' − 1/T)]` for every drive `d`.
+The weight of cell `i` against the clock at `T_ref` is then
+`h_i = exp[(E_a/k_B)(1/T_ref − 1/T_i)]`, computed from the declared `E_a`
+(never from a rate ratio, which is `0/0` for hydrogen release at `J = 0`),
+and exactly `1` for `T_i = T_ref` or `E_a = 0`. A test helper checks every
+declaration against the law over a grid of drives and temperatures to 1e-12
+and fails for a false one. `is_separable` is unchanged.
+
+| Law | Uniform `T` (M2) | Non-uniform static `T` | Declared |
+|---|---|---|---|
+| 1/E | separable | shared clock, `h_i = 1` (no `T` term) | `Arrhenius { 0 }` |
+| Hydrogen release | not separable (reads `J`) | shared clock on the next-reaction path, `h_i = 1`; every cell away from 413.15 K is reported out of range | `Arrhenius { 0 }` |
+| Power law | separable | shared clock, `h_i = exp[(E_a/k_B)(1/T_ref − 1/T_i)]` (constant `n`, one `E_a`) | `Arrhenius { E_a }` |
+| Thermochemical E | separable | **no** shared clock: `ΔH(E) = ΔH₀ − p_eff E`, so `rate_i/rate_j` changes with `E(t)` | `General` |
+
+A law whose `E_a` depends on the field or the current keeps `General`, the
+safe side. How the integrator uses the declaration is section 5.4.
+
 ## 5. Time integration
 
 ### 5.1 Decision
@@ -400,6 +427,54 @@ integration issue.
   integrated in event order inside one sample, which is fixed.
 - The test: the same seed gives bit-identical `t_BD`/`Q_BD` on 1, 2 and 8
   threads, as lindhard's determinism test does.
+
+### 5.4 Per-cell temperature (#66)
+
+`Problem::with_temperatures(&[T_i])` gives each lattice cell a static
+temperature. Cell `i` reads the stress's drive with its temperature replaced
+by `T_i`. Three cases, chosen once per problem and never silently:
+
+1. **Uniform `T`, or an `Arrhenius` law.** The rate of cell `i` is
+   `h_i g(t)`, with `g` the rate at `T_ref` (the field's value if uniform,
+   else the stress's temperature at `t = 0`) and the static weight `h_i` of
+   section 4. Cell `i` fires when the shared hazard reaches the key
+   `κ_i = E_i / h_i`; events are ordered by `(κ_i, i)` and
+   `t_BD = Γ⁻¹(κ_(k))`, still one root solve per sample. The next-reaction
+   path keeps one clock `H` and O(1) rescaling, because the weights do not
+   change at events, so a state-dependent stress is allowed. With `h ≡ 1`
+   the code path is that of section 5.2 and the results are bit-identical
+   (tested, including a field at the stress temperature).
+2. **`General` law, non-uniform `T`, piecewise-constant stress that is not
+   state-dependent.** The cells are independent, so each keeps its own
+   unconsumed hazard `E_i − H_i`. On each segment every vacant cell's rate
+   `r_i` is evaluated once, its firing time `t + (E_i − H_i)/r_i` is ordered
+   by `(time, cell)`, and at the breakpoint `H_i += r_i Δt` for every
+   vacant cell (Gibson and Bruck's rescaling applied to all cells). Cost:
+   `K` rate evaluations per segment and three `K`-long arrays per sample,
+   about 1.1 GB at the `K ≈ 4.7·10⁷` of section 5.2 (estimate); segments are
+   few.
+3. **`General` law, non-uniform `T`, and a ramp or a state-dependent
+   stress.** Every instant or every event would change every cell's rate,
+   O(K) per event. Refused with `IntegratorError::NonUniformTemperature`,
+   not approximated. A per-cell time change `τ_i = Γ_i⁻¹(E_i)` for ramps
+   and a lagged update for state-dependent stress are follow-ups.
+
+Validity is checked with the lowest and the highest `T_i` in place of the
+drive's temperature, at the same points as before, and each quantity is
+reported once per sample. A weight that overflows or underflows `f64` is
+the typed error `WeightOutOfRange`, never `inf` or `0`. Determinism: the
+heat solve is sequential, the field is validated once per problem and the
+weights are recomputed per sample by the same formula (so `Problem` stays a
+`Copy` type that borrows the array; one `exp` per cell costs less than the
+sort of the keys), and ties break by `(key, cell)`; the chain is bit-identical on 1, 2 and 8
+threads (`tests/integrator_thermal_determinism.rs`).
+
+Per-cell **fields** (M3, `FieldScaling::PowerLaw`) would enter the same
+weight slot as `h_i = h_E,i · h_T,i`; the integrator does not read a field
+map yet, so only the temperature weight exists. Joule-power feedback, which
+makes `T_i` depend on the defects and so changes every weight at every
+event, is out of scope here (`docs/design/m5-thermal.md`, "Coupling to the
+rate laws").
 
 ## 6. Stress modes
 

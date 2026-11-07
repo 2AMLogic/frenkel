@@ -90,6 +90,7 @@
 //! assert!((s.temperature - 300.0 - 1.0e-5 * s.resistance).abs() < 1e-9);
 //! ```
 
+pub mod coupling;
 pub mod field;
 
 use crate::parameter::{Parameter, Source, UnitMismatch};
