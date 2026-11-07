@@ -207,6 +207,11 @@ pub enum NoLimit {
     /// The damage at the top of the bracket is still below `Γ_F`: no bias
     /// in the bracket fails `F` within the budget.
     BracketTop,
+    /// [`rate`] capped the top of the E model's bracket at the model's own
+    /// field limit, and either the damage there is still below `Γ_F` or the
+    /// cap lies at or below the bottom of the bracket. The model cannot be
+    /// used to a rating within its stated validity.
+    FieldLimit,
     /// The damage at the bottom of the bracket already exceeds `Γ_F`: the
     /// target cannot be met.
     BracketBottom,
@@ -723,11 +728,25 @@ pub fn rate_law(
 /// [`Bracket::DEFAULT`], with its top capped for the E model at the field
 /// limit `ΔH₀ / p_eff` of [`ThermochemicalE::model_validity`].
 ///
+/// The anchored laws are fixed at `comparison::OXIDE_THICKNESS` and
+/// `comparison::TEMPERATURE`, which is what makes every law's
+/// `d ln λ / d ln V` the sourced `n = 44` at the reference. A request at any
+/// other oxide thickness or temperature is refused; use [`rate_law`] with
+/// laws built for that oxide and temperature.
+///
 /// # Errors
 ///
-/// As [`rate_law`].
+/// [`RatingError::Parameter`] when the request's thickness or temperature
+/// differs from the anchored values; otherwise as [`rate_law`].
 pub fn rate(request: &Request<'_>) -> Result<[Rating; 4], RatingError> {
     validate(request)?;
+    if request.oxide_thickness != comparison::OXIDE_THICKNESS.value()
+        || request.temperature != comparison::TEMPERATURE.value()
+    {
+        return Err(RatingError::Parameter(
+            "rate() uses the #31 anchored laws, fixed at comparison::OXIDE_THICKNESS and TEMPERATURE; use rate_law with laws built for this oxide and temperature",
+        ));
+    }
     let laws = AnchoredLaws::new(request.reference.voltage);
     let peak = shape(
         request.schedule,
@@ -736,6 +755,7 @@ pub fn rate(request: &Request<'_>) -> Result<[Rating; 4], RatingError> {
     )?
     .peak;
     let one = |law: Law| -> Result<Rating, RatingError> {
+        let mut capped = false;
         let (damage, bracket) = match law {
             Law::ThermochemicalE => {
                 let e = laws.e_model();
@@ -744,6 +764,15 @@ pub fn rate(request: &Request<'_>) -> Result<[Rating; 4], RatingError> {
                     .field
                     .max
                     .map_or(S_MAX, |e_max| e_max * request.oxide_thickness / peak);
+                if cap <= S_MIN {
+                    return Ok(Rating {
+                        law,
+                        limit: Limit::NoLimit(NoLimit::FieldLimit),
+                        out_of_range: Vec::new(),
+                        bounds_read: law.bounds_read(),
+                    });
+                }
+                capped = cap < S_MAX;
                 (
                     Damage::ThermochemicalE(e),
                     Bracket {
@@ -758,9 +787,13 @@ pub fn rate(request: &Request<'_>) -> Result<[Rating; 4], RatingError> {
             }
         };
         let outcome = rate_law(request, damage, bracket)?;
+        let limit = match outcome.limit {
+            Limit::NoLimit(NoLimit::BracketTop) if capped => Limit::NoLimit(NoLimit::FieldLimit),
+            other => other,
+        };
         Ok(Rating {
             law,
-            limit: outcome.limit,
+            limit,
             out_of_range: outcome.out_of_range,
             bounds_read: law.bounds_read(),
         })
@@ -885,6 +918,7 @@ fn cell(rating: &Rating) -> String {
     let mut s = match rating.limit {
         Limit::Found { peak_bias, .. } => format!("{peak_bias:.BIAS_DECIMALS$}"),
         Limit::NoLimit(NoLimit::BracketTop) => "no limit (bracket top)".to_string(),
+        Limit::NoLimit(NoLimit::FieldLimit) => "no limit (E-model field limit)".to_string(),
         Limit::NoLimit(NoLimit::BracketBottom) => "unreachable (bracket bottom)".to_string(),
     };
     if !rating.out_of_range.is_empty() {

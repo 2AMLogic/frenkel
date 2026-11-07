@@ -601,7 +601,8 @@ for all segments are assumed. A bracket with no root is a typed "no limit",
 never a clamp, and validity is flagged at the rated peak bias. As built
 (2.67 nm, 140 °C, assumed reference 3.0 V / 1e4 s / 1e-12 m² / 0.5, rated
 1e-8 m² at `F` = 1e-6, `β` = 1.7, 1 s to ten years), the #31 ordering
-reappears reversed: E rates lowest, 1/E highest, the power law between, with
+carries over (the shortest-lifetime law, E, rates lowest; 1/E highest; the
+power law between), with
 a spread from 0.02 V at 1 s to 0.57 V at ten years.
 
 ## 8. Implementation issues

@@ -335,8 +335,16 @@ fn bracket_top_and_bottom_are_typed() {
     let short = Schedule::constant_voltage(1.0, 1.0e-6).unwrap();
     let r = rate(&request(&short, REF.area, REF.fraction, 1.7)).unwrap();
     let e = of(&r, Law::ThermochemicalE);
-    assert_eq!(e.limit, Limit::NoLimit(NoLimit::BracketTop));
+    assert_eq!(e.limit, Limit::NoLimit(NoLimit::FieldLimit));
     assert!(e.out_of_range.is_empty());
+    // A peak so large that the E-model field cap lies below the bracket:
+    // typed, not a parameter error.
+    let huge = Schedule::constant_voltage(1.0e5, 1.0).unwrap();
+    let rh = rate(&request(&huge, REF.area, REF.fraction, 1.7)).unwrap();
+    assert_eq!(
+        of(&rh, Law::ThermochemicalE).limit,
+        Limit::NoLimit(NoLimit::FieldLimit)
+    );
     assert!(of(&r, Law::PowerLaw).limit.peak_bias().is_some());
     // A narrow bracket for the power law.
     let laws = AnchoredLaws::new(REF.voltage);
@@ -357,6 +365,24 @@ fn bracket_top_and_bottom_are_typed() {
             "{law:?}"
         );
     }
+}
+
+#[test]
+fn rate_refuses_a_thickness_or_temperature_off_the_anchor() {
+    let s = Schedule::constant_voltage(1.0, 10.0).unwrap();
+    let ok = request(&s, 1e-9, 1e-3, 1.7);
+    assert!(rate(&ok).is_ok());
+    let param = |r: Result<[Rating; 4], RatingError>| {
+        assert!(matches!(r, Err(RatingError::Parameter(_))), "{r:?}");
+    };
+    param(rate(&Request {
+        oxide_thickness: OXIDE_THICKNESS.value() * 1.1,
+        ..ok
+    }));
+    param(rate(&Request {
+        temperature: TEMPERATURE.value() + 10.0,
+        ..ok
+    }));
 }
 
 #[test]

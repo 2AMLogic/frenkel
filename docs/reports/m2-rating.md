@@ -106,10 +106,11 @@ Rated peak bias (V) per law; **OUT** marks a value outside the law's `Validity` 
 
 ## 5. Reading the table
 
-- The ordering of #31 reappears reversed. In #31 the E model gives the
-  shortest `t_use / t_stress`, 1/E the longest and the power law between.
-  Here, below the reference damage, the E model rates the lowest bias, 1/E
-  the highest and the power law between, at every budget.
+- The #31 ordering carries over, as consistency requires. In #31 the E
+  model gives the shortest `t_use / t_stress` and 1/E the longest, with the
+  power law between. A shorter-lifetime law must be rated at a lower bias,
+  so here, below the reference damage, the E model rates the lowest bias,
+  1/E the highest and the power law between, at every budget.
 - The spread grows with the distance from the reference: 0.02 V at 1 s,
   0.57 V at ten years. Up to 1e6 s every rating lies inside every read
   bound; from 1e7 s the power law and hydrogen release extrapolate below

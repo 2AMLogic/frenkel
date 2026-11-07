@@ -40,7 +40,7 @@ All notable changes to this project are recorded here. The format follows
   cancels). Root find by `numerics::bisect` on the log of the bias scale;
   `Γ` from the #61 closed forms (power law, E model) or fixed-order
   Gauss–Legendre (1/E, hydrogen release); linear damage summation, stated.
-  A bracket with no root is `NoLimit::{BracketTop, BracketBottom}`; validity
+  A bracket with no root is `NoLimit::{BracketTop, FieldLimit, BracketBottom}`; validity
   is flagged, never clamped; bad input is a typed `RatingError`. Report
   `docs/reports/m2-rating.md` and `examples/m2_rating.rs`.
 - M5 verification (#33): `tests/m5_published_trends.rs` checks the
