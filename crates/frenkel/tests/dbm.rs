@@ -532,3 +532,64 @@ fn invalid_specs_are_refused_with_typed_errors() {
     s.conductors[0].voltage = Parameter::new(1.0, "mV", Source::Assumed, None);
     assert!(matches!(run(&s, 0, 0), Err(DbmError::WrongUnit(_))));
 }
+
+/// FNV-1a (64-bit) over the slice-1 part of a record: stop reason, steps,
+/// grown cells, contacts and the chosen fields by bit pattern. A fixed
+/// fingerprint, not a cryptographic hash.
+fn fingerprint(hash: &mut u64, rec: &frenkel::dbm::DbmRecord) {
+    let mut eat = |x: u64| {
+        for b in x.to_le_bytes() {
+            *hash ^= u64::from(b);
+            *hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    for b in format!("{:?}", rec.stop).bytes() {
+        eat(u64::from(b));
+    }
+    eat(u64::from(rec.steps));
+    for &g in &rec.grown {
+        eat(u64::from(g));
+    }
+    for e in &rec.chosen_field {
+        eat(e.to_bits());
+    }
+    for c in &rec.contacts {
+        eat(u64::from(c.conductor));
+        eat(u64::from(c.step));
+    }
+}
+
+/// The slice-1 fingerprint of every spec and seed above, recorded on `main`
+/// at `ea34bd7` (before issue #178). `Channel::Ideal` with no budget must
+/// reproduce it bit for bit.
+const SLICE_1_FINGERPRINT: u64 = 0xc06d_9592_fb51_30f8;
+
+#[test]
+fn ideal_mode_records_are_bit_identical_to_slice_1() {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    let mut eat = |spec: &DbmSpec, samples: u32| {
+        for s in 0..samples {
+            fingerprint(&mut hash, &run(spec, SEED, s).unwrap());
+        }
+    };
+    for e in [0.0, 1.0, 64.0, 1.0e4] {
+        eat(&point_over_plane(e), 300);
+    }
+    for (len, steps) in [(6, 50), (6, 2), (6, 4), (8, 50)] {
+        eat(&line(len, steps), 1);
+    }
+    let mut s = line(8, 50);
+    s.threshold = Some(field(0.99 / (7.0 * H)));
+    eat(&s, 1);
+    eat(&screened_pocket(0.0), 300);
+    eat(&pocket_only(), 50);
+    let mut s = two_on_one_step();
+    eat(&s, 1);
+    s.stop_on = StopSet::Only(vec![2]);
+    eat(&s, 1);
+    let mut s = along_a_rail();
+    eat(&s, 1);
+    s.stop_on = StopSet::Only(vec![2]);
+    eat(&s, 1);
+    assert_eq!(hash, SLICE_1_FINGERPRINT, "{hash:#018x}");
+}

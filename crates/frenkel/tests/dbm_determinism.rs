@@ -99,3 +99,36 @@ fn a_fixed_seed_and_sample_repeat_and_different_samples_differ() {
     assert!(others.iter().all(|k| k.2 != a.grown), "a sample repeated");
     assert_ne!(key(&run(&spec, SEED + 1, 3).unwrap()), key(&a), "seed");
 }
+
+/// The radial records of samples `0..SAMPLES` (seed `SEED`) and of sample 3
+/// at `SEED + 1`, as bit patterns, recorded on `main` at `ea34bd7` (before
+/// issue #178): FNV-1a (64-bit) over stop, steps, grown cells, contacts and
+/// chosen-field bits. `Channel::Ideal` with no budget must reproduce it.
+const SLICE_1_FINGERPRINT: u64 = 0x1e23_e295_e05d_cc69;
+
+#[test]
+fn ideal_mode_records_are_bit_identical_to_slice_1() {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    let mut eat = |x: u64| {
+        for b in x.to_le_bytes() {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    };
+    let spec = radial();
+    let mut recs = records();
+    recs.push(run(&spec, SEED + 1, 3).unwrap());
+    for r in &recs {
+        for b in format!("{:?}", r.stop).bytes() {
+            eat(u64::from(b));
+        }
+        eat(u64::from(r.steps));
+        r.grown.iter().for_each(|&g| eat(u64::from(g)));
+        r.chosen_field.iter().for_each(|e| eat(e.to_bits()));
+        for c in &r.contacts {
+            eat(u64::from(c.conductor));
+            eat(u64::from(c.step));
+        }
+    }
+    assert_eq!(hash, SLICE_1_FINGERPRINT, "{hash:#018x}");
+}
