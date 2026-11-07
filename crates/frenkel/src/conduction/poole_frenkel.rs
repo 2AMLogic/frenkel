@@ -46,7 +46,9 @@
 //! `V < 0`: the electrode at `z = 0`), and `J(−V) = J(V)`. No integral is
 //! taken along `z`, so no cathode-origin coordinate is needed.
 
-use crate::conduction::{ColumnDefect, Conduction, ConductionError, PotentialProfile};
+use crate::conduction::{
+    positive_parameter, ColumnDefect, Conduction, ConductionError, PotentialProfile,
+};
 use crate::constants;
 use crate::parameter::{Parameter, Source};
 
@@ -91,26 +93,6 @@ pub struct PooleFrenkel {
     lowering: Lowering,
 }
 
-fn check(
-    p: Parameter,
-    unit: &'static str,
-    name: &'static str,
-) -> Result<Parameter, ConductionError> {
-    if p.unit() != unit {
-        return Err(ConductionError::WrongUnit {
-            expected: unit,
-            found: p.unit(),
-        });
-    }
-    if p.value() <= 0.0 {
-        return Err(ConductionError::InvalidParameter {
-            name,
-            value: p.value(),
-        });
-    }
-    Ok(p)
-}
-
 impl PooleFrenkel {
     /// Builds the mechanism.
     ///
@@ -130,9 +112,13 @@ impl PooleFrenkel {
         lowering: Lowering,
     ) -> Result<Self, ConductionError> {
         Ok(Self {
-            trap_depth: check(trap_depth, "J", "trap_depth")?,
-            optical_permittivity: check(optical_permittivity, "1", "optical_permittivity")?,
-            mobility_dos: check(mobility_dos, "1/(V m s)", "mobility_dos")?,
+            trap_depth: positive_parameter(trap_depth, "J", "trap_depth")?,
+            optical_permittivity: positive_parameter(
+                optical_permittivity,
+                "1",
+                "optical_permittivity",
+            )?,
+            mobility_dos: positive_parameter(mobility_dos, "1/(V m s)", "mobility_dos")?,
             lowering,
         })
     }
@@ -225,6 +211,7 @@ impl Conduction for PooleFrenkel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parameter::UnitMismatch;
 
     const Q: f64 = constants::ELEMENTARY_CHARGE.value();
 
@@ -250,7 +237,10 @@ mod tests {
         );
         assert!(matches!(
             bad_unit,
-            Err(ConductionError::WrongUnit { expected: "J", .. })
+            Err(ConductionError::WrongUnit(UnitMismatch {
+                expected: "J",
+                ..
+            }))
         ));
         let bad_value = PooleFrenkel::new(
             Parameter::new(1e-19, "J", Source::Assumed, None),

@@ -55,7 +55,11 @@
 //! The model assumes a thin filament, `a << t_ox`. [`thin_filament`] reports
 //! when `a / t_ox` reaches a ratio the caller chooses; there is no hidden
 //! threshold. [`LumpedSpot`] attaches that report to every result rather than
-//! computing silently. Invalid input (non-finite or non-positive geometry,
+//! computing silently. The second limit of the note, a transient slow against
+//! the radial diffusion time `t_ox^2 / alpha_th`, is reported by
+//! [`slow_transient`] from the caller's `tau`, `t_ox`, thermal diffusivity
+//! `alpha_th` and minimum ratio; it is not wired into [`LumpedSpot`], whose
+//! results already expose `time_constant`. Invalid input (non-finite or non-positive geometry,
 //! conductivity or heat capacity, `a >= b`, negative power or time) is a
 //! [`ThermalError`], never a panic or a NaN.
 //!
@@ -88,7 +92,7 @@
 
 pub mod field;
 
-use crate::parameter::{Parameter, Source};
+use crate::parameter::{Parameter, Source, UnitMismatch};
 use std::f64::consts::PI;
 use std::fmt;
 
@@ -115,14 +119,7 @@ pub enum ThermalError {
     /// `ln(b / a)` is not positive.
     RadiusNotBelowOuter,
     /// A [`Parameter`] carries a different unit label from the one required.
-    WrongUnit {
-        /// Which parameter.
-        name: &'static str,
-        /// The unit required.
-        expected: &'static str,
-        /// The unit the parameter carries.
-        found: &'static str,
-    },
+    WrongUnit(UnitMismatch),
     /// The inputs are valid but the result overflows `f64`.
     Overflow(&'static str),
 }
@@ -136,11 +133,7 @@ impl fmt::Display for ThermalError {
             Self::RadiusNotBelowOuter => {
                 f.write_str("filament radius a must be below the outer radius b")
             }
-            Self::WrongUnit {
-                name,
-                expected,
-                found,
-            } => write!(f, "{name} must be in {expected}, found {found}"),
+            Self::WrongUnit(e) => fmt::Display::fmt(&e, f),
             Self::Overflow(n) => write!(f, "{n} overflows"),
         }
     }
@@ -148,7 +141,13 @@ impl fmt::Display for ThermalError {
 
 impl std::error::Error for ThermalError {}
 
-fn finite(name: &'static str, x: f64) -> Result<f64, ThermalError> {
+impl From<UnitMismatch> for ThermalError {
+    fn from(e: UnitMismatch) -> Self {
+        Self::WrongUnit(e)
+    }
+}
+
+pub(crate) fn finite(name: &'static str, x: f64) -> Result<f64, ThermalError> {
     if x.is_finite() {
         Ok(x)
     } else {
@@ -156,7 +155,7 @@ fn finite(name: &'static str, x: f64) -> Result<f64, ThermalError> {
     }
 }
 
-fn positive(name: &'static str, x: f64) -> Result<f64, ThermalError> {
+pub(crate) fn positive(name: &'static str, x: f64) -> Result<f64, ThermalError> {
     finite(name, x)?;
     if x > 0.0 {
         Ok(x)
@@ -165,7 +164,7 @@ fn positive(name: &'static str, x: f64) -> Result<f64, ThermalError> {
     }
 }
 
-fn non_negative(name: &'static str, x: f64) -> Result<f64, ThermalError> {
+pub(crate) fn non_negative(name: &'static str, x: f64) -> Result<f64, ThermalError> {
     finite(name, x)?;
     if x >= 0.0 {
         Ok(x)
@@ -377,11 +376,22 @@ pub fn transient_temperature(
     Ok(t_steady + (t_initial - t_steady) * w)
 }
 
-/// Whether the thin-filament assumption holds.
+/// Whether the validity limits of option A hold.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Validity {
     /// `a / t_ox` is below the caller's ratio.
     ThinFilament,
+    /// `tau / (t_ox^2 / alpha_th)` is at or above the caller's minimum: the
+    /// transient is slow against radial diffusion (see [`slow_transient`]).
+    SlowTransient,
+    /// `tau / (t_ox^2 / alpha_th)` is below the caller's minimum: the
+    /// transient is not slow against radial diffusion, so the lumped
+    /// first-order model is outside its stated validity
+    /// (`docs/design/m5-thermal.md` section 3, "Validity limits").
+    TransientTooFast {
+        /// The ratio `tau / (t_ox^2 / alpha_th)`.
+        ratio: f64,
+    },
     /// `a / t_ox` has reached the caller's ratio: the spot is no longer a thin
     /// filament and the lumped resistance is outside its stated validity
     /// (`docs/design/m5-thermal.md` section 3, "Validity limits").
@@ -392,10 +402,10 @@ pub enum Validity {
 }
 
 impl Validity {
-    /// True for [`Validity::ThinFilament`].
+    /// True for [`Validity::ThinFilament`] and [`Validity::SlowTransient`].
     #[must_use]
     pub const fn is_valid(&self) -> bool {
-        matches!(self, Self::ThinFilament)
+        matches!(self, Self::ThinFilament | Self::SlowTransient)
     }
 }
 
@@ -419,6 +429,43 @@ pub fn thin_filament(a: f64, t_ox: f64, max_ratio: f64) -> Result<Validity, Ther
         Ok(Validity::ThinFilament)
     } else {
         Ok(Validity::FilamentTooWide { ratio })
+    }
+}
+
+/// Checks that the transient is slow against radial heat diffusion: reports
+/// [`Validity::TransientTooFast`] when `tau / (t_ox^2 / alpha_th) < min_ratio`.
+///
+/// The radial diffusion time across the film is `t_diff = t_ox^2 / alpha_th`,
+/// with `alpha_th = kappa / (rho c)` the film's *thermal* diffusivity in m^2/s
+/// (not the atomic diffusivity of the growth law). `tau = R_th C_th` is the
+/// thermal time constant of [`time_constant`]. Option A of
+/// `docs/design/m5-thermal.md` (section 3, "Validity limits") needs `tau` large
+/// against `t_diff`; the threshold is a design choice of that note, not a
+/// paper claim. `alpha_th` and `min_ratio` are the caller's; no default is set
+/// here. A ratio exactly at `min_ratio` is valid, so the flag fires only below
+/// it.
+///
+/// # Errors
+///
+/// [`ThermalError::NotFinite`] or [`ThermalError::NotPositive`] for an input
+/// that is not a positive finite number; [`ThermalError::Overflow`] if the
+/// diffusion time or the ratio overflows.
+pub fn slow_transient(
+    tau: f64,
+    t_ox: f64,
+    alpha_th: f64,
+    min_ratio: f64,
+) -> Result<Validity, ThermalError> {
+    positive("tau", tau)?;
+    positive("t_ox", t_ox)?;
+    positive("alpha_th", alpha_th)?;
+    positive("min_ratio", min_ratio)?;
+    let t_diff = result("t_diff", t_ox * t_ox / alpha_th)?;
+    let ratio = result("ratio", tau / t_diff)?;
+    if ratio < min_ratio {
+        Ok(Validity::TransientTooFast { ratio })
+    } else {
+        Ok(Validity::SlowTransient)
     }
 }
 
@@ -473,21 +520,6 @@ pub struct LumpedSpot {
     max_ratio: f64,
 }
 
-fn check_parameter(
-    name: &'static str,
-    p: &Parameter,
-    unit: &'static str,
-) -> Result<f64, ThermalError> {
-    if p.unit() != unit {
-        return Err(ThermalError::WrongUnit {
-            name,
-            expected: unit,
-            found: p.unit(),
-        });
-    }
-    positive(name, p.value())
-}
-
 impl LumpedSpot {
     /// Builds the model.
     ///
@@ -508,14 +540,20 @@ impl LumpedSpot {
         heat_capacity: Parameter,
         max_ratio: f64,
     ) -> Result<Self, ThermalError> {
-        check_parameter("kappa", &kappa, CONDUCTIVITY_UNIT)?;
+        positive("kappa", kappa.expect_unit("kappa", CONDUCTIVITY_UNIT)?)?;
         if let FilmPath::Cylindrical { outer_radius } = &film {
-            check_parameter("b", outer_radius, LENGTH_UNIT)?;
+            positive("b", outer_radius.expect_unit("b", LENGTH_UNIT)?)?;
         }
         if let Some(e) = &electrodes {
-            check_parameter("kappa_el", &e.kappa_el, CONDUCTIVITY_UNIT)?;
+            positive(
+                "kappa_el",
+                e.kappa_el.expect_unit("kappa_el", CONDUCTIVITY_UNIT)?,
+            )?;
         }
-        check_parameter("c_th", &heat_capacity, HEAT_CAPACITY_UNIT)?;
+        positive(
+            "c_th",
+            heat_capacity.expect_unit("c_th", HEAT_CAPACITY_UNIT)?,
+        )?;
         positive("max_ratio", max_ratio)?;
         Ok(Self {
             kappa,
@@ -901,6 +939,70 @@ mod tests {
             .is_valid());
     }
 
+    #[test]
+    fn slow_transient_flag() {
+        // t_diff = (10e-9)^2 / 1e-6 = 1e-10 s.
+        let t_diff = T_OX * T_OX / 1.0e-6;
+        assert_eq!(
+            slow_transient(100.0 * t_diff, T_OX, 1.0e-6, 10.0).unwrap(),
+            Validity::SlowTransient
+        );
+        let v = slow_transient(0.5 * t_diff, T_OX, 1.0e-6, 10.0).unwrap();
+        assert!(matches!(v, Validity::TransientTooFast { ratio } if close(ratio, 0.5, 1e-12)));
+        assert!(!v.is_valid());
+        // Exactly at the threshold is valid.
+        assert_eq!(
+            slow_transient(4.0, 1.0, 1.0, 4.0).unwrap(),
+            Validity::SlowTransient
+        );
+        assert!(Validity::SlowTransient.is_valid());
+        assert_eq!(
+            slow_transient(3.0, 1.0, 1.0, 4.0).unwrap(),
+            Validity::TransientTooFast { ratio: 3.0 }
+        );
+    }
+
+    #[test]
+    fn slow_transient_invalid_inputs() {
+        use ThermalError::*;
+        assert_eq!(slow_transient(0.0, 1.0, 1.0, 1.0), Err(NotPositive("tau")));
+        assert_eq!(slow_transient(-1.0, 1.0, 1.0, 1.0), Err(NotPositive("tau")));
+        assert_eq!(
+            slow_transient(f64::NAN, 1.0, 1.0, 1.0),
+            Err(NotFinite("tau"))
+        );
+        assert_eq!(
+            slow_transient(1.0, f64::INFINITY, 1.0, 1.0),
+            Err(NotFinite("t_ox"))
+        );
+        assert_eq!(slow_transient(1.0, 0.0, 1.0, 1.0), Err(NotPositive("t_ox")));
+        assert_eq!(
+            slow_transient(1.0, 1.0, -1.0, 1.0),
+            Err(NotPositive("alpha_th"))
+        );
+        assert_eq!(
+            slow_transient(1.0, 1.0, f64::NAN, 1.0),
+            Err(NotFinite("alpha_th"))
+        );
+        assert_eq!(
+            slow_transient(1.0, 1.0, 1.0, 0.0),
+            Err(NotPositive("min_ratio"))
+        );
+        assert_eq!(
+            slow_transient(1.0, 1.0, 1.0, f64::INFINITY),
+            Err(NotFinite("min_ratio"))
+        );
+        // Valid inputs whose result overflows are an error, not inf or NaN.
+        assert_eq!(
+            slow_transient(1.0, 1e200, 1e-200, 1.0),
+            Err(Overflow("t_diff"))
+        );
+        assert_eq!(
+            slow_transient(1e300, 1e-200, 1.0, 1.0),
+            Err(Overflow("ratio"))
+        );
+    }
+
     /// Test plan item 7: each invalid-input class has its error.
     #[test]
     fn invalid_inputs_are_errors() {
@@ -971,11 +1073,11 @@ mod tests {
         let wrong = Parameter::new(1.1, "W/mK", Source::Assumed, None);
         assert_eq!(
             LumpedSpot::new(wrong, FilmPath::Spherical, None, HEAT_CAPACITY_ASSUMED, 0.5),
-            Err(ThermalError::WrongUnit {
+            Err(ThermalError::WrongUnit(UnitMismatch {
                 name: "kappa",
                 expected: CONDUCTIVITY_UNIT,
                 found: "W/mK"
-            })
+            }))
         );
         let b_wrong = Parameter::new(5.0, "nm", Source::Assumed, None);
         assert!(matches!(
@@ -988,7 +1090,7 @@ mod tests {
                 HEAT_CAPACITY_ASSUMED,
                 0.5
             ),
-            Err(ThermalError::WrongUnit { name: "b", .. })
+            Err(ThermalError::WrongUnit(UnitMismatch { name: "b", .. }))
         ));
         let neg_c = Parameter::new(-1.0, HEAT_CAPACITY_UNIT, Source::Assumed, None);
         assert_eq!(
@@ -1029,13 +1131,13 @@ mod tests {
             "kappa must be positive"
         );
         assert_eq!(
-            ThermalError::WrongUnit {
+            ThermalError::WrongUnit(UnitMismatch {
                 name: "b",
                 expected: "m",
                 found: "nm"
-            }
+            })
             .to_string(),
-            "b must be in m, found nm"
+            "b: unit is \"nm\", expected \"m\""
         );
     }
 

@@ -29,7 +29,7 @@ use frenkel::conduction::{
 use frenkel::constants::{BOLTZMANN, ELECTRON_MASS, ELEMENTARY_CHARGE, HBAR};
 use frenkel::fields::{solve_stack_uncharged, Layer};
 use frenkel::numerics::GaussLegendre;
-use frenkel::parameter::{Parameter, Source};
+use frenkel::parameter::{Parameter, Source, UnitMismatch};
 
 const Q: f64 = ELEMENTARY_CHARGE.value();
 const M0: f64 = ELECTRON_MASS.value();
@@ -883,7 +883,7 @@ fn bad_parameters_are_refused() {
     let ok_m = Parameter::new(M0, "kg", Source::Assumed, None);
     assert!(matches!(
         DirectTunnelling::new(Parameter::new(5.0, "eV", Source::Assumed, None), ok_m),
-        Err(ConductionError::WrongUnit { .. })
+        Err(ConductionError::WrongUnit(UnitMismatch { .. }))
     ));
     assert!(matches!(
         DirectTunnelling::new(Parameter::new(-1e-19, "J", Source::Assumed, None), ok_m),

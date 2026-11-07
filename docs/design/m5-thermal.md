@@ -175,7 +175,9 @@ For steady radial conduction in a film of conductivity `kappa` and thickness
 so a film-only spot has `T_spot = T0 + P R_film`. The outer radius `b` stands
 for where the electrodes and the lateral extent make the temperature `T0`. It
 is not measured. It is `assumed`, with `b` of the order of `t_ox` as the first
-choice, and the implementation reports sensitivity to it.
+choice. The implementation adds no sensitivity report: `film_resistance` takes
+`b` as an argument, so a caller bounds its effect by evaluating it at `b`
+scaled by factors of their choice.
 
 A second path takes heat from the ends of the filament into each electrode. For
 a small isothermal contact disc of radius `a` on a half-space of conductivity
@@ -212,8 +214,14 @@ capacity of the heated volume, `assumed` from bulk volumetric heat capacity.
 ### Validity limits (checked in the verification plan)
 
 - Option A is valid when `a << t_ox` and the transient is slow against the
-  radial diffusion time `t_ox^2 / D`. Once `a` approaches `t_ox` the geometry is
-  no longer a thin filament, and the model must refuse or flag the state.
+  radial diffusion time `t_ox^2 / alpha_th`, where `alpha_th = kappa / (rho c)`
+  is the film's *thermal* diffusivity (m^2/s), not the atomic diffusivity `D`
+  of the growth law in sections 2.1 and 4. Once `a` approaches `t_ox` the
+  geometry is no longer a thin filament, and the model must refuse or flag the
+  state. The code flags both limits: `thin_filament` for `a / t_ox`, and
+  `slow_transient` for `tau / (t_ox^2 / alpha_th)` with `tau = R_th C_th`.
+  Both thresholds are the caller's; the limits are design choices of this
+  note, not paper claims.
 - Thin-film `kappa` is lower than bulk. It is a parameter, `assumed` until
   sourced, never a default silently taken from a bulk table.
 - Electron transport in a few-nm spot is not diffusive heating, and where the
@@ -516,17 +524,17 @@ No parameter is sourced to a closed or copyleft simulator.
 Reference curves are computed from the published formulas or cited
 measurements, never from simulator output.
 
-| Mechanism | Published trend or exact result to reproduce |
-|---|---|
-| Lumped thermal resistance | Exact textbook values of `R_film = ln(b/a)/(2 pi kappa t_ox)` and `R_disc = 1/(4 kappa_el a)`, and of their parallel combination in section 3, including each limit (one path alone). The spherical form `1/(2 pi kappa t_ox)` equals `R_film` at `ln(b/a) = 1` |
-| Transient | Exponential approach to `T0 + P R_th` with time constant `R_th C_th` |
-| Circuit and current | With constant `alpha`, `I(t)` equals Eq. M of section 2 (this note's derivation from Miranda et al. 2011 Eq. 1 and its circuit) to tolerance, and `P_BD` rises to a maximum and falls to zero as `G_BD` grows |
-| Growth law | `d ln I_BD / dt = alpha` with `alpha` as in section 4; the sign of `g` for `E_a > k_B T`; order of `dI_BD/dt` in the ranges Palumbo et al. 2014 report |
-| Thermal conductivity effect | At matched thickness and voltage, the film with `kappa` about 1 W/m K grows faster than the one with about 30 W/m K, and two films of similar `kappa` and thickness give nearly the same rate (Palumbo et al. 2014, Fig. 4 trend; no digitised numbers from the figure) |
-| Compliance | Saturation current equals `G_S V` as `G_BD` grows without limit; with the stop criterion, a lower compliance current gives a higher `R_spot,final`. This second trend is the model's own, and #33 must cite a published source for it or record that none was found (section 2.2) |
-| Regime | Residual time grows as stress voltage falls, and a single rule covers all regimes (Suñé and Wu 2005). Progressive growth only below the runaway current and melting temperature, flagged otherwise (Palumbo et al. 2014) |
-| Low-power limit | No growth when `P` is zero |
-| Validity | The model flags `a` approaching `t_ox`, `T_spot` approaching melting, and `I_BD` above the runaway level |
+| Mechanism | Published trend or exact result to reproduce | Covered by (test) |
+|---|---|---|
+| Lumped thermal resistance | Exact textbook values of `R_film = ln(b/a)/(2 pi kappa t_ox)` and `R_disc = 1/(4 kappa_el a)`, and of their parallel combination in section 3, including each limit (one path alone). The spherical form `1/(2 pi kappa t_ox)` equals `R_film` at `ln(b/a) = 1` | `thermal.rs`: `film_and_disc_match_closed_form`, `parallel_combination_and_limits`, `spherical_is_film_at_ln_ratio_one` |
+| Transient | Exponential approach to `T0 + P R_th` with time constant `R_th C_th` | `thermal.rs`: `transient_is_the_exact_exponential` |
+| Circuit and current | With constant `alpha`, `I(t)` equals Eq. M of section 2 (this note's derivation from Miranda et al. 2011 Eq. 1 and its circuit) to tolerance, and `P_BD` rises to a maximum and falls to zero as `G_BD` grows | `growth.rs`: `constant_alpha_reproduces_eq_m`, `spot_power_rises_to_a_maximum_then_falls_to_zero`; through M4's circuit: `tests/compliance.rs` `adapter_matches_eq_m_with_leakage`, `tests/m5_published_trends.rs` `series_resistor_spot_power_peaks_at_the_matched_load` (peak at `V^2 / (4 R_s)`) |
+| Growth law | `d ln I_BD / dt = alpha` with `alpha` as in section 4; the sign of `g` for `E_a > k_B T`; order of `dI_BD/dt` in the ranges Palumbo et al. 2014 report | `growth.rs`: `alpha_matches_the_formula`, `feedback_exponent_matches_a_finite_difference`; direction against `T_spot` and `V_spot`: `tests/m5_published_trends.rs` `growth_rate_rises_with_spot_temperature`, `growth_rate_rises_with_spot_voltage` |
+| Thermal conductivity effect | At matched thickness and voltage, the film with `kappa` about 1 W/m K grows faster than the one with about 30 W/m K, and two films of similar `kappa` and thickness give nearly the same rate (Palumbo et al. 2014, Fig. 4 trend; no digitised numbers from the figure) | `thermal.rs`: `spherical_model_reproduces_palumbo_eq6`, `lower_kappa_runs_hotter`; through the chain to `alpha`: `tests/m5_published_trends.rs` `lower_film_conductivity_grows_faster_and_equal_conductivity_grows_equally` |
+| Compliance | Saturation current equals `G_S V` as `G_BD` grows without limit; with the stop criterion, a lower compliance current gives a higher `R_spot,final`. This second trend is the model's own; #33 found a published direction and no gate-oxide magnitude (`docs/literature/m5-compliance-trend.md`) | `tests/compliance.rs`: `series_resistor_final_resistance_matches_ohms_law`, `current_clamp_final_resistance_is_v_spot_over_i_c`, the two trend tests; `tests/m5_published_trends.rs`: `clamped_trajectory_carries_the_clamp_current_at_every_sample`, `lower_compliance_gives_higher_final_resistance_as_published` (direction found in `docs/literature/m5-compliance-trend.md`) |
+| Regime | Residual time grows as stress voltage falls, and a single rule covers all regimes (Suñé and Wu 2005). Progressive growth only below the runaway current and melting temperature, flagged otherwise (Palumbo et al. 2014) | `growth.rs`: `residual_time_to_failure_grows_as_stress_voltage_falls`, `classifier_separates_the_three_regimes`, `low_voltage_stays_soft_with_the_same_rule`; through M4's circuit: `tests/m5_published_trends.rs` `residual_time_rises_as_voltage_falls_through_the_m4_circuit`, `sweep_is_bit_identical_on_1_2_and_8_threads` |
+| Low-power limit | No growth when `P` is zero | `growth.rs`: `no_power_no_growth`; `tests/compliance.rs`: `lower_clamp_current_gives_higher_final_resistance` (2 uA, stop at index 0) |
+| Validity | The model flags `a` approaching `t_ox`, `T_spot` approaching melting, and `I_BD` above the runaway level | `growth.rs`: `flags_fire_at_the_caller_set_limits`; `thermal.rs`: `thin_filament_flag` |
 
 ## 9. Implementation issues
 
@@ -539,9 +547,15 @@ clamp solve of its own.
 ## 10. Open questions
 
 1. A published, numeric trend for final spot resistance against compliance
-   current. None of the three papers read states one (section 2.2). The
-   Lombardo 2005 review (not reachable here) and its references are the first
-   place to look. If access is the obstacle, an operator can supply the paper.
+   current. **Direction resolved, magnitude still open** (#33,
+   `docs/literature/m5-compliance-trend.md`): Stathis 2002 states for gate
+   oxides that a lower current limit leaves lower post-breakdown conduction,
+   without numbers; the one numeric form found, `R = V_C / I_C` with `V_C`
+   about 0.5 V (Ielmini 2016), is for resistive-switching cells. The model
+   agrees in direction. A gate-oxide measurement at several compliance
+   currents (first candidate: Linder et al., VLSI 2000, behind the Stathis
+   statement; then the Lombardo 2005 review) would settle the magnitude. If
+   access is the obstacle, an operator can supply the paper.
 2. Typeset check of Palumbo et al. 2014, Eq. (3) (section 0), and the reading of
    its fit parameters against the paper's own figure and table, in #27.
 3. Thin-film thermal conductivity and the effective outer radius `b`.

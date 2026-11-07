@@ -5,19 +5,26 @@
 
 #![forbid(unsafe_code)]
 
+pub mod comparison;
+pub mod compliance;
 pub mod conduction;
 pub mod constants;
 pub mod fieldmap;
 pub mod fields;
+pub mod growth;
+pub mod integrator;
 pub mod kinetics;
 pub mod lattice;
 pub mod numerics;
 pub mod parameter;
 pub mod percolation;
+pub mod rating;
 pub mod rng;
 pub mod stats;
+pub mod stress;
 pub mod testing;
 pub mod thermal;
+pub mod validation;
 
 /// Returns the crate version string, as set in the workspace manifest.
 ///

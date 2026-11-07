@@ -51,6 +51,12 @@ The cell-based percolation model of oxide breakdown.
 analytic cell-based model (Suñé 2001) within statistical error, and agrees
 with the measured trend cited in `docs/data-provenance.md`.
 
+**Status (issue #7):** validated against the column-spanning model derived in
+`docs/validation/percolation.md` (bounds and identities hold at every sweep
+point; slope departures explained or listed as open) and against the measured
+β(t_ox) trend (implied `a0` 0.20–4.4 nm with sourced `m`). Not marked done:
+Suñé 2001 is still [unchecked], so agreement with it cannot be claimed.
+
 ## M2 — Defect-generation kinetics and TDDB
 
 From a defect density to a time.

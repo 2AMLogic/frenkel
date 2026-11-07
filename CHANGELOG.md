@@ -5,6 +5,32 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Parameter unit checks (#146): one shared `Parameter::expect_unit` and
+  `parameter::UnitMismatch { name, expected, found }` replace eight private
+  helpers. The `WrongUnit` variants of `ConductionError`, `QpcError`,
+  `StackError`, `GrowthError` and `ThermalError` are now `WrongUnit(UnitMismatch)`
+  (each error implements `From<UnitMismatch>`); `ConductionError::WrongUnit`
+  now also names the parameter. The `Display` text of the growth and thermal
+  variants changed to the common `name: unit is "x", expected "y"` form.
+
+### Fixed
+
+- `StackIv::solve` (#148): the bracketed solves on `V_c` now stop on a
+  tolerance relative to the root (`numerics::bisect_rel`, new; `bisect`
+  delegates to it with `rtol = 0` and is unchanged), with an absolute floor
+  `SOLVE_ABSOLUTE_FLOOR`. A current-driven root far below `v_max` (about
+  1e-10 of it or less) is no longer misreported as `StackError::NoRoot`.
+- Validity at a stress breakpoint (#141): the separable path now also checks
+  the left limit of each breakpoint, through the new `Stress::drive_before`
+  (default: `drive`), and of the stop time. `ScheduledStress` overrides it
+  to return the end value of the segment that finishes at the boundary, so
+  the peak of a ramp that ends in a jump (0 to 6 V, then 0 V) is reported in
+  `SampleResult::out_of_range`. The left limit is checked only when it
+  differs from `drive(b)`; `t_BD`, `Q_BD` and the reports of existing
+  stresses are unchanged.
+
 ### Added
 
 - `frenkel::fieldmap`: the two-electrode field map on the cell lattice
@@ -14,6 +40,115 @@ All notable changes to this project are recorded here. The format follows
   `cargo deny` exception for `colored` (MPL-2.0).
 - `kinetics::FieldScaling` and the provided `GenerationRate::field_scaling`:
   the per-cell scaling statement, default `General`.
+- `frenkel::rating` (M2, #71): voltage rating for a bounded stress budget.
+  Given a schedule shape (or one duration), an area, a failure fraction, a
+  Weibull slope and a caller-supplied `Reference`, `rate` returns the largest
+  peak bias per #31 anchored law, relative to the reference (`λ_ref`
+  cancels). Root find by `numerics::bisect` on the log of the bias scale;
+  `Γ` from the #61 closed forms (power law, E model) or fixed-order
+  Gauss–Legendre (1/E, hydrogen release); linear damage summation, stated.
+  A bracket with no root is `NoLimit::{BracketTop, FieldLimit, BracketBottom}`; validity
+  is flagged, never clamped; bad input is a typed `RatingError`. Report
+  `docs/reports/m2-rating.md` and `examples/m2_rating.rs`.
+- M5 verification (#33): `tests/m5_published_trends.rs` checks the
+  published trends no module test owned (growth rate against film thermal
+  conductivity through `LumpedSpot`, `SpotHeating` and `GrowthLaw`; its
+  direction against `T_spot` and `V_spot`; residual time against stress
+  voltage through M4's `StackIv` and `compliance::StackCircuit`, bit-identical
+  on 1, 2 and 8 threads; the matched-load peak `V^2 / (4 R_s)` of the spot
+  power and the clamp current at every sample; the compliance trend), and
+  audits `docs/data-provenance.md` for the M5 parameters and reference
+  trends. Literature note `docs/literature/m5-compliance-trend.md`: a
+  published direction for final resistance against compliance (gate oxides,
+  qualitative), no gate-oxide magnitude.
+- `frenkel::stress::schedule` (M2, #61): bias schedules. A `Schedule` is an
+  ordered list of segments, each with a duration, a `Driven { start, end }`
+  (linear) or `Floating` entry per conductor, and an optional compliance
+  that is carried but inert. `ScheduledStress` runs a two-conductor schedule
+  through the integrator, using #30's ramp per segment, so CV and ramp are
+  one-segment schedules that reproduce #30 bit for bit. `Γ` accumulates
+  across boundaries, with closed forms for the power law and the E model.
+  Floating entries, a conductor count other than two, and a sign change
+  inside a segment are refused with a typed `ScheduleError`. The drive
+  carries `|V|`; the polarity convention is `assumed`.
+- Open-ended last segment for bias schedules (#145): the last `Segment` of a
+  `Schedule` may have duration `f64::INFINITY`, so `ScheduledStress::end_time`
+  is `+∞` and a one-segment schedule reproduces #30's `ConstantVoltage` or
+  `VoltageRamp` bit for bit unconditionally (the `2 t_BD` / `37 / g(0)`
+  proviso now applies only to a finite end). New `Terminal::Ramping
+  { start, rate }` writes a ramp by its rate (needed for an open-ended ramp,
+  valid in any segment). New errors: `ScheduleError::OpenEndedRamp` (a
+  `Driven` ramp in an open-ended segment) and `ScheduleError::OpenEndedFall`
+  (an open-ended bias falling towards 0 V); an infinite duration on any
+  other segment is still `ScheduleError::Duration`.
+- `frenkel::validation` and `examples/percolation_validation.rs`: the M1
+  validation of the percolation core against an exact column-spanning model
+  and measured β(t_ox), written up in `docs/validation/percolation.md`.
+- `frenkel::stress::ConstantCurrent` (M4, #45): the constant-current stress
+  mode. `I` and `T` are held fixed (`J = I / A` at every event); the oxide
+  voltage is `V_c` from the stack's current-driven solve (`StackIv::solve`)
+  on the present defect set, re-solved after every defect event, so `V_c`
+  and field- or voltage-driven rates fall as defects raise conduction. An
+  unreachable target is refused at construction; one that becomes
+  unreachable mid-run stops the sample. `integrator::Stress` gains
+  `drive_at` and `try_drive_at` (defaults preserve every existing stress),
+  `integrator::StressFailure` and `SampleResult::stress_failure`.
+- `frenkel::compliance` (M5): the stop criterion of spot growth
+  (`alpha t_obs < eps`) and the final spot resistance
+  `R_spot,final = V_spot / I_BD` on top of M4's `StackIv` (decision #41: no
+  divider or clamp solve of its own). `StackCircuit` adapts
+  `StackIv::solve` to the growth law's `CircuitState` closure and documents
+  the name map between the two modules (`g_bd`/`g_spot`, `i_bd`/`i_spot`,
+  `v_spot`/`v_c`). `FinalSpot` carries M4's conduction branch, and the
+  note's ohmic closed forms are checked only on the ohmic branch.
+  `GrowthError::Circuit` wraps a `StackError` (`From<StackError>`). Tests
+  check the trend "lower compliance current gives higher final spot
+  resistance" under a series resistor and under a current clamp.
+- `frenkel::comparison` (M2): the four rate laws extrapolated from stress to
+  use conditions on one isothermal grid, anchored by matching each law's
+  local slope `d ln λ / d ln V` to the sourced `n = 44` at the stress
+  voltage. Ratios `t_use / t_stress` only, with out-of-range points flagged
+  and not clamped. Report: `docs/reports/m2-model-comparison.md`, generated
+  by `cargo run --example m2_model_comparison`.
+
+- `frenkel::growth` and `frenkel::numerics::ode`: the progressive-growth law
+  `d ln G_BD / dt = alpha(T, V_spot)` (Palumbo et al. 2014, adapted per the
+  M5 design note), the single soft/progressive/hard regime rule, validity
+  flags, and a shared fixed-step RK4 stepper. The typeset check of the paper's
+  Eq. (3) is outstanding (recorded in `docs/data-provenance.md`).
+- `frenkel::stress` (M2): the constant-voltage and voltage-ramp stress
+  modes of design note section 6, as `integrator::Stress` impls with a
+  uniform field `V/t_ox` and an optional static current density. Closed-form
+  ramp `Γ(t)` for the power law and the thermochemical E model; 1/E uses the
+  integrator's fixed-order Gauss–Legendre quadrature. `V_BD = V(t_BD)` per
+  sample. The integrator no longer panics when a stress's current density is
+  unset after `t = 0`; it counts as `J = 0`.
+- `frenkel::conduction::stack`: the stack I–V (`StackIv`). It sums the
+  pre-breakdown channels per column over the M1 defect set (the cell-to-column
+  bridge `cell_column_defect`, `z = (k + 1/2) a0`). After breakdown the spot
+  replaces the columns its path crosses, and its QPC or ohmic branch comes
+  from #16's selector. The spot sits in parallel with `G_P` and in series
+  with `R_s`. Voltage- and current-driven solves use `numerics::bisect`. The
+  terminal current is positive for `V > 0` and negative for `V < 0`. A
+  current target that bisection can only reach at a jump of `I_tot` (the TAT
+  channel at `V -> 0`) is reported as `StackError::NoRoot`, never as a wrong
+  point.
+- `frenkel::integrator` (M2): the time integrator from a per-cell
+  `GenerationRate` under a `Stress` to `t_BD` and `Q_BD` per sample. One
+  unit-exponential variate per cell from `rng::stream(seed, sample, cell)`;
+  exact time change with one `Γ⁻¹` solve per sample for separable laws
+  (closed-form or fixed-order Gauss–Legendre `Γ`), a next-reaction loop
+  (Gibson and Bruck 2000) for non-separable laws and state-dependent drives,
+  validity reports per sample, and a parallel sample driver that is
+  bit-identical on 1, 2 and 8 threads.
+- `frenkel::conduction::silc::TrapAssistedTunnelling`: elastic two-step
+  trap-assisted tunnelling (SILC) through generated defects, implementing
+  `Conduction` (design note section 2.4). Cathode-to-trap and trap-to-anode
+  WKB exponents follow the sign of the bias; the trap is a depth below the
+  local band edge; no supply factor. No TAT paper could be read, so the
+  parameters are caller-supplied and assumed.
+- `PowerLaw::with_activation_energy`: the caller supplies `E_a` (with its
+  own source) in place of the `Assumed` 1.0 eV default; `PowerLawError`.
 - `frenkel::conduction::qpc`: the post-breakdown spot, a quantum point
   contact (Landauer, logistic transmission, zero temperature, symmetric
   split; closed form with no quadrature), the ohmic spot current, and the
@@ -92,3 +227,29 @@ All notable changes to this project are recorded here. The format follows
 - `frenkel::kinetics::thermochemical_e`: the thermochemical E model
   (McPherson and Mogul 1998) as a field-driven `GenerationRate`, with
   caller-supplied parameters and the validity limits its form imposes.
+
+### Changed
+
+- `conduction::silc::TrapAssistedTunnelling` (#131): the trap current is now
+  the net current `q ν_in ν_out (f_c − f_a) / (ν_in + ν_out)`, with the
+  electrode Fermi functions at the trap energy taken from the profile and
+  the `temperature` argument (previously ignored). It is zero at `V = 0`
+  and continuous there, and the old form is its full-cathode / empty-anode
+  limit (`TrapRates::current`). Checked against Campera, Iannaccone and
+  Crupi, arXiv:cond-mat/0609403, Eq. 8 (equal for a spinless level).
+  **Breaking:** `trap_current` takes a temperature; new
+  `ln_occupation`, `occupation_difference` and `ln_occupation_difference`.
+  Traps far above the cathode Fermi level now carry almost no current, so
+  the 1 eV example traps no longer show SILC. The stack I–V no longer jumps
+  at `V = 0`, but a dip at higher bias survives where conducting traps
+  dominate; it is documented and tested, and `StackError::NoRoot` stays as
+  a guard. Stack tests updated (`tat_jump_at_zero_bias_is_reported_not_solved`
+  replaced by `tat_channel_is_continuous_at_zero_bias_and_low_targets_solve`).
+
+- Direct tunnelling and trap-assisted tunnelling now share one per-segment
+  WKB integral (crate-private `conduction::wkb`, #122). It uses the
+  `σ = sqrt(U − E)` substitution on every piece, written without
+  cancellation, so no near-flat switch is needed. The public API is
+  unchanged. DT results move by at most 5e-15 relative. TAT exponents move
+  by up to 1.2e-13 relative, which removes the cancellation of the old `σ`
+  form (now within 4e-16 of a 50-digit reference).

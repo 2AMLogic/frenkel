@@ -15,7 +15,10 @@
 //!
 //! The pre-breakdown mechanisms of design note sections 2.1 to 2.3 (#14) are
 //! submodules: [`fowler_nordheim`], [`direct_tunnelling`] and
-//! [`poole_frenkel`].
+//! [`poole_frenkel`]. Trap-assisted tunnelling (section 2.4, #15) is
+//! [`silc`], the post-breakdown spot (sections 3.1 and 3.2, #16) is [`qpc`],
+//! and [`stack`] (section 4, #18) combines them into the stack I–V with the
+//! series circuit and the voltage- and current-driven solves.
 //!
 //! It defines no stack, no field solve and no numerical routine. The layer
 //! geometry and dielectric data, their validation and the per-layer field are
@@ -52,8 +55,9 @@
 //! `V > 0` the cathode is the electrode at `z = L`; electrons move towards
 //! decreasing `z`, and the potential part `−q φ` drops by `qV` from the
 //! cathode to the anode. For `V < 0` the roles of the electrodes swap. The
-//! sign of the terminal current is fixed at the stack-I–V level (#18; design
-//! note section 9, open question 6), not here.
+//! sign of the terminal current is fixed at the stack-I–V level, in
+//! [`stack`] (#18; design note section 9, open question 6): positive for
+//! `V > 0`, negative for `V < 0`. Mechanisms return a non-negative magnitude.
 //!
 //! The band diagram itself (conduction-band edge offset by the barrier height
 //! and tilted by the field) is the standard textbook construction, e.g.
@@ -92,7 +96,7 @@ pub use poole_frenkel::{Lowering, PooleFrenkel};
 
 use crate::constants;
 use crate::fields::{Layer, StackSolution};
-use crate::parameter::{Parameter, Source};
+use crate::parameter::{Parameter, Source, UnitMismatch};
 
 /// Why a conduction type could not be built or a current not evaluated.
 ///
@@ -105,12 +109,7 @@ pub enum ConductionError {
     /// The effective mass is not finite and strictly positive, in kg.
     InvalidEffectiveMass(f64),
     /// A [`Parameter`] carries a unit label other than the one expected.
-    WrongUnit {
-        /// The unit this field requires.
-        expected: &'static str,
-        /// The unit the parameter carries.
-        found: &'static str,
-    },
+    WrongUnit(UnitMismatch),
     /// The profile was given no layers.
     EmptyStack,
     /// The number of conduction layers differs from the number of fields in
@@ -121,8 +120,23 @@ pub enum ConductionError {
         /// Number of per-layer fields in the solution.
         fields: usize,
     },
-    /// A layer boundary or a value of `U` came out non-finite.
+    /// A value of `U` came out non-finite.
     NonFiniteProfile,
+    /// A layer thickness is not finite and strictly positive, in m.
+    InvalidThickness {
+        /// Index of the layer.
+        layer: usize,
+        /// The rejected thickness, in m.
+        thickness: f64,
+    },
+    /// The [`StackSolution`] does not belong to the stack: in `layer`, the
+    /// field times the thickness disagrees with the solution's voltage drop
+    /// beyond [`SOLUTION_CONSISTENCY_TOLERANCE`], or the solution has no
+    /// voltage drop for it.
+    InconsistentSolution {
+        /// Index of the first inconsistent layer.
+        layer: usize,
+    },
     /// A position lies outside `[0, L]` or is not finite, in m.
     OutsideStack(f64),
     /// A defect position is not finite or lies outside the stack.
@@ -162,15 +176,21 @@ impl fmt::Display for ConductionError {
             Self::InvalidEffectiveMass(v) => {
                 write!(f, "effective mass {v} kg is not finite and positive")
             }
-            Self::WrongUnit { expected, found } => {
-                write!(f, "parameter unit is {found:?}, expected {expected:?}")
-            }
+            Self::WrongUnit(e) => fmt::Display::fmt(&e, f),
             Self::EmptyStack => write!(f, "the stack has no layers"),
             Self::LayerCountMismatch { layers, fields } => write!(
                 f,
                 "{layers} conduction layers but {fields} per-layer fields in the stack solution"
             ),
             Self::NonFiniteProfile => write!(f, "the potential profile is not finite"),
+            Self::InvalidThickness { layer, thickness } => write!(
+                f,
+                "layer {layer}: thickness {thickness} m is not finite and positive"
+            ),
+            Self::InconsistentSolution { layer } => write!(
+                f,
+                "layer {layer}: the stack solution does not match the layer thickness"
+            ),
             Self::OutsideStack(z) => write!(f, "position {z} m is outside the stack"),
             Self::InvalidDefect { index, z } => {
                 write!(f, "defect {index}: position {z} m is outside the stack")
@@ -193,6 +213,35 @@ impl fmt::Display for ConductionError {
 }
 
 impl std::error::Error for ConductionError {}
+
+impl From<UnitMismatch> for ConductionError {
+    fn from(e: UnitMismatch) -> Self {
+        Self::WrongUnit(e)
+    }
+}
+
+/// Checks the unit label of a conduction parameter and that it is strictly
+/// positive. Shared by the mechanisms that take such parameters.
+pub(crate) fn positive_parameter(
+    p: Parameter,
+    unit: &'static str,
+    name: &'static str,
+) -> Result<Parameter, ConductionError> {
+    let value = p.expect_unit(name, unit)?;
+    if value > 0.0 {
+        Ok(p)
+    } else {
+        Err(ConductionError::InvalidParameter { name, value })
+    }
+}
+
+/// Relative tolerance of the check that `field * thickness` equals the
+/// solution's voltage drop in each layer. A pure consistency check, not a
+/// physical quantity: [`crate::fields::solve_stack`] computes the drop as
+/// exactly `field * thickness`, so a solution of the same stack agrees bit for
+/// bit, and the tolerance only has to absorb a caller's own rounding while
+/// still rejecting a solution of a different stack.
+pub const SOLUTION_CONSISTENCY_TOLERANCE: f64 = 1e-9;
 
 /// Unit label of [`ConductionLayer::affinity_offset`].
 const ENERGY_UNIT: &str = "J";
@@ -240,19 +289,8 @@ impl ConductionLayer {
         affinity_offset: Parameter,
         effective_mass: Parameter,
     ) -> Result<Self, ConductionError> {
-        if affinity_offset.unit() != ENERGY_UNIT {
-            return Err(ConductionError::WrongUnit {
-                expected: ENERGY_UNIT,
-                found: affinity_offset.unit(),
-            });
-        }
-        if effective_mass.unit() != MASS_UNIT {
-            return Err(ConductionError::WrongUnit {
-                expected: MASS_UNIT,
-                found: effective_mass.unit(),
-            });
-        }
-        let m = effective_mass.value();
+        affinity_offset.expect_unit("affinity_offset", ENERGY_UNIT)?;
+        let m = effective_mass.expect_unit("effective_mass", MASS_UNIT)?;
         if !(m.is_finite() && m > 0.0) {
             return Err(ConductionError::InvalidEffectiveMass(m));
         }
@@ -379,9 +417,14 @@ impl PotentialProfile {
     ///
     /// [`ConductionError::EmptyStack`] for no layers,
     /// [`ConductionError::LayerCountMismatch`] when `solution` has a different
-    /// number of fields, and [`ConductionError::NonFiniteProfile`] when a
-    /// boundary or a value of `U` is not finite (for example a layer that
-    /// [`crate::fields::solve_stack`] would have refused).
+    /// number of fields or voltage drops,
+    /// [`ConductionError::InvalidThickness`] for a layer thickness that is
+    /// not finite and positive (a layer [`crate::fields::solve_stack`] would
+    /// have refused), [`ConductionError::InconsistentSolution`] when
+    /// `field * thickness` differs from the voltage drop of a layer by more
+    /// than [`SOLUTION_CONSISTENCY_TOLERANCE`] (a solution of a different
+    /// stack), and [`ConductionError::NonFiniteProfile`] when a value of `U`
+    /// is not finite.
     pub fn new(
         layers: &[ConductionLayer],
         solution: &StackSolution,
@@ -394,6 +437,32 @@ impl PotentialProfile {
                 layers: layers.len(),
                 fields: solution.field.len(),
             });
+        }
+        if solution.voltage_drop.len() != layers.len() {
+            return Err(ConductionError::LayerCountMismatch {
+                layers: layers.len(),
+                fields: solution.voltage_drop.len(),
+            });
+        }
+        for (i, l) in layers.iter().enumerate() {
+            let t = l.layer.thickness;
+            if !(t.is_finite() && t > 0.0) {
+                return Err(ConductionError::InvalidThickness {
+                    layer: i,
+                    thickness: t,
+                });
+            }
+        }
+        for (i, l) in layers.iter().enumerate() {
+            let drop = solution.field[i] * l.layer.thickness;
+            let given = solution.voltage_drop[i];
+            let scale = drop.abs().max(given.abs());
+            // `==` admits equal infinities, which then fail as non-finite.
+            let consistent =
+                drop == given || (drop - given).abs() <= SOLUTION_CONSISTENCY_TOLERANCE * scale;
+            if !consistent {
+                return Err(ConductionError::InconsistentSolution { layer: i });
+            }
         }
         let q = constants::ELEMENTARY_CHARGE.value();
 
@@ -433,8 +502,7 @@ impl PotentialProfile {
             && segments
                 .iter()
                 .all(|s| s.u_start.is_finite() && s.u_end.is_finite());
-        let increasing = boundaries.windows(2).all(|w| w[1] > w[0]);
-        if !(finite && increasing) {
+        if !finite {
             return Err(ConductionError::NonFiniteProfile);
         }
         Ok(Self {
@@ -622,9 +690,25 @@ pub trait Conduction: Sync {
     }
 }
 
+// Trap-assisted tunnelling through generated defects (design note section
+// 2.4, #15).
+pub mod silc;
+
+pub use silc::TrapAssistedTunnelling;
+
 // Post-breakdown conduction of the spot: the quantum point contact and the
 // choice between it and an ohmic spot (design note sections 3.1 and 3.2, #16).
 pub mod qpc;
+
+// The WKB exponent shared by the tunnelling channels (#122).
+mod wkb;
+
+// The stack I–V: the channels above on one circuit with the spot, the series
+// resistance and the voltage- and current-driven solves (design note section
+// 4, #18).
+pub mod stack;
+
+pub use stack::{Drive, IvPoint, SeriesCircuit, Spot, SpotModel, StackError, StackIv, StackState};
 
 #[cfg(test)]
 mod tests {
@@ -771,10 +855,11 @@ mod tests {
         );
         assert_eq!(
             ev,
-            Err(ConductionError::WrongUnit {
+            Err(ConductionError::WrongUnit(UnitMismatch {
+                name: "affinity_offset",
                 expected: "J",
                 found: "eV"
-            })
+            }))
         );
         let ratio = ConductionLayer::new(
             Layer::new(1e-9, 4.0),
@@ -783,7 +868,11 @@ mod tests {
         );
         assert!(matches!(
             ratio,
-            Err(ConductionError::WrongUnit { expected: "kg", .. })
+            Err(ConductionError::WrongUnit(UnitMismatch {
+                name: "effective_mass",
+                expected: "kg",
+                ..
+            }))
         ));
     }
 
@@ -901,20 +990,65 @@ mod tests {
                 fields: 2
             })
         );
-        // A layer that solve_stack would refuse gives a non-finite profile.
-        let bad = [ConductionLayer::from_ev(
-            Layer::new(f64::NAN, 4.0),
+        // A zero, negative or NaN thickness is its own error.
+        let one = solve_stack_uncharged(&[Layer::new(1e-9, 4.0)], 1.0).unwrap();
+        for t in [f64::NAN, 0.0, -1e-9] {
+            let bad = [ConductionLayer::from_ev(
+                Layer::new(t, 4.0),
+                1.0,
+                Source::Assumed,
+                1.0,
+                Source::Assumed,
+            )
+            .unwrap()];
+            assert!(matches!(
+                PotentialProfile::new(&bad, &one),
+                Err(ConductionError::InvalidThickness { layer: 0, .. })
+            ));
+        }
+        // A solution of a stack with other thicknesses, same layer count.
+        let other = [Layer::new(2e-9, 4.0), Layer::new(3e-9, 9.0)];
+        let foreign = solve_stack_uncharged(&other, 1.0).unwrap();
+        assert!(matches!(
+            PotentialProfile::new(&layers, &foreign),
+            Err(ConductionError::InconsistentSolution { .. })
+        ));
+        // A truncated voltage drop is an error, not an out-of-bounds index.
+        let mut short = sol.clone();
+        short.voltage_drop.pop();
+        assert!(PotentialProfile::new(&layers, &short).is_err());
+        // A non-finite field is the only way left to a non-finite profile.
+        let mut inf = one.clone();
+        inf.field[0] = f64::INFINITY;
+        inf.voltage_drop[0] = f64::INFINITY;
+        let single = [ConductionLayer::from_ev(
+            Layer::new(1e-9, 4.0),
             1.0,
             Source::Assumed,
             1.0,
             Source::Assumed,
         )
         .unwrap()];
-        let one = solve_stack_uncharged(&[Layer::new(1e-9, 4.0)], 1.0).unwrap();
         assert_eq!(
-            PotentialProfile::new(&bad, &one),
+            PotentialProfile::new(&single, &inf),
             Err(ConductionError::NonFiniteProfile)
         );
+    }
+
+    #[test]
+    fn profile_accepts_zero_bias_and_thin_layers() {
+        let layers = [ConductionLayer::from_ev(
+            Layer::new(1e-10, 4.0),
+            1.0,
+            Source::Assumed,
+            1.0,
+            Source::Assumed,
+        )
+        .unwrap()];
+        for v in [0.0, 1.0] {
+            let sol = solve_stack_uncharged(&[Layer::new(1e-10, 4.0)], v).unwrap();
+            assert!(PotentialProfile::new(&layers, &sol).is_ok());
+        }
     }
 
     #[test]

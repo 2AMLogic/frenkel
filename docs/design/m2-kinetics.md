@@ -83,6 +83,19 @@ Crossref abstract was read. Implementation: `frenkel::kinetics::thermochemical_e
   field, temperature and thickness ranges remain to be copied in.
 - Does not fit: not a current-driven law. It has no oxide-current input.
 
+Full-text attempt for #96, 2026-11-06: not obtained, so the mark stays
+[abstract]. The DOI resolves to the publisher's page (AIP Publishing), which
+refuses a direct request (HTTP 403) and offers the abstract only; the PDF needs
+purchase or institutional sign-in. The Unpaywall record for the DOI lists the
+article as closed (`oa_status: closed`, no open-access or repository copy), and
+a title-and-author search found no author manuscript. No unauthorised copy was
+sought and no number was taken from a secondary source. The equation numbers,
+the local-field relation and the tested field, temperature and thickness
+ranges are therefore still [unchecked]; `ThermochemicalE::with_validity` keeps
+its form-imposed default, and `data-provenance.md` gains no row for `L` or for
+a validity bound. To close this out, someone with licensed access reads the
+paper and repeats the steps in #96; the acceptance criteria there still stand.
+
 ### 2.2 1/E (anode hole injection) model
 
 Source: I. C. Chen, S. Holland and C. Hu, IEEE Trans. Electron Devices 32, 413
@@ -173,8 +186,9 @@ What Wu et al. (2002) say, and what #26 implements
   non-Arrhenius with voltage-dependent coefficients (Eq. (6)), for which no
   values are given. [read] The implementation simplifies this to a constant
   `n` (the 140 °C value) and an Arrhenius factor `exp(E_a/kT)` with an
-  `assumed` `E_a`, taking only the sign from Fig. 8 (`T_BD` shorter at higher
-  `T`).
+  `assumed` default `E_a` that the caller can override
+  (`PowerLaw::with_activation_energy`), taking only the sign from Fig. 8
+  (`T_BD` shorter at higher `T`).
 - Regime (the law's `validity()`): `t_ox` 1.2 nm to 5.0 nm (Fig. 6 caption),
   `V` 1.9 V to 6.0 V (span of the Fig. 6 data, digitized), `T` 30 °C to 200 °C
   (Fig. 8). [read]
@@ -427,6 +441,127 @@ above. Compliance current (the limit that matters after breakdown) belongs to
 M4's circuit (the clamp solve) and M5 (its effect on the final spot
 resistance); see `docs/design/m4-conduction.md` section 4.
 
+As built (#30, `crates/frenkel/src/stress.rs`). `ConstantVoltage` and
+`VoltageRamp` implement the integrator's `Stress` with a uniform field
+`V/t_ox` and an optional static current density, set at every `t` or at
+none. The ramp `Γ(t)` closed forms are [textbook] integrals of each law's
+own rate along `V(t)`: power law `[V g(V) − V₀ g(V₀)] / (R (n + 1))`, E model
+`g(0) expm1(c t) / c` with `c = γ(T) R / t_ox`; each is evaluated in its
+expm1 form while the exponent is at most 1. The 1/E ramp uses the
+integrator's quadrature. `R = 0` gives the constant-voltage `Γ` bit for bit.
+This section quotes no paper equation, so no citation mark changes. A
+current-driven law under a rising ramp is refused (the next-reaction path
+needs a piecewise-constant drive); it is first exercised under constant
+current in M4.
+
+**Bias schedules (#61, `crates/frenkel/src/stress/schedule.rs`).** A
+`Schedule` is an ordered, non-empty list of segments. Each segment has a
+duration (positive; finite, except that the last may be `+∞`), one entry per
+conductor, `Driven { start, end }`, `Ramping { start, rate }` or `Floating`,
+and an optional current compliance. Decisions:
+
+- *Segments are linear in time, not constant.* A ramp is then one segment,
+  and CV and ramp are one-segment schedules. A `ScheduledStress` evaluates
+  each segment with the #30 `VoltageRamp` in the segment's own time, so there
+  is one drive code path and one set of closed forms. `Γ` accumulates across
+  boundaries, `Γ(t) = Γ_k + γ_k(t − t_k)` [textbook], with the offsets summed
+  once at construction. A one-segment schedule reproduces #30's `t_BD` bit
+  for bit. When the segment is open-ended this holds unconditionally (next
+  item). The finite-segment proviso applies only to a finite end: the
+  segment must end after `2 t_BD` and after `37 / g(0)` (the root solve's
+  first bracket, which a finite end clamps), and a `Driven` ramp's rate must
+  round-trip exactly.
+- *The last segment may be open-ended (#145).* Duration `+∞` on the last
+  segment only makes `end_time()` `+∞`, as for #30's `ConstantVoltage` and
+  `VoltageRamp`, so the integrator's root solve brackets the same problem
+  with no integrator change. An open-ended segment has no end potential: a
+  conductor in it is held, `Ramping { start, rate }` or floating, and
+  `Driven { start, end }` with `start != end` is refused. M2 refuses an
+  open-ended segment whose bias falls towards `0 V`, since it would cross
+  zero. Rejected: a separate `until_breakdown` constructor (a second way to
+  write the same segment), and changing the root solve to ignore a finite
+  end (it would change #30's results).
+- *Compliance is carried, not enforced.* It is validated and stored; it is
+  read only once M4's stack current and M5's compliance circuit exist.
+- *M2 runs the two-conductor uniform-field stack only.* `V = φ₀ − φ₁` and
+  `E = V / t_ox`. A floating entry, a conductor count other than two, or a
+  segment whose bias changes sign inside it is refused with a typed
+  `ScheduleError`. The floating and N-conductor field solve is #57.
+- *State across a boundary.* Variates and the consumed hazard run on, so
+  the defect set and the order of defects are unchanged at a boundary.
+  Temperature is held at its setpoint (M5 evolves it: #21, #60).
+- *Polarity is `assumed` symmetric.* The drive carries `|V|` and `|E|`, so
+  a bipolar train ages the oxide as the unipolar train of the same
+  magnitude. Hydrogen release reads `|V|` from its source (section 2.4). The
+  sources of the power law and the E model were checked for polarity in
+  #140; the outcome is the polarity paragraph below.
+
+As built (#45, `crates/frenkel/src/stress.rs`). Constant current is
+`ConstantCurrent`, beside `ConstantVoltage` and `VoltageRamp`; the "deferred
+to M4" text above is the decision that led here, and CC now exists. It holds
+the terminal current `I` and `T` fixed and calls the stack's current-driven
+solve (`StackIv::solve` with `Drive::Current`, M4 note section 4) on the
+present defect set after every defect event; it builds no `J(V)` of its own
+and no inversion. The drive is `J = I / A` (bit-for-bit the same at every
+event), `V = V_c` (the voltage across the stack; the `R_s` drop is not seen
+by the oxide), `E = V_c / t_ox` and `T`. The integrator's `Stress` trait
+gained `drive_at(t, cells)` and a fallible `try_drive_at`, both defaulting to
+the old `drive(t, n)`, so CV and ramp are unchanged; the next-reaction loop
+keeps the defect cells in event order. CC is state-dependent, so every law,
+separable or not, runs on the next-reaction path. On the "`Q_BD = J · t_BD`"
+line above: the identity holds because `J` is constant, for every law. The
+rate of a current-driven law is *not* constant: hydrogen release reads
+`|V|^38`, and `V_c` falls as defects raise conduction, so its rate falls with
+it. A target the stack cannot meet is refused at construction without
+defects, and stops the sample later (`SampleResult::stress_failure`, `t_BD`
+`None`), never clamped. Since #131 the trap-assisted tunnelling channel is
+zero and continuous at `V_c = 0` (no plateau, no jump). With deep conducting
+traps `I_tot` can still fall over a bias range (M4 note, section 2.4), so a target
+there has several roots and the solve returns one of them; `NoRoot` stays as
+the guard, and #148 (tiny roots misreported as `NoRoot`) can affect very small
+targets. The measured 1 nA example moves `V_c` from 3.799779 V to 3.799766 V
+over 15 defects; the stack module docs ("Continuity and monotonicity of the
+channels") carry the detail. This paragraph quotes no paper equation, so no citation mark
+changes.
+
+**Polarity under bipolar stress (#140).** The bias schedules (#61) hand `|V|`
+and `|E|` to every rate law, so a negative bias ages the oxide exactly as a
+positive one of the same size. That is a convention, and this paragraph records
+what each source says about it, checked 2026-11-06.
+
+- *Power law (2.3).* Wu et al. (2002) [read], full text searched for gate versus
+  substrate injection and inversion versus accumulation. The paper makes **no
+  statement that `n` or the voltage acceleration depends on polarity, and none
+  that it does not**. What it does say: (a) Weibull slopes are "independent of
+  stress voltage, temperature, and polarity over a wide range" (section 3, citing
+  its refs. 19 and 20, which were not read); this is a statement about the shape
+  parameter, not about the rate. (b) Fig. 6 pools n-FETs in inversion (1.2 nm to
+  5.0 nm) with p+poly/SiO2/Si(n) capacitors (1.6 nm to 5.0 nm) and compares both
+  with one power law; Fig. 2 labels the same two device types as inversion and
+  substrate injection. The figure is a comparison, and the caption does not
+  separate the two sets, so it does not show equal `n` for each. (c) The
+  `n = 44` of the Fig. 7 caption (2.67 nm, 140 °C) does not name a device type.
+  Fig. 5(a) shows 2.67-nm oxide in p+poly/Si(n) structures, which suggests
+  substrate injection, but that is this note's inference from the thickness, not
+  the paper's statement. Outcome: nothing in the source makes the law
+  polarity-dependent; the `|V|` convention is **consistent with, not confirmed by**
+  the source, and stays `assumed` for any polarity other than the one `n = 44`
+  was read for.
+- *Thermochemical E model (2.1).* McPherson and Mogul (1998) is [abstract]. Its
+  full text was not obtainable (see section 2.1, #96, 2026-11-06). Polarity not
+  checkable from the source; remains `assumed`. Nothing is inferred from the
+  abstract.
+- *Hydrogen release (2.4).* See section 2.4: `|V|` equals the electron energy
+  only for the accumulation polarity. Not re-derived here.
+
+No law was found to be polarity-dependent in its source, so no issue is filed to
+carry the sign through `Drive`. The only law with a recorded polarity
+restriction is 2.4, and it is already stated there. No number was taken, so
+`docs/data-provenance.md` changes no row. The `assumed` note in
+`crates/frenkel/src/stress/schedule.rs` (#61) says that the check was made on
+2026-11-06, found no polarity statement for the power law, and was not possible
+for the E model.
+
 ## 7. Extrapolation to use conditions
 
 For a separable law, the shape of the `t_BD` distribution is unchanged by the
@@ -453,6 +588,36 @@ shorter lifetime than 1/E), which is why the M2 done-when asks for a
 comparison. That is a hypothesis to be tested against the papers, not a result.
 `Validity` (section 4) is how an extrapolation outside a law's published range
 is reported, not silently computed.
+
+Outcome (#31, [`docs/reports/m2-model-comparison.md`](../reports/m2-model-comparison.md),
+`frenkel::comparison`). With every law anchored to the one sourced slope,
+`d ln λ / d ln V = 44` at the stress voltage (Wu et al. 2002), the
+hypothesis held on the whole grid (2.67 nm, 140 °C, stress 3.0 to 4.5 V,
+use 1.0 to 2.5 V): the E model gives the shortest `t_use / t_stress`, 1/E
+the longest and the power law between, from 0.6 decades apart near the
+stress voltage to 52 decades at 4.5 V to 1.0 V. Hydrogen release with an
+assumed `J ∝ V^6` coincides with the power law. Because the slopes are
+matched, the spread is the functional form alone. This compares forms under
+one anchor; it is not a test against data, and the E-model and 1/E bounds
+are unread, so their lack of flags means no bound is known.
+
+Outcome (rating, #71, [`docs/reports/m2-rating.md`](../reports/m2-rating.md),
+`frenkel::rating`). The same laws run backward: the largest bias a stress
+budget (a #61 schedule shape, its biases scaled together) may carry on area
+`A` at failure fraction `F`. The rating is **relative** to a caller-supplied
+reference (`V_ref` held `t_ref` on `A_ref` fails `F_ref`), so `λ_ref` cancels;
+it is absolute only if the reference is measured. The failure damage is
+`Γ_F = λ(V_ref) t_ref (A_ref/A)^(1/β) (ln(1−F)/ln(1−F_ref))^(1/β)` through
+`stats::weibull` (weakest link, [textbook]); the root of `ln Γ(s) = ln Γ_F`
+is bisected on `ln s`. Accumulation is linear damage summation, exact for a
+separable law; `β` independent of the schedule and one oxide and temperature
+for all segments are assumed. A bracket with no root is a typed "no limit",
+never a clamp, and validity is flagged at the rated peak bias. As built
+(2.67 nm, 140 °C, assumed reference 3.0 V / 1e4 s / 1e-12 m² / 0.5, rated
+1e-8 m² at `F` = 1e-6, `β` = 1.7, 1 s to ten years), the #31 ordering
+carries over (the shortest-lifetime law, E, rates lowest; 1/E highest; the
+power law between), with
+a spread from 0.02 V at 1 s to 0.57 V at ten years.
 
 ## 8. Implementation issues
 
