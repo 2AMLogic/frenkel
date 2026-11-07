@@ -215,6 +215,24 @@ criterion. The dimension criterion is restated but not shown to hold, so M7
 stays open until #192 resolves it. The floating third conductor stays
 unavailable, as recorded above.
 
+## M9 — Pulsed and AC stress
+
+Time-dependent breakdown under a periodic drive, built on the exact edge
+handling of the piecewise-constant stresses. Slices:
+
+- **Unipolar pulsed stress and the duty-cycle factor (issue #213, built).**
+  `stress::PulsedStress`: period, duty cycle, on and off voltages, exact
+  edges. **Done when:** with `g(V_off) = 0`, no recovery and no frequency
+  term, the mean time to failure equals the constant-voltage value times
+  `1 / duty` within statistical error for duty cycles 0.1 to 0.9, and the
+  test is bit-identical on 1, 2 and 8 threads. This is the first factor of
+  McPherson, *AIP Advances* 13, 055217 (2023), doi:10.1063/5.0150268
+  (Eq. 20; citation mark `[unchecked]`, see `docs/data-provenance.md`).
+- **Frequency term (not yet built).** The frequency dependence of the same
+  relation.
+- **Recovery kinetics (not yet built).** Damage that anneals during the off
+  time.
+
 ## Starting reading list
 
 Verify each citation against the paper before citing it in code.

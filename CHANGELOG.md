@@ -7,6 +7,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `stress::PulsedStress` (#213, M9): a unipolar square-wave stress with
+  period, duty cycle, on and off voltages, and a finite horizon. Every edge
+  is an exact breakpoint (`k P`, `k P + D P`, no accumulated error); a
+  closed-form `Γ` is provided for separable laws. With a zero off rate the
+  time to failure is the constant-voltage value times `1 / D`
+  (McPherson 2023, Eq. 20 first factor, citation `[unchecked]`). The
+  frequency term and recovery kinetics are not built.
 - `GenerationRate::monotone_in_temperature` (#183), a provided method
   (default `false`, no claim). The per-cell early-exit bound on the ramp
   path is used only for a law that declares its rate monotone in `T` at
