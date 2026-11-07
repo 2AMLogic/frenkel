@@ -21,6 +21,7 @@ lindhard = { git = "https://github.com/2AMLogic/lindhard", rev = "c0eb1da7d6a1f3
 rayon = "1.12.0"
 # Sibling engine, taken by pinned commit (CONTRIBUTING.md, Tier A table, tag
 # v0.9.0; docs/design/m3-fields.md, "Decision"). Change the pin only together
-# with that table row. Only the electrostatic assembly, solve and field
-# recovery are used (through `frenkel::fieldmap`).
+# with that table row. Only the `assembly::electrostatic` module is used
+# (assembly, solve, field recovery, capacitance extraction and the P1
+# element routine), through `frenkel::fieldmap`.
 geode-core = { git = "https://github.com/rjwalters/geode-fem", rev = "48fc4fea06ea057a86a3ed1601b0e5bca4f1fa14" }
