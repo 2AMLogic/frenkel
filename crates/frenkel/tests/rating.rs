@@ -543,3 +543,55 @@ fn the_table_is_bit_identical_on_repeat() {
     assert_eq!(bits(&a), bits(&b));
     assert_eq!(render_markdown(&a), render_markdown(&b));
 }
+
+/// A finite `Ramping` segment rates as the matching linear `Driven` one; the
+/// agreement of the rated biases also shows the scaling moves both its start
+/// and its rate.
+#[test]
+fn a_finite_ramping_segment_rates_as_the_matching_driven_ramp() {
+    let (a, b, d) = (2.0, 3.5, 100.0);
+    let driven = Schedule::new(vec![Segment::new(
+        d,
+        [Terminal::Driven { start: a, end: b }, Terminal::held(0.0)],
+    )])
+    .unwrap();
+    let ramping = Schedule::new(vec![Segment::new(
+        d,
+        [
+            Terminal::Ramping {
+                start: a,
+                rate: (b - a) / d,
+            },
+            Terminal::held(0.0),
+        ],
+    )])
+    .unwrap();
+    let rd = rate(&request(&driven, REF.area, REF.fraction, 1.7)).unwrap();
+    let rr = rate(&request(&ramping, REF.area, REF.fraction, 1.7)).unwrap();
+    for law in [Law::PowerLaw, Law::ThermochemicalE, Law::HydrogenRelease] {
+        let (x, y) = (bias(of(&rd, law)), bias(of(&rr, law)));
+        assert!(close(x, y, 1e-9), "{law:?}: {x} vs {y}");
+    }
+}
+
+/// An open-ended segment has no time budget: typed refusal, for a ramping
+/// terminal and a held one alike.
+#[test]
+fn an_open_ended_segment_is_refused_with_a_typed_error() {
+    let ramping = Schedule::new(vec![Segment::new(
+        f64::INFINITY,
+        [
+            Terminal::Ramping {
+                start: 1.0,
+                rate: 0.01,
+            },
+            Terminal::held(0.0),
+        ],
+    )])
+    .unwrap();
+    let held = Schedule::constant_voltage(1.0, f64::INFINITY).unwrap();
+    for s in [&ramping, &held] {
+        let got = rate(&request(s, REF.area, REF.fraction, 1.7));
+        assert_eq!(got.err(), Some(RatingError::OpenEnded { segment: 0 }));
+    }
+}

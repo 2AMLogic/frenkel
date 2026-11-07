@@ -279,6 +279,12 @@ pub enum RatingError {
     Fraction,
     /// The schedule cannot be set on the M2 stack.
     Schedule(ScheduleError),
+    /// Segment `segment` is open-ended (infinite duration). A rating needs a
+    /// bounded time budget, so the schedule is refused.
+    OpenEnded {
+        /// Index of the open-ended segment.
+        segment: usize,
+    },
     /// The bisection failed.
     Root(RootError),
 }
@@ -289,6 +295,10 @@ impl fmt::Display for RatingError {
             Self::Parameter(what) => write!(f, "rating parameter: {what}"),
             Self::Fraction => f.write_str("failure fraction must lie in (0, 1)"),
             Self::Schedule(e) => write!(f, "rating schedule: {e}"),
+            Self::OpenEnded { segment } => write!(
+                f,
+                "segment {segment} is open-ended; a rating needs a bounded time budget"
+            ),
             Self::Root(e) => write!(f, "rating root find: {e}"),
         }
     }
@@ -447,13 +457,18 @@ fn shape<'a>(
     let mut pieces = Vec::with_capacity(schedule.segments().len());
     let mut peak = 0.0_f64;
     for (segment, s) in schedule.segments().iter().enumerate() {
+        if !s.duration().is_finite() {
+            return Err(RatingError::OpenEnded { segment });
+        }
+        let duration = s.duration();
         let potential = |conductor: usize| match s.terminals()[conductor] {
             Terminal::Driven { start, end } => Ok((start, end)),
+            Terminal::Ramping { start, rate } => Ok((start, start + rate * duration)),
             Terminal::Floating => Err(ScheduleError::Floating { segment, conductor }),
         };
         let (a, b) = (potential(0)?, potential(1)?);
         let piece = Piece {
-            duration: s.duration(),
+            duration,
             v_start: a.0 - b.0,
             v_end: a.1 - b.1,
         };
@@ -481,6 +496,10 @@ fn scaled(schedule: &Schedule, scale: f64) -> Result<Schedule, ScheduleError> {
                     Terminal::Driven { start, end } => Terminal::Driven {
                         start: scale * start,
                         end: scale * end,
+                    },
+                    Terminal::Ramping { start, rate } => Terminal::Ramping {
+                        start: scale * start,
+                        rate: scale * rate,
                     },
                     Terminal::Floating => Terminal::Floating,
                 })
