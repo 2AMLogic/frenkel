@@ -40,6 +40,22 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- DBM Monte Carlo statistics and validation (#64, M7):
+  `dbm_stats::run_ensemble` runs samples in parallel through
+  `rng::run_samples` and returns records in sample order;
+  `contact_statistics` gives each contact outcome's `k`, `n` and 95 % Wilson
+  interval (`Proportion::wilson`, exact at `k = 0` and `k = n`);
+  `Proportion::precision` and `runs_for_half_width` report a run count too
+  low for a requested half-width; `monotone_increase` applies the issue's
+  2- and 3-standard-error criterion; `gyration_dimension` estimates the
+  fractal dimension from the radius of gyration (per-run slope of
+  `ln R_g` on `ln N`, error from the spread across seeds). Reductions run
+  in sample order, so all of it is bit-identical on 1, 2 and 8 threads.
+  `dbm_validation` holds the radial and three-conductor cases and renders
+  `docs/reports/m7-dbm-statistics.md` (example `m7_dbm_statistics`); the
+  reference is the 2-D DLA dimension 1.712 ± 0.002 (Somfai, Ball, DeVita
+  and Sander 2003, [read]). The floating third conductor is reported
+  unavailable: the lattice stencil has no floating constraint.
 - DBM growth run (#63, M7 slice 1): `dbm::run(spec, seed, sample)` grows an
   ideal-conductor path cell by cell from an origin conductor on a
   `numerics::stencil::Grid`, with growth probability `E^eta / sum E^eta`
