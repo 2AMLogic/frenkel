@@ -16,7 +16,7 @@ using a number from it. **[textbook]** results are derived in section 3.
 |---|---|
 | J. Suñé and E. Y. Wu, "Temperature-dependent transition to progressive breakdown in thin silicon dioxide based gate dielectrics," *Appl. Phys. Lett.* 86, 193502 (2005) | [read] |
 | E. Miranda, D. Jiménez and J. Suñé, "Progressive breakdown dynamics and entropy production in ultrathin SiO2 gate oxides," *Appl. Phys. Lett.* 98, 253504 (2011) | [read] |
-| F. Palumbo, S. Lombardo and M. Eizenberg, "Physical mechanism of progressive breakdown in gate oxides," *J. Appl. Phys.* 115, 224101 (2014), doi 10.1063/1.4882116 | [read]. Open-access full text, all 8 pages. Text was machine-extracted from the PDF. Several glyphs of Eq. (3) came out garbled, so the form used in section 4 was reconstructed from the printed derivation (Eqs. (1) and (2) and the mass-conservation step) and checked for dimensional consistency (`q V / (k_B T)` is dimensionless, `D / t_ox^2` is a rate). The implementer must compare it with the typeset equation in #27. |
+| F. Palumbo, S. Lombardo and M. Eizenberg, "Physical mechanism of progressive breakdown in gate oxides," *J. Appl. Phys.* 115, 224101 (2014), doi 10.1063/1.4882116 | [read]. Open-access full text, all 8 pages. Text was first machine-extracted from the PDF, and several glyphs of Eq. (3) came out garbled, so the form used in section 4 was reconstructed from the printed derivation. It was then compared with the typeset equation in the open repository copy (CONICET Digital, hdl:11336/35508) in #119: no difference. Table I of the paper lists permittivity, thermal conductivity, melting temperature, substrate and gate only; the fit parameters are in its text. |
 | B. Linder, S. Lombardo, J. H. Stathis, A. Vayshenker and D. J. Frank, IRPS 2003 (growth and scaling of oxide conduction after breakdown) | [secondhand], as reported by Palumbo et al. 2014: `dI_BD/dt = I_BD / tau`, a strong voltage dependence at low voltage, and a thickness dependence of one decade per 0.3 nm. The title and venue were seen in a bibliographic record only. |
 | S. Lombardo, J. H. Stathis, B. P. Linder, K. L. Pey, F. Palumbo and G. Tung, "Dielectric breakdown mechanisms in gate oxides," *J. Appl. Phys.* 98, 121301 (2005), doi 10.1063/1.2147714 | [abstract]. It describes progressive breakdown as gradual growth of the spot and of the gate leakage below a threshold stress voltage. **Full text was not reachable.** Attempts that failed: the publisher page (HTTP 403 for the DOI redirect and for the PDF URL), ResearchGate (403), academia.edu (403), and the CNR-IMM institutional record (no file attached). Nothing is taken from this review beyond its abstract. |
 | H. S. Carslaw and J. C. Jaeger, *Conduction of Heat in Solids*, 2nd ed. (Oxford, 1959) | [textbook] |
@@ -82,7 +82,7 @@ the first one, because it is what the model must still assume.
      Eq. (1) (the electro-migration atomic flux), Eq. (2)
      (`dI_BD/dt = a I_BD (1/A) dA/dt`, with `a` taken as 1, since
      co-tunnelling gives `a = 4` and the Ohmic filament gives `a = 1`) and mass
-     conservation, giving its Eq. (3), which in the extraction reads as
+     conservation, giving its Eq. (3), which in the typeset copy reads
      `dI_BD/dt = (q V / (k_B T)) (f1 / t_ox^2) D I_BD`, where `f1 = n_e lambda_e
      sigma_e` is of order 1 (fixed at 1 in the fits) and `D` is the diffusivity
      of the dominant diffuser.
@@ -315,14 +315,56 @@ applies to its shared clock (`docs/design/m2-kinetics.md`, sections 4 and
 rate ratio of the Arrhenius formula to 1e-12, and the rate falls
 monotonically with distance from a point source (the reach of the heating).
 
-**Deferred: Joule-power feedback.** The loop `defects → conduction (M4) →
-Joule power q → HeatField::steady/step → T_i → rates` makes `T_i` depend on
-the defect count. Then every event changes every cell's weight, so the
-shared clock no longer applies even for an `Arrhenius` law, and a naive loop
-costs one heat solve per event. The follow-up freezes the weights and
-refreshes them when the injected power has changed by a set fraction
-(operator splitting), with a convergence test against the fully coupled
-small case. It needs M4's current and the growth law's power source.
+**Joule-power feedback (#172).** The loop `defects -> conduction (M4) -> Joule
+power q -> HeatField::steady -> T_i -> rates` makes `T_i` depend on the defect
+set, so every event can change every cell's rate and the shared clock no
+longer applies, even for an `Arrhenius` law. Solving the heat field at every
+event is the fully coupled reference and is kept only as the test oracle.
+
+*Rule (operator splitting).* `Problem::with_joule_feedback(model, epsilon_P)`
+takes a `JouleFeedback` model (the caller's M4 operating point and heat solve;
+the power is M4's `v_c * i_total`, not a second divider, decision #41). The
+rates are frozen between refreshes. After each event the integrator asks the
+model for `P`; if `|P - P_last| > epsilon_P |P_last|` it asks for the field of
+the defect set so far (one heat solve), advances every vacant cell's
+unconsumed hazard to the event at its old rate and continues at the new
+rates (Gibson and Bruck's rescaling, the loop of #180, `per_cell_hazards`:
+no second refresh loop). `P_last` starts as `P` at zero defects, where the
+caller's field applies. `P = 0` never refreshes (no division). The path is
+`PerCellHazards` for any law; the shared clock is used only between refreshes
+in the sense that rates are frozen.
+
+*Default.* There is none: `epsilon_P` is chosen by the caller. `epsilon_P = 0`
+is exact (a refresh at every event that changes `P`). From the tests below
+the `t_BD` error is first order in it, about 1.0 to 1.4 `epsilon_P` for the
+stronger coupling of the tests, so `epsilon_P = 0.05` is a
+sensible starting value for a few-percent `t_BD`. This is `Assumed`, a
+measurement on one illustrative case, not a bound.
+
+*Measured* (`integrator_thermal_feedback.rs`: 4 x 4 x 4 film between 400 K
+planes, power in the central cell rising 2% per defect, thermochemical law,
+8 samples, seed 7; reference = `epsilon_P = 0`):
+
+| `epsilon_P` | worst `t_BD` error | heat solves (reference 132) |
+|---|---|---|
+| 0.2 | 28% | 8 |
+| 0.1 | 12% | 19 |
+| 0.05 | 5.0% | 38 |
+| 0.02 | 2.4% | 69 |
+| 0.01 | 0 (identical) | 132 |
+
+A weaker coupling (a tenth of the power) gives 2.3%, 1.2%, 0.4%, 0.2% and 0
+at the same thresholds with 9 to 158 solves.
+
+*Limit.* The trigger sees only the total power. When the power also moves in
+space (shared over the defect cells instead of staying in one cell), a
+trial run of this case gave 28% at `epsilon_P = 0.02`, so a total-power
+threshold is not enough there; a per-region trigger is the follow-up
+(not built).
+
+Out of scope: temperature-dependent `kappa`, melting, feedback into the
+conduction models, `General`-law feedback beyond what `PerCellHazards`
+already does, and the post-breakdown spot heating (section 4).
 
 ## 4. Growth law, regime and compliance
 
@@ -578,8 +620,9 @@ clamp solve of its own.
    currents (first candidate: Linder et al., VLSI 2000, behind the Stathis
    statement; then the Lombardo 2005 review) would settle the magnitude. If
    access is the obstacle, an operator can supply the paper.
-2. Typeset check of Palumbo et al. 2014, Eq. (3) (section 0), and the reading of
-   its fit parameters against the paper's own figure and table, in #27.
+2. ~~Typeset check of Palumbo et al. 2014, Eq. (3)~~ Closed in #119: the typeset
+   Eq. (3) agrees with section 4. Narrowed remainder: the paper's Fig. 4 fit
+   curves were not digitised, and its fit gives order of magnitude only.
 3. Thin-film thermal conductivity and the effective outer radius `b`.
 4. Whether the heat source sits in the film or at the spot ends, and the value
    of `f2` (section 3).

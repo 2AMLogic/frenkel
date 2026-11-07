@@ -18,14 +18,16 @@
 //! Every input is a constant of `frenkel::comparison` with a row in
 //! `docs/data-provenance.md`; the lattice is illustrative and `assumed`.
 
+mod common;
+
+use common::lattice;
 use frenkel::comparison::{
     compare, current_density, drive, local_log_slope, render_markdown, table, AnchoredLaws, Law,
     ANCHOR_SLOPE, OXIDE_THICKNESS, STRESS_VOLTAGES, TEMPERATURE, USE_VOLTAGES,
 };
 use frenkel::integrator::{run, Problem};
 use frenkel::kinetics::{GenerationRate, Quantity};
-use frenkel::lattice::{Lattice, NeighbourRule};
-use frenkel::parameter::{Parameter, Source};
+use frenkel::lattice::NeighbourRule;
 use frenkel::stress::ConstantVoltage;
 use frenkel::testing::assert_f64_bits_identical_across_threads;
 
@@ -174,22 +176,11 @@ fn hypothesis_e_shortest_one_over_e_longest() {
     }
 }
 
-fn lattice() -> Lattice {
-    let a0 = 1.0e-9;
-    let side = 4.0 * a0;
-    Lattice::from_parameters(
-        Parameter::new(a0, "m", Source::Assumed, None),
-        Parameter::new(side * side, "m^2", Source::Assumed, None),
-        Parameter::new(3.0 * a0, "m", Source::Assumed, None),
-    )
-    .unwrap()
-}
-
 /// `t_BD` of `count` samples of `law` under constant voltage `v`.
 fn t_bd(law: &dyn GenerationRate, v: f64, count: u64) -> Vec<f64> {
     let cv = ConstantVoltage::new(v, OXIDE_THICKNESS.value(), TEMPERATURE.value());
     let gamma = cv.cumulative(law);
-    let problem = Problem::new(lattice(), NeighbourRule::Face, law, &cv)
+    let problem = Problem::new(lattice(4, 3), NeighbourRule::Face, law, &cv)
         .unwrap()
         .with_cumulative(&gamma);
     run(&problem, 31, 0, count)

@@ -529,7 +529,7 @@ mod tests {
     use super::super::film_resistance;
     use super::*;
     use crate::parameter::UnitMismatch;
-    use crate::testing::assert_f64_bits_identical_across_threads;
+    use crate::testing::{assert_f64_bits_identical_across_threads, rel_err_ref as rel};
 
     /// Citation key of Palumbo, Lombardo and Eizenberg 2014, as in
     /// `docs/data-provenance.md`.
@@ -571,10 +571,6 @@ mod tests {
 
     fn material(kappa: Parameter) -> Material {
         Material::new(kappa, VOLUMETRIC_HEAT_CAPACITY_ASSUMED).unwrap()
-    }
-
-    fn rel(x: f64, y: f64) -> f64 {
-        (x - y).abs() / y.abs()
     }
 
     /// A column of `n` cells with a sink at each end.

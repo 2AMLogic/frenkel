@@ -24,6 +24,9 @@
 //! `docs/data-provenance.md`, "M5 published-trend test inputs" and the rows
 //! named "M5 trend: ...".
 
+mod common;
+
+use common::{lattice, p, rel};
 use frenkel::compliance::{final_spot, FinalSpot, StackCircuit, StopCriterion};
 use frenkel::conduction::qpc::{BranchThreshold, QuantumPointContact, SpotBranch};
 use frenkel::conduction::stack::{Drive, SeriesCircuit, SpotModel, StackIv};
@@ -40,32 +43,14 @@ use frenkel::thermal::{FilmPath, LumpedSpot};
 
 const Q: f64 = ELEMENTARY_CHARGE.value();
 const KB: f64 = 1.380_649e-23;
-const A0: f64 = 1e-9;
 const T_OX: f64 = 2e-9;
 
 /// Palumbo, Lombardo and Eizenberg 2014, as keyed in
 /// `docs/data-provenance.md`.
 const PALUMBO_2014: &str = "doi:10.1063/1.4882116";
 
-fn p(v: f64, unit: &'static str) -> Parameter {
-    Parameter::new(v, unit, Source::Assumed, None)
-}
-
 fn kappa(v: f64) -> Parameter {
     Parameter::new(v, "W/(m K)", Source::Citation(PALUMBO_2014), None)
-}
-
-fn rel(a: f64, b: f64) -> f64 {
-    if a == b {
-        0.0
-    } else {
-        (a - b).abs() / a.abs().max(b.abs())
-    }
-}
-
-/// 2 x 2 columns of two 1 nm cells: `t_ox` = 2 nm (as `tests/compliance.rs`).
-fn lattice() -> Lattice {
-    Lattice::from_parameters(p(A0, "m"), p(4.0 * A0 * A0, "m^2"), p(T_OX, "m")).unwrap()
 }
 
 fn layers() -> Vec<ConductionLayer> {
@@ -90,7 +75,7 @@ fn spot_model() -> SpotModel {
 fn bare_stack(r_s: f64, g_p: f64) -> StackIv {
     StackIv::new(
         layers(),
-        lattice(),
+        lattice(2, 2),
         Vec::new(),
         300.0,
         SeriesCircuit::new(p(r_s, "ohm"), p(g_p, "S")).unwrap(),
@@ -147,7 +132,7 @@ fn grow(circuit: &StackCircuit<'_, '_>, r_th: f64) -> Trajectory {
 /// Series-resistor run of #24: 2 V through `r_s`, `G_P` = 0, `R_th` = 2e8 K/W.
 fn series_run(v: f64, r_s: f64) -> (Trajectory, FinalSpot) {
     let stack = bare_stack(r_s, 0.0);
-    let pth = path(&lattice());
+    let pth = path(&lattice(2, 2));
     let c = StackCircuit::new(&stack, &[], &pth, Drive::Voltage(v));
     let tr = grow(&c, 2e8);
     let f = final_spot(&tr, &stop(), &c).unwrap().expect("growth stops");
@@ -159,7 +144,7 @@ fn series_run(v: f64, r_s: f64) -> (Trajectory, FinalSpot) {
 /// solve gives at every sample.
 fn clamp_run(i_c: f64) -> (Trajectory, FinalSpot, Vec<f64>) {
     let stack = bare_stack(0.0, 0.0);
-    let pth = path(&lattice());
+    let pth = path(&lattice(2, 2));
     let drive = Drive::Current {
         i_target: i_c,
         v_max: 100.0,
@@ -229,9 +214,9 @@ const V_GRID: [f64; 4] = [0.5, 1.0, 2.0, 4.0];
 
 /// The growth rate rises with spot temperature at fixed `V_spot`.
 ///
-/// **Form assumed, direction published.** The form of `alpha` is the design
-/// note's reconstruction of Palumbo et al. 2014, Eq. (3) (typeset check
-/// outstanding, `docs/data-provenance.md`). The direction is the paper's:
+/// **Form checked, direction published.** The form of `alpha` is that of
+/// Palumbo et al. 2014, Eq. (3), and agrees with the typeset equation
+/// (`docs/data-provenance.md`). The direction is the paper's:
 /// Arrhenius diffusion, `D = D0 exp(-E_a / (k_B T))` with `E_a` of 0.3 to 0.7
 /// eV, and a growth rate that rises with temperature. This is not a
 /// reproduction of a curve.
@@ -248,8 +233,8 @@ fn growth_rate_rises_with_spot_temperature() {
 
 /// The growth rate rises with the voltage across the spot at fixed `T_spot`.
 ///
-/// **Form assumed, direction published.** As above, the form is the note's
-/// reconstruction of Palumbo et al. 2014, Eq. (3); the direction (growth rises
+/// **Form assumed, direction published.** As above, the form is that of
+/// Palumbo et al. 2014, Eq. (3); the direction (growth rises
 /// steeply with voltage in every system) is the paper's, and the residual
 /// time falling as the stress voltage rises is Suñé and Wu 2005. The rise
 /// here is at fixed temperature only; the heating feedback is in the sweep
@@ -300,7 +285,7 @@ fn sweep_limits() -> ValidityLimits {
 #[test]
 fn residual_time_rises_as_voltage_falls_through_the_m4_circuit() {
     let stack = bare_stack(SWEEP_R_S, 0.0);
-    let pth = path(&lattice());
+    let pth = path(&lattice(2, 2));
     let mut prev = 0.0;
     let mut regimes = Vec::new();
     for v in SWEEP_V {
@@ -379,7 +364,7 @@ fn argmax(x: &[f64]) -> usize {
 #[test]
 fn sweep_is_bit_identical_on_1_2_and_8_threads() {
     let out = assert_f64_bits_identical_across_threads(|| {
-        let l = lattice();
+        let l = lattice(2, 2);
         let mechanisms: Vec<Box<dyn Conduction>> = vec![Box::new(
             DirectTunnelling::new(p(5.0 * Q, "J"), p(ELECTRON_MASS.value(), "kg"))
                 .unwrap()

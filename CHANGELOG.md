@@ -5,8 +5,42 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `GenerationRate::monotone_in_temperature` (#183), a provided method
+  (default `false`, no claim). The per-cell early-exit bound on the ramp
+  path is used only for a law that declares its rate monotone in `T` at
+  every drive, and the sampled check stays as a guard against a false
+  declaration. Only `ThermochemicalE` declares it (McPherson and Mogul 1998);
+  a `General` law without the declaration now solves every cell.
+- `m7_dbm_screen` example (#192): a 32-run, 100-cell screen of a
+  bond-counting growth weight against the library rule, with the reference
+  search recorded in the M7 report (section 3.2). The library growth rule is
+  unchanged.
+- Finite-size and matched-reference analysis of the M7 fractal dimension
+  (#188). `dbm_stats::local_dimensions` and `LocalDimensions::extrapolate`
+  fit `D(N) = D_inf + a N^-x` (fixed or least-squares `x`, jackknife errors);
+  `rms_gyration_dimension` (seed or centre of mass), `fourfold_harmonic`,
+  `cos_4theta` and `largest_extent` are new. `dbm_validation` adds the
+  published off-lattice DLA correction-to-scaling coefficients
+  (`DLA_CORRECTIONS`, `dla_effective_dimension`), `analyse_size`,
+  `run_radial_with_size` and the report block `radial-size`. Growth records
+  are unchanged (bit-identical).
+- A `General` law (the thermochemical E model) under a non-uniform temperature
+  and a state-dependent stress runs on `Path::PerCellHazards` instead of
+  returning `IntegratorError::NonUniformTemperature` (#180). Every event
+  refreshes every vacant cell's rate, exactly by default;
+  `Problem::with_refresh_tolerance(δ)` lags the refresh until the drive has
+  moved by a relative `δ` (an approximation, error measured in
+  `docs/design/m2-kinetics.md` section 5.4). New
+  `IntegratorError::BadRefreshTolerance`.
+
 ### Changed
 
+- The typeset check of Palumbo et al. 2014, Eq. (3), is done (#119): it agrees
+  with `GrowthLaw::alpha` term by term, so the code is unchanged. The
+  provenance rows, the `growth.rs` module doc and the design note record the
+  copy used.
 - Parameter unit checks (#146): one shared `Parameter::expect_unit` and
   `parameter::UnitMismatch { name, expected, found }` replace eight private
   helpers. The `WrongUnit` variants of `ConductionError`, `QpcError`,
@@ -57,6 +91,61 @@ All notable changes to this project are recorded here. The format follows
   `kinetics::rates_from_drives`, the one per-cell-drive-to-rate helper, now
   used by `kinetics::cell_rates`, `fieldmap::CellFields::rates` and
   `MultiElectrodeMap::rates` (outputs unchanged).
+- DBM Monte Carlo statistics and validation (#64, M7):
+  `dbm_stats::run_ensemble` runs samples in parallel through
+  `rng::run_samples` and returns records in sample order;
+  `contact_statistics` gives each contact outcome's `k`, `n` and 95 % Wilson
+  interval (`Proportion::wilson`, exact at `k = 0` and `k = n`);
+  `Proportion::precision` and `runs_for_half_width` report a run count too
+  low for a requested half-width; `monotone_increase` applies the issue's
+  2- and 3-standard-error criterion; `gyration_dimension` estimates the
+  fractal dimension from the radius of gyration (per-run slope of
+  `ln R_g` on `ln N`, error from the spread across seeds). Reductions run
+  in sample order, so all of it is bit-identical on 1, 2 and 8 threads.
+  `dbm_validation` holds the radial and three-conductor cases and renders
+  `docs/reports/m7-dbm-statistics.md` (example `m7_dbm_statistics`); the
+  reference is the 2-D DLA dimension 1.712 ± 0.002 (Somfai, Ball, DeVita
+  and Sander 2003, [read]). The floating third conductor is reported
+  unavailable: the lattice stencil has no floating constraint.
+- DBM growth run (#63, M7 slice 1): `dbm::run(spec, seed, sample)` grows an
+  ideal-conductor path cell by cell from an origin conductor on a
+  `numerics::stencil::Grid`, with growth probability `E^eta / sum E^eta`
+  (Niemeyer, Pietronero and Wiesmann 1984, [abstract]) and an optional
+  threshold field (Wiesmann and Zeller 1986, [abstract]). Each step is one
+  warm-started `stencil::solve` and one uniform of
+  `rng::stream(seed, sample, step)`. Stops on contact with a stop-set
+  conductor, on `max_steps`, or when no candidate qualifies. A field at or
+  below a stated cutoff tied to the solver tolerance
+  (`dbm::CUTOFF_FACTOR`) counts as zero, so a screened pocket at the
+  origin's potential never grows, even at `eta = 0`. `DbmRecord`
+  lists the grown cells, the chosen fields and every contact with its step.
+  Records are bit-identical on 1, 2 and 8 threads.
+- DBM growth slice 2 (#178, M7): `dbm::run_with(spec, options, seed, sample)`
+  with `dbm::DbmOptions { channel, budget, permittivity }` (all `Default`;
+  `dbm::run` is `run_with` with the defaults, and slice-1 records are
+  unchanged bit for bit). `Channel::Finite { channel, dielectric }` (S/m)
+  makes grown cells free stencil cells with coefficient
+  `sigma_ch / sigma_d` on the same `numerics::stencil` solver; a candidate's
+  field is then the stencil face flux over its own coefficient. The record
+  gains `path_resistance` (finite mode: `(n_path + 1) h / (sigma_ch h^2)`
+  along the parent chain, counting both conductor faces, an upper bound on
+  the stencil network's resistance),
+  `terminal_charge` and `energy` (ideal mode with a permittivity, F/m), and
+  `StopReason::ChargeBudget` / `EnergyBudget` stop on a `Budget` in C or J.
+  The field cutoff is re-derived for finite mode (coefficient-weighted
+  `beta`, diagonal floor). `dbm::candidate_fields` returns the candidates
+  of a forced grown set. New `DbmError` variants for the new inputs.
+  Finite mode refuses a ratio above `dbm::MAX_CONDUCTIVITY_RATIO = 1e6`
+  (`DbmError::ConductivityRatioAboveCeiling`), where the cutoff would
+  otherwise drop real candidates silently; use the ceiling for any larger
+  physical ratio. Because the cutoff scales with `ratio` times the solver
+  tolerance, finite mode also refuses `ratio * tol` above
+  `dbm::MAX_RATIO_TOLERANCE_PRODUCT = 1e-6`
+  (`DbmError::RatioToleranceProductAboveCeiling`, carrying both), which is
+  the `1e6` ceiling at the default `tol = 1e-12`. The finite large-ratio limit converges but differs from
+  the ideal path by a half-cell offset. Ideal mode is the reference
+  convention; finite runs are not compared with it (module documentation,
+  "Large-ratio limit"; #187).
 - Per-cell temperature in the generation-rate laws (#66):
   `kinetics::TemperatureScaling` (`General` or `Arrhenius { activation_energy }`)
   with the provided `GenerationRate::temperature_scaling` (default `General`;

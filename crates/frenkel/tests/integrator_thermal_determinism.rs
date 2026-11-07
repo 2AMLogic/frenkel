@@ -8,7 +8,9 @@
 //! threads for seeds 0, 1 and `u64::MAX`, on the weighted path, on the
 //! per-cell-hazard path and on the per-cell time change of a ramp (#173,
 //! with its early-exit bound; fewer samples there, as each costs one root
-//! solve per cell solved). The heat solve is sequential and fixed-order
+//! solve per cell solved) and on the per-cell hazards under a
+//! state-dependent stress (#180, at the exact `delta = 0` and at a lagged
+//! `delta > 0`; fewer samples, as each event refreshes every cell). The heat solve is sequential and fixed-order
 //! (`docs/design/m5-thermal.md`), and ties break by `(key, cell)`, so no new
 //! ordering rule is involved. Every constant is illustrative and `assumed`
 //! (`docs/data-provenance.md`, "thermal coupling test inputs").
@@ -160,5 +162,57 @@ fn per_cell_time_change_path_is_bit_identical_on_1_2_and_8_threads() {
             workload_n(&law, &FieldRamp, Path::PerCellTimeChange, seed, 32)
         });
         assert!(v.iter().all(|x| x.is_finite()));
+    }
+}
+
+/// `E = 6e8 V/m (1 + n / 4K)`, `J = 1 A/m^2`: the field rises with the
+/// defect count.
+struct FieldFeedback;
+
+impl Stress for FieldFeedback {
+    fn drive(&self, _t: f64, n: u32) -> Drive {
+        let cells = f64::from(SIDE * SIDE * SIDE);
+        Drive::new(400.0)
+            .with_field(6.0e8 * (1.0 + f64::from(n) / (4.0 * cells)))
+            .with_current_density(1.0)
+    }
+    fn is_state_dependent(&self) -> bool {
+        true
+    }
+    fn is_piecewise_constant(&self) -> bool {
+        true
+    }
+}
+
+fn feedback_workload(delta: f64, seed: u64) -> Vec<f64> {
+    let law = thermochemical();
+    let temps = temperatures(1.0e-7);
+    let p = Problem::new(lattice(), NeighbourRule::Face, &law, &FieldFeedback)
+        .unwrap()
+        .with_temperatures(&temps)
+        .unwrap()
+        .with_refresh_tolerance(delta)
+        .unwrap();
+    assert_eq!(p.path(), Path::PerCellHazards);
+    let mut out = Vec::new();
+    for r in run(&p, seed, 0, 32).unwrap() {
+        out.extend([
+            f64::from(r.sample),
+            f64::from(r.defects),
+            r.last_defect.map_or(-1.0, f64::from),
+            r.t_bd.unwrap_or(-1.0),
+            r.q_bd.unwrap_or(-1.0),
+        ]);
+    }
+    out
+}
+
+#[test]
+fn per_cell_hazards_under_a_state_dependent_stress_are_bit_identical_on_1_2_and_8_threads() {
+    for delta in [0.0, 0.01] {
+        for seed in SEEDS {
+            let v = assert_f64_bits_identical_across_threads(|| feedback_workload(delta, seed));
+            assert!(v.iter().all(|x| x.is_finite()));
+        }
     }
 }

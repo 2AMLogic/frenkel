@@ -163,6 +163,58 @@ in [`docs/design/m7-growth.md`](design/m7-growth.md).
 within statistical error, and a three-conductor case shows contact
 probabilities shifting with the bias of the third conductor.
 
+**Status (issue #64):** the statistics layer (`dbm_stats`, bit-identical on
+1, 2 and 8 threads) and both checks are in place, with numbers in
+[`reports/m7-dbm-statistics.md`](reports/m7-dbm-statistics.md). The
+three-conductor sweep meets its monotone criterion; the floating third
+conductor is unavailable, because the lattice stencil has no floating
+constraint. The fractal dimension does **not** yet agree. Against the 2-D
+DLA value 1.712 ± 0.002 (Somfai, Ball, DeVita and Sander 2003, [read]; the
+Niemeyer, Pietronero and Wiesmann value stays [abstract]), clusters of up to
+1000 cells give `D = 1.752 ± 0.010`, about 4 standard errors high. Not
+marked done until that is resolved (#188).
+
+**Decision (issue #188): the dimension criterion, restated.** The
+reference 1.712 is an asymptotic value. A cluster of at most 1000 cells
+has an effective dimension that drifts with size, so the full-window value
+is not compared with it directly. Instead:
+
+- **Criterion.** Extrapolate the local dimensions of the full case with
+  `D(N) = D_inf + a N^-x` at the published exponent `x = 0.33` (Ball,
+  Bowler, Sander and Somfai 2002, [read]). `D_inf` must meet #64's rule
+  `|D_inf - D_DLA| <= 2 sqrt(SE^2 + sigma^2)`.
+- **Also reported, not a pass condition.** The full-window value is
+  reported as an effective dimension. Next to it the report gives the
+  value that off-lattice DLA gives for the same estimator and masses, from
+  the published correction-to-scaling fits (Somfai, Ball, Bowler and
+  Sander 2003, [read]).
+- **Why.** No read source gives a lattice value at these sizes (report
+  section 3.1). The asymptotic dimension is the quantity "the published
+  fractal dimension" names.
+
+**Result.** `D_inf = 1.723 ± 0.046` is consistent with 1.712 within its
+uncertainty. That uncertainty is too large to tell 1.712 from 1.752, so
+**agreement is not demonstrated**. The value also depends on fixing `x` at
+DLA's 0.33; with `x` free it is undetermined. The effective dimension 1.752
+stands 0.04 above the matched off-lattice expectation 1.713, a 4-standard-error
+excess at equal size. It is real and specific to the lattice model at these
+sizes; the fit window, the rim and the lattice anisotropy are not its cause,
+and the gap itself is unexplained. **M7 stays open pending #192.**
+
+**Limit of the check.** At 64 runs the extrapolation cannot tell 1.712
+from 1.752, so it shows consistency, not agreement to the reference's
+precision. A test that could tell them apart needs about 20 times the
+runs. #192 did the cheap steps: no read square-lattice source gives `D` at
+these sizes, and a bond-counting growth weight screened on 32 runs of 100
+cells does not move the model towards DLA (report section 3.2). The 20-fold
+run needs an operator-approved compute budget and is a separate issue; M7
+waits on it.
+
+**Status (issue #188): open.** The three-conductor sweep meets its
+criterion. The dimension criterion is restated but not shown to hold, so M7
+stays open until #192 resolves it. The floating third conductor stays
+unavailable, as recorded above.
+
 ## Starting reading list
 
 Verify each citation against the paper before citing it in code.

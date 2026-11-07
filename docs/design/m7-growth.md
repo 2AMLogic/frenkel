@@ -240,9 +240,129 @@ provenance row when it first gets a value.**
   equations are used here; the model forms above are the usual statement of
   DBM, **[unchecked]** until they are re-derived and checked against the paper,
   which the implementation issue does before it uses them.
-- A cell is a candidate only if its field exceeds the threshold `E_c` when a
-  threshold is set; with finite `σ_ch`, the grown path is a conductor in the
-  solve (the stencil solver, §2), so the field at the tip is reduced along the path.
+- **Bond-counting weight (one weight per grown-free face).** Screened in
+  #192 (`crates/frenkel/examples/m7_dbm_screen.rs`, report section 3.2) and
+  not adopted. No read source states this form for DBM: **[unchecked]**. A
+  search on 2026-11-07 found no open source that could upgrade it.
+- A cell is a candidate only if its field is `≥ E_c` when a threshold is
+  set; with finite `σ_ch`, the grown path is a conductor in the solve (the
+  stencil solver, §2), so the field at the tip is reduced along the path.
+- **Field cutoff (numerical, not physics; added with #63).** The field is
+  computed from the solver's potential, so a cell at the origin's potential
+  in exact arithmetic (a screened pocket inside a compact cluster) can carry
+  a rounding-level field and, at `η = 0`, weigh like any other candidate.
+  Each step therefore treats `E_i ≤ E_cut` as zero, with
+  `E_cut = c (tol β + (k + 1) ε V_max) / h`: `tol` the solver tolerance,
+  `β = h² |b|` the scale of the solve's right-hand side, `k` the
+  iterations, `ε` the double-precision machine epsilon, `V_max` the largest
+  conductor voltage magnitude and `c = 16`. For a single-cell pocket
+  `|u_i − v_origin| ≤ tol β` follows from the residual test, and the second
+  term bounds rounding (Higham 2002, §2.2, **[textbook]**). `c` is a safety
+  factor about one decade above the bound. The derivation, and what the
+  cutoff costs, are in the `dbm` module documentation.
+- **Finite channel, budgets and the finite-mode cutoff (added with #178).**
+  - *Channel.* In finite mode grown cells are free stencil cells with
+    coefficient `ratio = σ_ch / σ_d`; dielectric cells keep 1 and every
+    conductor stays pinned (§2, "One owner", item 1; `numerics::stencil`
+    unchanged). A candidate's field is the stencil's face flux over the
+    candidate's own coefficient, `w |u_i − u_j| / h` with
+    `w = 2 ratio / (1 + ratio)` to a grown cell and 1 to a pinned one, so it
+    is slice 1's field wherever the neighbour is pinned.
+  - *Large-ratio limit.* The finite fields converge as `ratio` grows (about
+    as `1 / ratio`) but not to the ideal mode's: the ideal path holds its
+    potential at the cell centres, the finite limit fills the grown cells to
+    their faces, half a cell closer to every candidate. On a 15 × 15 test
+    with a 3-cell path the largest relative difference is 0.28 and does not
+    shrink with `ratio`.
+  - *Conventions: what to compare with what.*
+    - `Channel::Ideal` is the **reference convention**: slice 1, kept bit
+      for bit, and the mode the fractal-dimension validation (#64) runs on.
+    - `Channel::Finite` at large ratio is **not** a refinement of ideal
+      mode and must not be compared with it. Compare finite runs only with
+      other finite runs, and expect the half-cell offset: about 28% at the
+      tip on the 15 × 15 test, smaller as `h / gap` shrinks.
+    - Finite mode itself **mixes the conventions**: conductors, the origin
+      included, stay pinned at their cell centres, while high-ratio grown
+      cells fill to their faces. The path resistance's `n_path + 1` count
+      below has the same root.
+    - **No paper read so far settles which convention is right**: every
+      candidate source stays **[abstract]** or **[unchecked]**.
+    - **Decision (2026-11-07, #187): keep the conventions as they are
+      (option 1), no code change.** Ideal mode stays the reference; finite
+      mode is compared only with finite mode; the mixed centre/face
+      convention inside finite mode and the `n_path + 1` resistance count
+      stay as documented, and move together if they ever move. Reason: the
+      decision needs a primary source, and none could be read. A search on
+      2026-11-07 reached bibliographic records, abstracts and citing papers
+      for Wiesmann and Zeller (1986) and Niemeyer, Pietronero and Wiesmann
+      (1984), but no full text of either, and nothing on the Kupershtokh
+      streamer models. No mark changes, and no equation or number was taken
+      from any of them. Options 2 and 3 are not chosen on physics grounds
+      alone: option 2 breaks slice 1's bit identity, and option 3 needs a
+      stencil change or a half-cell geometry shift that would also move the
+      `n_path + 1` count. **Revisit** when a full text is read: the
+      question is whether a source fixes where the channel's equipotential
+      sits relative to the lattice cell. A reconciliation test (finite
+      large-ratio limit against ideal, at `ratio <= 1e6`, with a tolerance
+      that is a stated function of `ratio`) belongs to that change, not to
+      this one. No data enters the tree, so `docs/data-provenance.md`
+      gets no row.
+  - *Cutoff.* Re-derived (the issue's option (a)), not restricted: the
+    same form, with `β` weighted by each free cell's coefficient (a grown
+    cell next to a conductor carries `ratio` in `b`) and divided by the
+    diagonal floor `f = min(1, 2 ratio / (1 + ratio))`. A single-cell
+    pocket's offset from the face-weighted mean of its neighbours is at most
+    `tol β / f`; the bound is tested at `ratio` 1, 10, 1e3 and 1e6. Cost:
+    the cutoff grows up to about `ratio` times the ideal one, because the
+    solver's relative stop is against that larger `|b|`. Ideal mode keeps
+    slice 1's cutoff bit for bit.
+  - *Ratio ceiling.* Because the cutoff grows with `ratio`, at the default
+    `tol = 1e-12` it starts to drop real candidates from about `1e8` (1.4%
+    of the `η = 1` weight lost on a 61 × 61 plate origin), loses 83% at
+    `1e9`, and from `1e10` to `1e12` runs end as `NoCandidate` after one
+    cell (Judge measurements on PR #186). Physical ratios are `1e15` or
+    more, so finite mode refuses any ratio above `MAX_CONDUCTIVITY_RATIO =
+    1e6` with `DbmError::ConductivityRatioAboveCeiling`: two decades below
+    the first loss, one below the last clean measurement (`1e7`). Nothing is
+    lost by it: the fields differ by `1.18e-3` between `1e4` and `1e6` on
+    the convergence test, about `1 / ratio`. **Use the ceiling for any larger
+    physical ratio**, and scale the recorded path resistance by
+    `σ_ch,passed / σ_ch,physical`. The onset is set by `ratio · tol`, not
+    `ratio` alone (at `ratio = 1e6`: `tol = 1e-9` keeps 7 of 79
+    candidates, `1e-8` silently changes the growth, `1e-6` stops as
+    `NoCandidate` after one cell; Judge measurements on PR #186), and the
+    solver tolerance is a user input. Finite mode therefore also refuses
+    `ratio · tol > MAX_RATIO_TOLERANCE_PRODUCT = 1e-6` with
+    `DbmError::RatioToleranceProductAboveCeiling { ratio, tolerance }`:
+    the `1e6` ceiling at the default `tol = 1e-12`, and two decades below
+    the measured onset (`ratio · tol ≈ 1e-4`) at any tolerance. Ideal mode
+    needs no such check.
+  - *Path resistance* (finite mode, the issue curator's definition, with
+    the count changed): `(n_path + 1) h / (σ_ch h²)` along the parent chain
+    of the contacting cell, cross-section `h²` also in 2-D. The `n_path + 1`
+    faces are origin → first cell, the `n_path − 1` internal faces, and last
+    cell → counter-electrode: the stencil gives a free–pinned face the free
+    cell's coefficient over the full `h`, because conductors are pinned at
+    cell centres. On a line this is exactly the engine's network resistance
+    (tested against a stencil solve). This **overrides the issue's literal
+    `n_path h/(σ h²)`**, which omits the two conductor faces, falls below
+    the network's own series value (by half at `n_path = 1`), and so
+    contradicts the issue's upper-bound requirement. Series resistors
+    **[textbook]**; by Rayleigh monotonicity (Doyle and Snell 1984,
+    **[textbook]**, not re-read) `(n_path + 1)` units are an upper bound on
+    the resistance of the stencil network, with conductor surfaces at cell
+    centres. A step-0 contact keeps `R = 0`: a pinned–pinned face carries
+    no stencil resistance.
+  - *Charge and energy* (ideal mode with a permittivity, the curator's
+    definitions): `Q_k = ε Σ (u_i − u_j) h` over the faces of conductor `k`
+    to free cells, the grown set counted with the origin, and
+    `W = ½ Σ V_k Q_k` (Gauss's law, Jackson §1.11, **[textbook]**, not
+    re-read). A budget stops the run at the start of a step, after its
+    solve, when `|Q_origin|` or `W` reaches it; the state after the last
+    permitted cell is not solved. Budgets and charges are refused in finite
+    mode, where the terminal flux is a current. No paper source was read for
+    any of these (Wiesmann and Zeller 1986 stays **[abstract]**; Pietronero
+    and Wiesmann 1984 and the Kupershtokh streamer models **[unchecked]**).
 
 Rejected: building an anisotropic or time-dependent growth law (a rate per
 cell) now. The roadmap needs the published model first, and a rate law is
@@ -256,10 +376,12 @@ records and abstracts only. Neither full text was read.
 | Citation | Mark | What was checked |
 |---|---|---|
 | L. Niemeyer, L. Pietronero, H. J. Wiesmann, "Fractal dimension of dielectric breakdown," *Phys. Rev. Lett.* 52, 1033 (1984) | **[abstract]** | Journal, volume, first page, year, DOI 10.1103/physrevlett.52.1033 and abstract (simplest nontrivial stochastic breakdown model gives fractal patterns). The issue's "about 1.7" for η = 1 comes from a later comment, not the paper. |
-| H. J. Wiesmann, H. R. Zeller, "A fractal model of dielectric breakdown and prebreakdown in solid dielectrics," *J. Appl. Phys.* 60, 1770 (1986) | **[abstract]** | Journal, volume, first page, year and abstract (breakdown voltage; stable prebreakdown structures). Finite channel conductivity: **[unchecked]**. |
+| H. J. Wiesmann, H. R. Zeller, "A fractal model of dielectric breakdown and prebreakdown in solid dielectrics," *J. Appl. Phys.* 60, 1770 (1986) | **[abstract]** | Journal, volume, first page, year, DOI 10.1063/1.337219 and abstract (breakdown voltage; stable prebreakdown structures). Finite channel conductivity: **[unchecked]**. |
 
 Both are marked, not **[read]**, because no full text was available in this
-session. Per `CONTRIBUTING.md`, the implementation issue upgrades the mark
+session. A second search on 2026-11-07 (#187) again found only records,
+abstracts and citing papers; the marks are unchanged. The Kupershtokh
+streamer models stay **[unchecked]**. Per `CONTRIBUTING.md`, the implementation issue upgrades the mark
 before it uses a number from either paper, and takes no equation from an
 **[abstract]** source. They are **not** added to the roadmap's reading list
 (which is for verified citations), and the "about 1.7" target in M7's done-when

@@ -11,11 +11,14 @@
 //! Inputs not taken from `frenkel::rating` or `frenkel::comparison` are
 //! illustrative and `assumed` (row in `docs/data-provenance.md`).
 
+mod common;
+
+use common::lattice;
 use frenkel::comparison::{AnchoredLaws, Law, ANCHOR_SLOPE, OXIDE_THICKNESS, TEMPERATURE};
 use frenkel::integrator::{run, Problem};
 use frenkel::kinetics::{GenerationRate, Quantity};
-use frenkel::lattice::{Lattice, NeighbourRule};
-use frenkel::parameter::{Parameter, Source};
+use frenkel::lattice::NeighbourRule;
+use frenkel::parameter::Source;
 use frenkel::rating::{
     accumulated_damage, rate, rate_law, render_markdown, table, Bracket, Damage, Limit, NoLimit,
     Rating, RatingError, Reference, Request, BIAS_DECIMALS, TABLE_TIMES,
@@ -230,21 +233,10 @@ fn quadrature_agrees_with_the_power_law_closed_form_on_a_ramp() {
     }
 }
 
-fn lattice() -> Lattice {
-    let a0 = 1.0e-9;
-    let side = 4.0 * a0;
-    Lattice::from_parameters(
-        Parameter::new(a0, "m", Source::Assumed, None),
-        Parameter::new(side * side, "m^2", Source::Assumed, None),
-        Parameter::new(3.0 * a0, "m", Source::Assumed, None),
-    )
-    .unwrap()
-}
-
 fn t_bd(law: &dyn GenerationRate, v: f64, count: u64) -> Vec<f64> {
     let cv = ConstantVoltage::new(v, OXIDE_THICKNESS.value(), TEMPERATURE.value());
     let gamma = cv.cumulative(law);
-    let problem = Problem::new(lattice(), NeighbourRule::Face, law, &cv)
+    let problem = Problem::new(lattice(4, 3), NeighbourRule::Face, law, &cv)
         .unwrap()
         .with_cumulative(&gamma);
     run(&problem, 71, 0, count)

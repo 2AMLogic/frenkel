@@ -670,6 +670,23 @@ pub trait GenerationRate: Send + Sync {
         TemperatureScaling::General
     }
 
+    /// Whether the law declares its rate monotone in the temperature `T`
+    /// (rising or falling) at **every** drive, other drive entries fixed.
+    ///
+    /// Provided, with the default `false`: no claim. The per-cell
+    /// early-exit bound of [`crate::integrator::Path::PerCellTimeChange`]
+    /// needs every cell's rate to lie between the rates at its bin's lowest
+    /// and highest temperature at every drive of the stress; monotonicity in
+    /// `T` gives that. [`crate::integrator::Problem::with_temperatures`]
+    /// uses the bound only when this returns `true` **and** its spot check
+    /// (the envelope at `t = 0`, the breakpoints and a finite end time)
+    /// passes; the spot check stays as a guard against a false declaration.
+    /// A law that cannot argue the property for all drives keeps the
+    /// default and every cell is solved. See design note section 5.4.
+    fn monotone_in_temperature(&self) -> bool {
+        false
+    }
+
     /// The law's parameters, each with value, unit, source and uncertainty.
     /// The absolute scale `λ_ref` is among them, `assumed` until calibrated
     /// (note, section 3).

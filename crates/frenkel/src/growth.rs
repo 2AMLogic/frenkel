@@ -14,12 +14,18 @@
 //! conductance is that of E. Miranda, D. Jiménez and J. Suñé, Appl. Phys.
 //! Lett. 98, 253504 (2011) (their Eq. 1).
 //!
-//! **Typeset check of Eq. (3): not yet done.** The note reconstructed Eq. (3)
-//! from garbled text extraction. The publisher's typeset equation, and the
-//! paper's fit figure and Table I, could not be fetched in the session that
-//! wrote this module (the repository copy returned HTTP 401). The row for
-//! these parameters in `docs/data-provenance.md` records this, and no value
-//! of `D0`, `E_a`, `f1` or `f2` is shipped as a default.
+//! **Typeset check of Eq. (3): done, no difference.** The form of `alpha` was
+//! first reconstructed from a text extraction. It was then compared term by
+//! term with the typeset equation in the open repository copy of the paper
+//! (CONICET Digital, hdl:11336/35508, 8 pages): Eq. (3) reads
+//! `dI_BD/dt = (q V / (k_B T)) (f1 / t_ox^2) D I_BD`, with `f1 = n_e lambda_e
+//! sigma_e` and `D = D0 exp(-E_act / (k_B T))` in the text after Eq. (6). The
+//! prefactor, the `1 / t_ox^2` and the `q V / (k_B T)` factor agree with
+//! [`GrowthLaw::alpha`]. The paper's Table I lists only permittivity, thermal
+//! conductivity, melting temperature, substrate and gate; the fit parameters
+//! are in its text (`E_act` 0.3 to 0.7 eV, `D` of the order of `1e-13 cm^2/s`
+//! at 1000 K, `f1` = 1, `f2` = 0.5 or 0.25), as quoted below, and no value of
+//! `D0`, `E_a`, `f1` or `f2` is shipped as a default.
 //!
 //! # What is here
 //!
