@@ -40,6 +40,19 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- DBM growth run (#63, M7 slice 1): `dbm::run(spec, seed, sample)` grows an
+  ideal-conductor path cell by cell from an origin conductor on a
+  `numerics::stencil::Grid`, with growth probability `E^eta / sum E^eta`
+  (Niemeyer, Pietronero and Wiesmann 1984, [abstract]) and an optional
+  threshold field (Wiesmann and Zeller 1986, [abstract]). Each step is one
+  warm-started `stencil::solve` and one uniform of
+  `rng::stream(seed, sample, step)`. Stops on contact with a stop-set
+  conductor, on `max_steps`, or when no candidate qualifies. A field at or
+  below a stated cutoff tied to the solver tolerance
+  (`dbm::CUTOFF_FACTOR`) counts as zero, so a screened pocket at the
+  origin's potential never grows, even at `eta = 0`. `DbmRecord`
+  lists the grown cells, the chosen fields and every contact with its step.
+  Records are bit-identical on 1, 2 and 8 threads.
 - Per-cell temperature in the generation-rate laws (#66):
   `kinetics::TemperatureScaling` (`General` or `Arrhenius { activation_energy }`)
   with the provided `GenerationRate::temperature_scaling` (default `General`;
