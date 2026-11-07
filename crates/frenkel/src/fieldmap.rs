@@ -151,6 +151,8 @@ pub enum FieldMapError {
     TooLarge,
     /// The field solver refused the problem.
     Solver(ElectrostaticError),
+    /// The one-thread rayon pool the solve runs on could not be built.
+    ThreadPool(String),
     /// The rate law needs a drive entry the map does not supply.
     MissingDrive(MissingDrive),
 }
@@ -180,6 +182,7 @@ impl fmt::Display for FieldMapError {
             }
             Self::TooLarge => write!(f, "mesh exceeds the index range of the field solver"),
             Self::Solver(e) => write!(f, "field solver: {e}"),
+            Self::ThreadPool(e) => write!(f, "solver thread pool: {e}"),
             Self::MissingDrive(e) => write!(f, "{e}"),
         }
     }
@@ -567,10 +570,16 @@ pub fn field_map(spec: &FieldMapSpec) -> Result<CellFields, FieldMapError> {
         nodes: top,
         voltage: spec.voltage,
     }];
-    let system = assemble_electrostatic(mesh, &eps_tet, &rho, &electrodes, &bottom)
-        .map_err(FieldMapError::Solver)?;
-    let phi = system.solve().map_err(FieldMapError::Solver)?;
-    let e = recover_e_field(mesh, &phi);
+    // Assembly, solve and recovery run through `deterministic`, the one place
+    // that pins a solve to one thread, so the map does not depend on the
+    // caller's pool (docs/design/m3-fields.md, (b)).
+    let e = deterministic(|| {
+        let system = assemble_electrostatic(mesh, &eps_tet, &rho, &electrodes, &bottom)
+            .map_err(FieldMapError::Solver)?;
+        let phi = system.solve().map_err(FieldMapError::Solver)?;
+        Ok::<_, FieldMapError>(recover_e_field(mesh, &phi))
+    })
+    .map_err(|err| FieldMapError::ThreadPool(err.to_string()))??;
 
     let max_tet_field = e.iter().map(magnitude).fold(0.0, f64::max);
     let fields = lm.cell_mean_magnitude(&e);

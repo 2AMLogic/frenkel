@@ -160,15 +160,30 @@ authoring session (it is not installed there); CI is the check, and a crate it
 flags beyond these is added the same way or reported.
 
 **(b) Thread-count determinism.** `assemble_electrostatic`, the sparse solve,
-field recovery and the cell averaging were run under
+field recovery and the cell averaging were first run under
 `testing::assert_f64_bits_identical_across_threads` (1, 2 and 8 threads) on a
-stepped geometry (12 x 12 x 2 cells, `refine = 2`), together with the per-cell
-1/E rates. The result is **bit-identical** with `geode-core`'s default
-`faer-parallel` feature, so the default is kept. The knob is the rayon pool the
-helper installs (`on_threads`), which `geode-core` and faer use as the current
-pool. This is evidence for one geometry and one machine (`tests/fieldmap_determinism.rs`),
-not a proof. If it ever fails, take `geode-core` with `default-features = false`
-(serial assembly and solve, deterministic by construction).
+stepped geometry (12 x 12 x 2 cells, `refine = 2`), where the result is
+bit-identical with `geode-core`'s default `faer-parallel` feature. That
+evidence was too narrow: on 12 x 12 x 4 cells at `refine = 2` (5625 nodes,
+same stepped recess) the cell fields differ in the last bits between 1 and 2
+threads (#167). The 12 x 12 x 4 case at `refine = 1` and the 24 x 24 x 4 case
+at `refine = 1` pass, so the divergence appears only once the matrix is large
+enough for faer's parallel sparse LU to split the factorisation; the cause is
+that solver reducing in a thread-count-dependent order (not traced further
+here). The knob is the rayon pool the helper installs (`on_threads`), which
+`geode-core` and faer use as the current pool.
+
+**Decision:** `field_map` runs assembly, solve and recovery through
+`fieldmap::deterministic`, the one place that pins a solve to a rayon pool of
+one thread, so its result no longer depends on the caller's pool. The
+cost is a serial solve; performance tuning is out of scope. The
+`geode-core` `default-features = false` fallback (serial assembly and solve)
+was not taken: it changes the pinned dependency's features for every consumer
+to the same effect. `tests/fieldmap_determinism.rs` covers both the 12 x 12 x 2
+case and the failing 12 x 12 x 4 case (confirmed to fail before the wrapper and
+pass after). This is still evidence for these geometries on one machine, not a
+proof. Re-enabling a parallel solve needs a deterministic reduction and is a
+separate piece of work.
 
 **(c) Cell averages (geode-fem#1363, open and not in the pin).** No general
 sampler is written. The mesh is built here, aligned with the lattice: each cell
@@ -243,10 +258,8 @@ parallel sparse LU gives results that differ in the last bits between 1 and
 2 threads. The 12 x 12 x 2 case of decision (b) still passes.
 `multi_electrode_map` runs its solves on a one-thread rayon pool, which
 gives the serial solve without the manifest change that decision (b) names.
-The pool is the crate-private helper `fieldmap::deterministic`, so that
-`field_map` and `conducting_map` can take the same helper rather than a
-second copy.
-`field_map` is follow-up #167.
+The pool is the crate-private helper `fieldmap::deterministic`, the single
+place that pins a solve to one thread; `field_map` calls it too (#167).
 
 A voltage-driven law (the power law of #26) is refused by
 `MultiElectrodeMap::rates`. With more than two terminals there is no single
