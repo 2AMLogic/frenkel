@@ -231,6 +231,78 @@
 //! in `docs/design/m5-thermal.md`, section 3, with no proved bound. The
 //! trigger sees the total power only.
 //!
+//! # Per-cell field (issue #174)
+//!
+//! [`Problem::with_fields`] gives every cell its own static field `E_i`
+//! (V/m), `None` for a conductor cell: the `as_slice()` of a
+//! [`crate::fieldmap::CellFields`] or a
+//! [`crate::fieldmap::multi_electrode::MultiElectrodeMap`]. The map is
+//! read as the field at the stress's field at `t = 0`, `E_ref`, and cell `i`
+//! reads the stress's drive with its field `E(t)` replaced by
+//! `E(t) · E_i / E_ref` (only the voltage scale varies in time; the shape of
+//! the field does not). Design: `docs/design/m2-kinetics.md`, section 5.5.
+//!
+//! **Limit: the map must scale with the one applied voltage.** That
+//! rescaling is exact only if every cell field is proportional to the
+//! stress's voltage: every driven potential follows the stress and every
+//! floating conductor is uncharged. A two-electrode
+//! [`crate::fieldmap::CellFields`] always is. A
+//! [`crate::fieldmap::multi_electrode::MultiElectrodeMap`] is not when a
+//! floating conductor carries a net charge `Q_F != 0` (the field is then
+//! affine, `a_i V + b_i Q_F`) or when several driven electrodes have
+//! potentials that do not all follow the stress (a fixed gate bias beside a
+//! ramped drain). Such a map is valid only while the stress stays at
+//! `E_ref`; for any other `E(t)` every cell field is wrong, and nothing
+//! here can tell, since only the slice is passed. Check
+//! [`crate::fieldmap::multi_electrode::MultiElectrodeMap::scales_linearly`]
+//! first. Re-solving the map per time step is M4's.
+//!
+//! The cases mirror those of the temperature, chosen once, never silently:
+//!
+//! - **Uniform dielectric field** (every `E_i` equal to `E_u`): the clock
+//!   reads the field `E(t) · E_u / E_ref`. At `E_u = E_ref` that factor is
+//!   exactly `1` and, with no conductor cell, the result is bit-identical to
+//!   the run without a field. Any law.
+//! - **Weighted shared clock**, a law that is
+//!   [separable](GenerationRate::is_separable) and declares
+//!   [`FieldScaling::PowerLaw`] with exponent `n`, so
+//!   `rate(c·E) = c^n rate(E)`: the rate of cell `i` is `h_i g(t)` with
+//!   `h_i = h_E,i · h_T,i`, `h_E,i = (E_i / E_ref)^n` and `h_T,i` the
+//!   temperature weight above (`1` without a temperature field). Both are
+//!   computed by one function, inside each key, so they compose with no
+//!   second code path.
+//! - **Conductor cells** have `h_E,i = 0` under either clock: key `+∞`, so
+//!   they never fire and are never counted as defects. A path of the
+//!   detector through a conductor is therefore never a breakdown at a finite
+//!   time (the conductors are not joined to the electrodes; M4).
+//! - A law with [`FieldScaling::General`] under a non-uniform dielectric
+//!   field follows the temperature's cases: [`Path::PerCellHazards`] under a
+//!   piecewise-constant stress that is not state-dependent (each cell reads
+//!   its own temperature and field), else refused with
+//!   [`IntegratorError::NonUniformField`]. A voltage-driven law reads no
+//!   field, and only the field is scaled per cell, so every dielectric cell
+//!   sees the same voltage: under such a law the map only removes the
+//!   conductor cells.
+//!   Whichever call picks [`Path::PerCellHazards`] (the field map, the
+//!   temperature, or [`Problem::with_joule_feedback`]), each cell there
+//!   reads its own temperature (the refreshed one under Joule feedback) and
+//!   its own field, and a conductor never fires.
+//! - [`Path::PerCellTimeChange`] (a `General` temperature law under a
+//!   non-uniform temperature and a ramp) reads only `T_i`: its exactness
+//!   and its early-exit bound are argued and checked for the stress's own
+//!   field. A map is therefore accepted there only when it changes nothing,
+//!   no conductor cell and every cell at exactly `E_ref`; any other map
+//!   (a conductor, a non-uniform field, a uniform field off `E_ref`) is
+//!   refused with [`IntegratorError::FieldOnPerCellTimeChange`], whichever
+//!   of [`Problem::with_fields`] and [`Problem::with_temperatures`] is
+//!   called last, rather than silently dropped.
+//!
+//! Every dielectric weight is checked to be a positive finite `f64` once per
+//! problem ([`IntegratorError::FieldWeightOutOfRange`]), whichever of
+//! [`Problem::with_fields`] and [`Problem::with_temperatures`] is called
+//! last. Validity is checked with the field scaled by the lowest and the
+//! highest `E_i / E_ref`, as for the temperature.
+//!
 //! # Parallelism and determinism
 //!
 //! [`run`] maps samples in parallel, exactly as [`crate::percolation::run`]
@@ -242,7 +314,7 @@
 use std::fmt;
 
 use crate::kinetics::{
-    Drive, GenerationRate, MissingDrive, OutOfRange, TemperatureScaling, Validity,
+    Drive, FieldScaling, GenerationRate, MissingDrive, OutOfRange, TemperatureScaling, Validity,
 };
 use crate::lattice::{Lattice, NeighbourRule};
 use crate::numerics::quadrature::panel_edges;
@@ -524,6 +596,43 @@ pub enum IntegratorError {
     /// ([`Path::PerCellTimeChange`], issue #173) and a state-dependent
     /// stress ([`Path::PerCellHazards`], issue #180) are both accepted.
     NonUniformTemperature,
+    /// The field map does not have one entry per lattice cell.
+    FieldCount {
+        /// Cells in the lattice.
+        expected: usize,
+        /// Entries given.
+        found: usize,
+    },
+    /// A cell field (V/m) is not finite and positive, or `cell` is `None`
+    /// and the stress's own field at `t = 0`, the reference `E_ref`, is not
+    /// set (`value` is NaN then) or not finite and positive.
+    BadField {
+        /// The cell, or `None` for the reference.
+        cell: Option<u32>,
+        /// The value.
+        value: f64,
+    },
+    /// The weight `h_E,i · h_T,i` of a dielectric cell overflows to
+    /// infinity or underflows to zero: its field is too far from `E_ref`
+    /// for `f64` (with its temperature weight, if any).
+    FieldWeightOutOfRange {
+        /// The cell.
+        cell: u32,
+        /// Its field, V/m.
+        field: f64,
+    },
+    /// The law declares no power-law field scaling (or is not separable),
+    /// the dielectric field is not uniform, and the stress is
+    /// state-dependent or not piecewise constant. The field sibling of
+    /// [`IntegratorError::NonUniformTemperature`]; not approximated.
+    NonUniformField,
+    /// A field map that is not a no-op (a conductor cell, a non-uniform
+    /// dielectric field, or a uniform one off `E_ref`) on
+    /// [`Path::PerCellTimeChange`], which reads only the temperatures and
+    /// would drop it. Refused whichever of [`Problem::with_fields`] and
+    /// [`Problem::with_temperatures`] is called last (module documentation,
+    /// "Per-cell field").
+    FieldOnPerCellTimeChange,
     /// The refresh tolerance of [`Problem::with_refresh_tolerance`] is not
     /// finite and non-negative.
     BadRefreshTolerance(f64),
@@ -570,6 +679,33 @@ impl fmt::Display for IntegratorError {
             Self::NonUniformTemperature => f.write_str(
                 "a law without a temperature scaling under a non-uniform temperature needs a \
                  stress that is not state-dependent unless it is piecewise constant",
+            ),
+            Self::FieldCount { expected, found } => {
+                write!(f, "{found} fields for {expected} cells")
+            }
+            Self::BadField {
+                cell: Some(c),
+                value,
+            } => write!(
+                f,
+                "field {value} V/m of cell {c} is not finite and positive"
+            ),
+            Self::BadField { cell: None, value } => write!(
+                f,
+                "reference field {value} V/m of the stress is not set or not finite and positive"
+            ),
+            Self::FieldWeightOutOfRange { cell, field } => write!(
+                f,
+                "field weight of cell {cell} at {field} V/m is outside the range of f64"
+            ),
+            Self::NonUniformField => f.write_str(
+                "a law without a power-law field scaling under a non-uniform field needs a \
+                 piecewise-constant stress that is not state-dependent",
+            ),
+            Self::FieldOnPerCellTimeChange => f.write_str(
+                "the per-cell time change (a law without a temperature scaling under a \
+                 non-uniform temperature and a ramp) takes no conductor cells and no field \
+                 other than a uniform one at the stress's field at t = 0",
             ),
             Self::BadRefreshTolerance(d) => {
                 write!(f, "refresh tolerance {d} is not finite and non-negative")
@@ -680,16 +816,74 @@ impl fmt::Debug for Thermal<'_> {
 }
 
 impl Thermal<'_> {
-    /// `h_i` of every cell, in cell order, or `None` when all are `1`. The
-    /// same formula and inputs every call, so the same bits.
-    fn weights(&self) -> Option<Vec<f64>> {
+    /// `h_T,i` of cell `cell`, or `None` when every weight is `1`. The same
+    /// formula and inputs every call, so the same bits.
+    fn weight(&self, cell: u32) -> Option<f64> {
         let scaling = self.weighted?;
-        Some(
-            self.temperatures
-                .iter()
-                .map(|&t| scaling.weight(self.reference, t).expect("Arrhenius"))
-                .collect(),
-        )
+        let t = self.temperatures[cell as usize];
+        Some(scaling.weight(self.reference, t).expect("Arrhenius"))
+    }
+}
+
+/// The per-cell field of a [`Problem`] (module documentation, "Per-cell
+/// field"), validated once per problem in [`Problem::with_fields`]. Borrowed,
+/// like [`Thermal`], so that [`Problem`] stays `Copy`.
+#[derive(Clone, Copy)]
+struct Fields<'a> {
+    /// `E_i`, V/m, one per lattice cell; `None` for a conductor cell.
+    fields: &'a [Option<f64>],
+    /// `E_ref`, V/m: the stress's field at `t = 0`, at which the map holds.
+    reference: f64,
+    /// The factor on the stress's field that gives the clock's field:
+    /// `E_u / E_ref` when every dielectric cell has the same field `E_u`,
+    /// else `1`.
+    clock_scale: f64,
+    /// The declared exponent `n` when the dielectric field is not uniform
+    /// and the weights are `(E_i / E_ref)^n`; `None` otherwise.
+    exponent: Option<f64>,
+    /// True if some cell is a conductor (weight `0`).
+    conductors: bool,
+    /// The lowest and highest `E_i / E_ref` over the dielectric cells, for
+    /// the validity checks; `None` without a dielectric cell.
+    ratios: Option<(f64, f64)>,
+}
+
+impl fmt::Debug for Fields<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Fields")
+            .field("cells", &self.fields.len())
+            .field("reference", &self.reference)
+            .field("clock_scale", &self.clock_scale)
+            .field("exponent", &self.exponent)
+            .field("conductors", &self.conductors)
+            .field("ratios", &self.ratios)
+            .finish()
+    }
+}
+
+impl Fields<'_> {
+    /// `h_E,i` of cell `cell`, or `None` when every weight is `1`: `0` for
+    /// a conductor, `(E_i / E_ref)^n` under a non-uniform field, `1`
+    /// otherwise.
+    fn weight(&self, cell: u32) -> Option<f64> {
+        if self.exponent.is_none() && !self.conductors {
+            return None;
+        }
+        Some(match self.fields[cell as usize] {
+            None => 0.0,
+            Some(e) => self.exponent.map_or(1.0, |n| (e / self.reference).powf(n)),
+        })
+    }
+}
+
+/// The key of a cell with variate `e` and weight `h` on the shared clock:
+/// `e / h`, and `+∞` (never fires) for `h = 0`, so that a conductor with a
+/// zero variate gets no `0 / 0`.
+fn key(e: f64, h: f64) -> f64 {
+    if h == 0.0 {
+        f64::INFINITY
+    } else {
+        e / h
     }
 }
 
@@ -705,6 +899,7 @@ pub struct Problem<'a> {
     cumulative: Option<Cumulative<'a>>,
     path: Path,
     thermal: Option<Thermal<'a>>,
+    fields: Option<Fields<'a>>,
     refresh_tolerance: f64,
     feedback: Option<Feedback<'a>>,
 }
@@ -718,6 +913,7 @@ impl fmt::Debug for Problem<'_> {
             .field("closed_form_cumulative", &self.cumulative.is_some())
             .field("path", &self.path)
             .field("thermal", &self.thermal)
+            .field("fields", &self.fields)
             .field("refresh_tolerance", &self.refresh_tolerance)
             .field("power_threshold", &self.feedback.map(|f| f.epsilon))
             .finish()
@@ -759,6 +955,7 @@ impl<'a> Problem<'a> {
             cumulative: None,
             path,
             thermal: None,
+            fields: None,
             refresh_tolerance: 0.0,
             feedback: None,
         })
@@ -786,10 +983,13 @@ impl<'a> Problem<'a> {
     /// [`IntegratorError::BadTemperature`] for a value (or a stress
     /// temperature, when it is used as the reference) that is not finite
     /// and positive, [`IntegratorError::WeightOutOfRange`] for a weight
-    /// that is not a positive finite `f64`, and
+    /// that is not a positive finite `f64`,
     /// [`IntegratorError::NonUniformTemperature`] for a state-dependent
     /// stress that is not piecewise constant (a guard; [`Problem::new`]
-    /// refuses it first).
+    /// refuses it first), and
+    /// [`IntegratorError::FieldOnPerCellTimeChange`] if this picks
+    /// [`Path::PerCellTimeChange`] under a field map of
+    /// [`Problem::with_fields`] that is not a no-op.
     pub fn with_temperatures(mut self, temperatures: &'a [f64]) -> Result<Self, IntegratorError> {
         let cells = self.lattice.cell_count() as usize;
         if temperatures.len() != cells {
@@ -866,7 +1066,192 @@ impl<'a> Problem<'a> {
             }
         }
         self.thermal = Some(thermal);
+        self.check_time_change_fields()?;
+        self.check_field_weights()?;
         Ok(self)
+    }
+
+    /// Gives every cell its own static field, V/m, one entry per lattice
+    /// cell in lattice order, `None` for a conductor cell: the
+    /// [`crate::fieldmap::CellFields::as_slice`] (or
+    /// [`crate::fieldmap::multi_electrode::MultiElectrodeMap::as_slice`]) of
+    /// a map solved at the stress's field at `t = 0`, `E_ref`. Cell `i`
+    /// reads the stress's drive with its field `E(t)` replaced by
+    /// `E(t) · E_i / E_ref`, and a conductor cell never fires. Picks the case of the module
+    /// documentation ("Per-cell field"): uniform dielectric field, weighted
+    /// shared clock with `h_i = h_E,i · h_T,i`, or [`Path::PerCellHazards`].
+    /// May be called before or after [`Problem::with_temperatures`]. On
+    /// [`Path::PerCellTimeChange`] only a map with no conductor cell and
+    /// every cell at exactly `E_ref` is accepted (it changes nothing).
+    ///
+    /// **The map must scale with the one applied voltage.** The rescaling
+    /// is exact only if every driven potential of the map's problem is
+    /// proportional to the stress's voltage and every floating conductor is
+    /// uncharged. For a [`crate::fieldmap::multi_electrode::MultiElectrodeMap`]
+    /// with a charged floating conductor (field `a_i V + b_i Q_F`) or with
+    /// several driven electrodes whose potentials do not all follow the
+    /// stress, the map is valid only while the stress stays at `E_ref`, and
+    /// every cell field is silently wrong otherwise: this function sees only
+    /// the slice and cannot refuse it. Check
+    /// [`crate::fieldmap::multi_electrode::MultiElectrodeMap::scales_linearly`]
+    /// before passing such a map. Re-solving the map per time step is M4's.
+    /// Under a voltage-driven law every dielectric cell sees the same
+    /// voltage, so the map only removes the conductor cells.
+    ///
+    /// # Errors
+    ///
+    /// [`IntegratorError::FieldCount`] for the wrong length,
+    /// [`IntegratorError::BadField`] for a cell field, or a stress field at
+    /// `t = 0`, that is not finite and positive (or a stress that sets no
+    /// field), [`IntegratorError::FieldWeightOutOfRange`] for a weight that
+    /// is not a positive finite `f64`,
+    /// [`IntegratorError::NonUniformField`] for the refused case, and
+    /// [`IntegratorError::FieldOnPerCellTimeChange`] for a map that is not
+    /// a no-op on [`Path::PerCellTimeChange`].
+    pub fn with_fields(mut self, fields: &'a [Option<f64>]) -> Result<Self, IntegratorError> {
+        let cells = self.lattice.cell_count() as usize;
+        if fields.len() != cells {
+            return Err(IntegratorError::FieldCount {
+                expected: cells,
+                found: fields.len(),
+            });
+        }
+        let positive = |e: f64| e.is_finite() && e > 0.0;
+        if let Some(i) = fields.iter().position(|f| f.is_some_and(|e| !positive(e))) {
+            return Err(IntegratorError::BadField {
+                cell: Some(u32::try_from(i).expect("lattice cells fit u32")),
+                value: fields[i].expect("a set field"),
+            });
+        }
+        let reference = self.stress.drive_at(0.0, &[]).field.unwrap_or(f64::NAN);
+        if !positive(reference) {
+            return Err(IntegratorError::BadField {
+                cell: None,
+                value: reference,
+            });
+        }
+        let dielectric = || fields.iter().flatten().copied();
+        let min = dielectric().fold(f64::INFINITY, f64::min);
+        let max = dielectric().fold(0.0, f64::max);
+        let any = dielectric().next().is_some();
+        let mut map = Fields {
+            fields,
+            reference,
+            clock_scale: 1.0,
+            exponent: None,
+            conductors: fields.iter().any(Option::is_none),
+            ratios: any.then(|| (min / reference, max / reference)),
+        };
+        if min == max {
+            map.clock_scale = min / reference;
+        } else if any {
+            match self.law.field_scaling() {
+                FieldScaling::PowerLaw { exponent } if self.law.is_separable() => {
+                    map.exponent = Some(exponent);
+                }
+                _ => {
+                    if self.stress.is_state_dependent() || !self.stress.is_piecewise_constant() {
+                        return Err(IntegratorError::NonUniformField);
+                    }
+                    self.path = Path::PerCellHazards;
+                }
+            }
+        }
+        self.fields = Some(map);
+        self.check_time_change_fields()?;
+        self.check_field_weights()?;
+        Ok(self)
+    }
+
+    /// [`Path::PerCellTimeChange`] reads only the temperatures, so it takes
+    /// a field map only when the map changes nothing: no conductor cell and
+    /// every cell at exactly `E_ref` (clock scale `1`). Anything else is
+    /// refused rather than silently dropped; run by
+    /// [`Problem::with_fields`] and [`Problem::with_temperatures`],
+    /// whichever is called last.
+    fn check_time_change_fields(&self) -> Result<(), IntegratorError> {
+        if self.path != Path::PerCellTimeChange {
+            return Ok(());
+        }
+        let Some(map) = self.fields else {
+            return Ok(());
+        };
+        let no_op = !map.conductors
+            && map.exponent.is_none()
+            && map.ratios == Some((1.0, 1.0))
+            && map.clock_scale == 1.0;
+        if no_op {
+            Ok(())
+        } else {
+            Err(IntegratorError::FieldOnPerCellTimeChange)
+        }
+    }
+
+    /// True if the shared clock has keys `E_i / h_i` rather than `E_i`.
+    /// Never on the per-cell paths, which read each cell's drive (or, on
+    /// [`Path::PerCellTimeChange`], refuse any field that is not a no-op).
+    fn is_weighted(&self) -> bool {
+        !matches!(self.path, Path::PerCellHazards | Path::PerCellTimeChange)
+            && (self.thermal.is_some_and(|t| t.weighted.is_some())
+                || self
+                    .fields
+                    .is_some_and(|f| f.exponent.is_some() || f.conductors))
+    }
+
+    /// The weight `h_i = h_E,i · h_T,i` of cell `cell` on the shared clock,
+    /// each factor `1` where it is not set. The one function that computes
+    /// a weight: the integrator calls it inside each key, once per cell and
+    /// sample, with no `K`-long array, so it has the same bits in every
+    /// sample and on every thread. With no field it is `1 · h_T,i`, the
+    /// bits of `h_T,i`.
+    fn weight(&self, cell: u32) -> f64 {
+        let field = self.fields.and_then(|f| f.weight(cell)).unwrap_or(1.0);
+        let thermal = self.thermal.and_then(|t| t.weight(cell)).unwrap_or(1.0);
+        field * thermal
+    }
+
+    /// Every dielectric cell's weight is a positive finite `f64` (run when
+    /// a field is set, by [`Problem::with_fields`] and
+    /// [`Problem::with_temperatures`], whichever is called last).
+    fn check_field_weights(&self) -> Result<(), IntegratorError> {
+        let Some(map) = self.fields else {
+            return Ok(());
+        };
+        if !self.is_weighted() {
+            return Ok(());
+        }
+        for (i, f) in map.fields.iter().enumerate() {
+            let Some(field) = *f else {
+                continue;
+            };
+            let cell = u32::try_from(i).expect("lattice cells fit u32");
+            let h = self.weight(cell);
+            if !(h.is_finite() && h > 0.0) {
+                return Err(IntegratorError::FieldWeightOutOfRange { cell, field });
+            }
+        }
+        Ok(())
+    }
+
+    /// The drive of the shared clock `g(t)` from the stress's drive `d`:
+    /// the temperature `T_ref` with a temperature field, the field scaled by
+    /// `E_u / E_ref` under a uniform dielectric field. Without either, `d`
+    /// itself (so a run without them is bit-identical to before #66).
+    fn clock(&self, d: Drive) -> Drive {
+        let d = match self.fields {
+            Some(f) => Drive {
+                field: d.field.map(|e| e * f.clock_scale),
+                ..d
+            },
+            None => d,
+        };
+        match self.thermal {
+            Some(th) => Drive {
+                temperature: th.reference,
+                ..d
+            },
+            None => d,
+        }
     }
 
     /// Sets the relative tolerance `δ` of the lagged rate refresh of
@@ -940,15 +1325,27 @@ impl<'a> Problem<'a> {
         self.thermal.map(|t| t.reference)
     }
 
-    /// The Arrhenius weights `h_i` of the weighted shared clock, in cell
-    /// order, or `None` when there are none (no field, a uniform field,
+    /// The field `E_ref` (V/m) at which a field map of
+    /// [`Problem::with_fields`] holds, the stress's field at `t = 0`; `None`
+    /// without a field map.
+    #[must_use]
+    pub fn reference_field(&self) -> Option<f64> {
+        self.fields.map(|f| f.reference)
+    }
+
+    /// The weights `h_i = h_E,i · h_T,i` of the weighted shared clock, in
+    /// cell order, or `None` when there are none (no field, uniform fields,
     /// every weight `1`, [`Path::PerCellHazards`] or
-    /// [`Path::PerCellTimeChange`]). Computed on each call
-    /// from the declared activation energy; the integrator computes the same
-    /// values once per sample.
+    /// [`Path::PerCellTimeChange`]). A diagnostic: it allocates on each
+    /// call, while the integrator computes the same values by the same
+    /// function inside each key.
     #[must_use]
     pub fn weights(&self) -> Option<Vec<f64>> {
-        self.thermal.and_then(|t| t.weights())
+        self.is_weighted().then(|| {
+            (0..self.lattice.cell_count())
+                .map(|c| self.weight(c))
+                .collect()
+        })
     }
 
     /// True if [`Path::PerCellTimeChange`] solves the cells lazily behind the
@@ -976,6 +1373,9 @@ impl<'a> Problem<'a> {
     /// Uses the closed form `gamma(t) = ∫₀ᵗ rate(drive(t')) dt'` instead of
     /// quadrature on the [`Path::TimeChange`] path. `gamma` must be
     /// non-decreasing with `gamma(0) = 0`. Ignored on the next-reaction path.
+    /// With a temperature or field map, `drive` is the shared clock's: at
+    /// [`Problem::reference_temperature`], and with the field scaled by
+    /// `E_u / E_ref` under a uniform dielectric field `E_u`.
     #[must_use]
     pub fn with_cumulative(mut self, gamma: Cumulative<'a>) -> Self {
         self.cumulative = Some(gamma);
@@ -1040,10 +1440,18 @@ struct Report {
     /// The lowest and highest cell temperature, checked in place of the
     /// drive's own when a temperature field is set.
     temperatures: Option<(f64, f64)>,
+    /// The lowest and highest `E_i / E_ref` of the dielectric cells, by
+    /// which the drive's field is scaled when a field map is set.
+    fields: Option<(f64, f64)>,
 }
 
 impl Report {
-    fn new(validity: Validity, lattice: &Lattice, temperatures: Option<(f64, f64)>) -> Self {
+    fn new(
+        validity: Validity,
+        lattice: &Lattice,
+        temperatures: Option<(f64, f64)>,
+        fields: Option<(f64, f64)>,
+    ) -> Self {
         let found = validity
             .check_thickness(lattice.thickness().value())
             .into_iter()
@@ -1052,28 +1460,29 @@ impl Report {
             validity,
             found,
             temperatures,
+            fields,
         }
     }
 
     /// Runs [`Validity::check`], which allocates. Called once per drive
-    /// change (see the module documentation); with a temperature field,
-    /// once at the lowest and, if different, once at the highest cell
-    /// temperature.
+    /// change (see the module documentation); with a temperature or field
+    /// map, once at the lowest and, if different, once at the highest cell
+    /// temperature and field (each quantity has its own bounds, so the two
+    /// corners cover every cell).
     fn check(&mut self, drive: &Drive) {
-        match self.temperatures {
-            None => self.record(drive),
-            Some((lo, hi)) => {
-                self.record(&Drive {
-                    temperature: lo,
-                    ..*drive
-                });
-                if hi != lo {
-                    self.record(&Drive {
-                        temperature: hi,
-                        ..*drive
-                    });
-                }
-            }
+        let at = |t: Option<f64>, s: Option<f64>| Drive {
+            temperature: t.unwrap_or(drive.temperature),
+            field: match s {
+                Some(s) => drive.field.map(|e| e * s),
+                None => drive.field,
+            },
+            ..*drive
+        };
+        let lo = at(self.temperatures.map(|t| t.0), self.fields.map(|f| f.0));
+        let hi = at(self.temperatures.map(|t| t.1), self.fields.map(|f| f.1));
+        self.record(&lo);
+        if hi != lo {
+            self.record(&hi);
         }
     }
 
@@ -1136,6 +1545,10 @@ fn sorted_variates<V: Fn(u32) -> f64>(cells: u32, variates: V) -> Vec<(f64, u32)
 fn invert<G: Fn(f64) -> f64>(gamma: G, g0: f64, e: f64, end: f64) -> Option<f64> {
     if e <= 0.0 {
         return Some(0.0);
+    }
+    if e == f64::INFINITY {
+        // The key of a cell that never fires (a conductor, weight 0).
+        return None;
     }
     // Γ may overflow far past the root; clamp so the bracket stays finite.
     let f = |t: f64| {
@@ -1207,25 +1620,28 @@ fn integrate_sample<V: Fn(u32) -> f64>(
         cumulative,
         path,
         thermal,
+        fields,
         refresh_tolerance,
         feedback,
     } = *problem;
-    // The drive of the shared clock: the stress's drive at `T_ref` with a
-    // temperature field, the stress's drive itself without one (unchanged,
-    // so a run without a field is bit-identical to before #66).
-    let clock = |d: Drive| match thermal {
-        Some(th) => Drive {
-            temperature: th.reference,
-            ..d
-        },
-        None => d,
+    let clock = |d: Drive| problem.clock(d);
+    // Keys of the shared clock: `E_i`, or `E_i / h_i` with weights, each
+    // `h_i` computed inside its key by [`Problem::weight`].
+    let order = || {
+        if problem.is_weighted() {
+            sorted_variates(lattice.cell_count(), |c| {
+                key(variates(c), problem.weight(c))
+            })
+        } else {
+            sorted_variates(lattice.cell_count(), &variates)
+        }
     };
-    // Keys of the shared clock: `E_i`, or `E_i / h_i` with weights.
-    let order = || match thermal.and_then(|th| th.weights()) {
-        None => sorted_variates(lattice.cell_count(), &variates),
-        Some(h) => sorted_variates(lattice.cell_count(), |c| variates(c) / h[c as usize]),
-    };
-    let mut report = Report::new(law.validity(), &lattice, thermal.map(|th| (th.min, th.max)));
+    let mut report = Report::new(
+        law.validity(),
+        &lattice,
+        thermal.map(|th| (th.min, th.max)),
+        fields.and_then(|f| f.ratios),
+    );
     let mut detector = Detector::new(lattice, rule);
     let breakpoints = stress.breakpoints();
     let end = stress.end_time();
@@ -1422,13 +1838,12 @@ fn integrate_sample<V: Fn(u32) -> f64>(
             result.defects = n;
         }
         Path::PerCellHazards => {
-            let temperatures = thermal
-                .expect("the per-cell path is set with a temperature field")
-                .temperatures;
             per_cell_hazards(
                 stress,
                 law,
-                temperatures,
+                lattice.cell_count() as usize,
+                thermal.map(|th| th.temperatures),
+                fields,
                 refresh_tolerance,
                 feedback,
                 &variates,
@@ -1456,6 +1871,27 @@ fn integrate_sample<V: Fn(u32) -> f64>(
     }
     result.out_of_range = report.found;
     result
+}
+
+/// The drive of cell `cell` (a lattice index) on [`Path::PerCellHazards`]
+/// from the stress's drive `d`: its own temperature `T_i` (from
+/// `temperatures`, the segment's field) and field `E(t) · E_i / E_ref`;
+/// `None` for a conductor, which never fires.
+fn cell_drive(
+    d: &Drive,
+    cell: usize,
+    temperatures: Option<&[f64]>,
+    fields: Option<Fields<'_>>,
+) -> Option<Drive> {
+    let mut d = *d;
+    if let Some(t) = temperatures {
+        d.temperature = t[cell];
+    }
+    if let Some(f) = fields {
+        let e = f.fields[cell]?;
+        d.field = d.field.map(|x| x * (e / f.reference));
+    }
+    Some(d)
 }
 
 /// True if some entry of `new` differs from `old` by more than `delta` times
@@ -1488,7 +1924,9 @@ fn drive_moved(old: &Drive, new: &Drive, delta: f64) -> bool {
 fn per_cell_hazards<V: Fn(u32) -> f64>(
     stress: &dyn Stress,
     law: &dyn GenerationRate,
-    temperatures: &[f64],
+    cells: usize,
+    temperatures: Option<&[f64]>,
+    fields: Option<Fields<'_>>,
     delta: f64,
     feedback: Option<Feedback<'_>>,
     variates: &V,
@@ -1501,10 +1939,9 @@ fn per_cell_hazards<V: Fn(u32) -> f64>(
     let end = stress.end_time();
     let has_current = stress.drive_at(0.0, &[]).current_density.is_some();
     let state_dependent = stress.is_state_dependent();
-    let cells = temperatures.len();
-    // The field of the segment: the caller's, until a Joule refresh replaces
-    // it (issue #172).
-    let mut temps = temperatures.to_vec();
+    // The temperature field of the segment: the caller's, until a Joule
+    // refresh replaces it (issue #172). `None` without a temperature field.
+    let mut temps: Option<Vec<f64>> = temperatures.map(<[f64]>::to_vec);
     // The heat solves a refresh needs and the power they were made at.
     let tracked = state_dependent || feedback.is_some();
     let mut p_last = 0.0_f64;
@@ -1539,14 +1976,15 @@ fn per_cell_hazards<V: Fn(u32) -> f64>(
         let mut j_now = j;
         let mut t_q = t;
         let mut firing: Vec<Reverse<Firing>> = Vec::new();
-        for (c, (&temperature, rate)) in temps.iter().zip(&mut rates).enumerate() {
+        for (c, rate) in rates.iter_mut().enumerate() {
             if left[c].is_nan() {
                 continue;
             }
-            *rate = law.rate(&Drive {
-                temperature,
-                ..drive
-            });
+            // A conductor keeps rate 0 and never fires.
+            let Some(d) = cell_drive(&drive, c, temps.as_deref(), fields) else {
+                continue;
+            };
+            *rate = law.rate(&d);
             if *rate > 0.0 {
                 let tau = t + left[c] / *rate;
                 if tau.is_finite() && tau <= barrier {
@@ -1616,7 +2054,10 @@ fn per_cell_hazards<V: Fn(u32) -> f64>(
                     };
                     if moved {
                         // One heat solve at the defect set so far.
-                        if let Err(f) = fb.model.temperatures(&d, &defects, &mut temps) {
+                        let temps = temps
+                            .as_mut()
+                            .expect("Joule feedback is set with a temperature field");
+                        if let Err(f) = fb.model.temperatures(&d, &defects, temps) {
                             result.stress_failure = Some(f);
                             result.defects = n;
                             return;
@@ -2456,7 +2897,7 @@ mod tests {
     ) -> (SampleResult, Vec<Event>, usize) {
         let th = p.thermal.unwrap();
         let mut detector = Detector::new(p.lattice, p.rule);
-        let mut report = Report::new(p.law.validity(), &p.lattice, Some((th.min, th.max)));
+        let mut report = Report::new(p.law.validity(), &p.lattice, Some((th.min, th.max)), None);
         let mut result = SampleResult {
             sample,
             t_bd: None,

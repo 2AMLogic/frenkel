@@ -101,7 +101,7 @@ use super::conductors::{
 use super::{
     check_mesh_size, deterministic, lattice_mesh, magnitude, CellFields, FieldMapError, LatticeMesh,
 };
-use crate::kinetics::{Drive, DriveKind, GenerationRate};
+use crate::kinetics::{rates_from_drives, Drive, DriveKind, GenerationRate};
 use crate::lattice::Lattice;
 
 /// What to solve: the lattice, the permittivity of each layer, the mesh
@@ -261,6 +261,7 @@ pub struct MultiElectrodeMap {
     potentials: Vec<f64>,
     charges: Vec<f64>,
     capacitance: Option<Vec<Vec<f64>>>,
+    scales_linearly: bool,
 }
 
 impl MultiElectrodeMap {
@@ -282,9 +283,39 @@ impl MultiElectrodeMap {
     }
 
     /// All cells, in lattice order.
+    ///
+    /// Passed to [`crate::integrator::Problem::with_fields`], the map is
+    /// rescaled by the stress's field over time, which is exact only when
+    /// [`Self::scales_linearly`] holds; check it first (see there).
     #[must_use]
     pub fn as_slice(&self) -> &[Option<f64>] {
         self.cells.as_slice()
+    }
+
+    /// Whether every cell field is proportional to one applied voltage:
+    /// every floating conductor is uncharged (`Q_F = 0`) and at most one
+    /// driven conductor is at a non-zero potential.
+    ///
+    /// The fields are linear in the driven potentials and the floating
+    /// charges together, by superposition in the linear electrostatic
+    /// problem: the field vector of cell `i` is
+    /// `sum_j a_ij V_j + sum_F b_iF Q_F` over the driven `j` and floating
+    /// `F` conductors (`|E|` is then cell-averaged). Scaling a single applied voltage `V` by `c`
+    /// therefore scales every `E_i` by `c` only when no other term is
+    /// present. A charged floating conductor makes `E_i` affine in `V`
+    /// (`a_i V + b_i Q_F`), and a second driven potential that does not
+    /// follow the stress (a fixed gate bias beside a ramped drain) does the
+    /// same. [`crate::integrator::Problem::with_fields`] reads the map as the
+    /// field at the stress's starting field and rescales it by `E(t) /
+    /// E_ref`; when this returns `false` that is valid only while the stress
+    /// stays at `E_ref`, and re-solving the map per time step is M4's.
+    ///
+    /// Conservative: a map whose several driven potentials are all meant to
+    /// scale with the stress is reported `false`, since the map cannot know
+    /// that; the caller who knows it may still pass the map.
+    #[must_use]
+    pub const fn scales_linearly(&self) -> bool {
+        self.scales_linearly
     }
 
     /// The largest single-tetrahedron `|E|`, V/m; a diagnostic only (see
@@ -338,14 +369,7 @@ impl MultiElectrodeMap {
         if matches!(kind, DriveKind::Voltage | DriveKind::VoltageAndCurrent) {
             return Err(MultiElectrodeError::NoStackVoltage);
         }
-        let drives = self.drives(temperature);
-        if let Some(first) = drives.iter().flatten().next() {
-            kind.check(first).map_err(FieldMapError::from)?;
-        }
-        Ok(drives
-            .iter()
-            .map(|d| d.as_ref().map(|d| law.rate(d)))
-            .collect())
+        rates_from_drives(law, &self.drives(temperature)).map_err(|m| FieldMapError::from(m).into())
     }
 }
 
@@ -578,6 +602,15 @@ fn solve(spec: &MultiElectrodeSpec) -> Result<MultiElectrodeMap, MultiElectrodeE
         }
     }
 
+    let scales_linearly = kinds.iter().all(|k| match *k {
+        ConductorKind::Floating { charge } => charge == 0.0,
+        ConductorKind::Driven { .. } => true,
+    }) && kinds
+        .iter()
+        .filter(|k| matches!(**k, ConductorKind::Driven { potential } if potential != 0.0))
+        .count()
+        <= 1;
+
     let e = recover_e_field(&mesh.mesh, &phi);
     let max_tet_field = e.iter().map(magnitude).fold(0.0, f64::max);
     let fields = mesh.cell_mean_magnitude(&e);
@@ -593,5 +626,6 @@ fn solve(spec: &MultiElectrodeSpec) -> Result<MultiElectrodeMap, MultiElectrodeE
         potentials,
         charges,
         capacitance,
+        scales_linearly,
     })
 }

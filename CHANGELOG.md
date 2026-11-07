@@ -74,6 +74,23 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Per-cell field in the M2 integrator (#174): `integrator::Problem::with_fields`
+  takes a field map's `as_slice()` (`None` for a conductor cell), read as the
+  field at the stress's field at `t = 0` (`Problem::reference_field`). A
+  uniform dielectric field scales the clock's field (at the reference,
+  bit-identical to no map); a separable law declaring
+  `FieldScaling::PowerLaw { n }` gets the weight `h_i = (E_i/E_ref)^n · h_T,i`,
+  computed by one function inside each key; conductor cells have weight 0 and
+  never fire. A `General` field law under a non-uniform field takes
+  `Path::PerCellHazards` (each cell reads its own field and temperature) or is
+  refused. On `Path::PerCellTimeChange` (#173), which reads only the
+  temperatures, a map is accepted only when it changes nothing (no conductor,
+  every cell at `E_ref`) and is otherwise refused, in either call order. New
+  `IntegratorError` variants `FieldCount`, `BadField`,
+  `FieldWeightOutOfRange`, `NonUniformField` and `FieldOnPerCellTimeChange`. New
+  `kinetics::rates_from_drives`, the one per-cell-drive-to-rate helper, now
+  used by `kinetics::cell_rates`, `fieldmap::CellFields::rates` and
+  `MultiElectrodeMap::rates` (outputs unchanged).
 - DBM Monte Carlo statistics and validation (#64, M7):
   `dbm_stats::run_ensemble` runs samples in parallel through
   `rng::run_samples` and returns records in sample order;
