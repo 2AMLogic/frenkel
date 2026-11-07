@@ -456,8 +456,9 @@ current in M4.
 
 **Bias schedules (#61, `crates/frenkel/src/stress/schedule.rs`).** A
 `Schedule` is an ordered, non-empty list of segments. Each segment has a
-duration (finite, positive), one entry per conductor, `Driven { start, end }`
-or `Floating`, and an optional current compliance. Decisions:
+duration (positive; finite, except that the last may be `+∞`), one entry per
+conductor, `Driven { start, end }`, `Ramping { start, rate }` or `Floating`,
+and an optional current compliance. Decisions:
 
 - *Segments are linear in time, not constant.* A ramp is then one segment,
   and CV and ramp are one-segment schedules. A `ScheduledStress` evaluates
@@ -465,8 +466,21 @@ or `Floating`, and an optional current compliance. Decisions:
   is one drive code path and one set of closed forms. `Γ` accumulates across
   boundaries, `Γ(t) = Γ_k + γ_k(t − t_k)` [textbook], with the offsets summed
   once at construction. A one-segment schedule reproduces #30's `t_BD` bit
-  for bit, provided the segment ends after `2 t_BD` and after `37 / g(0)`
-  (the root solve's first bracket), and the rate round-trips exactly.
+  for bit. When the segment is open-ended this holds unconditionally (next
+  item). The finite-segment proviso applies only to a finite end: the
+  segment must end after `2 t_BD` and after `37 / g(0)` (the root solve's
+  first bracket, which a finite end clamps), and a `Driven` ramp's rate must
+  round-trip exactly.
+- *The last segment may be open-ended (#145).* Duration `+∞` on the last
+  segment only makes `end_time()` `+∞`, as for #30's `ConstantVoltage` and
+  `VoltageRamp`, so the integrator's root solve brackets the same problem
+  with no integrator change. An open-ended segment has no end potential: a
+  conductor in it is held, `Ramping { start, rate }` or floating, and
+  `Driven { start, end }` with `start != end` is refused. M2 refuses an
+  open-ended segment whose bias falls towards `0 V`, since it would cross
+  zero. Rejected: a separate `until_breakdown` constructor (a second way to
+  write the same segment), and changing the root solve to ignore a finite
+  end (it would change #30's results).
 - *Compliance is carried, not enforced.* It is validated and stored; it is
   read only once M4's stack current and M5's compliance circuit exist.
 - *M2 runs the two-conductor uniform-field stack only.* `V = φ₀ − φ₁` and
