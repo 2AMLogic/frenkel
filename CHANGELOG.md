@@ -18,6 +18,15 @@ All notable changes to this project are recorded here. The format follows
   trends. Literature note `docs/literature/m5-compliance-trend.md`: a
   published direction for final resistance against compliance (gate oxides,
   qualitative), no gate-oxide magnitude.
+- `frenkel::stress::ConstantCurrent` (M4, #45): the constant-current stress
+  mode. `I` and `T` are held fixed (`J = I / A` at every event); the oxide
+  voltage is `V_c` from the stack's current-driven solve (`StackIv::solve`)
+  on the present defect set, re-solved after every defect event, so `V_c`
+  and field- or voltage-driven rates fall as defects raise conduction. An
+  unreachable target is refused at construction; one that becomes
+  unreachable mid-run stops the sample. `integrator::Stress` gains
+  `drive_at` and `try_drive_at` (defaults preserve every existing stress),
+  `integrator::StressFailure` and `SampleResult::stress_failure`.
 - `frenkel::compliance` (M5): the stop criterion of spot growth
   (`alpha t_obs < eps`) and the final spot resistance
   `R_spot,final = V_spot / I_BD` on top of M4's `StackIv` (decision #41: no
@@ -152,3 +161,13 @@ All notable changes to this project are recorded here. The format follows
 - `frenkel::kinetics::thermochemical_e`: the thermochemical E model
   (McPherson and Mogul 1998) as a field-driven `GenerationRate`, with
   caller-supplied parameters and the validity limits its form imposes.
+
+### Changed
+
+- Direct tunnelling and trap-assisted tunnelling now share one per-segment
+  WKB integral (crate-private `conduction::wkb`, #122). It uses the
+  `σ = sqrt(U − E)` substitution on every piece, written without
+  cancellation, so no near-flat switch is needed. The public API is
+  unchanged. DT results move by at most 5e-15 relative. TAT exponents move
+  by up to 1.2e-13 relative, which removes the cancellation of the old `σ`
+  form (now within 4e-16 of a 50-digit reference).
