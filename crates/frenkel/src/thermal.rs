@@ -147,7 +147,7 @@ impl From<UnitMismatch> for ThermalError {
     }
 }
 
-fn finite(name: &'static str, x: f64) -> Result<f64, ThermalError> {
+pub(crate) fn finite(name: &'static str, x: f64) -> Result<f64, ThermalError> {
     if x.is_finite() {
         Ok(x)
     } else {
@@ -155,7 +155,7 @@ fn finite(name: &'static str, x: f64) -> Result<f64, ThermalError> {
     }
 }
 
-fn positive(name: &'static str, x: f64) -> Result<f64, ThermalError> {
+pub(crate) fn positive(name: &'static str, x: f64) -> Result<f64, ThermalError> {
     finite(name, x)?;
     if x > 0.0 {
         Ok(x)
@@ -164,7 +164,7 @@ fn positive(name: &'static str, x: f64) -> Result<f64, ThermalError> {
     }
 }
 
-fn non_negative(name: &'static str, x: f64) -> Result<f64, ThermalError> {
+pub(crate) fn non_negative(name: &'static str, x: f64) -> Result<f64, ThermalError> {
     finite(name, x)?;
     if x >= 0.0 {
         Ok(x)

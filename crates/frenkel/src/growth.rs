@@ -48,7 +48,7 @@ use crate::conduction::stack::StackError;
 use crate::constants::{BOLTZMANN, ELEMENTARY_CHARGE};
 use crate::numerics::ode::{integrate_rk4, OdeError};
 use crate::parameter::{Parameter, UnitMismatch};
-use crate::thermal::{steady_temperature, ThermalError};
+use crate::thermal::{self, steady_temperature, ThermalError};
 
 /// Unit label required of `D0`.
 pub const DIFFUSIVITY_UNIT: &str = "m^2/s";
@@ -126,24 +126,24 @@ impl From<StackError> for GrowthError {
     }
 }
 
-fn positive(name: &'static str, x: f64) -> Result<f64, GrowthError> {
-    if !x.is_finite() {
-        Err(GrowthError::NotFinite(name))
-    } else if x <= 0.0 {
-        Err(GrowthError::NotPositive(name))
-    } else {
-        Ok(x)
+/// Map a shared input-check failure from [`crate::thermal`] onto the
+/// same-named [`GrowthError`] variant, so the finite / positive /
+/// non-negative predicates have one definition.
+fn from_input_check(e: ThermalError) -> GrowthError {
+    match e {
+        ThermalError::NotFinite(n) => GrowthError::NotFinite(n),
+        ThermalError::NotPositive(n) => GrowthError::NotPositive(n),
+        ThermalError::Negative(n) => GrowthError::Negative(n),
+        other => GrowthError::Thermal(other),
     }
 }
 
+fn positive(name: &'static str, x: f64) -> Result<f64, GrowthError> {
+    thermal::positive(name, x).map_err(from_input_check)
+}
+
 fn non_negative(name: &'static str, x: f64) -> Result<f64, GrowthError> {
-    if !x.is_finite() {
-        Err(GrowthError::NotFinite(name))
-    } else if x < 0.0 {
-        Err(GrowthError::Negative(name))
-    } else {
-        Ok(x)
-    }
+    thermal::non_negative(name, x).map_err(from_input_check)
 }
 
 /// The growth law `d ln G_BD / dt = alpha(T, V_spot)`.
