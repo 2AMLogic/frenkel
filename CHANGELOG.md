@@ -33,6 +33,19 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Per-cell temperature in the generation-rate laws (#66):
+  `kinetics::TemperatureScaling` (`General` or `Arrhenius { activation_energy }`)
+  with the provided `GenerationRate::temperature_scaling` (default `General`;
+  `is_separable` unchanged), `TemperatureScaling::weight` and
+  `kinetics::cell_rates`. The 1/E law and hydrogen release declare
+  `Arrhenius { 0 }`, the power law `Arrhenius { E_a }`; the thermochemical E
+  model stays `General`. New `thermal::coupling::LatticeOnGrid` maps the
+  lattice onto a heat grid and gives per-cell temperatures, rates and
+  weights. `integrator::Problem::with_temperatures` runs a static
+  temperature field: weighted shared-clock keys `E_i / h_i` for an
+  `Arrhenius` law, the new `Path::PerCellHazards` for a `General` law under
+  a piecewise-constant stress, and `IntegratorError::NonUniformTemperature`
+  otherwise; validity is checked at the lowest and highest cell temperature.
 - Thermochemical E model (#96): McPherson and Mogul (1998) read in full; the
   law's form is the paper's (Eqs. (21), (24), (27)), so rates are unchanged.
   New `thermochemical_e::FIGS_9_10_VALIDITY` (9 to 11 MV/cm, 298 to 398 K,

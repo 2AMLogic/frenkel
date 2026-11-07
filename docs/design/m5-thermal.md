@@ -302,6 +302,28 @@ provenance row each. Coupling the field into the rate laws is #66;
 temperature-dependent `kappa`, melting and feedback into conduction are out of
 scope.
 
+**Coupling to the rate laws (#66).** `thermal::coupling::LatticeOnGrid`
+places the dielectric lattice on the heat grid: equal cell edge (relative
+tolerance `SPACING_REL_TOL`, four machine epsilons), equal lateral size,
+layer 0 at grid plane `z_offset` (the electrode layers above the film), a
+typed error otherwise. From a `HeatField::steady` result it gives the
+temperature of each lattice cell (`None` on a `Cell::Sink`), each cell's rate
+with its own temperature in its `Drive`, and, for a law that declares
+`TemperatureScaling::Arrhenius`, the static weight `h_i` the integrator
+applies to its shared clock (`docs/design/m2-kinetics.md`, sections 4 and
+5.4). Tests: a hot cell next to a cooler one on a real steady field has the
+rate ratio of the Arrhenius formula to 1e-12, and the rate falls
+monotonically with distance from a point source (the reach of the heating).
+
+**Deferred: Joule-power feedback.** The loop `defects → conduction (M4) →
+Joule power q → HeatField::steady/step → T_i → rates` makes `T_i` depend on
+the defect count. Then every event changes every cell's weight, so the
+shared clock no longer applies even for an `Arrhenius` law, and a naive loop
+costs one heat solve per event. The follow-up freezes the weights and
+refreshes them when the injected power has changed by a set fraction
+(operator splitting), with a convergence test against the fully coupled
+small case. It needs M4's current and the growth law's power source.
+
 ## 4. Growth law, regime and compliance
 
 ### State

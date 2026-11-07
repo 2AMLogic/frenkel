@@ -69,7 +69,8 @@
 use crate::constants::{BOLTZMANN, ELEMENTARY_CHARGE};
 use crate::kinetics::InvalidParameter;
 use crate::kinetics::{
-    Bounds, Drive, DriveKind, GenerationRate, NamedParameter, OutOfRange, Validity,
+    Bounds, Drive, DriveKind, GenerationRate, NamedParameter, OutOfRange, TemperatureScaling,
+    Validity,
 };
 use crate::parameter::{Parameter, Source};
 use std::fmt;
@@ -303,6 +304,17 @@ impl GenerationRate for PowerLaw {
         true
     }
 
+    /// `Arrhenius { activation_energy: E_a(t_ox) }`. The law is exactly
+    /// `(V part) × exp[(E_a/k_B)(1/T_ref − 1/T)]` with a constant `n` and one
+    /// `E_a` fixed at construction, so the ratio between two temperatures
+    /// is the same for every voltage (issue #66). A zero rate (`V ≤ 0`)
+    /// stays zero at every temperature.
+    fn temperature_scaling(&self) -> TemperatureScaling {
+        TemperatureScaling::Arrhenius {
+            activation_energy: self.activation_energy(),
+        }
+    }
+
     fn parameters(&self) -> &[NamedParameter] {
         &self.params
     }
@@ -328,6 +340,19 @@ mod tests {
 
     fn close(a: f64, b: f64, rel: f64) -> bool {
         (a - b).abs() <= rel * b.abs().max(f64::MIN_POSITIVE)
+    }
+
+    #[test]
+    fn declares_its_activation_energy_and_the_helper_agrees() {
+        let law = law();
+        assert_eq!(
+            law.temperature_scaling(),
+            TemperatureScaling::Arrhenius {
+                activation_energy: law.activation_energy()
+            }
+        );
+        let drives = [1.5, 2.0, 3.0, 0.0].map(|v| Drive::new(300.0).with_voltage(v));
+        crate::kinetics::tests::assert_declared_temperature_scaling(&law, &drives);
     }
 
     #[test]

@@ -71,7 +71,10 @@
 //!   and tunneling oxides," IEEE Trans. Electron Devices 32, 413 (1985),
 //!   doi:10.1109/T-ED.1985.21957. Citation mark \[abstract\].
 
-use super::{Bounds, Drive, DriveKind, GenerationRate, InvalidParameter, NamedParameter, Validity};
+use super::{
+    Bounds, Drive, DriveKind, GenerationRate, InvalidParameter, NamedParameter, TemperatureScaling,
+    Validity,
+};
 use crate::parameter::{Parameter, Source};
 
 /// The 1/E law: `λ(E) = λ_ref · exp(G · (1/E_ref − 1/E))`.
@@ -214,6 +217,15 @@ impl GenerationRate for OneOverE {
         true
     }
 
+    /// `Arrhenius { activation_energy: 0.0 }`: the rate reads no
+    /// temperature (module documentation), so a per-cell temperature gives
+    /// every cell the weight `1` (issue #66).
+    fn temperature_scaling(&self) -> TemperatureScaling {
+        TemperatureScaling::Arrhenius {
+            activation_energy: 0.0,
+        }
+    }
+
     fn parameters(&self) -> &[NamedParameter] {
         &self.params
     }
@@ -352,6 +364,19 @@ mod tests {
 
     // (d) The paper's temperature term is unread, so none is modelled: the
     // rate does not depend on temperature.
+    #[test]
+    fn declares_no_temperature_activation_and_the_helper_agrees() {
+        let law = law();
+        assert_eq!(
+            law.temperature_scaling(),
+            TemperatureScaling::Arrhenius {
+                activation_energy: 0.0
+            }
+        );
+        let drives = [0.8e9, 1.3e9, 2.0e9].map(|e| Drive::new(300.0).with_field(e));
+        crate::kinetics::tests::assert_declared_temperature_scaling(&law, &drives);
+    }
+
     #[test]
     fn rate_does_not_depend_on_temperature() {
         let law = law();
