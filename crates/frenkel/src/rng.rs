@@ -68,9 +68,77 @@ pub fn uniform(rng: &mut ParticleRng) -> f64 {
     lindhard::rng::uniform(rng)
 }
 
+/// The sample indices `first .. first + count` go past `u32::MAX`, the last
+/// sample index [`stream_index`] can key (2^32 samples per seed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TooManySamples {
+    /// First sample index.
+    pub first: u32,
+    /// Number of samples asked for.
+    pub count: u64,
+}
+
+impl std::fmt::Display for TooManySamples {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} samples from index {} go past the last sample index {}",
+            self.count,
+            self.first,
+            u32::MAX
+        )
+    }
+}
+
+impl std::error::Error for TooManySamples {}
+
+/// Runs `f` on samples `first .. first + count` in parallel on the current
+/// rayon pool and returns the results in sample order. Because each sample
+/// draws only from its own [`stream`]s, the result is bit-identical on any
+/// thread count.
+///
+/// # Errors
+///
+/// [`TooManySamples`] if a sample index would exceed `u32::MAX`.
+pub fn run_samples<T, F>(first: u32, count: u64, f: F) -> Result<Vec<T>, TooManySamples>
+where
+    T: Send,
+    F: Fn(u32) -> T + Sync + Send,
+{
+    use rayon::prelude::*;
+
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let last = u64::from(first) + (count - 1);
+    let last = u32::try_from(last).map_err(|_| TooManySamples { first, count })?;
+    Ok((first..=last).into_par_iter().map(f).collect())
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{stream, stream_index, uniform};
+    use super::{run_samples, stream, stream_index, uniform, TooManySamples};
+
+    #[test]
+    fn sample_count_limit() {
+        assert_eq!(
+            run_samples(u32::MAX, 2, |s| s),
+            Err(TooManySamples {
+                first: u32::MAX,
+                count: 2
+            })
+        );
+        assert_eq!(
+            run_samples(0, (1 << 32) + 1, |s| s).unwrap_err(),
+            TooManySamples {
+                first: 0,
+                count: (1 << 32) + 1
+            }
+        );
+        assert_eq!(run_samples(u32::MAX, 1, |s| s).unwrap(), [u32::MAX]);
+        assert!(run_samples(5, 0, |s| s).unwrap().is_empty());
+        assert_eq!(run_samples(3, 3, |s| s).unwrap(), [3, 4, 5]);
+    }
 
     fn draws(seed: u64, sample: u32, cell: u32) -> Vec<u64> {
         let mut rng = stream(seed, sample, cell);

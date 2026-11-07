@@ -64,9 +64,12 @@
 //! uses the integrator's fixed-order quadrature, which is cut at the segment
 //! boundaries ([`Stress::breakpoints`]).
 //!
-//! Known gap: the integrator checks validity at `drive(b)`, the right limit of
-//! a breakpoint `b`, so a peak that exists only at the left limit goes
-//! unchecked; see #141.
+//! Validity at a boundary: [`Stress::drive`] is right-continuous, so
+//! `drive(b)` at a boundary `b` is the start of the next segment. The end of
+//! the segment that finishes at `b`, which a linear segment ending in a jump
+//! reaches only as `t → b⁻`, is [`Stress::drive_before`], and the integrator
+//! checks validity at both (#141). A ramp to 6 V followed by 0 V therefore
+//! reports the 6 V peak against a law valid to 5 V.
 //!
 //! # State across a boundary
 //!
@@ -803,18 +806,39 @@ impl ScheduledStress {
     }
 }
 
+/// #30's ramp drive of `p` at its own time `tau`, with `|V|` clamped at
+/// zero, so a segment that falls to `0 V` gives no negative magnitude from
+/// rounding at its end.
+fn piece_drive(p: &Piece, tau: f64) -> Drive {
+    let mut d = p.ramp.drive(tau, 0);
+    if d.voltage.is_some_and(|v| v < 0.0) {
+        d.voltage = Some(0.0);
+        d.field = Some(0.0);
+    }
+    d
+}
+
 impl Stress for ScheduledStress {
     /// #30's ramp drive of the segment containing `t`, in the segment's own
     /// time. `|V|` is clamped at zero, so a segment that falls to `0 V`
     /// gives no negative magnitude from rounding at its end.
     fn drive(&self, t: f64, _defects: u32) -> Drive {
         let p = self.piece(t);
-        let mut d = p.ramp.drive(p.local(t), 0);
-        if d.voltage.is_some_and(|v| v < 0.0) {
-            d.voltage = Some(0.0);
-            d.field = Some(0.0);
+        piece_drive(p, p.local(t))
+    }
+
+    /// At a segment boundary `t_{k+1}`, the end value of segment `k`, the
+    /// one that finishes there, evaluated at its own time `τ = d_k` (#141).
+    /// Everywhere else the drive is continuous and this is
+    /// [`Stress::drive`].
+    fn drive_before(&self, t: f64, defects: u32) -> Drive {
+        let k = self.ends.partition_point(|&e| e < t);
+        if k + 1 < self.ends.len() && self.ends[k] == t {
+            let p = &self.pieces[k];
+            piece_drive(p, p.duration)
+        } else {
+            self.drive(t, defects)
         }
-        d
     }
 
     /// True when every segment holds its bias constant.

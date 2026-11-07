@@ -21,7 +21,10 @@
 //!   triangular bipolar train matches quadrature;
 //! - compliance is inert, a very short segment runs, and the
 //!   next-reaction path refuses a schedule with a linear segment;
-//! - results are bit-identical on 1, 2 and 8 threads.
+//! - results are bit-identical on 1, 2 and 8 threads;
+//! - a peak reached only at the left limit of a boundary (a ramp ending in a
+//!   jump) is reported out of range, and schedules without such a jump
+//!   report what they did before (#141).
 //!
 //! Every law parameter and stress value here is illustrative and `assumed`
 //! (`docs/data-provenance.md`), except those the power-law and
@@ -36,7 +39,9 @@ use frenkel::kinetics::hydrogen_release::HydrogenRelease;
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::power_law::PowerLaw;
 use frenkel::kinetics::thermochemical_e::ThermochemicalE;
-use frenkel::kinetics::GenerationRate;
+use frenkel::kinetics::{
+    Bounds, Drive, DriveKind, GenerationRate, NamedParameter, Quantity, Validity,
+};
 use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::numerics::GaussLegendre;
 use frenkel::parameter::{Parameter, Source};
@@ -753,4 +758,127 @@ fn schedules_are_bit_identical_on_1_2_and_8_threads() {
     let s = stress(&square_train(2.5, 1e-3, 6, true), T_HOT).with_current_density(1.0e4);
     let p = Problem::new(l, face, &hr, &s).unwrap();
     assert_f64_bits_identical_across_threads(|| flatten(&run(&p, 1, 0, N).unwrap()));
+}
+
+/// A separable law valid up to [`VMAX`] across the stack, with rate
+/// `LAMBDA (1 + V / 1 V)`: illustrative and `assumed`, only its validity
+/// matters here.
+struct ValidToFive {
+    params: [NamedParameter; 1],
+}
+
+/// Upper validity limit of [`ValidToFive`], V (assumed).
+const VMAX: f64 = 5.0;
+
+/// Rate scale of [`ValidToFive`], 1/s (assumed): small enough that no
+/// sample breaks down within the schedules below, so each runs to its end.
+const LAMBDA: f64 = 1.0e-12;
+
+impl ValidToFive {
+    fn new() -> Self {
+        Self {
+            params: [NamedParameter {
+                name: "lambda_ref",
+                parameter: Parameter::new(LAMBDA, "1/s", Source::Assumed, None),
+            }],
+        }
+    }
+}
+
+impl GenerationRate for ValidToFive {
+    fn name(&self) -> &'static str {
+        "valid-to-five"
+    }
+    fn drive_kind(&self) -> DriveKind {
+        DriveKind::Voltage
+    }
+    fn rate(&self, drive: &Drive) -> f64 {
+        LAMBDA * (1.0 + drive.voltage.expect("checked"))
+    }
+    fn is_separable(&self) -> bool {
+        true
+    }
+    fn parameters(&self) -> &[NamedParameter] {
+        &self.params
+    }
+    fn validity(&self) -> Validity {
+        Validity {
+            voltage: Bounds::new(None, Some(VMAX)),
+            ..Validity::UNBOUNDED
+        }
+    }
+}
+
+/// The voltages reported out of range by every sample of `schedule`, which
+/// must all run to the end of the stress.
+fn reported_voltages(schedule: &Schedule) -> Vec<Vec<f64>> {
+    let law = ValidToFive::new();
+    let s = stress(schedule, 300.0);
+    let p = Problem::new(lattice(4), NeighbourRule::Face, &law, &s).unwrap();
+    assert_eq!(p.path(), Path::TimeChange);
+    run(&p, 3, 0, 16)
+        .unwrap()
+        .iter()
+        .map(|r| {
+            assert_eq!(r.t_bd, None);
+            assert!(r.stress_failure.is_none());
+            r.out_of_range
+                .iter()
+                .filter(|o| o.quantity == Quantity::Voltage)
+                .map(|o| o.value)
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn a_peak_at_the_left_limit_of_a_boundary_is_reported() {
+    // Ramp 0 -> 6 V, then 0 V: 6 V exists only as t -> 1⁻ (#141).
+    let ramp_then_drop = Schedule::new(vec![linear(0.0, 6.0, 1.0), held(0.0, 1.0)]).unwrap();
+    let s = stress(&ramp_then_drop, 300.0);
+    assert_eq!(s.drive(1.0, 0).voltage, Some(0.0));
+    assert_eq!(s.drive_before(1.0, 0).voltage, Some(6.0));
+    for r in reported_voltages(&ramp_then_drop) {
+        assert_eq!(r, [6.0]);
+    }
+
+    // A first segment ending at a boundary into a rising ramp: the left
+    // limit is the first segment's end, here in range.
+    let s = stress(
+        &Schedule::new(vec![linear(1.0, 4.0, 1.0), linear(2.0, 4.5, 1.0)]).unwrap(),
+        300.0,
+    );
+    assert_eq!(s.drive_before(1.0, 0).voltage, Some(4.0));
+    assert_eq!(s.drive(1.0, 0).voltage, Some(2.0));
+    // Inside a segment and at the end of the last one, the left limit is
+    // the drive itself.
+    for t in [0.0, 0.5, 1.5, 2.0, 3.0] {
+        assert_eq!(s.drive_before(t, 0), s.drive(t, 0), "t = {t}");
+    }
+
+    // A jump with equal limits: one value, checked once, in range.
+    let s = stress(
+        &Schedule::new(vec![linear(1.0, 3.0, 1.0), linear(3.0, 1.0, 1.0)]).unwrap(),
+        300.0,
+    );
+    assert_eq!(s.drive_before(1.0, 0), s.drive(1.0, 0));
+}
+
+#[test]
+fn schedules_without_a_left_limit_peak_report_as_before() {
+    // Constant, ramp and constant-segment schedules: the right limit at
+    // each boundary already bounds every segment, so nothing new is found.
+    for schedule in [
+        Schedule::constant_voltage(4.0, 2.0).unwrap(),
+        Schedule::voltage_ramp(1.0, 4.5, 2.0).unwrap(),
+        Schedule::new(vec![held(4.0, 1.0), held(-3.0, 1.0), held(2.0, 1.0)]).unwrap(),
+        Schedule::new(vec![linear(1.0, 4.0, 1.0), linear(4.0, 2.0, 1.0)]).unwrap(),
+    ] {
+        assert!(reported_voltages(&schedule).iter().all(Vec::is_empty));
+    }
+    // Out of range at a right limit is reported as before, once.
+    let s = Schedule::new(vec![held(4.0, 1.0), held(7.0, 1.0), held(2.0, 1.0)]).unwrap();
+    for r in reported_voltages(&s) {
+        assert_eq!(r, [7.0]);
+    }
 }
