@@ -115,8 +115,19 @@ fn pf() -> PooleFrenkel {
     .unwrap()
 }
 
+/// TAT with 1 eV traps, the example of #131. In a 3 eV barrier the traps
+/// sit about 2 eV above the cathode Fermi level, so with the occupation
+/// factor (#131) they carry almost no current and `I_tot` stays monotone.
 fn tat() -> TrapAssistedTunnelling {
     TrapAssistedTunnelling::new(p(1.0 * Q, "J"), p(1e13, "1/s"), p(A0, "m")).unwrap()
+}
+
+/// TAT with 2.5 eV traps: within about 0.5 eV of the cathode Fermi level in
+/// a 3 eV barrier, so they enter the bias window at the biases tested and
+/// the channel dominates the background. Used where leakage must rise with
+/// defects.
+fn tat_deep() -> TrapAssistedTunnelling {
+    TrapAssistedTunnelling::new(p(2.5 * Q, "J"), p(1e13, "1/s"), p(A0, "m")).unwrap()
 }
 
 /// Direct tunnelling, Poole–Frenkel and TAT, the single-layer set.
@@ -245,7 +256,11 @@ fn zero_defect_stack_is_the_background() {
 #[test]
 fn leakage_rises_with_nested_defect_sets() {
     let lat = lattice(5, 4);
-    let s = stack(single(4), lat, all_single(), 0.0, 0.0);
+    // Conducting traps (#131): 1 eV traps add less than the rounding of the
+    // background here.
+    let mechanisms: Vec<Box<dyn Conduction>> =
+        vec![Box::new(dt()), Box::new(pf()), Box::new(tat_deep())];
+    let s = stack(single(4), lat, mechanisms, 0.0, 0.0);
     let bd = run_sample(&lat, NeighbourRule::Face, 11, 0);
     let order: Vec<u32> = DefectOrder::new(11, 0, lat.cell_count())
         .take(bd.defects as usize)
@@ -274,8 +289,9 @@ fn leakage_excess_is_linear_in_defect_count_and_thread_independent() {
     const K: usize = 4;
     const V: f64 = 1.5;
     let lat = lattice(10, 4); // 400 cells; 4k = 16 defects is 4 %.
+                              // Conducting traps (#131), as in `leakage_rises_with_nested_defect_sets`.
     let mechanisms: Vec<Box<dyn Conduction>> =
-        vec![Box::new(dt_coarse()), Box::new(pf()), Box::new(tat())];
+        vec![Box::new(dt_coarse()), Box::new(pf()), Box::new(tat_deep())];
     let s = stack(single(4), lat, mechanisms, 0.0, 0.0);
     let base = volt(&s, &none(&[]), V).i_total;
 
@@ -390,18 +406,20 @@ fn step_at_breakdown_is_the_spot_minus_the_removed_columns() {
         );
     }
 
-    // Current-driven at the pre-breakdown current of 2 V (above the low-bias
-    // plateau of the TAT channel, so the root is unique; see
-    // `tat_jump_at_zero_bias_is_reported_not_solved`): the terminal voltage
-    // steps down.
-    let i_target = volt(&s, &before_state, 2.0).i_total;
+    // Current-driven at the pre-breakdown current of 3.2 V (I_tot is
+    // strictly increasing here; see `total_current_is_monotone_on_a_grid`):
+    // the terminal voltage steps down. The bias is high enough that the
+    // post-breakdown root (~1e-7 V) is resolved by the solve's absolute
+    // tolerance of 1e-15 v_max; at the 2 V current used before #131 the
+    // 1 eV traps no longer conduct and that root would be ~4e-11 V.
+    let i_target = volt(&s, &before_state, 3.2).i_total;
     let drive = Drive::Current {
         i_target,
-        v_max: 3.0,
+        v_max: 4.0,
     };
     let v_before = s.solve(&before_state, drive).unwrap().v_terminal;
     let v_after = s.solve(&after_state, drive).unwrap().v_terminal;
-    assert!(rel(v_before, 2.0) < 1e-9, "{v_before}");
+    assert!(rel(v_before, 3.2) < 1e-9, "{v_before}");
     assert!(v_after < v_before, "{v_after} vs {v_before}");
 }
 
@@ -459,8 +477,9 @@ fn current_and_voltage_drives_round_trip() {
             g_spot: qpc().zero_bias_conductance(),
         }),
     };
-    // Before breakdown the targets lie above the low-bias plateau of the TAT
-    // channel (unique root); after it the spot dominates at any bias.
+    // Before breakdown I_tot is strictly increasing (unique root, see
+    // `total_current_is_monotone_on_a_grid`); after it the spot dominates at
+    // any bias.
     for (state, biases) in [(&before, [2.0, -2.2]), (&after, [1.2, -0.9])] {
         for v0 in biases {
             let i0 = volt(&s, state, v0).i_total;
@@ -622,72 +641,108 @@ fn total_current_is_monotone_on_a_grid() {
         strictly_increasing(&spot, "spot");
         strictly_increasing(&total, "spot and background");
     }
-    // With defects (TAT): increasing in |V_c| above the low-bias plateau
-    // only. Below it the channel falls with |V_c| (module docs, "Continuity
-    // and monotonicity of the channels").
+    // With defects (TAT, #131): strictly increasing through V_c = 0 as well.
+    // The #15 form fell with |V_c| below about 1.1 V and jumped at 0; the
+    // occupation factor removed both. The TAT channel alone still dips at
+    // higher bias (silc "Limitations"), far below the background here.
     let k = b.order.len();
     let pre = none(&b.order[..k - 1]);
-    let high: Vec<f64> = (14..=30)
-        .map(|i| {
-            s.at_stack_voltage(&pre, f64::from(i) * 0.1)
-                .unwrap()
-                .i_columns
-        })
+    let defective: Vec<f64> = grid
+        .iter()
+        .map(|&v| s.at_stack_voltage(&pre, v).unwrap().i_columns)
         .collect();
-    strictly_increasing(&high, "defective columns above 1.4 V");
-    let low: Vec<f64> = (1..=8)
-        .map(|i| {
-            s.at_stack_voltage(&pre, f64::from(i) * 0.1)
-                .unwrap()
-                .i_columns
-        })
+    strictly_increasing(&defective, "defective columns");
+    // With conducting traps the channel dominates and its dip survives in
+    // I_tot (#131; silc "Limitations"): the trap rides the band, and once its
+    // level is below E_F,c the cathode-to-trap barrier keeps growing.
+    // Recorded, not hidden; if this starts failing, update the stack docs.
+    let deep: Vec<Box<dyn Conduction>> = vec![Box::new(dt()), Box::new(pf()), Box::new(tat_deep())];
+    let s_deep = stack(single(3), b.lat, deep, 0.0, 0.0);
+    let deep_iv: Vec<f64> = grid
+        .iter()
+        .map(|&v| s_deep.at_stack_voltage(&pre, v).unwrap().i_columns)
         .collect();
+    assert_eq!(s_deep.at_stack_voltage(&pre, 0.0).unwrap().i_columns, 0.0);
     assert!(
-        low.windows(2).any(|w| w[1] < w[0]),
-        "the TAT channel became monotone at low bias; update the stack docs: {low:?}"
+        deep_iv.windows(2).any(|w| w[1] <= w[0]),
+        "the deep-trap stack became monotone; update the stack docs"
     );
 }
 
-/// Pins a property of the merged TAT channel (#15) that the stack documents
-/// and guards against: with no supply factor a trap carries `q nu / 2` as
-/// `V_c -> 0`, so `I_tot` jumps at `V_c = 0` and is not monotone at low bias.
-/// A current target below the plateau then has no root where bisection
-/// ends, and the solve reports it instead of returning a wrong point.
+/// The TAT channel is continuous at `V_c = 0` (#131): with the electrode
+/// occupation factor a trap carries no current at zero bias and its current
+/// is linear through it, so `I_tot` does not jump. Before #131 the channel
+/// tended to `q nu / 2` per trap as `V_c -> 0`, and a current target of the
+/// 1.2 V point lay below `I(0+)`, so bisection ended on the jump and the
+/// solve returned `StackError::NoRoot`. The same target now solves.
 #[test]
-fn tat_jump_at_zero_bias_is_reported_not_solved() {
+fn tat_channel_is_continuous_at_zero_bias_and_low_targets_solve() {
     let b = breakdown(9);
     let k = b.order.len();
     let s = stack(single(3), b.lat, all_single(), 2.0e4, 1e-12);
     let pre = none(&b.order[..k - 1]);
-    let near_zero = s.at_stack_voltage(&pre, 1e-9).unwrap().i_columns;
-    let at_zero = s.at_stack_voltage(&pre, 0.0).unwrap().i_columns;
-    let at_one = s.at_stack_voltage(&pre, 1.1).unwrap().i_columns;
-    assert_eq!(at_zero, 0.0);
-    assert!(near_zero > at_one, "{near_zero:e} vs {at_one:e}");
-    eprintln!("TAT plateau: I(1e-9 V) = {near_zero:.4e} A, I(1.1 V) = {at_one:.4e} A");
-    // The current of 1.2 V lies below I(0+): bisection from 0 ends on the jump.
-    let i_target = volt(&s, &pre, 1.2).i_total;
-    let got = s.solve(
-        &pre,
-        Drive::Current {
-            i_target,
-            v_max: 3.0,
-        },
-    );
-    assert!(matches!(got, Err(StackError::NoRoot { .. })), "{got:?}");
-    // Without defects the same target is solved (no jump, monotone).
     let clean = none(&[]);
-    let i_clean = volt(&s, &clean, 1.2).i_total;
-    let pt = s
+    let at = |state: &StackState<'_>, v: f64| s.at_stack_voltage(state, v).unwrap().i_columns;
+    assert_eq!(at(&pre, 0.0), 0.0);
+    let near_zero = at(&pre, 1e-9);
+    let at_one = at(&pre, 1.1);
+    eprintln!("defective columns: I(1e-9 V) = {near_zero:.4e} A, I(1.1 V) = {at_one:.4e} A");
+    // Far below one trap's q nu0 / 2 (the old limit), and below I(1.1 V).
+    assert!(
+        near_zero > 0.0 && near_zero < 1e-20 * Q * 1e13 / 2.0,
+        "{near_zero:e}"
+    );
+    assert!(near_zero < at_one, "{near_zero:e} vs {at_one:e}");
+    // Linear through the origin, as the background is.
+    for v in [1e-9, -1e-9] {
+        let ratio = (at(&pre, v) / v) / (at(&pre, 1e3 * v) / (1e3 * v));
+        assert!((ratio - 1.0).abs() < 1e-3, "{ratio}");
+    }
+    // The target of the 1.2 V point solves, with and without defects.
+    for state in [&pre, &clean] {
+        let i_target = volt(&s, state, 1.2).i_total;
+        let pt = s
+            .solve(
+                state,
+                Drive::Current {
+                    i_target,
+                    v_max: 3.0,
+                },
+            )
+            .unwrap();
+        assert!(rel(pt.v_terminal, 1.2) <= 1e-9, "{}", pt.v_terminal);
+    }
+
+    // Conducting traps: defects add current at every bias, and a target in
+    // the falling range of I_tot (several roots) still solves to a root: the
+    // current is continuous, so bisection cannot end on a jump.
+    let deep: Vec<Box<dyn Conduction>> = vec![Box::new(dt()), Box::new(pf()), Box::new(tat_deep())];
+    let s_deep = stack(single(3), b.lat, deep, 2.0e4, 1e-12);
+    let at_deep = |v: f64| s_deep.at_stack_voltage(&pre, v).unwrap().i_columns;
+    let at_clean = |v: f64| s_deep.at_stack_voltage(&clean, v).unwrap().i_columns;
+    for v in [1e-6, 0.5, 1.2, 2.5, -1.0] {
+        assert!(at_deep(v).abs() > at_clean(v).abs(), "{v}");
+    }
+    assert!(at_deep(1.9) < at_deep(1.5), "expected the falling range");
+    let i_target = volt(&s_deep, &pre, 1.8).i_total;
+    let pt = s_deep
         .solve(
-            &clean,
+            &pre,
             Drive::Current {
-                i_target: i_clean,
+                i_target,
                 v_max: 3.0,
             },
         )
         .unwrap();
-    assert!(rel(pt.v_terminal, 1.2) <= 1e-9);
+    eprintln!(
+        "deep traps: target I(1.8 V) = {i_target:.4e} A solved at V = {:.4} V",
+        pt.v_terminal
+    );
+    assert!(
+        rel(pt.i_total, i_target) <= 1e-9,
+        "{} vs {i_target}",
+        pt.i_total
+    );
 }
 
 #[test]

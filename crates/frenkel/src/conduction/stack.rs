@@ -116,22 +116,27 @@
 //!   and `G_P V_c` are linear. Direct tunnelling and Poole–Frenkel increase
 //!   with `|V_c|` and vanish at `V_c = 0`. A stack of these alone gives a
 //!   unique root in both drive modes.
-//! - **The trap-assisted tunnelling channel of #15 does not.** Its elastic
-//!   two-step form has no supply or occupation factor ([`super::silc`],
-//!   "Limitations"), so a trap's current tends to `q ν / 2` (both rates equal)
-//!   as `V_c → 0`, not to zero, while the channel returns exactly `0.0` at
-//!   `V_c = 0`. `I_tot` therefore **jumps** at `V_c = 0` once there is a
-//!   defect, and it **falls** with `|V_c|` over the bias range where the
-//!   cathode-to-trap step limits the traps (the trap rides the band down, so
-//!   that barrier grows), until direct tunnelling and Poole–Frenkel take over.
-//!   Consequences: a voltage-driven solve is unaffected unless `R_s I_tot` is
-//!   comparable to `V` at the jump (`g` stays increasing while
-//!   `1 + R_s dI_tot/dV_c > 0`). A current-driven target below the
-//!   low-bias plateau of `I_tot` can have several roots or none; bisection
-//!   from `V_c = 0` may then end on the jump at `0⁺`, which the residual check
-//!   reports as [`StackError::NoRoot`] rather than as a wrong operating point.
-//!   Targets above the plateau have a unique root. This is a property of the
-//!   TAT model as merged, recorded here and not changed by this module.
+//! - **The trap-assisted tunnelling channel is continuous but not
+//!   guaranteed monotone.** Since #131 it carries the electrode occupation
+//!   factor `f_c − f_a` ([`super::silc`], "Equation"), so it is exactly zero
+//!   at `V_c = 0`, linear through it, and `I_tot` no longer jumps there (the
+//!   #15 form tended to `q ν / 2` per trap and made `I_tot` jump). The
+//!   channel alone can still **fall** with `|V_c|` over a bias range: once a
+//!   trap's level drops below the cathode Fermi level its factor saturates
+//!   and the cathode-to-trap barrier keeps growing as the trap rides the
+//!   band ([`super::silc`], "Limitations", with the measured example).
+//!   Measured in `tests/conduction_stack.rs` on a 3 nm, 3 eV layer: with
+//!   1 eV traps (about 2 eV above the cathode Fermi level) TAT is orders of
+//!   magnitude below direct tunnelling and Poole–Frenkel and `I_tot` is
+//!   strictly increasing on the grid, defects included; with 2.5 eV traps
+//!   TAT dominates and `I_tot` **falls** with `|V_c|` over roughly 1.3 to
+//!   2.3 V. So the occupation factor removed the jump, not the
+//!   non-monotonicity. A voltage-driven solve is unaffected while
+//!   `1 + R_s dI_tot/dV_c > 0`. A current-driven target in a falling range
+//!   has several roots and bisection returns one of them (which one is not
+//!   specified); since `I_tot` is continuous it does not end on a jump. The
+//!   residual check stays as the guard that reports [`StackError::NoRoot`]
+//!   if a solve ever ends away from a root.
 //!
 //! `V = 0` and `I_target = 0` give exactly `0.0` currents (no mechanism is
 //! evaluated). A non-finite `V`, `I_target` or `v_max` is an error.
