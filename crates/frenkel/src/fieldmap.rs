@@ -64,6 +64,8 @@ use geode_core::mesh::TetMesh;
 use crate::kinetics::{Drive, GenerationRate, MissingDrive};
 use crate::lattice::Lattice;
 
+pub mod conducting;
+
 /// What to solve: the lattice, the permittivity of each layer, the applied
 /// voltage and the shape of the top electrode.
 #[derive(Debug, Clone, PartialEq)]
@@ -321,14 +323,137 @@ fn validate(spec: &FieldMapSpec) -> Result<(), FieldMapError> {
             return Err(FieldMapError::NoDielectric { column });
         }
     }
-    // Node and tetrahedron counts must fit the solver's u32 indices.
-    let m = u64::from(spec.refine);
+    check_mesh_size(&spec.lattice, spec.refine)
+}
+
+/// Node and tetrahedron counts of the lattice-aligned mesh must fit the
+/// solver's `u32` indices.
+pub(crate) fn check_mesh_size(lattice: &Lattice, refine: u32) -> Result<(), FieldMapError> {
+    let (nx, ny, nz) = lattice.dims();
+    let m = u64::from(refine);
     let nodes = (u64::from(nx) * m + 1) * (u64::from(ny) * m + 1) * (u64::from(nz) * m + 1);
     let tets = 6 * u64::from(nx) * u64::from(ny) * u64::from(nz) * m * m * m;
     if nodes > u64::from(u32::MAX) || tets > u64::from(u32::MAX) {
         return Err(FieldMapError::TooLarge);
     }
     Ok(())
+}
+
+/// The lattice-aligned tetrahedral mesh of the module documentation
+/// ("Method"): each kept cell is `refine^3` hexahedra of six Kuhn
+/// tetrahedra, and the tetrahedra of one cell are contiguous, cell by cell
+/// in lattice order. Shared by [`field_map`] and [`conducting`], so the mesh
+/// is built in one place.
+pub(crate) struct LatticeMesh {
+    /// Nodes and tetrahedra, in the form the solver takes.
+    pub(crate) mesh: TetMesh,
+    /// First tetrahedron of each cell, `None` for a cell left out.
+    pub(crate) cell_start: Vec<Option<usize>>,
+    /// Tetrahedra per cell, `6 refine^3`.
+    pub(crate) per_cell: usize,
+    /// Fine-grid intervals per axis, `(nx, ny, nz) * refine`.
+    pub(crate) fine: [usize; 3],
+}
+
+impl LatticeMesh {
+    /// Index of fine-grid node `(i, j, k)`.
+    pub(crate) fn node(&self, i: usize, j: usize, k: usize) -> u32 {
+        let [fx, fy, _] = self.fine;
+        // Within u32 by `check_mesh_size`.
+        #[allow(clippy::cast_possible_truncation)]
+        let n = (i + (fx + 1) * (j + (fy + 1) * k)) as u32;
+        n
+    }
+
+    /// The nodes of fine plane `k`, in `(i, j)` order.
+    pub(crate) fn plane(&self, k: usize) -> Vec<u32> {
+        let [fx, fy, _] = self.fine;
+        let mut out = Vec::with_capacity((fx + 1) * (fy + 1));
+        for j in 0..=fy {
+            for i in 0..=fx {
+                out.push(self.node(i, j, k));
+            }
+        }
+        out
+    }
+
+    /// Plain mean of `|v|` over the tetrahedra of each kept cell.
+    pub(crate) fn cell_mean_magnitude(&self, v: &[[f64; 3]]) -> Vec<Option<f64>> {
+        self.cell_start
+            .iter()
+            .map(|start| {
+                start.map(|s| {
+                    let sum: f64 = v[s..s + self.per_cell].iter().map(magnitude).sum();
+                    sum / self.per_cell as f64
+                })
+            })
+            .collect()
+    }
+}
+
+pub(crate) fn magnitude(v: &[f64; 3]) -> f64 {
+    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+}
+
+/// Builds the [`LatticeMesh`] of the cells `(x, y, z)` for which `keep`
+/// holds. The caller has run [`check_mesh_size`]; `refine` is at least 1.
+pub(crate) fn lattice_mesh(
+    lattice: &Lattice,
+    refine: u32,
+    keep: impl Fn(usize, usize, usize) -> bool,
+) -> LatticeMesh {
+    let (nx, ny, nz) = lattice.dims();
+    let (nx, ny, nz) = (nx as usize, ny as usize, nz as usize);
+    let m = refine as usize;
+    let h = lattice.a0().value() / m as f64;
+    let fine = [nx * m, ny * m, nz * m];
+    let [fx, fy, fz] = fine;
+    let mut out = LatticeMesh {
+        mesh: TetMesh {
+            nodes: Vec::with_capacity((fx + 1) * (fy + 1) * (fz + 1)),
+            tets: Vec::new(),
+            physical_groups: std::collections::BTreeMap::new(),
+        },
+        cell_start: vec![None; nx * ny * nz],
+        per_cell: 6 * m * m * m,
+        fine,
+    };
+    for k in 0..=fz {
+        for j in 0..=fy {
+            for i in 0..=fx {
+                out.mesh
+                    .nodes
+                    .push([i as f64 * h, j as f64 * h, k as f64 * h]);
+            }
+        }
+    }
+    for z in 0..nz {
+        for y in 0..ny {
+            for x in 0..nx {
+                if !keep(x, y, z) {
+                    continue;
+                }
+                out.cell_start[x + nx * (y + ny * z)] = Some(out.mesh.tets.len());
+                for sk in 0..m {
+                    for sj in 0..m {
+                        for si in 0..m {
+                            let o = [x * m + si, y * m + sj, z * m + sk];
+                            for order in AXIS_ORDERS {
+                                let mut c = o;
+                                let mut tet = [out.node(c[0], c[1], c[2]); 4];
+                                for (n, axis) in order.iter().enumerate() {
+                                    c[*axis] += 1;
+                                    tet[n + 1] = out.node(c[0], c[1], c[2]);
+                                }
+                                out.mesh.tets.push(tet);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Solves the two-electrode problem and returns the cell-averaged field.
@@ -344,61 +469,22 @@ fn validate(spec: &FieldMapSpec) -> Result<(), FieldMapError> {
 pub fn field_map(spec: &FieldMapSpec) -> Result<CellFields, FieldMapError> {
     validate(spec)?;
     let lattice = spec.lattice;
-    let (nx, ny, nz) = lattice.dims();
-    let (nx, ny, nz) = (nx as usize, ny as usize, nz as usize);
+    let (nx, ny, _) = lattice.dims();
+    let (nx, ny) = (nx as usize, ny as usize);
     let m = spec.refine as usize;
-    let h = lattice.a0().value() / m as f64;
-    let (fx, fy, fz) = (nx * m, ny * m, nz * m);
-    let node = |i: usize, j: usize, k: usize| -> u32 {
-        // Within u32 by `validate`.
-        #[allow(clippy::cast_possible_truncation)]
-        let n = (i + (fx + 1) * (j + (fy + 1) * k)) as u32;
-        n
-    };
     let recess_of = |x: usize, y: usize| -> usize {
         spec.recess.as_ref().map_or(0, |r| r[x + nx * y] as usize)
     };
 
-    let mut nodes = Vec::with_capacity((fx + 1) * (fy + 1) * (fz + 1));
-    for k in 0..=fz {
-        for j in 0..=fy {
-            for i in 0..=fx {
-                nodes.push([i as f64 * h, j as f64 * h, k as f64 * h]);
-            }
-        }
-    }
-
-    // Tetrahedra of the dielectric cells only, cell by cell in lattice order,
-    // so the tetrahedra of one cell are contiguous.
-    let per_cell = 6 * m * m * m;
-    let mut tets: Vec<[u32; 4]> = Vec::new();
-    let mut eps_tet: Vec<f64> = Vec::new();
-    let mut cell_start: Vec<Option<usize>> = vec![None; nx * ny * nz];
-    for z in 0..nz {
-        for y in 0..ny {
-            for x in 0..nx {
-                if z < recess_of(x, y) {
-                    continue;
-                }
-                cell_start[x + nx * (y + ny * z)] = Some(tets.len());
-                for sk in 0..m {
-                    for sj in 0..m {
-                        for si in 0..m {
-                            let o = [x * m + si, y * m + sj, z * m + sk];
-                            for order in AXIS_ORDERS {
-                                let mut c = o;
-                                let mut tet = [node(c[0], c[1], c[2]); 4];
-                                for (n, axis) in order.iter().enumerate() {
-                                    c[*axis] += 1;
-                                    tet[n + 1] = node(c[0], c[1], c[2]);
-                                }
-                                tets.push(tet);
-                                eps_tet.push(spec.eps_r[z]);
-                            }
-                        }
-                    }
-                }
-            }
+    // Tetrahedra of the dielectric cells only.
+    let lm = lattice_mesh(&lattice, spec.refine, |x, y, z| z >= recess_of(x, y));
+    let [fx, fy, fz] = lm.fine;
+    let node = |i: usize, j: usize, k: usize| lm.node(i, j, k);
+    let mut eps_tet: Vec<f64> = Vec::with_capacity(lm.mesh.n_tets());
+    for (c, start) in lm.cell_start.iter().enumerate() {
+        if start.is_some() {
+            let eps = spec.eps_r[c / (nx * ny)];
+            eps_tet.extend(std::iter::repeat_n(eps, lm.per_cell));
         }
     }
 
@@ -424,40 +510,21 @@ pub fn field_map(spec: &FieldMapSpec) -> Result<CellFields, FieldMapError> {
             }
         }
     }
-    let mut bottom = Vec::with_capacity((fx + 1) * (fy + 1));
-    for j in 0..=fy {
-        for i in 0..=fx {
-            bottom.push(node(i, j, fz));
-        }
-    }
-
-    let mesh = TetMesh {
-        nodes,
-        tets,
-        physical_groups: std::collections::BTreeMap::new(),
-    };
+    let bottom = lm.plane(fz);
+    let mesh = &lm.mesh;
     let rho = vec![0.0; mesh.n_tets()];
     let electrodes = [Electrode {
         name: "top".to_owned(),
         nodes: top,
         voltage: spec.voltage,
     }];
-    let system = assemble_electrostatic(&mesh, &eps_tet, &rho, &electrodes, &bottom)
+    let system = assemble_electrostatic(mesh, &eps_tet, &rho, &electrodes, &bottom)
         .map_err(FieldMapError::Solver)?;
     let phi = system.solve().map_err(FieldMapError::Solver)?;
-    let e = recover_e_field(&mesh, &phi);
+    let e = recover_e_field(mesh, &phi);
 
-    let magnitude = |v: &[f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
     let max_tet_field = e.iter().map(magnitude).fold(0.0, f64::max);
-    let fields = cell_start
-        .iter()
-        .map(|start| {
-            start.map(|s| {
-                let sum: f64 = e[s..s + per_cell].iter().map(magnitude).sum();
-                sum / per_cell as f64
-            })
-        })
-        .collect();
+    let fields = lm.cell_mean_magnitude(&e);
     Ok(CellFields {
         lattice,
         voltage: spec.voltage,
