@@ -86,9 +86,16 @@
 //! [`Validity::check`] allocates, so it is called once per drive change: on
 //! the separable path at `t = 0`, at each stress
 //! breakpoint before `t_BD` and at `t_BD` (the drive is monotone between
-//! breakpoints, [`Stress::breakpoints`], so the ends of a segment bound it);
-//! on the next-reaction path whenever the drive differs from the last one
-//! checked. Only a state-dependent stress can change the drive at an event,
+//! breakpoints, [`Stress::breakpoints`], so the ends of a segment bound it).
+//! A breakpoint is checked at both limits: [`Stress::drive`] gives the right
+//! limit, the start of the next segment, and [`Stress::drive_before`] the
+//! left limit, the end of the segment that finishes there, which a segment
+//! ending in a jump reaches only as `t → b⁻` (#141). The left limit is
+//! checked only when it differs from the right one, so a stress without
+//! jumps is checked as often as before. On the next-reaction path the check
+//! runs whenever the drive differs from the last one checked (the drive is
+//! constant between breakpoints there, so each left limit was already
+//! checked as the start of its segment). Only a state-dependent stress can change the drive at an event,
 //! and then the check costs far less than the stress's own update (a stack
 //! solve, for constant current). Each quantity found out of range is reported once per sample in
 //! [`SampleResult::out_of_range`], together with the oxide thickness if it
@@ -109,13 +116,11 @@
 
 use std::fmt;
 
-use rayon::prelude::*;
-
 use crate::kinetics::{Drive, GenerationRate, MissingDrive, OutOfRange, Validity};
 use crate::lattice::{Lattice, NeighbourRule};
 use crate::numerics::{bisect, GaussLegendre};
 use crate::percolation::Detector;
-use crate::rng::{stream, uniform};
+use crate::rng::{run_samples, stream, uniform, TooManySamples};
 
 /// Gauss–Legendre order of each quadrature panel for `Γ(t)` and `Q_BD`.
 /// Numerical parameter, `assumed` (`docs/data-provenance.md`): exact for
@@ -172,6 +177,23 @@ pub trait Stress: Send + Sync {
     /// a later time contributes `J = 0` to `Q_BD` there; one that sets it only
     /// after `t = 0` gives no `Q_BD`. Neither panics.
     fn drive(&self, t: f64, defects: u32) -> Drive;
+
+    /// The left limit of the drive at `t` (s), `lim_{s→t⁻} drive(s)`, with
+    /// `defects` defective cells. [`Stress::drive`] is right-continuous at a
+    /// breakpoint: `drive(b)` is the value after a jump at `b`. A segment
+    /// that ends in a jump reaches its end value only in the limit `b⁻`, so
+    /// the separable path checks validity at `drive_before(b)` as well as
+    /// `drive(b)` (#141). A stress whose drive can jump at a breakpoint
+    /// while it varies across the segment before it overrides this to return
+    /// that segment's end value. Default: `self.drive(t, defects)`, exact
+    /// for a stress that is continuous or constant between breakpoints
+    /// (the start value of a constant segment is already checked).
+    ///
+    /// Away from the breakpoints the drive is continuous, so an override
+    /// should return `drive(t, defects)` there.
+    fn drive_before(&self, t: f64, defects: u32) -> Drive {
+        self.drive(t, defects)
+    }
 
     /// The drive at time `t` (s) with the defective cells `defects` (M1
     /// cell indices, in the order they became defects). The next-reaction
@@ -323,11 +345,11 @@ impl fmt::Display for IntegratorError {
             Self::NotPiecewiseConstant => f.write_str(
                 "the next-reaction path needs a stress that is constant between breakpoints",
             ),
-            Self::TooManySamples { first, count } => write!(
-                f,
-                "{count} samples from index {first} go past the last sample index {}",
-                u32::MAX
-            ),
+            Self::TooManySamples { first, count } => TooManySamples {
+                first: *first,
+                count: *count,
+            }
+            .fmt(f),
         }
     }
 }
@@ -665,12 +687,24 @@ fn integrate_sample<V: Fn(u32) -> f64>(
                 None => 0,
             };
             result.defects = u32::try_from(defects).expect("defect count fits u32");
-            // Validity at each breakpoint passed, and at the stop time.
+            // Validity at each breakpoint passed, at both limits, and at
+            // the stop time. The left limit is the end of the segment that
+            // finishes at `b` (#141); it is checked only when it differs
+            // from `drive(b)`, so a stress without jumps calls
+            // `Validity::check` exactly as often as before.
+            let mut check_both = |t: f64| {
+                let right = stress.drive(t, 0);
+                let left = stress.drive_before(t, 0);
+                if left != right {
+                    report.check(&left);
+                }
+                report.check(&right);
+            };
             for &b in breakpoints.iter().filter(|&&b| b > 0.0 && b < stop) {
-                report.check(&stress.drive(b, 0));
+                check_both(b);
             }
             if stop.is_finite() {
-                report.check(&stress.drive(stop, 0));
+                check_both(stop);
             }
             if let Some(ev) = events.as_deref_mut() {
                 for &(e, cell) in &order[..defects] {
@@ -852,16 +886,11 @@ pub fn run(
     first: u32,
     count: u64,
 ) -> Result<Vec<SampleResult>, IntegratorError> {
-    if count == 0 {
-        return Ok(Vec::new());
-    }
-    let last = u64::from(first) + (count - 1);
-    let last = u32::try_from(last).map_err(|_| IntegratorError::TooManySamples { first, count })?;
     let gl = gauss_legendre();
-    Ok((first..=last)
-        .into_par_iter()
-        .map(|s| integrate_sample(problem, &gl, s, |c| variate(seed, s, c), None))
-        .collect())
+    run_samples(first, count, |s| {
+        integrate_sample(problem, &gl, s, |c| variate(seed, s, c), None)
+    })
+    .map_err(|TooManySamples { first, count }| IntegratorError::TooManySamples { first, count })
 }
 
 #[cfg(test)]
@@ -1146,6 +1175,58 @@ mod tests {
         }
         assert_eq!(Count.drive_at(1.0, &[4, 9, 2]), Count.drive(1.0, 3));
         assert_eq!(Count.try_drive_at(1.0, &[]), Ok(Count.drive(1.0, 0)));
+        // The left limit defaults to the drive itself.
+        for t in [0.0, 1.0, 2.5] {
+            assert_eq!(Count.drive_before(t, 3), Count.drive(t, 3));
+        }
+    }
+
+    #[test]
+    fn left_limit_peak_at_a_breakpoint_is_reported() {
+        // Field 1e9 + 1e10 t on [0, 0.1), rising to 2e9 (out of range) as
+        // t -> 0.1⁻, then 1e9 (in range) from 0.1 on (#141).
+        struct Sawtooth {
+            left_limit: bool,
+        }
+        impl Stress for Sawtooth {
+            fn drive(&self, t: f64, _: u32) -> Drive {
+                let f = if t < 0.1 { 1.0e9 + 1.0e10 * t } else { 1.0e9 };
+                Drive::new(300.0).with_field(f)
+            }
+            fn drive_before(&self, t: f64, n: u32) -> Drive {
+                if self.left_limit && t == 0.1 {
+                    Drive::new(300.0).with_field(2.0e9)
+                } else {
+                    self.drive(t, n)
+                }
+            }
+            fn is_piecewise_constant(&self) -> bool {
+                false
+            }
+            fn breakpoints(&self) -> &[f64] {
+                &[0.1]
+            }
+        }
+        let l = lattice(1, 1);
+        let gl = gauss_legendre();
+        let law = Flat::new(1.0, true);
+        let with = Sawtooth { left_limit: true };
+        let p = Problem::new(l, NeighbourRule::Face, &law, &with).unwrap();
+        // E = 0.3: Γ(0.1) = 0.15, then rate 1 -> t_BD = 0.25, past the jump.
+        let r = integrate_sample(&p, &gl, 0, |_| 0.3, None);
+        assert!((r.t_bd.unwrap() - 0.25).abs() < 1e-12);
+        assert_eq!(reported_quantities(&r), [Quantity::Field]);
+        assert_eq!(r.out_of_range[0].value, 2.0e9);
+        // E = 0.05: breakdown before the breakpoint, peak never reached.
+        let r = integrate_sample(&p, &gl, 0, |_| 0.05, None);
+        assert!(r.t_bd.unwrap() < 0.1);
+        assert!(r.out_of_range.is_empty());
+        // The default (right limit only) misses it, which is why a stress
+        // with such a jump overrides `drive_before`.
+        let without = Sawtooth { left_limit: false };
+        let p = Problem::new(l, NeighbourRule::Face, &law, &without).unwrap();
+        let r = integrate_sample(&p, &gl, 0, |_| 0.3, None);
+        assert!(r.out_of_range.is_empty());
     }
 
     #[test]
@@ -1198,19 +1279,5 @@ mod tests {
         let s = stress();
         let p = Problem::new(l, NeighbourRule::Face, &law, &s).unwrap();
         assert_eq!(run_sample(&p, 0, 0).stress_failure, None);
-    }
-
-    #[test]
-    fn sample_count_limit() {
-        let l = lattice(2, 2);
-        let law = Flat::new(1.0, true);
-        let s = stress();
-        let p = Problem::new(l, NeighbourRule::Face, &law, &s).unwrap();
-        assert!(matches!(
-            run(&p, 0, u32::MAX, 2),
-            Err(IntegratorError::TooManySamples { .. })
-        ));
-        assert_eq!(run(&p, 0, u32::MAX, 1).unwrap().len(), 1);
-        assert!(run(&p, 0, 0, 0).unwrap().is_empty());
     }
 }

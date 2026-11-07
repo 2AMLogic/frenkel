@@ -22,6 +22,14 @@ All notable changes to this project are recorded here. The format follows
   delegates to it with `rtol = 0` and is unchanged), with an absolute floor
   `SOLVE_ABSOLUTE_FLOOR`. A current-driven root far below `v_max` (about
   1e-10 of it or less) is no longer misreported as `StackError::NoRoot`.
+- Validity at a stress breakpoint (#141): the separable path now also checks
+  the left limit of each breakpoint, through the new `Stress::drive_before`
+  (default: `drive`), and of the stop time. `ScheduledStress` overrides it
+  to return the end value of the segment that finishes at the boundary, so
+  the peak of a ramp that ends in a jump (0 to 6 V, then 0 V) is reported in
+  `SampleResult::out_of_range`. The left limit is checked only when it
+  differs from `drive(b)`; `t_BD`, `Q_BD` and the reports of existing
+  stresses are unchanged.
 
 ### Added
 
@@ -35,6 +43,17 @@ All notable changes to this project are recorded here. The format follows
   A bracket with no root is `NoLimit::{BracketTop, BracketBottom}`; validity
   is flagged, never clamped; bad input is a typed `RatingError`. Report
   `docs/reports/m2-rating.md` and `examples/m2_rating.rs`.
+- M5 verification (#33): `tests/m5_published_trends.rs` checks the
+  published trends no module test owned (growth rate against film thermal
+  conductivity through `LumpedSpot`, `SpotHeating` and `GrowthLaw`; its
+  direction against `T_spot` and `V_spot`; residual time against stress
+  voltage through M4's `StackIv` and `compliance::StackCircuit`, bit-identical
+  on 1, 2 and 8 threads; the matched-load peak `V^2 / (4 R_s)` of the spot
+  power and the clamp current at every sample; the compliance trend), and
+  audits `docs/data-provenance.md` for the M5 parameters and reference
+  trends. Literature note `docs/literature/m5-compliance-trend.md`: a
+  published direction for final resistance against compliance (gate oxides,
+  qualitative), no gate-oxide magnitude.
 - `frenkel::stress::schedule` (M2, #61): bias schedules. A `Schedule` is an
   ordered list of segments, each with a duration, a `Driven { start, end }`
   (linear) or `Floating` entry per conductor, and an optional compliance
