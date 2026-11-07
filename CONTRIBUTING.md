@@ -113,7 +113,11 @@ These take effect as the code arrives (milestone M0 in `docs/roadmap.md`):
 - `#![forbid(unsafe_code)]` in the library.
 - No C/Fortran dependencies in the default build. Every dependency must be
   permissively licensed and come from crates.io or be a pinned sibling
-  engine. `cargo deny` enforces this.
+  engine. `cargo deny` enforces this. One scoped exception exists: the
+  MPL-2.0 crate `colored`, reached only through geode-fem's Burn dependency
+  (file-level copyleft, unmodified, no file enters this tree). It expires
+  when geode-fem#1365 lands and the pin moves; the decision is in
+  `docs/design/m3-fields.md`.
 - **Reproducibility is a feature.** Every random draw comes from a
   counter-based stream keyed on (seed, index), so a run gives the same bits on
   1 thread or 64.

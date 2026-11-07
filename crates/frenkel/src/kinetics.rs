@@ -75,6 +75,27 @@ pub mod one_over_e;
 pub mod power_law;
 pub mod thermochemical_e;
 
+/// How a law's rate responds when every cell's field is multiplied by one
+/// common factor (M3, `docs/design/m3-fields.md`, "Decision").
+///
+/// This is the per-cell statement that [`GenerationRate::is_separable`]
+/// leaves to M3. Only a law that is [`separable`](GenerationRate::is_separable)
+/// *and* declares [`FieldScaling::PowerLaw`] has the per-cell rate
+/// `h(c(t))·rate(E_i)` under a common time-dependent scale `c(t)`, so its
+/// exact time change and per-cell constant weights survive a non-uniform
+/// field.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FieldScaling {
+    /// No claim. The default; always safe.
+    General,
+    /// `rate(c·E) = c^exponent · rate(E)` for all `c > 0` within the law's
+    /// validity range, with every other drive entry fixed.
+    PowerLaw {
+        /// The exponent `n` of the scaling.
+        exponent: f64,
+    },
+}
+
 /// A drive or device quantity a rate law reads or is limited in.
 ///
 /// Used to name a missing [`Drive`] entry ([`MissingDrive`]) and a quantity
@@ -490,6 +511,20 @@ pub trait GenerationRate: Send + Sync {
     /// its own statement and does not reinterpret this flag.
     fn is_separable(&self) -> bool;
 
+    /// How the rate responds when every cell's field is multiplied by a
+    /// common factor `c > 0` (see [`FieldScaling`]).
+    ///
+    /// Provided, so a law that makes no claim keeps the default
+    /// [`FieldScaling::General`]. It is a separate statement from
+    /// [`GenerationRate::is_separable`], which is not changed: the 1/E law is
+    /// separable in the M2 sense (it reads no current density) and is not
+    /// scale-separable, because `rate(c·E) / rate(E)` depends on `E`. A law
+    /// that does not read the field (a voltage-driven law) also keeps the
+    /// default.
+    fn field_scaling(&self) -> FieldScaling {
+        FieldScaling::General
+    }
+
     /// The law's parameters, each with value, unit, source and uncertainty.
     /// The absolute scale `λ_ref` is among them, `assumed` until calibrated
     /// (note, section 3).
@@ -531,8 +566,8 @@ mod tests {
     // A stub power law in the local field: rate = λ_ref (E / E_ref)^n. Not a
     // physics model; every constant is assumed. It reads no current density,
     // so the M2 flag is true. It also has the per-cell scaling property
-    // rate(c·E) = c^n·rate(E), which is beyond the M2 flag (M3 will state it
-    // separately).
+    // rate(c·E) = c^n·rate(E), which is beyond the M2 flag and is declared
+    // through `field_scaling`.
     struct FieldStub {
         params: [NamedParameter; 3],
     }
@@ -573,6 +608,9 @@ mod tests {
         fn is_separable(&self) -> bool {
             true
         }
+        fn field_scaling(&self) -> FieldScaling {
+            FieldScaling::PowerLaw { exponent: 3.0 }
+        }
         fn parameters(&self) -> &[NamedParameter] {
             &self.params
         }
@@ -610,6 +648,40 @@ mod tests {
         fn validity(&self) -> Validity {
             Validity::default()
         }
+    }
+
+    /// Checks a declared [`FieldScaling::PowerLaw`] against the law itself:
+    /// `rate(c·E) = c^n·rate(E)` to 1e-12 relative, over a grid of `c`.
+    /// Fails for a law that declares [`FieldScaling::General`], since it
+    /// makes no claim to check.
+    pub(crate) fn assert_declared_field_scaling(law: &dyn GenerationRate, field: f64) {
+        let FieldScaling::PowerLaw { exponent } = law.field_scaling() else {
+            panic!("{} declares no power-law field scaling", law.name());
+        };
+        let base = law.rate(&Drive::new(300.0).with_field(field));
+        for c in [0.25, 0.5, 1.0, 2.0, 3.5] {
+            let got = law.rate(&Drive::new(300.0).with_field(c * field));
+            let want = c.powf(exponent) * base;
+            assert!(
+                (got - want).abs() <= 1e-12 * want.abs(),
+                "{}: rate({c}·E) = {got}, want {want}",
+                law.name()
+            );
+        }
+    }
+
+    #[test]
+    fn declared_power_law_scaling_holds_for_the_stub() {
+        assert_eq!(
+            FieldStub::new().field_scaling(),
+            FieldScaling::PowerLaw { exponent: 3.0 }
+        );
+        assert_declared_field_scaling(&FieldStub::new(), 6.0e8);
+    }
+
+    #[test]
+    fn laws_default_to_no_scaling_claim() {
+        assert_eq!(CurrentStub.field_scaling(), FieldScaling::General);
     }
 
     const KINDS: [DriveKind; 4] = [
