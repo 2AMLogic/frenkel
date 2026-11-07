@@ -47,7 +47,7 @@ use core::fmt;
 use crate::conduction::stack::StackError;
 use crate::constants::{BOLTZMANN, ELEMENTARY_CHARGE};
 use crate::numerics::ode::{integrate_rk4, OdeError};
-use crate::parameter::Parameter;
+use crate::parameter::{Parameter, UnitMismatch};
 use crate::thermal::{steady_temperature, ThermalError};
 
 /// Unit label required of `D0`.
@@ -67,14 +67,7 @@ pub enum GrowthError {
     /// The named input must not be negative and is.
     Negative(&'static str),
     /// A [`Parameter`] carries a different unit label from the one required.
-    WrongUnit {
-        /// Which parameter.
-        name: &'static str,
-        /// The unit required.
-        expected: &'static str,
-        /// The unit the parameter carries.
-        found: &'static str,
-    },
+    WrongUnit(UnitMismatch),
     /// The regime criteria are inconsistent (the name says which field).
     InvalidCriteria(&'static str),
     /// The trajectory does not reach the observation window.
@@ -95,11 +88,7 @@ impl fmt::Display for GrowthError {
             Self::NotFinite(n) => write!(f, "{n} must be finite"),
             Self::NotPositive(n) => write!(f, "{n} must be positive"),
             Self::Negative(n) => write!(f, "{n} must not be negative"),
-            Self::WrongUnit {
-                name,
-                expected,
-                found,
-            } => write!(f, "{name} must have unit {expected}, found {found}"),
+            Self::WrongUnit(e) => fmt::Display::fmt(&e, f),
             Self::InvalidCriteria(n) => write!(f, "invalid regime criterion: {n}"),
             Self::TrajectoryTooShort => {
                 f.write_str("trajectory ends before the observation window")
@@ -112,6 +101,12 @@ impl fmt::Display for GrowthError {
 }
 
 impl std::error::Error for GrowthError {}
+
+impl From<UnitMismatch> for GrowthError {
+    fn from(e: UnitMismatch) -> Self {
+        Self::WrongUnit(e)
+    }
+}
 
 impl From<ThermalError> for GrowthError {
     fn from(e: ThermalError) -> Self {
@@ -151,17 +146,6 @@ fn non_negative(name: &'static str, x: f64) -> Result<f64, GrowthError> {
     }
 }
 
-fn with_unit(name: &'static str, p: Parameter, expected: &'static str) -> Result<f64, GrowthError> {
-    if p.unit() != expected {
-        return Err(GrowthError::WrongUnit {
-            name,
-            expected,
-            found: p.unit(),
-        });
-    }
-    Ok(p.value())
-}
-
 /// The growth law `d ln G_BD / dt = alpha(T, V_spot)`.
 ///
 /// `D0`, `E_a` and `f1` are [`Parameter`]s with a source; none has a default.
@@ -191,9 +175,9 @@ impl GrowthLaw {
         f1: Parameter,
         t_ox: f64,
     ) -> Result<Self, GrowthError> {
-        positive("D0", with_unit("D0", d0, DIFFUSIVITY_UNIT)?)?;
-        non_negative("E_a", with_unit("E_a", e_a, ENERGY_UNIT)?)?;
-        positive("f1", with_unit("f1", f1, DIMENSIONLESS_UNIT)?)?;
+        positive("D0", d0.expect_unit("D0", DIFFUSIVITY_UNIT)?)?;
+        non_negative("E_a", e_a.expect_unit("E_a", ENERGY_UNIT)?)?;
+        positive("f1", f1.expect_unit("f1", DIMENSIONLESS_UNIT)?)?;
         positive("t_ox", t_ox)?;
         Ok(Self { d0, e_a, f1, t_ox })
     }
@@ -300,7 +284,7 @@ impl SpotHeating {
     pub fn new(t0: f64, r_th: f64, f2: Parameter) -> Result<Self, GrowthError> {
         positive("T0", t0)?;
         positive("r_th", r_th)?;
-        let v = positive("f2", with_unit("f2", f2, DIMENSIONLESS_UNIT)?)?;
+        let v = positive("f2", f2.expect_unit("f2", DIMENSIONLESS_UNIT)?)?;
         if v > 1.0 {
             return Err(GrowthError::InvalidCriteria("f2 above 1"));
         }
@@ -1020,7 +1004,7 @@ mod tests {
                 Parameter::new(1.0, DIMENSIONLESS_UNIT, Source::Assumed, None),
                 2e-9
             ),
-            Err(GrowthError::WrongUnit { name: "E_a", .. })
+            Err(GrowthError::WrongUnit(UnitMismatch { name: "E_a", .. }))
         ));
     }
 

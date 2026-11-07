@@ -202,7 +202,7 @@ use crate::conduction::{
 use crate::fields::{solve_stack_uncharged, FieldError, Layer};
 use crate::lattice::{Lattice, INTEGER_TOLERANCE};
 use crate::numerics::{bisect_rel, RootError};
-use crate::parameter::Parameter;
+use crate::parameter::{Parameter, UnitMismatch};
 
 /// Relative tolerance of the bracketed solves on `V_c`: bisection stops when
 /// the half-width of the bracket is at most this fraction of `|V_c|` (or at
@@ -250,14 +250,7 @@ pub enum StackError {
         lattice: f64,
     },
     /// A circuit [`Parameter`] carries the wrong unit label.
-    WrongUnit {
-        /// Which parameter.
-        name: &'static str,
-        /// The unit it requires.
-        expected: &'static str,
-        /// The unit it carries.
-        found: &'static str,
-    },
+    WrongUnit(UnitMismatch),
     /// The series resistance is negative (a [`Parameter`] is always finite),
     /// in ohm.
     InvalidSeriesResistance(f64),
@@ -322,11 +315,7 @@ impl fmt::Display for StackError {
                 f,
                 "layer thicknesses sum to {layers} m but the lattice is {lattice} m thick"
             ),
-            Self::WrongUnit {
-                name,
-                expected,
-                found,
-            } => write!(f, "{name}: unit is {found:?}, expected {expected:?}"),
+            Self::WrongUnit(e) => fmt::Display::fmt(&e, f),
             Self::InvalidSeriesResistance(r) => {
                 write!(f, "series resistance {r} ohm is negative")
             }
@@ -368,6 +357,12 @@ impl fmt::Display for StackError {
 
 impl std::error::Error for StackError {}
 
+impl From<UnitMismatch> for StackError {
+    fn from(e: UnitMismatch) -> Self {
+        Self::WrongUnit(e)
+    }
+}
+
 impl From<ConductionError> for StackError {
     fn from(e: ConductionError) -> Self {
         Self::Conduction(e)
@@ -401,18 +396,6 @@ pub struct SeriesCircuit {
     g_parallel: Parameter,
 }
 
-fn check_unit(name: &'static str, p: Parameter, expected: &'static str) -> Result<(), StackError> {
-    if p.unit() == expected {
-        Ok(())
-    } else {
-        Err(StackError::WrongUnit {
-            name,
-            expected,
-            found: p.unit(),
-        })
-    }
-}
-
 impl SeriesCircuit {
     /// Builds the circuit.
     ///
@@ -424,8 +407,8 @@ impl SeriesCircuit {
     /// [`Parameter`] is always finite ([`Parameter::try_new`] refuses
     /// anything else), so a non-finite value cannot reach this point.
     pub fn new(r_series: Parameter, g_parallel: Parameter) -> Result<Self, StackError> {
-        check_unit("r_series", r_series, RESISTANCE_UNIT)?;
-        check_unit("g_parallel", g_parallel, CONDUCTANCE_UNIT)?;
+        r_series.expect_unit("r_series", RESISTANCE_UNIT)?;
+        g_parallel.expect_unit("g_parallel", CONDUCTANCE_UNIT)?;
         // `!(x >= 0)` also catches a NaN, should one ever get through.
         if !(r_series.value() >= 0.0 && r_series.value().is_finite()) {
             return Err(StackError::InvalidSeriesResistance(r_series.value()));
@@ -967,10 +950,10 @@ mod tests {
         assert!(SeriesCircuit::new(p(0.0, "ohm"), p(0.0, "S")).is_ok());
         assert!(matches!(
             SeriesCircuit::new(p(1.0, "kohm"), p(0.0, "S")),
-            Err(StackError::WrongUnit {
+            Err(StackError::WrongUnit(UnitMismatch {
                 name: "r_series",
                 ..
-            })
+            }))
         ));
         assert_eq!(
             SeriesCircuit::new(p(-1.0, "ohm"), p(0.0, "S")),

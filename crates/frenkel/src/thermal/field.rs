@@ -75,7 +75,7 @@
 //! assert!((out - 1.0e-6).abs() < 1e-15);
 //! ```
 
-use super::{check_parameter, positive, ThermalError, CONDUCTIVITY_UNIT};
+use super::{positive, ThermalError, CONDUCTIVITY_UNIT};
 use crate::numerics::stencil::{self, Grid, Problem, Settings, StencilError};
 use crate::parameter::{Parameter, Source};
 use std::f64::consts::PI;
@@ -181,8 +181,18 @@ impl Material {
     /// another unit label, or [`ThermalError::NotPositive`] /
     /// [`ThermalError::NotFinite`] for a value that is not positive.
     pub fn new(kappa: Parameter, heat_capacity: Parameter) -> Result<Self, HeatFieldError> {
-        check_parameter("kappa", &kappa, CONDUCTIVITY_UNIT)?;
-        check_parameter("rho_c", &heat_capacity, VOLUMETRIC_HEAT_CAPACITY_UNIT)?;
+        positive(
+            "kappa",
+            kappa
+                .expect_unit("kappa", CONDUCTIVITY_UNIT)
+                .map_err(ThermalError::from)?,
+        )?;
+        positive(
+            "rho_c",
+            heat_capacity
+                .expect_unit("rho_c", VOLUMETRIC_HEAT_CAPACITY_UNIT)
+                .map_err(ThermalError::from)?,
+        )?;
         Ok(Self {
             kappa,
             heat_capacity,
@@ -518,6 +528,7 @@ pub fn point_source_rise(power: f64, kappa: f64, r: f64) -> Result<f64, ThermalE
 mod tests {
     use super::super::film_resistance;
     use super::*;
+    use crate::parameter::UnitMismatch;
     use crate::testing::assert_f64_bits_identical_across_threads;
 
     /// Citation key of Palumbo, Lombardo and Eizenberg 2014, as in
@@ -856,7 +867,9 @@ mod tests {
         let wrong = Parameter::new(2.0e6, "J/K", Source::Assumed, None);
         assert!(matches!(
             Material::new(KAPPA_SIO2, wrong),
-            Err(HeatFieldError::Thermal(ThermalError::WrongUnit { .. }))
+            Err(HeatFieldError::Thermal(ThermalError::WrongUnit(
+                UnitMismatch { .. }
+            )))
         ));
         let grid = Grid::new(1, 1, 3, H).unwrap();
         let m = vec![material(KAPPA_SIO2)];
