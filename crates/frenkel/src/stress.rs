@@ -1,4 +1,5 @@
-//! The stress modes: constant voltage and voltage ramp (M2), and constant
+//! The stress modes: constant voltage and voltage ramp (M2), unipolar pulsed
+//! stress ([`PulsedStress`], M9), and constant
 //! current (M4, [`ConstantCurrent`]).
 //!
 //! Design: `docs/design/m2-kinetics.md`, section 6. A stress mode is an
@@ -430,6 +431,253 @@ impl Stress for VoltageRamp {
     /// True only for `R = 0`, when the ramp is a constant voltage.
     fn is_piecewise_constant(&self) -> bool {
         self.ramp_rate == 0.0
+    }
+}
+
+/// The most breakpoints (on and off edges) a [`PulsedStress`] will
+/// precompute. `assumed`: a numerical guard against a horizon that is many
+/// orders of magnitude longer than the period, not a physical quantity.
+pub const MAX_PULSE_EDGES: usize = 100_000;
+
+/// Unipolar pulsed stress: a square wave of period `P`, duty cycle `D`
+/// (the on fraction), on voltage `V_on` and off voltage `V_off`, held at
+/// temperature `T` over a finite horizon. The wave starts on at `t = 0`.
+///
+/// The drive is piecewise constant, so the integrator needs no time step:
+/// every edge is a breakpoint ([`Stress::breakpoints`]) and `Γ` is integrated
+/// (separable path) or the clock rescaled (next-reaction path) exactly per
+/// segment. The edges are `k P` (rising, `k ≥ 1`) and `k P + D P` (falling),
+/// each computed by one multiplication and one addition from the integer `k`,
+/// so no rounding accumulates across periods.
+///
+/// [`Stress::drive`] is right-continuous (the value after the edge);
+/// [`Stress::drive_before`] returns the left limit.
+///
+/// # Duty-cycle factor
+///
+/// With no recovery and no frequency term, and a law with `g(V_off) = 0`,
+/// only the on time accumulates damage: `Γ(t) = g_on · t_on(t)`, so for
+/// `P ≪ t_DC / D` the time to failure is `t_DC / D`, where `t_DC` is the
+/// constant-voltage value at `V_on`. This is the first factor of McPherson,
+/// "Physical model for the frequency dependence of time-dependent dielectric
+/// breakdown (TDDB)", *AIP Advances* 13, 055217 (2023),
+/// doi:10.1063/5.0150268, Eq. (20), `(t_on + t_off) / t_on = 1 / D`
+/// (**\[read\]**: the paper is recorded as read in `docs/roadmap.md`,
+/// reference list, for Eqs. (16)–(21); the factor itself is
+/// **\[textbook\]**, derived here). The frequency term of
+/// that equation and any recovery kinetics are not modelled. With a nonzero
+/// off rate the exact factor is `1 / (D + (1 − D) g_off / g_on)`.
+///
+/// Within one period `Γ` is a sawtooth about the line `g_on D t`, so a
+/// breakdown time differs from `t_DC / D` by at most `(1 − D) P`.
+///
+/// ```
+/// use frenkel::integrator::Stress;
+/// use frenkel::stress::PulsedStress;
+///
+/// let s = PulsedStress::new(1.0, 0.25, 4.0, 0.0, 2.0e-9, 300.0, 10.0).unwrap();
+/// assert_eq!(s.drive(0.1, 0).voltage, Some(4.0));
+/// assert_eq!(s.drive(0.25, 0).voltage, Some(0.0)); // right-continuous
+/// assert_eq!(s.drive_before(0.25, 0).voltage, Some(4.0)); // left limit
+/// assert_eq!(&s.breakpoints()[..3], &[0.25, 1.0, 1.25]);
+/// assert!(s.is_piecewise_constant());
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+pub struct PulsedStress {
+    period: f64,
+    duty: f64,
+    on: Drive,
+    off: Drive,
+    horizon: f64,
+    /// Strictly increasing edges in `(0, horizon)`, alternating falling,
+    /// rising, falling, ... (the wave starts on). Empty for `duty = 1`.
+    edges: Vec<f64>,
+}
+
+impl PulsedStress {
+    /// A pulsed stress of period `period` (s), duty cycle `duty` in `(0, 1]`,
+    /// on and off voltages `v_on`, `v_off` (V), across an oxide of thickness
+    /// `oxide_thickness` (m) at temperature `temperature` (K), ending at
+    /// `horizon` (s).
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidParameter`] for the first of `period` (not finite and
+    /// positive), `duty` (outside `(0, 1]`), `V_on`, `V_off` (not finite and
+    /// non-negative), `t_ox`, `T`, `horizon` (not finite and positive) that
+    /// is out of range; for a horizon that gives more than
+    /// [`MAX_PULSE_EDGES`] edges; and for edges that do not resolve in `f64`
+    /// (`D P` or `(1 − D) P` too small against `k P` to give distinct,
+    /// increasing edges). Nothing is clamped. `duty = 1` has no edges and is
+    /// the constant voltage `V_on`.
+    pub fn new(
+        period: f64,
+        duty: f64,
+        v_on: f64,
+        v_off: f64,
+        oxide_thickness: f64,
+        temperature: f64,
+        horizon: f64,
+    ) -> Result<Self, InvalidParameter> {
+        require(
+            period.is_finite() && period > 0.0,
+            "period",
+            "must be finite and positive",
+        )?;
+        require(
+            duty.is_finite() && duty > 0.0 && duty <= 1.0,
+            "duty",
+            "must be in (0, 1]",
+        )?;
+        require(
+            v_on.is_finite() && v_on >= 0.0,
+            "V_on",
+            "must be finite and non-negative",
+        )?;
+        require(
+            v_off.is_finite() && v_off >= 0.0,
+            "V_off",
+            "must be finite and non-negative",
+        )?;
+        check_common(oxide_thickness, temperature)?;
+        require(
+            horizon.is_finite() && horizon > 0.0,
+            "horizon",
+            "must be finite and positive",
+        )?;
+        let drive = |v: f64| {
+            Drive::new(temperature)
+                .with_voltage(v)
+                .with_field(v / oxide_thickness)
+        };
+        let edges = if duty == 1.0 {
+            Vec::new()
+        } else {
+            Self::edges(period, duty, horizon)?
+        };
+        Ok(Self {
+            period,
+            duty,
+            on: drive(v_on),
+            off: drive(v_off),
+            horizon,
+            edges,
+        })
+    }
+
+    /// The edges below `horizon`: falling `k P + D P`, rising `(k + 1) P`.
+    fn edges(period: f64, duty: f64, horizon: f64) -> Result<Vec<f64>, InvalidParameter> {
+        let too_many = InvalidParameter {
+            name: "horizon",
+            reason: "gives more than MAX_PULSE_EDGES edges",
+        };
+        let unresolved = InvalidParameter {
+            name: "duty",
+            reason: "on and off times must resolve against the period in f64",
+        };
+        let on_time = duty * period;
+        let mut edges = Vec::new();
+        let mut k = 0.0_f64;
+        loop {
+            // Counted in f64 so that a huge horizon cannot overflow an
+            // integer; the loop stops at the cap long before `k` loses
+            // integer resolution.
+            for edge in [k * period + on_time, (k + 1.0) * period] {
+                if edge >= horizon {
+                    return Ok(edges);
+                }
+                if edges.len() == MAX_PULSE_EDGES {
+                    return Err(too_many);
+                }
+                if edges.last().is_some_and(|&last| edge <= last) || edge <= 0.0 {
+                    return Err(unresolved);
+                }
+                edges.push(edge);
+            }
+            k += 1.0;
+        }
+    }
+
+    /// The period, s.
+    #[must_use]
+    pub const fn period(&self) -> f64 {
+        self.period
+    }
+
+    /// The duty cycle (on fraction).
+    #[must_use]
+    pub const fn duty(&self) -> f64 {
+        self.duty
+    }
+
+    /// True if the wave is on just after `t` (right-continuous).
+    fn is_on_after(&self, t: f64) -> bool {
+        self.edges.partition_point(|&e| e <= t) % 2 == 0
+    }
+
+    /// The closed form `Γ(t)` of any separable `law` under this stress,
+    /// for [`Problem::with_cumulative`](crate::integrator::Problem::with_cumulative):
+    /// with `n = ⌊t / P⌋` whole periods and `r = t − n P`,
+    ///
+    /// ```text
+    /// Γ(t) = g_on (n D P + min(r, D P)) + g_off (n (1 − D) P + max(r − D P, 0))
+    /// ```
+    ///
+    /// For `duty = 1` it is `g_on t`, bit for bit [`ConstantVoltage`]'s.
+    /// It is continuous in `t`; its value at an edge differs from the
+    /// integrator's quadrature only by rounding.
+    pub fn cumulative(&self, law: &dyn GenerationRate) -> impl Fn(f64) -> f64 + Sync + Copy {
+        let g_on = law.rate(&self.on);
+        let g_off = law.rate(&self.off);
+        let (period, duty) = (self.period, self.duty);
+        let on_time = duty * period;
+        move |t: f64| {
+            let t = t.max(0.0);
+            if duty == 1.0 {
+                return g_on * t;
+            }
+            let n = (t / period).floor();
+            let r = t - n * period;
+            g_on * (n * on_time + r.min(on_time))
+                + g_off * (n * (period - on_time) + (r - on_time).max(0.0))
+        }
+    }
+}
+
+impl Stress for PulsedStress {
+    fn drive(&self, t: f64, _defects: u32) -> Drive {
+        if self.is_on_after(t) {
+            self.on
+        } else {
+            self.off
+        }
+    }
+
+    /// At an edge, the value before it; elsewhere [`Stress::drive`].
+    fn drive_before(&self, t: f64, _defects: u32) -> Drive {
+        let n = self.edges.partition_point(|&e| e <= t);
+        let before = if n > 0 && self.edges[n - 1] == t {
+            n - 1
+        } else {
+            n
+        };
+        if before % 2 == 0 {
+            self.on
+        } else {
+            self.off
+        }
+    }
+
+    fn is_piecewise_constant(&self) -> bool {
+        true
+    }
+
+    fn breakpoints(&self) -> &[f64] {
+        &self.edges
+    }
+
+    fn end_time(&self) -> f64 {
+        self.horizon
     }
 }
 
