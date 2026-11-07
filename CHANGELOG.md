@@ -35,6 +35,16 @@ All notable changes to this project are recorded here. The format follows
   Floating entries, a conductor count other than two, and a sign change
   inside a segment are refused with a typed `ScheduleError`. The drive
   carries `|V|`; the polarity convention is `assumed`.
+- Open-ended last segment for bias schedules (#145): the last `Segment` of a
+  `Schedule` may have duration `f64::INFINITY`, so `ScheduledStress::end_time`
+  is `+∞` and a one-segment schedule reproduces #30's `ConstantVoltage` or
+  `VoltageRamp` bit for bit unconditionally (the `2 t_BD` / `37 / g(0)`
+  proviso now applies only to a finite end). New `Terminal::Ramping
+  { start, rate }` writes a ramp by its rate (needed for an open-ended ramp,
+  valid in any segment). New errors: `ScheduleError::OpenEndedRamp` (a
+  `Driven` ramp in an open-ended segment) and `ScheduleError::OpenEndedFall`
+  (an open-ended bias falling towards 0 V); an infinite duration on any
+  other segment is still `ScheduleError::Duration`.
 - `frenkel::validation` and `examples/percolation_validation.rs`: the M1
   validation of the percolation core against an exact column-spanning model
   and measured β(t_ox), written up in `docs/validation/percolation.md`.

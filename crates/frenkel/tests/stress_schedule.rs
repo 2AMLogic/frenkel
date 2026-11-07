@@ -5,7 +5,11 @@
 //! - constant voltage and ramp written as one-segment schedules reproduce
 //!   #30's `ConstantVoltage` and `VoltageRamp` bit for bit (`t_BD`, `Q_BD`,
 //!   `k`, last defect), on the closed-form, quadrature and next-reaction
-//!   paths;
+//!   paths, over several seeds: unconditionally when the segment is
+//!   open-ended (#145), and for a finite segment that ends after `2 t_BD`
+//!   and `37 / g(0)`;
+//! - a pulse train followed by an open-ended hold or ramp runs to breakdown
+//!   with `end_time() = +∞`;
 //! - a two-segment schedule carries state across the boundary: `Γ` is
 //!   continuous, the defect order and the defects before the boundary are
 //!   unchanged, temperature is the same, and CV-then-CV at one voltage gives
@@ -149,11 +153,12 @@ fn median_t_bd(rs: &[SampleResult]) -> f64 {
     t[t.len() / 2]
 }
 
-/// The duration of a one-segment schedule that stands in for an unbounded
-/// #30 stress whose rate at `t = 0` is `g0`: the smallest power of two at
-/// least [`LONG`] and `64 / g0`. The integrator's root solve starts its
-/// bracket at `E / g(0)` (at most `36.8 / g(0)`, clamped to the end of the
-/// stress), so the end must lie beyond that as well as beyond `2 t_BD`.
+/// The duration of a finite one-segment schedule that stands in for an
+/// unbounded #30 stress whose rate at `t = 0` is `g0`: the smallest power of
+/// two at least [`LONG`] and `64 / g0`. The integrator's root solve starts
+/// its bracket at `E / g(0)` (at most `36.8 / g(0)`, clamped to a finite end
+/// of the stress), so the end must lie beyond that as well as beyond
+/// `2 t_BD`. An open-ended schedule needs none of this.
 fn outlasting(g0: f64) -> f64 {
     let mut d = LONG;
     while d < 64.0 / g0 {
@@ -162,26 +167,78 @@ fn outlasting(g0: f64) -> f64 {
     d
 }
 
-/// Runs both problems and asserts bit-identical results, every sample
-/// broken down well inside `duration`.
-fn assert_same_bits(a: &Problem<'_>, b: &Problem<'_>, duration: f64, what: &str) {
-    let ra = run(a, 9, 0, SAMPLES).unwrap();
-    let rb = run(b, 9, 0, SAMPLES).unwrap();
-    assert!(
-        2.0 * max_t_bd(&ra) <= duration,
-        "{what}: duration too short"
-    );
-    assert_eq!(bits(&flatten(&ra)), bits(&flatten(&rb)), "{what}");
+/// How the one-segment schedule standing in for a #30 stress ends.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum End {
+    /// Open-ended (#145): the same problem as #30's, unconditionally.
+    Open,
+    /// Finite, at [`outlasting`]: the same `t_BD` under its conditions.
+    Outlasting,
 }
 
-#[test]
-fn one_segment_schedules_reproduce_constant_voltage_and_ramp_bit_for_bit() {
+/// The seeds every bit-identity comparison runs.
+const SEEDS: [u64; 3] = [9, 1, 0x5EED_0145];
+
+/// The one-segment schedule for #30's constant voltage `v` whose rate at
+/// `t = 0` is `g0`.
+fn cv_schedule(end: End, v: f64, g0: f64) -> Schedule {
+    let d = match end {
+        End::Open => f64::INFINITY,
+        End::Outlasting => outlasting(g0),
+    };
+    Schedule::constant_voltage(v, d).unwrap()
+}
+
+/// The one-segment schedule for #30's ramp from `v0` at `rate` whose rate
+/// at `t = 0` is `g0`.
+fn ramp_schedule(end: End, v0: f64, rate: f64, g0: f64) -> Schedule {
+    match end {
+        End::Open => Schedule::new(vec![Segment::new(
+            f64::INFINITY,
+            [Terminal::Ramping { start: v0, rate }, Terminal::held(0.0)],
+        )])
+        .unwrap(),
+        End::Outlasting => {
+            // The rate (end - start) / duration must be the ramp rate exactly.
+            let d = outlasting(g0);
+            let v1 = v0 + rate * d;
+            assert_eq!(((v1 - v0) / d).to_bits(), rate.to_bits(), "V0 {v0}");
+            Schedule::voltage_ramp(v0, v1, d).unwrap()
+        }
+    }
+}
+
+/// Runs #30's problem `a` and the schedule's problem `b`, whose stress ends
+/// at `end`, over [`SEEDS`] and asserts bit-identical results. For a finite
+/// schedule, every sample must also break down well inside it.
+fn assert_same_bits(a: &Problem<'_>, b: &Problem<'_>, end: f64, what: &str) {
+    for seed in SEEDS {
+        let ra = run(a, seed, 0, SAMPLES).unwrap();
+        let rb = run(b, seed, 0, SAMPLES).unwrap();
+        assert!(
+            end == f64::INFINITY || 2.0 * max_t_bd(&ra) <= end,
+            "{what}: duration too short"
+        );
+        assert_eq!(
+            bits(&flatten(&ra)),
+            bits(&flatten(&rb)),
+            "{what}, seed {seed}"
+        );
+    }
+}
+
+/// A one-segment schedule against #30's `ConstantVoltage` and `VoltageRamp`
+/// on the closed-form, quadrature and next-reaction paths.
+fn one_segment_reproduces_constant_voltage_and_ramp(end: End) {
     let l = lattice(6);
     let face = NeighbourRule::Face;
     let pl = power_law();
     let em = e_model();
     let oe = one_over_e();
     let hr = HydrogenRelease::new();
+    let check_end = |s: &ScheduledStress| {
+        assert_eq!(s.end_time() == f64::INFINITY, end == End::Open, "{end:?}");
+    };
 
     // Constant voltage: closed form (power law, E model), quadrature (1/E).
     for (law, v, temp) in [
@@ -190,16 +247,16 @@ fn one_segment_schedules_reproduce_constant_voltage_and_ramp_bit_for_bit() {
         (&oe as &dyn GenerationRate, 2.0, 300.0),
     ] {
         let cv = ConstantVoltage::new(v, T_OX, temp).with_current_density(5.0);
-        let d = outlasting(law.rate(&cv.fixed_drive()));
-        let s = stress(&Schedule::constant_voltage(v, d).unwrap(), temp).with_current_density(5.0);
+        let g0 = law.rate(&cv.fixed_drive());
+        let s = stress(&cv_schedule(end, v, g0), temp).with_current_density(5.0);
+        check_end(&s);
         assert!(s.is_piecewise_constant());
         let a = Problem::new(l, face, law, &cv).unwrap();
         let b = Problem::new(l, face, law, &s).unwrap();
-        assert_same_bits(&a, &b, d, law.name());
+        assert_same_bits(&a, &b, s.end_time(), law.name());
     }
     let cv = ConstantVoltage::new(4.0, T_OX, T_HOT);
-    let d = outlasting(pl.rate(&cv.fixed_drive()));
-    let s = stress(&Schedule::constant_voltage(4.0, d).unwrap(), T_HOT);
+    let s = stress(&cv_schedule(end, 4.0, pl.rate(&cv.fixed_drive())), T_HOT);
     let (g_cv, g_s) = (cv.cumulative(&pl), s.power_law_cumulative(&pl));
     let a = Problem::new(l, face, &pl, &cv)
         .unwrap()
@@ -207,10 +264,9 @@ fn one_segment_schedules_reproduce_constant_voltage_and_ramp_bit_for_bit() {
     let b = Problem::new(l, face, &pl, &s)
         .unwrap()
         .with_cumulative(&g_s);
-    assert_same_bits(&a, &b, d, "CV power law, closed form");
+    assert_same_bits(&a, &b, s.end_time(), "CV power law, closed form");
     let cv = ConstantVoltage::new(1.0, T_OX, T_E);
-    let d = outlasting(em.rate(&cv.fixed_drive()));
-    let s = stress(&Schedule::constant_voltage(1.0, d).unwrap(), T_E);
+    let s = stress(&cv_schedule(end, 1.0, em.rate(&cv.fixed_drive())), T_E);
     let (g_cv, g_s) = (cv.cumulative(&em), s.thermochemical_e_cumulative(&em));
     let a = Problem::new(l, face, &em, &cv)
         .unwrap()
@@ -218,19 +274,18 @@ fn one_segment_schedules_reproduce_constant_voltage_and_ramp_bit_for_bit() {
     let b = Problem::new(l, face, &em, &s)
         .unwrap()
         .with_cumulative(&g_s);
-    assert_same_bits(&a, &b, d, "CV E model, closed form");
+    assert_same_bits(&a, &b, s.end_time(), "CV E model, closed form");
 
     // Constant voltage, current-driven hydrogen release: next-reaction path.
     let cv = ConstantVoltage::new(2.5, T_OX, T_HOT).with_current_density(1.0e4);
-    let d = outlasting(hr.rate(&cv.fixed_drive()));
-    let s = stress(&Schedule::constant_voltage(2.5, d).unwrap(), T_HOT).with_current_density(1.0e4);
+    let s = stress(&cv_schedule(end, 2.5, hr.rate(&cv.fixed_drive())), T_HOT)
+        .with_current_density(1.0e4);
     let a = Problem::new(l, face, &hr, &cv).unwrap();
     let b = Problem::new(l, face, &hr, &s).unwrap();
     assert_eq!(b.path(), Path::NextReaction);
-    assert_same_bits(&a, &b, d, "CV hydrogen release");
+    assert_same_bits(&a, &b, s.end_time(), "CV hydrogen release");
 
-    // Ramps: closed form (power law, E model) and quadrature (1/E). The rate
-    // (end - start) / duration must be the ramp rate exactly.
+    // Ramps: closed form (power law, E model) and quadrature (1/E).
     for (v0, rate, temp) in [(2.0, 0.5, T_HOT), (0.6, 0.2, T_E), (1.0, 0.5, 300.0)] {
         let ramp = VoltageRamp::new(v0, rate, T_OX, temp);
         let law: &dyn GenerationRate = match temp {
@@ -238,17 +293,21 @@ fn one_segment_schedules_reproduce_constant_voltage_and_ramp_bit_for_bit() {
             T_E => &em,
             _ => &oe,
         };
-        let d = outlasting(law.rate(&ramp.drive(0.0, 0)));
-        let end = v0 + rate * d;
-        assert_eq!(((end - v0) / d).to_bits(), rate.to_bits(), "V0 {v0}");
-        let s = stress(&Schedule::voltage_ramp(v0, end, d).unwrap(), temp);
+        let g0 = law.rate(&ramp.drive(0.0, 0));
+        let s = stress(&ramp_schedule(end, v0, rate, g0), temp);
+        check_end(&s);
         assert!(!s.is_piecewise_constant());
         for t in [0.0, 0.3, 2.0, 7.5] {
             assert_eq!(s.drive(t, 0), ramp.drive(t, 0));
         }
         let a = Problem::new(l, face, law, &ramp).unwrap();
         let b = Problem::new(l, face, law, &s).unwrap();
-        assert_same_bits(&a, &b, d, &format!("ramp {}, quadrature", law.name()));
+        assert_same_bits(
+            &a,
+            &b,
+            s.end_time(),
+            &format!("ramp {}, quadrature", law.name()),
+        );
         if temp == T_HOT {
             let (g_r, g_s) = (ramp.power_law_cumulative(&pl), s.power_law_cumulative(&pl));
             let a = Problem::new(l, face, &pl, &ramp)
@@ -257,7 +316,7 @@ fn one_segment_schedules_reproduce_constant_voltage_and_ramp_bit_for_bit() {
             let b = Problem::new(l, face, &pl, &s)
                 .unwrap()
                 .with_cumulative(&g_s);
-            assert_same_bits(&a, &b, d, "ramp power law, closed form");
+            assert_same_bits(&a, &b, s.end_time(), "ramp power law, closed form");
         } else if temp == T_E {
             let g_r = ramp.thermochemical_e_cumulative(&em);
             let g_s = s.thermochemical_e_cumulative(&em);
@@ -267,11 +326,20 @@ fn one_segment_schedules_reproduce_constant_voltage_and_ramp_bit_for_bit() {
             let b = Problem::new(l, face, &em, &s)
                 .unwrap()
                 .with_cumulative(&g_s);
-            assert_same_bits(&a, &b, d, "ramp E model, closed form");
+            assert_same_bits(&a, &b, s.end_time(), "ramp E model, closed form");
         }
     }
 }
 
+#[test]
+fn open_ended_one_segment_schedules_reproduce_constant_voltage_and_ramp_bit_for_bit() {
+    one_segment_reproduces_constant_voltage_and_ramp(End::Open);
+}
+
+#[test]
+fn outlasting_one_segment_schedules_reproduce_constant_voltage_and_ramp_bit_for_bit() {
+    one_segment_reproduces_constant_voltage_and_ramp(End::Outlasting);
+}
 #[test]
 fn two_segments_carry_state_across_the_boundary() {
     let l = lattice(6);
@@ -498,6 +566,69 @@ fn bipolar_pulse_trains_run_with_the_magnitude_convention() {
 }
 
 #[test]
+fn pulse_train_then_open_ended_segment_runs_to_breakdown() {
+    let l = lattice(6);
+    let face = NeighbourRule::Face;
+    let pl = power_law();
+
+    // CV split at the median t_BD, the second half open-ended: the
+    // single-segment t_BD to SPLIT_VS_SINGLE, every sample broken down.
+    let cv = ConstantVoltage::new(4.0, T_OX, T_HOT);
+    let single = run(&Problem::new(l, face, &pl, &cv).unwrap(), 5, 0, SAMPLES).unwrap();
+    let b = median_t_bd(&single);
+    let split = stress(
+        &Schedule::new(vec![held(4.0, b), held(4.0, f64::INFINITY)]).unwrap(),
+        T_HOT,
+    );
+    assert_eq!(split.end_time(), f64::INFINITY);
+    assert_eq!(split.breakpoints(), &[b]);
+    let g = split.power_law_cumulative(&pl);
+    let p = Problem::new(l, face, &pl, &split)
+        .unwrap()
+        .with_cumulative(&g);
+    for (x, y) in run(&p, 5, 0, SAMPLES).unwrap().iter().zip(&single) {
+        assert_eq!(x.last_defect, y.last_defect);
+        let (tx, ty) = (x.t_bd.unwrap(), y.t_bd.unwrap());
+        assert!(rel(tx, ty) <= SPLIT_VS_SINGLE, "{tx} vs {ty}");
+    }
+
+    // A bipolar train at a low bias, then an open-ended ramp: every sample
+    // breaks down in the ramp, and the closed-form Γ matches quadrature.
+    let train = Schedule::new(vec![
+        held(1.0, 0.5),
+        held(-1.0, 0.5),
+        held(1.0, 0.5),
+        Segment::new(
+            f64::INFINITY,
+            [
+                Terminal::Ramping {
+                    start: 2.0,
+                    rate: 0.5,
+                },
+                Terminal::held(0.0),
+            ],
+        ),
+    ])
+    .unwrap();
+    let s = stress(&train, T_HOT);
+    let g = s.power_law_cumulative(&pl);
+    let quad = run(&Problem::new(l, face, &pl, &s).unwrap(), 5, 0, SAMPLES).unwrap();
+    let closed = run(
+        &Problem::new(l, face, &pl, &s).unwrap().with_cumulative(&g),
+        5,
+        0,
+        SAMPLES,
+    )
+    .unwrap();
+    for (x, y) in closed.iter().zip(&quad) {
+        let (tx, ty) = (x.t_bd.unwrap(), y.t_bd.unwrap());
+        assert!(rel(tx, ty) <= CLOSED_VS_QUADRATURE, "{tx} vs {ty}");
+        assert!(tx > 1.5, "breaks down in the open-ended ramp");
+        assert!(s.breakdown_bias(x).unwrap() > 2.0);
+    }
+}
+
+#[test]
 fn compliance_is_inert_and_short_segments_run() {
     let l = lattice(6);
     let face = NeighbourRule::Face;
@@ -591,6 +722,29 @@ fn schedules_are_bit_identical_on_1_2_and_8_threads() {
     assert_f64_bits_identical_across_threads(|| {
         flatten(&run(&p, u64::MAX, u32::MAX - 255, N).unwrap())
     });
+
+    // A bipolar train, then an open-ended ramp.
+    let s = stress(
+        &Schedule::new(vec![
+            held(4.0, 0.05),
+            held(-4.0, 0.05),
+            Segment::new(
+                f64::INFINITY,
+                [
+                    Terminal::Ramping {
+                        start: 3.0,
+                        rate: 1.0,
+                    },
+                    Terminal::held(0.0),
+                ],
+            ),
+        ])
+        .unwrap(),
+        T_HOT,
+    );
+    let g = s.power_law_cumulative(&pl);
+    let p = Problem::new(l, face, &pl, &s).unwrap().with_cumulative(&g);
+    assert_f64_bits_identical_across_threads(|| flatten(&run(&p, 11, 0, N).unwrap()));
 
     let s = stress(&square_train(2.0, 0.1, 4, true), 300.0);
     let p = Problem::new(l, face, &oe, &s).unwrap();

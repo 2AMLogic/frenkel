@@ -4,8 +4,9 @@
 //! Design: `docs/design/m2-kinetics.md`, section 6 ("Bias schedules"). A
 //! [`Schedule`] is plain data: one [`Terminal`] per conductor per
 //! [`Segment`], `Driven { start, end }` (linear in time across the segment,
-//! constant when `start == end`) or `Floating`, a duration and an optional
-//! current compliance. A [`ScheduledStress`] is a schedule set on the M2
+//! constant when `start == end`), `Ramping { start, rate }` (linear at a
+//! given rate) or `Floating`, a duration and an optional current compliance.
+//! A [`ScheduledStress`] is a schedule set on the M2
 //! two-conductor stack, ready for the integrator: it is an
 //! [`integrator::Stress`](crate::integrator::Stress), so the integrator reads
 //! `Drive(t)` and, for a separable law, the cumulative
@@ -19,14 +20,31 @@
 //! Every segment of a [`ScheduledStress`] is evaluated by a [`VoltageRamp`]
 //! in the segment's own time `τ = t − t_k`: the drive and the closed-form
 //! `Γ` of each segment are #30's, not a second implementation, and a ramp
-//! with rate zero is #30's constant voltage bit for bit. A one-segment
-//! schedule therefore reproduces #30's `t_BD` bit for bit
-//! (`crates/frenkel/tests/stress_schedule.rs`) under two conditions. The
-//! segment must end after `2 t_BD` of every sample and after `37 / g(0)`:
-//! the integrator's root solve starts its bracket at `E / g(0)`
-//! (`E ≤ 53 ln 2 ≈ 36.7`) and clamps it at the end of the stress, so an
-//! earlier end changes the bracket and the last bits of `t_BD`. And
-//! `(V_end − V_start) / duration` must be the ramp rate exactly.
+//! with rate zero is #30's constant voltage bit for bit.
+//!
+//! # Open-ended last segment
+//!
+//! The last segment may have duration `f64::INFINITY` (#145): it runs until
+//! breakdown, and [`Stress::end_time`] is `+∞`, as for #30's modes. An
+//! infinite duration on any other segment is refused
+//! ([`ScheduleError::Duration`]). An open-ended segment cannot ramp between
+//! two potentials, since it has no end; a conductor in it is held
+//! ([`Terminal::held`]), ramps at a given rate ([`Terminal::Ramping`]) or
+//! floats. M2 also refuses an open-ended segment whose bias falls towards
+//! `0 V` ([`ScheduleError::OpenEndedFall`]): it would cross zero.
+//!
+//! A one-segment open-ended schedule is #30's `ConstantVoltage` or
+//! `VoltageRamp` as the same problem, so it reproduces #30's `t_BD` bit for
+//! bit unconditionally (`crates/frenkel/tests/stress_schedule.rs`):
+//! `Schedule::constant_voltage(v, f64::INFINITY)`, or one open-ended segment
+//! with `Ramping { start: v0, rate }` on conductor 0 against conductor 1
+//! held at `0 V`. A *finite* one-segment schedule reproduces it only under
+//! two conditions. The segment must end after `2 t_BD` of every sample and
+//! after `37 / g(0)`: the integrator's root solve starts its bracket at
+//! `E / g(0)` (`E ≤ 53 ln 2 ≈ 36.7`) and clamps it at a finite end of the
+//! stress, so an earlier end changes the bracket and the last bits of
+//! `t_BD`. And for a `Driven` ramp, `(V_end − V_start) / duration` must be
+//! the ramp rate exactly (a `Ramping` terminal carries the rate itself).
 //!
 //! # `Γ` across segments
 //!
@@ -119,6 +137,16 @@ pub enum Terminal {
         /// Potential at the end of the segment, V.
         end: f64,
     },
+    /// Driven to a potential (V) that starts at `start` at the beginning of
+    /// the segment and moves at `rate` (V/s): `start + rate · τ` in the
+    /// segment's own time `τ`. The form an open-ended segment uses for a
+    /// ramp (module documentation); it is valid in a finite segment too.
+    Ramping {
+        /// Potential at the start of the segment, V.
+        start: f64,
+        /// Rate of change of the potential, V/s.
+        rate: f64,
+    },
     /// Not driven: the potential follows from the field solve (#57).
     Floating,
 }
@@ -145,7 +173,9 @@ pub struct Segment {
 }
 
 impl Segment {
-    /// A segment of `duration` (s) with one entry per conductor.
+    /// A segment of `duration` (s) with one entry per conductor. The last
+    /// segment of a schedule may have `duration = f64::INFINITY`: it runs
+    /// until breakdown (module documentation).
     #[must_use]
     pub fn new(duration: f64, terminals: impl Into<Vec<Terminal>>) -> Self {
         Self {
@@ -202,19 +232,29 @@ pub enum ScheduleError {
         /// This segment's count.
         found: usize,
     },
-    /// A duration is not finite and positive.
+    /// A duration is NaN or not positive, or is infinite on a segment other
+    /// than the last.
     Duration {
         /// The segment.
         segment: usize,
     },
-    /// A segment's end time does not lie strictly after its start in `f64`
-    /// (the duration is lost to rounding), or is not finite.
+    /// A finite segment's end time does not lie strictly after its start in
+    /// `f64` (the duration is lost to rounding), or is not finite.
     EndTime {
         /// The segment.
         segment: usize,
     },
-    /// A driven potential is not finite.
+    /// A driven potential or rate is not finite.
     Potential {
+        /// The segment.
+        segment: usize,
+        /// The conductor.
+        conductor: usize,
+    },
+    /// An open-ended segment drives a conductor `Driven { start, end }` with
+    /// `start != end`: a ramp to an end it never reaches. Use
+    /// [`Terminal::Ramping`].
+    OpenEndedRamp {
         /// The segment.
         segment: usize,
         /// The conductor.
@@ -247,6 +287,12 @@ pub enum ScheduleError {
         /// The segment.
         segment: usize,
     },
+    /// M2: the bias of an open-ended segment falls towards `0 V`, so it
+    /// would cross zero.
+    OpenEndedFall {
+        /// The segment.
+        segment: usize,
+    },
     /// M2: an oxide thickness, temperature or current density the stress
     /// cannot use.
     Parameter(InvalidParameter),
@@ -267,16 +313,23 @@ impl fmt::Display for ScheduleError {
                 f,
                 "segment {segment} has {found} conductors, the first segment has {expected}"
             ),
-            Self::Duration { segment } => {
-                write!(f, "segment {segment}: duration must be finite and positive")
-            }
+            Self::Duration { segment } => write!(
+                f,
+                "segment {segment}: duration must be positive, and finite except on the \
+                 last segment"
+            ),
             Self::EndTime { segment } => write!(
                 f,
                 "segment {segment}: end time is not finite or not after its start"
             ),
             Self::Potential { segment, conductor } => write!(
                 f,
-                "segment {segment}, conductor {conductor}: potential must be finite"
+                "segment {segment}, conductor {conductor}: potential and rate must be finite"
+            ),
+            Self::OpenEndedRamp { segment, conductor } => write!(
+                f,
+                "segment {segment}, conductor {conductor}: an open-ended segment cannot ramp \
+                 to an end potential; use Terminal::Ramping"
             ),
             Self::Compliance { segment } => write!(
                 f,
@@ -295,6 +348,11 @@ impl fmt::Display for ScheduleError {
             Self::CrossesZero { segment } => write!(
                 f,
                 "segment {segment}: the bias changes sign; split it at 0 V into two segments"
+            ),
+            Self::OpenEndedFall { segment } => write!(
+                f,
+                "segment {segment}: the open-ended segment's bias falls towards 0 V and \
+                 would cross it"
             ),
             Self::Parameter(p) => write!(f, "{p}"),
         }
@@ -347,13 +405,15 @@ impl Schedule {
     /// The first of: [`ScheduleError::Empty`]; for each segment in order,
     /// [`ScheduleError::NoConductors`], [`ScheduleError::ConductorCount`],
     /// [`ScheduleError::Duration`], [`ScheduleError::Potential`],
-    /// [`ScheduleError::Compliance`], [`ScheduleError::EndTime`].
+    /// [`ScheduleError::OpenEndedRamp`], [`ScheduleError::Compliance`],
+    /// [`ScheduleError::EndTime`].
     pub fn new(segments: Vec<Segment>) -> Result<Self, ScheduleError> {
         let expected = segments
             .first()
             .ok_or(ScheduleError::Empty)?
             .terminals
             .len();
+        let last = segments.len() - 1;
         let mut ends = Vec::with_capacity(segments.len());
         let mut start = 0.0_f64;
         for (segment, s) in segments.iter().enumerate() {
@@ -368,14 +428,27 @@ impl Schedule {
                     found,
                 });
             }
-            if !(s.duration.is_finite() && s.duration > 0.0) {
+            // `+∞` is open-ended, allowed on the last segment only.
+            let open = s.duration == f64::INFINITY;
+            if !(s.duration > 0.0 && (s.duration.is_finite() || (open && segment == last))) {
                 return Err(ScheduleError::Duration { segment });
             }
             for (conductor, t) in s.terminals.iter().enumerate() {
-                if let Terminal::Driven { start, end } = *t {
-                    if !(start.is_finite() && end.is_finite()) {
-                        return Err(ScheduleError::Potential { segment, conductor });
+                match *t {
+                    Terminal::Driven { start, end } => {
+                        if !(start.is_finite() && end.is_finite()) {
+                            return Err(ScheduleError::Potential { segment, conductor });
+                        }
+                        if open && start != end {
+                            return Err(ScheduleError::OpenEndedRamp { segment, conductor });
+                        }
                     }
+                    Terminal::Ramping { start, rate } => {
+                        if !(start.is_finite() && rate.is_finite()) {
+                            return Err(ScheduleError::Potential { segment, conductor });
+                        }
+                    }
+                    Terminal::Floating => {}
                 }
             }
             if let Some(c) = s.compliance {
@@ -384,7 +457,7 @@ impl Schedule {
                 }
             }
             let end = start + s.duration;
-            if !(end.is_finite() && end > start) {
+            if !open && !(end.is_finite() && end > start) {
                 return Err(ScheduleError::EndTime { segment });
             }
             ends.push(end);
@@ -395,6 +468,8 @@ impl Schedule {
 
     /// One segment of `duration` (s) holding conductor 0 at `voltage` (V)
     /// against conductor 1 at 0 V: #30's constant voltage as a schedule.
+    /// With `duration = f64::INFINITY` it is open-ended and the same problem
+    /// as #30's `ConstantVoltage` (module documentation).
     ///
     /// # Errors
     ///
@@ -405,11 +480,14 @@ impl Schedule {
 
     /// One segment of `duration` (s) taking conductor 0 linearly from
     /// `start` to `end` (V) against conductor 1 at 0 V: #30's voltage ramp
-    /// as a schedule, with ramp rate `(end − start) / duration`.
+    /// as a schedule, with ramp rate `(end − start) / duration`. For an
+    /// open-ended ramp, write one segment of duration `f64::INFINITY` with
+    /// [`Terminal::Ramping`] (module documentation).
     ///
     /// # Errors
     ///
-    /// As [`Schedule::new`].
+    /// As [`Schedule::new`]; [`ScheduleError::OpenEndedRamp`] for an
+    /// infinite `duration` with `start != end`.
     pub fn voltage_ramp(start: f64, end: f64, duration: f64) -> Result<Self, ScheduleError> {
         Self::new(vec![Segment::new(
             duration,
@@ -429,13 +507,15 @@ impl Schedule {
         self.segments[0].terminals.len()
     }
 
-    /// The cumulative end time of each segment, s, strictly increasing.
+    /// The cumulative end time of each segment, s, strictly increasing. The
+    /// last is `+∞` for an open-ended last segment.
     #[must_use]
     pub fn segment_ends(&self) -> &[f64] {
         &self.ends
     }
 
-    /// The end of the last segment, s: when the stress stops.
+    /// The end of the last segment, s: when the stress stops, `+∞` for an
+    /// open-ended last segment.
     #[must_use]
     pub fn end_time(&self) -> f64 {
         self.ends[self.ends.len() - 1]
@@ -448,6 +528,70 @@ impl Schedule {
     pub fn segment_at(&self, t: f64) -> usize {
         segment_at(&self.ends, t)
     }
+}
+
+/// The M2 bias `V = φ₀ − φ₁` of segment `segment`, as #30's ramp of the
+/// magnitude: `(|V(0)|, sign, d|V|/dτ)`.
+///
+/// A finite segment with only `Driven` entries takes the rate
+/// `(|V_end| − |V_start|) / duration`, as built in #61. Otherwise each driven
+/// entry is a start and a rate (`Driven` gives `(end − start) / duration`,
+/// which is zero in an open-ended segment, where `start == end`), and the
+/// bias rate is their difference, carried exactly.
+fn bias_of(segment: usize, s: &Segment) -> Result<(f64, f64, f64), ScheduleError> {
+    let open = s.duration == f64::INFINITY;
+    let entry = |conductor: usize| match s.terminals[conductor] {
+        Terminal::Driven { start, end } => Ok((start, end, None)),
+        Terminal::Ramping { start, rate } => Ok((start, start, Some(rate))),
+        Terminal::Floating => Err(ScheduleError::Floating { segment, conductor }),
+    };
+    let (a, b) = (entry(0)?, entry(1)?);
+    if !open && a.2.is_none() && b.2.is_none() {
+        let (v_start, v_end) = (a.0 - b.0, a.1 - b.1);
+        if !(v_start.is_finite() && v_end.is_finite()) {
+            return Err(ScheduleError::Bias { segment });
+        }
+        if (v_start < 0.0 && v_end > 0.0) || (v_start > 0.0 && v_end < 0.0) {
+            return Err(ScheduleError::CrossesZero { segment });
+        }
+        let sign = if v_start < 0.0 || v_end < 0.0 {
+            -1.0
+        } else {
+            1.0
+        };
+        let (m_start, m_end) = (v_start.abs(), v_end.abs());
+        let ramp_rate = (m_end - m_start) / s.duration;
+        if !ramp_rate.is_finite() {
+            return Err(ScheduleError::Bias { segment });
+        }
+        return Ok((m_start, sign, ramp_rate));
+    }
+    let rate = |e: (f64, f64, Option<f64>)| e.2.unwrap_or((e.1 - e.0) / s.duration);
+    let v_start = a.0 - b.0;
+    let v_rate = rate(a) - rate(b);
+    if !(v_start.is_finite() && v_rate.is_finite()) {
+        return Err(ScheduleError::Bias { segment });
+    }
+    let falls = (v_start > 0.0 && v_rate < 0.0) || (v_start < 0.0 && v_rate > 0.0);
+    let negative = if open {
+        if falls {
+            return Err(ScheduleError::OpenEndedFall { segment });
+        }
+        v_start < 0.0 || (v_start == 0.0 && v_rate < 0.0)
+    } else {
+        let v_end = v_start + v_rate * s.duration;
+        if !v_end.is_finite() {
+            return Err(ScheduleError::Bias { segment });
+        }
+        if (v_start < 0.0 && v_end > 0.0) || (v_start > 0.0 && v_end < 0.0) {
+            return Err(ScheduleError::CrossesZero { segment });
+        }
+        v_start < 0.0 || v_end < 0.0
+    };
+    let sign = if negative { -1.0 } else { 1.0 };
+    // `+0.0` for a held bias of either sign, as on the `Driven` path.
+    let ramp_rate = if v_rate == 0.0 { 0.0 } else { sign * v_rate };
+    Ok((v_start.abs(), sign, ramp_rate))
 }
 
 /// One segment of a [`ScheduledStress`]: #30's ramp in the segment's own
@@ -472,7 +616,7 @@ impl Piece {
 /// and an optional static current density. Implements
 /// [`Stress`] for the integrator.
 ///
-/// Past [`Stress::end_time`] the stress has stopped: [`Stress::drive`]
+/// Past a finite [`Stress::end_time`] the stress has stopped: [`Stress::drive`]
 /// returns the final drive (the integrator reads it there only to check
 /// validity) and the cumulative closed forms stay at `Γ(end)`.
 ///
@@ -510,8 +654,9 @@ impl ScheduledStress {
     /// [`ScheduleError::NotTwoConductors`] unless the schedule has two
     /// conductors; [`ScheduleError::Parameter`] for a `t_ox` or `T` that is
     /// not finite and positive; then, per segment in order,
-    /// [`ScheduleError::Floating`], [`ScheduleError::Bias`] and
-    /// [`ScheduleError::CrossesZero`] (module documentation).
+    /// [`ScheduleError::Floating`], [`ScheduleError::Bias`],
+    /// [`ScheduleError::CrossesZero`] and, for an open-ended last segment,
+    /// [`ScheduleError::OpenEndedFall`] (module documentation).
     pub fn new(
         schedule: &Schedule,
         oxide_thickness: f64,
@@ -525,28 +670,7 @@ impl ScheduledStress {
         let mut pieces = Vec::with_capacity(schedule.segments.len());
         let mut start = 0.0;
         for (segment, (s, &end_time)) in schedule.segments.iter().zip(&schedule.ends).enumerate() {
-            let potential = |conductor: usize| match s.terminals[conductor] {
-                Terminal::Driven { start, end } => Ok((start, end)),
-                Terminal::Floating => Err(ScheduleError::Floating { segment, conductor }),
-            };
-            let (a, b) = (potential(0)?, potential(1)?);
-            let (v_start, v_end) = (a.0 - b.0, a.1 - b.1);
-            if !(v_start.is_finite() && v_end.is_finite()) {
-                return Err(ScheduleError::Bias { segment });
-            }
-            if (v_start < 0.0 && v_end > 0.0) || (v_start > 0.0 && v_end < 0.0) {
-                return Err(ScheduleError::CrossesZero { segment });
-            }
-            let sign = if v_start < 0.0 || v_end < 0.0 {
-                -1.0
-            } else {
-                1.0
-            };
-            let (m_start, m_end) = (v_start.abs(), v_end.abs());
-            let ramp_rate = (m_end - m_start) / s.duration;
-            if !ramp_rate.is_finite() {
-                return Err(ScheduleError::Bias { segment });
-            }
+            let (m_start, sign, ramp_rate) = bias_of(segment, s)?;
             // A falling ramp is built here although `VoltageRamp::try_new`
             // refuses one: the segment stops at |V| = 0, so the voltage
             // never crosses zero, and #30's closed forms hold for R < 0.
@@ -660,9 +784,14 @@ impl ScheduledStress {
         let ends = self.ends.clone();
         let mut offsets = Vec::with_capacity(parts.len());
         let mut acc = 0.0_f64;
-        for (p, f) in pieces.iter().zip(&parts) {
+        // The last segment's own `Γ` at its end is never an offset, and is
+        // not evaluated: an open-ended segment has no end.
+        let last = parts.len() - 1;
+        for (k, (p, f)) in pieces.iter().zip(&parts).enumerate() {
             offsets.push(acc);
-            acc += f(p.duration);
+            if k < last {
+                acc += f(p.duration);
+            }
         }
         move |t: f64| {
             if t <= 0.0 {
@@ -728,10 +857,44 @@ mod tests {
                 found: 1
             })
         );
-        for d in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        for d in [0.0, -1.0, f64::NAN, f64::NEG_INFINITY] {
             assert_eq!(
                 Schedule::new(vec![ok(), Segment::new(d, two(Terminal::held(1.0)))]),
                 Err(ScheduleError::Duration { segment: 1 })
+            );
+        }
+        // Open-ended is allowed on the last segment only.
+        let open = || Segment::new(f64::INFINITY, two(Terminal::held(1.0)));
+        assert_eq!(
+            Schedule::new(vec![open(), ok()]),
+            Err(ScheduleError::Duration { segment: 0 })
+        );
+        assert_eq!(
+            Schedule::new(vec![ok(), open(), ok()]),
+            Err(ScheduleError::Duration { segment: 1 })
+        );
+        assert_eq!(
+            Schedule::new(vec![open(), open()]),
+            Err(ScheduleError::Duration { segment: 0 })
+        );
+        // An open-ended segment cannot ramp to an end potential.
+        assert_eq!(
+            Schedule::voltage_ramp(1.0, 2.0, f64::INFINITY),
+            Err(ScheduleError::OpenEndedRamp {
+                segment: 0,
+                conductor: 0
+            })
+        );
+        for (start, rate) in [(f64::NAN, 1.0), (1.0, f64::INFINITY), (1.0, f64::NAN)] {
+            assert_eq!(
+                Schedule::new(vec![Segment::new(
+                    1.0,
+                    [Terminal::held(0.0), Terminal::Ramping { start, rate }]
+                )]),
+                Err(ScheduleError::Potential {
+                    segment: 0,
+                    conductor: 1
+                })
             );
         }
         for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
@@ -866,6 +1029,92 @@ mod tests {
         assert_eq!(st.breakpoints(), &[1.0, 3.0]);
         assert_eq!(st.end_time(), 4.0);
         assert!(!st.is_piecewise_constant());
+    }
+
+    #[test]
+    fn open_ended_last_segment() {
+        let ramp = |start: f64, rate: f64| Terminal::Ramping { start, rate };
+        let s = Schedule::new(vec![
+            Segment::new(1.0, two(Terminal::held(2.0))),
+            Segment::new(1.0, two(Terminal::held(0.0))),
+            Segment::new(f64::INFINITY, two(ramp(1.0, 0.25))),
+        ])
+        .unwrap();
+        assert_eq!(s.segment_ends(), &[1.0, 2.0, f64::INFINITY]);
+        assert_eq!(s.end_time(), f64::INFINITY);
+        assert_eq!(s.segment_at(f64::INFINITY), 2);
+        let st = ScheduledStress::new(&s, 2e-9, 300.0).unwrap();
+        assert_eq!(st.end_time(), f64::INFINITY);
+        assert_eq!(st.breakpoints(), &[1.0, 2.0]);
+        assert_eq!(st.bias(1.5), 0.0);
+        assert_eq!(st.bias(6.0), 2.0);
+        assert_eq!(st.bias(1e6), 1.0 + 0.25 * (1e6 - 2.0));
+
+        // Held or rising open-ended segments of either sign run; a falling
+        // one is refused, as is a ramp on the grounded side that drives the
+        // bias towards 0 V.
+        for (a, b, ok, v) in [
+            (Terminal::held(3.0), Terminal::held(0.0), true, 3.0),
+            (Terminal::held(-3.0), Terminal::held(0.0), true, -3.0),
+            (ramp(0.0, -1.0), Terminal::held(0.0), true, -4.0),
+            (ramp(-1.0, -1.0), Terminal::held(0.0), true, -5.0),
+            (Terminal::held(0.0), ramp(0.0, 1.0), true, -4.0),
+            (ramp(1.0, -1.0), Terminal::held(0.0), false, 0.0),
+            (ramp(-1.0, 1.0), Terminal::held(0.0), false, 0.0),
+            (Terminal::held(1.0), ramp(0.0, 1.0), false, 0.0),
+        ] {
+            let s = Schedule::new(vec![Segment::new(f64::INFINITY, [a, b])]).unwrap();
+            let st = ScheduledStress::new(&s, 2e-9, 300.0);
+            if ok {
+                let st = st.unwrap();
+                assert_eq!(st.bias(4.0), v, "{a:?} {b:?}");
+                assert_eq!(st.drive(4.0, 0).voltage, Some(v.abs()));
+                assert_eq!(
+                    st.is_piecewise_constant(),
+                    matches!(a, Terminal::Driven { .. }) && matches!(b, Terminal::Driven { .. })
+                );
+            } else {
+                assert_eq!(st, Err(ScheduleError::OpenEndedFall { segment: 0 }));
+            }
+        }
+
+        // The power-law and E-model closed forms take an open-ended segment.
+        let pl = PowerLaw::new(2e-9).unwrap();
+        let g = st.power_law_cumulative(&pl);
+        assert!(g(1e3).is_finite() && g(1e3) > g(10.0) && g(10.0) > g(1.5));
+    }
+
+    #[test]
+    fn ramping_terminal_in_a_finite_segment() {
+        // The rate is carried exactly; a ramp that crosses zero is refused.
+        let s = Schedule::new(vec![Segment::new(
+            0.7,
+            [
+                Terminal::Ramping {
+                    start: 0.3,
+                    rate: 0.1,
+                },
+                Terminal::held(0.0),
+            ],
+        )])
+        .unwrap();
+        let st = ScheduledStress::new(&s, 2e-9, 300.0).unwrap();
+        assert_eq!(st.bias(0.5), 0.3 + 0.1 * 0.5);
+        let crossing = Schedule::new(vec![Segment::new(
+            1.0,
+            [
+                Terminal::Ramping {
+                    start: 0.5,
+                    rate: -1.0,
+                },
+                Terminal::held(0.0),
+            ],
+        )])
+        .unwrap();
+        assert_eq!(
+            ScheduledStress::new(&crossing, 2e-9, 300.0),
+            Err(ScheduleError::CrossesZero { segment: 0 })
+        );
     }
 
     #[test]
