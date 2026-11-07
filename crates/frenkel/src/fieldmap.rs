@@ -146,6 +146,8 @@ pub enum FieldMapError {
     TooLarge,
     /// The field solver refused the problem.
     Solver(ElectrostaticError),
+    /// The one-thread rayon pool the solve runs on could not be built.
+    ThreadPool(String),
     /// The rate law needs a drive entry the map does not supply.
     MissingDrive(MissingDrive),
 }
@@ -175,6 +177,7 @@ impl fmt::Display for FieldMapError {
             }
             Self::TooLarge => write!(f, "mesh exceeds the index range of the field solver"),
             Self::Solver(e) => write!(f, "field solver: {e}"),
+            Self::ThreadPool(e) => write!(f, "solver thread pool: {e}"),
             Self::MissingDrive(e) => write!(f, "{e}"),
         }
     }
@@ -442,10 +445,20 @@ pub fn field_map(spec: &FieldMapSpec) -> Result<CellFields, FieldMapError> {
         nodes: top,
         voltage: spec.voltage,
     }];
-    let system = assemble_electrostatic(&mesh, &eps_tet, &rho, &electrodes, &bottom)
-        .map_err(FieldMapError::Solver)?;
-    let phi = system.solve().map_err(FieldMapError::Solver)?;
-    let e = recover_e_field(&mesh, &phi);
+    // Assembly, solve and recovery run on a one-thread pool of their own, so
+    // the map does not depend on the caller's pool: faer's parallel sparse LU
+    // (`geode-core`'s default `faer-parallel` feature) is not bit-reproducible
+    // across thread counts on larger meshes (docs/design/m3-fields.md, (b)).
+    let e = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .map_err(|err| FieldMapError::ThreadPool(err.to_string()))?
+        .install(|| {
+            let system = assemble_electrostatic(&mesh, &eps_tet, &rho, &electrodes, &bottom)
+                .map_err(FieldMapError::Solver)?;
+            let phi = system.solve().map_err(FieldMapError::Solver)?;
+            Ok::<_, FieldMapError>(recover_e_field(&mesh, &phi))
+        })?;
 
     let magnitude = |v: &[f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
     let max_tet_field = e.iter().map(magnitude).fold(0.0, f64::max);
