@@ -25,6 +25,16 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::stress::schedule` (M2, #61): bias schedules. A `Schedule` is an
+  ordered list of segments, each with a duration, a `Driven { start, end }`
+  (linear) or `Floating` entry per conductor, and an optional compliance
+  that is carried but inert. `ScheduledStress` runs a two-conductor schedule
+  through the integrator, using #30's ramp per segment, so CV and ramp are
+  one-segment schedules that reproduce #30 bit for bit. `Γ` accumulates
+  across boundaries, with closed forms for the power law and the E model.
+  Floating entries, a conductor count other than two, and a sign change
+  inside a segment are refused with a typed `ScheduleError`. The drive
+  carries `|V|`; the polarity convention is `assumed`.
 - `frenkel::validation` and `examples/percolation_validation.rs`: the M1
   validation of the percolation core against an exact column-spanning model
   and measured β(t_ox), written up in `docs/validation/percolation.md`.

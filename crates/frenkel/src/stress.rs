@@ -96,6 +96,8 @@
 //! random numbers, so sharing one across sample threads cannot change a
 //! result (`crates/frenkel/tests/stress_modes.rs` checks 1, 2 and 8 threads).
 
+pub mod schedule;
+
 use std::fmt;
 
 use crate::conduction::stack::{self, IvPoint, StackError, StackIv, StackState};
@@ -376,8 +378,10 @@ impl VoltageRamp {
             if ramp.ramp_rate == 0.0 {
                 return g0 * t;
             }
-            // x = (n + 1) ln(1 + R t / V0); infinite for V0 = 0.
-            let x = n1 * (ramp.ramp_rate * t / ramp.v0).ln_1p();
+            // x = (n + 1) ln(1 + R t / V0); infinite for V0 = 0. The clamp
+            // at -1 is a no-op for R >= 0; it keeps a falling schedule
+            // segment (`schedule`) that ends at 0 V from rounding past -1.
+            let x = n1 * (ramp.ramp_rate * t / ramp.v0).max(-1.0).ln_1p();
             ramp_gamma(ramp.v0 * g0, x, ramp.ramp_rate * n1, || {
                 let v = ramp.voltage(t);
                 v * law.rate(&ramp.drive_at(t))
