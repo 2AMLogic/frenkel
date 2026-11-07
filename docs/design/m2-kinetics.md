@@ -478,6 +478,45 @@ with the defect count, has no root; that limit is documented on the type and
 left to #131. This paragraph quotes no paper equation, so no citation mark
 changes.
 
+**Polarity under bipolar stress (#140).** The bias schedules (#61) hand `|V|`
+and `|E|` to every rate law, so a negative bias ages the oxide exactly as a
+positive one of the same size. That is a convention, and this paragraph records
+what each source says about it, checked 2026-11-06.
+
+- *Power law (2.3).* Wu et al. (2002) [read], full text searched for gate versus
+  substrate injection and inversion versus accumulation. The paper makes **no
+  statement that `n` or the voltage acceleration depends on polarity, and none
+  that it does not**. What it does say: (a) Weibull slopes are "independent of
+  stress voltage, temperature, and polarity over a wide range" (section 3, citing
+  its refs. 19 and 20, which were not read); this is a statement about the shape
+  parameter, not about the rate. (b) Fig. 6 pools n-FETs in inversion (1.2 nm to
+  5.0 nm) with p+poly/SiO2/Si(n) capacitors (1.6 nm to 5.0 nm) and compares both
+  with one power law; Fig. 2 labels the same two device types as inversion and
+  substrate injection. The figure is a comparison, and the caption does not
+  separate the two sets, so it does not show equal `n` for each. (c) The
+  `n = 44` of the Fig. 7 caption (2.67 nm, 140 °C) does not name a device type.
+  Fig. 5(a) shows 2.67-nm oxide in p+poly/Si(n) structures, which suggests
+  substrate injection, but that is this note's inference from the thickness, not
+  the paper's statement. Outcome: nothing in the source makes the law
+  polarity-dependent; the `|V|` convention is **consistent with, not confirmed by**
+  the source, and stays `assumed` for any polarity other than the one `n = 44`
+  was read for.
+- *Thermochemical E model (2.1).* McPherson and Mogul (1998) is [abstract]. Its
+  full text was not obtainable (see section 2.1, #96, 2026-11-06). Polarity not
+  checkable from the source; remains `assumed`. Nothing is inferred from the
+  abstract.
+- *Hydrogen release (2.4).* See section 2.4: `|V|` equals the electron energy
+  only for the accumulation polarity. Not re-derived here.
+
+No law was found to be polarity-dependent in its source, so no issue is filed to
+carry the sign through `Drive`. The only law with a recorded polarity
+restriction is 2.4, and it is already stated there. No number was taken, so
+`docs/data-provenance.md` changes no row. The `assumed` note in
+`crates/frenkel/src/stress/schedule.rs` belongs to PR #142 and is not on `main`,
+so it is left alone; when #142 merges, its wording should say the check was
+attempted on 2026-11-06 and found no polarity statement for the power law and was
+not possible for the E model.
+
 ## 7. Extrapolation to use conditions
 
 For a separable law, the shape of the `t_BD` distribution is unchanged by the

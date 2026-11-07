@@ -125,17 +125,16 @@
 //!
 //! # Numerics
 //!
-//! Each exponent is a sum over the profile's [`Segment`]s, each clipped to the
-//! side of the trap being integrated. In a segment `U` is linear and the mass
-//! constant, so `g = U − E_abs` is linear and the turning point (`g = 0`) is
-//! exact. On a piece whose `g` changes by more than `1e-3` of its smaller end
-//! value, or that ends at the turning point, the substitution `σ = sqrt(g)`
-//! (equivalently `z = z_turn ∓ σ² / |dU/dz|`) turns `∫ sqrt(g) dz` into
-//! `(Δz / |Δg|) ∫ 2σ² dσ`, which removes the square-root endpoint singularity.
-//! On a nearly flat piece `sqrt(g)` is smooth and is integrated in `z`
-//! directly. Both use [`GaussLegendre`] only (design note section 8), of
-//! order [`DEFAULT_QUADRATURE_ORDER`] unless set; the tests show the result
-//! converged against order 64.
+//! Each exponent is a sum over the profile's [`Segment`](super::Segment)s,
+//! each clipped to the side of the trap being integrated. The per-segment integral is the one
+//! shared with the direct-tunnelling channel (crate-private
+//! `conduction::wkb`, #122): `g = U − E_abs` is linear in a segment, the
+//! piece is cut at its exact turning point, and the substitution
+//! `σ = sqrt(g)` turns `∫ sqrt(g) dz` into a polynomial in `σ`, written so
+//! that it does not cancel on a nearly flat piece. It uses [`GaussLegendre`]
+//! only (design note section 8), of order [`DEFAULT_QUADRATURE_ORDER`] unless
+//! set, and is exact up to rounding for any order of at least 2; the tests
+//! show the result converged against order 64.
 //!
 //! Rates are combined in logarithms,
 //! `ln i = ln(q ν0) − max(e_in, e_out) − ln(1 + exp(−|e_in − e_out|))` with
@@ -146,10 +145,7 @@
 //! `E_abs` and hence `κ` differ from trap to trap, so no integral is shared.
 //!
 //! The injecting electrode is found by the shared `Cathode` helper of the
-//! direct-tunnelling channel (#14). The per-segment WKB integral is written
-//! separately here because it takes a sub-interval of a segment and uses the
-//! `σ` substitution on every non-flat piece, which the full-segment integral
-//! of the direct-tunnelling channel does not.
+//! direct-tunnelling channel (#14).
 //!
 //! # Determinism
 //!
@@ -157,22 +153,16 @@
 //! summed in slice order. Equal inputs give equal bits on any thread count.
 
 use crate::conduction::injection::Cathode;
-use crate::conduction::{ColumnDefect, Conduction, ConductionError, PotentialProfile, Segment};
+use crate::conduction::wkb;
+use crate::conduction::{ColumnDefect, Conduction, ConductionError, PotentialProfile};
 use crate::constants;
 use crate::numerics::GaussLegendre;
 use crate::parameter::Parameter;
 
 /// Gauss–Legendre order used unless [`TrapAssistedTunnelling::with_quadrature_order`]
 /// sets another. The `σ`-substituted integrand is a polynomial of degree 2,
-/// integrated exactly by any order of at least 2; the order matters only on
-/// nearly flat pieces.
+/// integrated exactly by any order of at least 2.
 pub const DEFAULT_QUADRATURE_ORDER: usize = 16;
-
-/// Relative change of `g = U − E_abs` over a piece below which the piece is
-/// integrated directly in `z` rather than in `σ = sqrt(g)`. Above it the `σ`
-/// form loses at most about `2 ε / 1e-3 ≈ 4e-13` relative to cancellation;
-/// below it `sqrt(g)` is analytic far beyond the piece and converges fast.
-const FLAT_PIECE: f64 = 1e-3;
 
 const ENERGY_UNIT: &str = "J";
 const FREQUENCY_UNIT: &str = "1/s";
@@ -361,22 +351,7 @@ impl TrapAssistedTunnelling {
     /// inside the stack.
     #[must_use]
     pub fn wkb_exponent(&self, profile: &PotentialProfile, energy: f64, lo: f64, hi: f64) -> f64 {
-        let hbar = constants::HBAR.value();
-        let sum: f64 = profile
-            .segments()
-            .iter()
-            .map(|s| {
-                let a = lo.max(s.z_start);
-                let b = hi.min(s.z_end);
-                if b > a {
-                    (2.0 * s.effective_mass).sqrt() / hbar
-                        * sqrt_g_integral(s, energy, a, b, &self.rule)
-                } else {
-                    0.0
-                }
-            })
-            .sum();
-        2.0 * sum
+        wkb::wkb_exponent(profile, energy, lo, hi, &self.rule)
     }
 
     /// The exponents of a trap at profile position `z`, oriented from the
@@ -441,29 +416,6 @@ impl Conduction for TrapAssistedTunnelling {
     }
 }
 
-/// `∫_a^b sqrt(max(U(z) − energy, 0)) dz` on one segment, `a < b` inside it,
-/// in J^(1/2) m. See the module docs, "Numerics".
-fn sqrt_g_integral(seg: &Segment, energy: f64, a: f64, b: f64, rule: &GaussLegendre) -> f64 {
-    let ga = seg.value(a) - energy;
-    let gb = seg.value(b) - energy;
-    if ga <= 0.0 && gb <= 0.0 {
-        return 0.0;
-    }
-    let len = b - a;
-    let dg = gb - ga;
-    let lo = ga.min(gb);
-    if lo > 0.0 && dg.abs() <= FLAT_PIECE * lo {
-        // Nearly flat and positive: smooth, integrate in z.
-        return rule.integrate(|t| (ga + dg * t).max(0.0).sqrt(), 0.0, 1.0) * len;
-    }
-    // sigma = sqrt(g): dz = (len / dg) 2 sigma dsigma, and sqrt(g) dz =
-    // (len / |dg|) 2 sigma^2 dsigma over [sqrt(max(lo, 0)), sqrt(hi)]. A
-    // clipped end (g < 0) starts at the exact turning point, sigma = 0.
-    let s_lo = lo.max(0.0).sqrt();
-    let s_hi = ga.max(gb).sqrt();
-    rule.integrate(|s| 2.0 * s * s, s_lo, s_hi) * (len / dg.abs())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -480,34 +432,6 @@ mod tests {
             ConductionLayer::from_ev(layer, 3.0, Source::Assumed, 0.5, Source::Assumed).unwrap();
         let sol = solve_stack_uncharged(&[layer], v).unwrap();
         PotentialProfile::new(&[cl], &sol).unwrap()
-    }
-
-    fn seg(u_start: f64, u_end: f64) -> Segment {
-        Segment {
-            layer: 0,
-            z_start: 0.0,
-            z_end: 2.0,
-            u_start,
-            u_end,
-            effective_mass: 1.0,
-        }
-    }
-
-    #[test]
-    fn piece_integral_closed_forms() {
-        let r = GaussLegendre::new(4).unwrap();
-        // integral of sqrt(2 - z) over [0, 2] = (2/3) 2^{3/2}: ends at a turning point.
-        let got = sqrt_g_integral(&seg(2.0, 0.0), 0.0, 0.0, 2.0, &r);
-        let want = 2.0 / 3.0 * 2f64.powf(1.5);
-        assert!((got - want).abs() <= 1e-14 * want, "{got} vs {want}");
-        // Crossing: g from -1 to 1, positive part over [1, 2]: integral of sqrt(z - 1) = 2/3.
-        let got = sqrt_g_integral(&seg(-1.0, 1.0), 0.0, 0.0, 2.0, &r);
-        assert!((got - 2.0 / 3.0).abs() <= 1e-14, "{got}");
-        // Entirely below the energy: zero.
-        assert_eq!(sqrt_g_integral(&seg(1.0, 2.0), 5.0, 0.0, 2.0, &r), 0.0);
-        // Flat: sqrt(g) * length (the rule's weights sum to 2 to rounding).
-        let flat = sqrt_g_integral(&seg(4.0, 4.0), 0.0, 0.0, 2.0, &r);
-        assert!((flat - 4.0).abs() <= 1e-14, "{flat}");
     }
 
     #[test]

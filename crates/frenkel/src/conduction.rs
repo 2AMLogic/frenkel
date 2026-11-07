@@ -697,6 +697,9 @@ pub use silc::TrapAssistedTunnelling;
 // choice between it and an ohmic spot (design note sections 3.1 and 3.2, #16).
 pub mod qpc;
 
+// The WKB exponent shared by the tunnelling channels (#122).
+mod wkb;
+
 // The stack I–V: the channels above on one circuit with the spot, the series
 // resistance and the voltage- and current-driven solves (design note section
 // 4, #18).
