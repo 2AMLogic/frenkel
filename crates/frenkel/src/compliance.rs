@@ -1,0 +1,341 @@
+//! Compliance: the stop criterion of spot growth and the final spot
+//! resistance, on top of M4's circuit (milestone M5).
+//!
+//! Implements section 4 ("Compliance") of `docs/design/m5-thermal.md`, scoped
+//! by decision #41 (the note's ownership paragraphs): the circuit that turns
+//! an applied voltage or current, `R_s`, `G_P` and the spot conductance into
+//! a spot current and voltage is **M4's**, [`crate::conduction::stack`]. This
+//! module builds no divider and no clamp solve. It adds three things:
+//!
+//! - [`StackCircuit`]: the adapter from [`StackIv::solve`] to the
+//!   [`CircuitState`] closure that [`crate::growth::GrowthLaw::simulate`]
+//!   takes.
+//! - [`StopCriterion`] / [`stop_index`]: growth has stopped at the first
+//!   sample where `alpha t_obs < eps` (note section 4, "Compliance", item 1).
+//! - [`final_spot`]: the spot at the stop, re-solved by M4's circuit, and its
+//!   final resistance `R_spot,final = V_spot / I_BD`.
+//!
+//! # Names in the two modules
+//!
+//! The growth law and the stack were written against different halves of the
+//! design notes, and name the same quantities differently. They map one to
+//! one; nothing is converted except `G_S = 1 / R_s`:
+//!
+//! | [`crate::growth`] | [`crate::conduction::stack`] | Quantity |
+//! |---|---|---|
+//! | `g_bd`, `G_BD` | [`Spot::g_spot`] | spot conductance, S |
+//! | [`CircuitState::i_bd`], `I_BD` | [`IvPoint::i_spot`] | spot current, A |
+//! | [`CircuitState::v_spot`], `V_spot = V − I / G_S` | [`IvPoint::v_c`], `V_c = V − I R_s` | voltage across the spot, V |
+//! | `G_S` ([`crate::growth::OhmicDivider`]) | `1 / r_series` ([`SeriesCircuit::r_series`]) | series element |
+//! | `G_P` | [`SeriesCircuit::g_parallel`] | parallel leakage, S |
+//! | `I` (Eq. M total current) | [`IvPoint::i_total`] | terminal current, A |
+//!
+//! `V − I / G_S` and `V − I · R_s` are the same quantity: the stack solves
+//! for `V_c` directly, and the growth law reads it as `V_spot`. The spot sits
+//! in parallel with the intact columns and `G_P`, so the voltage across the
+//! spot is the voltage across the stack.
+//!
+//! # The conduction branch: where the "ohmic only" check lives
+//!
+//! M4 picks a conduction *branch* for the spot, QPC or ohmic, from its
+//! conductance ([`IvPoint::branch`], #16's selector). [`CircuitState`] does
+//! not carry it, and this module does **not** add it there. Decision #41
+//! keeps the regime rule ([`crate::growth::classify`]) and the growth law
+//! blind to the branch: the branch is a choice of formula in M4, not a
+//! regime. The one place in M5 where the branch matters is the final
+//! resistance, so it is checked here, at the stop only:
+//!
+//! - `R_spot,final` is reported as `V_spot / I_BD`, the spot's chord
+//!   resistance at the stop. That is defined on either branch.
+//! - The note's closed forms, `R_spot,final = 1 / G_BD`, `V / I_final − R_S`
+//!   (series resistor) and `V_spot / I_c` (current clamp), are derived for an
+//!   **ohmic** spot (note section 4, "Ownership"). [`FinalSpot`] carries the
+//!   branch M4 used at the stop, and [`FinalSpot::is_ohmic`] tells the caller
+//!   whether those forms apply. On the QPC branch the chord resistance is the
+//!   contact's, and [`Spot::g_spot`] only selected the branch (see
+//!   [`crate::conduction::stack`], "Spot").
+//!
+//! A trajectory may cross the cut-off during growth (QPC at small `G_BD`,
+//! ohmic later). That is allowed: each [`StackCircuit::state`] call is M4's
+//! solve at that conductance, on whichever branch M4 selects.
+//!
+//! # Final resistance and compliance
+//!
+//! With the stop at spot conductance `G_BD`, M4's circuit gives `V_spot` and
+//! `I_BD`, and
+//!
+//! `R_spot,final = V_spot / I_BD`.
+//!
+//! For an ohmic spot with no column current and `G_P = 0` this equals the
+//! note's forms: `V / I_final − R_S` under a voltage drive through a series
+//! resistor `R_S` (Ohm's law on the series circuit), and `V_spot / I_c` under
+//! a current clamp `I_c`. The tests check both against M4's solve. With
+//! leakage (`G_P > 0` or column current) the terminal current is not the spot
+//! current, the note's forms are approximations, and `V_spot / I_BD` is the
+//! spot's own resistance. The note's earlier `V / I_inf − R_S_eff` (flagged
+//! in the issue as reading `1 / G_S − R_S_eff`) is not used: the merged note
+//! replaced it with `V / I_final − R_S`.
+//!
+//! The trend the M5 done-when asks for, "lower compliance current gives
+//! higher final spot resistance", is the model's own consequence (note
+//! section 4, "Compliance", and section 10, open question 1: no source read
+//! gives numbers for it). It is checked by automated tests in both drive
+//! modes; comparison with a published trend is #33.
+//!
+//! # Sources
+//!
+//! The stop criterion and the final-resistance expressions:
+//! `docs/design/m5-thermal.md` section 4, the note's own derivations on the
+//! circuit of E. Miranda, D. Jiménez and J. Suñé, Appl. Phys. Lett. 98,
+//! 253504 (2011), Fig. 1 (marked \[read\] in the note; this module was written
+//! from the note, not the paper). Ohm's law: \[textbook\]. This module
+//! introduces no physical constant; `t_obs` and `eps` are caller inputs (note
+//! section 7).
+//!
+//! # Determinism
+//!
+//! No random numbers. [`StackIv::solve`] is bit-identical on any thread
+//! count, and everything here is sequential, so equal inputs give equal bits.
+
+use core::fmt;
+
+use crate::conduction::qpc::SpotBranch;
+use crate::conduction::stack::{
+    Drive, IvPoint, SeriesCircuit, Spot, StackError, StackIv, StackState,
+};
+use crate::growth::{CircuitState, GrowthError, Trajectory};
+
+/// M4's stack circuit, held at one defect set, breakdown path and drive, as
+/// a function of the spot conductance.
+///
+/// Pass `|g| circuit.state(g)` to [`crate::growth::GrowthLaw::simulate`].
+/// The defect set and the path are fixed over the growth run: M5 grows the
+/// spot, M1 does not add defects during it.
+pub struct StackCircuit<'s, 'a> {
+    stack: &'s StackIv,
+    defects: &'a [u32],
+    path: &'a [u32],
+    drive: Drive,
+}
+
+impl fmt::Debug for StackCircuit<'_, '_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StackCircuit")
+            .field("stack", self.stack)
+            .field("defects", &self.defects.len())
+            .field("path", &self.path.len())
+            .field("drive", &self.drive)
+            .finish()
+    }
+}
+
+impl<'s, 'a> StackCircuit<'s, 'a> {
+    /// The circuit of `stack` with the M1 `defects`, the breakdown `path`
+    /// (the spot's cells, see [`Spot::path`]) and the `drive`.
+    ///
+    /// Nothing is checked here: [`StackIv::solve`] checks the state and the
+    /// drive at every call, and its errors come back from [`Self::point`] and
+    /// [`Self::state`].
+    #[must_use]
+    pub const fn new(
+        stack: &'s StackIv,
+        defects: &'a [u32],
+        path: &'a [u32],
+        drive: Drive,
+    ) -> Self {
+        Self {
+            stack,
+            defects,
+            path,
+            drive,
+        }
+    }
+
+    /// The drive.
+    #[must_use]
+    pub const fn drive(&self) -> Drive {
+        self.drive
+    }
+
+    /// M4's series element and leakage.
+    #[must_use]
+    pub const fn circuit(&self) -> SeriesCircuit {
+        self.stack.circuit()
+    }
+
+    /// M4's full operating point with a spot of conductance `g_bd` (S),
+    /// including the branch.
+    ///
+    /// # Errors
+    ///
+    /// Whatever [`StackIv::solve`] returns, unchanged.
+    pub fn point(&self, g_bd: f64) -> Result<IvPoint, StackError> {
+        let state = StackState {
+            defects: self.defects,
+            spot: Some(Spot {
+                path: self.path,
+                g_spot: g_bd,
+            }),
+        };
+        self.stack.solve(&state, self.drive)
+    }
+
+    /// The growth law's view of [`Self::point`]: `i_bd = i_spot`,
+    /// `v_spot = v_c` (module docs, "Names in the two modules"). The spot
+    /// radius is not known to M4, so it is `None`.
+    ///
+    /// # Errors
+    ///
+    /// [`GrowthError::Circuit`] wrapping the [`StackError`] of
+    /// [`Self::point`].
+    pub fn state(&self, g_bd: f64) -> Result<CircuitState, GrowthError> {
+        let p = self.point(g_bd)?;
+        Ok(CircuitState {
+            i_bd: p.i_spot,
+            v_spot: p.v_c,
+            spot_radius: None,
+        })
+    }
+}
+
+/// When growth counts as stopped: `alpha t_obs < eps` (note section 4,
+/// "Compliance", item 1).
+///
+/// `t_obs` (s) and `eps` (dimensionless) are caller inputs with no default
+/// (note section 7). The same pair appears in [`crate::growth::RegimeCriteria`]
+/// as `t_obs` and `stall_eps`; using the same values there keeps "stopped"
+/// here and "stalled" there consistent.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StopCriterion {
+    t_obs: f64,
+    eps: f64,
+}
+
+impl StopCriterion {
+    /// Builds the criterion from the observation window `t_obs` (s) and the
+    /// threshold `eps`; both finite and positive.
+    ///
+    /// # Errors
+    ///
+    /// [`GrowthError::NotFinite`] / [`GrowthError::NotPositive`].
+    pub fn new(t_obs: f64, eps: f64) -> Result<Self, GrowthError> {
+        for (name, x) in [("t_obs", t_obs), ("eps", eps)] {
+            if !x.is_finite() {
+                return Err(GrowthError::NotFinite(name));
+            }
+            if x <= 0.0 {
+                return Err(GrowthError::NotPositive(name));
+            }
+        }
+        Ok(Self { t_obs, eps })
+    }
+
+    /// The observation window, s.
+    #[must_use]
+    pub const fn t_obs(&self) -> f64 {
+        self.t_obs
+    }
+
+    /// The threshold on `alpha t_obs`.
+    #[must_use]
+    pub const fn eps(&self) -> f64 {
+        self.eps
+    }
+
+    /// True if a growth rate `alpha` (1/s) counts as stopped.
+    #[must_use]
+    pub fn is_stopped(&self, alpha: f64) -> bool {
+        alpha * self.t_obs < self.eps
+    }
+}
+
+/// Index of the first sample of `traj` at which growth has stopped, or
+/// `None` if it has not stopped within the trajectory (extend it).
+///
+/// The search covers the whole trajectory; its length is the caller's
+/// choice. A first sample that already satisfies the criterion is the
+/// low-power limit of the note ("no growth"), and gives index 0.
+///
+/// # Errors
+///
+/// [`GrowthError::TrajectoryTooShort`] for a trajectory with no samples.
+pub fn stop_index(traj: &Trajectory, stop: &StopCriterion) -> Result<Option<usize>, GrowthError> {
+    if traj.samples.is_empty() {
+        return Err(GrowthError::TrajectoryTooShort);
+    }
+    Ok(traj.samples.iter().position(|s| stop.is_stopped(s.alpha)))
+}
+
+/// The spot at the stop of growth.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FinalSpot {
+    /// Index of the stop sample in the trajectory.
+    pub index: usize,
+    /// Time of the stop, s.
+    pub t_stop: f64,
+    /// Spot conductance at the stop, `G_BD`, S.
+    pub g_bd: f64,
+    /// M4's operating point at the stop (re-solved, with the branch).
+    pub point: IvPoint,
+    /// `R_spot,final = V_spot / I_BD = v_c / i_spot`, ohm.
+    pub r_spot: f64,
+}
+
+impl FinalSpot {
+    /// The spot's conduction branch at the stop.
+    #[must_use]
+    pub const fn branch(&self) -> Option<SpotBranch> {
+        self.point.branch
+    }
+
+    /// True if the spot is on M4's ohmic branch at the stop, so the note's
+    /// closed forms for `R_spot,final` apply (module docs, "The conduction
+    /// branch").
+    #[must_use]
+    pub fn is_ohmic(&self) -> bool {
+        self.point.branch == Some(SpotBranch::Ohmic)
+    }
+}
+
+/// The final spot: the first stopped sample of `traj` ([`stop_index`]),
+/// re-solved by `circuit`, and `R_spot,final = V_spot / I_BD`.
+///
+/// `traj` must come from the same `circuit` (for example
+/// `law.simulate(&heating, |g| circuit.state(g), ...)`); the re-solve is
+/// then the same pure function at the same `G_BD` and returns the sample's
+/// `I_BD` and `V_spot` bit for bit, plus the branch and the terminal values
+/// the trajectory does not keep. `Ok(None)` if growth has not stopped
+/// within `traj`.
+///
+/// # Errors
+///
+/// - [`GrowthError::TrajectoryTooShort`] for an empty trajectory;
+/// - [`GrowthError::Circuit`] for an error of M4's solve;
+/// - [`GrowthError::NotPositive`] (`"I_BD at the stop"`) if the spot carries
+///   no current at the stop (a zero drive), or `"V_spot / I_BD at the stop"`
+///   if the ratio is not positive and finite. No resistance is invented.
+pub fn final_spot(
+    traj: &Trajectory,
+    stop: &StopCriterion,
+    circuit: &StackCircuit<'_, '_>,
+) -> Result<Option<FinalSpot>, GrowthError> {
+    let Some(index) = stop_index(traj, stop)? else {
+        return Ok(None);
+    };
+    let s = traj.samples[index];
+    let point = circuit.point(s.g_bd)?;
+    if point.i_spot == 0.0 {
+        return Err(GrowthError::NotPositive("I_BD at the stop"));
+    }
+    let r_spot = point.v_c / point.i_spot;
+    if !(r_spot.is_finite() && r_spot > 0.0) {
+        return Err(GrowthError::NotPositive("V_spot / I_BD at the stop"));
+    }
+    Ok(Some(FinalSpot {
+        index,
+        t_stop: s.t,
+        g_bd: s.g_bd,
+        point,
+        r_spot,
+    }))
+}
