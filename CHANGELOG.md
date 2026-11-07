@@ -14,6 +14,12 @@ All notable changes to this project are recorded here. The format follows
   time to failure is the constant-voltage value times `1 / D`
   (McPherson 2023, Eq. 20 first factor, citation `[unchecked]`). The
   frequency term and recovery kinetics are not built.
+- `frenkel-cli run input.toml` (#211): a versioned (`schema_version = 1`) TOML
+  input for the M1 sections (`[lattice]` + `[percolation]`, `[weibull]`),
+  `summary.json` with per-parameter provenance (`user`, `citation`,
+  `formula`, `assumed`) and `samples.csv`. Output is bit-identical to the
+  library API on 1, 2 and 8 threads. Examples in `examples/`; design in
+  `docs/design/m6-cli.md`.
 - `GenerationRate::monotone_in_temperature` (#183), a provided method
   (default `false`, no claim). The per-cell early-exit bound on the ramp
   path is used only for a law that declares its rate monotone in `T` at

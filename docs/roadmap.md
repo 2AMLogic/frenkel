@@ -141,7 +141,9 @@ Local field drives local generation.
 
 **Done when:** a stack solution matches the analytic result, and a geometry
 with an edge shows breakdown statistics shifted toward the enhanced-field
-region by the amount the field ratio and the rate law predict.
+region by the amount the field ratio and the rate law predict. The second
+clause is met for a power-law stub on a stepped geometry
+([`reports/m3-edge-localisation.md`](reports/m3-edge-localisation.md)).
 
 **Status: partly.** The stack clause holds (`crates/frenkel/src/fields.rs`
 closed-form tests,
@@ -203,6 +205,9 @@ compliance current; most inputs are `assumed`.
 frenkel as a tool others can run.
 
 - A CLI driven by a TOML input file, with JSON/CSV output.
+  First slice (#211): `frenkel-cli run` with the versioned input schema,
+  the JSON/CSV writers and the M1 sections (`docs/design/m6-cli.md`). The
+  M2 and M3 sections follow in #216.
 - Python bindings.
 - A validation suite against published measured data, each dataset with a
   provenance row, plus oracle comparisons that commit summary metrics only.
@@ -340,17 +345,19 @@ From DC stress to the waveforms a dielectric actually sees.
   gives one.
 - Recovery: an optional relaxation rate for generated defects, kept apart
   from trapped-charge relaxation, with its source stated.
-- The frequency dependence of McPherson 2023 (AIP Advances 13, 055217;
-  [unchecked], full text open), which gives a duty-cycle factor and a
-  frequency term. Its equations enter only after the paper is read.
+- The frequency dependence of McPherson 2023 (AIP Advances 13, 055217,
+  [read]). Its Eq. (20) gives the pulsed-to-DC lifetime ratio as the
+  inverse duty cycle times an exponential frequency term, built on a
+  fractional power law for the permittivity, Eq. (16).
 
 **Done when:** (a) unipolar pulsed stress with no recovery and no off-state
 generation gives a mean time to failure equal to the DC value times the
-inverse duty cycle, within statistical error, over duty cycles 0.1–0.9 (an
-identity of the event clock, derived in a design note; McPherson 2023
-states the same factor and is cited once read); (b) with the frequency
-term on, the lifetime against frequency follows McPherson 2023's closed
-form, read and marked [read]; (c) with recovery on,
+inverse duty cycle, within statistical error, over duty cycles 0.1–0.9
+(an identity of the event clock, derived in a design note; it is the
+first factor of McPherson 2023 Eq. (20)); (b) with the frequency term on,
+the log–log slope of lifetime against frequency from 1 kHz to 1 GHz at
+125 °C and 50 % duty reproduces McPherson 2023 Fig. 19 (m = 0.14, 0.19,
+0.24, 0.29 at 6, 8, 10, 12 MV/cm) within 0.01; (c) with recovery on,
 bipolar stress and longer off-times lengthen the lifetime, the direction
 Rosenbaum, Liu and Hu 1993 and Nafría et al. 1996 report ([abstract]);
 all bit-identical on 1, 2 and 8 threads.
@@ -364,8 +371,14 @@ recovery and bipolar stress are not built.
 
 **Risk.** Published recovery kinetics for generated defects (not trapped
 charge) are thin and mostly closed, and the two are hard to tell apart in
-measurements. How many free parameters McPherson's frequency term
-carries is to be read from the paper.
+measurements. McPherson's frequency term has one calibrated parameter,
+the exponent n = 0.01, "chosen to be consistent with" Arabi et al. 2022
+(IRPS, [secondhand] via McPherson 2023 ref. 36),
+which is also the only measured data the paper compares with; clause (b)
+therefore checks the implementation, not the physics. The reference
+frequency f0 is not stated; Fig. 19's baseline puts it at 1 kHz. The
+paper's own recovery rate, Eqs. (11) and (21), puts recovery near 30 GHz
+at 125 °C, so it matters only far above the frequencies checked.
 
 ## M10 — Scale and performance
 
@@ -426,11 +439,12 @@ uncertainty.
 **Done when:** (a) on synthetic data with known parameters and type I and
 type II censoring, the 95 % bounds cover the true values in 95 ± 2 % of
 1000 replicates for samples of at least 30 failures, and the coverage at
-smaller samples is reported per regime rather than required; (b) on synthetic data from each M2 law, AIC and BIC pick
-the generating law at a reported rate across the stress range; (c) a
-Bayesian fit of `λ_ref` to a provenance-listed dataset gives a 95 %
-credible interval that contains the maximum-likelihood value, and M2's `λ_ref` gains a
-calibrated, sourced value for that dataset.
+smaller samples is reported per regime rather than required; (b) on
+synthetic data from each M2 law, AIC and BIC pick the generating law at a
+reported rate across the stress range; (c) a Bayesian fit of `λ_ref` to a
+provenance-listed dataset gives a 95 % credible interval that contains
+the maximum-likelihood value, and M2's `λ_ref` gains a calibrated, sourced
+value for that dataset.
 
 **Risk.** The laws are hard to tell apart inside the stress range of real
 data, so (b) may report "indistinguishable" honestly. A Monte Carlo inside
@@ -467,9 +481,10 @@ Verify each citation against the paper before citing it in code.
 
 ### For M8–M11
 
-DOIs checked on Crossref on 2026-11-07. Every entry here is [unchecked]
-until it is read; "Open" is not a citation mark, it only says the full
-text is openly available, so the entry can become [read].
+DOIs checked on Crossref on 2026-11-07. An entry carries the mark the
+milestone text gives it, [unchecked] when it gives none; "Open" is not a
+citation mark, it only says the full text is openly available, so the
+entry can become [read].
 
 - J. Suñé, S. Tous and E. Y. Wu, "Analytical cell-based model for the
   breakdown statistics of multilayer insulator stacks," *IEEE Electron
@@ -490,7 +505,8 @@ text is openly available, so the entry can become [read].
   *Phys.-Usp.* 55, 498 (2012). doi:10.3367/UFNe.0182.201205d.0531. Open.
 - J. W. McPherson, "Physical model for the frequency dependence of
   time-dependent dielectric breakdown (TDDB)," *AIP Advances* 13, 055217
-  (2023). doi:10.1063/5.0150268. Open.
+  (2023). doi:10.1063/5.0150268. Open, CC BY. [read]: all 11 pages, for
+  Eqs. (16)–(21) and Fig. 19; the PDF is not in the tree.
 - E. Rosenbaum, Z. Liu and C. Hu, "Silicon dioxide breakdown lifetime
   enhancement under bipolar bias conditions," *IEEE Trans. Electron
   Devices* 40, 2287 (1993). doi:10.1109/16.249477.
@@ -519,6 +535,9 @@ text is openly available, so the entry can become [read].
   ed., Wiley (2002). doi:10.1002/9781118033005.
 - M. C. Kennedy and A. O'Hagan, "Bayesian calibration of computer models,"
   *J. R. Stat. Soc. B* 63, 425 (2001). doi:10.1111/1467-9868.00294.
+- H. Akaike, "A new look at the statistical model identification,"
+  *IEEE Trans. Autom. Control* 19, 716 (1974).
+  doi:10.1109/TAC.1974.1100705.
 - G. Schwarz, "Estimating the dimension of a model," *Ann. Stat.* 6, 461
   (1978). doi:10.1214/aos/1176344136. Open.
 - E. Y. Wu and J. Suñé, "On voltage acceleration models of time to

@@ -1,0 +1,235 @@
+//! The JSON summary and the CSV table written by `frenkel-cli run`.
+//!
+//! Floats are written shortest-round-trip (serde_json's `ryu` formatting in
+//! the JSON, `{:e}` in the CSV), never with fixed precision, so reading a
+//! value back gives the same bits.
+
+use std::fmt::Write as _;
+
+use frenkel::parameter::{Parameter, Source};
+use serde::Serialize;
+
+/// Where a reported parameter came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    /// The user's input file.
+    User,
+    /// A published source, named in `reference`.
+    Citation,
+    /// A published formula, named in `reference`.
+    Formula,
+    /// A library default that nobody has sourced.
+    Assumed,
+}
+
+/// One parameter, with its unit, uncertainty and source.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ReportedParameter {
+    /// Key in the input, e.g. `lattice.a0`.
+    pub name: String,
+    /// The value, in `unit`.
+    pub value: f64,
+    /// The SI unit.
+    pub unit: String,
+    /// The standard uncertainty, if known.
+    pub uncertainty: Option<f64>,
+    /// `user`, `citation`, `formula` or `assumed`.
+    pub source: Origin,
+    /// The citation key or formula pointer, for `citation` and `formula`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+}
+
+impl ReportedParameter {
+    /// A value the user gave. The library `Parameter` carries `Assumed`
+    /// internally (its source type has no user variant); the report says
+    /// `user`.
+    #[must_use]
+    pub fn user(name: &str, p: &Parameter) -> Self {
+        Self::from_parameter(name, p, Some(Origin::User))
+    }
+
+    /// A library default, keeping its own source.
+    #[must_use]
+    pub fn library(name: &str, p: &Parameter) -> Self {
+        Self::from_parameter(name, p, None)
+    }
+
+    fn from_parameter(name: &str, p: &Parameter, user: Option<Origin>) -> Self {
+        let (source, reference) = match (user, p.source()) {
+            (Some(o), _) => (o, None),
+            (None, Source::Citation(k)) => (Origin::Citation, Some(k.to_owned())),
+            (None, Source::Formula(k)) => (Origin::Formula, Some(k.to_owned())),
+            (None, Source::Assumed) => (Origin::Assumed, None),
+        };
+        Self {
+            name: name.to_owned(),
+            value: p.value(),
+            unit: p.unit().to_owned(),
+            uncertainty: p.uncertainty(),
+            source,
+            reference,
+        }
+    }
+}
+
+/// Summary of the percolation run.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PercolationSummary {
+    /// Seed.
+    pub seed: u64,
+    /// Index of the first sample.
+    pub first_sample: u32,
+    /// Number of samples.
+    pub samples: u64,
+    /// Neighbour rule (`face`, `face_edge`, `face_edge_corner`).
+    pub neighbour_rule: String,
+    /// Lattice cells `[nx, ny, nz]`.
+    pub cells: [u32; 3],
+    /// Mean defect count at breakdown.
+    pub mean_defects: f64,
+    /// Mean `N_BD` (m^-3).
+    pub mean_n_bd: f64,
+}
+
+/// A confidence interval.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Bounds {
+    /// Lower bound.
+    pub lower: f64,
+    /// Upper bound.
+    pub upper: f64,
+}
+
+/// Summary of a Weibull fit.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WeibullSummary {
+    /// `t_BD`, `Q_BD` or `N_BD`.
+    pub quantity: String,
+    /// Unit of `quantity` (and of `eta`).
+    pub unit: String,
+    /// `user` for the user's data, `percolation` for the run's `N_BD`.
+    pub data_source: String,
+    /// Samples, failures and censored included.
+    pub n: usize,
+    /// Uncensored samples.
+    pub failures: usize,
+    /// Shape (dimensionless).
+    pub beta: f64,
+    /// 95 % bounds on `beta`.
+    pub beta_bounds_95: Bounds,
+    /// Scale, in `unit`.
+    pub eta: f64,
+    /// 95 % bounds on `eta`.
+    pub eta_bounds_95: Bounds,
+    /// Log-likelihood at the maximum.
+    pub log_likelihood: f64,
+}
+
+/// The whole `summary.json`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Summary {
+    /// frenkel version.
+    pub frenkel_version: String,
+    /// Input schema version.
+    pub schema_version: u32,
+    /// Every parameter read from the input or filled from a library default.
+    pub parameters: Vec<ReportedParameter>,
+    /// Present when `[percolation]` ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub percolation: Option<PercolationSummary>,
+    /// Present when `[weibull]` ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weibull: Option<WeibullSummary>,
+}
+
+/// One column of `samples.csv`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Column {
+    /// Sample index.
+    Index(Vec<u32>),
+    /// Integer count.
+    Count(Vec<u32>),
+    /// Float, written shortest-round-trip.
+    Float(Vec<f64>),
+    /// Censoring flag, `true` for a run stopped before breakdown.
+    Flag(Vec<bool>),
+}
+
+impl Column {
+    fn len(&self) -> usize {
+        match self {
+            Self::Index(v) | Self::Count(v) => v.len(),
+            Self::Float(v) => v.len(),
+            Self::Flag(v) => v.len(),
+        }
+    }
+
+    fn cell(&self, row: usize, out: &mut String) {
+        // Writing to a String cannot fail.
+        let _ = match self {
+            Self::Index(v) | Self::Count(v) => write!(out, "{}", v[row]),
+            Self::Float(v) => write!(out, "{:e}", v[row]),
+            Self::Flag(v) => write!(out, "{}", v[row]),
+        };
+    }
+}
+
+/// The per-sample table.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SampleTable {
+    /// `(header, column)` pairs, all of the same length.
+    pub columns: Vec<(&'static str, Column)>,
+}
+
+impl SampleTable {
+    /// Renders the header row and one row per sample.
+    #[must_use]
+    pub fn to_csv(&self) -> String {
+        let mut out = String::new();
+        let header: Vec<&str> = self.columns.iter().map(|(h, _)| *h).collect();
+        out.push_str(&header.join(","));
+        out.push('\n');
+        let rows = self.columns.first().map_or(0, |(_, c)| c.len());
+        for row in 0..rows {
+            for (i, (_, col)) in self.columns.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                col.cell(row, &mut out);
+            }
+            out.push('\n');
+        }
+        out
+    }
+}
+
+/// The result of a run: what `summary.json` and `samples.csv` hold.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Report {
+    /// The summary.
+    pub summary: Summary,
+    /// The per-sample table.
+    pub samples: SampleTable,
+}
+
+impl Report {
+    /// `summary.json` text (pretty-printed, ends with a newline).
+    ///
+    /// # Panics
+    ///
+    /// Never in practice: every value is finite by construction.
+    #[must_use]
+    pub fn summary_json(&self) -> String {
+        let mut s = serde_json::to_string_pretty(&self.summary).expect("summary serialises");
+        s.push('\n');
+        s
+    }
+
+    /// `samples.csv` text.
+    #[must_use]
+    pub fn samples_csv(&self) -> String {
+        self.samples.to_csv()
+    }
+}
