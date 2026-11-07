@@ -26,6 +26,8 @@ use frenkel::kinetics::{Drive, GenerationRate, Quantity, TemperatureScaling};
 use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation::Detector;
+use frenkel::stress::schedule::{Schedule, ScheduledStress, Segment, Terminal};
+use frenkel::stress::VoltageRamp;
 use frenkel::testing::within_ref as close;
 
 const A0: f64 = 0.5e-9;
@@ -1236,7 +1238,7 @@ fn only_the_thermochemical_e_model_declares_monotonicity() {
 }
 
 /// `run` returns `Ok` and the same bits as `run_sample` (which does not
-/// probe), so the probe changes no result of a matching closed form.
+/// probe), so the probes change no result of a matching closed form.
 fn runs_unchanged(p: &Problem<'_>) {
     let r = run(p, SEED, 0, 8).expect("closed form at the reference");
     for (sample, a) in (0..).zip(&r) {
@@ -1275,7 +1277,7 @@ fn closed_form_off_the_shared_clock_is_refused() {
     let gamma_hot = move |t: f64| g_hot * t;
     let base = Problem::new(l, NeighbourRule::Face, &pl, &s).unwrap();
     // Non-uniform field: T_ref is the stress's temperature. No breakpoint
-    // and no end, so the probe is at 1 / g(0).
+    // and no end, so the probe is where the clock's Γ reaches about 1.
     let hot = hot_spot(&l);
     let field = base.with_temperatures(&hot).unwrap();
     assert_eq!(field.reference_temperature(), Some(T_REF));
@@ -1292,7 +1294,7 @@ fn closed_form_off_the_shared_clock_is_refused() {
     assert!(err.to_string().contains("450 K"), "{err}");
     // Without a field a closed form is not probed.
     assert!(run(&base.with_cumulative(&gamma_hot), SEED, 0, 1).is_ok());
-    // A step: the probe is at the breakpoint and the quadrature crosses the
+    // A step: a probe is at the breakpoint and the quadrature crosses the
     // first segment, so a Γ that misses the step's lower rate is refused.
     let step = Step {
         a: at(T_REF),
@@ -1351,4 +1353,139 @@ fn closed_form_off_the_shared_clock_is_refused() {
         }
         e => panic!("{e}"),
     }
+}
+
+/// #206 review, case 1: a ramp from a starting voltage far below breakdown
+/// (`g(0)` about 1e-39 under the power law, so `1 / g(0)` is past every
+/// finite `Γ`) and a ramp from `0 V` (`g(0) = 0`). The probe is where the
+/// clock's `Γ` reaches about 1, so the ramp's own closed form at the
+/// stress's 400 K is refused under a uniform 450 K field, and the one at
+/// 450 K runs with the bits of `run_sample`. Both shipped ramp closed forms.
+#[test]
+fn ramp_closed_form_off_the_shared_clock_is_refused() {
+    let l = lattice(4, 3);
+    let k = l.cell_count() as usize;
+    let uniform = vec![450.0; k];
+    let pl = power_law();
+    let em = thermochemical();
+    for v0 in [0.5, 0.0] {
+        let ramp = VoltageRamp::new(v0, 0.5, 2.0e-9, T_REF);
+        let hot = VoltageRamp::new(v0, 0.5, 2.0e-9, 450.0);
+        let field = Problem::new(l, NeighbourRule::Face, &pl, &ramp)
+            .unwrap()
+            .with_temperatures(&uniform)
+            .unwrap();
+        assert_eq!(field.path(), Path::TimeChange);
+        let (right, wrong) = (
+            hot.power_law_cumulative(&pl),
+            ramp.power_law_cumulative(&pl),
+        );
+        runs_unchanged(&field.with_cumulative(&right));
+        refused_at(&field.with_cumulative(&wrong), 450.0);
+        let field = Problem::new(l, NeighbourRule::Face, &em, &ramp)
+            .unwrap()
+            .with_temperatures(&uniform)
+            .unwrap();
+        assert_eq!(field.path(), Path::TimeChange);
+        let right = hot.thermochemical_e_cumulative(&em);
+        let wrong = ramp.thermochemical_e_cumulative(&em);
+        runs_unchanged(&field.with_cumulative(&right));
+        refused_at(&field.with_cumulative(&wrong), 450.0);
+    }
+}
+
+/// #206 review, case 3: the last segment is probed. (a) A step held at
+/// `0 V` and then at 3.6 V, whose `Γ` is `0` at the breakpoint: `0 == 0`
+/// is no match, so a closed form at 450 K after the step is refused.
+/// (b) A step with no end whose closed form is right on the first segment
+/// and at 450 K on the last. (c) A finite schedule (`ScheduledStress`,
+/// whose breakpoints leave out the end time) with the same mix. A hot-spot
+/// field, so `T_ref` is the stress's 400 K.
+#[test]
+fn closed_form_wrong_on_the_last_segment_is_refused() {
+    let l = lattice(4, 3);
+    let hot = hot_spot(&l);
+    let pl = power_law();
+    let at = |t: f64, v: f64| Drive::new(t).with_voltage(v).with_current_density(1.0);
+    // (a) A hold at 0 V, then 3.6 V.
+    let g_on = pl.rate(&at(T_REF, 3.6));
+    let g_on_hot = pl.rate(&at(450.0, 3.6));
+    assert_eq!(pl.rate(&at(T_REF, 0.0)), 0.0);
+    let t1 = 1.0 / g_on;
+    let step = Step {
+        a: at(T_REF, 0.0),
+        b: at(T_REF, 3.6),
+        at: [t1],
+    };
+    let after = move |g: f64| move |t: f64| if t < t1 { 0.0 } else { g * (t - t1) };
+    let p = Problem::new(l, NeighbourRule::Face, &pl, &step)
+        .unwrap()
+        .with_temperatures(&hot)
+        .unwrap();
+    assert_eq!(p.path(), Path::TimeChange);
+    runs_unchanged(&p.with_cumulative(&after(g_on)));
+    refused_at(&p.with_cumulative(&after(g_on_hot)), T_REF);
+    // (b) Right on the first segment, at 450 K on the last.
+    let (ga, gb) = (pl.rate(&at(T_REF, 3.6)), pl.rate(&at(T_REF, 3.8)));
+    let gb_hot = pl.rate(&at(450.0, 3.8));
+    let t1 = 2.0 / ga;
+    let step = Step {
+        a: at(T_REF, 3.6),
+        b: at(T_REF, 3.8),
+        at: [t1],
+    };
+    let two = move |g: f64| {
+        move |t: f64| {
+            if t < t1 {
+                ga * t
+            } else {
+                ga * t1 + g * (t - t1)
+            }
+        }
+    };
+    let p = Problem::new(l, NeighbourRule::Face, &pl, &step)
+        .unwrap()
+        .with_temperatures(&hot)
+        .unwrap();
+    runs_unchanged(&p.with_cumulative(&two(gb)));
+    refused_at(&p.with_cumulative(&two(gb_hot)), T_REF);
+    // (c) A finite schedule: a ramp 0 to 3.6 V, then a hold at 3.8 V that
+    // ends. Only its last segment's closed form is at 450 K.
+    let held = |v: f64| [Terminal::held(v), Terminal::held(0.0)];
+    let ramp_up = [
+        Terminal::Driven {
+            start: 0.0,
+            end: 3.6,
+        },
+        Terminal::held(0.0),
+    ];
+    let t1 = 4.0;
+    let schedule = Schedule::new(vec![
+        Segment::new(t1, ramp_up),
+        Segment::new(4.0 / gb, held(3.8)),
+    ])
+    .unwrap();
+    let stress = ScheduledStress::new(&schedule, 2.0e-9, T_REF).unwrap();
+    let stress_hot = ScheduledStress::new(&schedule, 2.0e-9, 450.0).unwrap();
+    assert!(stress.end_time().is_finite());
+    assert_eq!(stress.breakpoints(), &[t1]);
+    let right = stress.power_law_cumulative(&pl);
+    let hot_gamma = stress_hot.power_law_cumulative(&pl);
+    let r1 = right(t1);
+    let h1 = hot_gamma(t1);
+    let mixed = move |t: f64| {
+        if t < t1 {
+            right(t)
+        } else {
+            r1 + (hot_gamma(t) - h1)
+        }
+    };
+    let right = stress.power_law_cumulative(&pl);
+    let p = Problem::new(l, NeighbourRule::Face, &pl, &stress)
+        .unwrap()
+        .with_temperatures(&hot)
+        .unwrap();
+    assert_eq!(p.path(), Path::TimeChange);
+    runs_unchanged(&p.with_cumulative(&right));
+    refused_at(&p.with_cumulative(&mixed), T_REF);
 }
