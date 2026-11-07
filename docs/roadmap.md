@@ -33,15 +33,16 @@ each milestone says which.
 | M11 Calibration and inference | not started | — |
 
 **Order.** M6 starts now on the modules that are stable (M1, M2, M4) and
-grows with each milestone. M8–M11 have no fixed order; their dependencies
-are:
+grows with each milestone. M8, M9 and M10 can proceed in any order. M11
+can start at once, except for its Bayesian clause (c), which needs M10.
+Each arrow below reads "builds on":
 
 ```
-M1 ── M8 (stacks: per-layer percolation)
-M2 ── M9 (stress realism: schedules, recovery)
-M1, M2 ── M10 (scale: percolation and integrator at design size)
-M2, M6 ── M11 (calibration: fits through the CLI's run surface)
-M10 ──▶ M11 (a calibration loop needs fast samples)
+M8  ──▶ M1, M2, M3   (per-layer percolation, rate laws, stack fields)
+M9  ──▶ M2           (stress schedules, recovery)
+M10 ──▶ M1, M2       (percolation and integrator at design size)
+M11 ──▶ M1, M2       (Weibull fits, rate laws to select between)
+M11(c) ──▶ M10       (a sampler needs fast Monte Carlo samples)
 ```
 
 ## M0 — Foundations
@@ -68,7 +69,7 @@ helper is wired in, and the provenance and architecture docs exist.
 **Status: done.** CI runs fmt, clippy, test, doc, msrv, deny and
 clean-room (`.github/workflows/ci.yml`); the determinism helper is
 `crates/frenkel/src/testing.rs`; `docs/data-provenance.md` (guarded by
-`tests/provenance_table.rs`) and `docs/architecture.md` exist.
+`crates/frenkel/tests/provenance_table.rs`) and `docs/architecture.md` exist.
 
 ## M1 — Percolation core
 
@@ -142,9 +143,11 @@ Local field drives local generation.
 with an edge shows breakdown statistics shifted toward the enhanced-field
 region by the amount the field ratio and the rate law predict.
 
-**Status: partly.** The stack clause holds (`fields.rs` closed-form
-tests, `tests/fieldmap.rs::two_layers_agree_with_the_1d_stack`), and per-cell
-field weights drive generation (`tests/integrator_fields.rs`). Open: no
+**Status: partly.** The stack clause holds (`crates/frenkel/src/fields.rs`
+closed-form tests,
+`crates/frenkel/tests/fieldmap.rs::two_layers_agree_with_the_1d_stack`), and
+per-cell field weights drive generation
+(`crates/frenkel/tests/integrator_fields.rs`). Open: no
 Monte Carlo on a stepped geometry yet checks *where* breakdown lands
 against the field ratio and rate law; only per-cell rate ratios are
 tested. This is a missing test and report, not missing physics.
@@ -167,8 +170,9 @@ stressed sample shows leakage rising with defect density and a step at
 breakdown.
 
 **Status: partly.** The stressed-sample clause holds
-(`tests/conduction_stack.rs`, `tests/conduction_silc.rs`), and soft, progressive
-and hard regimes are classified (`growth.rs`). Open: Fowler–Nordheim,
+(`crates/frenkel/tests/conduction_stack.rs`,
+`crates/frenkel/tests/conduction_silc.rs`), and soft, progressive and hard
+regimes are classified (`crates/frenkel/src/growth.rs`). Open: Fowler–Nordheim,
 direct tunnelling, Poole–Frenkel and the quantum point contact are mostly
 [re-derived] or [unchecked], so "published characteristic" is today the
 formula's own shape, not a curve from a read paper. Open questions 2, 3
@@ -188,7 +192,7 @@ What the breakdown spot does next.
 **Done when:** the growth rate and final resistance against compliance
 current follow the published trends, with every parameter's source stated.
 
-**Status: partly.** `tests/m5_published_trends.rs` holds the direction of
+**Status: partly.** `crates/frenkel/tests/m5_published_trends.rs` holds the direction of
 each trend (Palumbo 2014, [read]). Open: the magnitude for gate oxide
 (`docs/literature/m5-compliance-trend.md`: "resolved for the direction and
 still open for the magnitude"); no test sets growth rate against
@@ -307,7 +311,8 @@ Breakdown of a stack, not a single film.
 - Material parameter sets for HfO2, Al2O3 and SiN (permittivity, band gap,
   band offsets, trap energies) as `Parameter`s with sources: Robertson and
   Wallace 2015 (open), Strand et al. 2018 (open), Gritsenko 2012 (open).
-  DFT values scatter by about 0.5 eV between papers; the sets record the
+  Reported values differ between papers (the size of the spread is to be
+  measured from the read sources, not assumed); the sets record the
   spread, not a single pick.
 
 **Done when:** (a) a Monte Carlo of an interlayer-plus-high-k stack with
@@ -317,7 +322,8 @@ within statistical error (the closed form derived in a design note, with
 Suñé 2009 as the pointer); (b) the HfO2, Al2O3 and SiN sets cite a table or
 equation in a read source for every value; and (c) weakening the
 interlayer moves the breakdown spot into it, the direction Bersuker et al.
-2008 report (open; to be read).
+2008 report ([abstract]; the full text is open and is to be read before
+this clause is checked).
 
 **Risk.** Measured bilayer Weibull data are almost all in closed papers,
 so the measured check may stay qualitative. Charge trapping couples the
@@ -334,21 +340,25 @@ From DC stress to the waveforms a dielectric actually sees.
   gives one.
 - Recovery: an optional relaxation rate for generated defects, kept apart
   from trapped-charge relaxation, with its source stated.
-- The frequency dependence of McPherson 2023 (AIP Advances 13, 055217,
-  open), including its duty-cycle factor and its frequency term.
+- The frequency dependence of McPherson 2023 (AIP Advances 13, 055217;
+  [unchecked], full text open), which gives a duty-cycle factor and a
+  frequency term. Its equations enter only after the paper is read.
 
-**Done when:** (a) unipolar pulsed stress with no recovery gives a mean
-time to failure equal to the DC value times the inverse duty cycle, within
-statistical error, over duty cycles 0.1–0.9 (the first factor of
-McPherson 2023 Eq. 20); (b) with the frequency term on, the high-field
-enhancement follows that paper's closed form; (c) with recovery on,
+**Done when:** (a) unipolar pulsed stress with no recovery and no off-state
+generation gives a mean time to failure equal to the DC value times the
+inverse duty cycle, within statistical error, over duty cycles 0.1–0.9 (an
+identity of the event clock, derived in a design note; McPherson 2023
+states the same factor and is cited once read); (b) with the frequency
+term on, the lifetime against frequency follows McPherson 2023's closed
+form, read and marked [read]; (c) with recovery on,
 bipolar stress and longer off-times lengthen the lifetime, the direction
 Rosenbaum, Liu and Hu 1993 and Nafría et al. 1996 report ([abstract]);
 all bit-identical on 1, 2 and 8 threads.
 
 **Risk.** Published recovery kinetics for generated defects (not trapped
 charge) are thin and mostly closed, and the two are hard to tell apart in
-measurements. McPherson's frequency term rests on one assumed exponent.
+measurements. How many free parameters McPherson's frequency term
+carries is to be read from the paper.
 
 ## M10 — Scale and performance
 
@@ -372,7 +382,10 @@ Running at the design size, with determinism kept.
 to 5e7 cells (log–log slope 1.00 ± 0.05) and its peak memory stays within
 the budget the design note states; (b) the 2-D site threshold comes out at
 0.592746 within error (Newman and Ziff 2000, open); (c) cost per event
-stays within ±20 % from 1e3 to 4.7e7 channels; (d) streaming quantiles
+grows no faster than `log K` from 1e3 to 4.7e7 channels, the bound of the
+next-reaction method's indexed priority queue (`m2-kinetics.md` §5.2
+models it as `log₂ K`); a constant-cost method, if the design note picks
+one, must stay within 20 % of its cost at 1e3 channels; (d) streaming quantiles
 agree with an exact sort within the sketch's stated bound; all
 bit-identical on 1, 2 and 8 threads. Wall-clock targets are set from the
 measured baseline, not chosen in advance.
@@ -388,11 +401,12 @@ uncertainty.
 
 - Censored maximum-likelihood fits of Weibull and acceleration parameters
   with confidence bounds, extending `stats::weibull` from a single
-  distribution to a stress-dependent family (Lawless 2002, [abstract];
+  distribution to a stress-dependent family (Lawless 2002, [unchecked];
   Meeker and Escobar 1998, [unchecked]).
 - Model selection among the M2 laws by AIC and BIC (Akaike 1974,
   [abstract]; Schwarz 1978, open), reporting where the data cannot tell
-  the laws apart, which Wu and Suñé's comparisons warn of.
+  the laws apart, which Wu and Suñé's comparisons warn of (2009,
+  [unchecked]).
 - Bayesian calibration of a kinetic parameter, starting with `λ_ref`, with
   a surrogate for the Monte Carlo inside the sampler (Kennedy and O'Hagan
   2001, [abstract]).
@@ -404,10 +418,11 @@ uncertainty.
 
 **Done when:** (a) on synthetic data with known parameters and type I and
 type II censoring, the 95 % bounds cover the true values in 95 ± 2 % of
-1000 replicates; (b) on synthetic data from each M2 law, AIC and BIC pick
+1000 replicates for samples of at least 30 failures, and the coverage at
+smaller samples is reported per regime rather than required; (b) on synthetic data from each M2 law, AIC and BIC pick
 the generating law at a reported rate across the stress range; (c) a
-Bayesian fit of `λ_ref` to a provenance-listed dataset gives a posterior
-that contains the maximum-likelihood value, and M2's `λ_ref` gains a
+Bayesian fit of `λ_ref` to a provenance-listed dataset gives a 95 %
+credible interval that contains the maximum-likelihood value, and M2's `λ_ref` gains a
 calibrated, sourced value for that dataset.
 
 **Risk.** The laws are hard to tell apart inside the stress range of real
@@ -445,8 +460,9 @@ Verify each citation against the paper before citing it in code.
 
 ### For M8–M11
 
-DOIs checked on Crossref on 2026-11-07. "Open" means the full text is
-openly available, so it can be [read]; nothing here is [read] yet.
+DOIs checked on Crossref on 2026-11-07. Every entry here is [unchecked]
+until it is read; "Open" is not a citation mark, it only says the full
+text is openly available, so the entry can become [read].
 
 - J. Suñé, S. Tous and E. Y. Wu, "Analytical cell-based model for the
   breakdown statistics of multilayer insulator stacks," *IEEE Electron
