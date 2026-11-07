@@ -454,6 +454,73 @@ current-driven law under a rising ramp is refused (the next-reaction path
 needs a piecewise-constant drive); it is first exercised under constant
 current in M4.
 
+As built (#45, `crates/frenkel/src/stress.rs`). Constant current is
+`ConstantCurrent`, beside `ConstantVoltage` and `VoltageRamp`; the "deferred
+to M4" text above is the decision that led here, and CC now exists. It holds
+the terminal current `I` and `T` fixed and calls the stack's current-driven
+solve (`StackIv::solve` with `Drive::Current`, M4 note section 4) on the
+present defect set after every defect event; it builds no `J(V)` of its own
+and no inversion. The drive is `J = I / A` (bit-for-bit the same at every
+event), `V = V_c` (the voltage across the stack; the `R_s` drop is not seen
+by the oxide), `E = V_c / t_ox` and `T`. The integrator's `Stress` trait
+gained `drive_at(t, cells)` and a fallible `try_drive_at`, both defaulting to
+the old `drive(t, n)`, so CV and ramp are unchanged; the next-reaction loop
+keeps the defect cells in event order. CC is state-dependent, so every law,
+separable or not, runs on the next-reaction path. On the "`Q_BD = J · t_BD`"
+line above: the identity holds because `J` is constant, for every law. The
+rate of a current-driven law is *not* constant: hydrogen release reads
+`|V|^38`, and `V_c` falls as defects raise conduction, so its rate falls with
+it. A target the stack cannot meet is refused at construction without
+defects, and stops the sample later (`SampleResult::stress_failure`, `t_BD`
+`None`), never clamped. Since #131 the trap-assisted tunnelling channel is
+zero and continuous at `V_c = 0` (no plateau, no jump). With deep conducting
+traps `I_tot` can still fall over a bias range (M4 note, section 2.4), so a target
+there has several roots and the solve returns one of them; `NoRoot` stays as
+the guard, and #148 (tiny roots misreported as `NoRoot`) can affect very small
+targets. The measured 1 nA example moves `V_c` from 3.799779 V to 3.799766 V
+over 15 defects; the stack module docs ("Continuity and monotonicity of the
+channels") carry the detail. This paragraph quotes no paper equation, so no citation mark
+changes.
+
+**Polarity under bipolar stress (#140).** The bias schedules (#61) hand `|V|`
+and `|E|` to every rate law, so a negative bias ages the oxide exactly as a
+positive one of the same size. That is a convention, and this paragraph records
+what each source says about it, checked 2026-11-06.
+
+- *Power law (2.3).* Wu et al. (2002) [read], full text searched for gate versus
+  substrate injection and inversion versus accumulation. The paper makes **no
+  statement that `n` or the voltage acceleration depends on polarity, and none
+  that it does not**. What it does say: (a) Weibull slopes are "independent of
+  stress voltage, temperature, and polarity over a wide range" (section 3, citing
+  its refs. 19 and 20, which were not read); this is a statement about the shape
+  parameter, not about the rate. (b) Fig. 6 pools n-FETs in inversion (1.2 nm to
+  5.0 nm) with p+poly/SiO2/Si(n) capacitors (1.6 nm to 5.0 nm) and compares both
+  with one power law; Fig. 2 labels the same two device types as inversion and
+  substrate injection. The figure is a comparison, and the caption does not
+  separate the two sets, so it does not show equal `n` for each. (c) The
+  `n = 44` of the Fig. 7 caption (2.67 nm, 140 °C) does not name a device type.
+  Fig. 5(a) shows 2.67-nm oxide in p+poly/Si(n) structures, which suggests
+  substrate injection, but that is this note's inference from the thickness, not
+  the paper's statement. Outcome: nothing in the source makes the law
+  polarity-dependent; the `|V|` convention is **consistent with, not confirmed by**
+  the source, and stays `assumed` for any polarity other than the one `n = 44`
+  was read for.
+- *Thermochemical E model (2.1).* McPherson and Mogul (1998) is [abstract]. Its
+  full text was not obtainable (see section 2.1, #96, 2026-11-06). Polarity not
+  checkable from the source; remains `assumed`. Nothing is inferred from the
+  abstract.
+- *Hydrogen release (2.4).* See section 2.4: `|V|` equals the electron energy
+  only for the accumulation polarity. Not re-derived here.
+
+No law was found to be polarity-dependent in its source, so no issue is filed to
+carry the sign through `Drive`. The only law with a recorded polarity
+restriction is 2.4, and it is already stated there. No number was taken, so
+`docs/data-provenance.md` changes no row. The `assumed` note in
+`crates/frenkel/src/stress/schedule.rs` belongs to PR #142 and is not on `main`,
+so it is left alone; when #142 merges, its wording should say the check was
+attempted on 2026-11-06 and found no polarity statement for the power law and was
+not possible for the E model.
+
 ## 7. Extrapolation to use conditions
 
 For a separable law, the shape of the `t_BD` distribution is unchanged by the
@@ -480,6 +547,18 @@ shorter lifetime than 1/E), which is why the M2 done-when asks for a
 comparison. That is a hypothesis to be tested against the papers, not a result.
 `Validity` (section 4) is how an extrapolation outside a law's published range
 is reported, not silently computed.
+
+Outcome (#31, [`docs/reports/m2-model-comparison.md`](../reports/m2-model-comparison.md),
+`frenkel::comparison`). With every law anchored to the one sourced slope,
+`d ln λ / d ln V = 44` at the stress voltage (Wu et al. 2002), the
+hypothesis held on the whole grid (2.67 nm, 140 °C, stress 3.0 to 4.5 V,
+use 1.0 to 2.5 V): the E model gives the shortest `t_use / t_stress`, 1/E
+the longest and the power law between, from 0.6 decades apart near the
+stress voltage to 52 decades at 4.5 V to 1.0 V. Hydrogen release with an
+assumed `J ∝ V^6` coincides with the power law. Because the slopes are
+matched, the spread is the functional form alone. This compares forms under
+one anchor; it is not a test against data, and the E-model and 1/E bounds
+are unread, so their lack of flags means no bound is known.
 
 ## 8. Implementation issues
 

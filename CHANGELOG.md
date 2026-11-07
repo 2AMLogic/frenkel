@@ -5,11 +5,46 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `StackIv::solve` (#148): the bracketed solves on `V_c` now stop on a
+  tolerance relative to the root (`numerics::bisect_rel`, new; `bisect`
+  delegates to it with `rtol = 0` and is unchanged), with an absolute floor
+  `SOLVE_ABSOLUTE_FLOOR`. A current-driven root far below `v_max` (about
+  1e-10 of it or less) is no longer misreported as `StackError::NoRoot`.
+
 ### Added
 
 - `frenkel::validation` and `examples/percolation_validation.rs`: the M1
   validation of the percolation core against an exact column-spanning model
   and measured β(t_ox), written up in `docs/validation/percolation.md`.
+- `frenkel::stress::ConstantCurrent` (M4, #45): the constant-current stress
+  mode. `I` and `T` are held fixed (`J = I / A` at every event); the oxide
+  voltage is `V_c` from the stack's current-driven solve (`StackIv::solve`)
+  on the present defect set, re-solved after every defect event, so `V_c`
+  and field- or voltage-driven rates fall as defects raise conduction. An
+  unreachable target is refused at construction; one that becomes
+  unreachable mid-run stops the sample. `integrator::Stress` gains
+  `drive_at` and `try_drive_at` (defaults preserve every existing stress),
+  `integrator::StressFailure` and `SampleResult::stress_failure`.
+- `frenkel::compliance` (M5): the stop criterion of spot growth
+  (`alpha t_obs < eps`) and the final spot resistance
+  `R_spot,final = V_spot / I_BD` on top of M4's `StackIv` (decision #41: no
+  divider or clamp solve of its own). `StackCircuit` adapts
+  `StackIv::solve` to the growth law's `CircuitState` closure and documents
+  the name map between the two modules (`g_bd`/`g_spot`, `i_bd`/`i_spot`,
+  `v_spot`/`v_c`). `FinalSpot` carries M4's conduction branch, and the
+  note's ohmic closed forms are checked only on the ohmic branch.
+  `GrowthError::Circuit` wraps a `StackError` (`From<StackError>`). Tests
+  check the trend "lower compliance current gives higher final spot
+  resistance" under a series resistor and under a current clamp.
+- `frenkel::comparison` (M2): the four rate laws extrapolated from stress to
+  use conditions on one isothermal grid, anchored by matching each law's
+  local slope `d ln λ / d ln V` to the sourced `n = 44` at the stress
+  voltage. Ratios `t_use / t_stress` only, with out-of-range points flagged
+  and not clamped. Report: `docs/reports/m2-model-comparison.md`, generated
+  by `cargo run --example m2_model_comparison`.
+
 - `frenkel::growth` and `frenkel::numerics::ode`: the progressive-growth law
   `d ln G_BD / dt = alpha(T, V_spot)` (Palumbo et al. 2014, adapted per the
   M5 design note), the single soft/progressive/hard regime rule, validity
@@ -126,3 +161,29 @@ All notable changes to this project are recorded here. The format follows
 - `frenkel::kinetics::thermochemical_e`: the thermochemical E model
   (McPherson and Mogul 1998) as a field-driven `GenerationRate`, with
   caller-supplied parameters and the validity limits its form imposes.
+
+### Changed
+
+- `conduction::silc::TrapAssistedTunnelling` (#131): the trap current is now
+  the net current `q ν_in ν_out (f_c − f_a) / (ν_in + ν_out)`, with the
+  electrode Fermi functions at the trap energy taken from the profile and
+  the `temperature` argument (previously ignored). It is zero at `V = 0`
+  and continuous there, and the old form is its full-cathode / empty-anode
+  limit (`TrapRates::current`). Checked against Campera, Iannaccone and
+  Crupi, arXiv:cond-mat/0609403, Eq. 8 (equal for a spinless level).
+  **Breaking:** `trap_current` takes a temperature; new
+  `ln_occupation`, `occupation_difference` and `ln_occupation_difference`.
+  Traps far above the cathode Fermi level now carry almost no current, so
+  the 1 eV example traps no longer show SILC. The stack I–V no longer jumps
+  at `V = 0`, but a dip at higher bias survives where conducting traps
+  dominate; it is documented and tested, and `StackError::NoRoot` stays as
+  a guard. Stack tests updated (`tat_jump_at_zero_bias_is_reported_not_solved`
+  replaced by `tat_channel_is_continuous_at_zero_bias_and_low_targets_solve`).
+
+- Direct tunnelling and trap-assisted tunnelling now share one per-segment
+  WKB integral (crate-private `conduction::wkb`, #122). It uses the
+  `σ = sqrt(U − E)` substitution on every piece, written without
+  cancellation, so no near-flat switch is needed. The public API is
+  unchanged. DT results move by at most 5e-15 relative. TAT exponents move
+  by up to 1.2e-13 relative, which removes the cancellation of the old `σ`
+  form (now within 4e-16 of a 50-digit reference).

@@ -1,11 +1,13 @@
-//! The M2 stress modes: constant voltage and voltage ramp.
+//! The stress modes: constant voltage and voltage ramp (M2), and constant
+//! current (M4, [`ConstantCurrent`]).
 //!
 //! Design: `docs/design/m2-kinetics.md`, section 6. A stress mode is an
 //! [`integrator::Stress`](crate::integrator::Stress): it supplies the
 //! [`Drive`] every cell sees at time `t` (uniform in M2) and, for a separable
 //! law, the cumulative factor `Γ(t) = ∫₀ᵗ g(t′) dt′` that the integrator's
-//! exact time change inverts (note section 5.2). Constant current is not
-//! here: it needs the stack's `J(V)` and is built in M4 (#45, decision #39).
+//! exact time change inverts (note section 5.2). Constant current takes its
+//! voltage from the stack I–V, [`crate::conduction::stack`], after every
+//! defect event (#45, decision #39); see [`ConstantCurrent`].
 //!
 //! # What is held fixed
 //!
@@ -13,6 +15,7 @@
 //! |---|---|---|
 //! | [`ConstantVoltage`] | `V`, `T` (and the static `J`, if set) | nothing in M2 |
 //! | [`VoltageRamp`] | ramp rate `R = dV/dt`, `T` (and the static `J`, if set) | `V(t) = V₀ + R t` |
+//! | [`ConstantCurrent`] | `I`, so `J = I / A`, and `T` | `V_c`, the stack voltage, falls as defects raise conduction |
 //!
 //! The field is uniform, `E = V / t_ox`, with no correction (note section
 //! 4). Conduction feedback, in which defects raise `J` at fixed `V`, is M4
@@ -93,7 +96,10 @@
 //! random numbers, so sharing one across sample threads cannot change a
 //! result (`crates/frenkel/tests/stress_modes.rs` checks 1, 2 and 8 threads).
 
-use crate::integrator::{SampleResult, Stress};
+use std::fmt;
+
+use crate::conduction::stack::{self, IvPoint, StackError, StackIv, StackState};
+use crate::integrator::{SampleResult, Stress, StressFailure};
 use crate::kinetics::power_law::PowerLaw;
 use crate::kinetics::thermochemical_e::ThermochemicalE;
 use crate::kinetics::{Drive, GenerationRate, InvalidParameter};
@@ -423,6 +429,291 @@ impl Stress for VoltageRamp {
     }
 }
 
+/// Why a [`ConstantCurrent`] could not be built.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ConstantCurrentError {
+    /// An input is out of range.
+    Parameter(InvalidParameter),
+    /// The stack has no operating point at the target current without
+    /// defects ([`StackError::TargetUnreachable`] within `v_max`, or
+    /// [`StackError::NoRoot`]), or refused for another reason, unchanged.
+    Stack(StackError),
+}
+
+impl fmt::Display for ConstantCurrentError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Parameter(e) => write!(f, "{e}"),
+            Self::Stack(e) => write!(f, "constant current without defects: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for ConstantCurrentError {}
+
+impl From<InvalidParameter> for ConstantCurrentError {
+    fn from(e: InvalidParameter) -> Self {
+        Self::Parameter(e)
+    }
+}
+
+impl From<StackError> for ConstantCurrentError {
+    fn from(e: StackError) -> Self {
+        Self::Stack(e)
+    }
+}
+
+/// Constant-current stress (CC): the terminal current `I` and `T` held
+/// fixed, the stack voltage the unknown (note section 6; M4 note section 4).
+///
+/// At every query the defect set is handed to the stack's current-driven
+/// solve, [`StackIv::solve`] with [`stack::Drive::Current`], and the drive is
+///
+/// - `current_density = I / A`, with `A` the lattice area: the held-fixed
+///   quantity, the same bits at every `t` and every defect set;
+/// - `voltage = V_c`, the voltage across the stack ([`IvPoint::v_c`]); the
+///   drop across the series resistance `R_s` is not seen by the oxide;
+/// - `field = V_c / t_ox`, the uniform field of [`ConstantVoltage`] (note
+///   section 4);
+/// - `temperature = T`.
+///
+/// It re-implements neither the Fowler–Nordheim `J(V)` (M4 note section 2.1)
+/// nor the current-driven solve: it calls the stack, once per defect event
+/// on the integrator's next-reaction path ([`Stress::try_drive_at`]). The
+/// stress is state-dependent and constant between events, so every law runs
+/// on the next-reaction path, separable or not, and
+/// [`with_cumulative`](crate::integrator::Problem::with_cumulative) has no
+/// effect. As defects raise the stack's conduction, `V_c` falls to hold `I`,
+/// and field- and voltage-driven rates fall with it. `J` is constant, so
+/// `Q_BD = J t_BD` for every law.
+///
+/// # Defect set
+///
+/// The stack needs the defect cells, not only their number, so
+/// [`Stress::drive`] with a non-zero count panics; the integrator calls
+/// [`Stress::try_drive_at`] with the cells in event order. A target that the
+/// stack cannot meet for the present defect set stops the sample with
+/// [`SampleResult::stress_failure`] set and `t_bd = None`; it is never
+/// clamped to `v_max`. [`ConstantCurrent::operating_point`] gives the stack's
+/// own error for a defect set.
+///
+/// # Limit of the TAT channel (#131)
+///
+/// Since #131 the trap-assisted tunnelling channel carries the electrode
+/// occupation factor, so it is zero and continuous at `V_c = 0`: there is no
+/// low-bias plateau and no jump in `I_tot`
+/// ([`crate::conduction::stack`], "Continuity and monotonicity of the
+/// channels"). It is still not guaranteed monotone: with deep, conducting
+/// traps `I_tot` can fall over a bias range, so a target in that range has
+/// several roots and the solve returns one of them (which one is not
+/// specified). [`StackError::NoRoot`] stays as the guard if a solve ends away
+/// from a root, and a failure later in a run is reported through
+/// [`SampleResult::stress_failure`], not clamped. Tiny roots can be
+/// misreported as `NoRoot` (#148), which can affect very small targets. In
+/// the measured 1 nA example on the #138 stack, `V_c` moves from 3.799779 V
+/// to 3.799766 V over 15 defects.
+///
+/// # Cost and determinism
+///
+/// One stack solve per event (a profile build and about 50 bisection steps
+/// over the defective columns); the defect-free drive is solved once, at
+/// construction. Nothing is cached between events: skipping a solve would
+/// change the result. The stress is immutable data, draws no random numbers,
+/// and the stack sums its columns in a fixed order, so a run is bit-identical
+/// on any thread count (`crates/frenkel/tests/stress_constant_current.rs`).
+pub struct ConstantCurrent<'a> {
+    stack: &'a StackIv,
+    i_target: f64,
+    v_max: f64,
+    oxide_thickness: f64,
+    temperature: f64,
+    current_density: f64,
+    fresh: Drive,
+}
+
+impl fmt::Debug for ConstantCurrent<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ConstantCurrent")
+            .field("i_target", &self.i_target)
+            .field("v_max", &self.v_max)
+            .field("oxide_thickness", &self.oxide_thickness)
+            .field("temperature", &self.temperature)
+            .field("current_density", &self.current_density)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'a> ConstantCurrent<'a> {
+    /// A current `i_target` (A, the stress magnitude) through `stack`,
+    /// searched for with `V_c` up to `v_max` (V), across an oxide of
+    /// thickness `oxide_thickness` (m) at temperature `temperature` (K).
+    ///
+    /// # Panics
+    ///
+    /// Where [`ConstantCurrent::try_new`] returns an error.
+    #[must_use]
+    pub fn new(
+        stack: &'a StackIv,
+        i_target: f64,
+        v_max: f64,
+        oxide_thickness: f64,
+        temperature: f64,
+    ) -> Self {
+        Self::try_new(stack, i_target, v_max, oxide_thickness, temperature)
+            .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// The fallible form of [`ConstantCurrent::new`]. Solves the
+    /// defect-free state once, so a target the stack cannot reach is refused
+    /// here rather than in every sample.
+    ///
+    /// # Errors
+    ///
+    /// - [`ConstantCurrentError::Parameter`] for the first of `I`, `v_max`,
+    ///   `t_ox`, `T` that is not finite, or is negative (`I`) or not positive
+    ///   (`v_max`, `t_ox`, `T`), and for a `T` that is not the stack's own
+    ///   temperature ([`StackIv::temperature`]; the conduction channels are
+    ///   evaluated there). Polarity is not modelled: the laws read the
+    ///   magnitude.
+    /// - [`ConstantCurrentError::Stack`] when the defect-free solve fails:
+    ///   [`StackError::TargetUnreachable`] (the target is not reached within
+    ///   `v_max`), [`StackError::NoRoot`], or any other stack error,
+    ///   unchanged.
+    pub fn try_new(
+        stack: &'a StackIv,
+        i_target: f64,
+        v_max: f64,
+        oxide_thickness: f64,
+        temperature: f64,
+    ) -> Result<Self, ConstantCurrentError> {
+        require(
+            i_target.is_finite() && i_target >= 0.0,
+            "I",
+            "must be finite and non-negative",
+        )?;
+        require(
+            v_max.is_finite() && v_max > 0.0,
+            "v_max",
+            "must be finite and positive",
+        )?;
+        check_common(oxide_thickness, temperature)?;
+        require(
+            temperature == stack.temperature(),
+            "T",
+            "must equal the stack's temperature",
+        )?;
+        let mut cc = Self {
+            stack,
+            i_target,
+            v_max,
+            oxide_thickness,
+            temperature,
+            current_density: i_target / stack.lattice().area().value(),
+            fresh: Drive::new(temperature),
+        };
+        let fresh = cc.operating_point(&[])?;
+        cc.fresh = cc.drive_from(&fresh);
+        Ok(cc)
+    }
+
+    /// The target terminal current `I`, A.
+    #[must_use]
+    pub const fn current(&self) -> f64 {
+        self.i_target
+    }
+
+    /// The held-fixed current density `J = I / A`, A/m², with `A` the
+    /// lattice area.
+    #[must_use]
+    pub const fn current_density(&self) -> f64 {
+        self.current_density
+    }
+
+    /// The bound on `V_c` of every solve, V.
+    #[must_use]
+    pub const fn v_max(&self) -> f64 {
+        self.v_max
+    }
+
+    /// The stack.
+    #[must_use]
+    pub const fn stack(&self) -> &'a StackIv {
+        self.stack
+    }
+
+    /// The stack's operating point at the target current with the defect
+    /// cells `defects` (M1 cells, distinct, in insertion order), the solve
+    /// every drive of this stress is built from.
+    ///
+    /// # Errors
+    ///
+    /// The stack's error, unchanged ([`StackIv::solve`]).
+    pub fn operating_point(&self, defects: &[u32]) -> Result<IvPoint, StackError> {
+        self.stack.solve(
+            &StackState {
+                defects,
+                spot: None,
+            },
+            stack::Drive::Current {
+                i_target: self.i_target,
+                v_max: self.v_max,
+            },
+        )
+    }
+
+    fn drive_from(&self, point: &IvPoint) -> Drive {
+        Drive::new(self.temperature)
+            .with_voltage(point.v_c)
+            .with_field(point.v_c / self.oxide_thickness)
+            .with_current_density(self.current_density)
+    }
+}
+
+impl Stress for ConstantCurrent<'_> {
+    /// The defect-free drive for `defects = 0`.
+    ///
+    /// # Panics
+    ///
+    /// For `defects > 0`: the stack needs the defect cells, so use
+    /// [`Stress::drive_at`] or [`Stress::try_drive_at`] (the integrator
+    /// does).
+    fn drive(&self, _t: f64, defects: u32) -> Drive {
+        assert!(
+            defects == 0,
+            "ConstantCurrent needs the defect cells; call drive_at or try_drive_at"
+        );
+        self.fresh
+    }
+
+    /// # Panics
+    ///
+    /// Where [`Stress::try_drive_at`] returns an error.
+    fn drive_at(&self, t: f64, defects: &[u32]) -> Drive {
+        self.try_drive_at(t, defects)
+            .unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    fn try_drive_at(&self, _t: f64, defects: &[u32]) -> Result<Drive, StressFailure> {
+        if defects.is_empty() {
+            return Ok(self.fresh);
+        }
+        self.operating_point(defects)
+            .map(|p| self.drive_from(&p))
+            .map_err(|_| StressFailure::NoOperatingPoint {
+                defects: u32::try_from(defects.len()).unwrap_or(u32::MAX),
+            })
+    }
+
+    fn is_state_dependent(&self) -> bool {
+        true
+    }
+
+    /// True: the drive changes only at defect events.
+    fn is_piecewise_constant(&self) -> bool {
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -470,6 +761,91 @@ mod tests {
         }
     }
 
+    fn shunt_stack() -> StackIv {
+        use crate::conduction::stack::SeriesCircuit;
+        use crate::conduction::{
+            ColumnDefect, Conduction, ConductionError, ConductionLayer, PotentialProfile,
+        };
+        use crate::fields::Layer;
+        use crate::lattice::Lattice;
+        use crate::parameter::{Parameter, Source};
+        /// Test fixture: an ohmic column, `J = 1e16 |V|` A/m².
+        struct Ohmic;
+        impl Conduction for Ohmic {
+            fn current_density_checked(
+                &self,
+                profile: &PotentialProfile,
+                _defects: &[ColumnDefect],
+                _temperature: f64,
+            ) -> Result<f64, ConductionError> {
+                Ok(1e16 * profile.applied_voltage().abs())
+            }
+        }
+        let p = |v, u| Parameter::new(v, u, Source::Assumed, None);
+        let lattice =
+            Lattice::from_parameters(p(1e-9, "m"), p(4e-18, "m^2"), p(2e-9, "m")).unwrap();
+        let layer = ConductionLayer::from_ev(
+            Layer::new(2e-9, 3.9),
+            3.0,
+            Source::Assumed,
+            0.5,
+            Source::Assumed,
+        )
+        .unwrap();
+        let circuit = SeriesCircuit::new(p(0.0, "ohm"), p(0.0, "S")).unwrap();
+        StackIv::new(vec![layer], lattice, vec![Box::new(Ohmic)], 300.0, circuit).unwrap()
+    }
+
+    #[test]
+    fn constant_current_drive_fields() {
+        // Four columns of 1 nm^2: I = 4e-18 * 1e16 * V = 0.04 V A.
+        let s = shunt_stack();
+        let cc = ConstantCurrent::new(&s, 0.02, 1.0, 2e-9, 300.0);
+        let d = cc.drive(0.0, 0);
+        let v = d.voltage.unwrap();
+        assert!((v - 0.5).abs() < 1e-12, "{v}");
+        assert_eq!(d.field, Some(v / 2e-9));
+        assert_eq!(d.current_density, Some(0.02 / 4e-18));
+        assert_eq!(cc.current_density().to_bits(), (0.02_f64 / 4e-18).to_bits());
+        assert_eq!(d.temperature, 300.0);
+        assert!(cc.is_state_dependent() && cc.is_piecewise_constant());
+        assert!(cc.breakpoints().is_empty());
+        // The ohmic fixture ignores defects, so the drive is the same.
+        assert_eq!(cc.try_drive_at(1.0, &[0, 5]), Ok(d));
+        // A bad cell is a failure, not a panic.
+        assert_eq!(
+            cc.try_drive_at(1.0, &[99]),
+            Err(StressFailure::NoOperatingPoint { defects: 1 })
+        );
+    }
+
+    #[test]
+    fn constant_current_constructor_errors() {
+        let s = shunt_stack();
+        let err = ConstantCurrent::try_new(&s, 0.1, 1.0, 2e-9, 300.0).unwrap_err();
+        assert!(matches!(
+            err,
+            ConstantCurrentError::Stack(StackError::TargetUnreachable { .. })
+        ));
+        assert!(err.to_string().contains("without defects"));
+        let err = ConstantCurrent::try_new(&s, 0.01, 1.0, 2e-9, 301.0).unwrap_err();
+        assert_eq!(
+            err,
+            ConstantCurrentError::Parameter(InvalidParameter {
+                name: "T",
+                reason: "must equal the stack's temperature"
+            })
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "needs the defect cells")]
+    fn constant_current_drive_needs_the_cells() {
+        let s = shunt_stack();
+        let cc = ConstantCurrent::new(&s, 0.01, 1.0, 2e-9, 300.0);
+        let _ = cc.drive(0.0, 1);
+    }
+
     #[test]
     fn breakdown_voltage_is_the_ramp_at_t_bd() {
         let ramp = VoltageRamp::new(1.5, 0.25, 2e-9, 300.0);
@@ -481,6 +857,7 @@ mod tests {
             last_defect: Some(0),
             out_of_range: Vec::new(),
             time_calibrated: false,
+            stress_failure: None,
         };
         assert_eq!(ramp.breakdown_voltage(&r), Some(2.5));
         r.t_bd = None;

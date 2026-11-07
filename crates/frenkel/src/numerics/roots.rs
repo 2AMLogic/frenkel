@@ -57,13 +57,43 @@ impl std::error::Error for RootError {}
 ///
 /// See the cases above.
 pub fn bisect<F: FnMut(f64) -> f64>(
-    mut f: F,
+    f: F,
     a: f64,
     b: f64,
     tol: f64,
     max_iter: usize,
 ) -> Result<f64, RootError> {
-    if !(tol.is_finite() && tol > 0.0) {
+    bisect_rel(f, a, b, tol, 0.0, max_iter)
+}
+
+/// Like [`bisect`], with a stopping rule that is also relative to the root.
+///
+/// The bracket is halved until its half-width is at most
+/// `max(atol, rtol * |mid|)`, `mid` being the current midpoint. `atol` is an
+/// absolute floor and must be positive and finite; `rtol` must be finite and
+/// non-negative, else [`RootError::InvalidTolerance`]. With `rtol = 0` this
+/// is exactly [`bisect`] with `tol = atol`, bit for bit ([`bisect`] delegates
+/// here).
+///
+/// A relative rule keeps a root far below the bracket width (a bracket with
+/// an endpoint at 0, say) accurate to `rtol` of its own size, where an
+/// absolute `tol` sized to the bracket would leave it with a large relative
+/// error. Each halving costs one evaluation of `f`, so reaching `rtol` from a
+/// bracket of width `w` needs about `log2(w / atol)` halvings in the worst
+/// case. All other behaviour and errors are those of [`bisect`].
+///
+/// # Errors
+///
+/// See [`bisect`].
+pub fn bisect_rel<F: FnMut(f64) -> f64>(
+    mut f: F,
+    a: f64,
+    b: f64,
+    atol: f64,
+    rtol: f64,
+    max_iter: usize,
+) -> Result<f64, RootError> {
+    if !(atol.is_finite() && atol > 0.0 && rtol.is_finite() && rtol >= 0.0) {
         return Err(RootError::InvalidTolerance);
     }
     if !(a.is_finite() && b.is_finite()) {
@@ -89,7 +119,7 @@ pub fn bisect<F: FnMut(f64) -> f64>(
     }
     for _ in 0..max_iter {
         let mid = lo + 0.5 * (hi - lo);
-        if 0.5 * (hi - lo) <= tol {
+        if 0.5 * (hi - lo) <= atol.max(rtol * mid.abs()) {
             return Ok(mid);
         }
         let f_mid = f(mid);
@@ -107,7 +137,7 @@ pub fn bisect<F: FnMut(f64) -> f64>(
         }
     }
     let mid = lo + 0.5 * (hi - lo);
-    if 0.5 * (hi - lo) <= tol {
+    if 0.5 * (hi - lo) <= atol.max(rtol * mid.abs()) {
         Ok(mid)
     } else {
         Err(RootError::NoConvergence)
@@ -201,6 +231,53 @@ mod tests {
         for tol in [0.0, -1.0, f64::NAN, f64::INFINITY] {
             assert_eq!(
                 bisect(|x| x - 0.5, 0.0, 1.0, tol, 100),
+                Err(RootError::InvalidTolerance)
+            );
+        }
+    }
+
+    #[test]
+    fn rel_with_zero_rtol_is_bisect_bit_for_bit() {
+        for (a, b, tol) in [(0.0, 2.0, 1e-14), (2.0, 0.0, 1e-9), (0.0, 1.0, 1e-3)] {
+            let x = bisect(|x| x * x - 2.0, a, b, tol, 200);
+            let y = bisect_rel(|x| x * x - 2.0, a, b, tol, 0.0, 200);
+            assert_eq!(x.map(f64::to_bits), y.map(f64::to_bits));
+        }
+        let cap = |f: fn(f64, f64, f64, usize) -> Result<f64, RootError>| f(0.0, 1.0, 1e-15, 3);
+        assert_eq!(
+            cap(|a, b, t, n| bisect(|x| x - 0.3, a, b, t, n)),
+            cap(|a, b, t, n| bisect_rel(|x| x - 0.3, a, b, t, 0.0, n))
+        );
+    }
+
+    #[test]
+    fn rel_stop_resolves_a_tiny_root_that_an_absolute_stop_misses() {
+        let root = 4.0e-11;
+        // Absolute tolerance sized to the bracket (1e-15 of 3): ~1e-4 relative.
+        let abs = bisect(|x| x - root, 0.0, 3.0, 3e-15, 200).unwrap();
+        assert!(((abs - root) / root).abs() > 1e-6, "abs={abs:e}");
+        let rel = bisect_rel(|x| x - root, 0.0, 3.0, 1e-30, 1e-15, 200).unwrap();
+        assert!(((rel - root) / root).abs() <= 4e-15, "rel={rel:e}");
+    }
+
+    #[test]
+    fn rel_iteration_cap_is_an_error() {
+        assert_eq!(
+            bisect_rel(|x| x - 4.0e-11, 0.0, 3.0, 1e-30, 1e-15, 10),
+            Err(RootError::NoConvergence)
+        );
+    }
+
+    #[test]
+    fn rel_invalid_tolerances_are_errors() {
+        for (atol, rtol) in [
+            (1e-9, -1.0),
+            (1e-9, f64::NAN),
+            (1e-9, f64::INFINITY),
+            (0.0, 1e-9),
+        ] {
+            assert_eq!(
+                bisect_rel(|x| x - 0.5, 0.0, 1.0, atol, rtol, 100),
                 Err(RootError::InvalidTolerance)
             );
         }

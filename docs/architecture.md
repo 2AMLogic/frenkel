@@ -88,7 +88,7 @@ rename one and updates this table when it does.
 | M2 kinetics | `kinetics` (one rate-law interface; E, 1/E, power law; time integration) | M1 lattice, `constants` (`k_B`), M3 local field | `t_BD`, `Q_BD` distributions (`docs/design/m2-kinetics.md`) |
 | M3 fields | `fields` (1-D stack, exists); 2-D/3-D through the pinned `geode-fem` | `parameter`, `constants` (`ε0`) | Per-cell field for M2, per-layer field for M4 (`docs/design/m3-fields.md`) |
 | M4 conduction | `conduction` (FN, direct, Poole-Frenkel, TAT; QPC after breakdown) | `fields`, `numerics`, `constants` (`q`, `ħ`, `m0`) | I-V before, during and after breakdown (`docs/design/m4-conduction.md`) |
-| M5 thermal | `thermal` (Joule heating of the spot), `growth` (progressive growth law, regime rule), compliance | M4 current, `numerics`, `constants` (`k_B`, `q`) | Spot growth and final resistance (`docs/design/m5-thermal.md`) |
+| M5 thermal | `thermal` (Joule heating of the spot), `growth` (progressive growth law, regime rule), `compliance` (stop criterion and final spot resistance on M4's `StackIv`, decision #41) | M4 current and `conduction::stack` circuit, `numerics`, `constants` (`k_B`, `q`) | Spot growth and final resistance (`docs/design/m5-thermal.md`) |
 
 Dependencies point one way: a later milestone reads an earlier one's types,
 never the reverse, and every physical number reaches a module as a

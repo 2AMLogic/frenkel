@@ -13,7 +13,8 @@
 //! introduced.
 //!
 //! - [`quadrature`]: [`GaussLegendre`] rules of caller-chosen order.
-//! - [`roots`]: [`bisect`], a bracketed root finder.
+//! - [`roots`]: [`bisect`] and [`bisect_rel`], a bracketed root finder
+//!   with an absolute or a relative stop.
 //! - [`ode`]: [`rk4_step`] and [`integrate_rk4`], a fixed-step Runge–Kutta
 //!   stepper for small systems.
 //! - [`stencil`]: the cell-lattice solver of `m u - div(c grad u) = s`, the
@@ -27,4 +28,4 @@ pub mod stencil;
 
 pub use ode::{integrate_rk4, rk4_step, OdeError};
 pub use quadrature::{GaussLegendre, QuadratureError};
-pub use roots::{bisect, RootError};
+pub use roots::{bisect, bisect_rel, RootError};
