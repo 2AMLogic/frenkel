@@ -7,6 +7,12 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `GenerationRate::monotone_in_temperature` (#183), a provided method
+  (default `false`, no claim). The per-cell early-exit bound on the ramp
+  path is used only for a law that declares its rate monotone in `T` at
+  every drive, and the sampled check stays as a guard against a false
+  declaration. Only `ThermochemicalE` declares it (McPherson and Mogul 1998);
+  a `General` law without the declaration now solves every cell.
 - `m7_dbm_screen` example (#192): a 32-run, 100-cell screen of a
   bond-counting growth weight against the library rule, with the reference
   search recorded in the M7 report (section 3.2). The library growth rule is

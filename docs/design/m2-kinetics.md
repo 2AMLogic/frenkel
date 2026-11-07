@@ -513,7 +513,11 @@ by `T_i`. Four cases, chosen once per problem and never silently:
    increasing `E_i`, and the earliest solved time is accepted once no
    unsolved cell can fire before it. That needs a bound
    `Γ_i(t) ≤ Γ̂(t)` for the unsolved cells, and a `General` law declares
-   nothing that gives one. The assumption used: **at every drive of the
+   nothing that gives one by default. The law therefore declares the
+   assumption itself: the provided `GenerationRate::monotone_in_temperature`
+   (default `false`, no claim; #183), which only the thermochemical E model
+   overrides, and the bound is used only for a law that declares it. The
+   assumption declared: **at every drive of the
    stress, the rate is monotone in `T` between the lowest and the highest
    cell temperature** (with bins, below, what is needed is that every
    cell's rate lies between the rates at its own bin's endpoints, which
@@ -552,14 +556,18 @@ by `T_i`. Four cases, chosen once per problem and never silently:
    same smooth law peaked at 420 K keeps the bound, because no cell lies
    above both of its bin's endpoints. All three match the closed form.
 
-   **The setup check is a spot check, not a proof.** It is a necessary
-   condition at the sampled drives. It says nothing about the drives in
-   between. For the E model the argument above covers every drive. A
-   third-party `General` law (the trait default) relies on the spot check
-   alone: one that passes at the sampled drives but breaks the envelope at
-   an intermediate drive would get a silently wrong `t_BD`. Making the
-   bound opt-in through a law declaration, with the spot check kept as a
-   guard against a false declaration, is #183.
+   **The declaration carries the argument; the setup check is a guard.**
+   The setup check is a necessary condition at the sampled drives and says
+   nothing about the drives in between. It is therefore not what makes the
+   bound sound. For the E model the argument above covers every drive, and
+   the model declares it. A `General` law that makes no declaration (the
+   trait default) never uses the bound, so a third-party law cannot get a
+   silently wrong `t_BD` by passing the spot check by accident. A law that
+   declares the property falsely is caught by the spot check where the
+   envelope fails at a sampled drive (the same role the check plays for a
+   false `Arrhenius` claim); a false declaration that also passes it is the
+   declaring author's error. Tested: an undeclared law, and laws that
+   declare falsely and fail the check, do not use the bound (#183).
 
    Measured cost (release build, one thread, the thermochemical test law
    of `tests/integrator_thermal.rs` under a field ramp

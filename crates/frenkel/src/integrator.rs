@@ -180,16 +180,20 @@
 //!   of `ΔH(E)` part-way through a ramp is harmless: at each node the rate
 //!   is monotone, only the direction changes.
 //!
-//!   **What is checked:** [`Problem::with_temperatures`] checks the
-//!   assumption once, at the drives at `t = 0`, at every breakpoint (both
-//!   limits) and at a finite end time, for every cell against its own bin's
-//!   endpoint rates; if it fails there the bound is not used and every cell
-//!   is solved ([`Problem::early_exit`] is `false`). This is a spot check,
-//!   a necessary condition and not a proof. A third-party `General` law
-//!   (the trait default) relies on it: one that passes at the checked
-//!   drives but breaks the envelope at a drive in between gets a silently
-//!   wrong result (an opt-in declaration on the law is issue #183). Design
-//!   note section 5.4 gives the measured cost.
+//!   **What is declared and what is checked:** the bound is used only for a
+//!   law that declares the property,
+//!   [`GenerationRate::monotone_in_temperature`] (default `false`, no
+//!   claim; only the thermochemical E model opts in, with the argument
+//!   above), so the sound case does not rest on sampling. A law without the
+//!   declaration has every cell solved ([`Problem::early_exit`] is
+//!   `false`). For a law that declares it,
+//!   [`Problem::with_temperatures`] also checks the assumption once, at the
+//!   drives at `t = 0`, at every breakpoint (both limits) and at a finite
+//!   end time, for every cell against its own bin's endpoint rates; if it
+//!   fails there the declaration is taken to be false, the bound is not
+//!   used and every cell is solved. That check is a necessary condition and
+//!   not a proof: it is a guard, not the justification. Design note
+//!   section 5.4 gives the measured cost.
 //! - **Per-cell hazards under a state-dependent stress** (issue #180), a
 //!   `General` law and a stress that is both piecewise constant and
 //!   state-dependent ([`Path::PerCellHazards`] again): every event changes
@@ -686,8 +690,11 @@ impl<'a> Problem<'a> {
     /// ("Per-cell temperature"): uniform, weighted shared clock,
     /// [`Path::PerCellHazards`] (piecewise-constant stress) or
     /// [`Path::PerCellTimeChange`] (a ramp). For the last it also checks the
-    /// assumption of the early-exit bound ([`Problem::early_exit`]), which
-    /// costs one rate evaluation per cell per checked drive, once.
+    /// declaration ([`GenerationRate::monotone_in_temperature`]) and the
+    /// assumption of the early-exit bound ([`Problem::early_exit`]); the
+    /// bound is used only if the law declares it and the check passes. The
+    /// check costs one rate evaluation per cell per checked drive, once,
+    /// and none for a law that does not declare.
     ///
     /// The reference `T_ref` of the weighted clock is the stress's
     /// temperature at `t = 0`; for a uniform field it is the field's value.
@@ -750,8 +757,17 @@ impl<'a> Problem<'a> {
                     return Err(IntegratorError::NonUniformTemperature);
                 } else {
                     self.path = Path::PerCellTimeChange;
-                    thermal.early_exit =
-                        envelope_holds(self.law, self.stress, temperatures, min, max, BOUND_BINS);
+                    // The law's declaration carries the soundness argument;
+                    // the spot check guards against a false declaration.
+                    thermal.early_exit = self.law.monotone_in_temperature()
+                        && envelope_holds(
+                            self.law,
+                            self.stress,
+                            temperatures,
+                            min,
+                            max,
+                            BOUND_BINS,
+                        );
                 }
             } else {
                 let mut all_one = true;
@@ -816,20 +832,22 @@ impl<'a> Problem<'a> {
     }
 
     /// True if [`Path::PerCellTimeChange`] solves the cells lazily behind the
-    /// early-exit bound (module documentation, "Per-cell temperature"):
-    /// on every drive checked, every cell's rate was found between the rates
-    /// at the lowest and the highest temperature of its own bound bin.
-    /// `false` on every other path, and when the check failed, in which case
-    /// every cell's root is solved.
+    /// early-exit bound (module documentation, "Per-cell temperature"): the
+    /// law declares [`GenerationRate::monotone_in_temperature`] and, on every
+    /// drive checked, every cell's rate was found between the rates at the
+    /// lowest and the highest temperature of its own bound bin.
+    /// `false` on every other path, for a law that makes no declaration, and
+    /// when the check failed (a false declaration), in which cases every
+    /// cell's root is solved.
     ///
-    /// The check is a spot check at those drives (`t = 0`, the breakpoints
-    /// and a finite end time), a necessary condition and not a proof. The
-    /// results equal those of solving every cell, bit for bit, when the
-    /// envelope holds at **every** drive of the stress. For the shipped
-    /// `General` law, [`crate::kinetics::thermochemical_e::ThermochemicalE`],
-    /// it does (module documentation); a third-party
-    /// [`TemperatureScaling::General`] law that passes the spot check but is
-    /// not monotone in `T` at some drive in between gets a wrong result.
+    /// The results equal those of solving every cell, bit for bit, when the
+    /// envelope holds at **every** drive of the stress. The declaration
+    /// carries that argument: the shipped
+    /// [`crate::kinetics::thermochemical_e::ThermochemicalE`] argues it
+    /// (module documentation). The check at `t = 0`, the breakpoints and a
+    /// finite end time is only a guard against a false declaration, a
+    /// necessary condition and not a proof; a third-party law that declares
+    /// the property wrongly and passes the guard gets a wrong result.
     #[must_use]
     pub fn early_exit(&self) -> bool {
         self.thermal.is_some_and(|t| t.early_exit)
