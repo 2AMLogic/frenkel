@@ -356,6 +356,9 @@ fn residual_time_rises_as_voltage_falls_through_the_m4_circuit() {
         );
         assert!(pw[k] <= v * v / (4.0 * SWEEP_R_S) * (1.0 + 1e-9));
     }
+    // Model classification, not a numeric trend. The direction (hard at the
+    // highest stress voltage, progressive at the lowest) is the published
+    // one: Suñé and Wu, Appl. Phys. Lett. 86, 193502 (2005) [read].
     assert_eq!(regimes[0], frenkel::growth::Regime::Hard);
     assert_eq!(regimes[3], frenkel::growth::Regime::Progressive);
 }
@@ -431,9 +434,15 @@ fn sweep_is_bit_identical_on_1_2_and_8_threads() {
 /// value
 /// `V^2 / (4 R_s)` (Ohm's law, [textbook]). `G_BD` grows monotonically, so
 /// the sampled power rises strictly up to its peak and falls after it. The
-/// analytic peak lies between the samples either side of the sampled one,
-/// and the sampled peak is within 1e-3 of it (the step resolves `G_BD` near
-/// the peak to a few per cent).
+/// analytic peak lies between the samples either side of the sampled one.
+///
+/// Two closed-form checks, with no fitted tolerance. (a) The sampled power
+/// equals `V^2 G_k / (1 + G_k R_s)^2` at the sampled `G_k`. (b) Since
+/// `P(x) = P(1/x)` with `x = G R_s`, the gap to the true peak satisfies
+/// `1 - P_k / P_max <= ((s - 1) / (s + 1))^2`, `s = sqrt(G_{k+1} / G_{k-1})`,
+/// because the peak is bracketed by the neighbours of the sampled maximum.
+/// The `G` step near the peak is about 18 % for `R_s` = 5e4, so the gap is
+/// set by where the samples fall, not by the circuit.
 #[test]
 fn series_resistor_spot_power_peaks_at_the_matched_load() {
     let v = 2.0;
@@ -446,12 +455,24 @@ fn series_resistor_spot_power_peaks_at_the_matched_load() {
         assert!(pw[k..].windows(2).all(|w| w[1] < w[0]), "R_s {r_s}");
         let p_max = v * v / (4.0 * r_s);
         assert!(pw[k] <= p_max * (1.0 + 1e-9), "R_s {r_s}");
-        assert!(rel(pw[k], p_max) < 1e-3, "R_s {r_s}: {} vs {p_max}", pw[k]);
         let g_peak = 1.0 / r_s;
+        let (g_lo, g_k, g_hi) = (
+            tr.samples[k - 1].g_bd,
+            tr.samples[k].g_bd,
+            tr.samples[k + 1].g_bd,
+        );
         assert!(
-            tr.samples[k - 1].g_bd < g_peak && g_peak < tr.samples[k + 1].g_bd,
+            g_lo < g_peak && g_peak < g_hi,
             "R_s {r_s}: G = 1 / R_s not bracketed by the samples around the peak"
         );
+        // (a) the matched-load formula at the sampled G.
+        let p_k = v * v * g_k / (1.0 + g_k * r_s).powi(2);
+        assert!(rel(pw[k], p_k) < 1e-6, "R_s {r_s}: {} vs {p_k}", pw[k]);
+        // (b) the gap to the true peak is bounded by the bracket.
+        let s = (g_hi / g_lo).sqrt();
+        let bound = ((s - 1.0) / (s + 1.0)).powi(2);
+        let gap = 1.0 - pw[k] / p_max;
+        assert!(gap <= bound, "R_s {r_s}: gap {gap} > bound {bound}");
         // The stop is after the peak: growth stops on the falling side.
         assert!(f.index > k, "R_s {r_s}: stop {} before peak {k}", f.index);
     }
