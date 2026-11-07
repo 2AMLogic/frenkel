@@ -471,7 +471,7 @@ integration issue.
 
 `Problem::with_temperatures(&[T_i])` gives each lattice cell a static
 temperature. Cell `i` reads the stress's drive with its temperature replaced
-by `T_i`. Three cases, chosen once per problem and never silently:
+by `T_i`. Four cases, chosen once per problem and never silently:
 
 1. **Uniform `T`, or an `Arrhenius` law.** The rate of cell `i` is
    `h_i g(t)`, with `g` the rate at `T_ref` (the field's value if uniform,
@@ -492,11 +492,83 @@ by `T_i`. Three cases, chosen once per problem and never silently:
    `K` rate evaluations per segment and three `K`-long arrays per sample,
    about 1.1 GB at the `K ≈ 4.7·10⁷` of section 5.2 (estimate); segments are
    few.
-3. **`General` law, non-uniform `T`, and a ramp or a state-dependent
-   stress.** Every instant or every event would change every cell's rate,
-   O(K) per event. Refused with `IntegratorError::NonUniformTemperature`,
-   not approximated. A per-cell time change `τ_i = Γ_i⁻¹(E_i)` for ramps
-   and a lagged update for state-dependent stress are follow-ups.
+3. **`General` law, non-uniform `T`, and a ramp (a stress that is not
+   piecewise constant and not state-dependent): per-cell time change
+   (#173, `Path::PerCellTimeChange`).** The cells are independent, so cell
+   `i` is an inhomogeneous Poisson process with rate
+   `r_i(t) = rate(drive(t) at T_i)` and fires at `τ_i = Γ_i⁻¹(E_i)`,
+   `Γ_i(t) = ∫₀ᵗ r_i`: the random time change of section 5.2, one cell at a
+   time (Gibson and Bruck 2000, as stated in 5.1 and 5.2; the paper itself
+   is still **[unchecked]**, and nothing is taken from it beyond that
+   construction). `Γ_i` is the separable path's composite Gauss–Legendre
+   integral and the root is found by its bracket search and bisection.
+   Events are the order of `(τ_i, i)`. Tested against a closed-form
+   per-cell reference (the E model's `rate ∝ exp(β E)` with `β = p_eff/k_B T`
+   integrates in closed form on a linear field ramp) to 1e-12 relative on
+   event times, `t_BD` and `Q_BD` (measured: 1e-13), including a kinked
+   ramp, a falling field after the kink and censoring at an end time.
+
+   **The early-exit bound (the sizing question).** `K` root solves per
+   sample is too much at `K ≈ 4.7·10⁷`, so the cells are solved lazily in
+   increasing `E_i`, and the earliest solved time is accepted once no
+   unsolved cell can fire before it. That needs a bound
+   `Γ_i(t) ≤ Γ̂(t)` for the unsolved cells, and a `General` law declares
+   nothing that gives one. The assumption used is the one the validity
+   check already makes: **for every drive, the rate is monotone in `T`
+   between the lowest and the highest cell temperature.** For the
+   thermochemical E model it holds for either sign of `ΔH(E)`
+   (`rate ∝ exp(−ΔH(E)/k_B T)`, section 2.1). Then
+   `ĝ(t) = max(rate at T_min, rate at T_max)` bounds every `r_i(t)`, and
+   because the Gauss–Legendre weights are positive, `Γ̂` on the same nodes
+   bounds every `Γ_i`. A cell with `E_i > Γ̂(τ)` cannot fire by `τ`.
+   With one bound for the whole lattice the result is exact but the
+   saving is small for a hot spot: `Γ̂` follows the hottest cell, so
+   every cell whose variate lies below the hottest cell's hazard is
+   solved. The cells are therefore split into `BOUND_BINS = 16` bins of
+   equal width in `T`, each with its own envelope; a candidate time is
+   final when every bin's next unsolved cell is above its bin's bound.
+   Two numerical margins (envelope rate `× (1 + 10⁻¹²)`, candidate time
+   `× (1 + 4·TIME_REL_TOL)`) cover rounding and the root-solve tolerance,
+   so the bound changes the cost and never the result: the events, `t_BD`
+   and `Q_BD` are bit-identical to a sweep of every cell, for 1, 4 and 16
+   bins (tested). The assumption is checked once at `Problem` setup, on
+   the drives at `t = 0`, at each breakpoint (both limits) and at a finite
+   end time, against every cell temperature. If it fails the bound is not
+   used and every cell is solved (`Problem::early_exit` is `false`; tested
+   with a law whose rate peaks inside the temperature range).
+
+   Measured cost (release build, one thread, the thermochemical test law
+   of `tests/integrator_thermal.rs` under a field ramp
+   `E = 6·10⁸ V/m (1 + t / 10 ms)`, hot spot `T = 380 K + s/(1 + r²)` with
+   `s` = 10, 30 and 90 K, 8 samples each; the ignored test
+   `integrator::tests::per_cell_time_change_cost`):
+
+   | `K` | spread | fired / `K` | solved / `K`, 1 bin | solved / `K`, 16 bins |
+   |---|---|---|---|---|
+   | 256 | 10 K | 0.210 | 0.338 | 0.220 |
+   | 256 | 90 K | 0.099 | 0.948 | 0.103 |
+   | 1 536 | 30 K | 0.217 | 0.764 | 0.230 |
+   | 1 536 | 90 K | 0.117 | 1.000 | 0.139 |
+   | 8 192 | 10 K | 0.236 | 0.406 | 0.242 |
+   | 8 192 | 30 K | 0.215 | 0.806 | 0.233 |
+   | 8 192 | 90 K | 0.122 | 1.000 | 0.159 |
+
+   With 16 bins the cells solved are 1.03 to 1.3 times the cells that
+   fire; with one bin a 90 K hot spot solves every cell. One root solve
+   measured 80 to 130 µs (each evaluation of `Γ_i` integrates from `0`,
+   about 60 evaluations per solve). **Estimate** at the size of section
+   5.2 (`K ≈ 4.7·10⁷`, critical fraction `10⁻²` assumed, so about
+   `4.7·10⁵` events): about `6·10⁵` root solves, roughly 60 s per sample on
+   one thread, against about `4.7·10⁷ × 10⁻⁴ s ≈ 1.3 h` for every cell.
+   Memory is one `(E_i, i)` pair per cell, 16 bytes, about 0.75 GB at that
+   `K` (estimate), plus the solved cells. The cost per solve, not the
+   number of solves, is now the lever (an incremental `Γ_i` or a Newton
+   step with `Γ_i′ = r_i`); neither is done here.
+4. **`General` law, non-uniform `T`, and a state-dependent stress.** Every
+   event would change every cell's rate, O(K) per event. Refused with
+   `IntegratorError::NonUniformTemperature`, not approximated. A lagged
+   rate refresh with a tolerance `δ` (exact per-event update at `δ = 0`)
+   is a follow-up, #180 (split from #173: the two cases share no code).
 
 Validity is checked with the lowest and the highest `T_i` in place of the
 drive's temperature, at the same points as before, and each quantity is

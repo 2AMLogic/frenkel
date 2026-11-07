@@ -46,6 +46,16 @@ All notable changes to this project are recorded here. The format follows
   `Arrhenius` law, the new `Path::PerCellHazards` for a `General` law under
   a piecewise-constant stress, and `IntegratorError::NonUniformTemperature`
   otherwise; validity is checked at the lowest and highest cell temperature.
+- Per-cell time change for a ramp under a non-uniform temperature (#173):
+  a `General` law (the thermochemical E model) under a stress that is not
+  piecewise constant and not state-dependent now runs on the new
+  `integrator::Path::PerCellTimeChange` (`Γ_i(τ_i) = E_i` per cell) instead
+  of returning `IntegratorError::NonUniformTemperature`, which remains only
+  for a state-dependent stress (#180). Cells are solved lazily behind an
+  early-exit bound in `BOUND_BINS` temperature bins, under the assumption
+  that the rate is monotone in `T` over the field, checked at setup
+  (`Problem::early_exit`); the result is bit-identical to solving every
+  cell. New constants `BOUND_BINS`, `BOUND_RATE_SLACK`, `BOUND_TIME_SLACK`.
 - Thermochemical E model (#96): McPherson and Mogul (1998) read in full; the
   law's form is the paper's (Eqs. (21), (24), (27)), so rates are unchanged.
   New `thermochemical_e::FIGS_9_10_VALIDITY` (9 to 11 MV/cm, 298 to 398 K,

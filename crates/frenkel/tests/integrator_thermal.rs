@@ -327,14 +327,18 @@ fn per_cell_hazards_match_brute_force_across_a_breakpoint() {
 }
 
 #[test]
-fn general_law_with_a_ramp_or_state_dependent_stress_is_refused() {
+fn general_law_with_a_state_dependent_stress_is_refused_and_a_ramp_is_not() {
     let l = lattice(4, 3);
     let temps = hot_spot(&l);
     let law = thermochemical();
-    let refused = Problem::new(l, NeighbourRule::Face, &law, &Ramp)
+    // A ramp runs on the per-cell time change (#173), behind the bound.
+    let p = Problem::new(l, NeighbourRule::Face, &law, &Ramp)
         .unwrap()
-        .with_temperatures(&temps);
-    assert_eq!(refused.unwrap_err(), IntegratorError::NonUniformTemperature);
+        .with_temperatures(&temps)
+        .unwrap();
+    assert_eq!(p.path(), Path::PerCellTimeChange);
+    assert!(p.early_exit());
+    assert_eq!(p.weights(), None);
     struct Counting;
     impl Stress for Counting {
         fn drive(&self, _t: f64, n: u32) -> Drive {
@@ -358,7 +362,271 @@ fn general_law_with_a_ramp_or_state_dependent_stress_is_refused() {
         .with_temperatures(&warm)
         .unwrap();
     assert_eq!(p.path(), Path::TimeChange);
+    assert!(!p.early_exit());
     assert_eq!(p.reference_temperature(), Some(450.0));
+}
+
+/// A field ramp with one kink: `E = e0 + s0 t` up to `at`, then slope `s1`
+/// (negative allowed: the drive is monotone on each segment), and
+/// `J = 1 + t / at`. Not piecewise constant, not state-dependent.
+struct LinearRamp {
+    e0: f64,
+    s0: f64,
+    s1: f64,
+    at: [f64; 1],
+    end: f64,
+}
+
+impl LinearRamp {
+    fn field(&self, t: f64) -> f64 {
+        if t < self.at[0] {
+            self.e0 + self.s0 * t
+        } else {
+            self.e0 + self.s0 * self.at[0] + self.s1 * (t - self.at[0])
+        }
+    }
+}
+
+impl Stress for LinearRamp {
+    fn drive(&self, t: f64, _: u32) -> Drive {
+        Drive::new(T_REF)
+            .with_field(self.field(t))
+            .with_current_density(1.0 + t / self.at[0])
+    }
+    fn is_piecewise_constant(&self) -> bool {
+        false
+    }
+    fn breakpoints(&self) -> &[f64] {
+        &self.at
+    }
+    fn end_time(&self) -> f64 {
+        self.end
+    }
+}
+
+/// The closed-form firing time of one cell under [`LinearRamp`], from the
+/// thermochemical E model's own form `ΔH(E) = ΔH₀ − p_eff E` (design note
+/// 2.1): at temperature `T` the rate is `R₀ exp(β (E − e0))` with
+/// `β = p_eff / k_B T` (`p_eff / k_B` = 1e-6 K m/V for [`thermochemical`])
+/// and `R₀` the rate at `e0`. On a linear segment of slope `s` the hazard
+/// is `(R₀ / β s) [exp(β (E_b − e0)) − exp(β (E_a − e0))]`, inverted in
+/// closed form. No quadrature and no root solve.
+fn ramp_firing_time(
+    law: &dyn GenerationRate,
+    ramp: &LinearRamp,
+    temperature: f64,
+    e: f64,
+) -> Option<f64> {
+    let beta = 1.0e-6 / temperature;
+    let r0 = law.rate(&Drive::new(temperature).with_field(ramp.e0));
+    let at = ramp.at[0];
+    let x_at = beta * ramp.s0 * at; // β (E(at) − e0)
+    let gamma_at = r0 / (beta * ramp.s0) * x_at.exp_m1();
+    let tau = if e <= gamma_at {
+        (e * beta * ramp.s0 / r0).ln_1p() / (beta * ramp.s0)
+    } else {
+        let rest = e - gamma_at;
+        let arg = rest * beta * ramp.s1 / (r0 * x_at.exp());
+        if arg <= -1.0 {
+            return None; // a falling field whose hazard never reaches e
+        }
+        at + arg.ln_1p() / (beta * ramp.s1)
+    };
+    (tau <= ramp.end).then_some(tau)
+}
+
+/// The per-cell reference: every cell's closed-form firing time, ordered by
+/// `(time, cell)` and fed to the detector until breakdown.
+fn ramp_reference(
+    l: Lattice,
+    law: &dyn GenerationRate,
+    ramp: &LinearRamp,
+    temps: &[f64],
+    sample: u32,
+) -> (Vec<(f64, u32)>, bool) {
+    let mut fire: Vec<(f64, u32)> = (0..l.cell_count())
+        .filter_map(|c| {
+            ramp_firing_time(law, ramp, temps[c as usize], variate(SEED, sample, c)).map(|t| (t, c))
+        })
+        .collect();
+    fire.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut detector = Detector::new(l, NeighbourRule::Face);
+    for (i, &(_, c)) in fire.iter().enumerate() {
+        if detector.add(c) {
+            fire.truncate(i + 1);
+            return (fire, true);
+        }
+    }
+    (fire, false)
+}
+
+fn check_ramp_against_reference(
+    l: Lattice,
+    law: &dyn GenerationRate,
+    ramp: &LinearRamp,
+    temps: &[f64],
+) -> usize {
+    let p = Problem::new(l, NeighbourRule::Face, law, ramp)
+        .unwrap()
+        .with_temperatures(temps)
+        .unwrap();
+    assert_eq!(p.path(), Path::PerCellTimeChange);
+    let mut broken = 0;
+    for sample in 0..25 {
+        let (r, events) = run_sample_with_events(&p, SEED, sample);
+        let (want, broke) = ramp_reference(l, law, ramp, temps, sample);
+        let cells: Vec<u32> = events.iter().map(|e| e.cell).collect();
+        let want_cells: Vec<u32> = want.iter().map(|w| w.1).collect();
+        assert_eq!(cells, want_cells, "sample {sample}");
+        for (ev, w) in events.iter().zip(&want) {
+            assert!(
+                close(ev.time, w.0, 1e-12),
+                "sample {sample}: {} vs {}",
+                ev.time,
+                w.0
+            );
+        }
+        assert_eq!(r.defects as usize, want.len());
+        assert_eq!(r.t_bd.is_some(), broke, "sample {sample}");
+        if let Some(t) = r.t_bd {
+            broken += 1;
+            let w = want.last().unwrap().0;
+            assert!(close(t, w, 1e-12), "sample {sample}: {t} vs {w}");
+            assert_eq!(r.last_defect, Some(want.last().unwrap().1));
+            let at = ramp.at[0];
+            assert!(close(r.q_bd.unwrap(), t + t * t / (2.0 * at), 1e-12));
+        } else {
+            assert_eq!(r.q_bd, None);
+        }
+    }
+    broken
+}
+
+/// The ramp of the per-cell time change: slope `e0 / t_typ`, a kink at
+/// `t_typ / 2` to slope `s1_fraction · s0`, with `t_typ` the median
+/// constant-field `t_BD`.
+fn ramp_for(
+    l: Lattice,
+    law: &dyn GenerationRate,
+    temps: &[f64],
+    s1_fraction: f64,
+    end: f64,
+) -> LinearRamp {
+    let e0 = 6.0e8;
+    let constant = ConstantStress(Drive::new(T_REF).with_field(e0).with_current_density(1.0));
+    let p0 = Problem::new(l, NeighbourRule::Face, law, &constant)
+        .unwrap()
+        .with_temperatures(temps)
+        .unwrap();
+    let t_typ = typical_t_bd(&p0);
+    let s0 = e0 / t_typ;
+    LinearRamp {
+        e0,
+        s0,
+        s1: s1_fraction * s0,
+        at: [0.5 * t_typ],
+        end: end * t_typ,
+    }
+}
+
+#[test]
+fn per_cell_time_change_matches_the_closed_form_reference() {
+    let l = lattice(4, 3);
+    let temps = hot_spot(&l);
+    let law = thermochemical();
+    // Rising after the kink, and falling after it; no end time.
+    for s1 in [2.0, -0.5] {
+        let ramp = ramp_for(l, &law, &temps, s1, f64::INFINITY);
+        assert_eq!(check_ramp_against_reference(l, &law, &ramp, &temps), 25);
+    }
+}
+
+#[test]
+fn per_cell_time_change_censors_at_the_end_time() {
+    let l = lattice(4, 3);
+    let temps = hot_spot(&l);
+    let law = thermochemical();
+    let ramp = ramp_for(l, &law, &temps, 1.0, 0.6);
+    let broken = check_ramp_against_reference(l, &law, &ramp, &temps);
+    assert!(broken > 0 && broken < 25, "{broken} of 25 broke down");
+}
+
+/// A `General` law whose rate peaks at 420 K, so it is not monotone in `T`
+/// over the hot spot: `rate = λ (E / 1e9) exp(−((T − 420 K) / 20 K)²)`.
+/// The bound is refused at setup, every cell is solved, and the result is
+/// still the closed-form one (`Γ_i = c_i (e0 t + s t² / 2)` on a single
+/// linear segment).
+struct Peaked {
+    params: [frenkel::kinetics::NamedParameter; 1],
+}
+
+impl GenerationRate for Peaked {
+    fn name(&self) -> &'static str {
+        "peaked"
+    }
+    fn drive_kind(&self) -> frenkel::kinetics::DriveKind {
+        frenkel::kinetics::DriveKind::Field
+    }
+    fn rate(&self, d: &Drive) -> f64 {
+        d.field.unwrap() / 1.0e9 * (-((d.temperature - 420.0) / 20.0).powi(2)).exp()
+    }
+    fn is_separable(&self) -> bool {
+        true
+    }
+    fn parameters(&self) -> &[frenkel::kinetics::NamedParameter] {
+        &self.params
+    }
+    fn validity(&self) -> frenkel::kinetics::Validity {
+        frenkel::kinetics::Validity::UNBOUNDED
+    }
+}
+
+#[test]
+fn a_law_not_monotone_in_temperature_solves_every_cell_and_still_matches() {
+    let l = lattice(4, 3);
+    let temps = hot_spot(&l);
+    let law = Peaked {
+        params: [frenkel::kinetics::NamedParameter {
+            name: "lambda_ref",
+            parameter: assumed(1.0, "1/s"),
+        }],
+    };
+    assert_eq!(law.temperature_scaling(), TemperatureScaling::General);
+    let (e0, s) = (6.0e8, 6.0e8);
+    let ramp = LinearRamp {
+        e0,
+        s0: s,
+        s1: s,
+        at: [1.0e9],
+        end: f64::INFINITY,
+    };
+    let p = Problem::new(l, NeighbourRule::Face, &law, &ramp)
+        .unwrap()
+        .with_temperatures(&temps)
+        .unwrap();
+    assert_eq!(p.path(), Path::PerCellTimeChange);
+    assert!(!p.early_exit());
+    for sample in 0..10 {
+        let (r, events) = run_sample_with_events(&p, SEED, sample);
+        let mut fire: Vec<(f64, u32)> = (0..l.cell_count())
+            .map(|c| {
+                let k = law.rate(&Drive::new(temps[c as usize]).with_field(1.0e9));
+                let e = variate(SEED, sample, c);
+                // c (e0 t + s t² / 2) = E with c = k / 1e9: the positive root.
+                let (a, b) = (0.5 * s * k / 1.0e9, e0 * k / 1.0e9);
+                (2.0 * e / (b + (b * b + 4.0 * a * e).sqrt()), c)
+            })
+            .collect();
+        fire.sort_unstable_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        let mut detector = Detector::new(l, NeighbourRule::Face);
+        let k = fire.iter().position(|f| detector.add(f.1)).unwrap();
+        assert_eq!(events.len(), k + 1);
+        for (ev, w) in events.iter().zip(&fire) {
+            assert_eq!(ev.cell, w.1);
+            assert!(close(ev.time, w.0, 1e-12), "{} vs {}", ev.time, w.0);
+        }
+        assert!(close(r.t_bd.unwrap(), fire[k].0, 1e-12));
+    }
 }
 
 /// Everything a result carries, as bits.
