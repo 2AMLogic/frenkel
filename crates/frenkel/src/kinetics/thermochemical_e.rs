@@ -3,40 +3,63 @@
 //! Source: J. W. McPherson and H. C. Mogul, "Underlying physics of the
 //! thermochemical E model in describing low-field time-dependent dielectric
 //! breakdown in SiO₂ thin films," J. Appl. Phys. 84, 1513 (1998),
-//! doi:10.1063/1.368217. Design: `docs/design/m2-kinetics.md`, sections 2.1
-//! and 3.
+//! doi:10.1063/1.368217 (key [`MCPHERSON_MOGUL1998`]). Design:
+//! `docs/design/m2-kinetics.md`, sections 2.1 and 3.
 //!
 //! # Verification status
 //!
-//! The full text could not be opened (publisher access refused, no open
-//! copy) when this law was written. Only the abstract was read, so the
-//! citation mark is **\[abstract\]** (`CONTRIBUTING.md`, "Citation marks"). No
-//! equation number and no number is taken from the paper. The equations
-//! below are **\[re-derived\]** from the mechanism the abstract states:
-//! intrinsic defects carry a dipole that couples to the local field, and
-//! this coupling lowers the activation energy of thermal bond breakage. The
-//! abstract also states the two trends the tests check: for one defect type,
-//! the field acceleration parameter `γ` goes as `1/T`, and the activation
-//! energy falls linearly with field.
+//! **\[read\]** (`CONTRIBUTING.md`, "Citation marks"): the full text, pp.
+//! 1513–1523, was read for #96 from a licensed copy. The law was first
+//! written (#23) from the abstract alone, with the equations
+//! \[re-derived\]; the full read confirms that form, so neither the
+//! equations nor the tests changed. Equation numbers below are the paper's.
 //!
 //! # Equations
 //!
 //! A bond breaks thermally over a barrier that the dipole energy in the
-//! local field lowers:
+//! local field lowers. In the paper's notation:
 //!
 //! ```text
-//! ΔH(E_ox)   = ΔH₀ − p₀ E_loc,      E_loc = L E_ox
+//! E_loc  = (1 + L_lor χ) E_ox = ((3 + χ)/3) E_ox     Eqs. (7), (18)
+//! ΔH     = ΔH₀ − p E_loc                             Eq. (21)
+//! k      = ν₀ exp(−(ΔH₀ − a E_ox) / kT),  a = (1 + L_lor χ) p    Eq. (24)
+//! TF     = ln(1/f_c) / k = A₀ exp((ΔH₀ − a E_ox) / kT)            Eqs. (25), (27)
+//! γ(T)   = a / kT                                    Fig. 10; Eq. (38)
+//! ```
+//!
+//! `L_lor` is the paper's Lorentz factor (1/3 for cubic symmetry, "generally
+//! assumed for SiO₂", p. 1515) and `χ` the electric susceptibility (2.9).
+//! The quadratic (induced-dipole) term of Eqs. (19)–(20) is dropped, the
+//! paper bounding it below 1 % of the linear term at 10 MV/cm (Eq. (22)).
+//!
+//! In this crate's notation the same law is
+//!
+//! ```text
+//! ΔH(E_ox)   = ΔH₀ − p₀ L E_ox,     E_loc = L E_ox
 //! TF(E_ox,T) = A exp(ΔH(E_ox) / kT) = A exp(ΔH₀ / kT) exp(−γ E_ox)
 //! γ(T)       = p_eff / kT,          p_eff = p₀ L
 //! ```
 //!
-//! `p₀` is the dipole moment of the bond and `L` is the local-field factor.
-//! For a Lorentz cavity in a dielectric of relative permittivity `κ`,
-//! `L = (2 + κ)/3` \[textbook\]. Whether the paper uses exactly this form is
-//! \[unchecked\], so `L` is a parameter and no relation to `κ` is coded.
+//! so `p₀` is the paper's `p` and `p_eff` its effective dipole moment `a`.
+//! **The parameter `L` here is not the paper's Lorentz factor:** it is the
+//! whole local-field multiplier `1 + L_lor χ`. With `L_lor = 1/3` and
+//! `χ = κ − 1` (the paper's `χ = 2.9` and `ε_r = 3.9`, Eq. (8)) this is
+//! `L = (2 + κ)/3`, the \[textbook\] Lorentz relation, 1.967 for SiO₂.
+//!
+//! The paper's numbers for the Si–Si bond of an oxygen vacancy (Eq. (27),
+//! Figs. 9 and 10) are `ΔH₀ = 1.15 eV` and `a = 7.2 e·Å`, from
+//! `p = 3 (z* e)(1.2 Å)` with `z* ≈ 1` and the factor `(3 + χ)/3` rounded
+//! to 2 (Fig. 10 writes `3·(1.2 e·Å)·2`; unrounded it gives 7.08 e·Å). The
+//! law stores none of them; see "Parameters".
+//!
+//! The paper's disturbed-bond mixing (Eqs. (28)–(44)), in which two or more
+//! defect types give a nearly temperature-independent `γ` and a
+//! field-independent `ΔH`, is not modelled: this law is one defect type,
+//! Eqs. (21)–(27).
 //!
 //! The per-cell rate is `λ = λ_ref · AF` with `AF = TF(E_ref, T_ref) /
-//! TF(E_ox, T)` (note, section 3). The prefactor `A` cancels:
+//! TF(E_ox, T)` (note, section 3). The prefactor `A` (the paper's
+//! `A₀ = ln(1/f_c)/ν₀`) cancels:
 //!
 //! ```text
 //! ln AF = (ΔH₀ − p_eff E_ref) / (k T_ref) − (ΔH₀ − p_eff E_ox) / (k T)
@@ -44,20 +67,29 @@
 //!
 //! `k` is [`crate::constants::BOLTZMANN`].
 //!
+//! # Validity
+//!
+//! By default the law carries only the limits its form imposes
+//! ([`ThermochemicalE::model_validity`]). The range over which the paper
+//! compares the law with data is [`FIGS_9_10_VALIDITY`]: that is the
+//! TDDB data of M. Kimura (IRPS 1997, the paper's Ref. 15) **as reported in
+//! McPherson and Mogul 1998, Figs. 9 and 10**, not an experiment of the
+//! paper's own. Apply it with [`ThermochemicalE::with_validity`]. The paper
+//! states no oxide thickness for those data, so that bound stays unbounded.
+//!
 //! # Parameters
 //!
 //! The law stores no numbers of its own. The caller supplies every
-//! parameter as a [`Parameter`] with its source. With the paper unread, no
-//! value of `ΔH₀`, `p₀` or `L` can be cited from it, so a caller's values
-//! are `Assumed` unless they come from another source that was read.
-//! `λ_ref` and the reference condition are `Assumed` until M6 calibrates
-//! them (note, section 3).
+//! parameter as a [`Parameter`] with its source. A caller using the paper's
+//! values cites them as `Source::Citation(MCPHERSON_MOGUL1998)` (rows in
+//! `docs/data-provenance.md`). `λ_ref` and the reference condition are
+//! `Assumed` until M6 calibrates them (note, section 3).
 //!
 //! # Example
 //!
 //! ```
 //! use frenkel::constants::BOLTZMANN;
-//! use frenkel::kinetics::thermochemical_e::ThermochemicalE;
+//! use frenkel::kinetics::thermochemical_e::{ThermochemicalE, FIGS_9_10_VALIDITY};
 //! use frenkel::kinetics::{Drive, GenerationRate};
 //! use frenkel::parameter::{Parameter, Source};
 //!
@@ -76,11 +108,48 @@
 //! // At the reference condition the rate is lambda_ref.
 //! let at_ref = law.rate(&Drive::new(400.0).with_field(5.0e8));
 //! assert!((at_ref / 1.0e-6 - 1.0).abs() < 1e-12);
+//!
+//! // Flag drives outside the range the paper compared against data.
+//! let law = law.with_validity(FIGS_9_10_VALIDITY);
+//! assert!(law.validity().check(&Drive::new(348.0).with_field(1.0e9)).is_empty());
+//! assert!(!law.validity().check(&Drive::new(348.0).with_field(5.0e8)).is_empty());
 //! ```
 
 use super::{Bounds, Drive, DriveKind, GenerationRate, NamedParameter, Validity};
 use crate::constants::BOLTZMANN;
 use crate::parameter::Parameter;
+
+/// Citation key of McPherson and Mogul, J. Appl. Phys. 84, 1513 (1998).
+pub const MCPHERSON_MOGUL1998: &str = "doi:10.1063/1.368217";
+
+/// The range over which McPherson and Mogul (1998) compare the law with
+/// data: Kimura's TDDB data (M. Kimura, IRPS 1997, p. 190; the paper's
+/// Ref. 15, \[secondhand\]), **as reported in McPherson and Mogul 1998,
+/// Figs. 9 and 10**. The paper states no other tested range and ran no
+/// experiment of its own.
+///
+/// - Field 9 MV/cm to 11 MV/cm (9e8 to 1.1e9 V/m): the three Kimura points
+///   of Fig. 9, read from the figure (±0.2 MV/cm). The model points
+///   plotted beside them fall on `1.15 eV − 7.2 e·Å · E` at 9, 10 and
+///   11 MV/cm, which confirms the reading.
+/// - Temperature 298 K to 398 K: the three Kimura points of Fig. 10, read
+///   from the figure at `1000/T` ≈ 3.37, 2.88 and 2.51 1/K (±0.03, about
+///   ±3 K). The model points there match `7.2 e·Å / kT` at 298, 348 and
+///   398 K. That these are nominal 25, 75 and 125 °C is consistent but
+///   \[unchecked\] (Kimura's paper is not read).
+/// - Oxide thickness: not stated in the paper, so unbounded. This means
+///   "no bound known", not "valid at every thickness".
+///
+/// Voltage and current density are not read by the law and stay unbounded.
+/// The paper's introduction calls `≤ 10 MV/cm` "low field" for the E model
+/// in general; that is a regime label, not a tested range, and is not used.
+pub const FIGS_9_10_VALIDITY: Validity = Validity {
+    field: Bounds::new(Some(9.0e8), Some(1.1e9)),
+    voltage: Bounds::UNBOUNDED,
+    current_density: Bounds::UNBOUNDED,
+    temperature: Bounds::new(Some(298.0), Some(398.0)),
+    oxide_thickness: Bounds::UNBOUNDED,
+};
 
 /// Index, symbol and unit of each parameter, in the order of
 /// [`ThermochemicalE::new`] and [`GenerationRate::parameters`].
@@ -116,16 +185,18 @@ impl ThermochemicalE {
     /// - `temperature_ref` (`T_ref`): reference temperature, K, positive.
     /// - `dh0` (`ΔH₀`): zero-field activation enthalpy of bond breakage, J,
     ///   positive.
-    /// - `p0` (`p₀`): dipole moment of the bond, C m, positive.
+    /// - `p0` (`p₀`): dipole moment of the bond, C m, positive. The paper's
+    ///   `p` (Eqs. (20), (21)).
     /// - `local_field_factor` (`L`): `E_loc = L E_ox`, dimensionless,
-    ///   positive.
+    ///   positive. The paper's whole factor `1 + L_lor χ = (3 + χ)/3`
+    ///   (Eqs. (7), (18)), not its Lorentz factor `L_lor`.
     ///
     /// The unit label of each parameter must be the one given above, so a
     /// value in eV or e·Å is refused rather than silently misread.
     ///
     /// The validity starts as [`ThermochemicalE::model_validity`]; replace it
-    /// with [`ThermochemicalE::with_validity`] once the paper's tested ranges
-    /// are known.
+    /// with [`ThermochemicalE::with_validity`], for example with
+    /// [`FIGS_9_10_VALIDITY`], the range the paper compares against data.
     ///
     /// # Errors
     ///
@@ -186,16 +257,19 @@ impl ThermochemicalE {
         Ok(law)
     }
 
-    /// Replaces the validity limits, for example with the field,
-    /// temperature and oxide-thickness ranges the paper tested.
+    /// Replaces the validity limits, for example with
+    /// [`FIGS_9_10_VALIDITY`] (the field and temperature range of the data
+    /// McPherson and Mogul compare the law with) or with a caller's own
+    /// cited range. The new limits replace the form's own limits of
+    /// [`ThermochemicalE::model_validity`] rather than narrowing them.
     #[must_use]
     pub const fn with_validity(mut self, validity: Validity) -> Self {
         self.validity = validity;
         self
     }
 
-    /// The limits the model's own form imposes, with nothing taken from the
-    /// paper \[re-derived\]:
+    /// The limits the model's own form imposes, with no tested range taken
+    /// from the paper:
     ///
     /// - field `0 ≤ E_ox ≤ ΔH₀ / p_eff`: the law is written for the field
     ///   magnitude, and above the upper limit the lowered barrier
@@ -204,7 +278,7 @@ impl ThermochemicalE {
     /// - temperature `T > 0` (the smallest positive `f64` stands for the
     ///   exclusive limit, since [`Bounds`] are inclusive);
     /// - voltage, current density and oxide thickness unbounded, since the
-    ///   law does not read them and the paper's thickness range is unread.
+    ///   law does not read them and the paper states no thickness range.
     #[must_use]
     pub fn model_validity(&self) -> Validity {
         Validity {
@@ -234,21 +308,24 @@ impl ThermochemicalE {
         self.value(3)
     }
 
-    /// `p_eff = p₀ L`, C m.
+    /// `p_eff = p₀ L`, C m: the paper's effective dipole moment `a`
+    /// (Eq. (24)).
     #[must_use]
     pub fn p_eff(&self) -> f64 {
         self.value(4) * self.value(5)
     }
 
     /// Field acceleration parameter `γ(T) = p_eff / kT`, m/V: the slope of
-    /// `ln AF` against `E_ox` at fixed `T`.
+    /// `ln AF` against `E_ox` at fixed `T` (the paper's Fig. 10; Eq. (38)
+    /// for one defect type).
     #[must_use]
     pub fn gamma(&self, temperature: f64) -> f64 {
         self.p_eff() / (BOLTZMANN.value() * temperature)
     }
 
     /// Effective activation energy `ΔH(E_ox) = ΔH₀ − p_eff E_ox`, J: the
-    /// Arrhenius slope `−k d(ln AF)/d(1/T)` at fixed field.
+    /// Arrhenius slope `−k d(ln AF)/d(1/T)` at fixed field (the paper's
+    /// Eq. (21) and Fig. 9).
     #[must_use]
     pub fn activation_energy(&self, field: f64) -> f64 {
         self.dh0() - self.p_eff() * field
@@ -528,7 +605,7 @@ mod tests {
             flagged(Drive::new(0.0).with_field(1.0e9)),
             [Quantity::Temperature]
         );
-        // Thickness is unbounded until the paper's range is known.
+        // Thickness is unbounded: the paper states no thickness range.
         assert!(v.check_thickness(1.0e-6).is_none());
     }
 
@@ -556,6 +633,79 @@ mod tests {
             v.check_thickness(4.9e-9).map(|o| o.quantity),
             Some(Quantity::OxideThickness)
         );
+    }
+
+    #[test]
+    fn figs_9_10_validity_flags_drives_outside_the_compared_range() {
+        // McPherson and Mogul 1998, Figs. 9 and 10 (Kimura's data as
+        // reported there): 9 to 11 MV/cm, 298 to 398 K, no thickness.
+        let law = law().with_validity(FIGS_9_10_VALIDITY);
+        let v = law.validity();
+        assert_eq!(v, FIGS_9_10_VALIDITY);
+        let flagged = |d: Drive| v.check(&d).iter().map(|o| o.quantity).collect::<Vec<_>>();
+        for (e, t) in [(9.0e8, 298.0), (1.0e9, 348.0), (1.1e9, 398.0)] {
+            assert!(flagged(Drive::new(t).with_field(e)).is_empty(), "{e}, {t}");
+        }
+        // 8.9 MV/cm and 11.1 MV/cm are outside; so is the default 5 MV/cm.
+        for e in [8.9e8, 1.11e9, 5.0e8] {
+            assert_eq!(flagged(Drive::new(348.0).with_field(e)), [Quantity::Field]);
+        }
+        for t in [297.0, 399.0, 413.15] {
+            assert_eq!(
+                flagged(Drive::new(t).with_field(1.0e9)),
+                [Quantity::Temperature]
+            );
+        }
+        // No thickness is stated, so none is flagged.
+        assert!(v.check_thickness(1.0e-9).is_none());
+        assert!(v.check_thickness(1.0e-6).is_none());
+        // Voltage and current density are not bounded.
+        assert_eq!(v.voltage, Bounds::UNBOUNDED);
+        assert_eq!(v.current_density, Bounds::UNBOUNDED);
+    }
+
+    #[test]
+    fn paper_values_reproduce_figs_9_and_10() {
+        // McPherson and Mogul 1998, Eq. (27): dH0 = 1.15 eV and
+        // a = 3 (z* e)(1.2 A) (3 + chi)/3 with z* = 1 and the factor rounded
+        // to 2, so p0 = 3.6 e A and L = 2 give p_eff = 7.2 e A.
+        let e = crate::constants::ELEMENTARY_CHARGE.value();
+        let angstrom = 1.0e-10;
+        let cited = |v: f64, unit: &'static str| {
+            Parameter::new(v, unit, Source::Citation(MCPHERSON_MOGUL1998), None)
+        };
+        let law = ThermochemicalE::new(
+            assumed(LAMBDA_REF, "1/s"),
+            assumed(1.0e9, "V/m"),
+            assumed(348.0, "K"),
+            cited(1.15 * e, "J"),
+            cited(3.6 * e * angstrom, "C m"),
+            cited(2.0, "1"),
+        )
+        .unwrap();
+        assert!(close(law.p_eff(), 7.2 * e * angstrom, 1e-12));
+        // Fig. 9 model line: dH = 1.15 eV - 7.2 e A * E. At 9, 10, 11
+        // MV/cm (1 MV/cm = 1e8 V/m): 0.502, 0.430, 0.358 eV. The model
+        // points of Fig. 9 sit at about 0.50, 0.43 and 0.36 eV.
+        for (field, dh_ev) in [(9.0e8, 0.502), (1.0e9, 0.430), (1.1e9, 0.358)] {
+            assert!(close(law.activation_energy(field) / e, dh_ev, 1e-12));
+        }
+        // Fig. 10 model line: gamma = 7.2 e A / kT. At 298, 348, 398 K this
+        // is about 2.80, 2.40, 2.10 cm/MV, where the model points sit
+        // (read from the figure, +-0.05 cm/MV). 1 cm/MV = 1e-8 m/V.
+        for (t, gamma_cm_per_mv) in [(298.0, 2.80), (348.0, 2.40), (398.0, 2.10)] {
+            let gamma = law.gamma(t) / 1.0e-8;
+            assert!((gamma - gamma_cm_per_mv).abs() < 0.05, "T = {t}: {gamma}");
+        }
+        // Unrounded local-field factor (3 + 2.9)/3 = 1.9667 (Eq. (18),
+        // chi = 2.9): a = 7.08 e A, 1.7 % below the paper's 7.2 e A.
+        let exact = (3.0 + 2.9) / 3.0;
+        assert!(close(3.6 * exact, 7.08, 1e-12));
+        // The form's own field limit dH0 / a = 1.15 / 7.2 V/A = 16 MV/cm
+        // lies above the compared range.
+        let limit = law.model_validity().field.max.unwrap();
+        assert!(close(limit, 1.15 / 7.2 / angstrom, 1e-12));
+        assert!(limit > FIGS_9_10_VALIDITY.field.max.unwrap());
     }
 
     #[test]

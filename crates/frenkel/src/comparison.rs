@@ -27,7 +27,9 @@
 //! The four laws share one sourced number: the power-law exponent `n = 44`
 //! for 2.67 nm SiO₂ at 140 °C (Wu et al. 2002, Fig. 7 caption,
 //! [`power_law::N_REF`]). The E model's `γ` and the 1/E law's `G` have no
-//! sourced value (their papers are \[abstract\]), and the hydrogen-release law
+//! sourced value here (the E model's paper is \[read\] and gives
+//! `a = 7.2 e·Å`, but it is not used, so that every law shares the one
+//! anchor; the 1/E paper is \[abstract\]), and the hydrogen-release law
 //! reads a current density that M2 does not model. So the laws are anchored
 //! by matching their local logarithmic voltage slope at the stress voltage
 //! `V_s` to that number, [`ANCHOR_SLOPE`]:
@@ -59,9 +61,12 @@
 //! Each point is checked with [`Validity::check`](crate::kinetics::Validity::check) at both the stress and the
 //! use drive, and with [`Validity::check_thickness`](crate::kinetics::Validity::check_thickness). A point outside a law's
 //! validity is flagged and still shows its computed value; nothing is clamped
-//! or dropped. Whether a law's bounds were read from its paper is
-//! [`Law::bounds_read`]: for the E model and 1/E they were not, so "no flag"
-//! there means "no bound known", not "valid".
+//! or dropped. Whether a law is checked against bounds read from its paper
+//! is [`Law::bounds_read`]: for the E model and 1/E it is not, so "no flag"
+//! there means "no bound applied", not "valid". (The E model's compared
+//! range is read, [`FIGS_9_10_VALIDITY`](crate::kinetics::thermochemical_e::FIGS_9_10_VALIDITY),
+//! but the anchored law here keeps the form's own limit; see
+//! [`Law::bounds_read`].)
 //!
 //! Every grid and anchor value is a [`Parameter`] with a row in
 //! `docs/data-provenance.md`.
@@ -180,11 +185,20 @@ impl Law {
         }
     }
 
-    /// Whether the law's validity bounds were read from its paper. The E
-    /// model and 1/E ship only the domain of their formula, since their
-    /// papers are \[abstract\] (note, sections 2.1 and 2.2); the power law and
-    /// hydrogen release ship ranges read from \[read\] papers (sections 2.3
-    /// and 2.4).
+    /// Whether the law, as built here, is checked against validity bounds
+    /// read from its paper. The power law and hydrogen release ship ranges
+    /// read from \[read\] papers (note, sections 2.3 and 2.4). The 1/E law
+    /// ships only the domain of its formula (its paper is \[abstract\],
+    /// section 2.2). The E model's paper is \[read\] (section 2.1) and its
+    /// compared range is available as
+    /// [`FIGS_9_10_VALIDITY`](crate::kinetics::thermochemical_e::FIGS_9_10_VALIDITY),
+    /// but the anchored E model of this comparison and of the rating keeps
+    /// [`ThermochemicalE::model_validity`]. That range (9 to 11 MV/cm, 298
+    /// to 398 K) is where the paper compares its own `ΔH₀` and `a` with
+    /// data; the anchored law has a different `p_eff`, and the grid
+    /// (413.15 K) lies outside it everywhere. Whether to flag the anchored
+    /// law against it is a separate decision (#96 leaves the tables
+    /// unchanged), so this is false for the E model.
     #[must_use]
     pub const fn bounds_read(self) -> bool {
         matches!(self, Self::PowerLaw | Self::HydrogenRelease)
