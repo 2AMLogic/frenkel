@@ -1039,7 +1039,7 @@ pub fn fourfold_harmonic(
         if (r.grown.len() as u64) < u64::from(needed) {
             return Err(StatsError::RunTooShort {
                 run,
-                steps: r.steps,
+                grown: r.grown.len(),
                 needed,
             });
         }
@@ -1201,7 +1201,7 @@ pub fn rms_gyration_dimension(
         if (r.grown.len() as u64) < u64::from(needed) {
             return Err(StatsError::RunTooShort {
                 run,
-                steps: r.steps,
+                grown: r.grown.len(),
                 needed,
             });
         }
@@ -1410,6 +1410,9 @@ mod tests {
             grown: vec![id(1, 0), id(2, 0)],
             chosen_field: vec![1.0, 1.0],
             contacts: Vec::new(),
+            path_resistance: Vec::new(),
+            terminal_charge: Vec::new(),
+            energy: None,
         };
         let window = GyrationWindow {
             n_min: 2,

@@ -298,8 +298,8 @@ estimator over the same 16 masses.
    - Every cut-off and sub-window gives a dimension above 1.712. The local
      dimension falls from 1.77 near 35 cells to 1.74 near 700 cells.
    - Extrapolating at the published exponent gives
-     `D_inf = 1.723 ± 0.046`. That agrees with 1.712, but it agrees
-     equally with the full-window 1.752. The drift amplitude
+     `D_inf = 1.723 ± 0.046`. That is consistent with 1.712, but it is
+     equally consistent with the full-window 1.752. The drift amplitude
      `a = 0.16 ± 0.26` is not resolved from zero. With `x` free, the fit
      does not determine `x` (`0.36 ± 2.10`).
    - DLA's own correction does not explain the gap. The published fits
@@ -323,16 +323,25 @@ estimator over the same 16 masses.
    2.5 standard errors from zero, and it does not grow over the window.
    Lattice anisotropy also acts in the other direction: it lowers `D`
    towards 3/2 as clusters grow (Loh, **[read]**), and small clusters are
-   robust to it (Ball et al., **[read]**). It cannot raise `D` by 0.04 here.
-3. **Candidate weight: not tested.** #188 tests it only if causes 1 to 3
-   fail to explain the gap, and they do not fail. Every grown cell is
-   pinned at the origin's voltage, so the "largest face field" of a
-   candidate equals `|u_i - V_origin| / h` on every grown face. Largest,
-   mean and any-face weights are therefore the same rule, the site
-   potential. Only a bond-counting weight (one weight per grown-free face)
-   would differ. It is a plausible source of the larger seed offset above,
-   but no read source says which form reproduces DLA at small sizes. The
-   weight stays #63's rule, and the growth records are unchanged.
+   robust to it (Ball et al., **[read]**). No read source indicates that
+   lattice anisotropy raises `D` at these sizes, and the harmonic does not
+   grow over the window.
+3. **Candidate weight: not tested, deferred to #192.** The gap to
+   off-lattice DLA at equal size is unexplained (cause 1), so the weight
+   is not excluded. Testing it changes the growth rule, which is outside
+   #188's scope control, so it moves to #192. On the ideal-conductor path
+   every grown cell is pinned at the origin's voltage, so the "largest
+   face field" of a candidate equals `|u_i - V_origin| / h` on every
+   grown face. Among face-field rules, largest, mean and any-face weights
+   are then the same rule, the site potential; only a bond-counting (sum)
+   weight (one weight per grown-free face) differs. This equivalence holds
+   only on that path: with a finite channel conductivity (#178) the grown
+   cells are not equipotential and the rules separate. The field magnitude
+   `|grad phi|` at the cell centre, also listed in #188, depends on the
+   free neighbours too and differs as well. A bond-counting weight is a
+   plausible source of the larger seed offset above, but no read source
+   says which form reproduces DLA at small sizes. The weight stays #63's
+   rule, and the growth records are unchanged.
 4. **Boundary-rim distance: ruled out.** The rim (100 cells) is 4.39 mean
    `R_g` at 1000 cells, at least 4 as #188 asks. It is also 1.91 times the
    largest distance any grown cell reached in 64 runs (52.2 cells). #64's
@@ -342,8 +351,10 @@ estimator over the same 16 masses.
 lattice model at 50 to 1000 cells. Off-lattice DLA measured the same way
 would show none of it (1.713). The fit window, the rim and the lattice
 anisotropy do not cause it. Extrapolated with the published exponent, the
-model's dimension (1.723 ± 0.046) agrees with the reference. The test has
-little power, though: it cannot tell 1.712 from 1.752.
+model's dimension (1.723 ± 0.046) is consistent with the reference at a
+resolution that cannot exclude 1.752; agreement is not demonstrated. The
+test has little power: it cannot tell 1.712 from 1.752, and it depends on
+fixing `x` at DLA's 0.33. M7 stays open pending #192.
 `docs/roadmap.md` restates M7's dimension criterion on this basis as a
 written decision.
 
@@ -361,10 +372,13 @@ written decision.
   A bond-based weighting (one weight per grown–free face) is another common
   lattice form; whether the paper of Niemeyer et al. used it is unknown
   here (**[abstract]**). The growth rule is #63's and is out of scope here.
-  Section 3.1 shows that the largest-face rule equals the site-potential
-  rule here, and that the weight was not needed to account for the gap.
-- The extrapolated `D_inf` agrees with the reference within an error of
-  0.046. That is a consistency check, not a measurement of the asymptotic
+  Section 3.1 shows that, among face-field rules, the largest-face rule
+  equals the site-potential rule on the ideal-conductor path only. The
+  gap at equal size is unexplained, so the weight test is deferred to
+  #192.
+- The extrapolated `D_inf` is consistent with the reference within an
+  error of 0.046, which cannot exclude 1.752. That is a consistency check,
+  not a demonstration of agreement or a measurement of the asymptotic
   dimension to the reference's precision.
 - No output of any other simulator is used, and no reference curve is
   digitized: the only reference number is `D_DLA` and its uncertainty.
