@@ -160,3 +160,7 @@ ranges from 0.914 to 0.962 (`β`) and 0.924 to 0.974 (`η`); the test accepts
 `0.95 ± 4σ` with `σ = sqrt(0.95 · 0.05/500)`, i.e. `[0.911, 0.989]`. The
 lowest values are at `n = 10` (0.914 for `β = 2` and `β = 5`): profile
 likelihood bounds are slightly anti-conservative at the smallest samples.
+The 1000-replicate study over Type I and Type II censoring, several censored
+fractions and `n = 10, 30, 100`, with the 95 ± 2 % verdict per cell, is in
+[`reports/m11-coverage.md`](reports/m11-coverage.md); it finds the bounds
+anti-conservative at `n = 10` and under heavy Type II censoring.

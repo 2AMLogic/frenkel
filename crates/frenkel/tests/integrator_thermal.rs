@@ -1489,3 +1489,40 @@ fn closed_form_wrong_on_the_last_segment_is_refused() {
     runs_unchanged(&p.with_cumulative(&right));
     refused_at(&p.with_cumulative(&mixed), T_REF);
 }
+
+/// #217: a finite ramp whose exponent `γ E` spans 500 or more puts the end
+/// probe at a `Γ` (1e200 and above) that no cell can reach, where the fixed
+/// quadrature is worse than `CUMULATIVE_REL_TOL`. The probes are capped, so
+/// the shipped closed form runs (with the bits of `run_sample`) at every
+/// ramp, while the same ramp's closed form at the wrong temperature is still
+/// refused. A uniform field at `T_REF`; `ThermochemicalE` as in the report.
+#[test]
+fn extreme_ramp_closed_form_is_checked_below_the_cap() {
+    let l = lattice(4, 3);
+    let uniform = vec![T_REF; l.cell_count() as usize];
+    let em = thermochemical();
+    for volts in [300.0, 400.0, 500.0, 800.0, 1000.0] {
+        for duration in [1.0, 1.0e6] {
+            let ramp = [
+                Terminal::Driven {
+                    start: 0.0,
+                    end: volts,
+                },
+                Terminal::held(0.0),
+            ];
+            let schedule = Schedule::new(vec![Segment::new(duration, ramp)]).unwrap();
+            let stress = ScheduledStress::new(&schedule, 2.0e-9, T_REF).unwrap();
+            let stress_hot = ScheduledStress::new(&schedule, 2.0e-9, 450.0).unwrap();
+            assert!(stress.end_time().is_finite());
+            let p = Problem::new(l, NeighbourRule::Face, &em, &stress)
+                .unwrap()
+                .with_temperatures(&uniform)
+                .unwrap();
+            assert_eq!(p.path(), Path::TimeChange);
+            let right = stress.thermochemical_e_cumulative(&em);
+            let wrong = stress_hot.thermochemical_e_cumulative(&em);
+            runs_unchanged(&p.with_cumulative(&right));
+            refused_at(&p.with_cumulative(&wrong), T_REF);
+        }
+    }
+}
