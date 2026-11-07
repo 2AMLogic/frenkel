@@ -17,6 +17,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- `field_map` (#167): assembly, solve and field recovery now run through
+  `fieldmap::deterministic` (the one-thread pool helper shared with
+  `multi_electrode_map`), so the map is bit-identical across caller thread counts. On a
+  12 x 12 x 4, `refine = 2` mesh faer's parallel sparse LU gave last-bit
+  differences between 1 and 2 threads. New `FieldMapError::ThreadPool(String)`
+  for a pool that cannot be built. Decision (b) of `docs/design/m3-fields.md`
+  is revised.
 - `StackIv::solve` (#148): the bracketed solves on `V_c` now stop on a
   tolerance relative to the root (`numerics::bisect_rel`, new; `bisect`
   delegates to it with `rtol = 0` and is unchanged), with an absolute floor
