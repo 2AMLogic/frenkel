@@ -10,6 +10,10 @@
 //! - the run without a field, for a uniform field at the reference;
 //! - the weights `(E_i / E_ref)^n · h_T,i` written out from their formula.
 //!
+//! The last tests (issue #207) cover a field map together with the Joule
+//! feedback of #172 and with the state-dependent refresh of #180, against a
+//! brute force that recomputes the temperatures at every event.
+//!
 //! The rate law here is a test stub, `rate = λ (E/E_0)^n exp[(E_a/k)(1/T_0 −
 //! 1/T)]`, not a physics model: the shape of a power law in the field with
 //! an Arrhenius factor, so that it can declare both
@@ -20,8 +24,8 @@
 use frenkel::constants::BOLTZMANN;
 use frenkel::fieldmap::{field_map, FieldMapSpec};
 use frenkel::integrator::{
-    run, run_sample_with_events, variate, ConstantStress, Event, IntegratorError, Path, Problem,
-    SampleResult, Stress,
+    run, run_sample_with_events, variate, ConstantStress, Event, IntegratorError, JouleFeedback,
+    Path, Problem, SampleResult, Stress, StressFailure,
 };
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::thermochemical_e::ThermochemicalE;
@@ -961,6 +965,304 @@ fn field_weighted_runs_are_bit_identical_on_1_2_and_8_threads() {
     for (law, s, path) in cases {
         for seed in [0, 1, u64::MAX] {
             let v = assert_f64_bits_identical_across_threads(|| workload(law, s, path, seed));
+            assert!(v.iter().all(|x| x.is_finite()));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A field map with Joule feedback (#172) and with the state-dependent refresh
+// (#180), issue #207.
+// ---------------------------------------------------------------------------
+
+/// A pure stand-in for the electro-thermal loop: the injected power grows by
+/// 5% per defect and every cell's temperature by 15% of its start value per
+/// `K` defects, `T_i(n) = T_i(0) (1 + 0.15 n / K)`. At zero defects it is the
+/// start field, as `with_joule_feedback` requires.
+struct Joule {
+    start: Vec<f64>,
+}
+
+impl Joule {
+    fn temperatures_at(&self, defects: usize) -> Vec<f64> {
+        let k = self.start.len() as f64;
+        self.start
+            .iter()
+            .map(|t| t * (1.0 + 0.15 * defects as f64 / k))
+            .collect()
+    }
+}
+
+impl JouleFeedback for Joule {
+    fn power(&self, _: &Drive, defects: &[u32]) -> Result<f64, StressFailure> {
+        Ok(1.0e-7 * (1.0 + 0.05 * defects.len() as f64))
+    }
+    fn temperatures(
+        &self,
+        _: &Drive,
+        defects: &[u32],
+        out: &mut [f64],
+    ) -> Result<(), StressFailure> {
+        out.copy_from_slice(&self.temperatures_at(defects.len()));
+        Ok(())
+    }
+}
+
+/// Brute force for the fully coupled case `epsilon_P = 0`: as
+/// [`brute_force`], but the temperature field is recomputed from the defect
+/// set at every event. Returns the cells in event order and `t_BD`.
+fn brute_force_joule(
+    l: Lattice,
+    law: &dyn GenerationRate,
+    drive: Drive,
+    fields: &[Option<f64>],
+    e_ref: f64,
+    joule: &Joule,
+    sample: u32,
+) -> (Vec<u32>, f64) {
+    let mut detector = Detector::new(l, NeighbourRule::Face);
+    let mut left: Vec<Option<f64>> = (0..l.cell_count())
+        .map(|c| fields[c as usize].map(|_| variate(SEED, sample, c)))
+        .collect();
+    let (mut t, mut order) = (0.0_f64, Vec::new());
+    loop {
+        let temps = joule.temperatures_at(order.len());
+        let rates: Vec<f64> = (0..l.cell_count() as usize)
+            .map(|c| {
+                fields[c].map_or(0.0, |e| {
+                    law.rate(&Drive {
+                        field: Some(drive.field.unwrap() * (e / e_ref)),
+                        temperature: temps[c],
+                        ..drive
+                    })
+                })
+            })
+            .collect();
+        let (c, at) = left
+            .iter()
+            .enumerate()
+            .filter_map(|(c, x)| x.filter(|_| rates[c] > 0.0).map(|x| (c, t + x / rates[c])))
+            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+            .expect("a vacant cell with a positive rate");
+        for (i, x) in left.iter_mut().enumerate() {
+            if let Some(x) = x {
+                *x = (*x - rates[i] * (at - t)).max(0.0);
+            }
+        }
+        t = at;
+        left[c] = None;
+        let c = u32::try_from(c).unwrap();
+        order.push(c);
+        if detector.add(c) {
+            return (order, t);
+        }
+    }
+}
+
+/// A map that is `E_ref` on every dielectric cell and `None` on the ridge.
+fn uniform_masked(l: &Lattice) -> Vec<Option<f64>> {
+    field_profile(l).iter().map(|f| f.map(|_| E_REF)).collect()
+}
+
+/// Both call orders of `with_fields` and `with_joule_feedback` against the
+/// brute force and against each other, on `fields`.
+fn check_joule_with_fields(l: Lattice, law: &dyn GenerationRate, fields: &[Option<f64>]) {
+    let c = constant();
+    let joule = Joule {
+        start: temperature_profile(&l),
+    };
+    let base = Problem::new(l, NeighbourRule::Face, law, &c)
+        .unwrap()
+        .with_temperatures(&joule.start)
+        .unwrap();
+    let fields_first = base
+        .with_fields(fields)
+        .unwrap()
+        .with_joule_feedback(&joule, 0.0)
+        .unwrap();
+    let feedback_first = base
+        .with_joule_feedback(&joule, 0.0)
+        .unwrap()
+        .with_fields(fields)
+        .unwrap();
+    for p in [&fields_first, &feedback_first] {
+        assert_eq!(p.path(), Path::PerCellHazards);
+        assert_eq!(p.reference_field(), Some(E_REF));
+    }
+    assert_bit_identical(&fields_first, &feedback_first);
+    for sample in 0..40 {
+        let (r, events) = run_sample_with_events(&fields_first, SEED, sample);
+        let (order, t) = brute_force_joule(l, law, c.0, fields, E_REF, &joule, sample);
+        let cells: Vec<u32> = events.iter().map(|e| e.cell).collect();
+        assert_eq!(cells, order, "sample {sample}");
+        let tr = r.t_bd.unwrap();
+        assert!(close(tr, t, 1e-9), "sample {sample}: {tr} vs {t}");
+        // No event lands on a conductor.
+        assert!(cells.iter().all(|&x| fields[x as usize].is_some()));
+        assert!(events.windows(2).all(|w| w[0].time <= w[1].time));
+    }
+}
+
+#[test]
+fn joule_feedback_with_a_field_map_matches_the_fully_coupled_brute_force() {
+    let l = lattice(4, 3);
+    let non_uniform = field_profile(&l);
+    let uniform = uniform_masked(&l);
+    // PowerLaw law: the feedback still forces per-cell hazards.
+    let power_law = Stub::new(4.0);
+    check_joule_with_fields(l, &power_law, &non_uniform);
+    check_joule_with_fields(l, &power_law, &uniform);
+    // General law, under a conductor-masked non-uniform map and a uniform one.
+    let general = Stub::new(4.0).general();
+    check_joule_with_fields(l, &general, &non_uniform);
+    check_joule_with_fields(l, &general, &uniform);
+}
+
+#[test]
+fn joule_feedback_with_one_dielectric_cell_among_conductors() {
+    // 2 x 2 x 1, every cell a conductor but one: the only cell that can fire
+    // does so first, and that is breakdown.
+    let l = lattice(2, 1);
+    let general = Stub::new(4.0).general();
+    for live in 0..l.cell_count() {
+        let fields: Vec<Option<f64>> = (0..l.cell_count())
+            .map(|c| (c == live).then_some(E_REF))
+            .collect();
+        let c = constant();
+        let joule = Joule {
+            start: temperature_profile(&l),
+        };
+        let p = Problem::new(l, NeighbourRule::Face, &general, &c)
+            .unwrap()
+            .with_temperatures(&joule.start)
+            .unwrap()
+            .with_fields(&fields)
+            .unwrap()
+            .with_joule_feedback(&joule, 0.0)
+            .unwrap();
+        for sample in 0..10 {
+            let (r, events) = run_sample_with_events(&p, SEED, sample);
+            let cells: Vec<u32> = events.iter().map(|e| e.cell).collect();
+            assert_eq!(cells, vec![live], "sample {sample}");
+            let (order, t) = brute_force_joule(l, &general, c.0, &fields, E_REF, &joule, sample);
+            assert_eq!(order, cells);
+            assert!(close(r.t_bd.unwrap(), t, 1e-9));
+        }
+    }
+}
+
+/// A state-dependent stress with a general law, a non-uniform temperature
+/// and a conductor-masked uniform map at `scale E_ref`.
+fn masked_uniform(l: &Lattice, scale: f64) -> Vec<Option<f64>> {
+    uniform_masked(l)
+        .iter()
+        .map(|f| f.map(|e| e * scale))
+        .collect()
+}
+
+#[test]
+fn state_dependent_refresh_with_a_field_map_matches_brute_force() {
+    let l = lattice(4, 3);
+    let temps = temperature_profile(&l);
+    let general = Stub::new(4.0).general();
+    let fb = Feedback {
+        cells: l.cell_count(),
+    };
+    // At E_ref and off it: the map is uniform, so off E_ref every cell sees
+    // the same scaled field, and the stress's own field at t = 0 is E_ref.
+    for scale in [1.0, 0.85, 1.1] {
+        let fields = masked_uniform(&l, scale);
+        let p = Problem::new(l, NeighbourRule::Face, &general, &fb)
+            .unwrap()
+            .with_fields(&fields)
+            .unwrap()
+            .with_temperatures(&temps)
+            .unwrap()
+            .with_refresh_tolerance(0.0)
+            .unwrap();
+        assert_eq!(p.path(), Path::PerCellHazards);
+        check_against_brute_force(&p, &general, &fb, &fields, Some(&temps));
+        // delta > 0: an approximation, so only that the run completes and no
+        // conductor fires.
+        let lagged = p.with_refresh_tolerance(0.05).unwrap();
+        for sample in 0..25 {
+            let (r, events) = run_sample_with_events(&lagged, SEED, sample);
+            assert!(r.t_bd.is_some(), "sample {sample}");
+            assert!(events.iter().all(|e| fields[e.cell as usize].is_some()));
+        }
+    }
+}
+
+fn joule_workload(law: &dyn GenerationRate, eps: f64, seed: u64) -> Vec<f64> {
+    let l = lattice(6, 6);
+    let fields = field_profile(&l);
+    let joule = Joule {
+        start: temperature_profile(&l),
+    };
+    let c = constant();
+    let p = Problem::new(l, NeighbourRule::Face, law, &c)
+        .unwrap()
+        .with_temperatures(&joule.start)
+        .unwrap()
+        .with_fields(&fields)
+        .unwrap()
+        .with_joule_feedback(&joule, eps)
+        .unwrap();
+    let mut out = Vec::new();
+    for r in run(&p, seed, 0, 64).unwrap() {
+        out.extend([
+            f64::from(r.sample),
+            f64::from(r.defects),
+            r.last_defect.map_or(-1.0, f64::from),
+            r.t_bd.unwrap_or(-1.0),
+            r.q_bd.unwrap_or(-1.0),
+        ]);
+    }
+    out
+}
+
+fn refresh_workload(delta: f64, seed: u64) -> Vec<f64> {
+    let l = lattice(6, 6);
+    let fields = masked_uniform(&l, 0.9);
+    let temps = temperature_profile(&l);
+    let general = Stub::new(4.0).general();
+    let fb = Feedback {
+        cells: l.cell_count(),
+    };
+    let p = Problem::new(l, NeighbourRule::Face, &general, &fb)
+        .unwrap()
+        .with_fields(&fields)
+        .unwrap()
+        .with_temperatures(&temps)
+        .unwrap()
+        .with_refresh_tolerance(delta)
+        .unwrap();
+    let mut out = Vec::new();
+    for r in run(&p, seed, 0, 64).unwrap() {
+        out.extend([
+            f64::from(r.sample),
+            f64::from(r.defects),
+            r.last_defect.map_or(-1.0, f64::from),
+            r.t_bd.unwrap_or(-1.0),
+            r.q_bd.unwrap_or(-1.0),
+        ]);
+    }
+    out
+}
+
+#[test]
+fn joule_and_refresh_with_fields_are_bit_identical_on_1_2_and_8_threads() {
+    let power_law = Stub::new(4.0);
+    let general = Stub::new(4.0).general();
+    for seed in [0, 1, u64::MAX] {
+        for eps in [0.0, 0.05] {
+            for law in [&power_law, &general] {
+                let v = assert_f64_bits_identical_across_threads(|| joule_workload(law, eps, seed));
+                assert!(v.iter().all(|x| x.is_finite()));
+            }
+        }
+        for delta in [0.0, 0.05] {
+            let v = assert_f64_bits_identical_across_threads(|| refresh_workload(delta, seed));
             assert!(v.iter().all(|x| x.is_finite()));
         }
     }
