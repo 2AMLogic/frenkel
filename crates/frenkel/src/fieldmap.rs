@@ -64,7 +64,7 @@ use geode_core::assembly::electrostatic::{
 };
 use geode_core::mesh::TetMesh;
 
-use crate::kinetics::{Drive, GenerationRate, MissingDrive};
+use crate::kinetics::{rates_from_drives, Drive, GenerationRate, MissingDrive};
 use crate::lattice::Lattice;
 
 pub mod conducting;
@@ -262,8 +262,10 @@ impl CellFields {
 
     /// The generation rate of each cell, 1/s, `None` for a conductor cell.
     ///
-    /// The integrator that consumes the rates is M2's; this stops at the
-    /// per-cell rates.
+    /// Built by [`rates_from_drives`], the helper
+    /// [`crate::kinetics::cell_rates`] also uses. The M2 integrator reads
+    /// the field map itself, through
+    /// [`crate::integrator::Problem::with_fields`] and [`CellFields::as_slice`].
     ///
     /// # Errors
     ///
@@ -275,14 +277,10 @@ impl CellFields {
         law: &dyn GenerationRate,
         temperature: f64,
     ) -> Result<Vec<Option<f64>>, FieldMapError> {
-        let drives = self.drives_with_voltage(temperature);
-        if let Some(first) = drives.iter().flatten().next() {
-            law.drive_kind().check(first)?;
-        }
-        Ok(drives
-            .iter()
-            .map(|d| d.as_ref().map(|d| law.rate(d)))
-            .collect())
+        Ok(rates_from_drives(
+            law,
+            &self.drives_with_voltage(temperature),
+        )?)
     }
 }
 

@@ -508,12 +508,49 @@ weights are recomputed per sample by the same formula (so `Problem` stays a
 sort of the keys), and ties break by `(key, cell)`; the chain is bit-identical on 1, 2 and 8
 threads (`tests/integrator_thermal_determinism.rs`).
 
-Per-cell **fields** (M3, `FieldScaling::PowerLaw`) would enter the same
-weight slot as `h_i = h_E,i · h_T,i`; the integrator does not read a field
-map yet, so only the temperature weight exists. Joule-power feedback, which
-makes `T_i` depend on the defects and so changes every weight at every
-event, is out of scope here (`docs/design/m5-thermal.md`, "Coupling to the
-rate laws").
+Per-cell fields enter the same weight slot (section 5.5). Joule-power
+feedback, which makes `T_i` depend on the defects and so changes every
+weight at every event, is out of scope here (`docs/design/m5-thermal.md`,
+"Coupling to the rate laws").
+
+### 5.5 Per-cell field (#174)
+
+`Problem::with_fields(&[Option<E_i>])` takes the `as_slice()` of a field map
+(`fieldmap::CellFields` or `MultiElectrodeMap`), `None` for a conductor
+cell. A map of a linear electrostatic problem scales with the applied
+voltage, so it is read as the field at the stress's field at `t = 0`,
+`E_ref`, and cell `i` reads the stress's drive with its field `E(t)`
+replaced by `E(t) · E_i / E_ref`: only the voltage scale varies in time, not
+the shape (M3, `docs/design/m3-fields.md`, "Decision"). The cases follow
+section 5.4:
+
+1. **Uniform dielectric field `E_u`.** Every dielectric cell shares the
+   clock, which reads the field `E(t) · E_u / E_ref`. For `E_u = E_ref` the
+   factor is exactly `1` and, without conductors, the result is
+   bit-identical to the run without a map (tested). Any law.
+2. **Non-uniform field, a separable law declaring
+   `FieldScaling::PowerLaw { n }`.** `rate(c·E) = c^n rate(E)`, so cell `i`
+   has rate `h_E,i g(t)` with `h_E,i = (E_i / E_ref)^n`. With a temperature
+   field the weight is `h_i = h_E,i · h_T,i`, both factors computed by one
+   function inside each key (no stored array; issue #177's pattern), and
+   the key is `E_i / h_i` as in 5.4. Every dielectric weight must be a
+   positive finite `f64` (`FieldWeightOutOfRange` otherwise), checked
+   whichever of the two maps is set last.
+3. **Conductor cells** have `h_E,i = 0`: key `+∞`, never fire, never
+   counted as defects. A detector path through a conductor is therefore
+   never a breakdown at finite time; joining floating conductors to the
+   percolation is M4's.
+4. **Non-uniform field, a `General` law** (the thermochemical E and 1/E
+   models, whose ratio `rate(cE)/rate(E)` depends on `E`, and every
+   voltage-driven law). `Path::PerCellHazards` of 5.4 case 2, with each
+   cell reading its own field and temperature, under a piecewise-constant
+   stress that is not state-dependent; refused with
+   `IntegratorError::NonUniformField` otherwise (5.4 case 3).
+
+Validity is checked with the drive's field scaled by the lowest and highest
+`E_i / E_ref`, at the same points as before. One helper,
+`kinetics::rates_from_drives`, turns per-cell drives into per-cell rates
+for `kinetics::cell_rates` and both field maps' `rates`.
 
 ## 6. Stress modes
 

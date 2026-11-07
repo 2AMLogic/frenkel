@@ -101,7 +101,7 @@ use super::conductors::{
 use super::{
     check_mesh_size, deterministic, lattice_mesh, magnitude, CellFields, FieldMapError, LatticeMesh,
 };
-use crate::kinetics::{Drive, DriveKind, GenerationRate};
+use crate::kinetics::{rates_from_drives, Drive, DriveKind, GenerationRate};
 use crate::lattice::Lattice;
 
 /// What to solve: the lattice, the permittivity of each layer, the mesh
@@ -338,14 +338,7 @@ impl MultiElectrodeMap {
         if matches!(kind, DriveKind::Voltage | DriveKind::VoltageAndCurrent) {
             return Err(MultiElectrodeError::NoStackVoltage);
         }
-        let drives = self.drives(temperature);
-        if let Some(first) = drives.iter().flatten().next() {
-            kind.check(first).map_err(FieldMapError::from)?;
-        }
-        Ok(drives
-            .iter()
-            .map(|d| d.as_ref().map(|d| law.rate(d)))
-            .collect())
+        rates_from_drives(law, &self.drives(temperature)).map_err(|m| FieldMapError::from(m).into())
     }
 }
 
