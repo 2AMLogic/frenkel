@@ -57,6 +57,13 @@ All notable changes to this project are recorded here. The format follows
   read-back check of each floating charge. `MultiElectrodeMap::rates` feeds
   the cell fields to a field-driven `GenerationRate` and refuses a
   voltage-driven law.
+- `frenkel::fieldmap::conducting` (M3, #58): a broken path of finite
+  conductivity. `conducting_map` solves `div(sigma grad phi) = 0` with a
+  per-cell conductivity (channel and dielectric leak are both inputs) through
+  the same `geode-fem` assembly and lattice-aligned mesh as `field_map`, and
+  returns the potential along a path, the cell fields, the current into each
+  electrode, and a `CellFields` for `GenerationRate`. Design note:
+  `docs/design/m3-conducting-path.md`.
 - `kinetics::FieldScaling` and the provided `GenerationRate::field_scaling`:
   the per-cell scaling statement, default `General`.
 - `frenkel::rating` (M2, #71): voltage rating for a bounded stress budget.
