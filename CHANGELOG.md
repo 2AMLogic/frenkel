@@ -11,6 +11,13 @@ All notable changes to this project are recorded here. The format follows
   1000-replicate coverage study of the Weibull 95 % bounds under Type I and
   Type II censoring, with the report `docs/reports/m11-coverage.md`. Bounds
   fall below 95 ± 2 % at `n = 10` and under heavy Type II censoring.
+- `stress::PulsedStress` (#213, M9): a unipolar square-wave stress with
+  period, duty cycle, on and off voltages, and a finite horizon. Every edge
+  is an exact breakpoint (`k P`, `k P + D P`, no accumulated error); a
+  closed-form `Γ` is provided for separable laws. With a zero off rate the
+  time to failure is the constant-voltage value times `1 / D`
+  (McPherson 2023, Eq. 20 first factor, citation `[read]`). The
+  frequency term and recovery kinetics are not built.
 - `frenkel-cli run input.toml` (#211): a versioned (`schema_version = 1`) TOML
   input for the M1 sections (`[lattice]` + `[percolation]`, `[weibull]`),
   `summary.json` with per-parameter provenance (`user`, `citation`,
