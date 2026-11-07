@@ -505,6 +505,18 @@ comparison. That is a hypothesis to be tested against the papers, not a result.
 `Validity` (section 4) is how an extrapolation outside a law's published range
 is reported, not silently computed.
 
+Outcome (#31, [`docs/reports/m2-model-comparison.md`](../reports/m2-model-comparison.md),
+`frenkel::comparison`). With every law anchored to the one sourced slope,
+`d ln λ / d ln V = 44` at the stress voltage (Wu et al. 2002), the
+hypothesis held on the whole grid (2.67 nm, 140 °C, stress 3.0 to 4.5 V,
+use 1.0 to 2.5 V): the E model gives the shortest `t_use / t_stress`, 1/E
+the longest and the power law between, from 0.6 decades apart near the
+stress voltage to 52 decades at 4.5 V to 1.0 V. Hydrogen release with an
+assumed `J ∝ V^6` coincides with the power law. Because the slopes are
+matched, the spread is the functional form alone. This compares forms under
+one anchor; it is not a test against data, and the E-model and 1/E bounds
+are unread, so their lack of flags means no bound is known.
+
 ## 8. Implementation issues
 
 Implementation work is filed on the issue tracker with titles beginning `M2: `
