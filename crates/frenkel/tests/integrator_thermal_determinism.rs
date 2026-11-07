@@ -16,14 +16,16 @@
 //! ordering rule is involved. Every constant is illustrative and `assumed`
 //! (`docs/data-provenance.md`, "thermal coupling test inputs").
 
+mod common;
+
+use common::{lattice_with, p};
 use frenkel::constants::BOLTZMANN;
 use frenkel::integrator::{run, ConstantStress, Path, Problem, Stress};
 use frenkel::kinetics::power_law::PowerLaw;
 use frenkel::kinetics::thermochemical_e::ThermochemicalE;
 use frenkel::kinetics::{Drive, GenerationRate};
-use frenkel::lattice::{Lattice, NeighbourRule};
+use frenkel::lattice::NeighbourRule;
 use frenkel::numerics::stencil::Grid;
-use frenkel::parameter::{Parameter, Source};
 use frenkel::testing::assert_f64_bits_identical_across_threads;
 use frenkel::thermal::coupling::LatticeOnGrid;
 use frenkel::thermal::field::{Cell, HeatField, Material};
@@ -32,15 +34,6 @@ const A0: f64 = 0.5e-9;
 const SIDE: u32 = 6;
 const SAMPLES: u64 = 256;
 const SEEDS: [u64; 3] = [0, 1, u64::MAX];
-
-fn assumed(v: f64, unit: &'static str) -> Parameter {
-    Parameter::new(v, unit, Source::Assumed, None)
-}
-
-fn lattice() -> Lattice {
-    let s = f64::from(SIDE) * A0;
-    Lattice::from_parameters(assumed(A0, "m"), assumed(s * s, "m^2"), assumed(s, "m")).unwrap()
-}
 
 /// Steady temperatures of the lattice cells with `power` (W) in a central
 /// cell, the electrode planes held at 400 K.
@@ -58,11 +51,11 @@ fn temperatures(power: f64) -> Vec<f64> {
             }
         })
         .collect();
-    let film = Material::new(assumed(1.4, "W/(m K)"), assumed(2.0e6, "J/(m^3 K)")).unwrap();
+    let film = Material::new(p(1.4, "W/(m K)"), p(2.0e6, "J/(m^3 K)")).unwrap();
     let heat = HeatField::new(grid, vec![film], cells).unwrap();
-    let map = LatticeOnGrid::new(lattice(), &heat, 1).unwrap();
+    let map = LatticeOnGrid::new(lattice_with(A0, SIDE, SIDE), &heat, 1).unwrap();
     let c = SIDE / 2;
-    let centre = map.grid_index(lattice().index(c, c, c).unwrap());
+    let centre = map.grid_index(lattice_with(A0, SIDE, SIDE).index(c, c, c).unwrap());
     let t = heat
         .steady(&heat.point_source(centre, power).unwrap())
         .unwrap();
@@ -81,10 +74,15 @@ fn workload_n(
     samples: u64,
 ) -> Vec<f64> {
     let temps = temperatures(1.0e-7);
-    let p = Problem::new(lattice(), NeighbourRule::Face, law, stress)
-        .unwrap()
-        .with_temperatures(&temps)
-        .unwrap();
+    let p = Problem::new(
+        lattice_with(A0, SIDE, SIDE),
+        NeighbourRule::Face,
+        law,
+        stress,
+    )
+    .unwrap()
+    .with_temperatures(&temps)
+    .unwrap();
     assert_eq!(p.path(), path);
     let mut out: Vec<f64> = temps.clone();
     out.extend(p.weights().unwrap_or_default());
@@ -123,7 +121,9 @@ struct Feedback;
 impl Stress for Feedback {
     fn drive(&self, _t: f64, n: u32) -> Drive {
         Drive::new(400.0)
-            .with_voltage(3.4 + 0.4 * f64::from(n) / f64::from(lattice().cell_count()))
+            .with_voltage(
+                3.4 + 0.4 * f64::from(n) / f64::from(lattice_with(A0, SIDE, SIDE).cell_count()),
+            )
             .with_current_density(1.0)
     }
     fn is_state_dependent(&self) -> bool {
@@ -148,12 +148,12 @@ fn weighted_next_reaction_path_is_bit_identical_on_1_2_and_8_threads() {
 fn thermochemical() -> ThermochemicalE {
     let k = BOLTZMANN.value();
     ThermochemicalE::new(
-        assumed(1.0, "1/s"),
-        assumed(5.0e8, "V/m"),
-        assumed(400.0, "K"),
-        assumed(k * 2.0e4, "J"),
-        assumed(k * 1.0e-6, "C m"),
-        assumed(1.0, "1"),
+        p(1.0, "1/s"),
+        p(5.0e8, "V/m"),
+        p(400.0, "K"),
+        p(k * 2.0e4, "J"),
+        p(k * 1.0e-6, "C m"),
+        p(1.0, "1"),
     )
     .unwrap()
 }
@@ -218,12 +218,17 @@ impl Stress for FieldFeedback {
 fn feedback_workload(delta: f64, seed: u64) -> Vec<f64> {
     let law = thermochemical();
     let temps = temperatures(1.0e-7);
-    let p = Problem::new(lattice(), NeighbourRule::Face, &law, &FieldFeedback)
-        .unwrap()
-        .with_temperatures(&temps)
-        .unwrap()
-        .with_refresh_tolerance(delta)
-        .unwrap();
+    let p = Problem::new(
+        lattice_with(A0, SIDE, SIDE),
+        NeighbourRule::Face,
+        &law,
+        &FieldFeedback,
+    )
+    .unwrap()
+    .with_temperatures(&temps)
+    .unwrap()
+    .with_refresh_tolerance(delta)
+    .unwrap();
     assert_eq!(p.path(), Path::PerCellHazards);
     let mut out = Vec::new();
     for r in run(&p, seed, 0, 32).unwrap() {

@@ -16,14 +16,16 @@
 //! at a 95 % Wilson interval. Inputs are `assumed`
 //! (`docs/data-provenance.md`, "M3 edge localisation inputs").
 
+mod common;
+
+use common::lattice;
 use frenkel::dbm_stats::{Proportion, Z_95};
 use frenkel::fieldmap::{field_map, FieldMapSpec};
 use frenkel::integrator::{run_sample_with_events, ConstantStress, Problem};
 use frenkel::kinetics::{
     Bounds, Drive, DriveKind, FieldScaling, GenerationRate, NamedParameter, Validity,
 };
-use frenkel::lattice::{Lattice, NeighbourRule};
-use frenkel::parameter::{Parameter, Source};
+use frenkel::lattice::NeighbourRule;
 use frenkel::rng::run_samples;
 use frenkel::testing::assert_identical_across_threads;
 use frenkel::testing::DEFAULT_THREAD_COUNTS;
@@ -37,23 +39,9 @@ const E_REF: f64 = 5.0e8;
 const SEED: u64 = 210_001;
 const RUNS: u64 = 4000;
 
-fn assumed(v: f64, unit: &'static str) -> Parameter {
-    Parameter::new(v, unit, Source::Assumed, None)
-}
-
-fn lattice() -> Lattice {
-    let a0 = 1.0e-9;
-    let s = f64::from(SIDE) * a0;
-    Lattice::from_parameters(
-        assumed(a0, "m"),
-        assumed(s * s, "m^2"),
-        assumed(f64::from(LAYERS) * a0, "m"),
-    )
-    .unwrap()
-}
-
 fn spec(recessed: bool) -> FieldMapSpec {
-    let spec = FieldMapSpec::new(lattice(), vec![3.9; LAYERS as usize], 1.0).with_refine(1);
+    let spec =
+        FieldMapSpec::new(lattice(SIDE, LAYERS), vec![3.9; LAYERS as usize], 1.0).with_refine(1);
     if recessed {
         spec.with_recess(
             (0..SIDE * SIDE)
@@ -105,7 +93,7 @@ fn first_defects(spec: &FieldMapSpec) -> Vec<u32> {
     let map = field_map(spec).unwrap();
     let law = PowerStub { exponent: EXPONENT };
     let stress = ConstantStress(Drive::new(300.0).with_field(E_REF));
-    let problem = Problem::new(lattice(), NeighbourRule::Face, &law, &stress)
+    let problem = Problem::new(lattice(SIDE, LAYERS), NeighbourRule::Face, &law, &stress)
         .unwrap()
         .with_fields(map.as_slice())
         .unwrap();
@@ -120,7 +108,7 @@ fn first_defects(spec: &FieldMapSpec) -> Vec<u32> {
 /// own cell fields (`None` cells are conductor, weight 0). R is `x >= STEP`.
 fn predicted(spec: &FieldMapSpec, exponent: f64) -> f64 {
     let map = field_map(spec).unwrap();
-    let l = lattice();
+    let l = lattice(SIDE, LAYERS);
     let (mut region, mut all) = (0.0, 0.0);
     for c in 0..l.cell_count() {
         if let Some(e) = map.get(c) {
@@ -135,7 +123,7 @@ fn predicted(spec: &FieldMapSpec, exponent: f64) -> f64 {
 }
 
 fn observed(cells: &[u32]) -> Proportion {
-    let l = lattice();
+    let l = lattice(SIDE, LAYERS);
     Proportion {
         successes: cells.iter().filter(|&&c| l.coords(c).0 >= STEP).count() as u64,
         trials: cells.len() as u64,

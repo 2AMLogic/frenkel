@@ -21,11 +21,14 @@
 //! constant, field profile and stress is illustrative and `assumed`
 //! (`docs/data-provenance.md`, "field weight test inputs").
 
+mod common;
+
+use common::{lattice_with, p, result_bits};
 use frenkel::constants::BOLTZMANN;
 use frenkel::fieldmap::{field_map, FieldMapSpec};
 use frenkel::integrator::{
-    run, run_sample_with_events, variate, ConstantStress, Event, IntegratorError, JouleFeedback,
-    Path, Problem, SampleResult, Stress, StressFailure,
+    run, run_sample_with_events, variate, ConstantStress, IntegratorError, JouleFeedback, Path,
+    Problem, Stress, StressFailure,
 };
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::thermochemical_e::ThermochemicalE;
@@ -34,7 +37,6 @@ use frenkel::kinetics::{
     TemperatureScaling, Validity,
 };
 use frenkel::lattice::{Lattice, NeighbourRule};
-use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation::Detector;
 use frenkel::testing::assert_f64_bits_identical_across_threads;
 
@@ -43,20 +45,6 @@ const T_REF: f64 = 400.0;
 /// The stress's field at `t = 0`, V/m: `E_ref` of every map here.
 const E_REF: f64 = 1.0e9;
 const SEED: u64 = 47;
-
-fn assumed(v: f64, unit: &'static str) -> Parameter {
-    Parameter::new(v, unit, Source::Assumed, None)
-}
-
-fn lattice(side: u32, layers: u32) -> Lattice {
-    let s = f64::from(side) * A0;
-    Lattice::from_parameters(
-        assumed(A0, "m"),
-        assumed(s * s, "m^2"),
-        assumed(f64::from(layers) * A0, "m"),
-    )
-    .unwrap()
-}
 
 /// The test stub: `λ (E/E_0)^n exp[(E_a/k)(1/T_0 − 1/T)]`, field-driven and
 /// separable. `general` drops both scaling declarations (same rates).
@@ -75,7 +63,7 @@ impl Stub {
             general: false,
             params: [NamedParameter {
                 name: "lambda_ref",
-                parameter: assumed(1.0, "1/s"),
+                parameter: p(1.0, "1/s"),
             }],
         }
     }
@@ -133,12 +121,12 @@ impl GenerationRate for Stub {
 fn thermochemical() -> ThermochemicalE {
     let k = BOLTZMANN.value();
     ThermochemicalE::new(
-        assumed(1.0, "1/s"),
-        assumed(5.0e8, "V/m"),
-        assumed(400.0, "K"),
-        assumed(k * 2.0e4, "J"),
-        assumed(k * 1.0e-6, "C m"),
-        assumed(1.0, "1"),
+        p(1.0, "1/s"),
+        p(5.0e8, "V/m"),
+        p(400.0, "K"),
+        p(k * 2.0e4, "J"),
+        p(k * 1.0e-6, "C m"),
+        p(1.0, "1"),
     )
     .unwrap()
 }
@@ -349,36 +337,22 @@ fn typical_t_bd(p: &Problem<'_>) -> f64 {
     t[t.len() / 2]
 }
 
-/// Everything a result carries, as bits.
-fn bits(r: &SampleResult, events: &[Event]) -> Vec<u64> {
-    let mut v = vec![
-        u64::from(r.sample),
-        r.t_bd.map_or(u64::MAX, f64::to_bits),
-        r.q_bd.map_or(u64::MAX, f64::to_bits),
-        u64::from(r.defects),
-        r.last_defect.map_or(u64::MAX, u64::from),
-    ];
-    v.extend(r.out_of_range.iter().map(|o| o.value.to_bits()));
-    v.extend(
-        events
-            .iter()
-            .flat_map(|e| [e.time.to_bits(), u64::from(e.cell)]),
-    );
-    v
-}
-
 fn assert_bit_identical(a: &Problem<'_>, b: &Problem<'_>) {
     for sample in 0..40 {
         let (ra, ea) = run_sample_with_events(a, SEED, sample);
         let (rb, eb) = run_sample_with_events(b, SEED, sample);
-        assert_eq!(bits(&ra, &ea), bits(&rb, &eb), "sample {sample}");
+        assert_eq!(
+            result_bits(&ra, &ea),
+            result_bits(&rb, &eb),
+            "sample {sample}"
+        );
         assert_eq!(ra.out_of_range, rb.out_of_range);
     }
 }
 
 #[test]
 fn uniform_field_at_the_reference_is_bit_identical_to_no_field() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let k = l.cell_count() as usize;
     let face = NeighbourRule::Face;
     let uniform = vec![Some(E_REF); k];
@@ -453,7 +427,7 @@ fn uniform_field_at_the_reference_is_bit_identical_to_no_field() {
 
 #[test]
 fn weights_are_the_field_weight_times_the_temperature_weight() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let fields = field_profile(&l);
     let temps = temperature_profile(&l);
     let stub = Stub::new(4.0);
@@ -487,7 +461,7 @@ fn weights_are_the_field_weight_times_the_temperature_weight() {
 
 #[test]
 fn power_law_field_matches_brute_force_on_both_shared_clock_paths() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let fields = field_profile(&l);
     let temps = temperature_profile(&l);
     let stub = Stub::new(4.0);
@@ -523,7 +497,7 @@ fn power_law_field_matches_brute_force_on_both_shared_clock_paths() {
 
 #[test]
 fn general_field_law_takes_per_cell_hazards_or_is_refused() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let fields = field_profile(&l);
     let temps = temperature_profile(&l);
     let em = thermochemical();
@@ -609,7 +583,7 @@ fn general_field_law_takes_per_cell_hazards_or_is_refused() {
 
 #[test]
 fn uniform_field_off_the_reference_equals_the_run_at_that_field() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let k = l.cell_count() as usize;
     let em = thermochemical();
     let stub = Stub::new(4.0);
@@ -648,7 +622,7 @@ fn uniform_field_off_the_reference_equals_the_run_at_that_field() {
 /// conductor cell can never fire on that path.
 #[test]
 fn per_cell_time_change_takes_only_a_no_op_field_map() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let k = l.cell_count() as usize;
     let face = NeighbourRule::Face;
     let temps = temperature_profile(&l);
@@ -746,9 +720,9 @@ fn conductor_cells_never_fire_and_are_not_defects() {
     let a0 = 1.0e-9;
     let side = f64::from(n) * a0;
     let lat = Lattice::from_parameters(
-        assumed(a0, "m"),
-        assumed(side * side, "m^2"),
-        assumed(f64::from(layers) * a0, "m"),
+        p(a0, "m"),
+        p(side * side, "m^2"),
+        p(f64::from(layers) * a0, "m"),
     )
     .unwrap();
     let recess = (0..n * n).map(|c| u32::from(c % n >= 3)).collect();
@@ -824,7 +798,7 @@ fn conductor_cells_never_fire_and_are_not_defects() {
 
 #[test]
 fn fields_outside_validity_are_reported_at_their_extremes() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let fields = field_profile(&l); // 0.7 E_ref to 1.1 E_ref on this lattice
     let stub = Stub::new(4.0);
     let c = constant();
@@ -849,7 +823,7 @@ fn fields_outside_validity_are_reported_at_their_extremes() {
 
 #[test]
 fn bad_fields_are_typed_errors() {
-    let l = lattice(3, 2);
+    let l = lattice_with(A0, 3, 2);
     let k = l.cell_count() as usize;
     let stub = Stub::new(4.0);
     let c = constant();
@@ -928,7 +902,7 @@ fn bad_fields_are_typed_errors() {
 }
 
 fn workload(law: &dyn GenerationRate, stress: &dyn Stress, path: Path, seed: u64) -> Vec<f64> {
-    let l = lattice(6, 6);
+    let l = lattice_with(A0, 6, 6);
     let fields = field_profile(&l);
     let temps = temperature_profile(&l);
     let p = Problem::new(l, NeighbourRule::Face, law, stress)
@@ -1105,7 +1079,7 @@ fn check_joule_with_fields(l: Lattice, law: &dyn GenerationRate, fields: &[Optio
 
 #[test]
 fn joule_feedback_with_a_field_map_matches_the_fully_coupled_brute_force() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let non_uniform = field_profile(&l);
     let uniform = uniform_masked(&l);
     // PowerLaw law: the feedback still forces per-cell hazards.
@@ -1122,7 +1096,7 @@ fn joule_feedback_with_a_field_map_matches_the_fully_coupled_brute_force() {
 fn joule_feedback_with_one_dielectric_cell_among_conductors() {
     // 2 x 2 x 1, every cell a conductor but one: the only cell that can fire
     // does so first, and that is breakdown.
-    let l = lattice(2, 1);
+    let l = lattice_with(A0, 2, 1);
     let general = Stub::new(4.0).general();
     for live in 0..l.cell_count() {
         let fields: Vec<Option<f64>> = (0..l.cell_count())
@@ -1162,7 +1136,7 @@ fn masked_uniform(l: &Lattice, scale: f64) -> Vec<Option<f64>> {
 
 #[test]
 fn state_dependent_refresh_with_a_field_map_matches_brute_force() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let temps = temperature_profile(&l);
     let general = Stub::new(4.0).general();
     let fb = Feedback {
@@ -1194,7 +1168,7 @@ fn state_dependent_refresh_with_a_field_map_matches_brute_force() {
 }
 
 fn joule_workload(law: &dyn GenerationRate, eps: f64, seed: u64) -> Vec<f64> {
-    let l = lattice(6, 6);
+    let l = lattice_with(A0, 6, 6);
     let fields = field_profile(&l);
     let joule = Joule {
         start: temperature_profile(&l),
@@ -1222,7 +1196,7 @@ fn joule_workload(law: &dyn GenerationRate, eps: f64, seed: u64) -> Vec<f64> {
 }
 
 fn refresh_workload(delta: f64, seed: u64) -> Vec<f64> {
-    let l = lattice(6, 6);
+    let l = lattice_with(A0, 6, 6);
     let fields = masked_uniform(&l, 0.9);
     let temps = temperature_profile(&l);
     let general = Stub::new(4.0).general();

@@ -5,7 +5,7 @@
 //! Each test crate compiles this module on its own and uses a subset.
 #![allow(dead_code)]
 
-use frenkel::integrator::SampleResult;
+use frenkel::integrator::{Event, SampleResult};
 use frenkel::lattice::Lattice;
 use frenkel::parameter::{Parameter, Source};
 use frenkel::stress::VoltageRamp;
@@ -23,13 +23,36 @@ pub use frenkel::testing::{rel_err as rel, rel_err_ref as rel_to};
 
 /// `lateral x lateral` columns of `layers` cells of side [`A0`].
 pub fn lattice(lateral: u32, layers: u32) -> Lattice {
-    let side = f64::from(lateral) * A0;
+    lattice_with(A0, lateral, layers)
+}
+
+/// `lateral x lateral` columns of `layers` cells of side `a0` (m).
+pub fn lattice_with(a0: f64, lateral: u32, layers: u32) -> Lattice {
+    let side = f64::from(lateral) * a0;
     Lattice::from_parameters(
-        p(A0, "m"),
+        p(a0, "m"),
         p(side * side, "m^2"),
-        p(f64::from(layers) * A0, "m"),
+        p(f64::from(layers) * a0, "m"),
     )
     .unwrap()
+}
+
+/// Everything a sample result and its event log carry, as bits.
+pub fn result_bits(r: &SampleResult, events: &[Event]) -> Vec<u64> {
+    let mut v = vec![
+        u64::from(r.sample),
+        r.t_bd.map_or(u64::MAX, f64::to_bits),
+        r.q_bd.map_or(u64::MAX, f64::to_bits),
+        u64::from(r.defects),
+        r.last_defect.map_or(u64::MAX, u64::from),
+    ];
+    v.extend(r.out_of_range.iter().map(|o| o.value.to_bits()));
+    v.extend(
+        events
+            .iter()
+            .flat_map(|e| [e.time.to_bits(), u64::from(e.cell)]),
+    );
+    v
 }
 
 /// Per sample: `k`, last defect, `t_BD`, `Q_BD` and `V_BD` (from `ramp`, if
