@@ -666,6 +666,19 @@ The cases follow section 5.4:
    `IntegratorError::NonUniformField` otherwise (5.4 case 3). Only the field
    is scaled per cell, so under a voltage-driven law every dielectric cell
    sees the same voltage, and the map only removes the conductor cells.
+5. **`Path::PerCellTimeChange`** (#173: a `General` temperature law under a
+   non-uniform temperature and a ramp). That path reads only `T_i`; its
+   exactness and its early-exit bound (5.4) are argued and spot-checked for
+   the stress's own field. Rather than carry per-cell fields and conductors
+   through the bound's bins and envelope, a map is accepted there only when
+   it changes nothing: no conductor cell and every cell at exactly `E_ref`
+   (then the run is bit-identical to the run without a map, tested). Any
+   other map (a conductor cell, a non-uniform field, a uniform field off
+   `E_ref`) is refused with `IntegratorError::FieldOnPerCellTimeChange`,
+   whichever of `with_fields` and `with_temperatures` is called last, so it
+   is never silently dropped. Reading `cell_drive` on that path, with
+   conductors at weight 0 and the bins keyed on the field as well as `T`, is
+   a possible follow-up.
 
 Validity is checked with the drive's field scaled by the lowest and highest
 `E_i / E_ref`, at the same points as before. One helper,

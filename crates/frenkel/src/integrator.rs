@@ -252,6 +252,15 @@
 //!   field, and only the field is scaled per cell, so every dielectric cell
 //!   sees the same voltage: under such a law the map only removes the
 //!   conductor cells.
+//! - [`Path::PerCellTimeChange`] (a `General` temperature law under a
+//!   non-uniform temperature and a ramp) reads only `T_i`: its exactness
+//!   and its early-exit bound are argued and checked for the stress's own
+//!   field. A map is therefore accepted there only when it changes nothing,
+//!   no conductor cell and every cell at exactly `E_ref`; any other map
+//!   (a conductor, a non-uniform field, a uniform field off `E_ref`) is
+//!   refused with [`IntegratorError::FieldOnPerCellTimeChange`], whichever
+//!   of [`Problem::with_fields`] and [`Problem::with_temperatures`] is
+//!   called last, rather than silently dropped.
 //!
 //! Every dielectric weight is checked to be a positive finite `f64` once per
 //! problem ([`IntegratorError::FieldWeightOutOfRange`]), whichever of
@@ -580,6 +589,13 @@ pub enum IntegratorError {
     /// state-dependent or not piecewise constant. The field sibling of
     /// [`IntegratorError::NonUniformTemperature`]; not approximated.
     NonUniformField,
+    /// A field map that is not a no-op (a conductor cell, a non-uniform
+    /// dielectric field, or a uniform one off `E_ref`) on
+    /// [`Path::PerCellTimeChange`], which reads only the temperatures and
+    /// would drop it. Refused whichever of [`Problem::with_fields`] and
+    /// [`Problem::with_temperatures`] is called last (module documentation,
+    /// "Per-cell field").
+    FieldOnPerCellTimeChange,
 }
 
 impl fmt::Display for IntegratorError {
@@ -639,6 +655,11 @@ impl fmt::Display for IntegratorError {
             Self::NonUniformField => f.write_str(
                 "a law without a power-law field scaling under a non-uniform field needs a \
                  piecewise-constant stress that is not state-dependent",
+            ),
+            Self::FieldOnPerCellTimeChange => f.write_str(
+                "the per-cell time change (a law without a temperature scaling under a \
+                 non-uniform temperature and a ramp) takes no conductor cells and no field \
+                 other than a uniform one at the stress's field at t = 0",
             ),
         }
     }
@@ -847,8 +868,11 @@ impl<'a> Problem<'a> {
     /// [`IntegratorError::BadTemperature`] for a value (or a stress
     /// temperature, when it is used as the reference) that is not finite
     /// and positive, [`IntegratorError::WeightOutOfRange`] for a weight
-    /// that is not a positive finite `f64`, and
-    /// [`IntegratorError::NonUniformTemperature`] for the refused case.
+    /// that is not a positive finite `f64`,
+    /// [`IntegratorError::NonUniformTemperature`] for the refused case, and
+    /// [`IntegratorError::FieldOnPerCellTimeChange`] if this picks
+    /// [`Path::PerCellTimeChange`] under a field map of
+    /// [`Problem::with_fields`] that is not a no-op.
     pub fn with_temperatures(mut self, temperatures: &'a [f64]) -> Result<Self, IntegratorError> {
         let cells = self.lattice.cell_count() as usize;
         if temperatures.len() != cells {
@@ -914,6 +938,7 @@ impl<'a> Problem<'a> {
             }
         }
         self.thermal = Some(thermal);
+        self.check_time_change_fields()?;
         self.check_field_weights()?;
         Ok(self)
     }
@@ -927,7 +952,9 @@ impl<'a> Problem<'a> {
     /// `E(t) · E_i / E_ref`, and a conductor cell never fires. Picks the case of the module
     /// documentation ("Per-cell field"): uniform dielectric field, weighted
     /// shared clock with `h_i = h_E,i · h_T,i`, or [`Path::PerCellHazards`].
-    /// May be called before or after [`Problem::with_temperatures`].
+    /// May be called before or after [`Problem::with_temperatures`]. On
+    /// [`Path::PerCellTimeChange`] only a map with no conductor cell and
+    /// every cell at exactly `E_ref` is accepted (it changes nothing).
     ///
     /// **The map must scale with the one applied voltage.** The rescaling
     /// is exact only if every driven potential of the map's problem is
@@ -949,8 +976,10 @@ impl<'a> Problem<'a> {
     /// [`IntegratorError::BadField`] for a cell field, or a stress field at
     /// `t = 0`, that is not finite and positive (or a stress that sets no
     /// field), [`IntegratorError::FieldWeightOutOfRange`] for a weight that
-    /// is not a positive finite `f64`, and
-    /// [`IntegratorError::NonUniformField`] for the refused case.
+    /// is not a positive finite `f64`,
+    /// [`IntegratorError::NonUniformField`] for the refused case, and
+    /// [`IntegratorError::FieldOnPerCellTimeChange`] for a map that is not
+    /// a no-op on [`Path::PerCellTimeChange`].
     pub fn with_fields(mut self, fields: &'a [Option<f64>]) -> Result<Self, IntegratorError> {
         let cells = self.lattice.cell_count() as usize;
         if fields.len() != cells {
@@ -1001,13 +1030,40 @@ impl<'a> Problem<'a> {
             }
         }
         self.fields = Some(map);
+        self.check_time_change_fields()?;
         self.check_field_weights()?;
         Ok(self)
     }
 
+    /// [`Path::PerCellTimeChange`] reads only the temperatures, so it takes
+    /// a field map only when the map changes nothing: no conductor cell and
+    /// every cell at exactly `E_ref` (clock scale `1`). Anything else is
+    /// refused rather than silently dropped; run by
+    /// [`Problem::with_fields`] and [`Problem::with_temperatures`],
+    /// whichever is called last.
+    fn check_time_change_fields(&self) -> Result<(), IntegratorError> {
+        if self.path != Path::PerCellTimeChange {
+            return Ok(());
+        }
+        let Some(map) = self.fields else {
+            return Ok(());
+        };
+        let no_op = !map.conductors
+            && map.exponent.is_none()
+            && map.ratios == Some((1.0, 1.0))
+            && map.clock_scale == 1.0;
+        if no_op {
+            Ok(())
+        } else {
+            Err(IntegratorError::FieldOnPerCellTimeChange)
+        }
+    }
+
     /// True if the shared clock has keys `E_i / h_i` rather than `E_i`.
+    /// Never on the per-cell paths, which read each cell's drive (or, on
+    /// [`Path::PerCellTimeChange`], refuse any field that is not a no-op).
     fn is_weighted(&self) -> bool {
-        self.path != Path::PerCellHazards
+        !matches!(self.path, Path::PerCellHazards | Path::PerCellTimeChange)
             && (self.thermal.is_some_and(|t| t.weighted.is_some())
                 || self
                     .fields

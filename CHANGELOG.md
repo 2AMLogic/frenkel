@@ -49,8 +49,11 @@ All notable changes to this project are recorded here. The format follows
   computed by one function inside each key; conductor cells have weight 0 and
   never fire. A `General` field law under a non-uniform field takes
   `Path::PerCellHazards` (each cell reads its own field and temperature) or is
-  refused. New `IntegratorError` variants `FieldCount`, `BadField`,
-  `FieldWeightOutOfRange` and `NonUniformField`. New
+  refused. On `Path::PerCellTimeChange` (#173), which reads only the
+  temperatures, a map is accepted only when it changes nothing (no conductor,
+  every cell at `E_ref`) and is otherwise refused, in either call order. New
+  `IntegratorError` variants `FieldCount`, `BadField`,
+  `FieldWeightOutOfRange`, `NonUniformField` and `FieldOnPerCellTimeChange`. New
   `kinetics::rates_from_drives`, the one per-cell-drive-to-rate helper, now
   used by `kinetics::cell_rates`, `fieldmap::CellFields::rates` and
   `MultiElectrodeMap::rates` (outputs unchanged).

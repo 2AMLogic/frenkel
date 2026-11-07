@@ -637,6 +637,102 @@ fn uniform_field_off_the_reference_equals_the_run_at_that_field() {
     }
 }
 
+/// [`Path::PerCellTimeChange`] (#173) reads only the temperatures, so a
+/// field map there is accepted only when it changes nothing (no conductor,
+/// every cell at `E_ref`): bit-identical to the run without it. Any other
+/// map is refused in both call orders, never silently dropped, so a
+/// conductor cell can never fire on that path.
+#[test]
+fn per_cell_time_change_takes_only_a_no_op_field_map() {
+    let l = lattice(4, 3);
+    let k = l.cell_count() as usize;
+    let face = NeighbourRule::Face;
+    let temps = temperature_profile(&l);
+    let fields = field_profile(&l);
+    assert!(fields.iter().any(Option::is_none));
+    let general = Stub::new(4.0).general();
+    let em = thermochemical();
+    let at_ref = vec![Some(E_REF); k];
+    let masked: Vec<Option<f64>> = fields.iter().map(|f| f.map(|_| E_REF)).collect();
+    let off_ref = vec![Some(0.8 * E_REF); k];
+    let all_conductor = vec![None; k];
+    // The bit-identity runs use the stub only (the thermochemical law is
+    // checked for the path choice).
+    for (law, run_it) in [(&general as &dyn GenerationRate, true), (&em, false)] {
+        let thermal = Problem::new(l, face, law, &Ramp)
+            .unwrap()
+            .with_temperatures(&temps)
+            .unwrap();
+        assert_eq!(thermal.path(), Path::PerCellTimeChange);
+        // Conductor cells (with a uniform dielectric field at E_ref, or
+        // every cell a conductor), and a uniform field off E_ref: refused
+        // in both orders.
+        for map in [&masked, &off_ref, &all_conductor] {
+            assert_eq!(
+                thermal.with_fields(map).unwrap_err(),
+                IntegratorError::FieldOnPerCellTimeChange
+            );
+            let fields_first = Problem::new(l, face, law, &Ramp)
+                .unwrap()
+                .with_fields(map)
+                .unwrap();
+            assert_ne!(fields_first.path(), Path::PerCellTimeChange);
+            assert_eq!(
+                fields_first.with_temperatures(&temps).unwrap_err(),
+                IntegratorError::FieldOnPerCellTimeChange
+            );
+        }
+        // A non-uniform field under a ramp is refused in both orders too
+        // (a `General` field law: `NonUniformField`, as without a
+        // temperature field).
+        assert_eq!(
+            thermal.with_fields(&fields).unwrap_err(),
+            IntegratorError::NonUniformField
+        );
+        assert_eq!(
+            Problem::new(l, face, law, &Ramp)
+                .unwrap()
+                .with_fields(&fields)
+                .unwrap_err(),
+            IntegratorError::NonUniformField
+        );
+        // A uniform map at E_ref with no conductor is accepted in both
+        // orders and changes nothing.
+        let after = thermal.with_fields(&at_ref).unwrap();
+        let before = Problem::new(l, face, law, &Ramp)
+            .unwrap()
+            .with_fields(&at_ref)
+            .unwrap()
+            .with_temperatures(&temps)
+            .unwrap();
+        for p in [&after, &before] {
+            assert_eq!(p.path(), Path::PerCellTimeChange);
+            assert_eq!(p.early_exit(), thermal.early_exit());
+            assert_eq!(p.weights(), None);
+            assert_eq!(p.reference_field(), Some(E_REF));
+        }
+        if run_it {
+            assert_bit_identical(&thermal, &after);
+            assert_bit_identical(&thermal, &before);
+        }
+    }
+    // A field map on a path other than the per-cell time change is
+    // unaffected: the same conductor map under a uniform temperature (the
+    // shared clock) is accepted, and its conductors never fire.
+    let warm = vec![T_REF; k];
+    let p = Problem::new(l, face, &general, &Ramp)
+        .unwrap()
+        .with_fields(&masked)
+        .unwrap()
+        .with_temperatures(&warm)
+        .unwrap();
+    assert_eq!(p.path(), Path::TimeChange);
+    for sample in 0..10 {
+        let (_, events) = run_sample_with_events(&p, SEED, sample);
+        assert!(events.iter().all(|e| !is_conductor(&l, e.cell)));
+    }
+}
+
 #[test]
 fn conductor_cells_never_fire_and_are_not_defects() {
     // A real field map: a recessed top electrode puts conductor cells in
