@@ -1,28 +1,18 @@
 //! Field map: reference values come from `V/gap`, `fields::solve_stack` and
 //! the rate law applied to the field ratio, never from simulator output.
 
+mod common;
+
+use common::lattice;
 use frenkel::fieldmap::{field_map, CellFields, FieldMapError, FieldMapSpec};
 use frenkel::fields::{solve_stack, Layer};
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::{
     Bounds, Drive, DriveKind, FieldScaling, GenerationRate, NamedParameter, Validity,
 };
-use frenkel::lattice::Lattice;
-use frenkel::parameter::{Parameter, Source};
 use frenkel::testing::within_ref as close;
 
 const A0: f64 = 1.0e-9;
-
-fn lattice(n: u32, layers: u32) -> Lattice {
-    let p = |v, u| Parameter::new(v, u, Source::Assumed, None);
-    let side = f64::from(n) * A0;
-    Lattice::from_parameters(
-        p(A0, "m"),
-        p(side * side, "m^2"),
-        p(f64::from(layers) * A0, "m"),
-    )
-    .unwrap()
-}
 
 /// A stepped top electrode: columns with `x >= step` are recessed by `depth`.
 fn stepped(n: u32, layers: u32, step: u32, depth: u32, refine: u32) -> FieldMapSpec {

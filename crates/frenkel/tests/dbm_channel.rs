@@ -5,6 +5,9 @@
 //! here is a test input (`Source::Assumed`; `docs/data-provenance.md`, row
 //! "`dbm` slice-2 test inputs").
 
+mod common;
+
+use common::p;
 use frenkel::dbm::{
     candidate_fields, run, run_with, Budget, Channel, Conductor, Contact, DbmError, DbmOptions,
     DbmSpec, StopReason, StopSet, CHARGE_UNIT, CONDUCTIVITY_UNIT, ENERGY_UNIT, EXPONENT_UNIT,
@@ -19,10 +22,6 @@ const SEED: u64 = 178_001;
 const SIGMA_D: f64 = 1e-6;
 /// The permittivity (F/m) of the charge and energy tests.
 const EPS: f64 = 1e-11;
-
-fn p(v: f64, unit: &'static str) -> Parameter {
-    Parameter::new(v, unit, Source::Assumed, None)
-}
 
 fn conductor(cells: Vec<u32>, v: f64) -> Conductor {
     Conductor {

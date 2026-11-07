@@ -11,6 +11,9 @@
 //! illustrative and `assumed` (`docs/data-provenance.md`, "thermal coupling
 //! test inputs").
 
+mod common;
+
+use common::{lattice_with, p};
 use frenkel::constants::BOLTZMANN;
 use frenkel::kinetics::hydrogen_release::HydrogenRelease;
 use frenkel::kinetics::one_over_e::OneOverE;
@@ -19,7 +22,6 @@ use frenkel::kinetics::thermochemical_e::ThermochemicalE;
 use frenkel::kinetics::{Drive, GenerationRate, TemperatureScaling};
 use frenkel::lattice::Lattice;
 use frenkel::numerics::stencil::Grid;
-use frenkel::parameter::{Parameter, Source};
 use frenkel::testing::within_ref as close;
 use frenkel::thermal::coupling::{CouplingError, LatticeOnGrid};
 use frenkel::thermal::field::{Cell, HeatField, Material};
@@ -29,20 +31,6 @@ const SIDE: u32 = 7;
 const LAYERS: u32 = 5;
 const T_SINK: f64 = 300.0;
 const POWER: f64 = 2.0e-7;
-
-fn assumed(v: f64, unit: &'static str) -> Parameter {
-    Parameter::new(v, unit, Source::Assumed, None)
-}
-
-fn lattice() -> Lattice {
-    let s = f64::from(SIDE) * A0;
-    Lattice::from_parameters(
-        assumed(A0, "m"),
-        assumed(s * s, "m^2"),
-        assumed(f64::from(LAYERS) * A0, "m"),
-    )
-    .unwrap()
-}
 
 /// The film between two electrode planes held at `T_SINK`: the grid is the
 /// lattice plus one sink layer above and one below.
@@ -60,16 +48,20 @@ fn heat_field() -> HeatField {
             }
         })
         .collect();
-    let film = Material::new(assumed(1.4, "W/(m K)"), assumed(2.0e6, "J/(m^3 K)")).unwrap();
+    let film = Material::new(p(1.4, "W/(m K)"), p(2.0e6, "J/(m^3 K)")).unwrap();
     HeatField::new(grid, vec![film], cells).unwrap()
 }
 
 /// The steady field of `POWER` in the centre cell of the film.
 fn heated() -> (LatticeOnGrid, Vec<f64>) {
     let heat = heat_field();
-    let map = LatticeOnGrid::new(lattice(), &heat, 1).unwrap();
+    let map = LatticeOnGrid::new(lattice_with(A0, SIDE, LAYERS), &heat, 1).unwrap();
     let c = SIDE / 2;
-    let centre = map.grid_index(lattice().index(c, c, LAYERS / 2).unwrap());
+    let centre = map.grid_index(
+        lattice_with(A0, SIDE, LAYERS)
+            .index(c, c, LAYERS / 2)
+            .unwrap(),
+    );
     let t = heat
         .steady(&heat.point_source(centre, POWER).unwrap())
         .unwrap();
@@ -88,12 +80,12 @@ const P0_OVER_K: f64 = 1.0e-6;
 fn thermochemical() -> ThermochemicalE {
     let k = BOLTZMANN.value();
     ThermochemicalE::new(
-        assumed(1.0e-6, "1/s"),
-        assumed(5.0e8, "V/m"),
-        assumed(400.0, "K"),
-        assumed(k * DH0_OVER_K, "J"),
-        assumed(k * P0_OVER_K, "C m"),
-        assumed(1.0, "1"),
+        p(1.0e-6, "1/s"),
+        p(5.0e8, "V/m"),
+        p(400.0, "K"),
+        p(k * DH0_OVER_K, "J"),
+        p(k * P0_OVER_K, "C m"),
+        p(1.0, "1"),
     )
     .unwrap()
 }
@@ -157,7 +149,7 @@ fn thermochemical_ratio_at_fixed_field_uses_the_field_lowered_barrier() {
 #[test]
 fn hot_cell_next_to_a_cold_one_on_a_steady_field() {
     let (map, t) = heated();
-    let l = lattice();
+    let l = lattice_with(A0, SIDE, LAYERS);
     let temps = map.temperatures(&t).unwrap();
     let law = power_law();
     let drive = Drive::new(T_SINK).with_voltage(2.0);
@@ -187,7 +179,7 @@ fn hot_cell_next_to_a_cold_one_on_a_steady_field() {
 fn rate_falls_monotonically_with_distance_from_the_source() {
     // The reach of the heating: along +x from the source, in its layer.
     let (map, t) = heated();
-    let l = lattice();
+    let l = lattice_with(A0, SIDE, LAYERS);
     let law = power_law();
     let rates = map
         .rates(&t, &law, &Drive::new(T_SINK).with_voltage(2.0))
@@ -205,7 +197,7 @@ fn rate_falls_monotonically_with_distance_from_the_source() {
 #[test]
 fn uniform_temperature_gives_unit_weights_and_the_uniform_rate() {
     let heat = heat_field();
-    let map = LatticeOnGrid::new(lattice(), &heat, 1).unwrap();
+    let map = LatticeOnGrid::new(lattice_with(A0, SIDE, LAYERS), &heat, 1).unwrap();
     let flat = vec![T_SINK; heat.grid().cell_count()];
     let law = power_law();
     let w = map.weights(&flat, &law, T_SINK).unwrap();
@@ -228,9 +220,9 @@ fn sink_cells_have_no_rate_and_the_offset_is_respected() {
     // Place the lattice over the top sink plane: layer 0 is a sink.
     let heat = heat_field();
     let shallow = Lattice::from_parameters(
-        assumed(A0, "m"),
-        assumed((f64::from(SIDE) * A0).powi(2), "m^2"),
-        assumed(2.0 * A0, "m"),
+        p(A0, "m"),
+        p((f64::from(SIDE) * A0).powi(2), "m^2"),
+        p(2.0 * A0, "m"),
     )
     .unwrap();
     let map = LatticeOnGrid::new(shallow, &heat, 0).unwrap();
@@ -253,9 +245,9 @@ fn mismatches_and_bad_temperatures_are_typed_errors() {
     // Different cell edge.
     let s = f64::from(SIDE) * 1.0e-9;
     let coarse = Lattice::from_parameters(
-        assumed(1.0e-9, "m"),
-        assumed(s * s, "m^2"),
-        assumed(f64::from(LAYERS) * 1.0e-9, "m"),
+        p(1.0e-9, "m"),
+        p(s * s, "m^2"),
+        p(f64::from(LAYERS) * 1.0e-9, "m"),
     )
     .unwrap();
     assert!(matches!(
@@ -264,14 +256,14 @@ fn mismatches_and_bad_temperatures_are_typed_errors() {
     ));
     // Too deep for the grid at this offset.
     assert!(matches!(
-        LatticeOnGrid::new(lattice(), &heat, 3),
+        LatticeOnGrid::new(lattice_with(A0, SIDE, LAYERS), &heat, 3),
         Err(CouplingError::ExtentMismatch { .. })
     ));
     // Different lateral size.
     let narrow = Lattice::from_parameters(
-        assumed(A0, "m"),
-        assumed((3.0 * A0).powi(2), "m^2"),
-        assumed(f64::from(LAYERS) * A0, "m"),
+        p(A0, "m"),
+        p((3.0 * A0).powi(2), "m^2"),
+        p(f64::from(LAYERS) * A0, "m"),
     )
     .unwrap();
     assert!(matches!(
@@ -279,7 +271,7 @@ fn mismatches_and_bad_temperatures_are_typed_errors() {
         Err(CouplingError::ExtentMismatch { .. })
     ));
 
-    let map = LatticeOnGrid::new(lattice(), &heat, 1).unwrap();
+    let map = LatticeOnGrid::new(lattice_with(A0, SIDE, LAYERS), &heat, 1).unwrap();
     let n = heat.grid().cell_count();
     assert_eq!(
         map.temperatures(&vec![T_SINK; n - 1]),

@@ -13,10 +13,13 @@
 //! The temperature profile, geometry, voltages and fields are illustrative
 //! and `assumed` (`docs/data-provenance.md`, "thermal coupling test inputs").
 
+mod common;
+
+use common::{lattice_with, p, result_bits};
 use frenkel::constants::BOLTZMANN;
 use frenkel::integrator::{
-    run, run_sample, run_sample_with_events, variate, ConstantStress, Event, IntegratorError, Path,
-    Problem, SampleResult, Stress, BOUND_BINS, CUMULATIVE_REL_TOL,
+    run, run_sample, run_sample_with_events, variate, ConstantStress, IntegratorError, Path,
+    Problem, Stress, BOUND_BINS, CUMULATIVE_REL_TOL,
 };
 use frenkel::kinetics::hydrogen_release::HydrogenRelease;
 use frenkel::kinetics::one_over_e::OneOverE;
@@ -24,7 +27,6 @@ use frenkel::kinetics::power_law::PowerLaw;
 use frenkel::kinetics::thermochemical_e::ThermochemicalE;
 use frenkel::kinetics::{Drive, GenerationRate, Quantity, TemperatureScaling};
 use frenkel::lattice::{Lattice, NeighbourRule};
-use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation::Detector;
 use frenkel::stress::schedule::{Schedule, ScheduledStress, Segment, Terminal};
 use frenkel::stress::VoltageRamp;
@@ -33,20 +35,6 @@ use frenkel::testing::within_ref as close;
 const A0: f64 = 0.5e-9;
 const T_REF: f64 = 400.0;
 const SEED: u64 = 31;
-
-fn assumed(v: f64, unit: &'static str) -> Parameter {
-    Parameter::new(v, unit, Source::Assumed, None)
-}
-
-fn lattice(side: u32, layers: u32) -> Lattice {
-    let s = f64::from(side) * A0;
-    Lattice::from_parameters(
-        assumed(A0, "m"),
-        assumed(s * s, "m^2"),
-        assumed(f64::from(layers) * A0, "m"),
-    )
-    .unwrap()
-}
 
 /// A hot spot in the middle of the lattice: `T = T_REF − 20 + 90 / (1 + r²)`
 /// with `r` the distance from the centre in cells, so the field spans
@@ -72,12 +60,12 @@ fn power_law() -> PowerLaw {
 fn thermochemical() -> ThermochemicalE {
     let k = BOLTZMANN.value();
     ThermochemicalE::new(
-        assumed(1.0, "1/s"),
-        assumed(5.0e8, "V/m"),
-        assumed(400.0, "K"),
-        assumed(k * 2.0e4, "J"),
-        assumed(k * 1.0e-6, "C m"),
-        assumed(1.0, "1"),
+        p(1.0, "1/s"),
+        p(5.0e8, "V/m"),
+        p(400.0, "K"),
+        p(k * 2.0e4, "J"),
+        p(k * 1.0e-6, "C m"),
+        p(1.0, "1"),
     )
     .unwrap()
 }
@@ -255,7 +243,7 @@ fn typical_t_bd(p: &Problem<'_>) -> f64 {
 
 #[test]
 fn weighted_time_change_matches_brute_force_and_orders_by_e_over_h() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let temps = hot_spot(&l);
     let law = power_law();
     let base = Drive::new(T_REF)
@@ -302,7 +290,7 @@ fn weighted_time_change_matches_brute_force_and_orders_by_e_over_h() {
 
 #[test]
 fn weighted_next_reaction_matches_brute_force() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let temps = hot_spot(&l);
     let law = power_law();
     let s = Feedback {
@@ -319,7 +307,7 @@ fn weighted_next_reaction_matches_brute_force() {
 
 #[test]
 fn per_cell_hazards_match_brute_force_across_a_breakpoint() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let temps = hot_spot(&l);
     let law = thermochemical();
     let base = Drive::new(T_REF)
@@ -348,7 +336,7 @@ fn per_cell_hazards_match_brute_force_across_a_breakpoint() {
 
 #[test]
 fn per_cell_hazards_under_a_state_dependent_stress_match_brute_force() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let temps = hot_spot(&l);
     let law = thermochemical();
     let fb = FieldFeedback {
@@ -391,7 +379,7 @@ fn mean_t_bd_error(
 
 #[test]
 fn lagged_refresh_error_shrinks_with_the_tolerance() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let temps = hot_spot(&l);
     let law = thermochemical();
     let fb = FieldFeedback {
@@ -424,7 +412,7 @@ fn lagged_refresh_error_shrinks_with_the_tolerance() {
 
 #[test]
 fn refresh_tolerance_is_validated() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let law = thermochemical();
     let fb = FieldFeedback {
         cells: l.cell_count(),
@@ -441,7 +429,7 @@ fn refresh_tolerance_is_validated() {
 
 #[test]
 fn general_law_runs_a_state_dependent_stress_and_a_ramp() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let temps = hot_spot(&l);
     let law = thermochemical();
     // A ramp runs on the per-cell time change (#173), behind the bound.
@@ -635,7 +623,7 @@ fn ramp_for(
 
 #[test]
 fn per_cell_time_change_matches_the_closed_form_reference() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let temps = hot_spot(&l);
     let law = thermochemical();
     // Rising after the kink, and falling after it; no end time.
@@ -647,7 +635,7 @@ fn per_cell_time_change_matches_the_closed_form_reference() {
 
 #[test]
 fn per_cell_time_change_censors_at_the_end_time() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let temps = hot_spot(&l);
     let law = thermochemical();
     let ramp = ramp_for(l, &law, &temps, 1.0, 0.6);
@@ -730,7 +718,7 @@ fn inside_a_bin(temps: &[f64], near: f64) -> (f64, f64) {
 
 #[test]
 fn a_law_not_monotone_in_temperature_still_matches_with_or_without_the_bound() {
-    let l = lattice(8, 4);
+    let l = lattice_with(A0, 8, 4);
     let temps = hot_spot(&l);
     let (inner, _) = inside_a_bin(&temps, 420.0);
     // Peak at 420 K: no cell lies strictly inside a bin above both of its
@@ -742,7 +730,7 @@ fn a_law_not_monotone_in_temperature_still_matches_with_or_without_the_bound() {
             centre,
             params: [frenkel::kinetics::NamedParameter {
                 name: "lambda_ref",
-                parameter: assumed(1.0, "1/s"),
+                parameter: p(1.0, "1/s"),
             }],
         };
         assert_eq!(law.temperature_scaling(), TemperatureScaling::General);
@@ -844,7 +832,7 @@ impl GenerationRate for Sandwiched {
 
 #[test]
 fn a_law_sandwiched_but_not_monotone_inside_a_bin_still_matches() {
-    let l = lattice(8, 4);
+    let l = lattice_with(A0, 8, 4);
     let temps = hot_spot(&l);
     let (inner, hottest) = inside_a_bin(&temps, 383.495);
     assert!((inner - 383.495).abs() < 0.01, "inner {inner}");
@@ -853,7 +841,7 @@ fn a_law_sandwiched_but_not_monotone_inside_a_bin_still_matches() {
         inner,
         params: [frenkel::kinetics::NamedParameter {
             name: "lambda_ref",
-            parameter: assumed(1.0, "1/s"),
+            parameter: p(1.0, "1/s"),
         }],
     };
     assert_eq!(law.temperature_scaling(), TemperatureScaling::General);
@@ -868,36 +856,22 @@ fn a_law_sandwiched_but_not_monotone_inside_a_bin_still_matches() {
     check_single_segment_closed_form(&p, l, &law, &temps, LINEAR.e0, LINEAR.s0, 20);
 }
 
-/// Everything a result carries, as bits.
-fn bits(r: &SampleResult, events: &[Event]) -> Vec<u64> {
-    let mut v = vec![
-        u64::from(r.sample),
-        r.t_bd.map_or(u64::MAX, f64::to_bits),
-        r.q_bd.map_or(u64::MAX, f64::to_bits),
-        u64::from(r.defects),
-        r.last_defect.map_or(u64::MAX, u64::from),
-    ];
-    v.extend(r.out_of_range.iter().map(|o| o.value.to_bits()));
-    v.extend(
-        events
-            .iter()
-            .flat_map(|e| [e.time.to_bits(), u64::from(e.cell)]),
-    );
-    v
-}
-
 fn assert_bit_identical(a: &Problem<'_>, b: &Problem<'_>) {
     for sample in 0..40 {
         let (ra, ea) = run_sample_with_events(a, SEED, sample);
         let (rb, eb) = run_sample_with_events(b, SEED, sample);
-        assert_eq!(bits(&ra, &ea), bits(&rb, &eb), "sample {sample}");
+        assert_eq!(
+            result_bits(&ra, &ea),
+            result_bits(&rb, &eb),
+            "sample {sample}"
+        );
         assert_eq!(ra.out_of_range, rb.out_of_range);
     }
 }
 
 #[test]
 fn uniform_field_at_the_reference_is_bit_identical_to_no_field() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let k = l.cell_count() as usize;
     let face = NeighbourRule::Face;
     // Time change: power law (with quadrature and with a closed form),
@@ -972,7 +946,7 @@ fn plain_hr<'a>(l: Lattice, hr: &'a HydrogenRelease, s: &'a ConstantStress) -> P
 
 #[test]
 fn uniform_field_at_another_temperature_equals_the_uniform_run_there() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let k = l.cell_count() as usize;
     let pl = power_law();
     let em = thermochemical();
@@ -1013,7 +987,7 @@ fn uniform_field_at_another_temperature_equals_the_uniform_run_there() {
 fn one_layer_t_bd_is_exponential_with_the_summed_weighted_rate() {
     // nz = 1: the first defect breaks down, and the first of independent
     // exponentials with rates h_i g is Exp(g Σ h_i).
-    let l = lattice(8, 1);
+    let l = lattice_with(A0, 8, 1);
     let temps = hot_spot(&l);
     let law = power_law();
     let s = ConstantStress(Drive::new(T_REF).with_voltage(3.6));
@@ -1038,7 +1012,7 @@ fn one_layer_t_bd_is_exponential_with_the_summed_weighted_rate() {
 
 #[test]
 fn temperatures_outside_validity_are_reported_once_per_sample() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let temps = hot_spot(&l); // 380 K to 440 K on this lattice
                               // Hydrogen release is valid at 413.15 K only: both ends are out.
     let hr = HydrogenRelease::new();
@@ -1090,7 +1064,7 @@ fn temperatures_outside_validity_are_reported_once_per_sample() {
 
 #[test]
 fn bad_fields_are_typed_errors() {
-    let l = lattice(3, 2);
+    let l = lattice_with(A0, 3, 2);
     let k = l.cell_count() as usize;
     let pl = power_law();
     let v = ConstantStress(Drive::new(T_REF).with_voltage(3.6));
@@ -1127,7 +1101,7 @@ fn bad_fields_are_typed_errors() {
 #[test]
 fn zero_rate_under_weights_never_breaks_down() {
     // The power law at V = 0 has rate zero: every key is infinite.
-    let l = lattice(3, 2);
+    let l = lattice_with(A0, 3, 2);
     let temps = hot_spot(&l);
     let pl = power_law();
     let s = ConstantStress(Drive::new(T_REF).with_voltage(0.0));
@@ -1147,7 +1121,7 @@ fn zero_rate_under_weights_never_breaks_down() {
 #[ignore = "measurement, not a check"]
 fn lagged_refresh_cost_and_error() {
     for (side, layers) in [(4, 3), (8, 4), (12, 6)] {
-        let l = lattice(side, layers);
+        let l = lattice_with(A0, side, layers);
         let temps = hot_spot(&l);
         let law = thermochemical();
         let fb = FieldFeedback {
@@ -1212,12 +1186,12 @@ impl GenerationRate for Undeclared {
 
 #[test]
 fn a_general_law_without_the_declaration_does_not_use_the_bound() {
-    let l = lattice(8, 4);
+    let l = lattice_with(A0, 8, 4);
     let temps = hot_spot(&l);
     let law = Undeclared {
         params: [frenkel::kinetics::NamedParameter {
             name: "lambda_ref",
-            parameter: assumed(1.0, "1/s"),
+            parameter: p(1.0, "1/s"),
         }],
     };
     assert_eq!(law.temperature_scaling(), TemperatureScaling::General);
@@ -1266,7 +1240,7 @@ fn refused_at(p: &Problem<'_>, reference: f64) {
 
 #[test]
 fn closed_form_off_the_shared_clock_is_refused() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let k = l.cell_count() as usize;
     let pl = power_law();
     let at = |t: f64| Drive::new(t).with_voltage(3.6).with_current_density(1.0);
@@ -1363,7 +1337,7 @@ fn closed_form_off_the_shared_clock_is_refused() {
 /// 450 K runs with the bits of `run_sample`. Both shipped ramp closed forms.
 #[test]
 fn ramp_closed_form_off_the_shared_clock_is_refused() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let k = l.cell_count() as usize;
     let uniform = vec![450.0; k];
     let pl = power_law();
@@ -1403,7 +1377,7 @@ fn ramp_closed_form_off_the_shared_clock_is_refused() {
 /// field, so `T_ref` is the stress's 400 K.
 #[test]
 fn closed_form_wrong_on_the_last_segment_is_refused() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let hot = hot_spot(&l);
     let pl = power_law();
     let at = |t: f64, v: f64| Drive::new(t).with_voltage(v).with_current_density(1.0);
@@ -1498,7 +1472,7 @@ fn closed_form_wrong_on_the_last_segment_is_refused() {
 /// refused. A uniform field at `T_REF`; `ThermochemicalE` as in the report.
 #[test]
 fn extreme_ramp_closed_form_is_checked_below_the_cap() {
-    let l = lattice(4, 3);
+    let l = lattice_with(A0, 4, 3);
     let uniform = vec![T_REF; l.cell_count() as usize];
     let em = thermochemical();
     for volts in [300.0, 400.0, 500.0, 800.0, 1000.0] {

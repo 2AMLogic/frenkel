@@ -3,30 +3,21 @@
 //! from frenkel's own recess field map, never from simulator output. The
 //! closed forms are derived in `docs/design/m3-conducting-path.md`.
 
+mod common;
+
+use common::lattice;
 use frenkel::fieldmap::conducting::{
     conducting_map, ConductingError, ConductingSolution, ConductingSpec, Terminal,
 };
 use frenkel::fieldmap::{field_map, FieldMapError, FieldMapSpec};
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::lattice::Lattice;
-use frenkel::parameter::{Parameter, Source};
 use frenkel::testing::{assert_f64_bits_identical_across_threads, rel_err_ref as rel};
 
 const A0: f64 = 1.0e-9;
 /// Leak conductivity of the intact dielectric in these tests, S/m. Only the
 /// ratio to the channel value enters the field; the value is `assumed`.
 const SIGMA_D: f64 = 1.0;
-
-fn lattice(n: u32, layers: u32) -> Lattice {
-    let p = |v, u| Parameter::new(v, u, Source::Assumed, None);
-    let side = f64::from(n) * A0;
-    Lattice::from_parameters(
-        p(A0, "m"),
-        p(side * side, "m^2"),
-        p(f64::from(layers) * A0, "m"),
-    )
-    .unwrap()
-}
 
 /// `sigma_c` in the cells where `channel(x, y, z)` holds, `SIGMA_D` elsewhere.
 fn sigma_map(l: &Lattice, sigma_c: f64, channel: impl Fn(u32, u32, u32) -> bool) -> Vec<f64> {

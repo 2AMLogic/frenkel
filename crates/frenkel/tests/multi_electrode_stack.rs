@@ -14,6 +14,9 @@
 //! `1e-8` on the shift itself (module documentation of
 //! `fieldmap::multi_electrode`).
 
+mod common;
+
+use common::lattice;
 use frenkel::fieldmap::conductors::{Conductor, FloatingSolveError, Plane};
 use frenkel::fieldmap::multi_electrode::{
     multi_electrode_map, MultiElectrodeError, MultiElectrodeMap, MultiElectrodeSpec,
@@ -27,21 +30,9 @@ use frenkel::kinetics::{
     Bounds, Drive, DriveKind, FieldScaling, GenerationRate, NamedParameter, Validity,
 };
 use frenkel::lattice::Lattice;
-use frenkel::parameter::{Parameter, Source};
 use frenkel::testing::{assert_f64_bits_identical_across_threads, within_ref as close};
 
 const A0: f64 = 1.0e-9;
-
-fn lattice(n: u32, layers: u32) -> Lattice {
-    let p = |v, u| Parameter::new(v, u, Source::Assumed, None);
-    let side = f64::from(n) * A0;
-    Lattice::from_parameters(
-        p(A0, "m"),
-        p(side * side, "m^2"),
-        p(f64::from(layers) * A0, "m"),
-    )
-    .unwrap()
-}
 
 fn area(n: u32) -> f64 {
     (f64::from(n) * A0).powi(2)

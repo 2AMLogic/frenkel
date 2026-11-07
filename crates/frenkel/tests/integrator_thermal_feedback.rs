@@ -14,6 +14,9 @@
 //! section 3). Every constant is illustrative and `assumed`
 //! (`docs/data-provenance.md`, "thermal coupling test inputs").
 
+mod common;
+
+use common::{lattice_with, p};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use frenkel::constants::BOLTZMANN;
@@ -23,9 +26,8 @@ use frenkel::integrator::{
 };
 use frenkel::kinetics::thermochemical_e::ThermochemicalE;
 use frenkel::kinetics::Drive;
-use frenkel::lattice::{Lattice, NeighbourRule};
+use frenkel::lattice::NeighbourRule;
 use frenkel::numerics::stencil::Grid;
-use frenkel::parameter::{Parameter, Source};
 use frenkel::testing::assert_f64_bits_identical_across_threads;
 use frenkel::thermal::coupling::LatticeOnGrid;
 use frenkel::thermal::field::{Cell, HeatField, Material};
@@ -37,15 +39,6 @@ const P0: f64 = 2.0e-7;
 /// Relative rise of the conductance per defect (assumed).
 const GROWTH: f64 = 0.02;
 const SEEDS: [u64; 3] = [0, 1, u64::MAX];
-
-fn assumed(v: f64, unit: &'static str) -> Parameter {
-    Parameter::new(v, unit, Source::Assumed, None)
-}
-
-fn lattice() -> Lattice {
-    let s = f64::from(SIDE) * A0;
-    Lattice::from_parameters(assumed(A0, "m"), assumed(s * s, "m^2"), assumed(s, "m")).unwrap()
-}
 
 /// Ohmic stand-in for M4 plus the real heat solve; counts the solves.
 struct Joule {
@@ -70,9 +63,9 @@ impl Joule {
                 }
             })
             .collect();
-        let film = Material::new(assumed(1.4, "W/(m K)"), assumed(2.0e6, "J/(m^3 K)")).unwrap();
+        let film = Material::new(p(1.4, "W/(m K)"), p(2.0e6, "J/(m^3 K)")).unwrap();
         let heat = HeatField::new(grid, vec![film], cells).unwrap();
-        let map = LatticeOnGrid::new(lattice(), &heat, 1).unwrap();
+        let map = LatticeOnGrid::new(lattice_with(A0, SIDE, SIDE), &heat, 1).unwrap();
         Self {
             heat,
             map,
@@ -119,12 +112,12 @@ impl JouleFeedback for Joule {
 fn law() -> ThermochemicalE {
     let k = BOLTZMANN.value();
     ThermochemicalE::new(
-        assumed(1.0, "1/s"),
-        assumed(5.0e8, "V/m"),
-        assumed(400.0, "K"),
-        assumed(k * 2.0e4, "J"),
-        assumed(k * 1.0e-6, "C m"),
-        assumed(1.0, "1"),
+        p(1.0, "1/s"),
+        p(5.0e8, "V/m"),
+        p(400.0, "K"),
+        p(k * 2.0e4, "J"),
+        p(k * 1.0e-6, "C m"),
+        p(1.0, "1"),
     )
     .unwrap()
 }
@@ -143,7 +136,7 @@ fn one(eps: f64, scale: f64, seed: u64, sample: u32) -> (SampleResult, Vec<Event
     let joule = Joule::new(scale);
     let (law, s) = (law(), stress());
     let start = joule.field(&[]);
-    let p = Problem::new(lattice(), NeighbourRule::Face, &law, &s)
+    let p = Problem::new(lattice_with(A0, SIDE, SIDE), NeighbourRule::Face, &law, &s)
         .unwrap()
         .with_temperatures(&start)
         .unwrap()
@@ -231,7 +224,7 @@ fn zero_feedback_is_bit_identical_to_the_static_field() {
     let joule = Joule::new(0.0);
     let (law, s) = (law(), stress());
     let start = Joule::new(1.0).field(&[]);
-    let base = Problem::new(lattice(), NeighbourRule::Face, &law, &s)
+    let base = Problem::new(lattice_with(A0, SIDE, SIDE), NeighbourRule::Face, &law, &s)
         .unwrap()
         .with_temperatures(&start)
         .unwrap();
@@ -254,7 +247,7 @@ fn zero_feedback_is_bit_identical_to_the_static_field() {
 fn refused_without_a_field_or_with_a_bad_threshold() {
     let joule = Joule::new(1.0);
     let (law, s) = (law(), stress());
-    let p = Problem::new(lattice(), NeighbourRule::Face, &law, &s).unwrap();
+    let p = Problem::new(lattice_with(A0, SIDE, SIDE), NeighbourRule::Face, &law, &s).unwrap();
     assert_eq!(
         p.with_joule_feedback(&joule, 0.1).unwrap_err(),
         IntegratorError::FeedbackNeedsTemperatures
@@ -275,7 +268,7 @@ fn workload(eps: f64, seed: u64) -> Vec<f64> {
     let joule = Joule::new(1.0);
     let (law, s) = (law(), stress());
     let start = joule.field(&[]);
-    let p = Problem::new(lattice(), NeighbourRule::Face, &law, &s)
+    let p = Problem::new(lattice_with(A0, SIDE, SIDE), NeighbourRule::Face, &law, &s)
         .unwrap()
         .with_temperatures(&start)
         .unwrap()
