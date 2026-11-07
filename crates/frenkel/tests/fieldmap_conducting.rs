@@ -10,7 +10,7 @@ use frenkel::fieldmap::{field_map, FieldMapError, FieldMapSpec};
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::lattice::Lattice;
 use frenkel::parameter::{Parameter, Source};
-use frenkel::testing::assert_f64_bits_identical_across_threads;
+use frenkel::testing::{assert_f64_bits_identical_across_threads, rel_err_ref as rel};
 
 const A0: f64 = 1.0e-9;
 /// Leak conductivity of the intact dielectric in these tests, S/m. Only the
@@ -26,10 +26,6 @@ fn lattice(n: u32, layers: u32) -> Lattice {
         p(f64::from(layers) * A0, "m"),
     )
     .unwrap()
-}
-
-fn rel(a: f64, b: f64) -> f64 {
-    (a - b).abs() / b.abs()
 }
 
 /// `sigma_c` in the cells where `channel(x, y, z)` holds, `SIGMA_D` elsewhere.

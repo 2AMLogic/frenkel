@@ -26,6 +26,7 @@ use frenkel::kinetics::{Drive, GenerationRate, Quantity, TemperatureScaling};
 use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation::Detector;
+use frenkel::testing::within_ref as close;
 
 const A0: f64 = 0.5e-9;
 const T_REF: f64 = 400.0;
@@ -217,10 +218,6 @@ fn brute_force(
             }
         }
     }
-}
-
-fn close(a: f64, b: f64, rel: f64) -> bool {
-    (a - b).abs() <= rel * b.abs()
 }
 
 fn check_against_brute_force(

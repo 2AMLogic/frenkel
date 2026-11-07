@@ -18,19 +18,8 @@ pub fn p(v: f64, unit: &'static str) -> Parameter {
     Parameter::new(v, unit, Source::Assumed, None)
 }
 
-/// Symmetric relative difference `|a − b| / max(|a|, |b|)`, `0` when `a == b`.
-pub fn rel(a: f64, b: f64) -> f64 {
-    if a == b {
-        0.0
-    } else {
-        (a - b).abs() / a.abs().max(b.abs())
-    }
-}
-
-/// Relative difference to the reference `b` alone: `|a − b| / |b|`.
-pub fn rel_to(a: f64, b: f64) -> f64 {
-    (a - b).abs() / b.abs()
-}
+#[allow(unused_imports)] // each test crate uses a subset
+pub use frenkel::testing::{rel_err as rel, rel_err_ref as rel_to};
 
 /// `lateral x lateral` columns of `layers` cells of side [`A0`].
 pub fn lattice(lateral: u32, layers: u32) -> Lattice {

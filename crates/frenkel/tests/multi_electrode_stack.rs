@@ -28,7 +28,7 @@ use frenkel::kinetics::{
 };
 use frenkel::lattice::Lattice;
 use frenkel::parameter::{Parameter, Source};
-use frenkel::testing::assert_f64_bits_identical_across_threads;
+use frenkel::testing::{assert_f64_bits_identical_across_threads, within_ref as close};
 
 const A0: f64 = 1.0e-9;
 
@@ -54,10 +54,6 @@ fn layer(l: &Lattice, z: u32) -> Vec<u32> {
         .flat_map(|y| (0..nx).map(move |x| (x, y)))
         .map(|(x, y)| l.index(x, y, z).unwrap())
         .collect()
-}
-
-fn close(a: f64, b: f64, tol: f64) -> bool {
-    (a - b).abs() <= tol * b.abs()
 }
 
 fn at(map: &MultiElectrodeMap, x: u32, y: u32, z: u32) -> Option<f64> {
