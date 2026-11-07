@@ -243,3 +243,12 @@ Verify each citation against the paper before citing it in code.
 - D. T. Gillespie, "A general method for numerically simulating the
   stochastic time evolution of coupled chemical reactions," *J. Comput.
   Phys.* 22, 403 (1976).
+
+## M11 — Statistical validation of the Weibull bounds
+
+First slice (issue #215): the coverage of the 95 % profile-likelihood bounds
+of `stats::weibull::fit` on synthetic Type I and Type II censored samples, at
+several sample sizes and censoring fractions, with 1000 replicates per cell
+and counter-based random streams (bit-identical on 1, 2 and 8 threads). The
+report is [`reports/m11-coverage.md`](reports/m11-coverage.md); a regime that
+misses 95 ± 2 % is reported there, not fixed by loosening the band.

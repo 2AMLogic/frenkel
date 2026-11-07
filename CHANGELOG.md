@@ -7,6 +7,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `stats::weibull_coverage` and the `m11_weibull_coverage` example (#215): a
+  1000-replicate coverage study of the Weibull 95 % bounds under Type I and
+  Type II censoring, with the report `docs/reports/m11-coverage.md`. Bounds
+  fall below 95 ± 2 % at `n = 10` and under heavy Type II censoring.
 - `GenerationRate::monotone_in_temperature` (#183), a provided method
   (default `false`, no claim). The per-cell early-exit bound on the ramp
   path is used only for a law that declares its rate monotone in `T` at
