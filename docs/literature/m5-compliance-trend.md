@@ -1,0 +1,202 @@
+# Literature note: final breakdown-spot resistance against compliance current
+
+Status: written for issue #33. Roadmap: `docs/roadmap.md`, milestone M5 (its
+done-when asks that "final resistance against compliance current follow the
+published trends, with every parameter's source stated"). Design:
+`docs/design/m5-thermal.md`, section 2.2 and section 10, open question 1.
+Consumer: the compliance test in `crates/frenkel/tests/m5_published_trends.rs`
+and `frenkel::compliance` (#24).
+
+Citation marks follow `CONTRIBUTING.md`. No value here comes from simulator
+output, and no curve is digitized: the comparison below is in words. The
+reference trend has a row in `docs/data-provenance.md`
+("M5 trend: final spot resistance against compliance current").
+
+## Summary
+
+- **Direction: found, qualitative, for gate oxides.** A lower current limit
+  during breakdown leaves a less conductive spot. Stathis2002 states that
+  limiting the drive current to low values "will halt the breakdown event such
+  that the transistors may still be operational after breakdown", and that
+  in such current-limited cases "the time to breakdown is not affected, only
+  the post-breakdown conduction" (p. 279). The primary sources it cites
+  (Linder2000, Linder2001) were not read.
+- **A numeric form: found, but for a different device.** In metal-oxide and
+  conductive-bridge resistive-switching cells, whose forming step is a
+  controlled dielectric breakdown, the low-resistance state set under a
+  compliance current `I_C` follows `R = V_C / I_C`, with a characteristic
+  voltage `V_C` of about 0.5 V that depends little on the material
+  (Ielmini2016, section 3, Figs. 8 and 9). Aguirre2019 links that set event to
+  the progressive breakdown of gate oxides and models it with the
+  Palumbo et al. 2014 growth law that M5 uses.
+- **No gate-oxide number.** No source read here gives a measured final
+  resistance against compliance current for a gate oxide. Open question 1 of
+  the design note is therefore **resolved for the direction and still open
+  for the magnitude**.
+- **The M5 model agrees in direction.** With the stop criterion of
+  `frenkel::compliance`, lower compliance gives a higher final resistance under
+  both a clamp and a series resistor (tested). It does not follow `R ∝ 1/I_C`
+  at a fixed voltage, and nothing says it should for a gate oxide (see
+  "Comparison with the model").
+
+## Sources
+
+| Key | Source | Mark | Access |
+|---|---|---|---|
+| Stathis2002 | J. H. Stathis, "Reliability limits for the gate insulator in CMOS technology," *IBM J. Res. Dev.* 46(2/3), 265–286 (2002), doi:10.1147/rd.462.0265 | [read] for the full text in `docs/literature/weibull-thickness.md`; for this note the section "Device and circuit reliability" (pp. 278–279) was re-read and every claim below checked against it | `web.archive.org/web/20041001014903/http://www.research.ibm.com:80/journal/rd/462/stathis.pdf` (22 pages) |
+| Ielmini2016 | D. Ielmini, "Resistive switching memories based on metal oxides: mechanisms, reliability and scaling," *Semicond. Sci. Technol.* 31, 063002 (2016), doi:10.1088/0268-1242/31/6/063002 | [read], full text (sections 1 to 6; reference list not checked entry by entry) | Open access (CC BY 3.0); author copy at `re.public.polimi.it/bitstream/11311/1150175/1/2016_sst.pdf` |
+| Aguirre2019 | F. L. Aguirre, A. Rodriguez-Fernandez, S. M. Pazos, J. Suñé, E. Miranda and F. Palumbo, "Study on the connection between the set transient in RRAMs and the progressive breakdown of thin oxides," *IEEE Trans. Electron Devices* 66(8), 3349–3355 (2019), doi:10.1109/TED.2019.2922555 | [read], full text (accepted version) | `ddd.uab.cat/record/215344` |
+| Palumbo2014 | F. Palumbo, S. Lombardo and M. Eizenberg, *J. Appl. Phys.* 115, 224101 (2014), doi:10.1063/1.4882116 | [read] in `docs/design/m5-thermal.md` section 0; not re-read here | as in the design note |
+| Miranda2011 | E. Miranda, D. Jiménez and J. Suñé, *Appl. Phys. Lett.* 98, 253504 (2011) | [read] in `docs/design/m5-thermal.md` section 0; not re-read here | as in the design note |
+| Linder2000 | B. P. Linder, J. H. Stathis, R. A. Wachnik, E. Wu, S. A. Cohen, A. Ray and A. Vayshenker, "Gate oxide breakdown under current limited constant voltage stress," *Symp. VLSI Technology, Dig. Tech. Papers* 2000, 214–215, doi:10.1109/VLSIT.2000.852830 | [secondhand] via Stathis2002 (its ref. 180) | not read (closed; no repository copy found) |
+| Linder2001 | B. P. Linder, D. J. Frank, J. H. Stathis and S. A. Cohen, "Transistor-limited constant voltage stress of gate dielectrics," *Symp. VLSI Technology, Dig. Tech. Papers* 2001, 93–94 | [secondhand] via Stathis2002 (its ref. 182) | not read |
+| Palumbo2012 | F. Palumbo, E. Miranda, G. Ghibaudo and V. Jousseaume, "Formation and characterization of filamentary current paths in HfO2-based resistive switching structures," *IEEE Electron Device Lett.* 33(7), 1057–1059 (2012), doi:10.1109/LED.2012.2194689 | [secondhand] via Aguirre2019 (its ref. 7, cited for the compliance dependence of the filament in gate-oxide breakdown) | not read (closed; no repository copy found) |
+| Ielmini2011 | D. Ielmini, "Modeling the universal set/reset characteristics of bipolar RRAM by field- and temperature-driven filament growth," *IEEE Trans. Electron Devices* 58(12), 4309–4317 (2011), doi:10.1109/TED.2011.2167513 | [secondhand] via Ielmini2016 (its ref. 56, the source of `R = V_C / I_C`) | not read (the repository copy needs an institutional login) |
+| Lombardo2005 | S. Lombardo, J. H. Stathis, B. P. Linder, K. L. Pey, F. Palumbo and G. Tung, "Dielectric breakdown mechanisms in gate oxides," *J. Appl. Phys.* 98, 121301 (2005), doi:10.1063/1.2147714 | [abstract] (as in the design note) | not read: OpenAlex lists no open copy, and the Wayback Machine has no snapshot of the publisher PDF (only of a landing page, not opened) |
+| Alam2000 | M. A. Alam, B. E. Weir, P. J. Silverman, Y. Ma and D. Hwang, "The statistical distribution of percolation resistance as a probe into the mechanics of ultra-thin oxide breakdown," *IEDM Tech. Dig.* 2000, 529–532 | [secondhand] via Stathis2002 | not read; about the spread of post-breakdown resistance, not its dependence on the current limit |
+
+## What each source states
+
+### Stathis2002 (gate oxides; qualitative)
+
+Section "Device and circuit reliability", pp. 278–279:
+
+- Breakdown is called soft or hard "depending on the magnitude of the
+  post-breakdown conduction". Hard breakdown shows a roughly ohmic I–V of
+  about 10 kΩ when the damage stays local.
+- "HBD is probably a result of thermal damage when sufficient energy is
+  deposited during the breakdown transient. This is influenced by the
+  impedance of the circuitry driving the gate."
+- In a circuit, the gate sees "a current-limited stress in which the current
+  through a breakdown spot is limited by the saturation on-current ... of a
+  complementary transistor in series". "Limiting the drive current to low
+  values ... will halt the breakdown event such that the transistors may
+  still be operational after breakdown" (citing Linder2000 and Linder2001). A
+  series inductive impedance likewise "will reduce the severity of the
+  breakdown".
+- "In all of these examples, the time to breakdown is not affected, only the
+  post-breakdown conduction."
+
+This is the published **direction** for a gate oxide: a lower current limit
+gives lower post-breakdown conduction, that is a higher final resistance. It
+is stated without numbers, and the cited measurements were not read.
+
+### Ielmini2016 (resistive-switching cells; numeric)
+
+- Forming is "dielectric breakdown"; "the current is limited by a compliance
+  system or a series resistor/transistor during forming, which allows the size
+  of the CF [conductive filament] to be controlled and avoids the destructive
+  (hard) breakdown" (section 2).
+- For a conductive-bridge cell at variable `I_C`, the low-resistance state
+  "decreases linearly according to `R = V_C / I_C`", because the voltage
+  across the device "settles to a fixed value `V_C`, which is the
+  characteristic voltage to activate ion migration in the timescale of the
+  switching experiment" (section 3, Fig. 8, citing Ielmini2011).
+- Fig. 9 collects HfOx, TiOx, HfOx/ZrOx and NiO cells: the measured `R`
+  against `I_C` follows the same relation "with `V_C ≈ 0.5 V`", with "a
+  negligible dependence on the switching mode ... and stack composition".
+- A kinetic Monte Carlo study it reviews (section 3, Fig. 10) finds that a
+  larger `I_C` generates more defects and more parallel filaments; the
+  multilevel-cell results of section 5 (Fig. 29) use seven `I_C` levels from
+  30 to 300 µA to obtain seven decreasing resistances.
+
+The relation is for the **set** of a resistive-switching cell (and its first
+forming), in metal–insulator–metal stacks with an oxygen-getter or
+ion-supplying cap, not for a gate oxide on silicon. It is cited here as a
+published form in a related device, not as a gate-oxide reference.
+
+### Aguirre2019 (the link between the two)
+
+- The forming of a resistive-switching cell is "a controlled dielectric
+  breakdown (BD) of the insulating layer using an appropriate current
+  compliance level" (section I).
+- "Previously reported current compliance studies have shown a clear
+  dependence of the CF characteristics on the maximal current flowing through
+  the device, both for the BD of gate oxides [Palumbo2012] and the SET event
+  in RRAM devices [Ielmini2016]" (section IV).
+- It fits the set transition rate with Palumbo2014's Eqs. (3), (4) and (6)
+  (the growth law, the spot I–V interpolation and the spherical temperature),
+  with a larger diffusivity and a thinner effective oxide, and states that this
+  picture "accounts for the dependence of the CF features on the current
+  compliance".
+- Its own data are at one compliance level (about 100 µA through a series
+  transistor); it reports no resistance against compliance.
+
+### Palumbo2014 and Miranda2011 (as recorded in the design note)
+
+Palumbo2014 did not study compliance (all stresses were without it) and
+reports a runaway above 1 to 10 µA. Miranda2011 sets the saturation current by
+the series element, `I_inf = G_S V`. Neither gives the final resistance
+against the limit (design note, section 2.2).
+
+## Comparison with the model
+
+`frenkel::compliance` stops growth at the first sample with
+`alpha t_obs < eps` and reports `R_spot,final = V_spot / I_BD`.
+
+- **Direction: agrees.** The tests
+  `lower_compliance_gives_higher_final_resistance_as_published`
+  (`tests/m5_published_trends.rs`) and the two #24 tests in
+  `tests/compliance.rs` show a higher final resistance for a lower clamp
+  current (8, 6, 4 µA) and for a lower series ceiling `V / R_s` (40, 20,
+  10 µA). That is the Stathis2002 direction, and the Ielmini2016 direction.
+- **Form: not compared, on purpose.** Under a clamp the model's final
+  resistance is `V_spot,stop / I_c`, formally the same as `V_C / I_C`. But the
+  model's stop voltage is not constant: it is wherever the growth rate falls
+  below `eps / t_obs`, and with the test inputs it rises as `I_c` falls (the
+  fitted log-log slope of `R` against `I_c` is about −1.8 under the clamp and
+  about −1.9 under the series resistor, against −1 for a constant `V_C`).
+  These are outputs of the model with assumed inputs, recorded here only to
+  say that the forms differ; they are not reference data and no test asserts
+  them. A constant `V_C` comes from a voltage-controlled ion-migration
+  kinetics with a set time fixed by the experiment (Ielmini2016); the M5 stop
+  is a rate threshold, so the two need not agree, and there is no gate-oxide
+  measurement to say which applies.
+- What would settle the magnitude: a gate-oxide measurement of the
+  post-breakdown resistance at several compliance currents. Linder2000 is
+  the first candidate (it is the measurement behind Stathis2002's statement),
+  then Lombardo2005 and its references.
+
+## What was searched
+
+- OpenAlex full-text search (2026-11-06) for "compliance current breakdown
+  resistance gate oxide", "post-breakdown resistance compliance current",
+  "breakdown hardness compliance current oxide", "progressive breakdown
+  current compliance final resistance", and "compliance current low resistance
+  state filament resistive switching universal". The open-access hits were
+  checked for relevance by title and abstract; those read are in the table.
+- Stathis2002 (already in the tree), its reference list for current-limited
+  stress (refs. 155, 171–183), and the open copies of each: none found for
+  Linder2000, Linder2001 or Lombardo2005.
+- Aguirre2019's references 7 and 22, which led to Palumbo2012 (closed) and
+  Ielmini2016 (open).
+- Not usable here: "Influence of oxide breakdown percolation resistance on
+  MOSFETs" (*ECS Trans.*, 2007, doi:10.1149/1.2728812) and a 2008 NTU thesis
+  on breakdown in ultrathin gate dielectrics (doi:10.32657/10356/41807): both
+  listed as open access, but the hosts returned a bot-check page instead of the
+  PDF, so neither was read and nothing is taken from them ([unchecked]). Two
+  resistive-switching papers found by the search, J. Kim et al., *Sci. Rep.*
+  6, 23930 (2016), and M. Lanza et al., *Adv. Electron. Mater.* 5, 1800143
+  (2019), were seen only at the passages the search matched; they agree with
+  Ielmini2016 in direction but were not read in full and are not used
+  ([unchecked]).
+
+## Gaps
+
+- **No gate-oxide magnitude.** The one gate-oxide statement read
+  (Stathis2002) is qualitative, and its primary measurements (Linder2000,
+  Linder2001) are closed. Design note open question 1 stays open for numbers.
+- **Device mismatch.** The only numeric form, `R = V_C / I_C`, is for
+  resistive-switching cells with an ion reservoir, at currents of tens to
+  hundreds of µA. Its use for a gate oxide rests on Aguirre2019's argument of
+  a common mechanism, which is an interpretation, not a measurement of a gate
+  oxide.
+- **Clamp against series resistor.** No source read separates a current
+  clamp from a series resistor, a transistor or a parametric-analyser
+  compliance. Stathis2002 adds that the time constant of the drive matters
+  (a series inductance softens breakdown), which a quasi-static stop criterion
+  does not describe.
+- **Transient against final state.** Stathis2002 attributes hardness to the
+  energy deposited during the breakdown transient. M5's stop is a growth-rate
+  threshold on a quasi-static circuit, so the final resistance depends on the
+  caller's `eps` and `t_obs` (note section 7), which no source constrains.

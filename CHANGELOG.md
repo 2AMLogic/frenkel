@@ -7,6 +7,17 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- M5 verification (#33): `tests/m5_published_trends.rs` checks the
+  published trends no module test owned (growth rate against film thermal
+  conductivity through `LumpedSpot`, `SpotHeating` and `GrowthLaw`; its
+  direction against `T_spot` and `V_spot`; residual time against stress
+  voltage through M4's `StackIv` and `compliance::StackCircuit`, bit-identical
+  on 1, 2 and 8 threads; the matched-load peak `V^2 / (4 R_s)` of the spot
+  power and the clamp current at every sample; the compliance trend), and
+  audits `docs/data-provenance.md` for the M5 parameters and reference
+  trends. Literature note `docs/literature/m5-compliance-trend.md`: a
+  published direction for final resistance against compliance (gate oxides,
+  qualitative), no gate-oxide magnitude.
 - `frenkel::compliance` (M5): the stop criterion of spot growth
   (`alpha t_obs < eps`) and the final spot resistance
   `R_spot,final = V_spot / I_BD` on top of M4's `StackIv` (decision #41: no
