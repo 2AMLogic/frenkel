@@ -204,7 +204,11 @@ and the gap itself is unexplained. **M7 stays open pending #192.**
 **Limit of the check.** At 64 runs the extrapolation cannot tell 1.712
 from 1.752, so it shows consistency, not agreement to the reference's
 precision. A test that could tell them apart needs about 20 times the
-runs. It is follow-up work (#192), and M7 waits on it.
+runs. #192 did the cheap steps: no read square-lattice source gives `D` at
+these sizes, and a bond-counting growth weight screened on 32 runs of 100
+cells does not move the model towards DLA (report section 3.2). The 20-fold
+run needs an operator-approved compute budget and is a separate issue; M7
+waits on it.
 
 **Status (issue #188): open.** The three-conductor sweep meets its
 criterion. The dimension criterion is restated but not shown to hold, so M7

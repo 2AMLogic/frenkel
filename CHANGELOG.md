@@ -7,6 +7,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `m7_dbm_screen` example (#192): a 32-run, 100-cell screen of a
+  bond-counting growth weight against the library rule, with the reference
+  search recorded in the M7 report (section 3.2). The library growth rule is
+  unchanged.
 - Finite-size and matched-reference analysis of the M7 fractal dimension
   (#188). `dbm_stats::local_dimensions` and `LocalDimensions::extrapolate`
   fit `D(N) = D_inf + a N^-x` (fixed or least-squares `x`, jackknife errors);
