@@ -610,9 +610,10 @@ struct Piece {
 impl Piece {
     /// The segment's own time `τ = t − t_k`, clamped to `[0, d_k]` and kept
     /// finite, so a held open-ended segment never evaluates `v₀ + 0·∞`. The
-    /// `min` changes nothing for finite `t`.
+    /// cap sits on the upper bound, not on the result, so it changes nothing
+    /// for a finite `d_k` and a NaN time still propagates as NaN.
     fn local(&self, t: f64) -> f64 {
-        (t - self.start).clamp(0.0, self.duration).min(f64::MAX)
+        (t - self.start).clamp(0.0, self.duration.min(f64::MAX))
     }
 }
 
@@ -1055,6 +1056,24 @@ mod tests {
         assert_eq!(st.breakpoints(), &[1.0, 3.0]);
         assert_eq!(st.end_time(), 4.0);
         assert!(!st.is_piecewise_constant());
+    }
+
+    #[test]
+    fn piece_local_propagates_nan_and_caps_infinity() {
+        let ramp = VoltageRamp::new(1.0, 0.0, 2e-9, 300.0);
+        let piece = |duration: f64| Piece {
+            start: 1.0,
+            duration,
+            sign: 1.0,
+            ramp,
+        };
+        for d in [2.0, f64::INFINITY] {
+            assert!(piece(d).local(f64::NAN).is_nan());
+        }
+        assert_eq!(piece(f64::INFINITY).local(f64::INFINITY), f64::MAX);
+        assert_eq!(piece(2.0).local(f64::INFINITY), 2.0);
+        assert_eq!(piece(2.0).local(0.0), 0.0);
+        assert_eq!(piece(2.0).local(2.5), 1.5);
     }
 
     #[test]
