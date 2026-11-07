@@ -46,7 +46,8 @@
 //!
 //! # Determinism
 //!
-//! The solves run on a one-thread rayon pool, so the map is bit-identical
+//! The solves run on a one-thread rayon pool (the crate's shared
+//! `fieldmap::deterministic` helper), so the map is bit-identical
 //! whatever pool the caller runs it on. `geode-core`'s default
 //! `faer-parallel` feature factorises on the current pool, and that sparse
 //! LU was measured **not** bit-identical between 1 and 2 threads on a
@@ -97,8 +98,9 @@ use geode_core::assembly::electrostatic::{
 use super::conductors::{
     solve_floating_potentials, Conductor, ConductorKind, FloatingSolveError, Plane,
 };
-use super::mesh::{check_size, LatticeMesh};
-use super::{CellFields, FieldMapError};
+use super::{
+    check_mesh_size, deterministic, lattice_mesh, magnitude, CellFields, FieldMapError, LatticeMesh,
+};
 use crate::kinetics::{Drive, DriveKind, GenerationRate};
 use crate::lattice::Lattice;
 
@@ -348,7 +350,10 @@ impl MultiElectrodeMap {
 }
 
 fn validate(spec: &MultiElectrodeSpec) -> Result<(), MultiElectrodeError> {
-    check_size(&spec.lattice, spec.refine)?;
+    if spec.refine == 0 {
+        return Err(FieldMapError::ZeroRefine.into());
+    }
+    check_mesh_size(&spec.lattice, spec.refine)?;
     let layers = spec.lattice.dims().2;
     if spec.eps_r.len() != layers as usize {
         return Err(FieldMapError::PermittivityCount {
@@ -396,9 +401,9 @@ fn conductor_nodes(
             nodes.extend(mesh.cell_nodes(cell));
         }
         for plane in &c.planes {
-            nodes.extend(mesh.plane_nodes(match plane {
+            nodes.extend(mesh.plane(match plane {
                 Plane::Top => 0,
-                Plane::Bottom => mesh.bottom_plane(),
+                Plane::Bottom => mesh.fine[2],
             }));
         }
         nodes.sort_unstable();
@@ -454,14 +459,8 @@ pub fn multi_electrode_map(
     spec: &MultiElectrodeSpec,
 ) -> Result<MultiElectrodeMap, MultiElectrodeError> {
     validate(spec)?;
-    // One-thread pool: faer factorises on the current rayon pool, and its
-    // parallel sparse LU is not bit-identical across thread counts on meshes
-    // of a few thousand nodes (module documentation, "Determinism").
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(1)
-        .build()
-        .map_err(|e| MultiElectrodeError::ThreadPool(e.to_string()))?;
-    pool.install(|| solve(spec))
+    // One-thread pool (module documentation, "Determinism").
+    deterministic(|| solve(spec)).map_err(|e| MultiElectrodeError::ThreadPool(e.to_string()))?
 }
 
 /// [`multi_electrode_map`] after validation, on the current pool.
@@ -475,9 +474,21 @@ fn solve(spec: &MultiElectrodeSpec) -> Result<MultiElectrodeMap, MultiElectrodeE
             conductor_cell[cell as usize] = true;
         }
     }
-    let mesh = LatticeMesh::build(&lattice, spec.refine, &spec.eps_r, |cell| {
-        !conductor_cell[cell as usize]
+    let (nx, ny, _) = lattice.dims();
+    let (nx, ny) = (nx as usize, ny as usize);
+    let mesh = lattice_mesh(&lattice, spec.refine, |x, y, z| {
+        !conductor_cell[x + nx * (y + ny * z)]
     });
+    // Permittivity of each tetrahedron, cell by cell as `field_map` does.
+    let mut eps_tet: Vec<f64> = Vec::with_capacity(mesh.mesh.n_tets());
+    for (c, start) in mesh.cell_start.iter().enumerate() {
+        if start.is_some() {
+            eps_tet.extend(std::iter::repeat_n(
+                spec.eps_r[c / (nx * ny)],
+                mesh.per_cell,
+            ));
+        }
+    }
     let (node_sets, owner) = conductor_nodes(spec, &mesh)?;
 
     // A floating conductor must touch at least one dielectric tetrahedron.
@@ -524,9 +535,9 @@ fn solve(spec: &MultiElectrodeSpec) -> Result<MultiElectrodeMap, MultiElectrodeE
     let (potentials, capacitance) = if any_floating {
         let unit = electrodes(&vec![0.0; n]);
         let system =
-            assemble_electrostatic(&mesh.mesh, &mesh.eps_tet, &rho, &unit, &[]).map_err(solver)?;
-        let cap = extract_capacitance(&system, &mesh.mesh, &mesh.eps_tet, &unit, &[], &[])
-            .map_err(solver)?;
+            assemble_electrostatic(&mesh.mesh, &eps_tet, &rho, &unit, &[]).map_err(solver)?;
+        let cap =
+            extract_capacitance(&system, &mesh.mesh, &eps_tet, &unit, &[], &[]).map_err(solver)?;
         let v = solve_floating_potentials(&cap.c, &kinds)?;
         (v, Some(cap.c))
     } else {
@@ -541,14 +552,8 @@ fn solve(spec: &MultiElectrodeSpec) -> Result<MultiElectrodeMap, MultiElectrodeE
     };
 
     // Step 2: the forward solve with every conductor pinned.
-    let system = assemble_electrostatic(
-        &mesh.mesh,
-        &mesh.eps_tet,
-        &rho,
-        &electrodes(&potentials),
-        &[],
-    )
-    .map_err(solver)?;
+    let system = assemble_electrostatic(&mesh.mesh, &eps_tet, &rho, &electrodes(&potentials), &[])
+        .map_err(solver)?;
     let phi = system.solve().map_err(solver)?;
 
     // Step 3: the charge check on every floating conductor.
@@ -574,7 +579,8 @@ fn solve(spec: &MultiElectrodeSpec) -> Result<MultiElectrodeMap, MultiElectrodeE
     }
 
     let e = recover_e_field(&mesh.mesh, &phi);
-    let (fields, max_tet_field) = mesh.cell_means(&e);
+    let max_tet_field = e.iter().map(magnitude).fold(0.0, f64::max);
+    let fields = mesh.cell_mean_magnitude(&e);
     Ok(MultiElectrodeMap {
         cells: CellFields {
             lattice,

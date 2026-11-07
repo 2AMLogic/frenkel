@@ -225,11 +225,11 @@ default zero). No upstream change was needed. Checked by reading
   charge to `1e-8` of the cancelling terms. This guards the sign and index
   convention of the elimination.
 
-The mesh is the lattice-aligned mesh of decision (c), built by
-`fieldmap::mesh::LatticeMesh` with the same split table and node numbering
-as `field_map`. `field_map` still builds its own copy inline. Moving it onto
-the builder was left out of #57 to avoid colliding with parallel edits of
-`fieldmap.rs`, and is follow-up #166.
+The mesh is the lattice-aligned mesh of decision (c), built by the one
+crate-private builder `fieldmap::lattice_mesh` / `LatticeMesh` that
+`field_map` and `conducting_map` use. The only addition is
+`LatticeMesh::cell_nodes`, the nodes of a cell, so that a conductor can be
+built from a set of cells.
 
 `geode-fem` uses its own `EPS_0 = 8.8541878128e-12` F/m (CODATA 2018), not
 frenkel's CODATA 2022 value, a relative offset of `6.8e-10`. It shows only in
@@ -243,6 +243,9 @@ parallel sparse LU gives results that differ in the last bits between 1 and
 2 threads. The 12 x 12 x 2 case of decision (b) still passes.
 `multi_electrode_map` runs its solves on a one-thread rayon pool, which
 gives the serial solve without the manifest change that decision (b) names.
+The pool is the crate-private helper `fieldmap::deterministic`, so that
+`field_map` and `conducting_map` can take the same helper rather than a
+second copy.
 `field_map` is follow-up #167.
 
 A voltage-driven law (the power law of #26) is refused by

@@ -55,7 +55,6 @@
 //! ```
 
 pub mod conductors;
-mod mesh;
 pub mod multi_electrode;
 
 use std::fmt;
@@ -346,8 +345,8 @@ pub(crate) fn check_mesh_size(lattice: &Lattice, refine: u32) -> Result<(), Fiel
 /// The lattice-aligned tetrahedral mesh of the module documentation
 /// ("Method"): each kept cell is `refine^3` hexahedra of six Kuhn
 /// tetrahedra, and the tetrahedra of one cell are contiguous, cell by cell
-/// in lattice order. Shared by [`field_map`] and [`conducting`], so the mesh
-/// is built in one place.
+/// in lattice order. Shared by [`field_map`], [`conducting`] and
+/// [`multi_electrode`], so the mesh is built in one place.
 pub(crate) struct LatticeMesh {
     /// Nodes and tetrahedra, in the form the solver takes.
     pub(crate) mesh: TetMesh,
@@ -357,6 +356,8 @@ pub(crate) struct LatticeMesh {
     pub(crate) per_cell: usize,
     /// Fine-grid intervals per axis, `(nx, ny, nz) * refine`.
     pub(crate) fine: [usize; 3],
+    /// Fine intervals per cell edge, `refine`.
+    pub(crate) refine: usize,
 }
 
 impl LatticeMesh {
@@ -376,6 +377,26 @@ impl LatticeMesh {
         for j in 0..=fy {
             for i in 0..=fx {
                 out.push(self.node(i, j, k));
+            }
+        }
+        out
+    }
+
+    /// Every node of the closed cell `cell` (lattice index), `(refine + 1)^3`
+    /// of them in `(i, j, k)` order. Lets a caller build an electrode from a
+    /// set of cells rather than only from a plane.
+    pub(crate) fn cell_nodes(&self, cell: u32) -> Vec<u32> {
+        let m = self.refine;
+        let (nx, ny) = (self.fine[0] / m, self.fine[1] / m);
+        let cell = cell as usize;
+        let (x, rest) = (cell % nx, cell / nx);
+        let (y, z) = (rest % ny, rest / ny);
+        let mut out = Vec::with_capacity((m + 1).pow(3));
+        for k in z * m..=(z + 1) * m {
+            for j in y * m..=(y + 1) * m {
+                for i in x * m..=(x + 1) * m {
+                    out.push(self.node(i, j, k));
+                }
             }
         }
         out
@@ -421,6 +442,7 @@ pub(crate) fn lattice_mesh(
         cell_start: vec![None; nx * ny * nz],
         per_cell: 6 * m * m * m,
         fine,
+        refine: m,
     };
     for k in 0..=fz {
         for j in 0..=fy {
@@ -458,6 +480,29 @@ pub(crate) fn lattice_mesh(
         }
     }
     out
+}
+
+/// Runs `f` on a fresh one-thread rayon pool, so that a solve inside it is
+/// bit-identical whatever pool the caller runs on.
+///
+/// `geode-core`'s default `faer-parallel` feature factorises on the current
+/// rayon pool, and faer's parallel sparse factorisation is **not**
+/// bit-identical across thread counts: it was measured to differ between 1
+/// and 2 threads on a 12 x 12 x 4 lattice at `refine = 2` (5625 nodes), for
+/// [`multi_electrode::multi_electrode_map`] and [`field_map`] alike (#167).
+/// Determinism across thread counts is a tested invariant of this crate, and
+/// parallel work belongs to the Monte Carlo samples (`docs/architecture.md`,
+/// "Parallelism model"), not inside one solve. This is the one place that
+/// pins a solve to one thread; every map that needs it calls this helper.
+///
+/// # Errors
+///
+/// The pool could not be built.
+pub(crate) fn deterministic<R: Send>(
+    f: impl FnOnce() -> R + Send,
+) -> Result<R, rayon::ThreadPoolBuildError> {
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build()?;
+    Ok(pool.install(f))
 }
 
 /// Solves the two-electrode problem and returns the cell-averaged field.
