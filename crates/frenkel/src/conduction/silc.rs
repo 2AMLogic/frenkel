@@ -48,9 +48,10 @@
 //! times the occupation difference `f_c − f_a` ([`occupation_difference`]),
 //! so it is limited by the slower step and never exceeds
 //! `q · min(ν_in, ν_out)`. The `κ` integral is the WKB exponent of design
-//! note section 2.2. **\[re-derived\]**: the equation is the design note's
-//! form, derived again here from its stated assumptions; no paper was read
-//! for it (see "Source").
+//! note section 2.2. **\[re-derived\]**: the two-rate form had no readable
+//! source in #15 and is the design note's form, derived again here from its
+//! stated assumptions. The net form with the occupation factor was checked
+//! against Campera et al.'s Eq. 8 **\[read\]** (see "Source").
 //!
 //! Consequences of the occupation factor:
 //!
@@ -205,7 +206,10 @@
 //!   which they attribute to Iannaccone, Crupi, Neri and Lombardo, IEEE
 //!   Trans. Electron Devices 50, 1363 (2003); that paper **\[unchecked\]**).
 //!
-//! For one elastic energy and **without** their spin factor 2 in `g`
+//! For one elastic energy (a simplification: their model is inelastic, a
+//! Lorentzian of width Γ integrated over electrode states, Eqs. 2–5, and
+//! the single-energy form is its Γ → 0 specialisation of Eqs. 6–8) and
+//! **without** their spin factor 2 in `g`
 //! (`g_i = ν_i f_i`, `r_i = ν_i (1 − f_i)`), their Eq. 8 is exactly the
 //! `i_trap` above: the denominator is `ν_in + ν_out` and the numerator
 //! `ν_in ν_out (f_c − f_a)`. That is the form re-derived here **\[re-derived\]**,

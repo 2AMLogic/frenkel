@@ -245,8 +245,10 @@ Eqs. 6–8). Per electrode `i` they write a generation rate
 `g_i = 2 ∫ ν ρ f dβ`, a recombination rate `r_i = ∫ ν ρ (1 − f) dβ` and the
 current `J = q (g_1 r_2 − g_2 r_1) / (g_1 + g_2 + r_1 + r_2)`, attributed to
 Iannaccone, Crupi, Neri and Lombardo, IEEE Trans. Electron Devices 50, 1363
-(2003) [unchecked]. For one elastic energy with `g_i = ν_i f_i` (no spin
-factor) this is exactly the `i_trap` above, so the form derived here agrees
+(2003) [unchecked]. For one elastic energy (a simplification: their model is
+inelastic, a Lorentzian of width Γ integrated over electrode states, and the
+single-energy form is its Γ → 0 specialisation of Eqs. 6–8) with
+`g_i = ν_i f_i` (no spin factor) this is exactly the `i_trap` above, so the form derived here agrees
 with theirs for a spinless level. With their factor 2 it is
 `2 q ν_in ν_out (f_c − f_a) / (ν_in (1 + f_c) + ν_out (1 + f_a))`: the same zero
 at `V = 0`, continuity and bias window, but a magnitude between 1 and 2 times

@@ -472,10 +472,14 @@ rate of a current-driven law is *not* constant: hydrogen release reads
 `|V|^38`, and `V_c` falls as defects raise conduction, so its rate falls with
 it. A target the stack cannot meet is refused at construction without
 defects, and stops the sample later (`SampleResult::stress_failure`, `t_BD`
-`None`), never clamped. The trap-assisted tunnelling channel as merged is
-non-zero as `V_c → 0`, so a target below its low-bias plateau, which rises
-with the defect count, has no root; that limit is documented on the type and
-left to #131. This paragraph quotes no paper equation, so no citation mark
+`None`), never clamped. Since #131 the trap-assisted tunnelling channel is
+zero and continuous at `V_c = 0` (no plateau, no jump). With deep conducting
+traps `I_tot` can still fall over a bias range (M4 note, section 2.4), so a target
+there has several roots and the solve returns one of them; `NoRoot` stays as
+the guard, and #148 (tiny roots misreported as `NoRoot`) can affect very small
+targets. The measured 1 nA example moves `V_c` from 3.799779 V to 3.799766 V
+over 15 defects; the stack module docs ("Continuity and monotonicity of the
+channels") carry the detail. This paragraph quotes no paper equation, so no citation mark
 changes.
 
 **Polarity under bipolar stress (#140).** The bias schedules (#61) hand `|V|`

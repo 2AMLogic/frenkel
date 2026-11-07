@@ -664,7 +664,7 @@ fn total_current_is_monotone_on_a_grid() {
         .collect();
     assert_eq!(s_deep.at_stack_voltage(&pre, 0.0).unwrap().i_columns, 0.0);
     assert!(
-        deep_iv.windows(2).any(|w| w[1] <= w[0]),
+        deep_iv.windows(2).any(|w| w[1] < w[0]),
         "the deep-trap stack became monotone; update the stack docs"
     );
 }
