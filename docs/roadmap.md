@@ -11,6 +11,39 @@ filed as issues titled with the milestone tag (`M1: …`). This page is the
 tracker: when a milestone's done-when holds, mark it done here in the PR
 that completes it.
 
+## Status at a glance
+
+Audited against main on 2026-11-07. "Partly" means the code is in place
+and a named clause of the done-when is still open; the status line under
+each milestone says which.
+
+| Milestone | Status | What is open |
+|-----------|--------|--------------|
+| M0 Foundations | **done** | — |
+| M1 Percolation core | partly | Suñé 2001 is [unchecked], so the named comparison cannot be claimed |
+| M2 Kinetics and TDDB | partly | 1/E law has no published acceleration value; `λ_ref` is assumed for every law (calibration is M11) |
+| M3 Field maps | partly | No Monte Carlo shows breakdown shifting toward an edge; trapped-charge feedback not built |
+| M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
+| M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
+| M6 Interfaces and release | not started | Runs in parallel with M8–M11 |
+| M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
+| M8 Stacks and materials | not started | — |
+| M9 Stress realism | not started | — |
+| M10 Scale and performance | not started | — |
+| M11 Calibration and inference | not started | — |
+
+**Order.** M6 starts now on the modules that are stable (M1, M2, M4) and
+grows with each milestone. M8–M11 have no fixed order; their dependencies
+are:
+
+```
+M1 ── M8 (stacks: per-layer percolation)
+M2 ── M9 (stress realism: schedules, recovery)
+M1, M2 ── M10 (scale: percolation and integrator at design size)
+M2, M6 ── M11 (calibration: fits through the CLI's run surface)
+M10 ──▶ M11 (a calibration loop needs fast samples)
+```
+
 ## M0 — Foundations
 
 The tree every later milestone builds on.
@@ -31,6 +64,11 @@ The tree every later milestone builds on.
 
 **Done when:** CI is green on an empty-but-real library, the determinism
 helper is wired in, and the provenance and architecture docs exist.
+
+**Status: done.** CI runs fmt, clippy, test, doc, msrv, deny and
+clean-room (`.github/workflows/ci.yml`); the determinism helper is
+`crates/frenkel/src/testing.rs`; `docs/data-provenance.md` (guarded by
+`tests/provenance_table.rs`) and `docs/architecture.md` exist.
 
 ## M1 — Percolation core
 
@@ -76,6 +114,15 @@ From a defect density to a time.
 behaviour, and a model comparison shows where the laws diverge on
 extrapolation.
 
+**Status: partly.** The thermochemical E, power-law and hydrogen-release
+laws reproduce their papers' behaviour, and the comparison is in
+[`reports/m2-model-comparison.md`](reports/m2-model-comparison.md) with
+use-condition ratios in [`reports/m2-rating.md`](reports/m2-rating.md).
+Open: the 1/E law (Chen, Holland and Hu 1985, [abstract]) is checked
+only for its functional form, with no published acceleration value or
+validity range; Wu and Suñé 2005 is [unchecked]; `λ_ref` is `assumed`
+for every law, so absolute `t_BD` is uncalibrated (M11).
+
 ## M3 — Field maps
 
 Local field drives local generation.
@@ -95,6 +142,15 @@ Local field drives local generation.
 with an edge shows breakdown statistics shifted toward the enhanced-field
 region by the amount the field ratio and the rate law predict.
 
+**Status: partly.** The stack clause holds (`fields.rs` closed-form
+tests, `tests/fieldmap.rs::two_layers_agree_with_the_1d_stack`), and per-cell
+field weights drive generation (`tests/integrator_fields.rs`). Open: no
+Monte Carlo on a stepped geometry yet checks *where* breakdown lands
+against the field ratio and rate law; only per-cell rate ratios are
+tested. This is a missing test and report, not missing physics.
+Trapped-charge feedback is not built; it waits on geode-fem reusing a
+factorization (upstream gap #3 in [`design/m3-fields.md`](design/m3-fields.md)).
+
 ## M4 — Conduction
 
 Current before and after breakdown.
@@ -110,6 +166,14 @@ Current before and after breakdown.
 stressed sample shows leakage rising with defect density and a step at
 breakdown.
 
+**Status: partly.** The stressed-sample clause holds
+(`tests/conduction_stack.rs`, `tests/conduction_silc.rs`), and soft, progressive
+and hard regimes are classified (`growth.rs`). Open: Fowler–Nordheim,
+direct tunnelling, Poole–Frenkel and the quantum point contact are mostly
+[re-derived] or [unchecked], so "published characteristic" is today the
+formula's own shape, not a curve from a read paper. Open questions 2, 3
+and 5 of [`design/m4-conduction.md`](design/m4-conduction.md) §9 remain.
+
 ## M5 — Electro-thermal damage
 
 What the breakdown spot does next.
@@ -124,6 +188,12 @@ What the breakdown spot does next.
 **Done when:** the growth rate and final resistance against compliance
 current follow the published trends, with every parameter's source stated.
 
+**Status: partly.** `tests/m5_published_trends.rs` holds the direction of
+each trend (Palumbo 2014, [read]). Open: the magnitude for gate oxide
+(`docs/literature/m5-compliance-trend.md`: "resolved for the direction and
+still open for the magnitude"); no test sets growth rate against
+compliance current; most inputs are `assumed`.
+
 ## M6 — Interfaces, validation and release
 
 frenkel as a tool others can run.
@@ -137,6 +207,15 @@ frenkel as a tool others can run.
 
 **Done when:** a user can install frenkel, run each milestone's example from
 the docs, and get the validation report.
+
+**Order: in parallel.** M6 does not wait for M8–M11. It starts on the
+stable modules (percolation and Weibull, the kinetic integrator, the 1-D
+stack and conduction) and each later milestone adds its section to the
+input schema. The schema carries a version number from its first release,
+and a milestone may add fields but not change the meaning of an existing
+one without bumping it.
+
+**Status: not started.** `frenkel-cli` prints its version only.
 
 ## M7 — Field-driven growth of the breakdown path
 
@@ -199,7 +278,7 @@ DLA's 0.33; with `x` free it is undetermined. The effective dimension 1.752
 stands 0.04 above the matched off-lattice expectation 1.713, a 4-standard-error
 excess at equal size. It is real and specific to the lattice model at these
 sizes; the fit window, the rim and the lattice anisotropy are not its cause,
-and the gap itself is unexplained. **M7 stays open pending #192.**
+and the gap itself is unexplained. **M7 stays open pending #196.**
 
 **Limit of the check.** At 64 runs the extrapolation cannot tell 1.712
 from 1.752, so it shows consistency, not agreement to the reference's
@@ -207,13 +286,133 @@ precision. A test that could tell them apart needs about 20 times the
 runs. #192 did the cheap steps: no read square-lattice source gives `D` at
 these sizes, and a bond-counting growth weight screened on 32 runs of 100
 cells does not move the model towards DLA (report section 3.2). The 20-fold
-run needs an operator-approved compute budget and is a separate issue; M7
-waits on it.
+run needs an operator-approved compute budget and is #196; M7 waits on it.
 
 **Status (issue #188): open.** The three-conductor sweep meets its
 criterion. The dimension criterion is restated but not shown to hold, so M7
-stays open until #192 resolves it. The floating third conductor stays
+stays open until #196 resolves it. The floating third conductor stays
 unavailable, as recorded above.
+
+## M8 — Gate stacks and materials
+
+Breakdown of a stack, not a single film.
+
+- Per-layer percolation: each layer has its own cell size, thickness and
+  generation law, and the stack breaks when any layer's cluster spans it
+  (weakest link through the layers, independent cells as the first model).
+- Bilayer statistics: the stack's Weibull plot is the product of the
+  layers' survival functions, and its curvature tells the layers apart
+  (Suñé, Tous and Wu 2009, [abstract]; Suñé, Wu and Tous 2010, [abstract]).
+- Stack fields from M3's 1-D solution feed each layer's rate law.
+- Material parameter sets for HfO2, Al2O3 and SiN (permittivity, band gap,
+  band offsets, trap energies) as `Parameter`s with sources: Robertson and
+  Wallace 2015 (open), Strand et al. 2018 (open), Gritsenko 2012 (open).
+  DFT values scatter by about 0.5 eV between papers; the sets record the
+  spread, not a single pick.
+
+**Done when:** (a) a Monte Carlo of an interlayer-plus-high-k stack with
+independent cells matches the closed-form product of the two layers'
+cell-based distributions, including the curvature of the Weibull plot,
+within statistical error (the closed form derived in a design note, with
+Suñé 2009 as the pointer); (b) the HfO2, Al2O3 and SiN sets cite a table or
+equation in a read source for every value; and (c) weakening the
+interlayer moves the breakdown spot into it, the direction Bersuker et al.
+2008 report (open; to be read).
+
+**Risk.** Measured bilayer Weibull data are almost all in closed papers,
+so the measured check may stay qualitative. Charge trapping couples the
+layers, which the independent-cell model leaves out; it is listed, not
+silently assumed away.
+
+## M9 — Stress realism
+
+From DC stress to the waveforms a dielectric actually sees.
+
+- Unipolar pulsed and AC stress as integrator schedules, with on/off edges
+  handled exactly by the event clock (no time-step error at an edge).
+- Bipolar stress: a polarity-dependent rate law per M2 law, where the paper
+  gives one.
+- Recovery: an optional relaxation rate for generated defects, kept apart
+  from trapped-charge relaxation, with its source stated.
+- The frequency dependence of McPherson 2023 (AIP Advances 13, 055217,
+  open), including its duty-cycle factor and its frequency term.
+
+**Done when:** (a) unipolar pulsed stress with no recovery gives a mean
+time to failure equal to the DC value times the inverse duty cycle, within
+statistical error, over duty cycles 0.1–0.9 (the first factor of
+McPherson 2023 Eq. 20); (b) with the frequency term on, the high-field
+enhancement follows that paper's closed form; (c) with recovery on,
+bipolar stress and longer off-times lengthen the lifetime, the direction
+Rosenbaum, Liu and Hu 1993 and Nafría et al. 1996 report ([abstract]);
+all bit-identical on 1, 2 and 8 threads.
+
+**Risk.** Published recovery kinetics for generated defects (not trapped
+charge) are thin and mostly closed, and the two are hard to tell apart in
+measurements. McPherson's frequency term rests on one assumed exponent.
+
+## M10 — Scale and performance
+
+Running at the design size, with determinism kept.
+
+- A benchmark suite at the design lattice size (about 4.7e7 cells, from
+  [`design/m2-kinetics.md`](design/m2-kinetics.md) §5.2), with a measured
+  baseline on CI hardware. Today the largest measured run is 1e5 cells.
+- Percolation detection by union-find over an occupation sweep (Newman and
+  Ziff 2001, open), checked against the published 2-D site threshold.
+- Constant-cost event selection at large channel counts: the next-reaction
+  method in Anderson's form, which handles time-dependent propensities
+  (Anderson 2007, open), or composition–rejection (Slepoy, Thompson and
+  Plimpton 2008, [abstract]). A written decision in a design note picks one.
+- The faster per-sample solve deferred in `m2-kinetics.md` §5.4
+  (incremental Γ or a Newton step).
+- Streaming Weibull quantiles for runs too large to keep every sample
+  (Karnin, Lang and Liberty 2016, open; Dunning 2021, open).
+
+**Done when:** (a) a full occupation sweep scales near-linearly from 1e5
+to 5e7 cells (log–log slope 1.00 ± 0.05) and its peak memory stays within
+the budget the design note states; (b) the 2-D site threshold comes out at
+0.592746 within error (Newman and Ziff 2000, open); (c) cost per event
+stays within ±20 % from 1e3 to 4.7e7 channels; (d) streaming quantiles
+agree with an exact sort within the sketch's stated bound; all
+bit-identical on 1, 2 and 8 threads. Wall-clock targets are set from the
+measured baseline, not chosen in advance.
+
+**Risk.** Parallel cluster merging is order-dependent, so determinism
+needs a fixed merge order. Memory at the design size is about 0.75–1.1 GB
+per sample by the design note's estimate, and has not been measured.
+
+## M11 — Calibration and inference
+
+From a model with assumed constants to one fitted to data, with
+uncertainty.
+
+- Censored maximum-likelihood fits of Weibull and acceleration parameters
+  with confidence bounds, extending `stats::weibull` from a single
+  distribution to a stress-dependent family (Lawless 2002, [abstract];
+  Meeker and Escobar 1998, [unchecked]).
+- Model selection among the M2 laws by AIC and BIC (Akaike 1974,
+  [abstract]; Schwarz 1978, open), reporting where the data cannot tell
+  the laws apart, which Wu and Suñé's comparisons warn of.
+- Bayesian calibration of a kinetic parameter, starting with `λ_ref`, with
+  a surrogate for the Monte Carlo inside the sampler (Kennedy and O'Hagan
+  2001, [abstract]).
+- A reference dataset with measured times in tables: the digitized data
+  already in `docs/data-provenance.md` first, and Nelson 1972's
+  insulating-fluid table as a statistics-only check once its source is
+  read. No open thin-film table with raw times has been found yet;
+  finding one is part of the milestone.
+
+**Done when:** (a) on synthetic data with known parameters and type I and
+type II censoring, the 95 % bounds cover the true values in 95 ± 2 % of
+1000 replicates; (b) on synthetic data from each M2 law, AIC and BIC pick
+the generating law at a reported rate across the stress range; (c) a
+Bayesian fit of `λ_ref` to a provenance-listed dataset gives a posterior
+that contains the maximum-likelihood value, and M2's `λ_ref` gains a
+calibrated, sourced value for that dataset.
+
+**Risk.** The laws are hard to tell apart inside the stress range of real
+data, so (b) may report "indistinguishable" honestly. A Monte Carlo inside
+a sampler is expensive, which is why M10 comes first.
 
 ## Starting reading list
 
@@ -243,3 +442,65 @@ Verify each citation against the paper before citing it in code.
 - D. T. Gillespie, "A general method for numerically simulating the
   stochastic time evolution of coupled chemical reactions," *J. Comput.
   Phys.* 22, 403 (1976).
+
+### For M8–M11
+
+DOIs checked on Crossref on 2026-11-07. "Open" means the full text is
+openly available, so it can be [read]; nothing here is [read] yet.
+
+- J. Suñé, S. Tous and E. Y. Wu, "Analytical cell-based model for the
+  breakdown statistics of multilayer insulator stacks," *IEEE Electron
+  Device Lett.* 30, 1359 (2009). doi:10.1109/LED.2009.2033617.
+- J. Suñé, E. Y. Wu and S. Tous, "Modeling the breakdown statistics of gate
+  dielectric stacks including percolation and progressive breakdown,"
+  IEDM 2010, 4.5.1. doi:10.1109/IEDM.2010.5703296.
+- G. Bersuker et al., "Breakdown in the metal/high-k gate stack:
+  identifying the 'weak link' in the multilayer dielectric," IEDM 2008.
+  doi:10.1109/IEDM.2008.4796816. Open.
+- J. Robertson and R. M. Wallace, "High-K materials and metal gates for
+  CMOS applications," *Mater. Sci. Eng. R* 88, 1 (2015).
+  doi:10.1016/j.mser.2014.11.001. Open.
+- J. Strand et al., "Intrinsic charge trapping in amorphous oxide films:
+  status and challenges," *J. Phys.: Condens. Matter* 30, 233001 (2018).
+  doi:10.1088/1361-648X/aac005. Open.
+- V. A. Gritsenko, "Electronic structure of silicon nitride,"
+  *Phys.-Usp.* 55, 498 (2012). doi:10.3367/UFNe.0182.201205d.0531. Open.
+- J. W. McPherson, "Physical model for the frequency dependence of
+  time-dependent dielectric breakdown (TDDB)," *AIP Advances* 13, 055217
+  (2023). doi:10.1063/5.0150268. Open.
+- E. Rosenbaum, Z. Liu and C. Hu, "Silicon dioxide breakdown lifetime
+  enhancement under bipolar bias conditions," *IEEE Trans. Electron
+  Devices* 40, 2287 (1993). doi:10.1109/16.249477.
+- M. Nafría, J. Suñé, D. Yélamos and X. Aymerich, "Degradation and
+  breakdown of thin silicon dioxide films under dynamic electrical
+  stress," *IEEE Trans. Electron Devices* 43, 2215 (1996).
+  doi:10.1109/16.544394.
+- M. E. J. Newman and R. M. Ziff, "Fast Monte Carlo algorithm for site or
+  bond percolation," *Phys. Rev. E* 64, 016706 (2001).
+  doi:10.1103/PhysRevE.64.016706. Open (arXiv cond-mat/0101295). The
+  threshold value is in *Phys. Rev. Lett.* 85, 4104 (2000),
+  doi:10.1103/PhysRevLett.85.4104, open (arXiv cond-mat/0005264).
+- D. F. Anderson, "A modified next reaction method for simulating chemical
+  systems with time dependent propensities and delays," *J. Chem. Phys.*
+  127, 214107 (2007). doi:10.1063/1.2799998. Open (arXiv 0708.0370).
+- A. Slepoy, A. P. Thompson and S. J. Plimpton, "A constant-time kinetic
+  Monte Carlo algorithm for simulation of large biochemical reaction
+  networks," *J. Chem. Phys.* 128, 205101 (2008). doi:10.1063/1.2919546.
+- Z. Karnin, K. Lang and E. Liberty, "Optimal quantile approximation in
+  streams," FOCS 2016, 71. doi:10.1109/FOCS.2016.17. Open
+  (arXiv 1603.05346).
+- T. Dunning, "The t-digest: efficient estimates of distributions,"
+  *Software Impacts* 7, 100049 (2021). doi:10.1016/j.simpa.2020.100049.
+  Open.
+- J. F. Lawless, *Statistical Models and Methods for Lifetime Data*, 2nd
+  ed., Wiley (2002). doi:10.1002/9781118033005.
+- M. C. Kennedy and A. O'Hagan, "Bayesian calibration of computer models,"
+  *J. R. Stat. Soc. B* 63, 425 (2001). doi:10.1111/1467-9868.00294.
+- G. Schwarz, "Estimating the dimension of a model," *Ann. Stat.* 6, 461
+  (1978). doi:10.1214/aos/1176344136. Open.
+- E. Y. Wu and J. Suñé, "On voltage acceleration models of time to
+  breakdown — Part I and Part II," *IEEE Trans. Electron Devices* (2009).
+  doi:10.1109/TED.2009.2021721, doi:10.1109/TED.2009.2021725.
+- W. Nelson, *IEEE Trans. Reliab.* R-21, 2 (1972).
+  doi:10.1109/TR.1972.5216164. The insulating-fluid breakdown table; the
+  title is to be copied from the paper when it is read.
