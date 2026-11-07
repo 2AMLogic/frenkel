@@ -462,9 +462,9 @@ pub const MAX_PULSE_EDGES: usize = 100_000;
 /// "Physical model for the frequency dependence of time-dependent dielectric
 /// breakdown (TDDB)", *AIP Advances* 13, 055217 (2023),
 /// doi:10.1063/5.0150268, Eq. (20), `(t_on + t_off) / t_on = 1 / D`
-/// (**\[unchecked\]**: the equation number was seen on the publisher's page
-/// through an automated text extraction, not by reading the full paper; the
-/// factor itself is **\[textbook\]**, derived here). The frequency term of
+/// (**\[read\]**: the paper is recorded as read in `docs/roadmap.md`,
+/// reference list, for Eqs. (16)–(21); the factor itself is
+/// **\[textbook\]**, derived here). The frequency term of
 /// that equation and any recovery kinetics are not modelled. With a nonzero
 /// off rate the exact factor is `1 / (D + (1 − D) g_off / g_on)`.
 ///

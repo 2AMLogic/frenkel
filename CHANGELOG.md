@@ -12,7 +12,7 @@ All notable changes to this project are recorded here. The format follows
   is an exact breakpoint (`k P`, `k P + D P`, no accumulated error); a
   closed-form `Γ` is provided for separable laws. With a zero off rate the
   time to failure is the constant-voltage value times `1 / D`
-  (McPherson 2023, Eq. 20 first factor, citation `[unchecked]`). The
+  (McPherson 2023, Eq. 20 first factor, citation `[read]`). The
   frequency term and recovery kinetics are not built.
 - `frenkel-cli run input.toml` (#211): a versioned (`schema_version = 1`) TOML
   input for the M1 sections (`[lattice]` + `[percolation]`, `[weibull]`),

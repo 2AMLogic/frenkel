@@ -11,7 +11,7 @@
 //!   shared random numbers, `−D (1 − D) P ≤ D t_pulsed − t_DC ≤ 0`; over many
 //!   samples the mean ratio agrees with `1 / D` within its standard error.
 //!   This is the first factor of McPherson, AIP Advances 13, 055217 (2023),
-//!   Eq. (20) (mark `[unchecked]`, see `docs/data-provenance.md`);
+//!   Eq. (20) (mark `[read]`, see `docs/data-provenance.md`);
 //! - `D = 1` is the constant voltage, bit for bit;
 //! - results are bit-identical on 1, 2 and 8 threads.
 //!

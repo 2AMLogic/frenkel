@@ -28,7 +28,7 @@ each milestone says which.
 | M6 Interfaces and release | not started | Runs in parallel with M8–M11 |
 | M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
 | M8 Stacks and materials | not started | — |
-| M9 Stress realism | partly | Unipolar pulsed stress built (#213); frequency term, recovery and bipolar stress not built; McPherson 2023 is [unchecked] |
+| M9 Stress realism | partly | Unipolar pulsed stress built (#213); frequency term, recovery and bipolar stress not built |
 | M10 Scale and performance | not started | — |
 | M11 Calibration and inference | not started | — |
 
@@ -365,9 +365,8 @@ all bit-identical on 1, 2 and 8 threads.
 **Status (issue #213): partly built.** `stress::PulsedStress` (period,
 duty cycle, on and off voltages, exact edges) and the duty-cycle clause (a)
 are in place, bit-identical on 1, 2 and 8 threads. The `1 / duty` factor is
-derived; McPherson 2023 Eq. 20 is cited as `[unchecked]` (see
-`docs/data-provenance.md`) until the paper is read. The frequency term,
-recovery and bipolar stress are not built.
+derived and agrees with McPherson 2023 Eq. 20 ([read]). The frequency
+term, recovery and bipolar stress are not built.
 
 **Risk.** Published recovery kinetics for generated defects (not trapped
 charge) are thin and mostly closed, and the two are hard to tell apart in
