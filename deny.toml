@@ -23,6 +23,15 @@ exceptions = [
     { allow = ["CC0-1.0"], crate = "tiny-keccak" },
 ]
 
+# Advisories are checked in CI. Only the two accepted ones below are ignored,
+# by ID; there is no blanket `unmaintained = "none"`, so any new advisory still
+# fails the job.
+[advisories]
+ignore = [
+    { id = "RUSTSEC-2025-0141", reason = "bincode is unmaintained, not vulnerable (informational advisory, no known vulnerability). Reaches the tree only through burn-core, transitive via the pinned geode-fem (geode-core). Added 2026-11-07. Remove when geode-fem#1365 (an electrostatics-only build without the Burn stack) lands and the pin moves, or when upstream drops it." },
+    { id = "RUSTSEC-2024-0436", reason = "paste is unmaintained, not vulnerable (informational advisory, archived by its author; no known vulnerability). Reaches the tree only through crates in the pinned geode-fem (geode-core) / burn stack. Added 2026-11-07. Remove when geode-fem#1365 lands and the pin moves, or when upstream drops it." },
+]
+
 # Crates.io plus the pinned sibling engines below; no other git or alternate
 # registries.
 [sources]
