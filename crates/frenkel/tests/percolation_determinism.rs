@@ -5,8 +5,10 @@
 //! (`docs/architecture.md`, "Parallelism model"). The geometry is
 //! illustrative (`a0` = 1 nm, `Source::Assumed`; `docs/data-provenance.md`).
 
-use frenkel::lattice::{Lattice, NeighbourRule};
-use frenkel::parameter::{Parameter, Source};
+mod common;
+
+use common::lattice;
+use frenkel::lattice::NeighbourRule;
 use frenkel::percolation::run;
 use frenkel::testing::{
     assert_f64_bits_identical_across_threads, assert_identical_across_threads,
@@ -18,20 +20,11 @@ const SEEDS: [u64; 3] = [0, 1, u64::MAX];
 /// Sample index ranges: from 0, and ending at `u32::MAX`.
 const FIRSTS: [u32; 2] = [0, u32::MAX - (SAMPLES as u32 - 1)];
 
-fn lattice() -> Lattice {
-    Lattice::from_parameters(
-        Parameter::new(1.0e-9, "m", Source::Assumed, None),
-        Parameter::new(64.0e-18, "m^2", Source::Assumed, None),
-        Parameter::new(8.0e-9, "m", Source::Assumed, None),
-    )
-    .unwrap()
-}
-
 /// `(sample, k, last defect, path)` per sample.
 type Discrete = Vec<(u32, u32, u32, Vec<u32>)>;
 
 fn discrete(seed: u64, first: u32, rule: NeighbourRule) -> Discrete {
-    run(&lattice(), rule, seed, first, SAMPLES)
+    run(&lattice(8, 8), rule, seed, first, SAMPLES)
         .unwrap()
         .into_iter()
         .map(|r| (r.sample, r.defects, r.last_defect, r.path))
@@ -39,7 +32,7 @@ fn discrete(seed: u64, first: u32, rule: NeighbourRule) -> Discrete {
 }
 
 fn n_bd(seed: u64, first: u32, rule: NeighbourRule) -> Vec<f64> {
-    run(&lattice(), rule, seed, first, SAMPLES)
+    run(&lattice(8, 8), rule, seed, first, SAMPLES)
         .unwrap()
         .into_iter()
         .map(|r| r.n_bd)
@@ -48,7 +41,7 @@ fn n_bd(seed: u64, first: u32, rule: NeighbourRule) -> Vec<f64> {
 
 #[test]
 fn n_bd_k_and_paths_are_bit_identical_on_1_2_and_8_threads() {
-    let l = lattice();
+    let l = lattice(8, 8);
     assert_eq!(l.dims(), (8, 8, 8));
     for seed in SEEDS {
         for first in FIRSTS {

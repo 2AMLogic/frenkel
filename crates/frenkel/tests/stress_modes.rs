@@ -20,6 +20,9 @@
 //! (`docs/data-provenance.md`), except those the power-law and
 //! hydrogen-release modules ship with their own provenance.
 
+mod common;
+
+use common::{flatten, rel_to as rel};
 use frenkel::constants::BOLTZMANN;
 use frenkel::integrator::{
     run, run_sample_with_events, IntegratorError, Path, Problem, SampleResult, Stress,
@@ -51,17 +54,6 @@ const T_HOT: f64 = 413.15;
 
 /// Temperature of the E model, K: its `T_ref` below.
 const T_E: f64 = 400.0;
-
-fn lattice(lateral: u32) -> Lattice {
-    let a0 = 1.0e-9;
-    let side = f64::from(lateral) * a0;
-    Lattice::from_parameters(
-        Parameter::new(a0, "m", Source::Assumed, None),
-        Parameter::new(side * side, "m^2", Source::Assumed, None),
-        Parameter::new(T_OX, "m", Source::Assumed, None),
-    )
-    .unwrap()
-}
 
 fn power_law() -> PowerLaw {
     PowerLaw::new(T_OX).unwrap()
@@ -115,8 +107,9 @@ fn quadrature(g: impl Fn(f64) -> f64, t: f64) -> f64 {
         .sum()
 }
 
-fn rel(a: f64, b: f64) -> f64 {
-    (a - b).abs() / b.abs()
+/// `lateral x lateral` columns of two 1 nm layers (`t_ox` = 2 nm).
+fn lattice(lateral: u32) -> Lattice {
+    common::lattice(lateral, 2)
 }
 
 #[test]
@@ -404,21 +397,6 @@ fn out_of_range_drive_is_reported_and_ramp_refuses_current_driven_laws() {
         Problem::new(l, face, &hr, &ramp),
         Err(IntegratorError::MissingDrive(_))
     ));
-}
-
-/// Per sample: `k`, last defect, `t_BD`, `Q_BD` and `V_BD`, `-1` for none.
-fn flatten(rs: &[SampleResult], ramp: Option<&VoltageRamp>) -> Vec<f64> {
-    rs.iter()
-        .flat_map(|r| {
-            [
-                f64::from(r.defects),
-                r.last_defect.map_or(-1.0, f64::from),
-                r.t_bd.unwrap_or(-1.0),
-                r.q_bd.unwrap_or(-1.0),
-                ramp.and_then(|s| s.breakdown_voltage(r)).unwrap_or(-1.0),
-            ]
-        })
-        .collect()
 }
 
 #[test]

@@ -30,6 +30,9 @@
 //! (`docs/data-provenance.md`), except those the power-law and
 //! hydrogen-release modules ship with their own provenance.
 
+mod common;
+
+use common::{flatten, rel_to as rel};
 use frenkel::constants::BOLTZMANN;
 use frenkel::integrator::{
     run, run_sample_with_events, IntegratorError, Path, Problem, SampleResult, Stress,
@@ -76,17 +79,6 @@ const T_E: f64 = 400.0;
 
 const SAMPLES: u64 = 64;
 
-fn lattice(lateral: u32) -> Lattice {
-    let a0 = 1.0e-9;
-    let side = f64::from(lateral) * a0;
-    Lattice::from_parameters(
-        Parameter::new(a0, "m", Source::Assumed, None),
-        Parameter::new(side * side, "m^2", Source::Assumed, None),
-        Parameter::new(T_OX, "m", Source::Assumed, None),
-    )
-    .unwrap()
-}
-
 fn power_law() -> PowerLaw {
     PowerLaw::new(T_OX).unwrap()
 }
@@ -126,26 +118,8 @@ fn linear(start: f64, end: f64, duration: f64) -> Segment {
     )
 }
 
-/// Per sample: `k`, last defect, `t_BD` and `Q_BD`, `-1` for none.
-fn flatten(rs: &[SampleResult]) -> Vec<f64> {
-    rs.iter()
-        .flat_map(|r| {
-            [
-                f64::from(r.defects),
-                r.last_defect.map_or(-1.0, f64::from),
-                r.t_bd.unwrap_or(-1.0),
-                r.q_bd.unwrap_or(-1.0),
-            ]
-        })
-        .collect()
-}
-
 fn bits(v: &[f64]) -> Vec<u64> {
     v.iter().map(|x| x.to_bits()).collect()
-}
-
-fn rel(a: f64, b: f64) -> f64 {
-    (a - b).abs() / b.abs()
 }
 
 fn max_t_bd(rs: &[SampleResult]) -> f64 {
@@ -225,8 +199,8 @@ fn assert_same_bits(a: &Problem<'_>, b: &Problem<'_>, end: f64, what: &str) {
             "{what}: duration too short"
         );
         assert_eq!(
-            bits(&flatten(&ra)),
-            bits(&flatten(&rb)),
+            bits(&flatten(&ra, None)),
+            bits(&flatten(&rb, None)),
             "{what}, seed {seed}"
         );
     }
@@ -334,6 +308,11 @@ fn one_segment_reproduces_constant_voltage_and_ramp(end: End) {
             assert_same_bits(&a, &b, s.end_time(), "ramp E model, closed form");
         }
     }
+}
+
+/// `lateral x lateral` columns of two 1 nm layers (`t_ox` = 2 nm).
+fn lattice(lateral: u32) -> Lattice {
+    common::lattice(lateral, 2)
 }
 
 #[test]
@@ -503,7 +482,7 @@ fn bipolar_pulse_trains_run_with_the_magnitude_convention() {
             let p = Problem::new(l, face, law, s).unwrap();
             let rs = run(&p, 5, 0, SAMPLES).unwrap();
             assert!(rs.iter().all(|r| r.t_bd.is_some()), "{}", law.name());
-            bits(&flatten(&rs))
+            bits(&flatten(&rs, None))
         };
         assert_eq!(res(&uni), res(&bi), "{}", law.name());
         assert_eq!(res(&one), res(&swapped), "{}", law.name());
@@ -699,6 +678,7 @@ fn compliance_is_inert_and_short_segments_run() {
     let res = |s: &ScheduledStress| {
         bits(&flatten(
             &run(&Problem::new(l, face, &pl, s).unwrap(), 1, 0, SAMPLES).unwrap(),
+            None,
         ))
     };
     assert_eq!(res(&plain), res(&with));
@@ -758,7 +738,7 @@ fn schedules_are_bit_identical_on_1_2_and_8_threads() {
     let s = stress(&square_train(4.0, 0.05, 6, true), T_HOT).with_current_density(2.0);
     let g = s.power_law_cumulative(&pl);
     let p = Problem::new(l, face, &pl, &s).unwrap().with_cumulative(&g);
-    assert_f64_bits_identical_across_threads(|| flatten(&run(&p, 7, 0, N).unwrap()));
+    assert_f64_bits_identical_across_threads(|| flatten(&run(&p, 7, 0, N).unwrap(), None));
 
     let s = stress(
         &Schedule::new(vec![
@@ -772,7 +752,7 @@ fn schedules_are_bit_identical_on_1_2_and_8_threads() {
     let g = s.thermochemical_e_cumulative(&em);
     let p = Problem::new(l, face, &em, &s).unwrap().with_cumulative(&g);
     assert_f64_bits_identical_across_threads(|| {
-        flatten(&run(&p, u64::MAX, u32::MAX - 255, N).unwrap())
+        flatten(&run(&p, u64::MAX, u32::MAX - 255, N).unwrap(), None)
     });
 
     // A bipolar train, then an open-ended ramp.
@@ -796,15 +776,15 @@ fn schedules_are_bit_identical_on_1_2_and_8_threads() {
     );
     let g = s.power_law_cumulative(&pl);
     let p = Problem::new(l, face, &pl, &s).unwrap().with_cumulative(&g);
-    assert_f64_bits_identical_across_threads(|| flatten(&run(&p, 11, 0, N).unwrap()));
+    assert_f64_bits_identical_across_threads(|| flatten(&run(&p, 11, 0, N).unwrap(), None));
 
     let s = stress(&square_train(2.0, 0.1, 4, true), 300.0);
     let p = Problem::new(l, face, &oe, &s).unwrap();
-    assert_f64_bits_identical_across_threads(|| flatten(&run(&p, 0, 0, N).unwrap()));
+    assert_f64_bits_identical_across_threads(|| flatten(&run(&p, 0, 0, N).unwrap(), None));
 
     let s = stress(&square_train(2.5, 1e-3, 6, true), T_HOT).with_current_density(1.0e4);
     let p = Problem::new(l, face, &hr, &s).unwrap();
-    assert_f64_bits_identical_across_threads(|| flatten(&run(&p, 1, 0, N).unwrap()));
+    assert_f64_bits_identical_across_threads(|| flatten(&run(&p, 1, 0, N).unwrap(), None));
 }
 
 /// A separable law valid up to [`VMAX`] across the stack, with rate

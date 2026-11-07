@@ -8,6 +8,9 @@
 //! conductances and spot values are illustrative (`Source::Assumed`), not
 //! material data (`docs/data-provenance.md`).
 
+mod common;
+
+use common::{lattice, p, rel};
 use frenkel::conduction::qpc::{
     BranchThreshold, QpcError, QuantumPointContact, SpotBranch, CONDUCTANCE_QUANTUM,
 };
@@ -31,29 +34,6 @@ const Q: f64 = ELEMENTARY_CHARGE.value();
 const M0: f64 = ELECTRON_MASS.value();
 const A0: f64 = 1e-9;
 const T: f64 = 300.0;
-
-fn p(v: f64, unit: &'static str) -> Parameter {
-    Parameter::new(v, unit, Source::Assumed, None)
-}
-
-fn rel(a: f64, b: f64) -> f64 {
-    if a == b {
-        0.0
-    } else {
-        (a - b).abs() / a.abs().max(b.abs())
-    }
-}
-
-/// `n x n` columns of `nz` layers of 1 nm cells.
-fn lattice(n: u32, nz: u32) -> Lattice {
-    let side = f64::from(n) * A0;
-    Lattice::from_parameters(
-        p(A0, "m"),
-        p(side * side, "m^2"),
-        p(f64::from(nz) * A0, "m"),
-    )
-    .unwrap()
-}
 
 /// One layer of `nz` nm: 3 eV barrier, 0.5 m0.
 fn single(nz: u32) -> Vec<ConductionLayer> {

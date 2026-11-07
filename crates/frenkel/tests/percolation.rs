@@ -3,24 +3,14 @@
 //! The lattice sizes below are illustrative test geometry (`a0` = 1 nm,
 //! `Source::Assumed`), not material data; see `docs/data-provenance.md`.
 
+mod common;
+
+use common::lattice;
 use std::collections::{HashSet, VecDeque};
 
 use frenkel::lattice::{Lattice, NeighbourRule};
-use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation::{run_sample, DefectOrder, Detector};
 use proptest::prelude::*;
-
-const A0: f64 = 1.0e-9;
-
-fn lattice(lateral: u32, layers: u32) -> Lattice {
-    let side = f64::from(lateral) * A0;
-    Lattice::from_parameters(
-        Parameter::new(A0, "m", Source::Assumed, None),
-        Parameter::new(side * side, "m^2", Source::Assumed, None),
-        Parameter::new(f64::from(layers) * A0, "m", Source::Assumed, None),
-    )
-    .unwrap()
-}
 
 /// Breakdown check from scratch: flood fill over `defective` from layer 0.
 fn spans(l: &Lattice, rule: NeighbourRule, defective: &HashSet<u32>) -> bool {
