@@ -1,7 +1,13 @@
 # M10 baseline: measured cost at the design lattice size (issue #214)
 
-First slice of M10 (issue #214; `docs/roadmap.md` has no M10 section yet, so
-this cites the issue). Nothing in `src/` changed and nothing was optimised.
+First slice of M10 (issue #214; see the `## M10` section of
+`docs/roadmap.md`). Nothing in `src/` changed and nothing was optimised.
+Issue #206 was merged after commit 96dd7b0 (the measured commit), and the
+per-cell rows (`PerCellHazards`, `PerCellTimeChange`) were not re-taken; they
+may differ. Re-measure them only if that is judged worth about 1 min per row
+at 4.7e7 cells. No memory guard flag (`--threads`, `--mem-gb`) is added: runs
+are single-thread with one lattice size per process, so peak memory is
+measured (`VmHWM`), not projected.
 All inputs are illustrative and `assumed` (`docs/data-provenance.md`, the two
 `m10_*` rows). The programs are
 `crates/frenkel/examples/m10_percolation_sweep.rs` and
