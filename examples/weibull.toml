@@ -1,0 +1,9 @@
+# M1: maximum-likelihood Weibull fit of your own breakdown data.
+# `censored = true` marks a run stopped at that value before breakdown.
+# The numbers below are made up for illustration; they are not measurements.
+schema_version = 1
+
+[weibull]
+quantity = "t_BD"     # t_BD (s), Q_BD (C/m^2) or N_BD (m^-3)
+samples  = [12.0, 15.5, 18.2, 21.0, 24.4, 30.1, 36.8, 50.0]
+censored = [false, false, false, false, false, false, false, true]

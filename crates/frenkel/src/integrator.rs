@@ -131,11 +131,12 @@
 //!   cell in O(1) by changing `g`. This holds for a state-dependent stress
 //!   too, because the weights do not depend on the defects. The field is
 //!   validated (and every weight checked to be a positive finite `f64`)
-//!   once per [`Problem`], which borrows the array and stays `Copy`; the
-//!   weights are then recomputed once per sample by the same formula (one
-//!   `exp` per cell, cheaper than the sort of the keys), so they have the
-//!   same bits in every sample and on every thread. A weight of `1` everywhere (`E_a = 0`, a
-//!   law that reads no temperature) gives `κ_i = E_i` exactly.
+//!   once per [`Problem`], which borrows the array and stays `Copy`; each
+//!   weight is then recomputed inside its key, once per cell and sample, by
+//!   the same formula (one `exp` per cell, cheaper than the sort of the
+//!   keys, and no `K`-long array per sample), so it has the same bits in
+//!   every sample and on every thread. A weight of `1` everywhere
+//!   (`E_a = 0`, a law that reads no temperature) gives `κ_i = E_i` exactly.
 //! - **Per-cell hazards**, a [`TemperatureScaling::General`] law (the
 //!   thermochemical E model, whose activation energy depends on the field)
 //!   under a stress that is piecewise constant and not state-dependent
@@ -335,6 +336,28 @@ pub const QUADRATURE_PANELS: usize = 8;
 /// the bracket's upper end. Numerical parameter, `assumed`
 /// (`docs/data-provenance.md`).
 pub const TIME_REL_TOL: f64 = 1.0e-13;
+
+/// Relative tolerance of the check in [`run`] that a closed-form `Γ`
+/// ([`Problem::with_cumulative`]) under a temperature field or a uniform
+/// field map off `E_ref` is the `Γ` of the shared clock (at
+/// [`Problem::reference_temperature`], with the field scaled by
+/// `E_u / E_ref`), at every probe time of [`run`]. Numerical parameter,
+/// `assumed` (`docs/data-provenance.md`). Measured (#177): the shipped ramp
+/// closed forms ([`crate::stress::VoltageRamp::power_law_cumulative`],
+/// [`crate::stress::VoltageRamp::thermochemical_e_cumulative`]) agree with
+/// the quadrature to 8.4e-15 or better at the probes (starts 0 to 3 V,
+/// rates 1e-3 to 1e3 V/s, 300 to 450 K, and a four-segment schedule of
+/// them), and to 9.2e-15 or better wherever `1e-6 < Γ < 1e6`; the worst
+/// agreement recorded for any rate in the tree is 1e-9 (a `t^1.5` rate,
+/// [`QUADRATURE_ORDER`]). The tolerance is a hundred times that, about
+/// 1e7 times the shipped closed forms, and 400 times below what a
+/// temperature error gives (a 1 mK error moves an Arrhenius `Γ` with
+/// `E_a = 0.5 eV` at 400 K by about 4e-5).
+///
+/// Not checked (the check passes with nothing compared): a clock whose `Γ`
+/// and closed form are both `0` at every probe (a rate that is zero up to
+/// the end time), or whose `Γ` is not finite at any positive time.
+pub const CUMULATIVE_REL_TOL: f64 = 1.0e-7;
 
 /// Iteration cap of the bisection (far above the ~45 halvings that
 /// [`TIME_REL_TOL`] needs).
@@ -642,6 +665,24 @@ pub enum IntegratorError {
     /// The power threshold `epsilon_P` of [`Problem::with_joule_feedback`]
     /// is not finite and non-negative.
     BadPowerThreshold(f64),
+    /// The closed form of [`Problem::with_cumulative`] disagrees with the
+    /// quadrature of the shared clock (the stress's drive at
+    /// [`Problem::reference_temperature`], with the field scaled by
+    /// `E_u / E_ref` under a uniform field map) by more than
+    /// [`CUMULATIVE_REL_TOL`] at a probe time of [`run`]: it was most
+    /// likely written for another temperature or field.
+    CumulativeReference {
+        /// The temperature, K, at which the closed form must be `Γ`;
+        /// `None` without a temperature field (the stress's own).
+        expected_k: Option<f64>,
+        /// The factor on the stress's field at which the closed form must
+        /// be `Γ`: `E_u / E_ref` under a uniform field map, else `1`.
+        field_scale: f64,
+        /// The largest `|Γ_closed − Γ_quad| / max(|Γ_closed|, |Γ_quad|)`
+        /// over the probes (NaN if the closed form is NaN or infinite where
+        /// the quadrature is finite).
+        relative_error: f64,
+    },
 }
 
 impl fmt::Display for IntegratorError {
@@ -715,6 +756,22 @@ impl fmt::Display for IntegratorError {
             ),
             Self::BadPowerThreshold(e) => {
                 write!(f, "power threshold {e} is not finite and non-negative")
+            }
+            Self::CumulativeReference {
+                expected_k,
+                field_scale,
+                relative_error,
+            } => {
+                f.write_str("the closed-form cumulative rate is not the shared clock's (")?;
+                match expected_k {
+                    Some(t) => write!(f, "reference temperature {t} K")?,
+                    None => f.write_str("the stress's temperature")?,
+                }
+                write!(
+                    f,
+                    ", field scaled by {field_scale}; relative error {relative_error:e} \
+                     against quadrature)"
+                )
             }
         }
     }
@@ -1376,6 +1433,15 @@ impl<'a> Problem<'a> {
     /// With a temperature or field map, `drive` is the shared clock's: at
     /// [`Problem::reference_temperature`], and with the field scaled by
     /// `E_u / E_ref` under a uniform dielectric field `E_u`.
+    /// [`run`] checks that ([`IntegratorError::CumulativeReference`]) at
+    /// every finite positive breakpoint, at the finite end time (else at
+    /// twice the last breakpoint, so the open last segment is crossed), and
+    /// where the clock's `Γ` first reaches about `1` (doubling or halving
+    /// from `1 / g(0)`, or from `1 s` when `g(0) = 0`; capped at the end
+    /// time). A probe where both are `0` (a hold at `0 V`) is skipped, and a
+    /// probe where the quadrature is not finite moves earlier. Not checked:
+    /// a clock whose `Γ` and closed form are `0` at every probe, or whose
+    /// `Γ` is not finite at any positive time ([`CUMULATIVE_REL_TOL`]).
     #[must_use]
     pub fn with_cumulative(mut self, gamma: Cumulative<'a>) -> Self {
         self.cumulative = Some(gamma);
@@ -2392,6 +2458,248 @@ fn per_cell_time_change<V: Fn(u32) -> f64>(
     solves
 }
 
+/// `Γ(t)` of a rate `g` by the integrator's quadrature: equal to
+/// `integrate(gl, breakpoints, t, g)` bit for bit (the same segments,
+/// panels and summation order), with the sums at the breakpoints kept, so
+/// one `Γ(t)` costs the quadrature of one segment.
+struct ClockGamma<'q, G> {
+    gl: &'q GaussLegendre,
+    /// The finite positive breakpoints before the end time, increasing.
+    breaks: Vec<f64>,
+    /// `prefix[i]` is `Γ(breaks[i − 1])`, `prefix[0] = 0`.
+    prefix: Vec<f64>,
+    g: G,
+}
+
+impl<'q, G: Fn(f64) -> f64> ClockGamma<'q, G> {
+    fn new(gl: &'q GaussLegendre, breakpoints: &[f64], end: f64, g: G) -> Self {
+        let breaks: Vec<f64> = breakpoints
+            .iter()
+            .copied()
+            .filter(|&b| b.is_finite() && b > 0.0 && b < end)
+            .collect();
+        let mut prefix = Vec::with_capacity(breaks.len() + 1);
+        prefix.push(0.0);
+        let (mut a, mut sum) = (0.0, 0.0);
+        for &b in &breaks {
+            for (lo, hi) in panel_edges(a, b, QUADRATURE_PANELS) {
+                sum += gl.integrate(&g, lo, hi);
+            }
+            prefix.push(sum);
+            a = b;
+        }
+        Self {
+            gl,
+            breaks,
+            prefix,
+            g,
+        }
+    }
+
+    fn at(&self, t: f64) -> f64 {
+        if t <= 0.0 {
+            return 0.0;
+        }
+        let k = self.breaks.partition_point(|&b| b < t);
+        let a = if k == 0 { 0.0 } else { self.breaks[k - 1] };
+        let mut sum = self.prefix[k];
+        for (lo, hi) in panel_edges(a, t, QUADRATURE_PANELS) {
+            sum += self.gl.integrate(&self.g, lo, hi);
+        }
+        sum
+    }
+
+    /// A time in `(lo, hi)` at which `Γ` is finite, for `Γ(lo)` finite and
+    /// `Γ(hi)` not: by bisection, the first midpoint with `1 ≤ Γ < ∞` (the
+    /// scale of the variates), else the latest finite one found, else `lo`.
+    fn earlier_finite(&self, mut lo: f64, mut hi: f64) -> f64 {
+        for _ in 0..MAX_BISECTIONS {
+            let mid = lo + 0.5 * (hi - lo);
+            if mid <= lo || mid >= hi {
+                break;
+            }
+            let v = self.at(mid);
+            if !v.is_finite() {
+                hi = mid;
+            } else if v < 1.0 {
+                lo = mid;
+            } else {
+                return mid;
+            }
+        }
+        lo
+    }
+
+    /// The time at which the expected hazard `Γ` of a cell reaches about
+    /// `1`, the scale of the variates `E_i`: the first time with
+    /// `1 ≤ Γ < ∞` on the grid of halvings or doublings of `start`, capped
+    /// at `end` (then `end`). With a non-finite `Γ` past the crossing,
+    /// [`ClockGamma::earlier_finite`]. If `Γ` stays below `1`, the furthest
+    /// time reached. `None` if `Γ` is at least `1` or not finite down to the
+    /// smallest positive time.
+    fn unit_hazard_time(&self, start: f64, end: f64) -> Option<f64> {
+        let mut t = start.min(end);
+        let mut above = None;
+        // Down, until Γ(t) is finite and below 1.
+        let mut steps = 0;
+        loop {
+            let v = self.at(t);
+            if v.is_finite() && v < 1.0 {
+                break;
+            }
+            if v.is_finite() {
+                above = Some(t);
+            }
+            t *= 0.5;
+            steps += 1;
+            if t == 0.0 || steps > MAX_BRACKET_STEPS {
+                return above;
+            }
+        }
+        if above.is_some() {
+            return above;
+        }
+        // Up, from a finite Γ(t) < 1.
+        for _ in 0..MAX_BRACKET_STEPS {
+            if t >= end {
+                return Some(end);
+            }
+            let next = (2.0 * t).min(end);
+            if !next.is_finite() {
+                return Some(t);
+            }
+            let v = self.at(next);
+            if !v.is_finite() {
+                return Some(self.earlier_finite(t, next));
+            }
+            if v >= 1.0 {
+                return Some(next);
+            }
+            t = next;
+        }
+        Some(t)
+    }
+}
+
+/// The probe times of [`check_cumulative`], increasing: every finite
+/// positive breakpoint before the end time; the end time if finite, else
+/// twice the last breakpoint (so the open last segment is crossed); and the
+/// time at which the shared clock's `Γ` reaches about `1`
+/// ([`ClockGamma::unit_hazard_time`], from `1 / g(0)`, or from `1 s` when
+/// that is not finite and positive).
+fn cumulative_probes<G: Fn(f64) -> f64>(clock: &ClockGamma<'_, G>, end: f64) -> Vec<f64> {
+    let mut probes = clock.breaks.clone();
+    if end.is_finite() && end > 0.0 {
+        probes.push(end);
+    } else if let Some(&last) = clock.breaks.last() {
+        probes.push(2.0 * last);
+    }
+    let g0 = (clock.g)(0.0);
+    let start = if g0 > 0.0 && (1.0 / g0).is_finite() {
+        1.0 / g0
+    } else {
+        1.0
+    };
+    if let Some(t) = clock.unit_hazard_time(start, end) {
+        probes.push(t);
+    }
+    probes.retain(|t| t.is_finite() && *t > 0.0);
+    probes.sort_unstable_by(f64::total_cmp);
+    probes.dedup();
+    probes
+}
+
+/// The largest relative disagreement `|Γ_closed − Γ_quad| /
+/// max(|Γ_closed|, |Γ_quad|)` between the closed form and the quadrature
+/// of the shared clock over the probes of [`cumulative_probes`] (NaN if any
+/// is NaN), with the probe time; `None` when no probe compared anything.
+///
+/// A probe where both are `0` compares nothing and is skipped (a hold at
+/// `0 V`, a law with zero rate there): a later probe, where the clock's `Γ`
+/// is non-zero, is the check. At a probe where the quadrature is not finite
+/// the probe moves earlier ([`ClockGamma::earlier_finite`], between the
+/// previous probe and this one) and the later probes are dropped, since
+/// `Γ` is non-decreasing.
+fn cumulative_agreement(problem: &Problem<'_>, gl: &GaussLegendre) -> Option<(f64, f64)> {
+    let gamma = problem.cumulative?;
+    let stress = problem.stress;
+    let end = stress.end_time();
+    let clock = ClockGamma::new(gl, stress.breakpoints(), end, |t: f64| {
+        problem.law.rate(&problem.clock(stress.drive(t, 0)))
+    });
+    let mut worst: Option<(f64, f64)> = None;
+    let mut previous = 0.0;
+    for t in cumulative_probes(&clock, end) {
+        let (t, quad, last) = match clock.at(t) {
+            q if q.is_finite() => (t, q, false),
+            _ => {
+                let s = clock.earlier_finite(previous, t);
+                (s, clock.at(s), true)
+            }
+        };
+        previous = t;
+        let closed = gamma(t);
+        if !(quad == 0.0 && closed == 0.0) {
+            let relative_error = if closed == quad {
+                0.0
+            } else {
+                (closed - quad).abs() / closed.abs().max(quad.abs())
+            };
+            if relative_error.is_nan() {
+                return Some((f64::NAN, t));
+            }
+            if worst.is_none_or(|(w, _)| relative_error > w) {
+                worst = Some((relative_error, t));
+            }
+        }
+        if last {
+            break;
+        }
+    }
+    worst
+}
+
+/// Checks a closed-form `Γ` against the quadrature of the shared clock
+/// `g(t) = rate(clock(drive(t)))` ([`Problem::clock`]: the temperature
+/// `T_ref` with a temperature field, the field scaled by `E_u / E_ref`
+/// under a uniform field map) at the probes of [`cumulative_probes`]
+/// (every breakpoint, the end time or past the last breakpoint, and the
+/// time where `Γ ≈ 1`), before any sample runs. It reads only the problem,
+/// so it is deterministic and leaves every result of a matching problem
+/// unchanged; it costs one quadrature per breakpoint plus a few dozen
+/// one-segment quadratures per [`run`].
+///
+/// Only the [`Path::TimeChange`] path with a closed form, and a clock that
+/// differs from the stress's own drive (a temperature field, or a field
+/// map with a clock scale other than `1`), is checked: elsewhere the closed
+/// form is unused or is the stress's own `Γ`, which the caller wrote. The
+/// check passes with nothing compared when the clock's `Γ` and the closed
+/// form are both `0` at every probe, or the clock's `Γ` is not finite at
+/// any positive time.
+fn check_cumulative(problem: &Problem<'_>, gl: &GaussLegendre) -> Result<(), IntegratorError> {
+    let (Some(_), Path::TimeChange) = (problem.cumulative, problem.path) else {
+        return Ok(());
+    };
+    let field_scale = problem.fields.map_or(1.0, |f| f.clock_scale);
+    let expected_k = problem.reference_temperature();
+    if expected_k.is_none() && field_scale == 1.0 {
+        return Ok(());
+    }
+    match cumulative_agreement(problem, gl) {
+        // A NaN relative error (a NaN or infinite closed form) fails too.
+        Some((relative_error, _))
+            if relative_error.is_nan() || relative_error > CUMULATIVE_REL_TOL =>
+        {
+            Err(IntegratorError::CumulativeReference {
+                expected_k,
+                field_scale,
+                relative_error,
+            })
+        }
+        _ => Ok(()),
+    }
+}
+
 fn gauss_legendre() -> GaussLegendre {
     GaussLegendre::new(QUADRATURE_ORDER).expect("fixed order is valid")
 }
@@ -2434,7 +2742,12 @@ pub fn run_sample_with_events(
 /// # Errors
 ///
 /// [`IntegratorError::TooManySamples`] if a sample index would exceed
-/// `u32::MAX`.
+/// `u32::MAX`; [`IntegratorError::CumulativeReference`] if a closed-form
+/// `Γ` under a temperature field or a uniform field map off `E_ref` is not
+/// the `Γ` of the shared clock (at the probe times of
+/// [`Problem::with_cumulative`], before any sample runs; the unchecked
+/// cases are listed on [`CUMULATIVE_REL_TOL`]).
+/// [`run_sample`] and [`run_sample_with_events`] do not check.
 pub fn run(
     problem: &Problem<'_>,
     seed: u64,
@@ -2442,6 +2755,7 @@ pub fn run(
     count: u64,
 ) -> Result<Vec<SampleResult>, IntegratorError> {
     let gl = gauss_legendre();
+    check_cumulative(problem, &gl)?;
     run_samples(first, count, |s| {
         integrate_sample(problem, &gl, s, |c| variate(seed, s, c), None)
     })
@@ -3021,6 +3335,22 @@ mod tests {
                     per_solve * 1e6,
                 );
             }
+        }
+    }
+
+    /// `ClockGamma::at` is `integrate` bit for bit, before, at and between
+    /// the breakpoints and past the last one; breakpoints at or past the end
+    /// time are dropped, as `integrate` never reaches them.
+    #[test]
+    fn clock_gamma_is_integrate_bit_for_bit() {
+        let gl = gauss_legendre();
+        let g = |t: f64| (1.0 + t).powf(1.7) * (0.3 * t).sin().abs();
+        let breakpoints = [0.25, 1.0, 3.5, 7.0];
+        let clock = ClockGamma::new(&gl, &breakpoints, 7.0, g);
+        assert_eq!(clock.breaks, [0.25, 1.0, 3.5]);
+        for t in [0.0, 0.1, 0.25, 0.6, 1.0, 2.0, 3.5, 5.0, 7.0] {
+            let want = integrate(&gl, &breakpoints, t, g);
+            assert_eq!(clock.at(t).to_bits(), want.to_bits(), "t {t}");
         }
     }
 }
