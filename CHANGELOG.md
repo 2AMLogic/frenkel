@@ -5,8 +5,42 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `GenerationRate::monotone_in_temperature` (#183), a provided method
+  (default `false`, no claim). The per-cell early-exit bound on the ramp
+  path is used only for a law that declares its rate monotone in `T` at
+  every drive, and the sampled check stays as a guard against a false
+  declaration. Only `ThermochemicalE` declares it (McPherson and Mogul 1998);
+  a `General` law without the declaration now solves every cell.
+- `m7_dbm_screen` example (#192): a 32-run, 100-cell screen of a
+  bond-counting growth weight against the library rule, with the reference
+  search recorded in the M7 report (section 3.2). The library growth rule is
+  unchanged.
+- Finite-size and matched-reference analysis of the M7 fractal dimension
+  (#188). `dbm_stats::local_dimensions` and `LocalDimensions::extrapolate`
+  fit `D(N) = D_inf + a N^-x` (fixed or least-squares `x`, jackknife errors);
+  `rms_gyration_dimension` (seed or centre of mass), `fourfold_harmonic`,
+  `cos_4theta` and `largest_extent` are new. `dbm_validation` adds the
+  published off-lattice DLA correction-to-scaling coefficients
+  (`DLA_CORRECTIONS`, `dla_effective_dimension`), `analyse_size`,
+  `run_radial_with_size` and the report block `radial-size`. Growth records
+  are unchanged (bit-identical).
+- A `General` law (the thermochemical E model) under a non-uniform temperature
+  and a state-dependent stress runs on `Path::PerCellHazards` instead of
+  returning `IntegratorError::NonUniformTemperature` (#180). Every event
+  refreshes every vacant cell's rate, exactly by default;
+  `Problem::with_refresh_tolerance(δ)` lags the refresh until the drive has
+  moved by a relative `δ` (an approximation, error measured in
+  `docs/design/m2-kinetics.md` section 5.4). New
+  `IntegratorError::BadRefreshTolerance`.
+
 ### Changed
 
+- The typeset check of Palumbo et al. 2014, Eq. (3), is done (#119): it agrees
+  with `GrowthLaw::alpha` term by term, so the code is unchanged. The
+  provenance rows, the `growth.rs` module doc and the design note record the
+  copy used.
 - Parameter unit checks (#146): one shared `Parameter::expect_unit` and
   `parameter::UnitMismatch { name, expected, found }` replace eight private
   helpers. The `WrongUnit` variants of `ConductionError`, `QpcError`,
@@ -17,6 +51,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- `field_map` (#167): assembly, solve and field recovery now run through
+  `fieldmap::deterministic` (the one-thread pool helper shared with
+  `multi_electrode_map`), so the map is bit-identical across caller thread counts. On a
+  12 x 12 x 4, `refine = 2` mesh faer's parallel sparse LU gave last-bit
+  differences between 1 and 2 threads. New `FieldMapError::ThreadPool(String)`
+  for a pool that cannot be built. Decision (b) of `docs/design/m3-fields.md`
+  is revised.
 - `StackIv::solve` (#148): the bracketed solves on `V_c` now stop on a
   tolerance relative to the root (`numerics::bisect_rel`, new; `bisect`
   delegates to it with `rtol = 0` and is unchanged), with an absolute floor
@@ -30,20 +71,92 @@ All notable changes to this project are recorded here. The format follows
   `SampleResult::out_of_range`. The left limit is checked only when it
   differs from `drive(b)`; `t_BD`, `Q_BD` and the reports of existing
   stresses are unchanged.
-- Closed-form `Γ` under a temperature field (#177): `integrator::run` now
-  compares a `Problem::with_cumulative` closed form with the quadrature of
-  the shared clock at `Problem::reference_temperature` at one probe time
-  (the last breakpoint, else the end time, else `1 / g(0)`) and returns the
-  new `IntegratorError::CumulativeReference` if they differ by more than the
-  new `integrator::CUMULATIVE_REL_TOL` (1e-8 relative). A `Γ` written for
-  another temperature was previously used silently. Results of a matching
-  closed form are unchanged. The weighted shared clock no longer allocates
-  a `K`-long weight array per sample (each weight is computed inside its
-  key; bit-identical results), and its next-reaction path has a 1/2/8-thread
-  determinism test.
+- Closed-form `Γ` checked against the shared clock (#177): `integrator::run`
+  now compares a `Problem::with_cumulative` closed form with the quadrature
+  of the shared clock (`Problem::clock`: the reference temperature, and the
+  field scaled by `E_u / E_ref` under a uniform field map) at one probe
+  time (the last breakpoint, else the end time, else `1 / g(0)`) whenever a
+  temperature field or a clock scale other than 1 is set, and returns the
+  new `IntegratorError::CumulativeReference` if they differ by more than
+  the new `integrator::CUMULATIVE_REL_TOL` (1e-8 relative). A `Γ` written
+  for another temperature or field was previously used silently. Results
+  of a matching closed form are unchanged. The weighted next-reaction path
+  has a new 1/2/8-thread determinism test.
 
 ### Added
 
+- Per-cell field in the M2 integrator (#174): `integrator::Problem::with_fields`
+  takes a field map's `as_slice()` (`None` for a conductor cell), read as the
+  field at the stress's field at `t = 0` (`Problem::reference_field`). A
+  uniform dielectric field scales the clock's field (at the reference,
+  bit-identical to no map); a separable law declaring
+  `FieldScaling::PowerLaw { n }` gets the weight `h_i = (E_i/E_ref)^n · h_T,i`,
+  computed by one function inside each key; conductor cells have weight 0 and
+  never fire. A `General` field law under a non-uniform field takes
+  `Path::PerCellHazards` (each cell reads its own field and temperature) or is
+  refused. On `Path::PerCellTimeChange` (#173), which reads only the
+  temperatures, a map is accepted only when it changes nothing (no conductor,
+  every cell at `E_ref`) and is otherwise refused, in either call order. New
+  `IntegratorError` variants `FieldCount`, `BadField`,
+  `FieldWeightOutOfRange`, `NonUniformField` and `FieldOnPerCellTimeChange`. New
+  `kinetics::rates_from_drives`, the one per-cell-drive-to-rate helper, now
+  used by `kinetics::cell_rates`, `fieldmap::CellFields::rates` and
+  `MultiElectrodeMap::rates` (outputs unchanged).
+- DBM Monte Carlo statistics and validation (#64, M7):
+  `dbm_stats::run_ensemble` runs samples in parallel through
+  `rng::run_samples` and returns records in sample order;
+  `contact_statistics` gives each contact outcome's `k`, `n` and 95 % Wilson
+  interval (`Proportion::wilson`, exact at `k = 0` and `k = n`);
+  `Proportion::precision` and `runs_for_half_width` report a run count too
+  low for a requested half-width; `monotone_increase` applies the issue's
+  2- and 3-standard-error criterion; `gyration_dimension` estimates the
+  fractal dimension from the radius of gyration (per-run slope of
+  `ln R_g` on `ln N`, error from the spread across seeds). Reductions run
+  in sample order, so all of it is bit-identical on 1, 2 and 8 threads.
+  `dbm_validation` holds the radial and three-conductor cases and renders
+  `docs/reports/m7-dbm-statistics.md` (example `m7_dbm_statistics`); the
+  reference is the 2-D DLA dimension 1.712 ± 0.002 (Somfai, Ball, DeVita
+  and Sander 2003, [read]). The floating third conductor is reported
+  unavailable: the lattice stencil has no floating constraint.
+- DBM growth run (#63, M7 slice 1): `dbm::run(spec, seed, sample)` grows an
+  ideal-conductor path cell by cell from an origin conductor on a
+  `numerics::stencil::Grid`, with growth probability `E^eta / sum E^eta`
+  (Niemeyer, Pietronero and Wiesmann 1984, [abstract]) and an optional
+  threshold field (Wiesmann and Zeller 1986, [abstract]). Each step is one
+  warm-started `stencil::solve` and one uniform of
+  `rng::stream(seed, sample, step)`. Stops on contact with a stop-set
+  conductor, on `max_steps`, or when no candidate qualifies. A field at or
+  below a stated cutoff tied to the solver tolerance
+  (`dbm::CUTOFF_FACTOR`) counts as zero, so a screened pocket at the
+  origin's potential never grows, even at `eta = 0`. `DbmRecord`
+  lists the grown cells, the chosen fields and every contact with its step.
+  Records are bit-identical on 1, 2 and 8 threads.
+- DBM growth slice 2 (#178, M7): `dbm::run_with(spec, options, seed, sample)`
+  with `dbm::DbmOptions { channel, budget, permittivity }` (all `Default`;
+  `dbm::run` is `run_with` with the defaults, and slice-1 records are
+  unchanged bit for bit). `Channel::Finite { channel, dielectric }` (S/m)
+  makes grown cells free stencil cells with coefficient
+  `sigma_ch / sigma_d` on the same `numerics::stencil` solver; a candidate's
+  field is then the stencil face flux over its own coefficient. The record
+  gains `path_resistance` (finite mode: `(n_path + 1) h / (sigma_ch h^2)`
+  along the parent chain, counting both conductor faces, an upper bound on
+  the stencil network's resistance),
+  `terminal_charge` and `energy` (ideal mode with a permittivity, F/m), and
+  `StopReason::ChargeBudget` / `EnergyBudget` stop on a `Budget` in C or J.
+  The field cutoff is re-derived for finite mode (coefficient-weighted
+  `beta`, diagonal floor). `dbm::candidate_fields` returns the candidates
+  of a forced grown set. New `DbmError` variants for the new inputs.
+  Finite mode refuses a ratio above `dbm::MAX_CONDUCTIVITY_RATIO = 1e6`
+  (`DbmError::ConductivityRatioAboveCeiling`), where the cutoff would
+  otherwise drop real candidates silently; use the ceiling for any larger
+  physical ratio. Because the cutoff scales with `ratio` times the solver
+  tolerance, finite mode also refuses `ratio * tol` above
+  `dbm::MAX_RATIO_TOLERANCE_PRODUCT = 1e-6`
+  (`DbmError::RatioToleranceProductAboveCeiling`, carrying both), which is
+  the `1e6` ceiling at the default `tol = 1e-12`. The finite large-ratio limit converges but differs from
+  the ideal path by a half-cell offset. Ideal mode is the reference
+  convention; finite runs are not compared with it (module documentation,
+  "Large-ratio limit"; #187).
 - Per-cell temperature in the generation-rate laws (#66):
   `kinetics::TemperatureScaling` (`General` or `Arrhenius { activation_energy }`)
   with the provided `GenerationRate::temperature_scaling` (default `General`;
@@ -57,6 +170,18 @@ All notable changes to this project are recorded here. The format follows
   `Arrhenius` law, the new `Path::PerCellHazards` for a `General` law under
   a piecewise-constant stress, and `IntegratorError::NonUniformTemperature`
   otherwise; validity is checked at the lowest and highest cell temperature.
+- Per-cell time change for a ramp under a non-uniform temperature (#173):
+  a `General` law (the thermochemical E model) under a stress that is not
+  piecewise constant and not state-dependent now runs on the new
+  `integrator::Path::PerCellTimeChange` (`Γ_i(τ_i) = E_i` per cell) instead
+  of returning `IntegratorError::NonUniformTemperature`, which remains only
+  for a state-dependent stress (#180). Cells are solved lazily behind an
+  early-exit bound in `BOUND_BINS` temperature bins, under the assumption
+  that the rate is monotone in `T` over the field at every drive. Setup
+  spot-checks it, per bin, at `t = 0`, the breakpoints and a finite end time
+  (`Problem::early_exit`). When the assumption holds (it does for the E
+  model) the result is bit-identical to solving every cell. A third-party
+  `General` law relies on the spot check (opt-in declaration: #183). New constants `BOUND_BINS`, `BOUND_RATE_SLACK`, `BOUND_TIME_SLACK`.
 - Thermochemical E model (#96): McPherson and Mogul (1998) read in full; the
   law's form is the paper's (Eqs. (21), (24), (27)), so rates are unchanged.
   New `thermochemical_e::FIGS_9_10_VALIDITY` (9 to 11 MV/cm, 298 to 398 K,
@@ -73,6 +198,14 @@ All notable changes to this project are recorded here. The format follows
   cell-averaged `|E|`) and its coupling to `GenerationRate`
   (`CellFields::rates`). Raises the workspace MSRV to 1.96 and adds a scoped
   `cargo deny` exception for `colored` (MPL-2.0).
+- `frenkel::fieldmap::multi_electrode` and `fieldmap::conductors` (M3, #57):
+  the field map with N conductors, each driven at its own potential or
+  floating with a fixed net charge. Floating potentials come from the
+  Maxwell capacitance matrix (`geode-fem` `extract_capacitance`) as
+  `V_F = C_FF^-1 (Q_F - C_FD V_D)`, followed by one forward solve and a
+  read-back check of each floating charge. `MultiElectrodeMap::rates` feeds
+  the cell fields to a field-driven `GenerationRate` and refuses a
+  voltage-driven law.
 - `frenkel::fieldmap::conducting` (M3, #58): a broken path of finite
   conductivity. `conducting_map` solves `div(sigma grad phi) = 0` with a
   per-cell conductivity (channel and dielectric leak are both inputs) through

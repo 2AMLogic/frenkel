@@ -10,7 +10,7 @@ use frenkel::fieldmap::{field_map, FieldMapError, FieldMapSpec};
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::lattice::Lattice;
 use frenkel::parameter::{Parameter, Source};
-use frenkel::testing::assert_f64_bits_identical_across_threads;
+use frenkel::testing::{assert_f64_bits_identical_across_threads, rel_err_ref as rel};
 
 const A0: f64 = 1.0e-9;
 /// Leak conductivity of the intact dielectric in these tests, S/m. Only the
@@ -26,10 +26,6 @@ fn lattice(n: u32, layers: u32) -> Lattice {
         p(f64::from(layers) * A0, "m"),
     )
     .unwrap()
-}
-
-fn rel(a: f64, b: f64) -> f64 {
-    (a - b).abs() / b.abs()
 }
 
 /// `sigma_c` in the cells where `channel(x, y, z)` holds, `SIGMA_D` elsewhere.
@@ -174,7 +170,10 @@ fn equal_conductivity_is_a_parallel_plate() {
 #[test]
 fn floating_island_sits_at_mid_potential_and_conserves_current() {
     // One conducting cell in the middle of five layers, touching neither
-    // electrode. The geometry is symmetric under z -> d - z, phi -> V - phi.
+    // electrode. The discrete problem is symmetric under point inversion
+    // through the centre, (x, y, z) -> (n - x, n - y, d - z) with
+    // phi -> V - phi, which maps the six Kuhn tetrahedra onto themselves (a
+    // plain z -> d - z mirror does not).
     let l = lattice(5, 5);
     let sigma = sigma_map(&l, 1.0e6, |x, y, z| (x, y, z) == (2, 2, 2));
     let sol = conducting_map(&ConductingSpec::new(l, sigma, 1.0).with_refine(2)).unwrap();

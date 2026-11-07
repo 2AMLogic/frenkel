@@ -20,6 +20,9 @@
 //! Wronskian `Ai Bi' − Ai' Bi = 1/π` (DLMF 9.2.7), which ties the two
 //! independent routes together, and at the hand-over points.
 
+mod common;
+
+use common::rel;
 use frenkel::conduction::direct_tunnelling::DtQuadrature;
 use frenkel::conduction::fowler_nordheim::{prefactor_a, slope_b};
 use frenkel::conduction::{
@@ -81,10 +84,6 @@ fn pf(phi_t_ev: f64, eps_opt: f64, mu_nc: f64, lowering: Lowering) -> PooleFrenk
         lowering,
     )
     .unwrap()
-}
-
-fn rel(a: f64, b: f64) -> f64 {
-    (a - b).abs() / a.abs().max(b.abs())
 }
 
 /// Least-squares line `y = slope x + intercept`.

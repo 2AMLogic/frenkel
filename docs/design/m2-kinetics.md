@@ -471,7 +471,7 @@ integration issue.
 
 `Problem::with_temperatures(&[T_i])` gives each lattice cell a static
 temperature. Cell `i` reads the stress's drive with its temperature replaced
-by `T_i`. Three cases, chosen once per problem and never silently:
+by `T_i`. Four cases, chosen once per problem and never silently:
 
 1. **Uniform `T`, or an `Arrhenius` law.** The rate of cell `i` is
    `h_i g(t)`, with `g` the rate at `T_ref` (the field's value if uniform,
@@ -492,11 +492,167 @@ by `T_i`. Three cases, chosen once per problem and never silently:
    `K` rate evaluations per segment and three `K`-long arrays per sample,
    about 1.1 GB at the `K ≈ 4.7·10⁷` of section 5.2 (estimate); segments are
    few.
-3. **`General` law, non-uniform `T`, and a ramp or a state-dependent
-   stress.** Every instant or every event would change every cell's rate,
-   O(K) per event. Refused with `IntegratorError::NonUniformTemperature`,
-   not approximated. A per-cell time change `τ_i = Γ_i⁻¹(E_i)` for ramps
-   and a lagged update for state-dependent stress are follow-ups.
+3. **`General` law, non-uniform `T`, and a ramp (a stress that is not
+   piecewise constant and not state-dependent): per-cell time change
+   (#173, `Path::PerCellTimeChange`).** The cells are independent, so cell
+   `i` is an inhomogeneous Poisson process with rate
+   `r_i(t) = rate(drive(t) at T_i)` and fires at `τ_i = Γ_i⁻¹(E_i)`,
+   `Γ_i(t) = ∫₀ᵗ r_i`: the random time change of section 5.2, one cell at a
+   time (Gibson and Bruck 2000, as stated in 5.1 and 5.2; the paper itself
+   is still **[unchecked]**, and nothing is taken from it beyond that
+   construction). `Γ_i` is the separable path's composite Gauss–Legendre
+   integral and the root is found by its bracket search and bisection.
+   Events are the order of `(τ_i, i)`. Tested against a closed-form
+   per-cell reference (the E model's `rate ∝ exp(β E)` with `β = p_eff/k_B T`
+   integrates in closed form on a linear field ramp) to 1e-12 relative on
+   event times, `t_BD` and `Q_BD` (measured: 1e-13), including a kinked
+   ramp, a falling field after the kink and censoring at an end time.
+
+   **The early-exit bound (the sizing question).** `K` root solves per
+   sample is too much at `K ≈ 4.7·10⁷`, so the cells are solved lazily in
+   increasing `E_i`, and the earliest solved time is accepted once no
+   unsolved cell can fire before it. That needs a bound
+   `Γ_i(t) ≤ Γ̂(t)` for the unsolved cells, and a `General` law declares
+   nothing that gives one by default. The law therefore declares the
+   assumption itself: the provided `GenerationRate::monotone_in_temperature`
+   (default `false`, no claim; #183), which only the thermochemical E model
+   overrides, and the bound is used only for a law that declares it. The
+   assumption declared: **at every drive of the
+   stress, the rate is monotone in `T` between the lowest and the highest
+   cell temperature** (with bins, below, what is needed is that every
+   cell's rate lies between the rates at its own bin's endpoints, which
+   monotonicity gives). For the thermochemical E model it holds at every
+   drive, not only at sampled ones: for a fixed field,
+   `rate = λ_ref exp(C − ΔH(E)/(k_B T))` with `C` independent of `T`
+   (section 2.1), which is monotone in `T` for every `T > 0`, rising for
+   `ΔH(E) > 0` and falling for `ΔH(E) < 0`. A sign flip of `ΔH(E)` part-way
+   through a ramp is harmless, because the envelope is taken separately at
+   each quadrature node. Then
+   `ĝ(t) = max(rate at T_min, rate at T_max)` bounds every `r_i(t)`, and
+   because the Gauss–Legendre weights are positive, `Γ̂` on the same nodes
+   bounds every `Γ_i`. A cell with `E_i > Γ̂(τ)` cannot fire by `τ`.
+   With one bound for the whole lattice the result is exact but the
+   saving is small for a hot spot: `Γ̂` follows the hottest cell, so
+   every cell whose variate lies below the hottest cell's hazard is
+   solved. The cells are therefore split into `BOUND_BINS = 16` bins of
+   equal width in `T`, each with its own envelope; a candidate time is
+   final when every bin's next unsolved cell is above its bin's bound.
+   Two numerical margins (envelope rate `× (1 + 10⁻¹²)`, candidate time
+   `× (1 + 4·TIME_REL_TOL)`) cover rounding and the root-solve tolerance,
+   so when the assumption holds the bound changes the cost and never the
+   result: the events, `t_BD` and `Q_BD` are bit-identical to a sweep of
+   every cell, for 1, 4 and 16 bins (tested). A NaN envelope never closes a
+   bin. At `Problem` setup the assumption is checked in the form the 16
+   bins use: on the drives at `t = 0`, at each breakpoint (both limits)
+   and at a finite end time, every cell's rate must lie between the rates
+   at its own bin's lowest and highest temperature. A check against only
+   the global `T_min` and `T_max` is not enough with more than one bin: a
+   law whose rate stays between those two but peaks at a temperature
+   inside a bin passes it, and the bin's envelope then misses that cell
+   (found in review of #181; tested with such a law on an 8 × 8 × 4
+   lattice). If the check fails the bound is not used and every cell is
+   solved (`Problem::early_exit` is `false`). This is tested with that law
+   and with a smooth law peaked on a cell temperature inside a bin. The
+   same smooth law peaked at 420 K keeps the bound, because no cell lies
+   above both of its bin's endpoints. All three match the closed form.
+
+   **The declaration carries the argument; the setup check is a guard.**
+   The setup check is a necessary condition at the sampled drives and says
+   nothing about the drives in between. It is therefore not what makes the
+   bound sound. For the E model the argument above covers every drive, and
+   the model declares it. A `General` law that makes no declaration (the
+   trait default) never uses the bound, so a third-party law cannot get a
+   silently wrong `t_BD` by passing the spot check by accident. A law that
+   declares the property falsely is caught by the spot check where the
+   envelope fails at a sampled drive (the same role the check plays for a
+   false `Arrhenius` claim); a false declaration that also passes it is the
+   declaring author's error. Tested: an undeclared law, and laws that
+   declare falsely and fail the check, do not use the bound (#183).
+
+   Measured cost (release build, one thread, the thermochemical test law
+   of `tests/integrator_thermal.rs` under a field ramp
+   `E = 6·10⁸ V/m (1 + t / 10 ms)`, hot spot `T = 380 K + s/(1 + r²)` with
+   `s` = 10, 30 and 90 K, 8 samples each; the ignored test
+   `integrator::tests::per_cell_time_change_cost`):
+
+   | `K` | spread | fired / `K` | solved / `K`, 1 bin | solved / `K`, 16 bins |
+   |---|---|---|---|---|
+   | 256 | 10 K | 0.210 | 0.338 | 0.220 |
+   | 256 | 90 K | 0.099 | 0.948 | 0.103 |
+   | 1 536 | 30 K | 0.217 | 0.764 | 0.230 |
+   | 1 536 | 90 K | 0.117 | 1.000 | 0.139 |
+   | 8 192 | 10 K | 0.236 | 0.406 | 0.242 |
+   | 8 192 | 30 K | 0.215 | 0.806 | 0.233 |
+   | 8 192 | 90 K | 0.122 | 1.000 | 0.159 |
+
+   With 16 bins the cells solved are 1.03 to 1.3 times the cells that
+   fire; with one bin a 90 K hot spot solves every cell. One root solve
+   measured 80 to 130 µs (each evaluation of `Γ_i` integrates from `0`,
+   about 60 evaluations per solve). **Estimate** at the size of section
+   5.2 (`K ≈ 4.7·10⁷`, critical fraction `10⁻²` assumed, so about
+   `4.7·10⁵` events): about `6·10⁵` root solves, roughly 60 s per sample on
+   one thread, against about `4.7·10⁷ × 10⁻⁴ s ≈ 1.3 h` for every cell.
+   Memory is one `(E_i, i)` pair per cell, 16 bytes, about 0.75 GB at that
+   `K` (estimate), plus the solved cells. The cost per solve, not the
+   number of solves, is now the lever (an incremental `Γ_i` or a Newton
+   step with `Γ_i′ = r_i`); neither is done here.
+4. **`General` law, non-uniform `T`, and a state-dependent stress
+   (piecewise constant): per-cell hazards with a refresh at events (#180,
+   `Path::PerCellHazards`).** Every event changes the drive and so every
+   vacant cell's rate: the cells are independent, so cell `i` keeps its
+   own unconsumed hazard `E_i − H_i`, and at an event that moves the drive
+   every vacant cell is advanced to the event at its own current rate
+   (`H_i += r_i Δt`) and then takes the new drive's rate `r_i` (Gibson and
+   Bruck 2000, the rescaling of 5.2 applied to each cell; the paper is
+   still **[unchecked]**, nothing is taken beyond that rescaling). The
+   firing times `t + (E_i − H_i)/r_i` are then re-ordered by
+   `(time, cell)`. It shares the loop of case 2: a segment now ends at a
+   breakpoint or at such a refresh, not only at a breakpoint.
+
+   *Exact by default.* `Problem::with_refresh_tolerance(δ)`, `δ = 0`: refresh
+   at every event whose drive differs from the last refresh's. Tested
+   against the per-event brute force of `tests/integrator_thermal.rs`
+   (the `FieldFeedback` stress, field `6·10⁸ (1 + 0.133 n/K)` V/m on the
+   thermochemical test law, 4 × 4 × 3 lattice, hot spot) to 1e-12 relative
+   on the event list, `t_BD` and `Q_BD`, 25 samples.
+
+   *Lagged, an approximation.* With `δ > 0` the refresh waits until some
+   drive entry (field, voltage, current density, temperature) has moved by
+   more than `δ` times its value at the last refresh. Between refreshes the
+   cells keep the last refresh's rates, so the firing times in that stretch
+   are those of a stress frozen at the last refresh: the approximation is
+   a lag of the drive seen by the rate law, and nothing is proved about its
+   size beyond "zero at `δ = 0`". `Q_BD` still integrates the true current,
+   read at every event. Measured (release build, the same test law and
+   stress, hot spot `380 K + 90/(1 + r²)` K, mean relative `t_BD` error
+   against `δ = 0` over 8 samples, ignored test
+   `lagged_refresh_cost_and_error`):
+
+   | `K` | events / sample | `δ = 0` | `δ = 0.01` | `δ = 0.02` | `δ = 0.04` | `δ = 0.08` |
+   |---|---|---|---|---|---|---|
+   | 48 | 8 | 0 | 5.5·10⁻³ | 1.3·10⁻² | 2.1·10⁻² | 2.1·10⁻² |
+   | 256 | 19 | 0 | 7.8·10⁻³ | 8.9·10⁻³ | 8.9·10⁻³ | 8.9·10⁻³ |
+   | 864 | 110 | 0 | 6.9·10⁻³ | 1.2·10⁻² | 1.4·10⁻² | 1.4·10⁻² |
+
+   The error shrinks as `δ → 0` (tested for `δ = 0.08, 0.04, 0.02` on the
+   4 × 4 × 3 lattice), but it is not smooth: it levels off once `δ`
+   exceeds the whole range the drive travels before breakdown, because
+   then no refresh is made after the start. The tolerance suits a drive
+   that moves slowly per event.
+
+   *Cost.* **Measured:** one refresh evaluates the rate of every vacant
+   cell and builds a heap of the cells that fire before the next
+   breakpoint, `O(K)`. At `δ = 0` that is once per event: 1.8 ms per
+   sample at `K = 864` and 110 events, about 16 µs per event, 19 ns per
+   cell per event (a rate evaluation is the E model's one `exp`). With
+   `δ = 0.01` the same sample takes 0.20 ms, 9 times less, because
+   most events do not refresh; at `K = 256` the saving is 2.8 times. The
+   **estimate** at the size of 5.2 (`K ≈ 4.7·10⁷`, about `4.7·10⁵` events,
+   assumed critical fraction `10⁻²`): `δ = 0` costs `K` rate evaluations per
+   event, about `2·10¹³` in all, which is not a run; this case is meant for
+   moderate `K` or a `δ` that cuts the refreshes to a few hundred.
+   Memory is the `E_i − H_i` and rate arrays and a heap of `(time, cell)`
+   pairs, three `K`-long arrays at most, as in case 2.
 
 Validity is checked with the lowest and the highest `T_i` in place of the
 drive's temperature, at the same points as before, and each quantity is
@@ -508,12 +664,86 @@ weights are recomputed per sample by the same formula (so `Problem` stays a
 sort of the keys), and ties break by `(key, cell)`; the chain is bit-identical on 1, 2 and 8
 threads (`tests/integrator_thermal_determinism.rs`).
 
-Per-cell **fields** (M3, `FieldScaling::PowerLaw`) would enter the same
-weight slot as `h_i = h_E,i · h_T,i`; the integrator does not read a field
-map yet, so only the temperature weight exists. Joule-power feedback, which
-makes `T_i` depend on the defects and so changes every weight at every
-event, is out of scope here (`docs/design/m5-thermal.md`, "Coupling to the
-rate laws").
+Per-cell fields enter the same weight slot (section 5.5). Joule-power
+feedback, which makes `T_i` depend on the defects and so changes every
+weight at every event, is out of scope here (`docs/design/m5-thermal.md`,
+"Coupling to the rate laws").
+
+### 5.5 Per-cell field (#174)
+
+`Problem::with_fields(&[Option<E_i>])` takes the `as_slice()` of a field map
+(`fieldmap::CellFields` or `MultiElectrodeMap`), `None` for a conductor
+cell. A map of a linear electrostatic problem scales with the applied
+voltage, so it is read as the field at the stress's field at `t = 0`,
+`E_ref`, and cell `i` reads the stress's drive with its field `E(t)`
+replaced by `E(t) · E_i / E_ref`: only the voltage scale varies in time, not
+the shape (M3, `docs/design/m3-fields.md`, "Decision").
+
+**Limit.** The rescaling is exact only when every cell field is
+proportional to the stress's one applied voltage: every driven potential of
+the map's problem follows the stress and every floating conductor is
+uncharged. The two-electrode `CellFields` always satisfies this. A
+`MultiElectrodeMap` (#57) does not in two cases:
+
+- a floating conductor with net charge `Q_F != 0`: by superposition the
+  field is affine in `V`, `E_i = a_i V + b_i Q_F`, not linear;
+- several driven electrodes whose potentials do not all follow the stress,
+  for example a fixed gate bias beside a ramped drain.
+
+Such a map is valid only while the stress stays at `E_ref`. For any other
+`E(t)` (a step, a ramp, a state-dependent stress) every cell field is wrong,
+and `with_fields`, which receives only the slice, cannot refuse it. The
+written caveat is the guard, with one cheap check:
+`MultiElectrodeMap::scales_linearly()` reports `true` when no floating
+conductor is charged and at most one driven conductor is at a non-zero
+potential, and callers check it before passing the map. It is conservative:
+several driven potentials that are all meant to follow the stress are
+reported `false`. Re-solving the map at each time step is M4's.
+
+The cases follow section 5.4:
+
+1. **Uniform dielectric field `E_u`.** Every dielectric cell shares the
+   clock, which reads the field `E(t) · E_u / E_ref`. For `E_u = E_ref` the
+   factor is exactly `1` and, without conductors, the result is
+   bit-identical to the run without a map (tested). Any law.
+2. **Non-uniform field, a separable law declaring
+   `FieldScaling::PowerLaw { n }`.** `rate(c·E) = c^n rate(E)`, so cell `i`
+   has rate `h_E,i g(t)` with `h_E,i = (E_i / E_ref)^n`. With a temperature
+   field the weight is `h_i = h_E,i · h_T,i`, both factors computed by one
+   function inside each key (no stored array; issue #177's pattern), and
+   the key is `E_i / h_i` as in 5.4. Every dielectric weight must be a
+   positive finite `f64` (`FieldWeightOutOfRange` otherwise), checked
+   whichever of the two maps is set last.
+3. **Conductor cells** have `h_E,i = 0`: key `+∞`, never fire, never
+   counted as defects. A detector path through a conductor is therefore
+   never a breakdown at finite time; joining floating conductors to the
+   percolation is M4's.
+4. **Non-uniform field, a `General` law** (the thermochemical E and 1/E
+   models, whose ratio `rate(cE)/rate(E)` depends on `E`, and every
+   voltage-driven law). `Path::PerCellHazards` of 5.4 case 2, with each
+   cell reading its own field and temperature, under a piecewise-constant
+   stress that is not state-dependent; refused with
+   `IntegratorError::NonUniformField` otherwise (5.4 case 3). Only the field
+   is scaled per cell, so under a voltage-driven law every dielectric cell
+   sees the same voltage, and the map only removes the conductor cells.
+5. **`Path::PerCellTimeChange`** (#173: a `General` temperature law under a
+   non-uniform temperature and a ramp). That path reads only `T_i`; its
+   exactness and its early-exit bound (5.4) are argued and spot-checked for
+   the stress's own field. Rather than carry per-cell fields and conductors
+   through the bound's bins and envelope, a map is accepted there only when
+   it changes nothing: no conductor cell and every cell at exactly `E_ref`
+   (then the run is bit-identical to the run without a map, tested). Any
+   other map (a conductor cell, a non-uniform field, a uniform field off
+   `E_ref`) is refused with `IntegratorError::FieldOnPerCellTimeChange`,
+   whichever of `with_fields` and `with_temperatures` is called last, so it
+   is never silently dropped. Reading `cell_drive` on that path, with
+   conductors at weight 0 and the bins keyed on the field as well as `T`, is
+   a possible follow-up.
+
+Validity is checked with the drive's field scaled by the lowest and highest
+`E_i / E_ref`, at the same points as before. One helper,
+`kinetics::rates_from_drives`, turns per-cell drives into per-cell rates
+for `kinetics::cell_rates` and both field maps' `rates`.
 
 ## 6. Stress modes
 

@@ -160,15 +160,30 @@ authoring session (it is not installed there); CI is the check, and a crate it
 flags beyond these is added the same way or reported.
 
 **(b) Thread-count determinism.** `assemble_electrostatic`, the sparse solve,
-field recovery and the cell averaging were run under
+field recovery and the cell averaging were first run under
 `testing::assert_f64_bits_identical_across_threads` (1, 2 and 8 threads) on a
-stepped geometry (12 x 12 x 2 cells, `refine = 2`), together with the per-cell
-1/E rates. The result is **bit-identical** with `geode-core`'s default
-`faer-parallel` feature, so the default is kept. The knob is the rayon pool the
-helper installs (`on_threads`), which `geode-core` and faer use as the current
-pool. This is evidence for one geometry and one machine (`tests/fieldmap_determinism.rs`),
-not a proof. If it ever fails, take `geode-core` with `default-features = false`
-(serial assembly and solve, deterministic by construction).
+stepped geometry (12 x 12 x 2 cells, `refine = 2`), where the result is
+bit-identical with `geode-core`'s default `faer-parallel` feature. That
+evidence was too narrow: on 12 x 12 x 4 cells at `refine = 2` (5625 nodes,
+same stepped recess) the cell fields differ in the last bits between 1 and 2
+threads (#167). The 12 x 12 x 4 case at `refine = 1` and the 24 x 24 x 4 case
+at `refine = 1` pass, so the divergence appears only once the matrix is large
+enough for faer's parallel sparse LU to split the factorisation; the cause is
+that solver reducing in a thread-count-dependent order (not traced further
+here). The knob is the rayon pool the helper installs (`on_threads`), which
+`geode-core` and faer use as the current pool.
+
+**Decision:** `field_map` runs assembly, solve and recovery through
+`fieldmap::deterministic`, the one place that pins a solve to a rayon pool of
+one thread, so its result no longer depends on the caller's pool. The
+cost is a serial solve; performance tuning is out of scope. The
+`geode-core` `default-features = false` fallback (serial assembly and solve)
+was not taken: it changes the pinned dependency's features for every consumer
+to the same effect. `tests/fieldmap_determinism.rs` covers both the 12 x 12 x 2
+case and the failing 12 x 12 x 4 case (confirmed to fail before the wrapper and
+pass after). This is still evidence for these geometries on one machine, not a
+proof. Re-enabling a parallel solve needs a deterministic reduction and is a
+separate piece of work.
 
 **(c) Cell averages (geode-fem#1363, open and not in the pin).** No general
 sampler is written. The mesh is built here, aligned with the lattice: each cell
@@ -194,6 +209,71 @@ plate gives `V/gap` per cell to 1e-9; two layers agree with `fields::solve_stack
 to 1e-9; the stepped electrode gives far-field cell values of `V/gap` within 1e-3
 (ratio 2); under `refine` 1, 2, 4 the corner-cell average stays finite and its
 successive differences shrink while the tetrahedron maximum keeps growing.
+
+## N conductors, driven and floating (issue #57)
+
+`frenkel::fieldmap::multi_electrode` extends the map to any number of
+conductors, each a set of lattice cells and/or the top and bottom planes.
+A conductor is driven (given potential) or floating (given net charge,
+default zero). No upstream change was needed. Checked by reading
+`geode-core/src/assembly/electrostatic.rs` at the pin:
+
+- `Electrode { name, nodes, voltage }` holds one potential per conductor,
+  and `assemble_electrostatic` takes any number of them. The `ground` set may
+  be empty when the electrodes pin nodes, so every conductor, the 0 V one
+  included, is passed as an electrode and there is no separate ground.
+- There is no floating-conductor input to the potential solve. Instead,
+  `extract_capacitance` returns the `N x N` Maxwell matrix by the energy
+  method, and the floating potentials follow from
+  `V_F = C_FF^-1 (Q_F - C_FD V_D)` (coefficients of capacitance:
+  Jackson, *Classical Electrodynamics*, 3rd ed., section 1.11, and Landau
+  and Lifshitz, *Electrodynamics of Continuous Media*, section 2, both
+  **[textbook]**, derived in the module documentation of
+  `fieldmap::conductors`). The `electrostatic_dual.rs` module documentation
+  describes the same elimination as a Schur complement.
+- `ElectrostaticSystem::solve_with_pinned` is private, so the floating
+  potentials are applied in one more forward solve with every conductor
+  pinned: `N + 1` solves in all.
+- `k_full` (the unconstrained stiffness) is public, so each conductor's net
+  charge is read back from the final solve as `sum over its nodes of
+  (K phi)`. A floating conductor's read-back charge must equal its requested
+  charge to `1e-8` of the cancelling terms. This guards the sign and index
+  convention of the elimination.
+
+The mesh is the lattice-aligned mesh of decision (c), built by the one
+crate-private builder `fieldmap::lattice_mesh` / `LatticeMesh` that
+`field_map` and `conducting_map` use. The only addition is
+`LatticeMesh::cell_nodes`, the nodes of a cell, so that a conductor can be
+built from a set of cells.
+
+`geode-fem` uses its own `EPS_0 = 8.8541878128e-12` F/m (CODATA 2018), not
+frenkel's CODATA 2022 value, a relative offset of `6.8e-10`. It shows only in
+charges and capacitances, and so in a charged floating conductor's
+potential. It is below every tolerance used, and is recorded in the module
+documentation.
+
+Thread-count determinism (decision (b)) was found to fail for `field_map`
+itself on a 12 x 12 x 4 lattice at `refine = 2` (5625 nodes): faer's
+parallel sparse LU gives results that differ in the last bits between 1 and
+2 threads. The 12 x 12 x 2 case of decision (b) still passes.
+`multi_electrode_map` runs its solves on a one-thread rayon pool, which
+gives the serial solve without the manifest change that decision (b) names.
+The pool is the crate-private helper `fieldmap::deterministic`, the single
+place that pins a solve to one thread; `field_map` calls it too (#167).
+
+A voltage-driven law (the power law of #26) is refused by
+`MultiElectrodeMap::rates`. With more than two terminals there is no single
+stack voltage, and choosing a per-cell voltage is the caller's modelling
+decision. The tests apply it to each layer's own voltage `E d`.
+
+**Evidence** (`crates/frenkel/tests/multi_electrode_stack.rs`): a floating
+plate between two driven plates gives the series-capacitor potential and
+layer fields to `1e-9`, and agrees with `fields::solve_stack`. A charged
+plate shifts by `Q_F / (C_top + C_bot)`. Two floating plates agree with the
+stack solver with two sheet charges. A driven third plate gives
+`(V - V_3)/d_top` and `V_3/d_bot`. Cell rates change with the third
+conductor's bias by the field ratio raised to the law's exponent. The map is
+bit-identical on 1, 2 and 8 threads.
 
 ## Gap list
 

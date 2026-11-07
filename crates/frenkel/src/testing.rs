@@ -6,8 +6,41 @@
 //! [`assert_identical_across_threads`]), which runs the workload on 1, 2 and 8
 //! rayon threads and fails unless the results are bit for bit equal. Floats are
 //! compared by `f64::to_bits`, never by tolerance.
+//!
+//! The module also holds the relative-difference helpers the tests of the
+//! other modules share ([`rel_err`], [`rel_err_ref`], [`within_ref`]). They
+//! serve checks against a hand-worked or closed-form value, where a tolerance
+//! is the honest comparison.
 
 use std::fmt::Debug;
+
+/// Symmetric relative difference `|a - b| / max(|a|, |b|)`; `0` when `a == b`
+/// (so `0` against `0` is `0`, not `NaN`).
+#[must_use]
+pub fn rel_err(a: f64, b: f64) -> f64 {
+    if a == b {
+        0.0
+    } else {
+        (a - b).abs() / a.abs().max(b.abs())
+    }
+}
+
+/// Relative difference to the reference `b` alone: `|a - b| / |b|`.
+///
+/// `NaN` or infinite when `b` is zero; use [`rel_err`] where the reference
+/// can vanish.
+#[must_use]
+pub fn rel_err_ref(a: f64, b: f64) -> f64 {
+    (a - b).abs() / b.abs()
+}
+
+/// `|a - b| <= tol * |b|`: `a` agrees with the reference `b` to relative
+/// tolerance `tol`. Written as a product, not through [`rel_err_ref`], so a
+/// zero reference accepts only an exact match instead of yielding `NaN`.
+#[must_use]
+pub fn within_ref(a: f64, b: f64, tol: f64) -> bool {
+    (a - b).abs() <= tol * b.abs()
+}
 
 /// Thread counts the determinism check runs on by default.
 pub const DEFAULT_THREAD_COUNTS: [usize; 3] = [1, 2, 8];

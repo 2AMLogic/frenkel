@@ -235,6 +235,7 @@ impl GenerationRate for HydrogenRelease {
 mod tests {
     use super::*;
     use crate::kinetics::Quantity;
+    use crate::testing::within_ref;
 
     fn drive(voltage: f64, current_density: f64) -> Drive {
         Drive::new(T_STRESS)
@@ -243,7 +244,7 @@ mod tests {
     }
 
     fn close(a: f64, b: f64) -> bool {
-        (a - b).abs() <= 1e-12 * b.abs()
+        within_ref(a, b, 1e-12)
     }
 
     #[test]

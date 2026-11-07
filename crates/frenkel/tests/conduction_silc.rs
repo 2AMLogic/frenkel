@@ -8,6 +8,9 @@
 //! biases, trap depths, attempt frequencies and cell sizes are illustrative
 //! (`Source::Assumed`), not material data (`docs/data-provenance.md`).
 
+mod common;
+
+use common::rel;
 use std::collections::BTreeMap;
 
 use frenkel::conduction::silc::{TrapAssistedTunnelling, TrapRates, DEFAULT_QUADRATURE_ORDER};
@@ -56,10 +59,6 @@ fn tat(depth_ev: f64) -> TrapAssistedTunnelling {
 
 fn rates(t: &TrapAssistedTunnelling, p: &PotentialProfile, z: f64) -> TrapRates {
     t.trap_rates(p, z).unwrap().expect("biased profile")
-}
-
-fn rel(a: f64, b: f64) -> f64 {
-    (a - b).abs() / a.abs().max(b.abs())
 }
 
 /// `∫_a^b sqrt(max(g, 0)) dz` for `g(z) = g0 + s (z − z0)`, `s ≠ 0`, from the

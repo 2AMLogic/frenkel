@@ -176,23 +176,54 @@ impl TemperatureScaling {
 ///
 /// # Errors
 ///
-/// [`MissingDrive`] if `drive` lacks an entry the law reads (checked once).
+/// [`MissingDrive`] if `drive` lacks an entry the law reads (checked once,
+/// even when no cell has a temperature).
 pub fn cell_rates(
     law: &dyn GenerationRate,
     drive: &Drive,
     temperatures: &[Option<f64>],
 ) -> Result<Vec<Option<f64>>, MissingDrive> {
     law.drive_kind().check(drive)?;
-    Ok(temperatures
+    let drives: Vec<Option<Drive>> = temperatures
         .iter()
         .map(|t| {
-            t.map(|temperature| {
-                law.rate(&Drive {
-                    temperature,
-                    ..*drive
-                })
+            t.map(|temperature| Drive {
+                temperature,
+                ..*drive
             })
         })
+        .collect();
+    rates_from_drives(law, &drives)
+}
+
+/// The rate of every cell from its own [`Drive`], `None` where the drive is
+/// `None` (a cell that is not dielectric: a conductor of a field map, or a
+/// heat sink).
+///
+/// The one place where a per-cell drive array becomes per-cell rates (issue
+/// #174): [`cell_rates`] (per-cell temperature),
+/// [`crate::fieldmap::CellFields::rates`] and
+/// [`crate::fieldmap::multi_electrode::MultiElectrodeMap::rates`] (per-cell
+/// field) build their drives and call this. Each rate is
+/// [`GenerationRate::rate`] of its drive, nothing else, so the outputs are
+/// those of a loop over the cells.
+///
+/// # Errors
+///
+/// [`MissingDrive`] for the first drive, in cell order, that lacks an entry
+/// the law reads ([`DriveKind::check`]; the kind is read once). No rate is
+/// evaluated then.
+pub fn rates_from_drives(
+    law: &dyn GenerationRate,
+    drives: &[Option<Drive>],
+) -> Result<Vec<Option<f64>>, MissingDrive> {
+    let kind = law.drive_kind();
+    for d in drives.iter().flatten() {
+        kind.check(d)?;
+    }
+    Ok(drives
+        .iter()
+        .map(|d| d.as_ref().map(|d| law.rate(d)))
         .collect())
 }
 
@@ -639,6 +670,23 @@ pub trait GenerationRate: Send + Sync {
         TemperatureScaling::General
     }
 
+    /// Whether the law declares its rate monotone in the temperature `T`
+    /// (rising or falling) at **every** drive, other drive entries fixed.
+    ///
+    /// Provided, with the default `false`: no claim. The per-cell
+    /// early-exit bound of [`crate::integrator::Path::PerCellTimeChange`]
+    /// needs every cell's rate to lie between the rates at its bin's lowest
+    /// and highest temperature at every drive of the stress; monotonicity in
+    /// `T` gives that. [`crate::integrator::Problem::with_temperatures`]
+    /// uses the bound only when this returns `true` **and** its spot check
+    /// (the envelope at `t = 0`, the breakpoints and a finite end time)
+    /// passes; the spot check stays as a guard against a false declaration.
+    /// A law that cannot argue the property for all drives keeps the
+    /// default and every cell is solved. See design note section 5.4.
+    fn monotone_in_temperature(&self) -> bool {
+        false
+    }
+
     /// The law's parameters, each with value, unit, source and uncertainty.
     /// The absolute scale `λ_ref` is among them, `assumed` until calibrated
     /// (note, section 3).
@@ -913,6 +961,20 @@ mod tests {
         assert_eq!(rates, [Some(16.0), None, Some(16.0)]);
         let err = cell_rates(&CurrentStub, &drive, &[Some(300.0)]).unwrap_err();
         assert_eq!(err.quantity, Quantity::Voltage);
+    }
+
+    #[test]
+    fn rates_from_drives_maps_each_drive_and_refuses_a_missing_entry() {
+        let law = FieldStub::new();
+        let d = |e: f64| Some(Drive::new(300.0).with_field(e));
+        let rates = rates_from_drives(&law, &[d(1.0e9), None, d(2.0e9)]).unwrap();
+        assert_eq!(rates, [Some(2.0), None, Some(16.0)]);
+        assert_eq!(
+            rates_from_drives(&law, &[None, None]).unwrap(),
+            [None, None]
+        );
+        let err = rates_from_drives(&law, &[d(1.0e9), Some(Drive::new(300.0))]).unwrap_err();
+        assert_eq!(err.quantity, Quantity::Field);
     }
 
     #[test]

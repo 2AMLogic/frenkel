@@ -16,7 +16,7 @@
 use frenkel::constants::BOLTZMANN;
 use frenkel::integrator::{
     run, run_sample, run_sample_with_events, variate, ConstantStress, Event, IntegratorError, Path,
-    Problem, SampleResult, Stress, CUMULATIVE_REL_TOL,
+    Problem, SampleResult, Stress, BOUND_BINS, CUMULATIVE_REL_TOL,
 };
 use frenkel::kinetics::hydrogen_release::HydrogenRelease;
 use frenkel::kinetics::one_over_e::OneOverE;
@@ -26,6 +26,7 @@ use frenkel::kinetics::{Drive, GenerationRate, Quantity, TemperatureScaling};
 use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation::Detector;
+use frenkel::testing::within_ref as close;
 
 const A0: f64 = 0.5e-9;
 const T_REF: f64 = 400.0;
@@ -122,6 +123,27 @@ impl Stress for Feedback {
     }
 }
 
+/// The field rises with the defect count: `E = 6e8 + 0.8e8 n / K` V/m.
+/// State-dependent, and read by the thermochemical E model (which needs a
+/// field, not a voltage).
+struct FieldFeedback {
+    cells: u32,
+}
+
+impl Stress for FieldFeedback {
+    fn drive(&self, _t: f64, n: u32) -> Drive {
+        Drive::new(T_REF)
+            .with_field(6.0e8 + 0.8e8 * f64::from(n) / f64::from(self.cells))
+            .with_current_density(1.0)
+    }
+    fn is_state_dependent(&self) -> bool {
+        true
+    }
+    fn is_piecewise_constant(&self) -> bool {
+        true
+    }
+}
+
 /// A linear voltage ramp: not piecewise constant.
 struct Ramp;
 
@@ -196,10 +218,6 @@ fn brute_force(
             }
         }
     }
-}
-
-fn close(a: f64, b: f64, rel: f64) -> bool {
-    (a - b).abs() <= rel * b.abs()
 }
 
 fn check_against_brute_force(
@@ -327,30 +345,118 @@ fn per_cell_hazards_match_brute_force_across_a_breakpoint() {
 }
 
 #[test]
-fn general_law_with_a_ramp_or_state_dependent_stress_is_refused() {
+fn per_cell_hazards_under_a_state_dependent_stress_match_brute_force() {
     let l = lattice(4, 3);
     let temps = hot_spot(&l);
     let law = thermochemical();
-    let refused = Problem::new(l, NeighbourRule::Face, &law, &Ramp)
+    let fb = FieldFeedback {
+        cells: l.cell_count(),
+    };
+    // delta = 0 (the default): the exact per-event update.
+    let p = Problem::new(l, NeighbourRule::Face, &law, &fb)
         .unwrap()
-        .with_temperatures(&temps);
-    assert_eq!(refused.unwrap_err(), IntegratorError::NonUniformTemperature);
-    struct Counting;
-    impl Stress for Counting {
-        fn drive(&self, _t: f64, n: u32) -> Drive {
-            Drive::new(T_REF).with_field(6.0e8 + 1.0e6 * f64::from(n))
-        }
-        fn is_state_dependent(&self) -> bool {
-            true
-        }
-        fn is_piecewise_constant(&self) -> bool {
-            true
-        }
+        .with_temperatures(&temps)
+        .unwrap();
+    assert_eq!(p.path(), Path::PerCellHazards);
+    check_against_brute_force(&p, l, &law, &fb, &temps);
+    // The feedback is real: the same problem at a constant field is slower
+    // to break down than with the field rising.
+    let constant = ConstantStress(fb.drive(0.0, 0));
+    let p0 = Problem::new(l, NeighbourRule::Face, &law, &constant)
+        .unwrap()
+        .with_temperatures(&temps)
+        .unwrap();
+    assert!(typical_t_bd(&p) < typical_t_bd(&p0));
+}
+
+/// Mean relative error of `t_BD` against the brute-force reference, over
+/// 25 samples.
+fn mean_t_bd_error(
+    p: &Problem<'_>,
+    l: Lattice,
+    law: &dyn GenerationRate,
+    s: &dyn Stress,
+    temps: &[f64],
+) -> f64 {
+    let mut total = 0.0;
+    for sample in 0..25 {
+        let t = run_sample(p, SEED, sample).t_bd.unwrap();
+        let (_, want, _) = brute_force(l, law, s, temps, sample);
+        total += (t - want).abs() / want;
     }
-    let refused = Problem::new(l, NeighbourRule::Face, &law, &Counting)
+    total / 25.0
+}
+
+#[test]
+fn lagged_refresh_error_shrinks_with_the_tolerance() {
+    let l = lattice(4, 3);
+    let temps = hot_spot(&l);
+    let law = thermochemical();
+    let fb = FieldFeedback {
+        cells: l.cell_count(),
+    };
+    let base = Problem::new(l, NeighbourRule::Face, &law, &fb)
         .unwrap()
-        .with_temperatures(&temps);
-    assert_eq!(refused.unwrap_err(), IntegratorError::NonUniformTemperature);
+        .with_temperatures(&temps)
+        .unwrap();
+    let err = |delta: f64| {
+        let p = base.with_refresh_tolerance(delta).unwrap();
+        mean_t_bd_error(&p, l, &law, &fb, &temps)
+    };
+    let coarse = err(0.08);
+    let mid = err(0.04);
+    let fine = err(0.02);
+    assert!(
+        coarse > mid && mid > fine && fine > 0.0,
+        "{coarse} {mid} {fine}"
+    );
+    assert!(err(0.0) < 1e-12);
+    // A tolerance wider than the whole drive's range never refreshes: it is
+    // still a valid run.
+    assert!(
+        run_sample(&base.with_refresh_tolerance(10.0).unwrap(), SEED, 0)
+            .t_bd
+            .is_some()
+    );
+}
+
+#[test]
+fn refresh_tolerance_is_validated() {
+    let l = lattice(4, 3);
+    let law = thermochemical();
+    let fb = FieldFeedback {
+        cells: l.cell_count(),
+    };
+    let p = Problem::new(l, NeighbourRule::Face, &law, &fb).unwrap();
+    for bad in [-1.0, f64::NAN, f64::INFINITY] {
+        assert!(matches!(
+            p.with_refresh_tolerance(bad),
+            Err(IntegratorError::BadRefreshTolerance(_))
+        ));
+    }
+    assert!(p.with_refresh_tolerance(0.0).is_ok());
+}
+
+#[test]
+fn general_law_runs_a_state_dependent_stress_and_a_ramp() {
+    let l = lattice(4, 3);
+    let temps = hot_spot(&l);
+    let law = thermochemical();
+    // A ramp runs on the per-cell time change (#173), behind the bound.
+    let p = Problem::new(l, NeighbourRule::Face, &law, &Ramp)
+        .unwrap()
+        .with_temperatures(&temps)
+        .unwrap();
+    assert_eq!(p.path(), Path::PerCellTimeChange);
+    assert!(p.early_exit());
+    assert_eq!(p.weights(), None);
+    // A state-dependent stress runs on the per-cell hazards (#180).
+    let fb = FieldFeedback { cells: 12 };
+    let p = Problem::new(l, NeighbourRule::Face, &law, &fb)
+        .unwrap()
+        .with_temperatures(&temps)
+        .unwrap();
+    assert_eq!(p.path(), Path::PerCellHazards);
     // A uniform field is always accepted: every cell shares one clock.
     let warm = vec![450.0; l.cell_count() as usize];
     let p = Problem::new(l, NeighbourRule::Face, &law, &Ramp)
@@ -358,7 +464,406 @@ fn general_law_with_a_ramp_or_state_dependent_stress_is_refused() {
         .with_temperatures(&warm)
         .unwrap();
     assert_eq!(p.path(), Path::TimeChange);
+    assert!(!p.early_exit());
     assert_eq!(p.reference_temperature(), Some(450.0));
+}
+
+/// A field ramp with one kink: `E = e0 + s0 t` up to `at`, then slope `s1`
+/// (negative allowed: the drive is monotone on each segment), and
+/// `J = 1 + t / at`. Not piecewise constant, not state-dependent.
+struct LinearRamp {
+    e0: f64,
+    s0: f64,
+    s1: f64,
+    at: [f64; 1],
+    end: f64,
+}
+
+impl LinearRamp {
+    fn field(&self, t: f64) -> f64 {
+        if t < self.at[0] {
+            self.e0 + self.s0 * t
+        } else {
+            self.e0 + self.s0 * self.at[0] + self.s1 * (t - self.at[0])
+        }
+    }
+}
+
+impl Stress for LinearRamp {
+    fn drive(&self, t: f64, _: u32) -> Drive {
+        Drive::new(T_REF)
+            .with_field(self.field(t))
+            .with_current_density(1.0 + t / self.at[0])
+    }
+    fn is_piecewise_constant(&self) -> bool {
+        false
+    }
+    fn breakpoints(&self) -> &[f64] {
+        &self.at
+    }
+    fn end_time(&self) -> f64 {
+        self.end
+    }
+}
+
+/// The closed-form firing time of one cell under [`LinearRamp`], from the
+/// thermochemical E model's own form `ΔH(E) = ΔH₀ − p_eff E` (design note
+/// 2.1): at temperature `T` the rate is `R₀ exp(β (E − e0))` with
+/// `β = p_eff / k_B T` (`p_eff / k_B` = 1e-6 K m/V for [`thermochemical`])
+/// and `R₀` the rate at `e0`. On a linear segment of slope `s` the hazard
+/// is `(R₀ / β s) [exp(β (E_b − e0)) − exp(β (E_a − e0))]`, inverted in
+/// closed form. No quadrature and no root solve.
+fn ramp_firing_time(
+    law: &dyn GenerationRate,
+    ramp: &LinearRamp,
+    temperature: f64,
+    e: f64,
+) -> Option<f64> {
+    let beta = 1.0e-6 / temperature;
+    let r0 = law.rate(&Drive::new(temperature).with_field(ramp.e0));
+    let at = ramp.at[0];
+    let x_at = beta * ramp.s0 * at; // β (E(at) − e0)
+    let gamma_at = r0 / (beta * ramp.s0) * x_at.exp_m1();
+    let tau = if e <= gamma_at {
+        (e * beta * ramp.s0 / r0).ln_1p() / (beta * ramp.s0)
+    } else {
+        let rest = e - gamma_at;
+        let arg = rest * beta * ramp.s1 / (r0 * x_at.exp());
+        if arg <= -1.0 {
+            return None; // a falling field whose hazard never reaches e
+        }
+        at + arg.ln_1p() / (beta * ramp.s1)
+    };
+    (tau <= ramp.end).then_some(tau)
+}
+
+/// The per-cell reference: every cell's closed-form firing time, ordered by
+/// `(time, cell)` and fed to the detector until breakdown.
+fn ramp_reference(
+    l: Lattice,
+    law: &dyn GenerationRate,
+    ramp: &LinearRamp,
+    temps: &[f64],
+    sample: u32,
+) -> (Vec<(f64, u32)>, bool) {
+    let mut fire: Vec<(f64, u32)> = (0..l.cell_count())
+        .filter_map(|c| {
+            ramp_firing_time(law, ramp, temps[c as usize], variate(SEED, sample, c)).map(|t| (t, c))
+        })
+        .collect();
+    fire.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut detector = Detector::new(l, NeighbourRule::Face);
+    for (i, &(_, c)) in fire.iter().enumerate() {
+        if detector.add(c) {
+            fire.truncate(i + 1);
+            return (fire, true);
+        }
+    }
+    (fire, false)
+}
+
+fn check_ramp_against_reference(
+    l: Lattice,
+    law: &dyn GenerationRate,
+    ramp: &LinearRamp,
+    temps: &[f64],
+) -> usize {
+    let p = Problem::new(l, NeighbourRule::Face, law, ramp)
+        .unwrap()
+        .with_temperatures(temps)
+        .unwrap();
+    assert_eq!(p.path(), Path::PerCellTimeChange);
+    let mut broken = 0;
+    for sample in 0..25 {
+        let (r, events) = run_sample_with_events(&p, SEED, sample);
+        let (want, broke) = ramp_reference(l, law, ramp, temps, sample);
+        let cells: Vec<u32> = events.iter().map(|e| e.cell).collect();
+        let want_cells: Vec<u32> = want.iter().map(|w| w.1).collect();
+        assert_eq!(cells, want_cells, "sample {sample}");
+        for (ev, w) in events.iter().zip(&want) {
+            assert!(
+                close(ev.time, w.0, 1e-12),
+                "sample {sample}: {} vs {}",
+                ev.time,
+                w.0
+            );
+        }
+        assert_eq!(r.defects as usize, want.len());
+        assert_eq!(r.t_bd.is_some(), broke, "sample {sample}");
+        if let Some(t) = r.t_bd {
+            broken += 1;
+            let w = want.last().unwrap().0;
+            assert!(close(t, w, 1e-12), "sample {sample}: {t} vs {w}");
+            assert_eq!(r.last_defect, Some(want.last().unwrap().1));
+            let at = ramp.at[0];
+            assert!(close(r.q_bd.unwrap(), t + t * t / (2.0 * at), 1e-12));
+        } else {
+            assert_eq!(r.q_bd, None);
+        }
+    }
+    broken
+}
+
+/// The ramp of the per-cell time change: slope `e0 / t_typ`, a kink at
+/// `t_typ / 2` to slope `s1_fraction · s0`, with `t_typ` the median
+/// constant-field `t_BD`.
+fn ramp_for(
+    l: Lattice,
+    law: &dyn GenerationRate,
+    temps: &[f64],
+    s1_fraction: f64,
+    end: f64,
+) -> LinearRamp {
+    let e0 = 6.0e8;
+    let constant = ConstantStress(Drive::new(T_REF).with_field(e0).with_current_density(1.0));
+    let p0 = Problem::new(l, NeighbourRule::Face, law, &constant)
+        .unwrap()
+        .with_temperatures(temps)
+        .unwrap();
+    let t_typ = typical_t_bd(&p0);
+    let s0 = e0 / t_typ;
+    LinearRamp {
+        e0,
+        s0,
+        s1: s1_fraction * s0,
+        at: [0.5 * t_typ],
+        end: end * t_typ,
+    }
+}
+
+#[test]
+fn per_cell_time_change_matches_the_closed_form_reference() {
+    let l = lattice(4, 3);
+    let temps = hot_spot(&l);
+    let law = thermochemical();
+    // Rising after the kink, and falling after it; no end time.
+    for s1 in [2.0, -0.5] {
+        let ramp = ramp_for(l, &law, &temps, s1, f64::INFINITY);
+        assert_eq!(check_ramp_against_reference(l, &law, &ramp, &temps), 25);
+    }
+}
+
+#[test]
+fn per_cell_time_change_censors_at_the_end_time() {
+    let l = lattice(4, 3);
+    let temps = hot_spot(&l);
+    let law = thermochemical();
+    let ramp = ramp_for(l, &law, &temps, 1.0, 0.6);
+    let broken = check_ramp_against_reference(l, &law, &ramp, &temps);
+    assert!(broken > 0 && broken < 25, "{broken} of 25 broke down");
+}
+
+/// A `General` law whose rate peaks at `centre`, so it is not monotone in
+/// `T` over the hot spot: `rate = λ (E / 1e9) exp(−((T − centre) / 20 K)²)`.
+/// Separable in `E` and `T`, so on a single linear segment the result has
+/// the closed form `Γ_i = c_i (e0 t + s t² / 2)`. Whether the bound may be
+/// used depends on where the peak falls among the bins: centred on a cell
+/// temperature strictly inside a bin it breaks that bin's envelope and the
+/// bound is refused; elsewhere the envelope may hold.
+struct Peaked {
+    centre: f64,
+    params: [frenkel::kinetics::NamedParameter; 1],
+}
+
+impl GenerationRate for Peaked {
+    fn name(&self) -> &'static str {
+        "peaked"
+    }
+    fn drive_kind(&self) -> frenkel::kinetics::DriveKind {
+        frenkel::kinetics::DriveKind::Field
+    }
+    fn rate(&self, d: &Drive) -> f64 {
+        d.field.unwrap() / 1.0e9 * (-((d.temperature - self.centre) / 20.0).powi(2)).exp()
+    }
+    fn is_separable(&self) -> bool {
+        true
+    }
+    fn monotone_in_temperature(&self) -> bool {
+        // A declaration, possibly false: the spot check is the guard.
+        true
+    }
+    fn parameters(&self) -> &[frenkel::kinetics::NamedParameter] {
+        &self.params
+    }
+    fn validity(&self) -> frenkel::kinetics::Validity {
+        frenkel::kinetics::Validity::UNBOUNDED
+    }
+}
+
+/// A single linear field segment `E = 6·10⁸ V/m (1 + t / 1 s)`.
+const LINEAR: LinearRamp = LinearRamp {
+    e0: 6.0e8,
+    s0: 6.0e8,
+    s1: 6.0e8,
+    at: [1.0e9],
+    end: f64::INFINITY,
+};
+
+/// The cell temperature nearest `near` that has both a colder and a hotter
+/// cell in its own bound bin (equal-width bins in `T`, as the integrator
+/// builds them), and the hottest cell temperature.
+fn inside_a_bin(temps: &[f64], near: f64) -> (f64, f64) {
+    let (min, max) = temps.iter().fold((f64::INFINITY, 0.0_f64), |(lo, hi), &t| {
+        (lo.min(t), hi.max(t))
+    });
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    let bin_of =
+        |t: f64| (((t - min) / (max - min) * BOUND_BINS as f64) as usize).min(BOUND_BINS - 1);
+    let inner = temps
+        .iter()
+        .copied()
+        .filter(|&t| {
+            let b = bin_of(t);
+            temps.iter().any(|&u| bin_of(u) == b && u < t)
+                && temps.iter().any(|&u| bin_of(u) == b && u > t)
+        })
+        .min_by(|a, b| (a - near).abs().total_cmp(&(b - near).abs()))
+        .expect("a bin with three distinct temperatures");
+    (inner, max)
+}
+
+#[test]
+fn a_law_not_monotone_in_temperature_still_matches_with_or_without_the_bound() {
+    let l = lattice(8, 4);
+    let temps = hot_spot(&l);
+    let (inner, _) = inside_a_bin(&temps, 420.0);
+    // Peak at 420 K: no cell lies strictly inside a bin above both of its
+    // bin's endpoints, so the envelope holds and the bound is used.
+    // Peak on a cell temperature inside a bin: that bin's envelope misses
+    // it, the bound is refused and every cell is solved.
+    for (centre, bound) in [(420.0, true), (inner, false)] {
+        let law = Peaked {
+            centre,
+            params: [frenkel::kinetics::NamedParameter {
+                name: "lambda_ref",
+                parameter: assumed(1.0, "1/s"),
+            }],
+        };
+        assert_eq!(law.temperature_scaling(), TemperatureScaling::General);
+        let p = Problem::new(l, NeighbourRule::Face, &law, &LINEAR)
+            .unwrap()
+            .with_temperatures(&temps)
+            .unwrap();
+        assert_eq!(p.path(), Path::PerCellTimeChange);
+        assert_eq!(p.early_exit(), bound, "peak at {centre} K");
+        check_single_segment_closed_form(&p, l, &law, &temps, LINEAR.e0, LINEAR.s0, 10);
+    }
+}
+
+/// Checks `samples` samples of `p` (a separable `General` law of the form
+/// `rate = k(T) E / 1e9` under the single linear segment `E = e0 + s t`)
+/// against the closed form `Γ_i = c_i (e0 t + s t² / 2)`, `c_i = k(T_i) / 1e9`:
+/// events, their times and `t_BD`.
+fn check_single_segment_closed_form(
+    p: &Problem<'_>,
+    l: Lattice,
+    law: &dyn GenerationRate,
+    temps: &[f64],
+    e0: f64,
+    s: f64,
+    samples: u32,
+) {
+    for sample in 0..samples {
+        let (r, events) = run_sample_with_events(p, SEED, sample);
+        let mut fire: Vec<(f64, u32)> = (0..l.cell_count())
+            .map(|c| {
+                let k = law.rate(&Drive::new(temps[c as usize]).with_field(1.0e9));
+                let e = variate(SEED, sample, c);
+                // c (e0 t + s t² / 2) = E with c = k / 1e9: the positive root.
+                let (a, b) = (0.5 * s * k / 1.0e9, e0 * k / 1.0e9);
+                (2.0 * e / (b + (b * b + 4.0 * a * e).sqrt()), c)
+            })
+            .collect();
+        fire.sort_unstable_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        let mut detector = Detector::new(l, NeighbourRule::Face);
+        let k = fire.iter().position(|f| detector.add(f.1)).unwrap();
+        assert_eq!(events.len(), k + 1, "sample {sample}");
+        for (ev, w) in events.iter().zip(&fire) {
+            assert_eq!(ev.cell, w.1, "sample {sample}");
+            assert!(close(ev.time, w.0, 1e-12), "{} vs {}", ev.time, w.0);
+        }
+        assert!(
+            close(r.t_bd.unwrap(), fire[k].0, 1e-12),
+            "sample {sample}: {} vs {}",
+            r.t_bd.unwrap(),
+            fire[k].0
+        );
+    }
+}
+
+/// A `General` law whose rate lies between its rates at the coldest and the
+/// hottest cell but is not monotone in `T`: `rate = (E / 1e9) w(T)` with
+/// `w = 100` at the hottest cell temperature, `w = 50` at one temperature
+/// inside a bound bin (a bin with both colder and hotter cells) and `w = 1`
+/// elsewhere. A check against the global extremes alone passes it, yet the
+/// per-bin envelope misses the `w = 50` cells (the Judge's reproducer on
+/// PR #181).
+struct Sandwiched {
+    hottest: f64,
+    inner: f64,
+    params: [frenkel::kinetics::NamedParameter; 1],
+}
+
+impl GenerationRate for Sandwiched {
+    fn name(&self) -> &'static str {
+        "sandwiched"
+    }
+    fn drive_kind(&self) -> frenkel::kinetics::DriveKind {
+        frenkel::kinetics::DriveKind::Field
+    }
+    fn rate(&self, d: &Drive) -> f64 {
+        let w = if d.temperature == self.hottest {
+            100.0
+        } else if d.temperature == self.inner {
+            50.0
+        } else {
+            1.0
+        };
+        d.field.unwrap() / 1.0e9 * w
+    }
+    fn is_separable(&self) -> bool {
+        true
+    }
+    fn monotone_in_temperature(&self) -> bool {
+        // A declaration, possibly false: the spot check is the guard.
+        true
+    }
+    fn parameters(&self) -> &[frenkel::kinetics::NamedParameter] {
+        &self.params
+    }
+    fn validity(&self) -> frenkel::kinetics::Validity {
+        frenkel::kinetics::Validity::UNBOUNDED
+    }
+}
+
+#[test]
+fn a_law_sandwiched_but_not_monotone_inside_a_bin_still_matches() {
+    let l = lattice(8, 4);
+    let temps = hot_spot(&l);
+    let (inner, hottest) = inside_a_bin(&temps, 383.495);
+    assert!((inner - 383.495).abs() < 0.01, "inner {inner}");
+    let law = Sandwiched {
+        hottest,
+        inner,
+        params: [frenkel::kinetics::NamedParameter {
+            name: "lambda_ref",
+            parameter: assumed(1.0, "1/s"),
+        }],
+    };
+    assert_eq!(law.temperature_scaling(), TemperatureScaling::General);
+    let p = Problem::new(l, NeighbourRule::Face, &law, &LINEAR)
+        .unwrap()
+        .with_temperatures(&temps)
+        .unwrap();
+    assert_eq!(p.path(), Path::PerCellTimeChange);
+    // Every rate lies between those at the coldest and the hottest cell, but
+    // the bin envelope does not hold, so the bound must be refused.
+    assert!(!p.early_exit());
+    check_single_segment_closed_form(&p, l, &law, &temps, LINEAR.e0, LINEAR.s0, 20);
 }
 
 /// Everything a result carries, as bits.
@@ -632,6 +1137,104 @@ fn zero_rate_under_weights_never_breaks_down() {
     assert!(r.iter().all(|r| r.t_bd.is_none() && r.defects == 0));
 }
 
+/// Measurement behind design note section 5.4, case 4 (run with
+/// `cargo test --release --test integrator_thermal -- --ignored --nocapture
+/// lagged_refresh_cost`): wall time per sample and the mean relative `t_BD`
+/// error against `delta = 0`, for the field-feedback stress.
+#[test]
+#[ignore = "measurement, not a check"]
+fn lagged_refresh_cost_and_error() {
+    for (side, layers) in [(4, 3), (8, 4), (12, 6)] {
+        let l = lattice(side, layers);
+        let temps = hot_spot(&l);
+        let law = thermochemical();
+        let fb = FieldFeedback {
+            cells: l.cell_count(),
+        };
+        let base = Problem::new(l, NeighbourRule::Face, &law, &fb)
+            .unwrap()
+            .with_temperatures(&temps)
+            .unwrap();
+        let samples = 8;
+        let exact: Vec<f64> = (0..samples)
+            .map(|s| run_sample(&base, SEED, s).t_bd.unwrap())
+            .collect();
+        for delta in [0.0, 0.01, 0.02, 0.04, 0.08] {
+            let p = base.with_refresh_tolerance(delta).unwrap();
+            let start = std::time::Instant::now();
+            let mut events = 0;
+            let mut err = 0.0;
+            for s in 0..samples {
+                let (r, ev) = run_sample_with_events(&p, SEED, s);
+                events += ev.len();
+                err += (r.t_bd.unwrap() - exact[s as usize]).abs() / exact[s as usize];
+            }
+            let ms = start.elapsed().as_secs_f64() * 1e3 / f64::from(samples);
+            println!(
+                "K = {:5} delta = {delta:4}: {ms:9.3} ms/sample, {:6} events/sample, mean rel. t_BD error {:.2e}",
+                l.cell_count(),
+                events / samples as usize,
+                err / f64::from(samples)
+            );
+        }
+    }
+}
+
+/// A `General` law that makes no declaration (the trait default) never uses
+/// the early-exit bound, even though its rate is in fact monotone in `T` and
+/// would pass the spot check; every cell is solved and the result is exact.
+struct Undeclared {
+    params: [frenkel::kinetics::NamedParameter; 1],
+}
+
+impl GenerationRate for Undeclared {
+    fn name(&self) -> &'static str {
+        "undeclared"
+    }
+    fn drive_kind(&self) -> frenkel::kinetics::DriveKind {
+        frenkel::kinetics::DriveKind::Field
+    }
+    fn rate(&self, d: &Drive) -> f64 {
+        d.field.unwrap() / 1.0e9 * (d.temperature / 300.0)
+    }
+    fn is_separable(&self) -> bool {
+        true
+    }
+    fn parameters(&self) -> &[frenkel::kinetics::NamedParameter] {
+        &self.params
+    }
+    fn validity(&self) -> frenkel::kinetics::Validity {
+        frenkel::kinetics::Validity::UNBOUNDED
+    }
+}
+
+#[test]
+fn a_general_law_without_the_declaration_does_not_use_the_bound() {
+    let l = lattice(8, 4);
+    let temps = hot_spot(&l);
+    let law = Undeclared {
+        params: [frenkel::kinetics::NamedParameter {
+            name: "lambda_ref",
+            parameter: assumed(1.0, "1/s"),
+        }],
+    };
+    assert_eq!(law.temperature_scaling(), TemperatureScaling::General);
+    assert!(!law.monotone_in_temperature());
+    let p = Problem::new(l, NeighbourRule::Face, &law, &LINEAR)
+        .unwrap()
+        .with_temperatures(&temps)
+        .unwrap();
+    assert_eq!(p.path(), Path::PerCellTimeChange);
+    assert!(!p.early_exit());
+    check_single_segment_closed_form(&p, l, &law, &temps, LINEAR.e0, LINEAR.s0, 10);
+}
+
+#[test]
+fn only_the_thermochemical_e_model_declares_monotonicity() {
+    assert!(thermochemical().monotone_in_temperature());
+    assert!(!power_law().monotone_in_temperature());
+}
+
 /// `run` returns `Ok` and the same bits as `run_sample` (which does not
 /// probe), so the probe changes no result of a matching closed form.
 fn runs_unchanged(p: &Problem<'_>) {
@@ -648,9 +1251,11 @@ fn refused_at(p: &Problem<'_>, reference: f64) {
     match run(p, SEED, 0, 8).unwrap_err() {
         IntegratorError::CumulativeReference {
             expected_k,
+            field_scale,
             relative_error,
         } => {
-            assert_eq!(expected_k, reference);
+            assert_eq!(expected_k, Some(reference));
+            assert_eq!(field_scale, 1.0);
             assert!(relative_error > CUMULATIVE_REL_TOL, "{relative_error}");
         }
         e => panic!("{e}"),
@@ -658,7 +1263,7 @@ fn refused_at(p: &Problem<'_>, reference: f64) {
 }
 
 #[test]
-fn closed_form_at_another_temperature_is_refused() {
+fn closed_form_off_the_shared_clock_is_refused() {
     let l = lattice(4, 3);
     let k = l.cell_count() as usize;
     let pl = power_law();
@@ -710,4 +1315,40 @@ fn closed_form_at_another_temperature_is_refused() {
     assert_eq!(field.path(), Path::TimeChange);
     runs_unchanged(&field.with_cumulative(&gamma_step));
     refused_at(&field.with_cumulative(&gamma_b), T_REF);
+    // A field map alone, uniform at 0.9 E_ref: the clock's field is scaled
+    // by E_u / E_ref (`Problem::clock`), so the Γ at the scaled field runs
+    // and the stress's own Γ, which ignores the scale, is refused.
+    let em = thermochemical();
+    let e_ref = 6.0e8;
+    let s_ref = ConstantStress(
+        Drive::new(T_REF)
+            .with_field(e_ref)
+            .with_current_density(1.0),
+    );
+    let e_u = 0.9 * e_ref;
+    let g_u = em.rate(&s_ref.0.with_field(e_u));
+    let g_e = em.rate(&s_ref.0);
+    assert_ne!(g_u, g_e);
+    let gamma_u = move |t: f64| g_u * t;
+    let gamma_e = move |t: f64| g_e * t;
+    let uniform = vec![Some(e_u); k];
+    let field = Problem::new(l, NeighbourRule::Face, &em, &s_ref)
+        .unwrap()
+        .with_fields(&uniform)
+        .unwrap();
+    assert_eq!(field.path(), Path::TimeChange);
+    assert_eq!(field.reference_temperature(), None);
+    runs_unchanged(&field.with_cumulative(&gamma_u));
+    match run(&field.with_cumulative(&gamma_e), SEED, 0, 8).unwrap_err() {
+        IntegratorError::CumulativeReference {
+            expected_k,
+            field_scale,
+            relative_error,
+        } => {
+            assert_eq!(expected_k, None);
+            assert_eq!(field_scale, e_u / e_ref);
+            assert!(relative_error > CUMULATIVE_REL_TOL, "{relative_error}");
+        }
+        e => panic!("{e}"),
+    }
 }

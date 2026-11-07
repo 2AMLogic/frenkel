@@ -20,6 +20,7 @@ use frenkel::kinetics::{Drive, GenerationRate, TemperatureScaling};
 use frenkel::lattice::Lattice;
 use frenkel::numerics::stencil::Grid;
 use frenkel::parameter::{Parameter, Source};
+use frenkel::testing::within_ref as close;
 use frenkel::thermal::coupling::{CouplingError, LatticeOnGrid};
 use frenkel::thermal::field::{Cell, HeatField, Material};
 
@@ -95,10 +96,6 @@ fn thermochemical() -> ThermochemicalE {
         assumed(1.0, "1"),
     )
     .unwrap()
-}
-
-fn close(a: f64, b: f64, rel: f64) -> bool {
-    (a - b).abs() <= rel * b.abs()
 }
 
 #[test]

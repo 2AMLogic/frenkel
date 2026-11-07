@@ -101,6 +101,7 @@ use std::io::{self, Write};
 use rayon::prelude::*;
 
 use crate::lattice::{Lattice, LatticeError, NeighbourRule};
+pub use crate::numerics::linear::{line_fit, LineFit};
 use crate::parameter::{Parameter, Source};
 use crate::percolation::{self, DefectOrder, PercolationError};
 use crate::stats::weibull::{self, Weibull, WeibullFit};
@@ -942,55 +943,6 @@ pub fn parse_measured(provenance_md: &str) -> Vec<MeasuredBeta> {
         });
     }
     out
-}
-
-/// An unweighted least-squares line `y = slope x + intercept`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct LineFit {
-    /// Slope.
-    pub slope: f64,
-    /// Intercept.
-    pub intercept: f64,
-    /// Number of points.
-    pub points: usize,
-    /// Smallest `x`.
-    pub x_min: f64,
-    /// Largest `x`.
-    pub x_max: f64,
-}
-
-impl LineFit {
-    /// Where the line crosses `y = 0`, `-intercept/slope`.
-    #[must_use]
-    pub fn x_intercept(&self) -> f64 {
-        -self.intercept / self.slope
-    }
-}
-
-/// Unweighted least squares \[textbook\], summed in input order. `None`
-/// for fewer than two points or no spread in `x`.
-#[must_use]
-pub fn line_fit(xs: &[f64], ys: &[f64]) -> Option<LineFit> {
-    if xs.len() != ys.len() || xs.len() < 2 {
-        return None;
-    }
-    #[allow(clippy::cast_precision_loss)]
-    let n = xs.len() as f64;
-    let mx = xs.iter().sum::<f64>() / n;
-    let my = ys.iter().sum::<f64>() / n;
-    let sxx: f64 = xs.iter().map(|x| (x - mx) * (x - mx)).sum();
-    let sxy: f64 = xs.iter().zip(ys).map(|(x, y)| (x - mx) * (y - my)).sum();
-    if sxx <= 0.0 {
-        return None;
-    }
-    let slope = sxy / sxx;
-    Some(LineFit {
-        slope,
-        intercept: my - slope * mx,
-        points: xs.len(),
-        x_min: xs.iter().copied().fold(f64::INFINITY, f64::min),
-        x_max: xs.iter().copied().fold(f64::NEG_INFINITY, f64::max),
-    })
 }
 
 /// The trap-generation exponents `m` in `N(t) ∝ t^m` the comparison uses,

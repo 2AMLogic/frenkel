@@ -18,9 +18,10 @@
 //!   ([`LatticeOnGrid::weights`]), the factor the integrator applies to its
 //!   shared clock.
 //!
-//! The temperature is not recomputed here and nothing feeds back into the
-//! heat source: the Joule loop (defects, conduction, power, temperature,
-//! rates) is a follow-up described in the design note.
+//! The temperature is not recomputed here: the Joule loop (defects,
+//! conduction, power, temperature, rates) is driven by the integrator's
+//! `JouleFeedback` hook (issue #172), whose implementation calls
+//! [`LatticeOnGrid::lattice_temperatures`] after each heat solve.
 //!
 //! # Sources
 //!
