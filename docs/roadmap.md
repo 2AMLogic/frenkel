@@ -27,7 +27,7 @@ each milestone says which.
 | M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
 | M6 Interfaces and release | not started | Runs in parallel with M8–M11 |
 | M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
-| M8 Stacks and materials | not started | — |
+| M8 Stacks and materials | partly | First slice done (#212); material sets and interlayer check open |
 | M9 Stress realism | partly | Unipolar pulsed stress built (#213); frequency term, recovery and bipolar stress not built |
 | M10 Scale and performance | not started | — |
 | M11 Calibration and inference | not started | — |
@@ -334,6 +334,13 @@ this clause is checked).
 so the measured check may stay qualitative. Charge trapping couples the
 layers, which the independent-cell model leaves out; it is listed, not
 silently assumed away.
+
+**Status (issue #212): first slice done.** The weakest-link Monte Carlo for
+layered stacks (`stack`, composing `fields`, `integrator` and `rng`) is in, and
+the product-of-survivals check of clause (a) passes for independent cells.
+Design decisions are in [`docs/design/m8-stacks.md`](design/m8-stacks.md).
+Material parameter sets (clause b), the interlayer-weakening check (clause c)
+and any CLI exposure remain open.
 
 ## M9 — Stress realism
 
