@@ -1,0 +1,26 @@
+# M2: time to breakdown under constant-voltage stress, by the power-law
+# voltage acceleration of Wu et al. (2002), on an 8 x 8 x 3 lattice.
+# The stress values are illustrative, not measurements. The law's
+# lambda_ref is the library's `assumed` default, so absolute t_BD and Q_BD
+# are uncalibrated (`time_calibrated = false` in summary.json); only ratios
+# between conditions mean anything.
+schema_version = 1
+
+[lattice]
+area = 6.4e-17        # m^2   (sqrt(A)/a0 = 8 cells; a0 is the 1 nm default)
+thickness = 3.0e-9    # m     (t_ox/a0 = 3 layers; also the law's t_ox)
+neighbour_rule = "face"
+
+[rate_law]
+law = "power_law"     # power_law, thermochemical_e, one_over_e, hydrogen_release
+# E_a_ref = 1.602176634e-19   # J; optional, default the library's `assumed` 1 eV
+
+[stress]
+mode = "constant_voltage"     # constant_voltage, voltage_ramp, schedule
+voltage = 4.5                 # V
+temperature = 398.15          # K
+current_density = 1.0e2       # A/m^2, static; optional, gives the Q_BD column
+
+[integrator]
+seed = 1
+samples = 64
