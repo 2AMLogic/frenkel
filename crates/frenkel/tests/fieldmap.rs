@@ -9,6 +9,7 @@ use frenkel::kinetics::{
 };
 use frenkel::lattice::Lattice;
 use frenkel::parameter::{Parameter, Source};
+use frenkel::testing::within_ref as close;
 
 const A0: f64 = 1.0e-9;
 
@@ -21,10 +22,6 @@ fn lattice(n: u32, layers: u32) -> Lattice {
         p(f64::from(layers) * A0, "m"),
     )
     .unwrap()
-}
-
-fn close(a: f64, b: f64, tol: f64) -> bool {
-    (a - b).abs() <= tol * b.abs()
 }
 
 /// A stepped top electrode: columns with `x >= step` are recessed by `depth`.

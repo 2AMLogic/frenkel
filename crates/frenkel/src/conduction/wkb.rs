@@ -151,6 +151,7 @@ pub(crate) fn wkb_exponent(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::rel_err_ref as rel;
 
     fn seg(u_start: f64, u_end: f64) -> Segment {
         Segment {
@@ -167,10 +168,6 @@ mod tests {
     /// `a` to `gb` at `b`, both positive and unequal.
     fn closed(ga: f64, gb: f64, len: f64) -> f64 {
         2.0 / 3.0 * (gb.powf(1.5) - ga.powf(1.5)) * len / (gb - ga)
-    }
-
-    fn rel(a: f64, b: f64) -> f64 {
-        (a - b).abs() / b.abs()
     }
 
     #[test]
