@@ -681,6 +681,10 @@ impl GenerationRate for Peaked {
     fn is_separable(&self) -> bool {
         true
     }
+    fn monotone_in_temperature(&self) -> bool {
+        // A declaration, possibly false: the spot check is the guard.
+        true
+    }
     fn parameters(&self) -> &[frenkel::kinetics::NamedParameter] {
         &self.params
     }
@@ -825,6 +829,10 @@ impl GenerationRate for Sandwiched {
         d.field.unwrap() / 1.0e9 * w
     }
     fn is_separable(&self) -> bool {
+        true
+    }
+    fn monotone_in_temperature(&self) -> bool {
+        // A declaration, possibly false: the spot check is the guard.
         true
     }
     fn parameters(&self) -> &[frenkel::kinetics::NamedParameter] {
@@ -1173,4 +1181,59 @@ fn lagged_refresh_cost_and_error() {
             );
         }
     }
+}
+
+/// A `General` law that makes no declaration (the trait default) never uses
+/// the early-exit bound, even though its rate is in fact monotone in `T` and
+/// would pass the spot check; every cell is solved and the result is exact.
+struct Undeclared {
+    params: [frenkel::kinetics::NamedParameter; 1],
+}
+
+impl GenerationRate for Undeclared {
+    fn name(&self) -> &'static str {
+        "undeclared"
+    }
+    fn drive_kind(&self) -> frenkel::kinetics::DriveKind {
+        frenkel::kinetics::DriveKind::Field
+    }
+    fn rate(&self, d: &Drive) -> f64 {
+        d.field.unwrap() / 1.0e9 * (d.temperature / 300.0)
+    }
+    fn is_separable(&self) -> bool {
+        true
+    }
+    fn parameters(&self) -> &[frenkel::kinetics::NamedParameter] {
+        &self.params
+    }
+    fn validity(&self) -> frenkel::kinetics::Validity {
+        frenkel::kinetics::Validity::UNBOUNDED
+    }
+}
+
+#[test]
+fn a_general_law_without_the_declaration_does_not_use_the_bound() {
+    let l = lattice(8, 4);
+    let temps = hot_spot(&l);
+    let law = Undeclared {
+        params: [frenkel::kinetics::NamedParameter {
+            name: "lambda_ref",
+            parameter: assumed(1.0, "1/s"),
+        }],
+    };
+    assert_eq!(law.temperature_scaling(), TemperatureScaling::General);
+    assert!(!law.monotone_in_temperature());
+    let p = Problem::new(l, NeighbourRule::Face, &law, &LINEAR)
+        .unwrap()
+        .with_temperatures(&temps)
+        .unwrap();
+    assert_eq!(p.path(), Path::PerCellTimeChange);
+    assert!(!p.early_exit());
+    check_single_segment_closed_form(&p, l, &law, &temps, LINEAR.e0, LINEAR.s0, 10);
+}
+
+#[test]
+fn only_the_thermochemical_e_model_declares_monotonicity() {
+    assert!(thermochemical().monotone_in_temperature());
+    assert!(!power_law().monotone_in_temperature());
 }

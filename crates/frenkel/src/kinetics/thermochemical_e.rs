@@ -366,6 +366,16 @@ impl GenerationRate for ThermochemicalE {
         self.lambda_ref() * self.ln_acceleration(field, drive.temperature).exp()
     }
 
+    /// True: for a fixed field, `rate = λ_ref exp(C − ΔH(E)/(k_B T))` with
+    /// `C` independent of `T` (McPherson and Mogul 1998, J. Appl. Phys. 84,
+    /// 1513, design note section 2.1), which is monotone in `T` for every
+    /// `T > 0`: rising for `ΔH(E) > 0`, falling for `ΔH(E) < 0`. A sign
+    /// flip of `ΔH(E)` part-way through a ramp is harmless, because the
+    /// early-exit envelope is taken separately at each quadrature node.
+    fn monotone_in_temperature(&self) -> bool {
+        true
+    }
+
     /// True under the M2 contract: the law does not read
     /// [`Drive::current_density`], so for a field uniform over the cells its
     /// rate is `g(t)` with `shape ≡ 1`.
