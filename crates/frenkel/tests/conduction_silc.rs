@@ -17,7 +17,7 @@ use frenkel::conduction::{
 use frenkel::constants::{BOLTZMANN, ELECTRON_MASS, ELEMENTARY_CHARGE, HBAR};
 use frenkel::fields::{solve_stack_uncharged, Layer};
 use frenkel::lattice::Lattice;
-use frenkel::parameter::{Parameter, Source};
+use frenkel::parameter::{Parameter, Source, UnitMismatch};
 use frenkel::percolation::DefectOrder;
 use frenkel::testing::assert_f64_bits_identical_across_threads;
 use rayon::prelude::*;
@@ -484,10 +484,11 @@ fn silc_parameters_are_validated() {
     let ev = Parameter::new(1.0, "eV", Source::Assumed, None);
     assert_eq!(
         TrapAssistedTunnelling::new(ev, ok_f, ok_a),
-        Err(ConductionError::WrongUnit {
+        Err(ConductionError::WrongUnit(UnitMismatch {
+            name: "trap_depth",
             expected: "J",
             found: "eV"
-        })
+        }))
     );
     for bad in [0.0, -1.0] {
         let e = Parameter::new(bad, "J", Source::Assumed, None);

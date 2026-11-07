@@ -96,7 +96,7 @@ pub use poole_frenkel::{Lowering, PooleFrenkel};
 
 use crate::constants;
 use crate::fields::{Layer, StackSolution};
-use crate::parameter::{Parameter, Source};
+use crate::parameter::{Parameter, Source, UnitMismatch};
 
 /// Why a conduction type could not be built or a current not evaluated.
 ///
@@ -109,12 +109,7 @@ pub enum ConductionError {
     /// The effective mass is not finite and strictly positive, in kg.
     InvalidEffectiveMass(f64),
     /// A [`Parameter`] carries a unit label other than the one expected.
-    WrongUnit {
-        /// The unit this field requires.
-        expected: &'static str,
-        /// The unit the parameter carries.
-        found: &'static str,
-    },
+    WrongUnit(UnitMismatch),
     /// The profile was given no layers.
     EmptyStack,
     /// The number of conduction layers differs from the number of fields in
@@ -181,9 +176,7 @@ impl fmt::Display for ConductionError {
             Self::InvalidEffectiveMass(v) => {
                 write!(f, "effective mass {v} kg is not finite and positive")
             }
-            Self::WrongUnit { expected, found } => {
-                write!(f, "parameter unit is {found:?}, expected {expected:?}")
-            }
+            Self::WrongUnit(e) => fmt::Display::fmt(&e, f),
             Self::EmptyStack => write!(f, "the stack has no layers"),
             Self::LayerCountMismatch { layers, fields } => write!(
                 f,
@@ -220,6 +213,27 @@ impl fmt::Display for ConductionError {
 }
 
 impl std::error::Error for ConductionError {}
+
+impl From<UnitMismatch> for ConductionError {
+    fn from(e: UnitMismatch) -> Self {
+        Self::WrongUnit(e)
+    }
+}
+
+/// Checks the unit label of a conduction parameter and that it is strictly
+/// positive. Shared by the mechanisms that take such parameters.
+pub(crate) fn positive_parameter(
+    p: Parameter,
+    unit: &'static str,
+    name: &'static str,
+) -> Result<Parameter, ConductionError> {
+    let value = p.expect_unit(name, unit)?;
+    if value > 0.0 {
+        Ok(p)
+    } else {
+        Err(ConductionError::InvalidParameter { name, value })
+    }
+}
 
 /// Relative tolerance of the check that `field * thickness` equals the
 /// solution's voltage drop in each layer. A pure consistency check, not a
@@ -275,19 +289,8 @@ impl ConductionLayer {
         affinity_offset: Parameter,
         effective_mass: Parameter,
     ) -> Result<Self, ConductionError> {
-        if affinity_offset.unit() != ENERGY_UNIT {
-            return Err(ConductionError::WrongUnit {
-                expected: ENERGY_UNIT,
-                found: affinity_offset.unit(),
-            });
-        }
-        if effective_mass.unit() != MASS_UNIT {
-            return Err(ConductionError::WrongUnit {
-                expected: MASS_UNIT,
-                found: effective_mass.unit(),
-            });
-        }
-        let m = effective_mass.value();
+        affinity_offset.expect_unit("affinity_offset", ENERGY_UNIT)?;
+        let m = effective_mass.expect_unit("effective_mass", MASS_UNIT)?;
         if !(m.is_finite() && m > 0.0) {
             return Err(ConductionError::InvalidEffectiveMass(m));
         }
@@ -852,10 +855,11 @@ mod tests {
         );
         assert_eq!(
             ev,
-            Err(ConductionError::WrongUnit {
+            Err(ConductionError::WrongUnit(UnitMismatch {
+                name: "affinity_offset",
                 expected: "J",
                 found: "eV"
-            })
+            }))
         );
         let ratio = ConductionLayer::new(
             Layer::new(1e-9, 4.0),
@@ -864,7 +868,11 @@ mod tests {
         );
         assert!(matches!(
             ratio,
-            Err(ConductionError::WrongUnit { expected: "kg", .. })
+            Err(ConductionError::WrongUnit(UnitMismatch {
+                name: "effective_mass",
+                expected: "kg",
+                ..
+            }))
         ));
     }
 
