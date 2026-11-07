@@ -109,13 +109,11 @@
 
 use std::fmt;
 
-use rayon::prelude::*;
-
 use crate::kinetics::{Drive, GenerationRate, MissingDrive, OutOfRange, Validity};
 use crate::lattice::{Lattice, NeighbourRule};
 use crate::numerics::{bisect, GaussLegendre};
 use crate::percolation::Detector;
-use crate::rng::{stream, uniform};
+use crate::rng::{run_samples, stream, uniform, TooManySamples};
 
 /// Gauss–Legendre order of each quadrature panel for `Γ(t)` and `Q_BD`.
 /// Numerical parameter, `assumed` (`docs/data-provenance.md`): exact for
@@ -323,11 +321,11 @@ impl fmt::Display for IntegratorError {
             Self::NotPiecewiseConstant => f.write_str(
                 "the next-reaction path needs a stress that is constant between breakpoints",
             ),
-            Self::TooManySamples { first, count } => write!(
-                f,
-                "{count} samples from index {first} go past the last sample index {}",
-                u32::MAX
-            ),
+            Self::TooManySamples { first, count } => TooManySamples {
+                first: *first,
+                count: *count,
+            }
+            .fmt(f),
         }
     }
 }
@@ -852,16 +850,11 @@ pub fn run(
     first: u32,
     count: u64,
 ) -> Result<Vec<SampleResult>, IntegratorError> {
-    if count == 0 {
-        return Ok(Vec::new());
-    }
-    let last = u64::from(first) + (count - 1);
-    let last = u32::try_from(last).map_err(|_| IntegratorError::TooManySamples { first, count })?;
     let gl = gauss_legendre();
-    Ok((first..=last)
-        .into_par_iter()
-        .map(|s| integrate_sample(problem, &gl, s, |c| variate(seed, s, c), None))
-        .collect())
+    run_samples(first, count, |s| {
+        integrate_sample(problem, &gl, s, |c| variate(seed, s, c), None)
+    })
+    .map_err(|TooManySamples { first, count }| IntegratorError::TooManySamples { first, count })
 }
 
 #[cfg(test)]
@@ -1198,19 +1191,5 @@ mod tests {
         let s = stress();
         let p = Problem::new(l, NeighbourRule::Face, &law, &s).unwrap();
         assert_eq!(run_sample(&p, 0, 0).stress_failure, None);
-    }
-
-    #[test]
-    fn sample_count_limit() {
-        let l = lattice(2, 2);
-        let law = Flat::new(1.0, true);
-        let s = stress();
-        let p = Problem::new(l, NeighbourRule::Face, &law, &s).unwrap();
-        assert!(matches!(
-            run(&p, 0, u32::MAX, 2),
-            Err(IntegratorError::TooManySamples { .. })
-        ));
-        assert_eq!(run(&p, 0, u32::MAX, 1).unwrap().len(), 1);
-        assert!(run(&p, 0, 0, 0).unwrap().is_empty());
     }
 }
