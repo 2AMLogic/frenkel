@@ -190,10 +190,24 @@
 //!   drives but breaks the envelope at a drive in between gets a silently
 //!   wrong result (an opt-in declaration on the law is issue #183). Design
 //!   note section 5.4 gives the measured cost.
-//! - A `General` law under a non-uniform field with a state-dependent
-//!   stress would change every cell's rate at every event. That is refused
-//!   with [`IntegratorError::NonUniformTemperature`], not approximated
-//!   (a lagged refresh is issue #180).
+//! - **Per-cell hazards under a state-dependent stress** (issue #180), a
+//!   `General` law and a stress that is both piecewise constant and
+//!   state-dependent ([`Path::PerCellHazards`] again): every event changes
+//!   the drive and so every vacant cell's rate. The same loop runs, with
+//!   a *refresh* at each event that moves the drive: each vacant cell's
+//!   unconsumed hazard is advanced to the event at its own rate and
+//!   rescaled to the new rate (Gibson and Bruck 2000, as in design section
+//!   5.2), then the firing times are re-ordered. With the default `δ = 0`
+//!   ([`Problem::with_refresh_tolerance`]) the refresh is at every event
+//!   whose drive differs, which is exact (tested against a per-event brute
+//!   force to 1e-12). With `δ > 0` the refresh waits until some entry of
+//!   the drive has moved by more than `δ` times its value at the last
+//!   refresh; between refreshes every cell keeps the rate of the last
+//!   refresh. **That is an approximation**: its error is measured in design
+//!   note section 5.4 and shrinks with `δ`, but no bound is proved. `Q_BD`
+//!   always integrates the true current at every event. A stress that is
+//!   state-dependent and not piecewise constant is not accepted by
+//!   [`Problem::new`].
 //!
 //! Validity is checked with the lowest and the highest `T_i` in place of the
 //! drive's temperature (the laws are monotone in `T` between them), at the
@@ -486,11 +500,16 @@ pub enum IntegratorError {
         temperature: f64,
     },
     /// The law declares no temperature scaling, the temperature is not
-    /// uniform, and the stress is state-dependent, so every cell's rate
-    /// would change at every event. Not approximated (module
-    /// documentation). A ramp is no longer refused
-    /// ([`Path::PerCellTimeChange`], issue #173).
+    /// uniform, and the stress is state-dependent but not piecewise
+    /// constant. [`Problem::new`] already refuses such a stress with
+    /// [`IntegratorError::NotPiecewiseConstant`], so this is a guard that
+    /// [`Problem::with_temperatures`] does not reach today. A ramp
+    /// ([`Path::PerCellTimeChange`], issue #173) and a state-dependent
+    /// stress ([`Path::PerCellHazards`], issue #180) are both accepted.
     NonUniformTemperature,
+    /// The refresh tolerance of [`Problem::with_refresh_tolerance`] is not
+    /// finite and non-negative.
+    BadRefreshTolerance(f64),
 }
 
 impl fmt::Display for IntegratorError {
@@ -527,8 +546,11 @@ impl fmt::Display for IntegratorError {
             ),
             Self::NonUniformTemperature => f.write_str(
                 "a law without a temperature scaling under a non-uniform temperature needs a \
-                 stress that is not state-dependent",
+                 stress that is not state-dependent unless it is piecewise constant",
             ),
+            Self::BadRefreshTolerance(d) => {
+                write!(f, "refresh tolerance {d} is not finite and non-negative")
+            }
         }
     }
 }
@@ -603,6 +625,7 @@ pub struct Problem<'a> {
     cumulative: Option<Cumulative<'a>>,
     path: Path,
     thermal: Option<Thermal<'a>>,
+    refresh_tolerance: f64,
 }
 
 impl fmt::Debug for Problem<'_> {
@@ -614,6 +637,7 @@ impl fmt::Debug for Problem<'_> {
             .field("closed_form_cumulative", &self.cumulative.is_some())
             .field("path", &self.path)
             .field("thermal", &self.thermal)
+            .field("refresh_tolerance", &self.refresh_tolerance)
             .finish()
     }
 }
@@ -653,6 +677,7 @@ impl<'a> Problem<'a> {
             cumulative: None,
             path,
             thermal: None,
+            refresh_tolerance: 0.0,
         })
     }
 
@@ -676,7 +701,9 @@ impl<'a> Problem<'a> {
     /// temperature, when it is used as the reference) that is not finite
     /// and positive, [`IntegratorError::WeightOutOfRange`] for a weight
     /// that is not a positive finite `f64`, and
-    /// [`IntegratorError::NonUniformTemperature`] for the refused case.
+    /// [`IntegratorError::NonUniformTemperature`] for a state-dependent
+    /// stress that is not piecewise constant (a guard; [`Problem::new`]
+    /// refuses it first).
     pub fn with_temperatures(mut self, temperatures: &'a [f64]) -> Result<Self, IntegratorError> {
         let cells = self.lattice.cell_count() as usize;
         if temperatures.len() != cells {
@@ -714,11 +741,13 @@ impl<'a> Problem<'a> {
             thermal.reference = reference;
             let scaling = self.law.temperature_scaling();
             if scaling == TemperatureScaling::General {
-                if self.stress.is_state_dependent() {
-                    return Err(IntegratorError::NonUniformTemperature);
-                }
                 if self.stress.is_piecewise_constant() {
                     self.path = Path::PerCellHazards;
+                } else if self.stress.is_state_dependent() {
+                    // A state-dependent stress that is not piecewise
+                    // constant is not accepted by `Problem::new` either;
+                    // refuse it here rather than rely on that.
+                    return Err(IntegratorError::NonUniformTemperature);
                 } else {
                     self.path = Path::PerCellTimeChange;
                     thermal.early_exit =
@@ -742,6 +771,28 @@ impl<'a> Problem<'a> {
             }
         }
         self.thermal = Some(thermal);
+        Ok(self)
+    }
+
+    /// Sets the relative tolerance `δ` of the lagged rate refresh of
+    /// [`Path::PerCellHazards`] under a state-dependent stress (module
+    /// documentation, "Per-cell temperature"; default `0`). At `δ = 0`
+    /// every vacant cell's rate is refreshed at every event that changes
+    /// the drive, which is exact. At `δ > 0` the rates are refreshed only
+    /// when some entry of the drive has moved by more than `δ` times its
+    /// value at the last refresh, so between refreshes the cells use
+    /// slightly stale rates: an approximation, with the error measured in
+    /// design note section 5.4. It has no effect on any other path.
+    ///
+    /// # Errors
+    ///
+    /// [`IntegratorError::BadRefreshTolerance`] unless `δ` is finite and
+    /// not negative.
+    pub fn with_refresh_tolerance(mut self, delta: f64) -> Result<Self, IntegratorError> {
+        if !(delta.is_finite() && delta >= 0.0) {
+            return Err(IntegratorError::BadRefreshTolerance(delta));
+        }
+        self.refresh_tolerance = delta;
         Ok(self)
     }
 
@@ -1018,6 +1069,7 @@ fn integrate_sample<V: Fn(u32) -> f64>(
         cumulative,
         path,
         thermal,
+        refresh_tolerance,
     } = *problem;
     // The drive of the shared clock: the stress's drive at `T_ref` with a
     // temperature field, the stress's drive itself without one (unchanged,
@@ -1238,6 +1290,7 @@ fn integrate_sample<V: Fn(u32) -> f64>(
                 stress,
                 law,
                 temperatures,
+                refresh_tolerance,
                 &variates,
                 &mut detector,
                 &mut report,
@@ -1265,38 +1318,71 @@ fn integrate_sample<V: Fn(u32) -> f64>(
     result
 }
 
+/// True if some entry of `new` differs from `old` by more than `delta` times
+/// the old value (an entry that is set in one and not the other counts as
+/// moved). At `delta = 0` this is `old != new`.
+fn drive_moved(old: &Drive, new: &Drive, delta: f64) -> bool {
+    let entry = |a: f64, b: f64| (a - b).abs() > delta * a.abs();
+    let opt = |a: Option<f64>, b: Option<f64>| match (a, b) {
+        (Some(a), Some(b)) => entry(a, b),
+        (None, None) => false,
+        _ => true,
+    };
+    entry(old.temperature, new.temperature)
+        || opt(old.field, new.field)
+        || opt(old.voltage, new.voltage)
+        || opt(old.current_density, new.current_density)
+}
+
 /// [`Path::PerCellHazards`]: one unconsumed hazard `E_i − H_i` per vacant
 /// cell, advanced segment by segment (module documentation, "Per-cell
-/// temperature"). The stress is piecewise constant and not state-dependent,
-/// so within a segment every cell's rate is fixed and the cells that fire
-/// there are taken in `(time, cell)` order.
-#[allow(clippy::too_many_arguments)]
+/// temperature"). A segment runs from a *refresh* (the start, a breakpoint,
+/// or, under a state-dependent stress, an event that moved the drive by more
+/// than `delta`) to the next one. Within it every cell's rate is fixed and
+/// the cells that fire there are taken in `(time, cell)` order. Without a
+/// state-dependent stress the refreshes are the breakpoints only. With one,
+/// `delta = 0` refreshes at every event that changes the drive, which is
+/// exact; `delta > 0` keeps the rates of the last refresh until the drive has
+/// moved by more than `delta` (relative), an approximation.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn per_cell_hazards<V: Fn(u32) -> f64>(
     stress: &dyn Stress,
     law: &dyn GenerationRate,
     temperatures: &[f64],
+    delta: f64,
     variates: &V,
     detector: &mut Detector,
     report: &mut Report,
     result: &mut SampleResult,
     mut events: Option<&mut Vec<Event>>,
 ) {
+    use std::cmp::Reverse;
     let end = stress.end_time();
     let has_current = stress.drive_at(0.0, &[]).current_density.is_some();
+    let state_dependent = stress.is_state_dependent();
     let cells = temperatures.len();
     let cell_id = |i: usize| u32::try_from(i).expect("lattice cells fit u32");
     // Unconsumed hazard of each cell; NaN once the cell is a defect.
     let mut left: Vec<f64> = (0..cells).map(|c| variates(cell_id(c))).collect();
     let mut rates = vec![0.0_f64; cells];
-    let mut firing: Vec<(f64, u32)> = Vec::new();
+    // The defect cells in event order, read by a state-dependent stress.
+    let mut defects: Vec<u32> = Vec::new();
     let mut next_bp = stress.breakpoints().iter().copied().filter(|&b| b > 0.0);
+    let mut barrier = next_bp.next().unwrap_or(f64::INFINITY).min(end);
     let (mut t, mut q, mut n) = (0.0_f64, 0.0_f64, 0_u32);
-    loop {
-        let drive = stress.drive(t, 0);
-        report.check(&drive);
+    // The drive at `t`, on which the rates of the segment are evaluated, and
+    // the last drive validity was checked at.
+    let mut drive = stress.drive(t, 0);
+    report.check(&drive);
+    let mut checked = drive;
+    'segments: loop {
         let j = drive.current_density.unwrap_or(0.0);
-        let barrier = next_bp.next().unwrap_or(f64::INFINITY).min(end);
-        firing.clear();
+        // State-dependent only: the current of the latest drive, and the
+        // time `q` is accumulated to. The other stresses accumulate per
+        // segment, as before #180.
+        let mut j_now = j;
+        let mut t_q = t;
+        let mut firing: Vec<Reverse<Firing>> = Vec::new();
         for (c, (&temperature, rate)) in temperatures.iter().zip(&mut rates).enumerate() {
             if left[c].is_nan() {
                 continue;
@@ -1308,30 +1394,77 @@ fn per_cell_hazards<V: Fn(u32) -> f64>(
             if *rate > 0.0 {
                 let tau = t + left[c] / *rate;
                 if tau.is_finite() && tau <= barrier {
-                    firing.push((tau, cell_id(c)));
+                    firing.push(Reverse(Firing(tau, cell_id(c))));
                 }
             }
         }
-        firing.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        for &(tau, cell) in &firing {
+        let mut firing = std::collections::BinaryHeap::from(firing);
+        while let Some(Reverse(Firing(tau, cell))) = firing.pop() {
             left[cell as usize] = f64::NAN;
             n += 1;
             if let Some(ev) = events.as_deref_mut() {
                 ev.push(Event { time: tau, cell });
             }
+            if state_dependent {
+                q += j_now * (tau - t_q);
+                t_q = tau;
+                defects.push(cell);
+            }
             if detector.add(cell) {
                 result.t_bd = Some(tau);
                 result.last_defect = Some(cell);
                 if has_current {
-                    result.q_bd = Some(q + j * (tau - t));
+                    result.q_bd = Some(if state_dependent {
+                        q
+                    } else {
+                        q + j * (tau - t)
+                    });
                 }
                 result.defects = n;
                 return;
             }
+            if state_dependent {
+                let d = match stress.try_drive_at(tau, &defects) {
+                    Ok(d) => d,
+                    Err(f) => {
+                        // No drive for this defect set: the sample stops
+                        // here, not broken down.
+                        result.stress_failure = Some(f);
+                        result.defects = n;
+                        return;
+                    }
+                };
+                if d != checked {
+                    report.check(&d);
+                    checked = d;
+                }
+                j_now = d.current_density.unwrap_or(0.0);
+                if drive_moved(&drive, &d, delta) {
+                    // Refresh: every vacant cell is advanced to the event
+                    // at its own rate (Gibson and Bruck's rescaling), and
+                    // the next segment takes the new drive's rates.
+                    let dt = tau - t;
+                    for (l, &r) in left.iter_mut().zip(&rates) {
+                        if !l.is_nan() {
+                            *l = (*l - r * dt).max(0.0);
+                        }
+                    }
+                    t = tau;
+                    drive = d;
+                    continue 'segments;
+                }
+            }
         }
         if barrier >= end {
             if barrier.is_finite() {
-                report.check(&stress.drive(barrier, 0));
+                if state_dependent {
+                    match stress.try_drive_at(barrier, &defects) {
+                        Ok(d) => report.check(&d),
+                        Err(f) => result.stress_failure = Some(f),
+                    }
+                } else {
+                    report.check(&stress.drive(barrier, 0));
+                }
             }
             result.defects = n;
             return;
@@ -1342,8 +1475,27 @@ fn per_cell_hazards<V: Fn(u32) -> f64>(
                 *l = (*l - r * dt).max(0.0);
             }
         }
-        q += j * dt;
+        q += if state_dependent {
+            j_now * (barrier - t_q)
+        } else {
+            j * dt
+        };
         t = barrier;
+        barrier = next_bp.next().unwrap_or(f64::INFINITY).min(end);
+        drive = if state_dependent {
+            match stress.try_drive_at(t, &defects) {
+                Ok(d) => d,
+                Err(f) => {
+                    result.stress_failure = Some(f);
+                    result.defects = n;
+                    return;
+                }
+            }
+        } else {
+            stress.drive(t, 0)
+        };
+        report.check(&drive);
+        checked = drive;
     }
 }
 

@@ -588,11 +588,63 @@ by `T_i`. Four cases, chosen once per problem and never silently:
    `K` (estimate), plus the solved cells. The cost per solve, not the
    number of solves, is now the lever (an incremental `Γ_i` or a Newton
    step with `Γ_i′ = r_i`); neither is done here.
-4. **`General` law, non-uniform `T`, and a state-dependent stress.** Every
-   event would change every cell's rate, O(K) per event. Refused with
-   `IntegratorError::NonUniformTemperature`, not approximated. A lagged
-   rate refresh with a tolerance `δ` (exact per-event update at `δ = 0`)
-   is a follow-up, #180 (split from #173: the two cases share no code).
+4. **`General` law, non-uniform `T`, and a state-dependent stress
+   (piecewise constant): per-cell hazards with a refresh at events (#180,
+   `Path::PerCellHazards`).** Every event changes the drive and so every
+   vacant cell's rate: the cells are independent, so cell `i` keeps its
+   own unconsumed hazard `E_i − H_i`, and at an event that moves the drive
+   every vacant cell is advanced to the event at its own current rate
+   (`H_i += r_i Δt`) and then takes the new drive's rate `r_i` (Gibson and
+   Bruck 2000, the rescaling of 5.2 applied to each cell; the paper is
+   still **[unchecked]**, nothing is taken beyond that rescaling). The
+   firing times `t + (E_i − H_i)/r_i` are then re-ordered by
+   `(time, cell)`. It shares the loop of case 2: a segment now ends at a
+   breakpoint or at such a refresh, not only at a breakpoint.
+
+   *Exact by default.* `Problem::with_refresh_tolerance(δ)`, `δ = 0`: refresh
+   at every event whose drive differs from the last refresh's. Tested
+   against the per-event brute force of `tests/integrator_thermal.rs`
+   (the `FieldFeedback` stress, field `6·10⁸ (1 + 0.133 n/K)` V/m on the
+   thermochemical test law, 4 × 4 × 3 lattice, hot spot) to 1e-12 relative
+   on the event list, `t_BD` and `Q_BD`, 25 samples.
+
+   *Lagged, an approximation.* With `δ > 0` the refresh waits until some
+   drive entry (field, voltage, current density, temperature) has moved by
+   more than `δ` times its value at the last refresh. Between refreshes the
+   cells keep the last refresh's rates, so the firing times in that stretch
+   are those of a stress frozen at the last refresh: the approximation is
+   a lag of the drive seen by the rate law, and nothing is proved about its
+   size beyond "zero at `δ = 0`". `Q_BD` still integrates the true current,
+   read at every event. Measured (release build, the same test law and
+   stress, hot spot `380 K + 90/(1 + r²)` K, mean relative `t_BD` error
+   against `δ = 0` over 8 samples, ignored test
+   `lagged_refresh_cost_and_error`):
+
+   | `K` | events / sample | `δ = 0` | `δ = 0.01` | `δ = 0.02` | `δ = 0.04` | `δ = 0.08` |
+   |---|---|---|---|---|---|---|
+   | 48 | 8 | 0 | 5.5·10⁻³ | 1.3·10⁻² | 2.1·10⁻² | 2.1·10⁻² |
+   | 256 | 19 | 0 | 7.8·10⁻³ | 8.9·10⁻³ | 8.9·10⁻³ | 8.9·10⁻³ |
+   | 864 | 110 | 0 | 6.9·10⁻³ | 1.2·10⁻² | 1.4·10⁻² | 1.4·10⁻² |
+
+   The error shrinks as `δ → 0` (tested for `δ = 0.08, 0.04, 0.02` on the
+   4 × 4 × 3 lattice), but it is not smooth: it levels off once `δ`
+   exceeds the whole range the drive travels before breakdown, because
+   then no refresh is made after the start. The tolerance suits a drive
+   that moves slowly per event.
+
+   *Cost.* **Measured:** one refresh evaluates the rate of every vacant
+   cell and builds a heap of the cells that fire before the next
+   breakpoint, `O(K)`. At `δ = 0` that is once per event: 1.8 ms per
+   sample at `K = 864` and 110 events, about 16 µs per event, 19 ns per
+   cell per event (a rate evaluation is the E model's one `exp`). With
+   `δ = 0.01` the same sample takes 0.20 ms, 9 times less, because
+   most events do not refresh; at `K = 256` the saving is 2.8 times. The
+   **estimate** at the size of 5.2 (`K ≈ 4.7·10⁷`, about `4.7·10⁵` events,
+   assumed critical fraction `10⁻²`): `δ = 0` costs `K` rate evaluations per
+   event, about `2·10¹³` in all, which is not a run; this case is meant for
+   moderate `K` or a `δ` that cuts the refreshes to a few hundred.
+   Memory is the `E_i − H_i` and rate arrays and a heap of `(time, cell)`
+   pairs, three `K`-long arrays at most, as in case 2.
 
 Validity is checked with the lowest and the highest `T_i` in place of the
 drive's temperature, at the same points as before, and each quantity is

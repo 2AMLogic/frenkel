@@ -5,6 +5,17 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A `General` law (the thermochemical E model) under a non-uniform temperature
+  and a state-dependent stress runs on `Path::PerCellHazards` instead of
+  returning `IntegratorError::NonUniformTemperature` (#180). Every event
+  refreshes every vacant cell's rate, exactly by default;
+  `Problem::with_refresh_tolerance(δ)` lags the refresh until the drive has
+  moved by a relative `δ` (an approximation, error measured in
+  `docs/design/m2-kinetics.md` section 5.4). New
+  `IntegratorError::BadRefreshTolerance`.
+
 ### Changed
 
 - Parameter unit checks (#146): one shared `Parameter::expect_unit` and
