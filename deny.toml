@@ -10,11 +10,28 @@ allow = [
 ]
 confidence-threshold = 0.9
 
-# Crates.io plus the pinned sibling engine below; no other git or alternate
+# Scoped exceptions, one crate each, all transitive through the pinned
+# geode-fem (`geode-core`) and unmodified; none of their files enter this tree
+# (docs/design/m3-fields.md, "Decision"). `colored` is the only copyleft one:
+# MPL-2.0 is file-level copyleft, so frenkel's own MIT code is unaffected.
+# Remove the `colored` entry when geode-fem#1365 (an electrostatics-only build
+# without the Burn stack) lands upstream and the pin moves.
+exceptions = [
+    { allow = ["MPL-2.0"], crate = "colored" },
+    # Permissive, but not on the list above.
+    { allow = ["Zlib"], crate = "foldhash" },
+    { allow = ["CC0-1.0"], crate = "tiny-keccak" },
+]
+
+# Crates.io plus the pinned sibling engines below; no other git or alternate
 # registries.
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-# lindhard, pinned by commit in the workspace Cargo.toml (docs/architecture.md).
-allow-git = ["https://github.com/2AMLogic/lindhard"]
+# lindhard and geode-fem, each pinned by commit in the workspace Cargo.toml
+# (docs/architecture.md).
+allow-git = [
+    "https://github.com/2AMLogic/lindhard",
+    "https://github.com/rjwalters/geode-fem",
+]

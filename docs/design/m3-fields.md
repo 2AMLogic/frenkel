@@ -136,6 +136,65 @@ average** of the field over each percolation cell, never a point value at the
 corner, or the answer depends on the mesh. This is why the sampling gap (2)
 matters.
 
+## Decision, 2026-11-06 (issue #65)
+
+The M3 coupling issue takes `geode-fem` by the pinned reference
+(`geode-core`, rev `48fc4fea06ea057a86a3ed1601b0e5bca4f1fa14`, tag `v0.9.0`)
+and settles the three conditions of the Recommendation. The map is
+`frenkel::fieldmap`.
+
+**(a) `colored` (MPL-2.0).** A scoped exception in `deny.toml` for that one
+crate, with the removal condition
+[geode-fem#1365](https://github.com/rjwalters/geode-fem/issues/1365) (open on
+this date). MPL-2.0 is file-level copyleft; `colored` is an unmodified
+transitive dependency (through `burn-tensor`) and none of its files enter this
+tree, so the MIT licence of frenkel's own code is unaffected. It still departs
+from the `CONTRIBUTING.md` line that every dependency be permissively licensed,
+so that line now names the exception and its expiry. Waiting for #1365 was
+rejected: it has no date and would block the M3 done-when. A reviewer who
+declines the exception parks #65 on #1365. Reading the resolved tree on this
+date also found two permissive licences that were not on the allow list and are
+reached only through `geode-core` (`foldhash`, Zlib; `tiny-keccak`, CC0-1.0),
+which get the same kind of one-crate exception. `cargo deny` was not run in the
+authoring session (it is not installed there); CI is the check, and a crate it
+flags beyond these is added the same way or reported.
+
+**(b) Thread-count determinism.** `assemble_electrostatic`, the sparse solve,
+field recovery and the cell averaging were run under
+`testing::assert_f64_bits_identical_across_threads` (1, 2 and 8 threads) on a
+stepped geometry (12 x 12 x 2 cells, `refine = 2`), together with the per-cell
+1/E rates. The result is **bit-identical** with `geode-core`'s default
+`faer-parallel` feature, so the default is kept. The knob is the rayon pool the
+helper installs (`on_threads`), which `geode-core` and faer use as the current
+pool. This is evidence for one geometry and one machine (`tests/fieldmap_determinism.rs`),
+not a proof. If it ever fails, take `geode-core` with `default-features = false`
+(serial assembly and solve, deterministic by construction).
+
+**(c) Cell averages (geode-fem#1363, open and not in the pin).** No general
+sampler is written. The mesh is built here, aligned with the lattice: each cell
+is `refine^3` hexahedra of six tetrahedra each, so a cell holds whole
+tetrahedra of equal volume and its value is the plain mean of the per-tetrahedron
+fields. The averaged quantity is the mean of the field **magnitude** `|E|`, the
+scalar the rate laws read. This is a modelling choice: the mean of `|E|` and the
+magnitude of the mean vector differ near a corner. If #1363 later lands,
+replacing the aligned mesh by it is a separate issue.
+
+**(d) MSRV.** `geode-core` at the pin declares `rust-version = "1.96.0"` and
+edition 2024, so the workspace `rust-version` is 1.96 (it was 1.89). The pinned
+toolchain is 1.99.0, so development is unaffected; the CI `msrv` job reads the
+value from `cargo metadata`.
+
+**Cost measured here.** From an empty target directory at `-j2`: `cargo check`
+of the library took 1 min 14 s and the test build 1 min 23 s (debug); the
+normal-edge tree has 262 distinct crates by `cargo tree -e normal`. The cost is
+build time, not correctness.
+
+**Evidence the map is right** (`crates/frenkel/tests/fieldmap.rs`): a parallel
+plate gives `V/gap` per cell to 1e-9; two layers agree with `fields::solve_stack`
+to 1e-9; the stepped electrode gives far-field cell values of `V/gap` within 1e-3
+(ratio 2); under `refine` 1, 2, 4 the corner-cell average stays finite and its
+successive differences shrink while the tetrahedron maximum keeps growing.
+
 ## Gap list
 
 Each gap is an issue on `rjwalters/geode-fem`. No workaround code for any of

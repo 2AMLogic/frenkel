@@ -461,7 +461,7 @@ impl Schedule {
                 }
             }
             let end = start + s.duration;
-            if !open && !(end.is_finite() && end > start) {
+            if !(open || (end.is_finite() && end > start)) {
                 return Err(ScheduleError::EndTime { segment });
             }
             ends.push(end);

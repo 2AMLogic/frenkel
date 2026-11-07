@@ -44,6 +44,13 @@ All notable changes to this project are recorded here. The format follows
   means "checked against read bounds"; the M2 rating report's generated note
   was reworded accordingly, with no rated value changed.
 
+- `frenkel::fieldmap`: the two-electrode field map on the cell lattice
+  (`geode-fem` electrostatics by pinned reference, lattice-aligned mesh,
+  cell-averaged `|E|`) and its coupling to `GenerationRate`
+  (`CellFields::rates`). Raises the workspace MSRV to 1.96 and adds a scoped
+  `cargo deny` exception for `colored` (MPL-2.0).
+- `kinetics::FieldScaling` and the provided `GenerationRate::field_scaling`:
+  the per-cell scaling statement, default `General`.
 - `frenkel::rating` (M2, #71): voltage rating for a bounded stress budget.
   Given a schedule shape (or one duration), an area, a failure fraction, a
   Weibull slope and a caller-supplied `Reference`, `rate` returns the largest
