@@ -128,6 +128,7 @@ use crate::comparison::{self, AnchoredLaws, Law};
 use crate::kinetics::power_law::PowerLaw;
 use crate::kinetics::thermochemical_e::ThermochemicalE;
 use crate::kinetics::{Drive, GenerationRate, OutOfRange, Quantity};
+use crate::numerics::quadrature::panel_edges;
 use crate::numerics::{bisect, GaussLegendre, RootError};
 use crate::parameter::{Parameter, Source};
 use crate::stats::weibull::Weibull;
@@ -525,14 +526,7 @@ fn quadrature_damage(
     let mut total = 0.0_f64;
     for p in pieces {
         let slope = (p.v_end - p.v_start) / p.duration;
-        let h = p.duration / SUBDIVISIONS as f64;
-        for j in 0..SUBDIVISIONS {
-            let a = j as f64 * h;
-            let b = if j + 1 == SUBDIVISIONS {
-                p.duration
-            } else {
-                (j + 1) as f64 * h
-            };
+        for (a, b) in panel_edges(0.0, p.duration, SUBDIVISIONS) {
             total += rule.integrate(
                 |tau| {
                     let v = (scale * (p.v_start + slope * tau)).abs();

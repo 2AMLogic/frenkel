@@ -118,6 +118,7 @@ use std::fmt;
 
 use crate::kinetics::{Drive, GenerationRate, MissingDrive, OutOfRange, Validity};
 use crate::lattice::{Lattice, NeighbourRule};
+use crate::numerics::quadrature::panel_edges;
 use crate::numerics::{bisect, GaussLegendre};
 use crate::percolation::Detector;
 use crate::rng::{run_samples, stream, uniform, TooManySamples};
@@ -533,16 +534,7 @@ fn integrate<F: FnMut(f64) -> f64>(
     }
     let mut sum = 0.0;
     for (a, b) in segments(breakpoints, t) {
-        #[allow(clippy::cast_precision_loss)]
-        let width = (b - a) / QUADRATURE_PANELS as f64;
-        for p in 0..QUADRATURE_PANELS {
-            #[allow(clippy::cast_precision_loss)]
-            let lo = a + width * p as f64;
-            let hi = if p + 1 == QUADRATURE_PANELS {
-                b
-            } else {
-                lo + width
-            };
+        for (lo, hi) in panel_edges(a, b, QUADRATURE_PANELS) {
             sum += gl.integrate(&mut f, lo, hi);
         }
     }

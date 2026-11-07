@@ -131,6 +131,29 @@ impl GaussLegendre {
     }
 }
 
+/// The edges `(lo, hi)` of `panels` equal panels that tile `[a, b]`, in
+/// ascending panel order, for a composite Gauss–Legendre rule.
+///
+/// Panel `p` runs from `lo = a + width * p` to `hi = lo + width`, where
+/// `width = (b - a) / panels`; the last panel's upper edge is `b` exactly, so
+/// the tiling closes with no rounding gap. The first lower edge is `a`
+/// exactly. Only the edges are produced: integrating each panel with
+/// [`GaussLegendre::integrate`] and summing the results is left to the caller,
+/// which keeps its own accumulation order. The composite rule is the standard
+/// one (any numerical-analysis text); it adds no model and no constant.
+///
+/// `panels = 0` yields nothing. A reversed or zero-width interval gives
+/// negative or zero-width panels, with the same edge arithmetic.
+#[allow(clippy::cast_precision_loss)]
+pub fn panel_edges(a: f64, b: f64, panels: usize) -> impl Iterator<Item = (f64, f64)> {
+    let width = (b - a) / panels as f64;
+    (0..panels).map(move |p| {
+        let lo = a + width * p as f64;
+        let hi = if p + 1 == panels { b } else { lo + width };
+        (lo, hi)
+    })
+}
+
 /// Returns `(P_n(x), P_n'(x))` by the three-term recurrence.
 fn legendre_and_derivative(n: usize, x: f64) -> (f64, f64) {
     let mut p0 = 1.0_f64;
@@ -239,5 +262,46 @@ mod tests {
             GaussLegendre::new(37).unwrap(),
             GaussLegendre::new(37).unwrap()
         );
+    }
+
+    #[test]
+    fn panel_edges_tile_the_interval_exactly() {
+        for &(a, b, n) in &[(0.0, 1.0, 8_usize), (0.3, 7.7, 16), (-2.0, 5.5, 3)] {
+            let edges: Vec<_> = panel_edges(a, b, n).collect();
+            assert_eq!(edges.len(), n);
+            assert_eq!(edges[0].0.to_bits(), a.to_bits());
+            assert_eq!(edges[n - 1].1.to_bits(), b.to_bits());
+        }
+    }
+
+    #[test]
+    fn panel_edges_one_panel_is_the_whole_interval() {
+        let edges: Vec<_> = panel_edges(0.25, 3.5, 1).collect();
+        assert_eq!(edges, vec![(0.25, 3.5)]);
+        let g = GaussLegendre::new(6).unwrap();
+        let whole = g.integrate(|x| x.exp(), 0.25, 3.5);
+        let (lo, hi) = edges[0];
+        assert_eq!(g.integrate(|x| x.exp(), lo, hi).to_bits(), whole.to_bits());
+    }
+
+    #[test]
+    fn panel_edges_zero_panels_is_empty() {
+        assert_eq!(panel_edges(0.0, 1.0, 0).count(), 0);
+    }
+
+    #[test]
+    fn panel_edges_sum_gives_exact_constant_and_polynomial() {
+        let g = GaussLegendre::new(4).unwrap();
+        let (a, b) = (0.5, 2.5);
+        let constant: f64 = panel_edges(a, b, 8)
+            .map(|(lo, hi)| g.integrate(|_| 3.0, lo, hi))
+            .sum();
+        assert!(close(constant, 3.0 * (b - a), 1e-14), "{constant}");
+        // Degree 7 is integrated exactly by a 4-point rule on each panel.
+        let poly: f64 = panel_edges(a, b, 8)
+            .map(|(lo, hi)| g.integrate(|x| x.powi(7) - 2.0 * x, lo, hi))
+            .sum();
+        let want = (b.powi(8) - a.powi(8)) / 8.0 - (b * b - a * a);
+        assert!(close(poly, want, 1e-12), "{poly} vs {want}");
     }
 }
