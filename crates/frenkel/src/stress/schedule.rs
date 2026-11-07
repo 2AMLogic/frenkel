@@ -608,9 +608,11 @@ struct Piece {
 }
 
 impl Piece {
-    /// The segment's own time `τ = t − t_k`, clamped to `[0, d_k]`.
+    /// The segment's own time `τ = t − t_k`, clamped to `[0, d_k]` and kept
+    /// finite, so a held open-ended segment never evaluates `v₀ + 0·∞`. The
+    /// `min` changes nothing for finite `t`.
     fn local(&self, t: f64) -> f64 {
-        (t - self.start).clamp(0.0, self.duration)
+        (t - self.start).clamp(0.0, self.duration).min(f64::MAX)
     }
 }
 

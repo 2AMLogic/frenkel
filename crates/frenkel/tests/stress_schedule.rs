@@ -345,6 +345,7 @@ fn open_ended_one_segment_schedules_reproduce_constant_voltage_and_ramp_bit_for_
 fn outlasting_one_segment_schedules_reproduce_constant_voltage_and_ramp_bit_for_bit() {
     one_segment_reproduces_constant_voltage_and_ramp(End::Outlasting);
 }
+
 #[test]
 fn two_segments_carry_state_across_the_boundary() {
     let l = lattice(6);
@@ -630,6 +631,52 @@ fn pulse_train_then_open_ended_segment_runs_to_breakdown() {
         assert!(rel(tx, ty) <= CLOSED_VS_QUADRATURE, "{tx} vs {ty}");
         assert!(tx > 1.5, "breaks down in the open-ended ramp");
         assert!(s.breakdown_bias(x).unwrap() > 2.0);
+    }
+}
+
+#[test]
+fn an_open_ended_hold_with_no_rate_neither_panics_nor_breaks_down() {
+    let l = lattice(6);
+    let face = NeighbourRule::Face;
+    let pl = power_law();
+
+    // A pulse, then rest forever: the stress is read at t = +inf (the
+    // root bracket and the quadrature midpoint overflow), where a held
+    // bias is v0, not v0 + 0 * inf = NaN.
+    let pulse_then_rest =
+        Schedule::new(vec![held(1.0, 1.0e-30), held(0.0, f64::INFINITY)]).unwrap();
+    let s = stress(&pulse_then_rest, T_HOT);
+    assert_eq!(s.bias(f64::INFINITY), 0.0);
+    let g = s.power_law_cumulative(&pl);
+    assert!(!g(f64::INFINITY).is_nan());
+    let quad = run(&Problem::new(l, face, &pl, &s).unwrap(), 5, 0, SAMPLES).unwrap();
+    let closed = run(
+        &Problem::new(l, face, &pl, &s).unwrap().with_cumulative(&g),
+        5,
+        0,
+        SAMPLES,
+    )
+    .unwrap();
+    for r in quad.iter().chain(&closed) {
+        assert_eq!(r.t_bd, None);
+    }
+
+    // A low-bias open tail whose rate underflows to zero: the same.
+    let tail = Schedule::new(vec![held(1.0, 1.0e-30), held(1.0e-200, f64::INFINITY)]).unwrap();
+    let s = stress(&tail, T_HOT);
+    assert_eq!(s.bias(f64::INFINITY), 1.0e-200);
+    let g = s.power_law_cumulative(&pl);
+    assert!(!g(f64::INFINITY).is_nan());
+    let quad = run(&Problem::new(l, face, &pl, &s).unwrap(), 5, 0, SAMPLES).unwrap();
+    let closed = run(
+        &Problem::new(l, face, &pl, &s).unwrap().with_cumulative(&g),
+        5,
+        0,
+        SAMPLES,
+    )
+    .unwrap();
+    for r in quad.iter().chain(&closed) {
+        assert_eq!(r.t_bd, None);
     }
 }
 
