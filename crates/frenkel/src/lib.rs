@@ -17,6 +17,7 @@ pub mod lattice;
 pub mod numerics;
 pub mod parameter;
 pub mod percolation;
+pub mod rating;
 pub mod rng;
 pub mod stats;
 pub mod stress;

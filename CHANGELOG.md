@@ -33,6 +33,16 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::rating` (M2, #71): voltage rating for a bounded stress budget.
+  Given a schedule shape (or one duration), an area, a failure fraction, a
+  Weibull slope and a caller-supplied `Reference`, `rate` returns the largest
+  peak bias per #31 anchored law, relative to the reference (`λ_ref`
+  cancels). Root find by `numerics::bisect` on the log of the bias scale;
+  `Γ` from the #61 closed forms (power law, E model) or fixed-order
+  Gauss–Legendre (1/E, hydrogen release); linear damage summation, stated.
+  A bracket with no root is `NoLimit::{BracketTop, FieldLimit, BracketBottom}`; validity
+  is flagged, never clamped; bad input is a typed `RatingError`. Report
+  `docs/reports/m2-rating.md` and `examples/m2_rating.rs`.
 - M5 verification (#33): `tests/m5_published_trends.rs` checks the
   published trends no module test owned (growth rate against film thermal
   conductivity through `LumpedSpot`, `SpotHeating` and `GrowthLaw`; its
