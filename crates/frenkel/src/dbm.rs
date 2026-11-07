@@ -244,10 +244,25 @@
 //!   `1e-6`. The path resistance is computed from the `sigma_ch` passed, so
 //!   compute it from the physical `sigma_ch` yourself:
 //!   `R_physical = R sigma_ch,passed / sigma_ch,physical`.
-//! - **The margin is stated at `tol = 1e-12`.** The onset scales as
-//!   `1 / tol`. A coarser [`Settings::tolerance`] moves it down in
-//!   proportion, so keep `ratio tol` well below `1e-4`. The ceiling is a
-//!   fixed constant and does not check this.
+//! - **The bound is on `ratio tol`, not on `ratio` alone.** The cutoff is
+//!   `tol` times a `|b|` that grows with `ratio`, so the onset is set by
+//!   the product, and [`DbmSpec::solver`] is a public input. Measured at
+//!   `ratio = 1e6` (Judge review of PR #186, 10-cell forced path from a
+//!   plate origin on 61 x 61, 79 candidates at `tol = 1e-12`): `tol = 1e-10`
+//!   (`ratio tol = 1e-4`) keeps 77, `1e-9` keeps 7, `1e-8` keeps none and a
+//!   radial run still ends in `Contact` but along a different growth, and
+//!   `1e-6` stops as `NoCandidate` after one cell. `ratio = 1e3` at
+//!   `tol = 1e-6` (`ratio tol = 1e-3`) also keeps only 7. The onset is at
+//!   `ratio tol` of about `1e-4` whatever the split. Finite mode therefore
+//!   also refuses `ratio tol` above [`MAX_RATIO_TOLERANCE_PRODUCT`] = `1e-6`
+//!   with [`DbmError::RatioToleranceProductAboveCeiling`], which carries the
+//!   ratio and the tolerance. At the default `tol = 1e-12` that bound is the
+//!   ratio ceiling `1e6` itself; at any tolerance it keeps the same two
+//!   decades below the measured onset. The effective ratio ceiling is
+//!   `min(1e6, 1e-6 / tol)`: lower the ratio (the fields at `1e4` differ
+//!   from those at `1e6` by about `1e-3`) or tighten the tolerance.
+//!   Ideal mode has no such check: at ratio 1 the cutoff stayed clean down
+//!   to `tol = 1e-6`, and its `|b|` does not grow with any ratio.
 //!
 //! # Path resistance (a curator's definition, not from a paper)
 //!
@@ -387,6 +402,17 @@ pub const PERMITTIVITY_UNIT: &str = "F/m";
 /// whatever the rounding of `sigma_ch / sigma_d`.
 pub const MAX_CONDUCTIVITY_RATIO: f64 = 1e6;
 
+/// The largest product `ratio * tol` of the conductivity ratio
+/// `sigma_ch / sigma_d` and [`Settings::tolerance`] that
+/// [`Channel::Finite`] accepts: `1e-6`. A numerical bound, not physics
+/// (module documentation, "Conductivity-ratio ceiling"): the field cutoff
+/// scales with the product, and real candidates are first lost at about
+/// `1e-4`. Above it a run is refused with
+/// [`DbmError::RatioToleranceProductAboveCeiling`]. At the default
+/// `tol = 1e-12` it equals [`MAX_CONDUCTIVITY_RATIO`]. The check allows
+/// `8 eps` relative slack for the rounding of the ratio and of the product.
+pub const MAX_RATIO_TOLERANCE_PRODUCT: f64 = 1e-6;
+
 /// Why a growth run was refused or failed.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum DbmError {
@@ -449,6 +475,18 @@ pub enum DbmError {
     /// documentation, "Conductivity-ratio ceiling"). Pass the ceiling for
     /// any larger physical ratio.
     ConductivityRatioAboveCeiling(f64),
+    /// The product of the ratio `sigma_ch / sigma_d` and the solver's
+    /// [`Settings::tolerance`] is above [`MAX_RATIO_TOLERANCE_PRODUCT`],
+    /// where the field cutoff would silently drop real candidates (module
+    /// documentation, "Conductivity-ratio ceiling"). Lower the ratio to at
+    /// most `MAX_RATIO_TOLERANCE_PRODUCT / tolerance` or tighten the
+    /// tolerance.
+    RatioToleranceProductAboveCeiling {
+        /// The conductivity ratio.
+        ratio: f64,
+        /// The solver tolerance.
+        tolerance: f64,
+    },
     /// The permittivity is not positive and finite.
     NonPositivePermittivity(f64),
     /// A charge or energy budget is not positive and finite.
@@ -516,6 +554,13 @@ impl fmt::Display for DbmError {
                 f,
                 "conductivity ratio {r} is above the ceiling {MAX_CONDUCTIVITY_RATIO}; \
                  pass the ceiling for any larger physical ratio"
+            ),
+            Self::RatioToleranceProductAboveCeiling { ratio, tolerance } => write!(
+                f,
+                "conductivity ratio {ratio} times solver tolerance {tolerance} is above \
+                 {MAX_RATIO_TOLERANCE_PRODUCT}: at this tolerance the ratio may be at most \
+                 {}; lower the ratio or tighten the tolerance",
+                MAX_RATIO_TOLERANCE_PRODUCT / tolerance
             ),
             Self::NonPositivePermittivity(e) => {
                 write!(f, "permittivity {e} F/m must be positive and finite")
@@ -604,7 +649,9 @@ pub enum Channel {
     Ideal,
     /// Grown cells are free cells of conductivity `channel` in a dielectric
     /// of conductivity `dielectric`, both unit [`CONDUCTIVITY_UNIT`],
-    /// positive and finite, with ratio at most [`MAX_CONDUCTIVITY_RATIO`].
+    /// positive and finite, with ratio at most [`MAX_CONDUCTIVITY_RATIO`]
+    /// and ratio times [`Settings::tolerance`] at most
+    /// [`MAX_RATIO_TOLERANCE_PRODUCT`].
     /// No default for either.
     ///
     /// Not a refinement of [`Channel::Ideal`]: at large ratio it converges
@@ -805,6 +852,11 @@ fn check(spec: &DbmSpec, options: &DbmOptions) -> Result<Checked, DbmError> {
             // 4 eps: the rounding of (ceiling * sigma_d) / sigma_d.
             if ratio > MAX_CONDUCTIVITY_RATIO * (1.0 + 4.0 * f64::EPSILON) {
                 return Err(DbmError::ConductivityRatioAboveCeiling(ratio));
+            }
+            // 8 eps: the rounding of the ratio and of the product.
+            let tolerance = spec.solver.tolerance;
+            if ratio * tolerance > MAX_RATIO_TOLERANCE_PRODUCT * (1.0 + 8.0 * f64::EPSILON) {
+                return Err(DbmError::RatioToleranceProductAboveCeiling { ratio, tolerance });
             }
             Mode::Finite { ratio, sigma }
         }
@@ -1180,6 +1232,7 @@ pub fn run(spec: &DbmSpec, seed: u64, sample: u32) -> Result<DbmRecord, DbmError
 /// [`DbmError::InvalidConductivity`],
 /// [`DbmError::ConductivityRatioOutOfRange`],
 /// [`DbmError::ConductivityRatioAboveCeiling`],
+/// [`DbmError::RatioToleranceProductAboveCeiling`],
 /// [`DbmError::NonPositivePermittivity`], [`DbmError::NonPositiveBudget`],
 /// [`DbmError::BudgetNeedsIdealPath`], [`DbmError::BudgetNeedsPermittivity`]
 /// and [`DbmError::PermittivityNeedsIdealPath`].

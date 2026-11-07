@@ -305,8 +305,16 @@ provenance row when it first gets a value.**
     lost by it: the fields differ by `1.18e-3` between `1e4` and `1e6` on
     the convergence test, about `1 / ratio`. **Use the ceiling for any larger
     physical ratio**, and scale the recorded path resistance by
-    `σ_ch,passed / σ_ch,physical`. The onset scales as `1 / tol`, so with a
-    coarser tolerance keep `ratio · tol` well below `1e-4`.
+    `σ_ch,passed / σ_ch,physical`. The onset is set by `ratio · tol`, not
+    `ratio` alone (at `ratio = 1e6`: `tol = 1e-9` keeps 7 of 79
+    candidates, `1e-8` silently changes the growth, `1e-6` stops as
+    `NoCandidate` after one cell; Judge measurements on PR #186), and the
+    solver tolerance is a user input. Finite mode therefore also refuses
+    `ratio · tol > MAX_RATIO_TOLERANCE_PRODUCT = 1e-6` with
+    `DbmError::RatioToleranceProductAboveCeiling { ratio, tolerance }`:
+    the `1e6` ceiling at the default `tol = 1e-12`, and two decades below
+    the measured onset (`ratio · tol ≈ 1e-4`) at any tolerance. Ideal mode
+    needs no such check.
   - *Path resistance* (finite mode, the issue curator's definition, with
     the count changed): `(n_path + 1) h / (σ_ch h²)` along the parent chain
     of the contacting cell, cross-section `h²` also in 2-D. The `n_path + 1`

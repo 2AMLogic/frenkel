@@ -98,7 +98,11 @@ All notable changes to this project are recorded here. The format follows
   Finite mode refuses a ratio above `dbm::MAX_CONDUCTIVITY_RATIO = 1e6`
   (`DbmError::ConductivityRatioAboveCeiling`), where the cutoff would
   otherwise drop real candidates silently; use the ceiling for any larger
-  physical ratio. The finite large-ratio limit converges but differs from
+  physical ratio. Because the cutoff scales with `ratio` times the solver
+  tolerance, finite mode also refuses `ratio * tol` above
+  `dbm::MAX_RATIO_TOLERANCE_PRODUCT = 1e-6`
+  (`DbmError::RatioToleranceProductAboveCeiling`, carrying both), which is
+  the `1e6` ceiling at the default `tol = 1e-12`. The finite large-ratio limit converges but differs from
   the ideal path by a half-cell offset. Ideal mode is the reference
   convention; finite runs are not compared with it (module documentation,
   "Large-ratio limit"; #187).

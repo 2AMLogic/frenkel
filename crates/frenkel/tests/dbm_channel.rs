@@ -8,7 +8,7 @@
 use frenkel::dbm::{
     candidate_fields, run, run_with, Budget, Channel, Conductor, Contact, DbmError, DbmOptions,
     DbmSpec, StopReason, StopSet, CHARGE_UNIT, CONDUCTIVITY_UNIT, ENERGY_UNIT, EXPONENT_UNIT,
-    MAX_CONDUCTIVITY_RATIO, PERMITTIVITY_UNIT, VOLTAGE_UNIT,
+    MAX_CONDUCTIVITY_RATIO, MAX_RATIO_TOLERANCE_PRODUCT, PERMITTIVITY_UNIT, VOLTAGE_UNIT,
 };
 use frenkel::numerics::stencil::{self, Grid, Problem, Settings};
 use frenkel::parameter::{Parameter, ParameterError, Source};
@@ -567,4 +567,97 @@ fn ratio_above_the_ceiling_is_refused_and_the_ceiling_runs() {
             Err(DbmError::ConductivityRatioAboveCeiling(_))
         ));
     }
+}
+
+/// Finite mode also refuses `ratio * tol` above
+/// [`MAX_RATIO_TOLERANCE_PRODUCT`] (module documentation of `dbm`,
+/// "Conductivity-ratio ceiling"). The cutoff scales with the product: at
+/// ratio `1e6`, `tol = 1e-9` keeps 7 of 79 candidates on a plate origin and
+/// `tol = 1e-8` silently changes the growth, and at ratio `1e3`,
+/// `tol = 1e-6` also keeps 7. A lower ratio with a coarser tolerance whose
+/// product is within the bound runs with every candidate kept.
+#[test]
+fn ratio_times_tolerance_above_the_bound_is_refused() {
+    assert_eq!(MAX_RATIO_TOLERANCE_PRODUCT, 1e-6);
+    let with_tol = |s: &DbmSpec, tol: f64| DbmSpec {
+        solver: Settings {
+            tolerance: tol,
+            ..s.solver
+        },
+        ..s.clone()
+    };
+    let (plate, path, _) = point_over_plate(15, 3);
+    let n_ref = candidate_fields(&plate, &finite(10.0), &path)
+        .unwrap()
+        .len();
+
+    // Accepted: the ceiling at the default tolerance (the bound itself),
+    // and a lower ratio at a coarser tolerance with the same product.
+    for (ratio, tol) in [(1e6, 1e-12), (1e4, 1e-10)] {
+        let o = finite(ratio);
+        let rad = with_tol(&radial(200), tol);
+        for sample in 0..4 {
+            let rec = run_with(&rad, &o, SEED, sample).unwrap();
+            assert_eq!(rec.stop, StopReason::Contact, "({ratio}, {tol}) {sample}");
+        }
+        let n = candidate_fields(&with_tol(&plate, tol), &o, &path)
+            .unwrap()
+            .len();
+        assert_eq!(n, n_ref, "({ratio}, {tol}): a candidate was cut");
+    }
+
+    // Refused, by both entry points, with the ratio and the tolerance.
+    for (ratio, tol) in [
+        (1e6, 1e-9),
+        (1e6, 1e-8),
+        (1e6, 1e-6),
+        (1e3, 1e-6),
+        (1e5, 1e-10),
+    ] {
+        let o = finite(ratio);
+        match run_with(&with_tol(&radial(200), tol), &o, SEED, 0) {
+            Err(DbmError::RatioToleranceProductAboveCeiling {
+                ratio: r,
+                tolerance: t,
+            }) => {
+                assert!((r - ratio).abs() <= 1e-12 * ratio, "{r} vs {ratio}");
+                assert_eq!(t, tol);
+            }
+            other => panic!("({ratio}, {tol}): {other:?}"),
+        }
+        assert!(matches!(
+            candidate_fields(&with_tol(&plate, tol), &o, &path),
+            Err(DbmError::RatioToleranceProductAboveCeiling { .. })
+        ));
+    }
+
+    // Ideal mode has no such bound.
+    let rec = run_with(
+        &with_tol(&radial(200), 1e-6),
+        &DbmOptions::default(),
+        SEED,
+        0,
+    )
+    .unwrap();
+    assert_eq!(rec.stop, StopReason::Contact);
+}
+
+/// A contact the origin already has at step 0 records path resistance 0 in
+/// finite mode (`n_path = 0`; module documentation of `dbm`, "Path
+/// resistance").
+#[test]
+fn step_0_contact_records_zero_path_resistance() {
+    // Origin cell 0 is a face neighbour of the counter-electrode, cell 1.
+    let rec = run_with(&line(2, 10), &finite(10.0), SEED, 0).unwrap();
+    assert_eq!(rec.stop, StopReason::Contact);
+    assert_eq!(rec.steps, 0);
+    assert!(rec.grown.is_empty());
+    assert_eq!(
+        rec.contacts,
+        [Contact {
+            conductor: 1,
+            step: 0
+        }]
+    );
+    assert_eq!(rec.path_resistance, [(1, 0.0)]);
 }
