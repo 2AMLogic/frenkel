@@ -22,6 +22,14 @@ All notable changes to this project are recorded here. The format follows
   delegates to it with `rtol = 0` and is unchanged), with an absolute floor
   `SOLVE_ABSOLUTE_FLOOR`. A current-driven root far below `v_max` (about
   1e-10 of it or less) is no longer misreported as `StackError::NoRoot`.
+- Validity at a stress breakpoint (#141): the separable path now also checks
+  the left limit of each breakpoint, through the new `Stress::drive_before`
+  (default: `drive`), and of the stop time. `ScheduledStress` overrides it
+  to return the end value of the segment that finishes at the boundary, so
+  the peak of a ramp that ends in a jump (0 to 6 V, then 0 V) is reported in
+  `SampleResult::out_of_range`. The left limit is checked only when it
+  differs from `drive(b)`; `t_BD`, `Q_BD` and the reports of existing
+  stresses are unchanged.
 
 ### Added
 
