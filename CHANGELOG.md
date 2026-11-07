@@ -7,6 +7,15 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::stress::ConstantCurrent` (M4, #45): the constant-current stress
+  mode. `I` and `T` are held fixed (`J = I / A` at every event); the oxide
+  voltage is `V_c` from the stack's current-driven solve (`StackIv::solve`)
+  on the present defect set, re-solved after every defect event, so `V_c`
+  and field- or voltage-driven rates fall as defects raise conduction. An
+  unreachable target is refused at construction; one that becomes
+  unreachable mid-run stops the sample. `integrator::Stress` gains
+  `drive_at` and `try_drive_at` (defaults preserve every existing stress),
+  `integrator::StressFailure` and `SampleResult::stress_failure`.
 - `frenkel::compliance` (M5): the stop criterion of spot growth
   (`alpha t_obs < eps`) and the final spot resistance
   `R_spot,final = V_spot / I_BD` on top of M4's `StackIv` (decision #41: no
