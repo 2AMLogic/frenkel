@@ -5,12 +5,13 @@
 //! central point source on a 6 x 6 x 6 film between two electrode planes,
 //! the lattice temperatures, the weights (or per-cell hazards), the key
 //! ordering and the root solve. It must give the same bits on 1, 2 and 8
-//! threads for seeds 0, 1 and `u64::MAX`, on the weighted path, on the
-//! per-cell-hazard path and on the per-cell time change of a ramp (#173,
-//! with its early-exit bound; fewer samples there, as each costs one root
-//! solve per cell solved) and on the per-cell hazards under a
-//! state-dependent stress (#180, at the exact `delta = 0` and at a lagged
-//! `delta > 0`; fewer samples, as each event refreshes every cell). The heat solve is sequential and fixed-order
+//! threads for seeds 0, 1 and `u64::MAX`, on the weighted time-change and
+//! next-reaction paths, on the per-cell-hazard path and on the per-cell
+//! time change of a ramp (#173, with its early-exit bound; fewer samples
+//! there, as each costs one root solve per cell solved) and on the per-cell
+//! hazards under a state-dependent stress (#180, at the exact `delta = 0`
+//! and at a lagged `delta > 0`; fewer samples, as each event refreshes
+//! every cell). The heat solve is sequential and fixed-order
 //! (`docs/design/m5-thermal.md`), and ties break by `(key, cell)`, so no new
 //! ordering rule is involved. Every constant is illustrative and `assumed`
 //! (`docs/data-provenance.md`, "thermal coupling test inputs").
@@ -110,6 +111,36 @@ fn weighted_path_is_bit_identical_on_1_2_and_8_threads() {
     for seed in SEEDS {
         let v =
             assert_f64_bits_identical_across_threads(|| workload(&law, &s, Path::TimeChange, seed));
+        assert!(v.iter().all(|x| x.is_finite()));
+    }
+}
+
+/// The voltage rises with the defect count, `V = 3.4 + 0.4 n / K`: a
+/// state-dependent stress, so the power law takes the next-reaction path
+/// (as `Feedback` in `integrator_thermal.rs`).
+struct Feedback;
+
+impl Stress for Feedback {
+    fn drive(&self, _t: f64, n: u32) -> Drive {
+        Drive::new(400.0)
+            .with_voltage(3.4 + 0.4 * f64::from(n) / f64::from(lattice().cell_count()))
+            .with_current_density(1.0)
+    }
+    fn is_state_dependent(&self) -> bool {
+        true
+    }
+    fn is_piecewise_constant(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn weighted_next_reaction_path_is_bit_identical_on_1_2_and_8_threads() {
+    let law = PowerLaw::new(2.0e-9).unwrap();
+    for seed in SEEDS {
+        let v = assert_f64_bits_identical_across_threads(|| {
+            workload(&law, &Feedback, Path::NextReaction, seed)
+        });
         assert!(v.iter().all(|x| x.is_finite()));
     }
 }

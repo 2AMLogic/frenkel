@@ -1,0 +1,15 @@
+# M1: cell percolation on an 8 x 8 x 4 lattice, then a Weibull fit of the
+# critical defect density N_BD of the samples.
+# Geometry is illustrative: a0 is the library's `assumed` default (1 nm).
+schema_version = 1
+
+[lattice]
+area = 6.4e-17        # m^2   (sqrt(A)/a0 = 8 cells)
+thickness = 4.0e-9    # m     (t_ox/a0 = 4 layers)
+neighbour_rule = "face"
+
+[percolation]
+seed = 1
+samples = 64
+
+[weibull]             # no `samples`: fits the percolation N_BD

@@ -140,6 +140,14 @@ this is mildly more than noise and is left as an open observation, not a
 finding; the study neither supports nor refutes the invariance. Type I coverage is not exactly invariant, because the
 stop time depends on `(β, η)`.
 
+**Relation to the milestone criterion.** M11 "Done when" (a) asks for
+95 ± 2 % coverage at samples of at least 30 failures. The cells that reach
+30 failures are the complete samples at `n = 30` and every cell at `n = 100`
+(at least 50 failures); all of them pass. The one failing cell at `n = 30`
+(Type II, `q = 0.5`, `β = 5`, cover η 0.917) has 15 failures, below that
+threshold, so it is reported per regime as (a) allows and does not count
+against (a).
+
 **What the numbers mean for users.** The 95 % bounds are usable for `n ≥ 30`
 with up to 30 % censoring and for `n ≥ 100` throughout. At `n = 10`, and for
 heavy Type II censoring at `n ≤ 30`, quote them as approximate: the observed
