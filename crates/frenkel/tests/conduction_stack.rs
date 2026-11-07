@@ -405,6 +405,48 @@ fn step_at_breakdown_is_the_spot_minus_the_removed_columns() {
     assert!(v_after < v_before, "{v_after} vs {v_before}");
 }
 
+/// A root far below the bracket (here about 4e-11 V against `v_max = 3 V`) is
+/// located to its own relative accuracy, not to a fraction of `v_max`: the
+/// solve returns the point instead of a misreported `NoRoot` (`I_tot` is
+/// continuous there; there is no jump).
+#[test]
+fn tiny_root_current_drive_is_solved() {
+    let b = breakdown(5);
+    let spot = Spot {
+        path: &b.path,
+        g_spot: qpc().zero_bias_conductance(),
+    };
+    let after = StackState {
+        defects: &b.order,
+        spot: Some(spot),
+    };
+    // Series resistance exercises the voltage-driven path as well.
+    for (r, g) in [(0.0, 0.0), (2.0e4, 1e-12)] {
+        let s = stack(single(3), b.lat, all_single(), r, g);
+        for (v_c0, v_max) in [(4.0e-11, 3.0), (-4.0e-11, 3.0), (4.0e-11, 4.0)] {
+            let i0 = s.at_stack_voltage(&after, v_c0).unwrap().i_total;
+            let pt = s
+                .solve(
+                    &after,
+                    Drive::Current {
+                        i_target: i0,
+                        v_max,
+                    },
+                )
+                .unwrap();
+            assert!(rel(pt.i_total, i0) <= 1e-6, "{:e} vs {i0:e}", pt.i_total);
+            assert!(rel(pt.v_c, v_c0) <= 1e-6, "{:e} vs {v_c0:e}", pt.v_c);
+            // The voltage drive at the resulting terminal voltage returns it.
+            let back = volt(&s, &after, pt.v_terminal);
+            assert!(
+                rel(back.i_total, i0) <= 1e-6,
+                "{:e} vs {i0:e}",
+                back.i_total
+            );
+        }
+    }
+}
+
 #[test]
 fn series_circuit_matches_the_ohmic_divider() {
     let lat = lattice(3, 2);

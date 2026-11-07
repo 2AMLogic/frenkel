@@ -5,6 +5,14 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- `StackIv::solve` (#148): the bracketed solves on `V_c` now stop on a
+  tolerance relative to the root (`numerics::bisect_rel`, new; `bisect`
+  delegates to it with `rtol = 0` and is unchanged), with an absolute floor
+  `SOLVE_ABSOLUTE_FLOOR`. A current-driven root far below `v_max` (about
+  1e-10 of it or less) is no longer misreported as `StackError::NoRoot`.
+
 ### Added
 
 - `frenkel::stress::ConstantCurrent` (M4, #45): the constant-current stress

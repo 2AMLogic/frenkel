@@ -101,9 +101,13 @@
 //!   never a wrong value. `v_max` has no default.
 //!
 //! Both use [`crate::numerics::bisect`], the one root finder of the crate
-//! (design note section 8), with an absolute tolerance on `V_c` of
-//! [`SOLVE_RELATIVE_TOLERANCE`] times `|V|` (or `v_max`) and at most
-//! [`SOLVE_MAX_ITER`] halvings. The point found is then checked: a relative
+//! (design note section 8), through its relative stop
+//! [`crate::numerics::bisect_rel`]: the bracket is halved until its half-width
+//! is at most [`SOLVE_RELATIVE_TOLERANCE`] times the current `|V_c|`, with an
+//! absolute floor of [`SOLVE_ABSOLUTE_FLOOR`], and at most
+//! [`SOLVE_MAX_ITER`] halvings. A root far below the bracket width (a
+//! conducting spot driven at a small current) is thus located to its own
+//! relative accuracy. The point found is then checked: a relative
 //! residual above [`RESIDUAL_TOLERANCE`] is [`StackError::NoRoot`]. The root
 //! is unique when `I_tot` is continuous and non-decreasing in `V_c`; see the
 //! next section for which channels are.
@@ -192,19 +196,25 @@ use crate::conduction::{
 };
 use crate::fields::{solve_stack_uncharged, FieldError, Layer};
 use crate::lattice::{Lattice, INTEGER_TOLERANCE};
-use crate::numerics::{bisect, RootError};
+use crate::numerics::{bisect_rel, RootError};
 use crate::parameter::Parameter;
 
-/// Absolute tolerance of the bracketed solves on `V_c`, as a fraction of the
-/// bracket width (`|V|` for [`Drive::Voltage`], `v_max` for
-/// [`Drive::Current`]). Small enough that a root far below the bracket width
-/// (a conducting spot driven at a small current) keeps its relative accuracy.
-/// Numerical, not physical.
+/// Relative tolerance of the bracketed solves on `V_c`: bisection stops when
+/// the half-width of the bracket is at most this fraction of `|V_c|` (or at
+/// [`SOLVE_ABSOLUTE_FLOOR`], whichever is larger). A root far below the
+/// bracket width (a conducting spot driven at a small current) thus keeps its
+/// relative accuracy. Numerical, not physical.
 pub const SOLVE_RELATIVE_TOLERANCE: f64 = 1e-15;
 
+/// Absolute floor of the bracketed solves on `V_c`, in volts: far below any
+/// physical bias, it only ends the search when the root is exactly (or
+/// indistinguishably from) zero. Numerical, not physical.
+pub const SOLVE_ABSOLUTE_FLOOR: f64 = 1e-30;
+
 /// Iteration cap of the bracketed solves. Bisection reaches
-/// [`SOLVE_RELATIVE_TOLERANCE`] in about 50 halvings, so the cap is never
-/// reached for a finite bracket. Numerical, not physical.
+/// [`SOLVE_RELATIVE_TOLERANCE`] in about 50 halvings for a root of the order
+/// of the bracket, and in about 100 down to [`SOLVE_ABSOLUTE_FLOOR`], so the
+/// cap is never reached for a bracket of a few volts. Numerical, not physical.
 pub const SOLVE_MAX_ITER: usize = 200;
 
 /// Largest relative residual a bracketed solve accepts: `|I_tot − I_target|`
@@ -824,8 +834,7 @@ impl StackIv {
         F: Fn(&IvPoint) -> f64,
     {
         let mut stored: Option<StackError> = None;
-        let tol = SOLVE_RELATIVE_TOLERANCE * (hi - lo).abs();
-        let root = bisect(
+        let root = bisect_rel(
             |v_c| match self.point(prep, v_c) {
                 Ok(p) => f(&p),
                 Err(e) => {
@@ -835,7 +844,8 @@ impl StackIv {
             },
             lo,
             hi,
-            tol,
+            SOLVE_ABSOLUTE_FLOOR,
+            SOLVE_RELATIVE_TOLERANCE,
             SOLVE_MAX_ITER,
         );
         if let Some(e) = stored {
