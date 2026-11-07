@@ -476,12 +476,11 @@ or `Floating`, and an optional current compliance. Decisions:
 - *State across a boundary.* Variates and the consumed hazard run on, so
   the defect set and the order of defects are unchanged at a boundary.
   Temperature is held at its setpoint (M5 evolves it: #21, #60).
-- *Polarity is `assumed` symmetric.* The drive carries `|V|` and `|E|`.
-  Hydrogen release reads `|V|` from its source (section 2.4). For the power
-  law (Wu et al. 2002) and the E model (McPherson and Mogul 1998), no
-  statement on polarity has been checked against the paper. Settling this
-  is #140; until it is settled, a bipolar
-  train ages the oxide as the unipolar train of the same magnitude.
+- *Polarity is `assumed` symmetric.* The drive carries `|V|` and `|E|`, so
+  a bipolar train ages the oxide as the unipolar train of the same
+  magnitude. Hydrogen release reads `|V|` from its source (section 2.4). The
+  sources of the power law and the E model were checked for polarity in
+  #140; the outcome is the polarity paragraph below.
 
 As built (#45, `crates/frenkel/src/stress.rs`). Constant current is
 `ConstantCurrent`, beside `ConstantVoltage` and `VoltageRamp`; the "deferred
@@ -545,10 +544,9 @@ No law was found to be polarity-dependent in its source, so no issue is filed to
 carry the sign through `Drive`. The only law with a recorded polarity
 restriction is 2.4, and it is already stated there. No number was taken, so
 `docs/data-provenance.md` changes no row. The `assumed` note in
-`crates/frenkel/src/stress/schedule.rs` belongs to PR #142 and is not on `main`,
-so it is left alone; when #142 merges, its wording should say the check was
-attempted on 2026-11-06 and found no polarity statement for the power law and was
-not possible for the E model.
+`crates/frenkel/src/stress/schedule.rs` (#61) says that the check was made on
+2026-11-06, found no polarity statement for the power law, and was not possible
+for the E model.
 
 ## 7. Extrapolation to use conditions
 

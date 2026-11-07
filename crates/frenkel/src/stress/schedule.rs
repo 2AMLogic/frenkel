@@ -75,12 +75,17 @@
 //!
 //! The drive carries the magnitudes `|V|` and `|E| = |V| / t_ox`, so a
 //! negative bias ages the oxide exactly as a positive one of the same size.
-//! This convention is `assumed`. Hydrogen release reads `|V|` from its own
-//! source ([`crate::kinetics::hydrogen_release`]); for the power law
-//! (Wu et al. 2002) and the thermochemical E model (McPherson and Mogul
-//! 1998) no polarity dependence has been checked against the paper. The
-//! open question is recorded in the design note, section 6, and tracked
-//! in #140.
+//! This convention is `assumed`. The sources were checked on 2026-11-06
+//! (#140; design note, section 6). For the power law, Wu et al. (2002)
+//! \[read\] makes no statement that `n` or the voltage acceleration depends
+//! on polarity, so the convention is consistent with the source but not
+//! confirmed by it. For the thermochemical E model, McPherson and Mogul
+//! (1998) is \[abstract\] and its full text could not be obtained, so the
+//! check was not possible. Hydrogen release reads `|V|` from its own source
+//! ([`crate::kinetics::hydrogen_release`]), where `|V|` is the electron
+//! energy only for the accumulation polarity (design note, section 2.4). No
+//! source makes a law polarity-dependent, so the sign is not carried
+//! through the drive.
 //!
 //! # Compliance: carried, inert
 //!
