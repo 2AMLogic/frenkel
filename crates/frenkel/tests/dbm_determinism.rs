@@ -3,10 +3,12 @@
 //!
 //! The run itself is single-threaded; samples run in parallel through
 //! `rng::run_samples`, which is where a thread-count dependence would show.
-//! Inputs are test-only (`docs/data-provenance.md`, row "`dbm` test inputs").
+//! Inputs are test-only (`docs/data-provenance.md`, rows "`dbm` test inputs"
+//! and "`dbm` slice-2 test inputs").
 
 use frenkel::dbm::{
-    run, Conductor, Contact, DbmRecord, DbmSpec, StopReason, StopSet, EXPONENT_UNIT, VOLTAGE_UNIT,
+    run, run_with, Channel, Conductor, Contact, DbmOptions, DbmRecord, DbmSpec, StopReason,
+    StopSet, CONDUCTIVITY_UNIT, EXPONENT_UNIT, PERMITTIVITY_UNIT, VOLTAGE_UNIT,
 };
 use frenkel::numerics::stencil::{Grid, Settings};
 use frenkel::parameter::{Parameter, Source};
@@ -131,4 +133,64 @@ fn ideal_mode_records_are_bit_identical_to_slice_1() {
         }
     }
     assert_eq!(hash, SLICE_1_FINGERPRINT, "{hash:#018x}");
+}
+
+/// Slice 2 (#178): a finite channel (`ratio` 10) with the path resistances,
+/// and an ideal path with the terminal charges and energy, compared by bit
+/// pattern on 1, 2 and 8 threads.
+fn slice_2_bits(options: &DbmOptions) -> Vec<f64> {
+    let spec = radial();
+    let recs = run_samples(0, SAMPLES, |s| run_with(&spec, options, SEED, s).unwrap()).unwrap();
+    let mut out = Vec::new();
+    for r in recs {
+        out.push(f64::from(r.steps));
+        out.extend(r.grown.iter().map(|&g| f64::from(g)));
+        out.extend(r.chosen_field);
+        for c in &r.contacts {
+            out.push(f64::from(c.conductor));
+            out.push(f64::from(c.step));
+        }
+        for &(k, ohm) in &r.path_resistance {
+            out.push(f64::from(k));
+            out.push(ohm);
+        }
+        out.extend(r.terminal_charge);
+        out.extend(r.energy);
+    }
+    out
+}
+
+#[test]
+fn slice_2_records_are_bit_identical_on_1_2_and_8_threads() {
+    let p = |v, unit| Parameter::new(v, unit, Source::Assumed, None);
+    let finite = DbmOptions {
+        channel: Channel::Finite {
+            channel: p(1e-5, CONDUCTIVITY_UNIT),
+            dielectric: p(1e-6, CONDUCTIVITY_UNIT),
+        },
+        ..DbmOptions::default()
+    };
+    let bits = assert_f64_bits_identical_across_threads(|| slice_2_bits(&finite));
+    assert!(!bits.is_empty());
+    // A path reaching the rim records its resistance.
+    let spec = radial();
+    let any_r = (0..SAMPLES as u32).any(|s| {
+        !run_with(&spec, &finite, SEED, s)
+            .unwrap()
+            .path_resistance
+            .is_empty()
+    });
+    assert!(any_r, "no sample reached the rim");
+
+    let charged = DbmOptions {
+        permittivity: Some(p(1e-11, PERMITTIVITY_UNIT)),
+        ..DbmOptions::default()
+    };
+    let bits = assert_f64_bits_identical_across_threads(|| slice_2_bits(&charged));
+    assert!(!bits.is_empty());
+    // The charges are post-processing: the growth equals the plain run.
+    let a = run_with(&spec, &charged, SEED, 2).unwrap();
+    let b = run(&spec, SEED, 2).unwrap();
+    assert_eq!(key(&a), key(&b));
+    assert_eq!(a.terminal_charge.len(), 2);
 }

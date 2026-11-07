@@ -64,6 +64,22 @@ All notable changes to this project are recorded here. The format follows
   origin's potential never grows, even at `eta = 0`. `DbmRecord`
   lists the grown cells, the chosen fields and every contact with its step.
   Records are bit-identical on 1, 2 and 8 threads.
+- DBM growth slice 2 (#178, M7): `dbm::run_with(spec, options, seed, sample)`
+  with `dbm::DbmOptions { channel, budget, permittivity }` (all `Default`;
+  `dbm::run` is `run_with` with the defaults, and slice-1 records are
+  unchanged bit for bit). `Channel::Finite { channel, dielectric }` (S/m)
+  makes grown cells free stencil cells with coefficient
+  `sigma_ch / sigma_d` on the same `numerics::stencil` solver; a candidate's
+  field is then the stencil face flux over its own coefficient. The record
+  gains `path_resistance` (finite mode: `n_path h / (sigma_ch h^2)` along
+  the parent chain, an upper bound on the network resistance),
+  `terminal_charge` and `energy` (ideal mode with a permittivity, F/m), and
+  `StopReason::ChargeBudget` / `EnergyBudget` stop on a `Budget` in C or J.
+  The field cutoff is re-derived for finite mode (coefficient-weighted
+  `beta`, diagonal floor). `dbm::candidate_fields` returns the candidates
+  of a forced grown set. New `DbmError` variants for the new inputs. The
+  finite large-ratio limit converges but differs from the ideal path by a
+  half-cell offset (module documentation, "Large-ratio limit").
 - Per-cell temperature in the generation-rate laws (#66):
   `kinetics::TemperatureScaling` (`General` or `Arrhenius { activation_energy }`)
   with the provided `GenerationRate::temperature_scaling` (default `General`;

@@ -1,11 +1,12 @@
 //! Dielectric-breakdown-model (DBM) growth on the cell grid: one run with an
-//! ideal-conductor path (M7, slice 1; issue #63).
+//! ideal-conductor or a finite-conductivity path (M7, slices 1 and 2; issues
+//! #63 and #178).
 //!
 //! The breakdown path grows one cell per step from an origin conductor. Each
-//! step re-solves the potential with the grown cells held at the origin's
-//! voltage, weights every boundary cell by its field, and adds one of them,
-//! drawn at random with probability proportional to the weight. The design
-//! decisions are in `docs/design/m7-growth.md`; this module applies them.
+//! step re-solves the potential, weights every boundary cell by its field,
+//! and adds one of them, drawn at random with probability proportional to
+//! the weight. The design decisions are in `docs/design/m7-growth.md`; this
+//! module applies them.
 //!
 //! # Model
 //!
@@ -17,7 +18,8 @@
 //!   **\[abstract\]**: only the bibliographic record and abstract were seen
 //!   (the publisher's full text returned HTTP 401 in the session that wrote
 //!   this module; the DOI, volume and pages were checked against the Crossref
-//!   record). The form above is therefore **\[unchecked\]** against the
+//!   record; re-tried for #178, where the DOI resolved to the abstract page
+//!   only). The form above is therefore **\[unchecked\]** against the
 //!   paper's equations, and no number is taken from the paper. `eta = 0`
 //!   weights every candidate equally; a large `eta` concentrates the growth
 //!   on the highest-field candidate.
@@ -27,29 +29,85 @@
 //!   dielectrics", J. Appl. Phys. 60, 1770 (1986), doi:10.1063/1.337219.
 //!   Citation mark **\[abstract\]** (breakdown voltage, stable prebreakdown
 //!   structures; DOI checked against the Crossref record, full text not
-//!   reachable); attributing a threshold field of this form to the paper is
+//!   reachable: the publisher returned HTTP 403 when re-tried for #178);
+//!   attributing a threshold field of this form to the paper is
 //!   **\[unchecked\]**. `E_c` has no default.
+//! - **Channel conductivity** ([`Channel`]). In the ideal limit the grown
+//!   path is an equipotential at the origin's voltage. With a finite channel
+//!   conductivity `sigma_ch` against a dielectric conductivity `sigma_d` the
+//!   path is a resistive conductor and the potential falls along it. That
+//!   Wiesmann and Zeller (1986) treat a finite channel conductivity is
+//!   **\[unchecked\]** (the abstract does not say so), as is the same claim
+//!   for L. Pietronero and H. J. Wiesmann, J. Stat. Phys. 36, 909 (1984)
+//!   and for the stochastic streamer-growth models of A. L. Kupershtokh and
+//!   co-workers, none of which was read. The lattice form below is
+//!   frenkel's.
 //!
 //! # Lattice form (frenkel's model choices, not the papers')
 //!
 //! - The **grown set** is the origin conductor's cells plus every grown cell.
-//!   All of them are pinned at the origin's voltage (the ideal-conductor
-//!   limit). Every other conductor is pinned at its own voltage. The
-//!   dielectric is uniform (coefficient 1 on every free cell) and the outer
-//!   faces of the grid carry no flux, as in [`crate::numerics::stencil`].
-//! - A **candidate** is a free cell (in no conductor, not grown) that shares
-//!   a face with the grown set. Its field is
-//!   `E_i = max_j |u_i - u_j| / h` over its face neighbours `j` in the grown
-//!   set: the stencil's distance from a free centre to a pinned centre is the
-//!   cell edge `h`. A candidate needs `E_i > E_cut`, the field cutoff below,
-//!   so a cell the solver cannot tell apart from the origin's potential
-//!   never grows, whatever `eta`.
+//!   Every conductor is pinned at its own voltage. The outer faces of the
+//!   grid carry no flux, as in [`crate::numerics::stencil`].
+//! - **[`Channel::Ideal`].** Grown cells are pinned at the origin's voltage.
+//!   The dielectric is uniform: coefficient 1 on every free cell.
+//! - **[`Channel::Finite`].** Grown cells are *free* cells with coefficient
+//!   `ratio = sigma_ch / sigma_d`; dielectric cells keep coefficient 1. The
+//!   solve is the steady conduction problem `div(sigma grad u) = 0`
+//!   divided by `sigma_d`, so only the ratio enters the potential: it is
+//!   scale invariant, and `E` scales with the bias alone. The absolute
+//!   `sigma_ch` enters only the path resistance. The stencil's harmonic-mean
+//!   face rule makes the face between a grown and a dielectric cell
+//!   `2 ratio / (1 + ratio)`. At `ratio = 1` grown cells are electrically
+//!   indistinguishable from the dielectric.
+//! - A **candidate** is a free cell outside the grown set that shares a face
+//!   with the grown set. Its field is the field in its own dielectric at
+//!   that face, the stencil's face flux over the candidate's coefficient:
+//!   `E_i = max_j w_ij |u_i - u_j| / h` over its face neighbours `j` in the
+//!   grown set, with `w_ij = c_ij / c_i` the stencil's face coefficient over
+//!   the candidate's (`c_i = 1`). To a pinned `j` (ideal mode, and the
+//!   origin conductor in either mode) `w_ij = 1`, so `E_i = |u_i - v| / h`,
+//!   slice 1's field; to a grown free `j` (finite mode)
+//!   `w_ij = 2 ratio / (1 + ratio)`, which is 1 at `ratio = 1`. A candidate
+//!   needs `E_i > E_cut`, the field cutoff below, so a cell whose field the
+//!   solver cannot resolve never grows, whatever `eta`.
+//!
+//!   *Departure from the issue text.* Issue #178 wrote
+//!   `E_i = max_j |u_i - u_j| / h` for both modes. With the stencil's
+//!   harmonic-mean face, a high-ratio grown cell is equipotential up to its
+//!   face, half a cell from the candidate, so `|u_i - u_j| / h` would report
+//!   half the field at that face (on a line, as `ratio` grows,
+//!   `1 / (2 (g - 1/2) h)` per volt against the face field
+//!   `1 / ((g - 1/2) h)`, with `g` the centre distance in cells from the
+//!   last grown cell to the counter-electrode). The face-flux form is the
+//!   same definition as the ideal mode's, read through the same face rule.
 //! - The weights are computed as `(E_i / E_max)^eta`, with `E_max` the largest
 //!   candidate field, so a large `eta` cannot overflow. The weight of the
 //!   strongest candidate is exactly 1, so the sum is at least 1.
 //! - **Selection.** One uniform `u` on `[0, 1)` per step; the chosen cell is
 //!   the first candidate, in ascending cell index, whose cumulative weight
 //!   exceeds `u * sum`.
+//! - **Parent.** A grown cell records as its parent the grown-set neighbour
+//!   `j` whose `w_ij |u_i - u_j|` set its field, ties to the lowest cell
+//!   index. The parents form a tree rooted on the origin conductor. Only the
+//!   path resistance reads it.
+//!
+//! # Large-ratio limit (measured; not the ideal path)
+//!
+//! As `ratio` grows the finite-mode fields converge, about as `1 / ratio`,
+//! but **not** to the ideal mode's. The ideal mode (slice 1, kept bit for
+//! bit) holds the path's potential at the grown cells' *centres*, a full
+//! cell from a candidate. The finite limit makes each grown cell
+//! equipotential up to its *faces*, half a cell from a candidate: a channel
+//! half a cell fatter and longer on every side. On a line of `len` cells
+//! with `k` grown, the finite tip field per volt is exactly
+//! `1 / (h ((len - 2 - k) + (1 + r) / (2 r) + k / r))` (series faces), whose
+//! limit `1 / ((len - 1.5 - k) h)` differs from the ideal
+//! `1 / ((len - 1 - k) h)` by the half cell. On the 15 x 15 test with a
+//! 3-cell forced path the largest relative difference to the ideal fields
+//! is 0.28 at `ratio` 1e4 and 1e6 (tip field higher, the cells beside the
+//! origin lower), and it does not shrink with `ratio`. The issue expected
+//! agreement; this is the measured result, with the unchanged stencil.
+//! Reconciling the two conventions is a modelling question left open here.
 //!
 //! # Field cutoff (a numerical choice, not physics)
 //!
@@ -57,20 +115,23 @@
 //! raw `E_i > 0` lets rounding decide whether a cell at the origin's
 //! potential grows. The case that matters is a screened pocket: a free cell
 //! whose face neighbours are all in the grown set (a hole in a compact
-//! cluster). Its exact potential is `v_origin`, but the solve leaves it a few
-//! ulps off (on a 7 x 7 grid, `E = 2.2e-7 V/m` at `h = 1 nm`), and at
-//! `eta = 0` it would weigh as much as any other candidate. A step therefore
-//! treats every field `E_i <= E_cut` as zero, with
+//! cluster). In ideal mode its exact potential is `v_origin`, but the solve
+//! leaves it a few ulps off (on a 7 x 7 grid, `E = 2.2e-7 V/m` at
+//! `h = 1 nm`), and at `eta = 0` it would weigh as much as any other
+//! candidate. A step therefore treats every field `E_i <= E_cut` as zero,
+//! with
 //!
-//! `E_cut = c (tol beta + (k + 1) eps V_max) / h`,
+//! `E_cut = c (tol beta + (k + 1) eps V_max) / (f h)`,
 //!
 //! where `tol` is [`Settings::tolerance`], `k` the iterations of this step's
 //! solve, `eps` = [`f64::EPSILON`], `V_max = max |V|` over the conductors,
-//! `beta = sqrt(sum_j s_j^2)` with `s_j` the sum of the pinned voltages on
-//! the faces of free cell `j`, and `c` = [`CUTOFF_FACTOR`] = 16.
+//! `beta = sqrt(sum_j (c_j s_j)^2)` with `s_j` the sum of the pinned voltages
+//! on the faces of free cell `j` and `c_j` its coefficient, `f` the face
+//! floor below, and `c` = [`CUTOFF_FACTOR`] = 16. In ideal mode every
+//! `c_j = 1` and `f = 1`, which is slice 1's cutoff, bit for bit.
 //!
-//! **Derivation.** With coefficient 1 and no source the stencil row of a
-//! free cell is `d_i u_i - sum_{free j} u_j / h^2 = b_i`, with
+//! **Derivation, ideal mode.** With coefficient 1 and no source the stencil
+//! row of a free cell is `d_i u_i - sum_{free j} u_j / h^2 = b_i`, with
 //! `d_i = m_i / h^2` (`m_i` in-grid faces) and `b_i = s_i / h^2`, so
 //! `|b| = beta / h^2`. The solver stops when `|r| <= tol |b|`. For a
 //! screened pocket every face is pinned at `v_origin`, so its row reads
@@ -87,23 +148,98 @@
 //! the constants of the rounding model. It lifts the cutoff about one decade
 //! above the bound.
 //!
-//! **What it costs.** A cell whose true potential differs from `v_origin` by
-//! no more than `c (tol beta + (k + 1) eps V_max)` is dropped too. At the
-//! default `tol = 1e-12` that is about `1.6e-11 beta`. For a general free
-//! cell the residual bounds the error only up to the condition number of the
-//! operator, which is larger than 1, so the solver does not resolve the sign
-//! of such a difference either. Decide it by the cutoff, which is stated and
-//! deterministic, not by rounding. A coarser `tol` raises the cutoff in
-//! proportion. A multi-cell enclosed pocket has the same exact potential, but
-//! its error bound carries the inverse of the pocket's own operator, so the
-//! guarantee above is stated for single-cell pockets. Larger ones are
-//! covered only as far as the factor `c` reaches.
+//! **Re-derivation, finite mode (#178, option (a) of the issue).** Two
+//! things change. First, a free cell's right-hand side is
+//! `b_j = c_j s_j / h^2`, since the face to a pinned neighbour carries the
+//! free cell's own coefficient; a grown cell next to a conductor carries
+//! `c_j = ratio`, hence the weighted `beta`. Second, a pocket's faces to
+//! grown cells are free-free faces with coefficient `2 ratio / (1 + ratio)`,
+//! so the pocket's diagonal is only bounded below,
+//! `d_i >= m_i f / h^2` with `f = min(1, 2 ratio / (1 + ratio))` (`f = 1`
+//! for `ratio >= 1`). The pocket's row reads
+//! `sum_j g_ij (u_i - u_j) = -r_i` (`g_ij` the face coefficients over
+//! `h^2`, pinned `u_j` at their voltages), so the pocket's offset from the
+//! `g`-weighted mean of its neighbours obeys
+//! `|u_i - sum_j g_ij u_j / d_i| <= |r| / d_i <= tol beta / f`. When every
+//! neighbour sits at one potential (a pocket in the origin conductor, or in
+//! the ideal limit) that offset is the field times `h / w`, `w` the face
+//! weight of the field in "Lattice form" (1 to a pinned neighbour, at most 2
+//! to a grown one, which the factor `c` covers), and the cutoff is the bound
+//! times `c`, plus the same rounding term. When the neighbours are
+//! grown free cells at different potentials the pocket's field is small but
+//! real, and the cutoff decides it the same stated way. The unit tests check
+//! the bound on single-cell pockets at `ratio` 1, 10, 1e3 and 1e6.
+//!
+//! **What it costs.** A cell whose true potential differs from its
+//! neighbours by no more than `c (tol beta + (k + 1) eps V_max) / f` is
+//! dropped too. At the default `tol = 1e-12` that is about `1.6e-11 beta`.
+//! For a general free cell the residual bounds the error only up to the
+//! condition number of the operator, which is larger than 1, so the solver
+//! does not resolve the sign of such a difference either. Decide it by the
+//! cutoff, which is stated and deterministic, not by rounding. A coarser
+//! `tol` raises the cutoff in proportion. A multi-cell enclosed pocket has
+//! the same exact potential in ideal mode, but its error bound carries the
+//! inverse of the pocket's own operator, so the guarantee above is stated
+//! for single-cell pockets. Larger ones are covered only as far as the
+//! factor `c` reaches. In finite mode the weighted `beta` is larger than the
+//! ideal one by up to the factor `ratio` (the grown cells next to the origin
+//! carry `ratio v_origin` in `b`): at `ratio = 1e6` the cutoff is about
+//! `1e6` times the ideal one, a few `1e-5 V / h` per volt of bias on the
+//! test grids. That is real loss of resolution, not caution: the solver's
+//! stop is relative to that `|b|`, so dielectric potentials are resolved
+//! only to `tol beta` as well. Candidate fields far above it are unaffected;
+//! a pocket inside a high-ratio channel, whose true field falls as
+//! `1 / ratio`, drops below it, which is the ideal limit's behaviour.
+//!
+//! # Path resistance (a curator's definition, not from a paper)
+//!
+//! In finite mode a contact formed by grown cell `c` records the resistance
+//!
+//! `R = n_path h / (sigma_ch h^2)`,
+//!
+//! with `n_path` the number of grown cells on the parent chain from `c` back
+//! to the origin conductor, `c` included: each cell a resistor
+//! `h / (sigma_ch h^2)` in series (series resistance, **\[textbook\]**),
+//! with cross-section `h^2` also in 2-D (`nz = 1`, a slab one cell thick).
+//! The interface half-cells at the two ends are not counted. This is the
+//! resistance of one tree path, **not** the network resistance between the
+//! two conductors: by Rayleigh's monotonicity law (P. G. Doyle and
+//! J. L. Snell, *Random Walks and Electric Networks* (Math. Assoc. America,
+//! 1984), **\[textbook\]**, not re-read for this module) adding the rest of
+//! the grown cluster and the dielectric in parallel can only lower the
+//! resistance, so `R` is an **upper bound** on it. The definition is the
+//! issue curator's (#178). No published formula for this quantity was
+//! found, so it is **\[unchecked\]** as to any paper. A contact the origin
+//! conductor already has at step 0 has `n_path = 0` and `R = 0`.
+//!
+//! # Terminal charge and energy (ideal mode, definitions)
+//!
+//! With a permittivity `eps` set ([`DbmOptions::permittivity`]), each solve
+//! of an ideal-mode run yields the terminal charge of conductor `k`,
+//!
+//! `Q_k = eps sum over faces (cell i in k, free neighbour j) of (u_i - u_j) h`,
+//!
+//! the flux of `eps grad u` through each face of area `h^2` at centre
+//! distance `h`, with the stencil's face rule (coefficient 1, the free
+//! cell's). The grown cells count as part of the origin conductor. A face
+//! between two pinned cells is not in the solve and carries nothing. This
+//! is Gauss's law on the lattice, **\[textbook\]** (J. D. Jackson,
+//! *Classical Electrodynamics*, 3rd ed. (Wiley, 1999), section 1.11, not
+//! re-read for this module). With no source and no-flux outer faces,
+//! `sum_k Q_k = 0` up to the solver's residual. The energy is
+//! `W = 1/2 sum_k V_k Q_k` (Jackson, section 1.11, **\[textbook\]**;
+//! independent of the potential reference because `sum_k Q_k = 0`).
+//!
+//! In finite mode `Q_k` would be a steady terminal current, not a charge, so
+//! charges, energy and their budgets are refused there with a typed error.
 //!
 //! # Blocks reused (`CLAUDE.md`, "a block is designed once")
 //!
 //! - The per-step solve is [`crate::numerics::stencil::solve`], warm-started
 //!   from the previous step's potential (`docs/design/m7-growth.md`
-//!   section 2). No growth-local solver exists.
+//!   section 2). The finite channel is a coefficient vector on that same
+//!   solver ("One owner", item 1). No growth-local solver exists, and
+//!   [`crate::fieldmap`]'s conducting solve is not used.
 //! - The draw of step `k` (counted from 0) is the first
 //!   [`crate::rng::uniform`] of [`crate::rng::stream`]`(seed, sample, k)`
 //!   (note section 3: address `(seed, sample, step)`, no generator state
@@ -112,17 +248,26 @@
 //!
 //! # Stopping
 //!
-//! Checked after each step, in this order: [`StopReason::Contact`] when the
-//! new cell shares a face with a conductor of the stop set,
-//! [`StopReason::StepLimit`] when `max_steps` cells have grown. Before a step,
-//! [`StopReason::NoCandidate`] when no candidate qualifies. A contact on the
-//! step that also reaches `max_steps` reports `Contact`.
+//! At the start of each step, after that step's solve:
+//! [`StopReason::ChargeBudget`] when `|Q_origin|` reaches the charge budget,
+//! then [`StopReason::EnergyBudget`] when `W` reaches the energy budget,
+//! then [`StopReason::NoCandidate`] when no candidate qualifies. After each
+//! step, in this order: [`StopReason::Contact`] when the new cell shares a
+//! face with a conductor of the stop set, [`StopReason::StepLimit`] when
+//! `max_steps` cells have grown. A contact on the step that also reaches
+//! `max_steps` reports `Contact`. The state after the last permitted cell
+//! is not solved, so a budget crossed only by that cell reports
+//! `StepLimit`. The budget rule (when it is evaluated, `|Q_origin|` and `W`
+//! as the measures) is the issue curator's choice (#178); the "stop at a set
+//! charge or energy" criterion comes from the M7 tracker (#59), not from a
+//! paper.
 //!
 //! # Determinism
 //!
-//! A run is single-threaded and a pure function of `(seed, sample, spec)`:
-//! the stencil solver runs sequentially in a fixed order and every draw is
-//! addressed by its step. Parallelism across samples (through
+//! A run is single-threaded and a pure function of
+//! `(seed, sample, spec, options)`: the stencil solver runs sequentially in
+//! a fixed order, every post-processing sum runs in cell-index order, and
+//! every draw is addressed by its step. Parallelism across samples (through
 //! [`crate::rng::run_samples`]) therefore gives bit-identical records on any
 //! thread count.
 
@@ -138,6 +283,14 @@ pub const VOLTAGE_UNIT: &str = "V";
 pub const FIELD_UNIT: &str = "V/m";
 /// Unit label required of the growth exponent `eta`.
 pub const EXPONENT_UNIT: &str = "1";
+/// Unit label required of a conductivity (channel or dielectric).
+pub const CONDUCTIVITY_UNIT: &str = "S/m";
+/// Unit label required of the charge budget.
+pub const CHARGE_UNIT: &str = "C";
+/// Unit label required of the energy budget.
+pub const ENERGY_UNIT: &str = "J";
+/// Unit label required of the permittivity.
+pub const PERMITTIVITY_UNIT: &str = "F/m";
 
 /// Why a growth run was refused or failed.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -191,6 +344,30 @@ pub enum DbmError {
     WrongUnit(UnitMismatch),
     /// The per-step stencil solve failed.
     Stencil(StencilError),
+    /// A channel or dielectric conductivity is not positive and finite.
+    InvalidConductivity(f64),
+    /// The ratio `sigma_ch / sigma_d` overflows or underflows (it must be
+    /// positive and finite).
+    ConductivityRatioOutOfRange(f64),
+    /// The permittivity is not positive and finite.
+    NonPositivePermittivity(f64),
+    /// A charge or energy budget is not positive and finite.
+    NonPositiveBudget(f64),
+    /// A charge or energy budget was set with [`Channel::Finite`], where the
+    /// terminal flux is a current, not a charge.
+    BudgetNeedsIdealPath,
+    /// A charge or energy budget was set without a permittivity.
+    BudgetNeedsPermittivity,
+    /// A permittivity was set with [`Channel::Finite`] (terminal charge is
+    /// defined in ideal mode only).
+    PermittivityNeedsIdealPath,
+    /// A grown set given to [`candidate_fields`] names a cell outside the
+    /// grid, in a conductor or twice, or a cell not face-connected to the
+    /// origin through the set.
+    InvalidGrownSet {
+        /// The first offending cell, in the order given.
+        cell: u32,
+    },
 }
 
 impl fmt::Display for DbmError {
@@ -228,6 +405,30 @@ impl fmt::Display for DbmError {
                 m.name, m.found, m.expected
             ),
             Self::Stencil(e) => write!(f, "field solve: {e}"),
+            Self::InvalidConductivity(s) => {
+                write!(f, "conductivity {s} S/m must be positive and finite")
+            }
+            Self::ConductivityRatioOutOfRange(r) => write!(
+                f,
+                "conductivity ratio {r} must be positive and finite"
+            ),
+            Self::NonPositivePermittivity(e) => {
+                write!(f, "permittivity {e} F/m must be positive and finite")
+            }
+            Self::NonPositiveBudget(b) => write!(f, "budget {b} must be positive and finite"),
+            Self::BudgetNeedsIdealPath => {
+                f.write_str("a charge or energy budget needs Channel::Ideal")
+            }
+            Self::BudgetNeedsPermittivity => {
+                f.write_str("a charge or energy budget needs a permittivity")
+            }
+            Self::PermittivityNeedsIdealPath => {
+                f.write_str("terminal charge (permittivity) needs Channel::Ideal")
+            }
+            Self::InvalidGrownSet { cell } => write!(
+                f,
+                "grown cell {cell} is outside the grid, in a conductor, repeated or not connected to the origin"
+            ),
         }
     }
 }
@@ -266,7 +467,8 @@ pub enum StopSet {
     Only(Vec<usize>),
 }
 
-/// The inputs of one growth run, apart from `(seed, sample)`.
+/// The inputs of one growth run, apart from `(seed, sample)` and the
+/// slice-2 [`DbmOptions`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct DbmSpec {
     /// The cell grid; its spacing `h` (m) turns potential differences into
@@ -289,6 +491,48 @@ pub struct DbmSpec {
     pub solver: Settings,
 }
 
+/// How the grown path conducts (module documentation, "Lattice form").
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Channel {
+    /// Grown cells are pinned at the origin's voltage (slice 1).
+    #[default]
+    Ideal,
+    /// Grown cells are free cells of conductivity `channel` in a dielectric
+    /// of conductivity `dielectric`, both unit [`CONDUCTIVITY_UNIT`],
+    /// positive and finite. No default for either.
+    Finite {
+        /// The channel conductivity `sigma_ch`.
+        channel: Parameter,
+        /// The dielectric conductivity `sigma_d`.
+        dielectric: Parameter,
+    },
+}
+
+/// Charge and energy limits of an ideal-mode run (module documentation,
+/// "Stopping"). Each is positive and finite when set; `None` is no limit.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Budget {
+    /// The limit on `|Q_origin|`, unit [`CHARGE_UNIT`].
+    pub charge: Option<Parameter>,
+    /// The limit on `W`, unit [`ENERGY_UNIT`].
+    pub energy: Option<Parameter>,
+}
+
+/// The slice-2 inputs of a run. The default (an ideal path, no budget, no
+/// permittivity) is slice 1, and [`run`] uses it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct DbmOptions {
+    /// How the grown path conducts.
+    pub channel: Channel,
+    /// Charge and energy limits; they need [`Channel::Ideal`] and a
+    /// permittivity.
+    pub budget: Budget,
+    /// The permittivity `eps`, unit [`PERMITTIVITY_UNIT`], positive and
+    /// finite, or `None`. When set (ideal mode only) the record carries the
+    /// terminal charges and the energy.
+    pub permittivity: Option<Parameter>,
+}
+
 /// Why a run ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopReason {
@@ -299,6 +543,10 @@ pub enum StopReason {
     /// No candidate cell had a field above the cutoff `E_cut` (module
     /// documentation, "Field cutoff") and at or above the threshold.
     NoCandidate,
+    /// `|Q_origin|` reached the charge budget.
+    ChargeBudget,
+    /// The energy `W` reached the energy budget.
+    EnergyBudget,
 }
 
 /// A conductor the path touched, and the step it was first touched.
@@ -326,18 +574,40 @@ pub struct DbmRecord {
     /// Every conductor touched, with the step it was first touched, ordered
     /// by `(step, conductor)`. Conductors outside the stop set appear too.
     pub contacts: Vec<Contact>,
+    /// `(conductor, R in ohm)` for every contact, aligned with `contacts`,
+    /// in finite mode (module documentation, "Path resistance": an upper
+    /// bound, not the network resistance). Empty in ideal mode.
+    pub path_resistance: Vec<(u32, f64)>,
+    /// The terminal charge `Q_k` (C) of every conductor, indexed like
+    /// [`DbmSpec::conductors`], from the run's last solve. Empty unless the
+    /// run is in ideal mode with a permittivity and at least one solve ran.
+    pub terminal_charge: Vec<f64>,
+    /// The energy `W` (J) from the run's last solve; `None` exactly when
+    /// `terminal_charge` is empty.
+    pub energy: Option<f64>,
 }
 
-/// The checked spec, as the loop uses it.
+/// The channel mode, checked.
+#[derive(Clone, Copy)]
+enum Mode {
+    Ideal,
+    Finite { ratio: f64, sigma: f64 },
+}
+
+/// The checked spec and options, as the loop uses them.
 struct Checked {
     owner: Vec<Option<usize>>,
     voltages: Vec<f64>,
     stops: Vec<bool>,
     eta: f64,
     threshold: Option<f64>,
+    mode: Mode,
+    permittivity: Option<f64>,
+    charge_budget: Option<f64>,
+    energy_budget: Option<f64>,
 }
 
-fn check(spec: &DbmSpec) -> Result<Checked, DbmError> {
+fn check(spec: &DbmSpec, options: &DbmOptions) -> Result<Checked, DbmError> {
     let n = spec.grid.cell_count();
     if u32::try_from(n).is_err() {
         return Err(DbmError::GridTooLarge { cells: n });
@@ -403,12 +673,74 @@ fn check(spec: &DbmSpec) -> Result<Checked, DbmError> {
     if spec.max_steps == 0 {
         return Err(DbmError::ZeroMaxSteps);
     }
+
+    let mode = match options.channel {
+        Channel::Ideal => Mode::Ideal,
+        Channel::Finite {
+            channel,
+            dielectric,
+        } => {
+            let sigma = channel.expect_unit("channel conductivity", CONDUCTIVITY_UNIT)?;
+            let sigma_d = dielectric.expect_unit("dielectric conductivity", CONDUCTIVITY_UNIT)?;
+            for s in [sigma, sigma_d] {
+                if !(s.is_finite() && s > 0.0) {
+                    return Err(DbmError::InvalidConductivity(s));
+                }
+            }
+            let ratio = sigma / sigma_d;
+            if !(ratio.is_finite() && ratio > 0.0) {
+                return Err(DbmError::ConductivityRatioOutOfRange(ratio));
+            }
+            Mode::Finite { ratio, sigma }
+        }
+    };
+    let permittivity = match options.permittivity {
+        None => None,
+        Some(p) => {
+            let e = p.expect_unit("permittivity", PERMITTIVITY_UNIT)?;
+            if !(e.is_finite() && e > 0.0) {
+                return Err(DbmError::NonPositivePermittivity(e));
+            }
+            Some(e)
+        }
+    };
+    let budget = |p: Option<Parameter>, name, unit| -> Result<Option<f64>, DbmError> {
+        match p {
+            None => Ok(None),
+            Some(p) => {
+                let b = p.expect_unit(name, unit)?;
+                if b.is_finite() && b > 0.0 {
+                    Ok(Some(b))
+                } else {
+                    Err(DbmError::NonPositiveBudget(b))
+                }
+            }
+        }
+    };
+    let charge_budget = budget(options.budget.charge, "charge budget", CHARGE_UNIT)?;
+    let energy_budget = budget(options.budget.energy, "energy budget", ENERGY_UNIT)?;
+    let any_budget = charge_budget.is_some() || energy_budget.is_some();
+    if let Mode::Finite { .. } = mode {
+        if any_budget {
+            return Err(DbmError::BudgetNeedsIdealPath);
+        }
+        if permittivity.is_some() {
+            return Err(DbmError::PermittivityNeedsIdealPath);
+        }
+    }
+    if any_budget && permittivity.is_none() {
+        return Err(DbmError::BudgetNeedsPermittivity);
+    }
     Ok(Checked {
         owner,
         voltages,
         stops,
         eta,
         threshold,
+        mode,
+        permittivity,
+        charge_budget,
+        energy_budget,
     })
 }
 
@@ -446,13 +778,17 @@ fn touch(
 /// cutoff"). A numerical choice, not physics.
 pub const CUTOFF_FACTOR: f64 = 16.0;
 
-/// The field cutoff `E_cut = c (tol beta + (k + 1) eps V_max) / h` of one
-/// step (module documentation, "Field cutoff"), with
-/// `beta = sqrt(sum_j (sum_{pinned faces of j} V)^2)` over the free cells
-/// `j`, summed sequentially in cell-index order.
+/// The field cutoff `E_cut = c (tol beta + (k + 1) eps V_max) / (f h)` of
+/// one step (module documentation, "Field cutoff"), with
+/// `beta = sqrt(sum_j (c_j sum_{pinned faces of j} V)^2)` over the free
+/// cells `j`, summed sequentially in cell-index order, and `f` the face
+/// floor. With every `c_j = 1` and `f = 1` each operation is exact in the
+/// extra factors, so the result is slice 1's bit for bit.
 fn field_cutoff(
     grid: &Grid,
     pinned: &[Option<f64>],
+    coefficient: &[f64],
+    face_floor: f64,
     v_max: f64,
     tolerance: f64,
     iterations: usize,
@@ -468,13 +804,229 @@ fn field_cutoff(
                 s += v;
             }
         }
+        let s = coefficient[j] * s;
         beta2 += s * s;
     }
     let rounding = (iterations as f64 + 1.0) * f64::EPSILON * v_max;
-    CUTOFF_FACTOR * (tolerance * beta2.sqrt() + rounding) / grid.spacing()
+    CUTOFF_FACTOR * (tolerance * beta2.sqrt() + rounding) / (face_floor * grid.spacing())
 }
 
-/// One DBM growth run: a pure function of `(seed, sample, spec)`.
+/// `min(1, 2 ratio / (1 + ratio))`: the smallest face coefficient a pocket
+/// can have to a grown or pinned neighbour (1 in ideal mode).
+fn face_floor(mode: Mode) -> f64 {
+    match mode {
+        Mode::Ideal => 1.0,
+        Mode::Finite { ratio, .. } => (2.0 * ratio / (1.0 + ratio)).min(1.0),
+    }
+}
+
+/// No parent recorded.
+const NO_PARENT: usize = usize::MAX;
+
+/// The growing state: pinned set, grown set, coefficients and parents.
+struct Lattice {
+    pinned: Vec<Option<f64>>,
+    in_path: Vec<bool>,
+    coefficient: Vec<f64>,
+    source: Vec<f64>,
+    parent: Vec<usize>,
+}
+
+impl Lattice {
+    fn new(checked: &Checked, origin: usize) -> Self {
+        let n = checked.owner.len();
+        Self {
+            pinned: checked
+                .owner
+                .iter()
+                .map(|o| o.map(|k| checked.voltages[k]))
+                .collect(),
+            // In the grown set: the origin's cells and every grown cell.
+            in_path: checked.owner.iter().map(|&o| o == Some(origin)).collect(),
+            coefficient: vec![1.0; n],
+            source: vec![0.0; n],
+            parent: vec![NO_PARENT; n],
+        }
+    }
+
+    /// Adds `cell` to the grown set.
+    fn grow(&mut self, cell: usize, parent: usize, mode: Mode, v_origin: f64) {
+        match mode {
+            Mode::Ideal => self.pinned[cell] = Some(v_origin),
+            Mode::Finite { ratio, .. } => self.coefficient[cell] = ratio,
+        }
+        self.in_path[cell] = true;
+        self.parent[cell] = parent;
+    }
+
+    /// The number of grown cells on the parent chain from grown cell `cell`
+    /// back to the origin conductor, `cell` included.
+    fn n_path(&self, owner: &[Option<usize>], cell: usize) -> u32 {
+        let mut count = 0_u32;
+        let mut c = cell;
+        // Each parent was in the grown set before its child, so the chain
+        // ends on an origin-conductor cell.
+        while owner[c].is_none() {
+            count += 1;
+            c = self.parent[c];
+        }
+        count
+    }
+}
+
+/// One candidate: its cell, field and parent.
+#[derive(Clone, Copy)]
+struct Candidate {
+    cell: usize,
+    field: f64,
+    parent: usize,
+}
+
+/// The solved potential of one step and its largest candidate field.
+struct Scored {
+    potential: Vec<f64>,
+    e_max: f64,
+}
+
+/// Solves the potential of the current state and fills `candidates` with
+/// the cells above the cutoff and the threshold, in ascending cell index.
+fn score(
+    grid: &Grid,
+    checked: &Checked,
+    lattice: &Lattice,
+    initial: Option<&[f64]>,
+    settings: Settings,
+    candidates: &mut Vec<Candidate>,
+) -> Result<Scored, DbmError> {
+    let n = grid.cell_count();
+    let h = grid.spacing();
+    let v_max = checked.voltages.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let solution = stencil::solve(
+        grid,
+        &Problem {
+            coefficient: &lattice.coefficient,
+            shift: None,
+            source: &lattice.source,
+            pinned: &lattice.pinned,
+        },
+        initial,
+        settings,
+    )?;
+    let e_cut = field_cutoff(
+        grid,
+        &lattice.pinned,
+        &lattice.coefficient,
+        face_floor(checked.mode),
+        v_max,
+        settings.tolerance,
+        solution.iterations,
+    );
+    let u = solution.values;
+
+    candidates.clear();
+    let mut e_max = 0.0_f64;
+    for i in 0..n {
+        if lattice.pinned[i].is_some() || lattice.in_path[i] {
+            continue;
+        }
+        let mut e = None::<f64>;
+        let mut parent = NO_PARENT;
+        for j in grid.neighbours(i) {
+            if lattice.in_path[j] {
+                let ej = match checked.mode {
+                    Mode::Ideal => (u[i] - u[j]).abs() / h,
+                    // The stencil's face coefficient over the candidate's
+                    // own (1): 2 c_j / (1 + c_j) to a grown free cell, 1 to
+                    // a pinned one.
+                    Mode::Finite { .. } => {
+                        let w = if lattice.pinned[j].is_some() {
+                            1.0
+                        } else {
+                            let cj = lattice.coefficient[j];
+                            2.0 * cj / (1.0 + cj)
+                        };
+                        w * (u[i] - u[j]).abs() / h
+                    }
+                };
+                match e {
+                    None => {
+                        e = Some(ej);
+                        parent = j;
+                    }
+                    Some(m) => {
+                        if ej > m || (ej == m && j < parent) {
+                            parent = j;
+                        }
+                        e = Some(m.max(ej));
+                    }
+                }
+            }
+        }
+        let Some(e) = e else { continue };
+        if e > e_cut && checked.threshold.is_none_or(|ec| e >= ec) {
+            e_max = e_max.max(e);
+            candidates.push(Candidate {
+                cell: i,
+                field: e,
+                parent,
+            });
+        }
+    }
+    Ok(Scored {
+        potential: u,
+        e_max,
+    })
+}
+
+/// The terminal charges `Q_k` (module documentation, "Terminal charge and
+/// energy") of an ideal-mode state, summed in cell-index order, and the
+/// energy `W = 1/2 sum_k V_k Q_k`.
+fn terminal_charges(
+    grid: &Grid,
+    checked: &Checked,
+    lattice: &Lattice,
+    origin: usize,
+    u: &[f64],
+    eps: f64,
+) -> (Vec<f64>, f64) {
+    let mut q = vec![0.0_f64; checked.voltages.len()];
+    for i in 0..grid.cell_count() {
+        if lattice.pinned[i].is_none() {
+            continue;
+        }
+        let k = if lattice.in_path[i] {
+            origin
+        } else {
+            checked.owner[i].expect("an ideal-mode pinned cell is grown or in a conductor")
+        };
+        for j in grid.neighbours(i) {
+            if lattice.pinned[j].is_none() {
+                q[k] += u[i] - u[j];
+            }
+        }
+    }
+    let scale = eps * grid.spacing();
+    for qk in &mut q {
+        *qk *= scale;
+    }
+    let w = 0.5
+        * checked
+            .voltages
+            .iter()
+            .zip(&q)
+            .map(|(v, qk)| v * qk)
+            .sum::<f64>();
+    (q, w)
+}
+
+/// The path resistance `n_path h / (sigma_ch h^2)` (module documentation,
+/// "Path resistance").
+fn path_resistance(n_path: u32, h: f64, sigma: f64) -> f64 {
+    f64::from(n_path) * h / (sigma * h * h)
+}
+
+/// One DBM growth run with the slice-1 defaults: an ideal path, no budget,
+/// no permittivity. Equal to [`run_with`] with [`DbmOptions::default`].
 ///
 /// See the module documentation for the model, the stopping rules and the
 /// record. Step `k` (counted from 0) draws the first uniform of
@@ -494,30 +1046,50 @@ fn field_cutoff(
 /// the grid, a negative `eta` or threshold, a wrong unit, `max_steps = 0`),
 /// and [`DbmError::Stencil`] if a per-step solve fails.
 pub fn run(spec: &DbmSpec, seed: u64, sample: u32) -> Result<DbmRecord, DbmError> {
-    let checked = check(spec)?;
+    run_with(spec, &DbmOptions::default(), seed, sample)
+}
+
+/// One DBM growth run: a pure function of `(seed, sample, spec, options)`.
+///
+/// As [`run`], with the channel mode, budgets and permittivity of
+/// `options` (module documentation, "Lattice form", "Path resistance",
+/// "Terminal charge and energy" and "Stopping").
+///
+/// # Errors
+///
+/// Those of [`run`], and for `options`: a wrong unit label,
+/// [`DbmError::InvalidConductivity`],
+/// [`DbmError::ConductivityRatioOutOfRange`],
+/// [`DbmError::NonPositivePermittivity`], [`DbmError::NonPositiveBudget`],
+/// [`DbmError::BudgetNeedsIdealPath`], [`DbmError::BudgetNeedsPermittivity`]
+/// and [`DbmError::PermittivityNeedsIdealPath`].
+pub fn run_with(
+    spec: &DbmSpec,
+    options: &DbmOptions,
+    seed: u64,
+    sample: u32,
+) -> Result<DbmRecord, DbmError> {
+    let checked = check(spec, options)?;
     let grid = &spec.grid;
     let n = grid.cell_count();
     let h = grid.spacing();
     let origin = spec.origin;
     let v_origin = checked.voltages[origin];
-    let v_max = checked.voltages.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+    let finite_sigma = match checked.mode {
+        Mode::Ideal => None,
+        Mode::Finite { sigma, .. } => Some(sigma),
+    };
 
-    let mut pinned: Vec<Option<f64>> = checked
-        .owner
-        .iter()
-        .map(|o| o.map(|k| checked.voltages[k]))
-        .collect();
-    // In the grown set: the origin's cells and every grown cell.
-    let mut in_path: Vec<bool> = checked.owner.iter().map(|&o| o == Some(origin)).collect();
-    let coefficient = vec![1.0; n];
-    let source = vec![0.0; n];
-
+    let mut lattice = Lattice::new(&checked, origin);
     let mut record = DbmRecord {
         stop: StopReason::StepLimit,
         steps: 0,
         grown: Vec::new(),
         chosen_field: Vec::new(),
         contacts: Vec::new(),
+        path_resistance: Vec::new(),
+        terminal_charge: Vec::new(),
+        energy: None,
     };
     let mut first_touch = vec![false; spec.conductors.len()];
 
@@ -537,51 +1109,45 @@ pub fn run(spec: &DbmSpec, seed: u64, sample: u32) -> Result<DbmRecord, DbmError
         }
     }
     record.contacts.sort_by_key(|c| c.conductor);
+    if let Some(sigma) = finite_sigma {
+        for c in &record.contacts {
+            record
+                .path_resistance
+                .push((c.conductor, path_resistance(0, h, sigma)));
+        }
+    }
     if stop {
         record.stop = StopReason::Contact;
         return Ok(record);
     }
 
     let mut potential: Option<Vec<f64>> = None;
-    let mut candidates: Vec<(usize, f64)> = Vec::new();
+    let mut candidates: Vec<Candidate> = Vec::new();
     for k in 0..spec.max_steps {
-        let solution = stencil::solve(
+        let Scored {
+            potential: u,
+            e_max,
+        } = score(
             grid,
-            &Problem {
-                coefficient: &coefficient,
-                shift: None,
-                source: &source,
-                pinned: &pinned,
-            },
+            &checked,
+            &lattice,
             potential.as_deref(),
             spec.solver,
+            &mut candidates,
         )?;
-        let e_cut = field_cutoff(
-            grid,
-            &pinned,
-            v_max,
-            spec.solver.tolerance,
-            solution.iterations,
-        );
-        let u = solution.values;
 
-        candidates.clear();
-        let mut e_max = 0.0_f64;
-        for i in 0..n {
-            if pinned[i].is_some() {
-                continue;
+        if let Some(eps) = checked.permittivity {
+            let (q, w) = terminal_charges(grid, &checked, &lattice, origin, &u, eps);
+            let q_origin = q[origin].abs();
+            record.terminal_charge = q;
+            record.energy = Some(w);
+            if checked.charge_budget.is_some_and(|b| q_origin >= b) {
+                record.stop = StopReason::ChargeBudget;
+                return Ok(record);
             }
-            let mut e = None::<f64>;
-            for j in grid.neighbours(i) {
-                if in_path[j] {
-                    let ej = (u[i] - u[j]).abs() / h;
-                    e = Some(e.map_or(ej, |m| m.max(ej)));
-                }
-            }
-            let Some(e) = e else { continue };
-            if e > e_cut && checked.threshold.is_none_or(|ec| e >= ec) {
-                e_max = e_max.max(e);
-                candidates.push((i, e));
+            if checked.energy_budget.is_some_and(|b| w >= b) {
+                record.stop = StopReason::EnergyBudget;
+                return Ok(record);
             }
         }
         if candidates.is_empty() {
@@ -591,33 +1157,34 @@ pub fn run(spec: &DbmSpec, seed: u64, sample: u32) -> Result<DbmRecord, DbmError
 
         // (E / E_max)^eta: the strongest candidate weighs exactly 1.
         let weight = |e: f64| (e / e_max).powf(checked.eta);
-        let total: f64 = candidates.iter().map(|&(_, e)| weight(e)).sum();
+        let total: f64 = candidates.iter().map(|c| weight(c.field)).sum();
         let target = rng::uniform(&mut rng::stream(seed, sample, k)) * total;
         let mut chosen = None;
         let mut cumulative = 0.0;
-        for &(i, e) in &candidates {
-            let w = weight(e);
+        for c in &candidates {
+            let w = weight(c.field);
             cumulative += w;
             if cumulative > target {
-                chosen = Some((i, e));
+                chosen = Some(*c);
                 break;
             }
             if w > 0.0 {
                 // Fallback if rounding leaves the target at the very top.
-                chosen = Some((i, e));
+                chosen = Some(*c);
             }
         }
-        let (cell, field) = chosen.expect("the strongest candidate has weight 1");
+        let chosen = chosen.expect("the strongest candidate has weight 1");
+        let cell = chosen.cell;
 
-        pinned[cell] = Some(v_origin);
-        in_path[cell] = true;
+        lattice.grow(cell, chosen.parent, checked.mode, v_origin);
         // cell < n <= u32::MAX (checked).
         record.grown.push(cell as u32);
-        record.chosen_field.push(field);
+        record.chosen_field.push(chosen.field);
         record.steps = k + 1;
         potential = Some(u);
 
-        if touch(
+        let start = record.contacts.len();
+        let stop = touch(
             grid,
             &checked,
             origin,
@@ -625,7 +1192,14 @@ pub fn run(spec: &DbmSpec, seed: u64, sample: u32) -> Result<DbmRecord, DbmError
             record.steps,
             &mut first_touch,
             &mut record.contacts,
-        ) {
+        );
+        if let Some(sigma) = finite_sigma {
+            let r = path_resistance(lattice.n_path(&checked.owner, cell), h, sigma);
+            for c in &record.contacts[start..] {
+                record.path_resistance.push((c.conductor, r));
+            }
+        }
+        if stop {
             record.stop = StopReason::Contact;
             return Ok(record);
         }
@@ -634,13 +1208,73 @@ pub fn run(spec: &DbmSpec, seed: u64, sample: u32) -> Result<DbmRecord, DbmError
     Ok(record)
 }
 
+/// The candidates and their fields `(cell, E in V/m)`, in ascending cell
+/// index, for a given grown set: the code [`run_with`] runs at the start of
+/// a step, on a cold-started solve. Lets tests compare the two channel modes
+/// on identical, forced paths.
+///
+/// `grown` lists cells outside every conductor, each once, whose union with
+/// the origin conductor is face-connected. Its order does not matter.
+///
+/// # Errors
+///
+/// Those of [`run_with`] for `spec` and `options`, and
+/// [`DbmError::InvalidGrownSet`] for an invalid `grown`.
+pub fn candidate_fields(
+    spec: &DbmSpec,
+    options: &DbmOptions,
+    grown: &[u32],
+) -> Result<Vec<(u32, f64)>, DbmError> {
+    let checked = check(spec, options)?;
+    let grid = &spec.grid;
+    let n = grid.cell_count();
+    let origin = spec.origin;
+    let v_origin = checked.voltages[origin];
+    let mut lattice = Lattice::new(&checked, origin);
+
+    let mut listed = vec![false; n];
+    for &cell in grown {
+        let i = cell as usize;
+        if i >= n || checked.owner[i].is_some() || listed[i] {
+            return Err(DbmError::InvalidGrownSet { cell });
+        }
+        listed[i] = true;
+    }
+    // Face-connectivity to the origin, by a breadth-first search over the
+    // origin's cells and the listed cells.
+    let mut reached: Vec<bool> = lattice.in_path.clone();
+    let mut queue: Vec<usize> = (0..n).filter(|&i| reached[i]).collect();
+    while let Some(i) = queue.pop() {
+        for j in grid.neighbours(i) {
+            if listed[j] && !reached[j] {
+                reached[j] = true;
+                queue.push(j);
+            }
+        }
+    }
+    if let Some(&cell) = grown.iter().find(|&&c| !reached[c as usize]) {
+        return Err(DbmError::InvalidGrownSet { cell });
+    }
+    for &cell in grown {
+        lattice.grow(cell as usize, NO_PARENT, checked.mode, v_origin);
+    }
+
+    let mut candidates = Vec::new();
+    score(grid, &checked, &lattice, None, spec.solver, &mut candidates)?;
+    // cell < n <= u32::MAX (checked).
+    Ok(candidates
+        .into_iter()
+        .map(|c| (c.cell as u32, c.field))
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::parameter::Source;
 
     // Test inputs only, all assumed (`docs/data-provenance.md`, "dbm test
-    // inputs").
+    // inputs" and "dbm slice-2 test inputs").
     fn volts(v: f64) -> Parameter {
         Parameter::new(v, VOLTAGE_UNIT, Source::Assumed, None)
     }
@@ -687,6 +1321,8 @@ mod tests {
             let want = 1.0 / (5 - k) as f64 / h;
             assert!((e - want).abs() < 1e-9 * want, "step {k}: {e} vs {want}");
         }
+        assert!(rec.path_resistance.is_empty());
+        assert!(rec.terminal_charge.is_empty() && rec.energy.is_none());
     }
 
     #[test]
@@ -694,5 +1330,216 @@ mod tests {
         let mut spec = line_spec(4);
         spec.eta = Parameter::new(1.0, "V", Source::Assumed, None);
         assert!(matches!(run(&spec, 0, 0), Err(DbmError::WrongUnit(_))));
+    }
+
+    fn finite(ratio: f64) -> DbmOptions {
+        DbmOptions {
+            channel: Channel::Finite {
+                channel: Parameter::new(ratio * 1e-6, CONDUCTIVITY_UNIT, Source::Assumed, None),
+                dielectric: Parameter::new(1e-6, CONDUCTIVITY_UNIT, Source::Assumed, None),
+            },
+            ..DbmOptions::default()
+        }
+    }
+
+    /// 9 x 9 grid, `h` = 1 nm. Origin (1 V): the 8-cell ring around (2, 2)
+    /// with a pocket at (2, 2), and a grown path (4..=6, 2) leaving it;
+    /// counter-electrode (0 V): the row `y = 8`.
+    fn pocket_in_origin() -> (DbmSpec, Vec<u32>, usize) {
+        let grid = Grid::new(9, 9, 1, 1e-9).unwrap();
+        let at = |x, y| grid.index(x, y, 0).unwrap();
+        let mut ring = Vec::new();
+        for y in 1..=3 {
+            for x in 1..=3 {
+                if (x, y) != (2, 2) {
+                    ring.push(at(x, y) as u32);
+                }
+            }
+        }
+        let plate = (0..9).map(|x| at(x, 8) as u32).collect();
+        let mut spec = line_spec(4);
+        spec.grid = grid;
+        spec.conductors = vec![
+            Conductor {
+                cells: ring,
+                voltage: volts(1.0),
+            },
+            Conductor {
+                cells: plate,
+                voltage: volts(0.0),
+            },
+        ];
+        let grown = (4..=6).map(|x| at(x, 2) as u32).collect();
+        (spec, grown, at(2, 2))
+    }
+
+    /// 9 x 9 grid: origin (1 V) at (1, 4); grown (2, 4) and the 8-cell ring
+    /// around (4, 4), so the pocket (4, 4) has four grown free neighbours;
+    /// counter-electrode (0 V): the row `y = 8`.
+    fn pocket_in_channel() -> (DbmSpec, Vec<u32>, usize) {
+        let grid = Grid::new(9, 9, 1, 1e-9).unwrap();
+        let at = |x, y| grid.index(x, y, 0).unwrap();
+        let mut grown = vec![at(2, 4) as u32];
+        for y in 3..=5 {
+            for x in 3..=5 {
+                if (x, y) != (4, 4) {
+                    grown.push(at(x, y) as u32);
+                }
+            }
+        }
+        let plate = (0..9).map(|x| at(x, 8) as u32).collect();
+        let mut spec = line_spec(4);
+        spec.grid = grid;
+        spec.conductors = vec![
+            Conductor {
+                cells: vec![at(1, 4) as u32],
+                voltage: volts(1.0),
+            },
+            Conductor {
+                cells: plate,
+                voltage: volts(0.0),
+            },
+        ];
+        (spec, grown, at(4, 4))
+    }
+
+    /// Solves `grown` in `options`' mode and returns the lattice, the
+    /// solution and the cutoff (with and without the factor `c`).
+    fn solve_state(
+        spec: &DbmSpec,
+        options: &DbmOptions,
+        grown: &[u32],
+    ) -> (Lattice, stencil::Solution, f64, f64) {
+        let checked = check(spec, options).unwrap();
+        let mut lattice = Lattice::new(&checked, spec.origin);
+        for &c in grown {
+            lattice.grow(c as usize, NO_PARENT, checked.mode, 1.0);
+        }
+        let sol = stencil::solve(
+            &spec.grid,
+            &Problem {
+                coefficient: &lattice.coefficient,
+                shift: None,
+                source: &lattice.source,
+                pinned: &lattice.pinned,
+            },
+            None,
+            spec.solver,
+        )
+        .unwrap();
+        let e_cut = field_cutoff(
+            &spec.grid,
+            &lattice.pinned,
+            &lattice.coefficient,
+            face_floor(checked.mode),
+            1.0,
+            spec.solver.tolerance,
+            sol.iterations,
+        );
+        (lattice, sol, e_cut, e_cut / CUTOFF_FACTOR)
+    }
+
+    const RATIOS: [f64; 4] = [1.0, 10.0, 1e3, 1e6];
+
+    #[test]
+    fn a_pocket_in_the_origin_stays_below_the_finite_cutoff() {
+        // Every face of the pocket is pinned at 1 V: its exact field is
+        // zero at every ratio, and the derived bound (without c) holds.
+        let (spec, grown, pocket) = pocket_in_origin();
+        let h = spec.grid.spacing();
+        let ideal = solve_state(&spec, &DbmOptions::default(), &grown).2;
+        for ratio in RATIOS {
+            let options = finite(ratio);
+            let (_, sol, e_cut, bound) = solve_state(&spec, &options, &grown);
+            assert!(sol.iterations < spec.solver.max_iterations);
+            let e = (sol.values[pocket] - 1.0).abs() / h;
+            assert!(e <= bound, "ratio {ratio}: E = {e}, bound {bound}");
+            let cands = candidate_fields(&spec, &options, &grown).unwrap();
+            assert!(
+                cands.iter().all(|&(c, _)| c as usize != pocket),
+                "ratio {ratio}: the pocket is a candidate"
+            );
+            // The cost: the cutoff grows with the ratio (weighted beta).
+            if ratio > 1.0 {
+                assert!(e_cut > ideal, "ratio {ratio}: {e_cut} vs ideal {ideal}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_pocket_in_the_channel_obeys_the_residual_bound() {
+        // Four grown free neighbours: the pocket's offset from their
+        // face-weighted mean is bounded by tol beta / f (+ rounding).
+        let (spec, grown, pocket) = pocket_in_channel();
+        let h = spec.grid.spacing();
+        for ratio in RATIOS {
+            let options = finite(ratio);
+            let (lattice, sol, _, bound) = solve_state(&spec, &options, &grown);
+            assert!(sol.iterations < spec.solver.max_iterations);
+            let u = &sol.values;
+            let (mut d, mut mean) = (0.0, 0.0);
+            for j in spec.grid.neighbours(pocket) {
+                let cj = lattice.coefficient[j];
+                let g = 2.0 * cj / (1.0 + cj);
+                d += g;
+                mean += g * u[j];
+            }
+            let offset = (u[pocket] - mean / d).abs() / h;
+            assert!(offset <= bound, "ratio {ratio}: {offset} vs {bound}");
+        }
+    }
+
+    #[test]
+    fn ideal_cutoff_is_slice_1_bit_for_bit() {
+        // With unit coefficients and f = 1 the generalised cutoff equals
+        // slice 1's formula.
+        let (spec, grown, _) = pocket_in_origin();
+        let (lattice, sol, e_cut, _) = solve_state(&spec, &DbmOptions::default(), &grown);
+        let mut beta2 = 0.0_f64;
+        for (j, p) in lattice.pinned.iter().enumerate() {
+            if p.is_some() {
+                continue;
+            }
+            let mut s = 0.0_f64;
+            for k in spec.grid.neighbours(j) {
+                if let Some(v) = lattice.pinned[k] {
+                    s += v;
+                }
+            }
+            beta2 += s * s;
+        }
+        let rounding = (sol.iterations as f64 + 1.0) * f64::EPSILON * 1.0;
+        let slice1 =
+            CUTOFF_FACTOR * (spec.solver.tolerance * beta2.sqrt() + rounding) / spec.grid.spacing();
+        assert_eq!(e_cut.to_bits(), slice1.to_bits());
+    }
+
+    #[test]
+    fn grown_sets_are_validated() {
+        let (spec, grown, pocket) = pocket_in_origin();
+        let o = DbmOptions::default();
+        assert!(candidate_fields(&spec, &o, &grown).is_ok());
+        // Not connected: (6, 2) without (4, 2) and (5, 2).
+        let lone = grown[2];
+        assert_eq!(
+            candidate_fields(&spec, &o, &[lone]),
+            Err(DbmError::InvalidGrownSet { cell: lone })
+        );
+        // In a conductor, repeated, outside the grid.
+        assert_eq!(
+            candidate_fields(&spec, &o, &[1 + 9]),
+            Err(DbmError::InvalidGrownSet { cell: 10 })
+        );
+        let twice = [grown[0], grown[0]];
+        assert_eq!(
+            candidate_fields(&spec, &o, &twice),
+            Err(DbmError::InvalidGrownSet { cell: grown[0] })
+        );
+        assert_eq!(
+            candidate_fields(&spec, &o, &[81]),
+            Err(DbmError::InvalidGrownSet { cell: 81 })
+        );
+        // The pocket itself is a free cell touching the origin: valid.
+        assert!(candidate_fields(&spec, &o, &[pocket as u32]).is_ok());
     }
 }

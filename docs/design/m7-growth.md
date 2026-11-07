@@ -256,6 +256,44 @@ provenance row when it first gets a value.**
   term bounds rounding (Higham 2002, §2.2, **[textbook]**). `c` is a safety
   factor about one decade above the bound. The derivation, and what the
   cutoff costs, are in the `dbm` module documentation.
+- **Finite channel, budgets and the finite-mode cutoff (added with #178).**
+  - *Channel.* In finite mode grown cells are free stencil cells with
+    coefficient `ratio = σ_ch / σ_d`; dielectric cells keep 1 and every
+    conductor stays pinned (§2, "One owner", item 1; `numerics::stencil`
+    unchanged). A candidate's field is the stencil's face flux over the
+    candidate's own coefficient, `w |u_i − u_j| / h` with
+    `w = 2 ratio / (1 + ratio)` to a grown cell and 1 to a pinned one, so it
+    is slice 1's field wherever the neighbour is pinned.
+  - *Large-ratio limit.* The finite fields converge as `ratio` grows (about
+    as `1 / ratio`) but not to the ideal mode's: the ideal path holds its
+    potential at the cell centres, the finite limit fills the grown cells to
+    their faces, half a cell closer to every candidate. On a 15 × 15 test
+    with a 3-cell path the largest relative difference is 0.28 and does not
+    shrink with `ratio`. Reconciling the two conventions is left open.
+  - *Cutoff.* Re-derived (the issue's option (a)), not restricted: the
+    same form, with `β` weighted by each free cell's coefficient (a grown
+    cell next to a conductor carries `ratio` in `b`) and divided by the
+    diagonal floor `f = min(1, 2 ratio / (1 + ratio))`. A single-cell
+    pocket's offset from the face-weighted mean of its neighbours is at most
+    `tol β / f`; the bound is tested at `ratio` 1, 10, 1e3 and 1e6. Cost:
+    the cutoff grows up to about `ratio` times the ideal one, because the
+    solver's relative stop is against that larger `|b|`. Ideal mode keeps
+    slice 1's cutoff bit for bit.
+  - *Path resistance* (finite mode, the issue curator's definition):
+    `n_path h / (σ_ch h²)` along the parent chain of the contacting cell,
+    cross-section `h²` also in 2-D. Series resistors **[textbook]**; by
+    Rayleigh monotonicity (Doyle and Snell 1984, **[textbook]**, not
+    re-read) an upper bound on the network resistance.
+  - *Charge and energy* (ideal mode with a permittivity, the curator's
+    definitions): `Q_k = ε Σ (u_i − u_j) h` over the faces of conductor `k`
+    to free cells, the grown set counted with the origin, and
+    `W = ½ Σ V_k Q_k` (Gauss's law, Jackson §1.11, **[textbook]**, not
+    re-read). A budget stops the run at the start of a step, after its
+    solve, when `|Q_origin|` or `W` reaches it; the state after the last
+    permitted cell is not solved. Budgets and charges are refused in finite
+    mode, where the terminal flux is a current. No paper source was read for
+    any of these (Wiesmann and Zeller 1986 stays **[abstract]**; Pietronero
+    and Wiesmann 1984 and the Kupershtokh streamer models **[unchecked]**).
 
 Rejected: building an anisotropic or time-dependent growth law (a rate per
 cell) now. The roadmap needs the published model first, and a rate law is
