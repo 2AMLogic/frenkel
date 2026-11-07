@@ -114,7 +114,7 @@
 //! [`crate::thermal::coupling`]). Cell `i` then reads the stress's drive with
 //! [`Drive::temperature`] replaced by `T_i`; the stress's own temperature is
 //! not read except as the reference `T_ref` below. Design:
-//! `docs/design/m2-kinetics.md`, section 5.4. Three cases, chosen once, in
+//! `docs/design/m2-kinetics.md`, section 5.4. The cases are chosen once, in
 //! [`Problem::with_temperatures`], never silently:
 //!
 //! - **Uniform** (every `T_i` equal): the clock is the uniform rate at that
@@ -146,10 +146,54 @@
 //!   breakpoint `H_i += r_i Δt` (Gibson and Bruck's rescaling applied to
 //!   every cell). This costs `K` rate evaluations and a sort of the cells
 //!   that fire per segment, and three `K`-long arrays per sample.
-//! - A `General` law under a non-uniform field with a ramp or a
-//!   state-dependent stress would change every cell's rate at every instant
-//!   or every event. That is refused with
-//!   [`IntegratorError::NonUniformTemperature`], not approximated.
+//! - **Per-cell time change** (issue #173), a `General` law under a stress
+//!   that is not piecewise constant (a ramp) and not state-dependent
+//!   ([`Path::PerCellTimeChange`]): cell `i` is an inhomogeneous Poisson
+//!   process with rate `r_i(t) = rate(drive(t) at T_i)` and fires at the
+//!   `τ_i` solving `Γ_i(τ_i) = E_i`, `Γ_i(t) = ∫₀ᵗ r_i` (the random time
+//!   change of the separable path, one cell at a time). Each `Γ_i` is the
+//!   same composite Gauss–Legendre integral as the separable path's, and
+//!   each root is found by the same bracket search and bisection. Events
+//!   are the order of `(τ_i, i)`.
+//!
+//!   Solving every cell costs `K` root solves per sample, so the cells are
+//!   solved lazily, in increasing `E_i`, behind a bound: the cells are put
+//!   into [`BOUND_BINS`] bins of equal width in `T`, and the envelope rate
+//!   of bin `b` is `ĝ_b(t) = max(rate at the bin's lowest T, rate at its
+//!   highest T) · (1 + BOUND_RATE_SLACK)`. **Assumption:** at every drive
+//!   of the stress, every cell's rate lies between the rates at its bin's
+//!   lowest and highest temperature; a rate monotone in `T` (either way)
+//!   at each drive is enough. Then `r_i ≤ ĝ_b` at every quadrature node,
+//!   so `Γ_i(t) ≤ Γ̂_b(t)` on the same nodes for every cell of the bin.
+//!   The earliest solved firing time `τ` is final once every bin's next
+//!   unsolved cell has `E > Γ̂_b(τ (1 + BOUND_TIME_SLACK))`: no unsolved
+//!   cell can fire before it. Under the assumption the result is the one a
+//!   sweep of all `K` cells gives, bit for bit (tested), and the cells
+//!   solved are about those with `E_i ≤ Γ̂_b(t_BD)` in their bin. A NaN
+//!   envelope never closes a bin.
+//!
+//!   **Why it holds for the thermochemical E model**, the only shipped
+//!   `General` law: for a fixed field, `rate = λ_ref exp(C − ΔH(E)/(k_B T))`
+//!   with `C` independent of `T`, which is monotone in `T` for every
+//!   `T > 0` (rising for `ΔH(E) > 0`, falling for `ΔH(E) < 0`). The
+//!   envelope is taken separately at each quadrature node, so a sign flip
+//!   of `ΔH(E)` part-way through a ramp is harmless: at each node the rate
+//!   is monotone, only the direction changes.
+//!
+//!   **What is checked:** [`Problem::with_temperatures`] checks the
+//!   assumption once, at the drives at `t = 0`, at every breakpoint (both
+//!   limits) and at a finite end time, for every cell against its own bin's
+//!   endpoint rates; if it fails there the bound is not used and every cell
+//!   is solved ([`Problem::early_exit`] is `false`). This is a spot check,
+//!   a necessary condition and not a proof. A third-party `General` law
+//!   (the trait default) relies on it: one that passes at the checked
+//!   drives but breaks the envelope at a drive in between gets a silently
+//!   wrong result (an opt-in declaration on the law is issue #183). Design
+//!   note section 5.4 gives the measured cost.
+//! - A `General` law under a non-uniform field with a state-dependent
+//!   stress would change every cell's rate at every event. That is refused
+//!   with [`IntegratorError::NonUniformTemperature`], not approximated
+//!   (a lagged refresh is issue #180).
 //!
 //! Validity is checked with the lowest and the highest `T_i` in place of the
 //! drive's temperature (the laws are monotone in `T` between them), at the
@@ -255,6 +299,26 @@ const MAX_BISECTIONS: usize = 200;
 /// Cap on the halving or doubling steps of the bracket search; `2^±2100`
 /// spans every positive finite `f64`.
 const MAX_BRACKET_STEPS: usize = 2100;
+
+/// Temperature bins of the early-exit bound on [`Path::PerCellTimeChange`]
+/// (module documentation, "Per-cell temperature"). More bins give a
+/// tighter bound for a wide temperature range at the cost of one envelope
+/// integral per bin per final event. Numerical parameter, `assumed`
+/// (`docs/data-provenance.md`); it changes the cost, never the result.
+pub const BOUND_BINS: usize = 16;
+
+/// Relative inflation of the envelope rate of a bound bin, so that a rate
+/// at an inner temperature that rounds a few ulp above the envelope is
+/// still bounded. Numerical parameter, `assumed`
+/// (`docs/data-provenance.md`); a larger value only costs root solves.
+pub const BOUND_RATE_SLACK: f64 = 1.0e-12;
+
+/// Relative margin on the candidate time when testing the bound: a root is
+/// found to within `2 · TIME_REL_TOL` of itself (the bracket's upper end is
+/// at most twice the root), so an unsolved cell that cannot fire before
+/// `τ (1 + 4 · TIME_REL_TOL)` has a solved time above `τ`. Numerical
+/// parameter, `assumed` (`docs/data-provenance.md`).
+pub const BOUND_TIME_SLACK: f64 = 4.0 * TIME_REL_TOL;
 
 /// The unit-exponential variate `E = -ln(1 - u)` of `cell` in `sample` of the
 /// run `seed`, from the first uniform draw of `rng::stream(seed, sample,
@@ -434,6 +498,11 @@ pub enum Path {
     /// scaling under a non-uniform temperature (module documentation,
     /// "Per-cell temperature").
     PerCellHazards,
+    /// One random time change `Γ_i(τ_i) = E_i` per cell, for a law without
+    /// a temperature scaling under a non-uniform temperature and a stress
+    /// that is not piecewise constant (a ramp); module documentation,
+    /// "Per-cell temperature" (issue #173).
+    PerCellTimeChange,
 }
 
 /// Why a [`Problem`] or a [`run`] was refused.
@@ -476,9 +545,10 @@ pub enum IntegratorError {
         temperature: f64,
     },
     /// The law declares no temperature scaling, the temperature is not
-    /// uniform, and the stress is state-dependent or not piecewise
-    /// constant, so every cell's rate would change at every event or
-    /// instant. Not approximated (module documentation).
+    /// uniform, and the stress is state-dependent, so every cell's rate
+    /// would change at every event. Not approximated (module
+    /// documentation). A ramp is no longer refused
+    /// ([`Path::PerCellTimeChange`], issue #173).
     NonUniformTemperature,
     /// The field map does not have one entry per lattice cell.
     FieldCount {
@@ -546,7 +616,7 @@ impl fmt::Display for IntegratorError {
             ),
             Self::NonUniformTemperature => f.write_str(
                 "a law without a temperature scaling under a non-uniform temperature needs a \
-                 piecewise-constant stress that is not state-dependent",
+                 stress that is not state-dependent",
             ),
             Self::FieldCount { expected, found } => {
                 write!(f, "{found} fields for {expected} cells")
@@ -599,6 +669,10 @@ struct Thermal<'a> {
     /// `None` otherwise. Every weight was checked to be a positive finite
     /// `f64` in [`Problem::with_temperatures`].
     weighted: Option<TemperatureScaling>,
+    /// [`Path::PerCellTimeChange`] only: the law passed the monotonicity
+    /// check of [`Problem::with_temperatures`], so the early-exit bound is
+    /// used. `false` on every other path.
+    early_exit: bool,
 }
 
 impl fmt::Debug for Thermal<'_> {
@@ -609,6 +683,7 @@ impl fmt::Debug for Thermal<'_> {
             .field("min", &self.min)
             .field("max", &self.max)
             .field("weighted", &self.weighted)
+            .field("early_exit", &self.early_exit)
             .finish()
     }
 }
@@ -755,8 +830,11 @@ impl<'a> Problem<'a> {
 
     /// Gives every cell its own static temperature, K, one entry per lattice
     /// cell in lattice order, and picks the case of the module documentation
-    /// ("Per-cell temperature"): uniform, weighted shared clock, or
-    /// [`Path::PerCellHazards`].
+    /// ("Per-cell temperature"): uniform, weighted shared clock,
+    /// [`Path::PerCellHazards`] (piecewise-constant stress) or
+    /// [`Path::PerCellTimeChange`] (a ramp). For the last it also checks the
+    /// assumption of the early-exit bound ([`Problem::early_exit`]), which
+    /// costs one rate evaluation per cell per checked drive, once.
     ///
     /// The reference `T_ref` of the weighted clock is the stress's
     /// temperature at `t = 0`; for a uniform field it is the field's value.
@@ -795,6 +873,7 @@ impl<'a> Problem<'a> {
             min,
             max,
             weighted: None,
+            early_exit: false,
         };
         if min != max {
             let reference = self.stress.drive_at(0.0, &[]).temperature;
@@ -807,10 +886,16 @@ impl<'a> Problem<'a> {
             thermal.reference = reference;
             let scaling = self.law.temperature_scaling();
             if scaling == TemperatureScaling::General {
-                if self.stress.is_state_dependent() || !self.stress.is_piecewise_constant() {
+                if self.stress.is_state_dependent() {
                     return Err(IntegratorError::NonUniformTemperature);
                 }
-                self.path = Path::PerCellHazards;
+                if self.stress.is_piecewise_constant() {
+                    self.path = Path::PerCellHazards;
+                } else {
+                    self.path = Path::PerCellTimeChange;
+                    thermal.early_exit =
+                        envelope_holds(self.law, self.stress, temperatures, min, max, BOUND_BINS);
+                }
             } else {
                 let mut all_one = true;
                 for (i, &t) in temperatures.iter().enumerate() {
@@ -1018,9 +1103,10 @@ impl<'a> Problem<'a> {
 
     /// The weights `h_i = h_E,i · h_T,i` of the weighted shared clock, in
     /// cell order, or `None` when there are none (no field, uniform fields,
-    /// every weight `1`, or [`Path::PerCellHazards`]). A diagnostic: it
-    /// allocates on each call, while the integrator computes the same values
-    /// by the same function inside each key.
+    /// every weight `1`, [`Path::PerCellHazards`] or
+    /// [`Path::PerCellTimeChange`]). A diagnostic: it allocates on each
+    /// call, while the integrator computes the same values by the same
+    /// function inside each key.
     #[must_use]
     pub fn weights(&self) -> Option<Vec<f64>> {
         self.is_weighted().then(|| {
@@ -1028,6 +1114,26 @@ impl<'a> Problem<'a> {
                 .map(|c| self.weight(c))
                 .collect()
         })
+    }
+
+    /// True if [`Path::PerCellTimeChange`] solves the cells lazily behind the
+    /// early-exit bound (module documentation, "Per-cell temperature"):
+    /// on every drive checked, every cell's rate was found between the rates
+    /// at the lowest and the highest temperature of its own bound bin.
+    /// `false` on every other path, and when the check failed, in which case
+    /// every cell's root is solved.
+    ///
+    /// The check is a spot check at those drives (`t = 0`, the breakpoints
+    /// and a finite end time), a necessary condition and not a proof. The
+    /// results equal those of solving every cell, bit for bit, when the
+    /// envelope holds at **every** drive of the stress. For the shipped
+    /// `General` law, [`crate::kinetics::thermochemical_e::ThermochemicalE`],
+    /// it does (module documentation); a third-party
+    /// [`TemperatureScaling::General`] law that passes the spot check but is
+    /// not monotone in `T` at some drive in between gets a wrong result.
+    #[must_use]
+    pub fn early_exit(&self) -> bool {
+        self.thermal.is_some_and(|t| t.early_exit)
     }
 
     /// Uses the closed form `gamma(t) = ∫₀ᵗ rate(drive(t')) dt'` instead of
@@ -1508,6 +1614,21 @@ fn integrate_sample<V: Fn(u32) -> f64>(
                 events,
             );
         }
+        Path::PerCellTimeChange => {
+            let th = thermal.expect("the per-cell path is set with a temperature field");
+            per_cell_time_change(
+                stress,
+                law,
+                th.temperatures,
+                th.early_exit.then_some(BOUND_BINS),
+                gl,
+                &variates,
+                &mut detector,
+                &mut report,
+                &mut result,
+                events,
+            );
+        }
     }
     result.out_of_range = report.found;
     result
@@ -1594,6 +1715,261 @@ fn per_cell_hazards<V: Fn(u32) -> f64>(
         q += j * dt;
         t = barrier;
     }
+}
+
+/// The bin of the early-exit bound that holds a cell at temperature `t`:
+/// `bins` bins of equal width in `T` from `min` to `max`. The setup check
+/// ([`envelope_holds`]) and the integrator ([`per_cell_time_change`]) both
+/// use this one function, so they see the same bins.
+fn bound_bin(t: f64, min: f64, max: f64, bins: usize) -> usize {
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )]
+    let b = ((t - min) / (max - min) * bins as f64) as usize;
+    b.min(bins - 1)
+}
+
+/// The setup check of the early-exit bound of [`Path::PerCellTimeChange`]
+/// with `bins` bins: for every drive checked, every cell's rate lies between
+/// the rates at the lowest and the highest temperature of **its own bin**
+/// (the property the bin's envelope `ĝ_b` relies on; a rate that only lies
+/// between the rates at the global extremes is not enough once there is
+/// more than one bin). The drives checked are those at `t = 0`, at every
+/// positive breakpoint (both limits) and at a finite end time. A rate that
+/// is not finite, or a comparison with NaN, fails the check.
+///
+/// This is a **spot check** at those drives, a necessary condition and not
+/// a proof: the bound also needs the envelope to hold at every quadrature
+/// node in between, which a law has to deliver itself (module
+/// documentation, "Per-cell temperature").
+fn envelope_holds(
+    law: &dyn GenerationRate,
+    stress: &dyn Stress,
+    temperatures: &[f64],
+    min: f64,
+    max: f64,
+    bins: usize,
+) -> bool {
+    let end = stress.end_time();
+    let mut drives = vec![stress.drive(0.0, 0)];
+    for &b in stress.breakpoints().iter().filter(|&&b| b > 0.0 && b < end) {
+        drives.extend([stress.drive_before(b, 0), stress.drive(b, 0)]);
+    }
+    if end.is_finite() {
+        drives.extend([stress.drive_before(end, 0), stress.drive(end, 0)]);
+    }
+    // Each bin's lowest and highest cell temperature, as the integrator
+    // builds them.
+    let bins = bins.max(1);
+    let mut edges = vec![(f64::INFINITY, 0.0_f64); bins];
+    for &t in temperatures {
+        let e = &mut edges[bound_bin(t, min, max, bins)];
+        *e = (e.0.min(t), e.1.max(t));
+    }
+    drives.iter().all(|d| {
+        let at = |temperature: f64| law.rate(&Drive { temperature, ..*d });
+        let limits: Vec<Option<(f64, f64)>> = edges
+            .iter()
+            .map(|&(t_lo, t_hi)| {
+                if t_lo > t_hi {
+                    return Some((0.0, 0.0)); // an empty bin holds no cell
+                }
+                let (a, b) = (at(t_lo), at(t_hi));
+                (a.is_finite() && b.is_finite()).then(|| (a.min(b), a.max(b)))
+            })
+            .collect();
+        temperatures.iter().all(|&t| {
+            let Some((lo, hi)) = limits[bound_bin(t, min, max, bins)] else {
+                return false;
+            };
+            let r = at(t);
+            r >= lo && r <= hi
+        })
+    })
+}
+
+/// A solved firing time on [`Path::PerCellTimeChange`], ordered by
+/// `(time, cell)` with [`f64::total_cmp`].
+#[derive(Clone, Copy, PartialEq)]
+struct Firing(f64, u32);
+
+impl Eq for Firing {}
+
+impl PartialOrd for Firing {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Firing {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0.total_cmp(&other.0).then(self.1.cmp(&other.1))
+    }
+}
+
+/// One temperature bin of the early-exit bound: its cells in `(E, cell)`
+/// order, the next unsolved one, its lowest and highest temperature, and
+/// the last `Γ̂_b` evaluated (time, value).
+struct Bin {
+    cells: Vec<(f64, u32)>,
+    next: usize,
+    t_lo: f64,
+    t_hi: f64,
+    cached: Option<(f64, f64)>,
+}
+
+/// [`Path::PerCellTimeChange`]: the random time change `Γ_i(τ_i) = E_i`
+/// of every cell, solved lazily behind the early-exit bound with `bins`
+/// temperature bins when `bins` is `Some` (at least 1), and for every cell
+/// when it is `None` (module documentation, "Per-cell temperature"). The
+/// result does not depend on `bins` as long as the envelope assumption holds
+/// for that bin count at every drive (the public path checks it, by spot
+/// check, for [`BOUND_BINS`] only). Returns the number of root solves, the
+/// cost the bound saves (design note section 5.4).
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn per_cell_time_change<V: Fn(u32) -> f64>(
+    stress: &dyn Stress,
+    law: &dyn GenerationRate,
+    temperatures: &[f64],
+    bins: Option<usize>,
+    gl: &GaussLegendre,
+    variates: &V,
+    detector: &mut Detector,
+    report: &mut Report,
+    result: &mut SampleResult,
+    mut events: Option<&mut Vec<Event>>,
+) -> usize {
+    let breakpoints = stress.breakpoints();
+    let end = stress.end_time();
+    let has_current = stress.drive_at(0.0, &[]).current_density.is_some();
+    let cell_count = u32::try_from(temperatures.len()).expect("lattice cells fit u32");
+    let rate_at = |t: f64, temperature: f64| {
+        law.rate(&Drive {
+            temperature,
+            ..stress.drive(t, 0)
+        })
+    };
+    report.check(&stress.drive(0.0, 0));
+
+    // Bins of equal width in T, from the coldest to the hottest; each keeps
+    // its cells in (E, cell) order. Without the bound one bin holds all.
+    let (min, max) = temperatures
+        .iter()
+        .fold((f64::INFINITY, 0.0_f64), |(lo, hi), &t| {
+            (lo.min(t), hi.max(t))
+        });
+    let early_exit = bins.is_some();
+    let bins_wanted = bins.unwrap_or(1).max(1);
+    let bin_of = |t: f64| bound_bin(t, min, max, bins_wanted);
+    let mut bins: Vec<Bin> = (0..bins_wanted)
+        .map(|_| Bin {
+            cells: Vec::new(),
+            next: 0,
+            t_lo: f64::INFINITY,
+            t_hi: 0.0,
+            cached: None,
+        })
+        .collect();
+    // Filled straight from the variates and sorted per bin, so no second
+    // K-long copy is held.
+    for (cell, &t) in (0..cell_count).zip(temperatures) {
+        let bin = &mut bins[bin_of(t)];
+        bin.cells.push((variates(cell), cell));
+        bin.t_lo = bin.t_lo.min(t);
+        bin.t_hi = bin.t_hi.max(t);
+    }
+    bins.retain(|b| !b.cells.is_empty());
+    for bin in &mut bins {
+        bin.cells
+            .sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    }
+
+    let mut heap: std::collections::BinaryHeap<std::cmp::Reverse<Firing>> =
+        std::collections::BinaryHeap::new();
+    let mut solves = 0_usize;
+    let mut n = 0_u32;
+    let mut t_bd = None;
+    loop {
+        // Solve cells until the earliest solved time is final: no unsolved
+        // cell of any bin can fire before it (or, with none solved, before
+        // the end of the stress). Bins are tried from the hottest down.
+        loop {
+            let horizon = heap
+                .peek()
+                .map_or(end, |f| f.0 .0 * (1.0 + BOUND_TIME_SLACK));
+            let pending = bins.iter_mut().rev().find_map(|bin| {
+                let &(e, cell) = bin.cells.get(bin.next)?;
+                let open = !early_exit || !horizon.is_finite() || {
+                    let bound = match bin.cached {
+                        Some((at, v)) if at.to_bits() == horizon.to_bits() => v,
+                        _ => {
+                            let (lo, hi) = (bin.t_lo, bin.t_hi);
+                            let v = integrate(gl, breakpoints, horizon, |s| {
+                                rate_at(s, lo).max(rate_at(s, hi)) * (1.0 + BOUND_RATE_SLACK)
+                            });
+                            bin.cached = Some((horizon, v));
+                            v
+                        }
+                    };
+                    // Fail safe: only a definite `E > Γ̂_b` closes the
+                    // bin, so a NaN bound leaves the cell open (solved).
+                    e.partial_cmp(&bound) != Some(std::cmp::Ordering::Greater)
+                };
+                open.then(|| {
+                    bin.next += 1;
+                    (e, cell)
+                })
+            });
+            let Some((e, cell)) = pending else { break };
+            solves += 1;
+            let temperature = temperatures[cell as usize];
+            let gamma = |t: f64| integrate(gl, breakpoints, t, |s| rate_at(s, temperature));
+            if let Some(tau) = invert(gamma, rate_at(0.0, temperature), e, end) {
+                heap.push(std::cmp::Reverse(Firing(tau, cell)));
+            }
+        }
+        let Some(std::cmp::Reverse(Firing(tau, cell))) = heap.pop() else {
+            break;
+        };
+        n += 1;
+        if let Some(ev) = events.as_deref_mut() {
+            ev.push(Event { time: tau, cell });
+        }
+        if detector.add(cell) {
+            t_bd = Some(tau);
+            result.last_defect = Some(cell);
+            break;
+        }
+    }
+    result.defects = n;
+    // Validity at each breakpoint passed, at both limits, and at the stop
+    // time, as on the separable path.
+    let stop = t_bd.unwrap_or(end);
+    let mut check_both = |t: f64| {
+        let right = stress.drive(t, 0);
+        let left = stress.drive_before(t, 0);
+        if left != right {
+            report.check(&left);
+        }
+        report.check(&right);
+    };
+    for &b in breakpoints.iter().filter(|&&b| b > 0.0 && b < stop) {
+        check_both(b);
+    }
+    if stop.is_finite() {
+        check_both(stop);
+    }
+    if let Some(t) = t_bd {
+        result.t_bd = Some(t);
+        if has_current {
+            result.q_bd = Some(integrate(gl, breakpoints, t, |s| {
+                stress.drive(s, 0).current_density.unwrap_or(0.0)
+            }));
+        }
+    }
+    solves
 }
 
 fn gauss_legendre() -> GaussLegendre {
@@ -2038,5 +2414,193 @@ mod tests {
         let s = stress();
         let p = Problem::new(l, NeighbourRule::Face, &law, &s).unwrap();
         assert_eq!(run_sample(&p, 0, 0).stress_failure, None);
+    }
+
+    /// The thermochemical E test law of `tests/integrator_thermal.rs`
+    /// (`assumed`, `docs/data-provenance.md`).
+    fn thermochemical() -> crate::kinetics::thermochemical_e::ThermochemicalE {
+        let k = crate::constants::BOLTZMANN.value();
+        let a = |v: f64, u: &'static str| Parameter::new(v, u, Source::Assumed, None);
+        crate::kinetics::thermochemical_e::ThermochemicalE::new(
+            a(1.0, "1/s"),
+            a(5.0e8, "V/m"),
+            a(400.0, "K"),
+            a(k * 2.0e4, "J"),
+            a(k * 1.0e-6, "C m"),
+            a(1.0, "1"),
+        )
+        .unwrap()
+    }
+
+    /// A hot spot `T = 400 − 20 + spread / (1 + r²)` K around the lattice
+    /// centre, `r` in cells.
+    fn hot_spot(l: &Lattice, spread: f64) -> Vec<f64> {
+        let (nx, ny, nz) = l.dims();
+        let c = |n: u32| f64::from(n - 1) / 2.0;
+        (0..l.cell_count())
+            .map(|i| {
+                let (x, y, z) = l.coords(i);
+                let r2 = (f64::from(x) - c(nx)).powi(2)
+                    + (f64::from(y) - c(ny)).powi(2)
+                    + (f64::from(z) - c(nz)).powi(2);
+                380.0 + spread / (1.0 + r2)
+            })
+            .collect()
+    }
+
+    /// `E = e0 (1 + t / t0)`, `J = 1`: a ramp, not piecewise constant.
+    struct FieldRamp {
+        t0: f64,
+        end: f64,
+    }
+
+    impl Stress for FieldRamp {
+        fn drive(&self, t: f64, _: u32) -> Drive {
+            Drive::new(400.0)
+                .with_field(6.0e8 * (1.0 + t / self.t0))
+                .with_current_density(1.0)
+        }
+        fn is_piecewise_constant(&self) -> bool {
+            false
+        }
+        fn end_time(&self) -> f64 {
+            self.end
+        }
+    }
+
+    /// Runs one sample of the per-cell time change with `bins` (or a full
+    /// sweep) and returns the result, the events and the root solves.
+    fn per_cell_sample(
+        p: &Problem<'_>,
+        bins: Option<usize>,
+        sample: u32,
+    ) -> (SampleResult, Vec<Event>, usize) {
+        let th = p.thermal.unwrap();
+        let mut detector = Detector::new(p.lattice, p.rule);
+        let mut report = Report::new(p.law.validity(), &p.lattice, Some((th.min, th.max)), None);
+        let mut result = SampleResult {
+            sample,
+            t_bd: None,
+            q_bd: None,
+            defects: 0,
+            last_defect: None,
+            out_of_range: Vec::new(),
+            time_calibrated: false,
+            stress_failure: None,
+        };
+        let mut events = Vec::new();
+        let solves = per_cell_time_change(
+            p.stress,
+            p.law,
+            th.temperatures,
+            bins,
+            &gauss_legendre(),
+            &|c| variate(5, sample, c),
+            &mut detector,
+            &mut report,
+            &mut result,
+            Some(&mut events),
+        );
+        result.out_of_range = report.found;
+        (result, events, solves)
+    }
+
+    fn bits(r: &SampleResult, events: &[Event]) -> Vec<u64> {
+        let mut v = vec![
+            r.t_bd.map_or(u64::MAX, f64::to_bits),
+            r.q_bd.map_or(u64::MAX, f64::to_bits),
+            u64::from(r.defects),
+            r.last_defect.map_or(u64::MAX, u64::from),
+        ];
+        v.extend(
+            events
+                .iter()
+                .flat_map(|e| [e.time.to_bits(), u64::from(e.cell)]),
+        );
+        v
+    }
+
+    #[test]
+    fn per_cell_time_change_bound_is_bit_identical_to_the_full_sweep() {
+        let law = thermochemical();
+        for (l, spread, end) in [
+            (lattice(4, 3), 90.0, f64::INFINITY),
+            (lattice(6, 4), 90.0, f64::INFINITY),
+            (lattice(6, 4), 10.0, f64::INFINITY),
+            (lattice(6, 4), 90.0, 2.0e-3),
+        ] {
+            let temps = hot_spot(&l, spread);
+            let ramp = FieldRamp { t0: 1.0e-2, end };
+            let p = Problem::new(l, NeighbourRule::Face, &law, &ramp)
+                .unwrap()
+                .with_temperatures(&temps)
+                .unwrap();
+            assert_eq!(p.path(), Path::PerCellTimeChange);
+            assert!(p.early_exit());
+            for sample in 0..12 {
+                let (full, ef, n_full) = per_cell_sample(&p, None, sample);
+                assert_eq!(n_full, l.cell_count() as usize);
+                for bins in [1, 4, BOUND_BINS] {
+                    let (r, e, n) = per_cell_sample(&p, Some(bins), sample);
+                    assert_eq!(
+                        bits(&r, &e),
+                        bits(&full, &ef),
+                        "bins {bins}, sample {sample}"
+                    );
+                    assert_eq!(r.out_of_range, full.out_of_range);
+                    assert!(n <= n_full && n >= e.len());
+                }
+                // The public entry point takes the bound with BOUND_BINS.
+                let (r, e) = run_sample_with_events(&p, 5, sample);
+                assert_eq!(bits(&r, &e), bits(&full, &ef));
+            }
+        }
+    }
+
+    /// The cost measurement quoted in `docs/design/m2-kinetics.md` section
+    /// 5.4: root solves per sample with the bound (1 and `BOUND_BINS` bins)
+    /// against `K`, and the cells that fire. Run with
+    /// `cargo test --release -p frenkel --lib per_cell_time_change_cost -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "measurement, prints a table"]
+    #[allow(clippy::cast_precision_loss)]
+    fn per_cell_time_change_cost() {
+        let law = thermochemical();
+        for (side, layers) in [(8, 4), (16, 6), (32, 8)] {
+            let l = lattice(side, layers);
+            for spread in [10.0, 30.0, 90.0] {
+                let temps = hot_spot(&l, spread);
+                let ramp = FieldRamp {
+                    t0: 1.0e-2,
+                    end: f64::INFINITY,
+                };
+                let p = Problem::new(l, NeighbourRule::Face, &law, &ramp)
+                    .unwrap()
+                    .with_temperatures(&temps)
+                    .unwrap();
+                let samples = 8_u32;
+                let (mut fired, mut one, mut many) = (0, 0, 0);
+                let start = std::time::Instant::now();
+                for s in 0..samples {
+                    let (_, e, n) = per_cell_sample(&p, Some(BOUND_BINS), s);
+                    fired += e.len();
+                    many += n;
+                }
+                let per_solve = start.elapsed().as_secs_f64() / many as f64;
+                for s in 0..samples {
+                    one += per_cell_sample(&p, Some(1), s).2;
+                }
+                let k = f64::from(l.cell_count()) * f64::from(samples);
+                println!(
+                    "K {} spread {spread} K: fired/K {:.4}, solves/K 1 bin {:.4}, {} bins {:.4}, {:.1} us per solve",
+                    l.cell_count(),
+                    fired as f64 / k,
+                    one as f64 / k,
+                    BOUND_BINS,
+                    many as f64 / k,
+                    per_solve * 1e6,
+                );
+            }
+        }
     }
 }
