@@ -287,8 +287,26 @@ provenance row when it first gets a value.**
       below has the same root.
     - **No paper read so far settles which convention is right**: every
       candidate source stays **[abstract]** or **[unchecked]**.
-      Reconciling them is tracked in #187. It needs a stencil change or a
-      break in slice 1's bit identity, both outside #178.
+    - **Decision (2026-11-07, #187): keep the conventions as they are
+      (option 1), no code change.** Ideal mode stays the reference; finite
+      mode is compared only with finite mode; the mixed centre/face
+      convention inside finite mode and the `n_path + 1` resistance count
+      stay as documented, and move together if they ever move. Reason: the
+      decision needs a primary source, and none could be read. A search on
+      2026-11-07 reached bibliographic records, abstracts and citing papers
+      for Wiesmann and Zeller (1986) and Niemeyer, Pietronero and Wiesmann
+      (1984), but no full text of either, and nothing on the Kupershtokh
+      streamer models. No mark changes, and no equation or number was taken
+      from any of them. Options 2 and 3 are not chosen on physics grounds
+      alone: option 2 breaks slice 1's bit identity, and option 3 needs a
+      stencil change or a half-cell geometry shift that would also move the
+      `n_path + 1` count. **Revisit** when a full text is read: the
+      question is whether a source fixes where the channel's equipotential
+      sits relative to the lattice cell. A reconciliation test (finite
+      large-ratio limit against ideal, at `ratio <= 1e6`, with a tolerance
+      that is a stated function of `ratio`) belongs to that change, not to
+      this one. No data enters the tree, so `docs/data-provenance.md`
+      gets no row.
   - *Cutoff.* Re-derived (the issue's option (a)), not restricted: the
     same form, with `β` weighted by each free cell's coefficient (a grown
     cell next to a conductor carries `ratio` in `b`) and divided by the
@@ -361,7 +379,9 @@ records and abstracts only. Neither full text was read.
 | H. J. Wiesmann, H. R. Zeller, "A fractal model of dielectric breakdown and prebreakdown in solid dielectrics," *J. Appl. Phys.* 60, 1770 (1986) | **[abstract]** | Journal, volume, first page, year, DOI 10.1063/1.337219 and abstract (breakdown voltage; stable prebreakdown structures). Finite channel conductivity: **[unchecked]**. |
 
 Both are marked, not **[read]**, because no full text was available in this
-session. Per `CONTRIBUTING.md`, the implementation issue upgrades the mark
+session. A second search on 2026-11-07 (#187) again found only records,
+abstracts and citing papers; the marks are unchanged. The Kupershtokh
+streamer models stay **[unchecked]**. Per `CONTRIBUTING.md`, the implementation issue upgrades the mark
 before it uses a number from either paper, and takes no equation from an
 **[abstract]** source. They are **not** added to the roadmap's reading list
 (which is for verified citations), and the "about 1.7" target in M7's done-when

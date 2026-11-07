@@ -122,9 +122,11 @@
 //!   count ("Path resistance") has the same root.
 //! - **No paper read so far settles which convention is right.** Every
 //!   candidate source above stays **\[abstract\]** or **\[unchecked\]**.
-//!   Reconciling the conventions is tracked in issue #187; it needs a
-//!   stencil change or a break in slice 1's bit identity, both outside
-//!   issue #178.
+//!   Decision of 2026-11-07 (issue #187): keep the conventions as they are,
+//!   because no full text of a candidate source could be read. Changing
+//!   them needs a stencil change or a break in slice 1's bit identity, and
+//!   would move the `n_path + 1` count with it. See
+//!   `docs/design/m7-growth.md` §4.
 //!
 //! # Field cutoff (a numerical choice, not physics)
 //!
