@@ -434,18 +434,9 @@ fn fraction_ok(f: f64) -> Result<(), RatingError> {
     }
 }
 
-/// One segment of the shape: duration and signed bias at its start and end.
-#[derive(Debug, Clone, Copy)]
-struct Piece {
-    duration: f64,
-    v_start: f64,
-    v_end: f64,
-}
-
 /// A validated schedule shape.
 struct Shape<'a> {
     schedule: &'a Schedule,
-    pieces: Vec<Piece>,
     peak: f64,
 }
 
@@ -456,34 +447,29 @@ fn shape<'a>(
 ) -> Result<Shape<'a>, RatingError> {
     // Refuses floating entries, a conductor count other than two and a
     // sign change inside a segment.
-    ScheduledStress::new(schedule, oxide_thickness, temperature)?;
-    let mut pieces = Vec::with_capacity(schedule.segments().len());
+    let stress = ScheduledStress::new(schedule, oxide_thickness, temperature)?;
+    let ends = schedule.segment_ends();
     let mut peak = 0.0_f64;
-    for (segment, s) in schedule.segments().iter().enumerate() {
-        if !s.duration().is_finite() {
+    let mut start = 0.0_f64;
+    for (segment, &end) in ends.iter().enumerate() {
+        if !end.is_finite() {
             return Err(RatingError::OpenEnded { segment });
         }
-        let duration = s.duration();
-        let potential = |conductor: usize| match s.terminals()[conductor] {
-            Terminal::Driven { start, end } => Ok((start, end)),
-            Terminal::Ramping { start, rate } => Ok((start, start + rate * duration)),
-            Terminal::Floating => Err(ScheduleError::Floating { segment, conductor }),
+        // The bias is monotone inside a segment, so the larger magnitude is
+        // at one of its two ends. A boundary time belongs to the segment
+        // that starts there, so the end is read just inside.
+        let last = if segment + 1 == ends.len() {
+            end
+        } else {
+            end.next_down()
         };
-        let (a, b) = (potential(0)?, potential(1)?);
-        let piece = Piece {
-            duration,
-            v_start: a.0 - b.0,
-            v_end: a.1 - b.1,
-        };
-        peak = peak.max(piece.v_start.abs()).max(piece.v_end.abs());
-        pieces.push(piece);
+        peak = peak
+            .max(stress.bias(start).abs())
+            .max(stress.bias(last).abs());
+        start = end;
     }
     positive(peak, "schedule has no non-zero bias")?;
-    Ok(Shape {
-        schedule,
-        pieces,
-        peak,
-    })
+    Ok(Shape { schedule, peak })
 }
 
 /// `schedule` with every driven potential multiplied by `scale`.
@@ -517,27 +503,28 @@ fn scaled(schedule: &Schedule, scale: f64) -> Result<Schedule, ScheduleError> {
     Schedule::new(segments)
 }
 
+/// `Σ ∫ λ dt` over the segments of `stress`, in segment order: the rate at
+/// the bias [`ScheduledStress::bias`] gives, on [`SUBDIVISIONS`] equal
+/// sub-intervals per segment.
 fn quadrature_damage(
-    pieces: &[Piece],
-    scale: f64,
+    stress: &ScheduledStress,
+    segment_ends: &[f64],
     law: &dyn GenerationRate,
     rule: &GaussLegendre,
     oxide_thickness: f64,
     temperature: f64,
 ) -> f64 {
     let mut total = 0.0_f64;
-    for p in pieces {
-        let slope = (p.v_end - p.v_start) / p.duration;
-        for (a, b) in panel_edges(0.0, p.duration, SUBDIVISIONS) {
+    let mut start = 0.0_f64;
+    for &end in segment_ends {
+        for (a, b) in panel_edges(start, end, SUBDIVISIONS) {
             total += rule.integrate(
-                |tau| {
-                    let v = (scale * (p.v_start + slope * tau)).abs();
-                    law.rate(&drive(v, oxide_thickness, temperature))
-                },
+                |t| law.rate(&drive(stress.bias(t).abs(), oxide_thickness, temperature)),
                 a,
                 b,
             );
         }
+        start = end;
     }
     total
 }
@@ -591,14 +578,17 @@ fn damage_at(
             let s = scaled(shape.schedule, scale)?;
             Ok(closed(&s)?.thermochemical_e_cumulative(law)(s.end_time()))
         }
-        Damage::Quadrature(law) => Ok(quadrature_damage(
-            &shape.pieces,
-            scale,
-            law,
-            rule,
-            oxide_thickness,
-            temperature,
-        )),
+        Damage::Quadrature(law) => {
+            let s = scaled(shape.schedule, scale)?;
+            Ok(quadrature_damage(
+                &closed(&s)?,
+                s.segment_ends(),
+                law,
+                rule,
+                oxide_thickness,
+                temperature,
+            ))
+        }
     }
 }
 
