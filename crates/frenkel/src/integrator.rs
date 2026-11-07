@@ -354,10 +354,25 @@ pub const TIME_REL_TOL: f64 = 1.0e-13;
 /// temperature error gives (a 1 mK error moves an Arrhenius `Γ` with
 /// `E_a = 0.5 eV` at 400 K by about 4e-5).
 ///
+/// The probes are capped at [`CUMULATIVE_GAMMA_CAP`]: a probe where the
+/// quadrature `Γ` is above it moves earlier, to where `Γ` first reaches it,
+/// and the later probes are dropped.
+///
 /// Not checked (the check passes with nothing compared): a clock whose `Γ`
 /// and closed form are both `0` at every probe (a rate that is zero up to
-/// the end time), or whose `Γ` is not finite at any positive time.
+/// the end time), or whose `Γ` is not finite at any positive time; and any
+/// time past the cap, where `Γ` exceeds [`CUMULATIVE_GAMMA_CAP`] and no cell
+/// can fire (#217).
 pub const CUMULATIVE_REL_TOL: f64 = 1.0e-7;
+
+/// The largest `Γ` at which the closed form is compared with the quadrature
+/// ([`CUMULATIVE_REL_TOL`]). Numerical parameter, `assumed`
+/// (`docs/data-provenance.md`). A cell fires where `Γ` reaches its
+/// `E_i / h_i`, and `E_i <= 53 ln 2 ≈ 36.7`, so the cap is far above the
+/// variate scale for any weight `h_i` above about `0.04`; beyond it the fixed
+/// quadrature of a steep exponential rate loses the accuracy the check
+/// needs, where no result can change (#217).
+pub const CUMULATIVE_GAMMA_CAP: f64 = 1.0e3;
 
 /// Iteration cap of the bisection (far above the ~45 halvings that
 /// [`TIME_REL_TOL`] needs).
@@ -2530,6 +2545,27 @@ impl<'q, G: Fn(f64) -> f64> ClockGamma<'q, G> {
         lo
     }
 
+    /// A time in `(lo, hi)` for `Γ(lo) < cap` (or `lo = 0`) and `Γ(hi)` above
+    /// `cap` or not finite: by bisection, the first midpoint with
+    /// `cap ≤ Γ ≤ 2 cap`, else the latest one found with `Γ < cap`.
+    fn earlier_capped(&self, mut lo: f64, mut hi: f64, cap: f64) -> f64 {
+        for _ in 0..MAX_BISECTIONS {
+            let mid = lo + 0.5 * (hi - lo);
+            if mid <= lo || mid >= hi {
+                break;
+            }
+            let v = self.at(mid);
+            if !v.is_finite() || v > 2.0 * cap {
+                hi = mid;
+            } else if v < cap {
+                lo = mid;
+            } else {
+                return mid;
+            }
+        }
+        lo
+    }
+
     /// The time at which the expected hazard `Γ` of a cell reaches about
     /// `1`, the scale of the variates `E_i`: the first time with
     /// `1 ≤ Γ < ∞` on the grid of halvings or doublings of `start`, capped
@@ -2613,6 +2649,7 @@ fn cumulative_probes<G: Fn(f64) -> f64>(clock: &ClockGamma<'_, G>, end: f64) -> 
 /// max(|Γ_closed|, |Γ_quad|)` between the closed form and the quadrature
 /// of the shared clock over the probes of [`cumulative_probes`] (NaN if any
 /// is NaN), with the probe time; `None` when no probe compared anything.
+/// A probe is compared at `Γ ≤ 2` [`CUMULATIVE_GAMMA_CAP`] at most.
 ///
 /// A probe where both are `0` compares nothing and is skipped (a hold at
 /// `0 V`, a law with zero rate there): a later probe, where the clock's `Γ`
@@ -2631,9 +2668,9 @@ fn cumulative_agreement(problem: &Problem<'_>, gl: &GaussLegendre) -> Option<(f6
     let mut previous = 0.0;
     for t in cumulative_probes(&clock, end) {
         let (t, quad, last) = match clock.at(t) {
-            q if q.is_finite() => (t, q, false),
+            q if q.is_finite() && q <= CUMULATIVE_GAMMA_CAP => (t, q, false),
             _ => {
-                let s = clock.earlier_finite(previous, t);
+                let s = clock.earlier_capped(previous, t, CUMULATIVE_GAMMA_CAP);
                 (s, clock.at(s), true)
             }
         };
@@ -2664,7 +2701,8 @@ fn cumulative_agreement(problem: &Problem<'_>, gl: &GaussLegendre) -> Option<(f6
 /// `T_ref` with a temperature field, the field scaled by `E_u / E_ref`
 /// under a uniform field map) at the probes of [`cumulative_probes`]
 /// (every breakpoint, the end time or past the last breakpoint, and the
-/// time where `Γ ≈ 1`), before any sample runs. It reads only the problem,
+/// time where `Γ ≈ 1`; none past `Γ` = [`CUMULATIVE_GAMMA_CAP`]), before any
+/// sample runs. It reads only the problem,
 /// so it is deterministic and leaves every result of a matching problem
 /// unchanged; it costs one quadrature per breakpoint plus a few dozen
 /// one-segment quadratures per [`run`].

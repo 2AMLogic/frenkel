@@ -28,7 +28,7 @@ each milestone says which.
 | M6 Interfaces and release | not started | Runs in parallel with M8–M11 |
 | M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
 | M8 Stacks and materials | partly | First slice done (#212); material sets and interlayer check open |
-| M9 Stress realism | not started | — |
+| M9 Stress realism | partly | Unipolar pulsed stress built (#213); frequency term, recovery and bipolar stress not built |
 | M10 Scale and performance | not started | — |
 | M11 Calibration and inference | not started | — |
 
@@ -368,6 +368,12 @@ the log–log slope of lifetime against frequency from 1 kHz to 1 GHz at
 bipolar stress and longer off-times lengthen the lifetime, the direction
 Rosenbaum, Liu and Hu 1993 and Nafría et al. 1996 report ([abstract]);
 all bit-identical on 1, 2 and 8 threads.
+
+**Status (issue #213): partly built.** `stress::PulsedStress` (period,
+duty cycle, on and off voltages, exact edges) and the duty-cycle clause (a)
+are in place, bit-identical on 1, 2 and 8 threads. The `1 / duty` factor is
+derived and agrees with McPherson 2023 Eq. 20 ([read]). The frequency
+term, recovery and bipolar stress are not built.
 
 **Risk.** Published recovery kinetics for generated defects (not trapped
 charge) are thin and mostly closed, and the two are hard to tell apart in

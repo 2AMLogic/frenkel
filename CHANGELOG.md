@@ -12,6 +12,13 @@ All notable changes to this project are recorded here. The format follows
   `fields::solve_stack_uncharged`, integrated by `integrator`; `t_BD` is the
   minimum over layers, each layer under `stack::layer_seed(seed, layer)`.
   Design note `docs/design/m8-stacks.md`; roadmap M8 gains a status line.
+- `stress::PulsedStress` (#213, M9): a unipolar square-wave stress with
+  period, duty cycle, on and off voltages, and a finite horizon. Every edge
+  is an exact breakpoint (`k P`, `k P + D P`, no accumulated error); a
+  closed-form `Γ` is provided for separable laws. With a zero off rate the
+  time to failure is the constant-voltage value times `1 / D`
+  (McPherson 2023, Eq. 20 first factor, citation `[read]`). The
+  frequency term and recovery kinetics are not built.
 - `frenkel-cli run input.toml` (#211): a versioned (`schema_version = 1`) TOML
   input for the M1 sections (`[lattice]` + `[percolation]`, `[weibull]`),
   `summary.json` with per-parameter provenance (`user`, `citation`,
