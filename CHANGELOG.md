@@ -35,6 +35,9 @@ All notable changes to this project are recorded here. The format follows
   Floating entries, a conductor count other than two, and a sign change
   inside a segment are refused with a typed `ScheduleError`. The drive
   carries `|V|`; the polarity convention is `assumed`.
+- `frenkel::validation` and `examples/percolation_validation.rs`: the M1
+  validation of the percolation core against an exact column-spanning model
+  and measured β(t_ox), written up in `docs/validation/percolation.md`.
 - `frenkel::stress::ConstantCurrent` (M4, #45): the constant-current stress
   mode. `I` and `T` are held fixed (`J = I / A` at every event); the oxide
   voltage is `V_c` from the stack's current-driven solve (`StackIv::solve`)
