@@ -195,6 +195,70 @@ to 1e-9; the stepped electrode gives far-field cell values of `V/gap` within 1e-
 (ratio 2); under `refine` 1, 2, 4 the corner-cell average stays finite and its
 successive differences shrink while the tetrahedron maximum keeps growing.
 
+## N conductors, driven and floating (issue #57)
+
+`frenkel::fieldmap::multi_electrode` extends the map to any number of
+conductors, each a set of lattice cells and/or the top and bottom planes.
+A conductor is driven (given potential) or floating (given net charge,
+default zero). No upstream change was needed. Checked by reading
+`geode-core/src/assembly/electrostatic.rs` at the pin:
+
+- `Electrode { name, nodes, voltage }` holds one potential per conductor,
+  and `assemble_electrostatic` takes any number of them. The `ground` set may
+  be empty when the electrodes pin nodes, so every conductor, the 0 V one
+  included, is passed as an electrode and there is no separate ground.
+- There is no floating-conductor input to the potential solve. Instead,
+  `extract_capacitance` returns the `N x N` Maxwell matrix by the energy
+  method, and the floating potentials follow from
+  `V_F = C_FF^-1 (Q_F - C_FD V_D)` (coefficients of capacitance:
+  Jackson, *Classical Electrodynamics*, 3rd ed., section 1.11, and Landau
+  and Lifshitz, *Electrodynamics of Continuous Media*, section 2, both
+  **[textbook]**, derived in the module documentation of
+  `fieldmap::conductors`). The `electrostatic_dual.rs` module documentation
+  describes the same elimination as a Schur complement.
+- `ElectrostaticSystem::solve_with_pinned` is private, so the floating
+  potentials are applied in one more forward solve with every conductor
+  pinned: `N + 1` solves in all.
+- `k_full` (the unconstrained stiffness) is public, so each conductor's net
+  charge is read back from the final solve as `sum over its nodes of
+  (K phi)`. A floating conductor's read-back charge must equal its requested
+  charge to `1e-8` of the cancelling terms. This guards the sign and index
+  convention of the elimination.
+
+The mesh is the lattice-aligned mesh of decision (c), built by
+`fieldmap::mesh::LatticeMesh` with the same split table and node numbering
+as `field_map`. `field_map` still builds its own copy inline. Moving it onto
+the builder was left out of #57 to avoid colliding with parallel edits of
+`fieldmap.rs`, and is follow-up #166.
+
+`geode-fem` uses its own `EPS_0 = 8.8541878128e-12` F/m (CODATA 2018), not
+frenkel's CODATA 2022 value, a relative offset of `6.8e-10`. It shows only in
+charges and capacitances, and so in a charged floating conductor's
+potential. It is below every tolerance used, and is recorded in the module
+documentation.
+
+Thread-count determinism (decision (b)) was found to fail for `field_map`
+itself on a 12 x 12 x 4 lattice at `refine = 2` (5625 nodes): faer's
+parallel sparse LU gives results that differ in the last bits between 1 and
+2 threads. The 12 x 12 x 2 case of decision (b) still passes.
+`multi_electrode_map` runs its solves on a one-thread rayon pool, which
+gives the serial solve without the manifest change that decision (b) names.
+`field_map` is follow-up #167.
+
+A voltage-driven law (the power law of #26) is refused by
+`MultiElectrodeMap::rates`. With more than two terminals there is no single
+stack voltage, and choosing a per-cell voltage is the caller's modelling
+decision. The tests apply it to each layer's own voltage `E d`.
+
+**Evidence** (`crates/frenkel/tests/multi_electrode_stack.rs`): a floating
+plate between two driven plates gives the series-capacitor potential and
+layer fields to `1e-9`, and agrees with `fields::solve_stack`. A charged
+plate shifts by `Q_F / (C_top + C_bot)`. Two floating plates agree with the
+stack solver with two sheet charges. A driven third plate gives
+`(V - V_3)/d_top` and `V_3/d_bot`. Cell rates change with the third
+conductor's bias by the field ratio raised to the law's exponent. The map is
+bit-identical on 1, 2 and 8 threads.
+
 ## Gap list
 
 Each gap is an issue on `rjwalters/geode-fem`. No workaround code for any of

@@ -38,6 +38,14 @@ All notable changes to this project are recorded here. The format follows
   cell-averaged `|E|`) and its coupling to `GenerationRate`
   (`CellFields::rates`). Raises the workspace MSRV to 1.96 and adds a scoped
   `cargo deny` exception for `colored` (MPL-2.0).
+- `frenkel::fieldmap::multi_electrode` and `fieldmap::conductors` (M3, #57):
+  the field map with N conductors, each driven at its own potential or
+  floating with a fixed net charge. Floating potentials come from the
+  Maxwell capacitance matrix (`geode-fem` `extract_capacitance`) as
+  `V_F = C_FF^-1 (Q_F - C_FD V_D)`, followed by one forward solve and a
+  read-back check of each floating charge. `MultiElectrodeMap::rates` feeds
+  the cell fields to a field-driven `GenerationRate` and refuses a
+  voltage-driven law.
 - `kinetics::FieldScaling` and the provided `GenerationRate::field_scaling`:
   the per-cell scaling statement, default `General`.
 - `frenkel::rating` (M2, #71): voltage rating for a bounded stress budget.

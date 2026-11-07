@@ -1,0 +1,591 @@
+//! N-conductor field map: driven and floating conductors on the cell
+//! lattice, and the generation rates under that bias set (milestone M3).
+//!
+//! [`super::field_map`] solves two electrodes. This module takes any number
+//! of [`Conductor`]s, each a set of lattice cells and/or boundary planes,
+//! each driven at its own potential or floating with a given net charge. The
+//! cell field is the same cell-averaged `|E|` as the two-electrode map, on
+//! the same lattice-aligned mesh (`docs/design/m3-fields.md`, decision (c)).
+//!
+//! # Method
+//!
+//! All solves go through the public API of `geode-fem`
+//! (`geode_core::assembly::electrostatic`), taken by the pinned reference in
+//! `CONTRIBUTING.md`. No solver is written here.
+//!
+//! 1. If any conductor floats: assemble with every conductor as a Dirichlet
+//!    electrode and extract the `N x N` Maxwell capacitance matrix with
+//!    `extract_capacitance` (`N` unit-potential solves). Solve
+//!    `V_F = C_FF^-1 (Q_F - C_FD V_D)` ([`solve_floating_potentials`], whose
+//!    module documents the physics and its textbook source).
+//! 2. One forward solve with every conductor, the floating ones now at
+//!    `V_F`, as Dirichlet electrodes. Cost: `N + 1` solves.
+//! 3. The charge on every conductor is read back from the final solve as the
+//!    reaction charge `sum over its nodes of (K phi)`, with the full
+//!    stiffness `K` that `geode-fem` keeps for its energy method. Each
+//!    floating conductor's charge must equal the requested `Q_F` to within
+//!    [`CHARGE_TOLERANCE`]; this is the guard on the sign and index
+//!    convention of step 1.
+//!
+//! There is no separate ground: every Dirichlet node belongs to a conductor,
+//! and the side walls are natural boundaries (zero normal field). The
+//! potential reference is therefore whatever the driven potentials say, and
+//! the charges of all conductors sum to zero.
+//!
+//! # Units and the vacuum permittivity
+//!
+//! SI: lengths in m, potentials in V, charges in C (total per conductor,
+//! not per area), capacitances in F, fields in V/m. `geode-fem` carries its
+//! own vacuum permittivity, `EPS_0 = 8.8541878128e-12` F/m (the CODATA 2018
+//! value), while [`crate::constants::VACUUM_PERMITTIVITY`] is CODATA 2022
+//! (8.8541878188e-12 F/m). The capacitances and charges here therefore use
+//! the 2018 value: a relative offset of `6.8e-10` against a formula written
+//! with [`crate::fields::EPS0`]. Fields under driven conductors alone do not
+//! depend on `eps0`; a charged floating conductor's potential does, through
+//! `Q_F / C`.
+//!
+//! # Determinism
+//!
+//! The solves run on a one-thread rayon pool, so the map is bit-identical
+//! whatever pool the caller runs it on. `geode-core`'s default
+//! `faer-parallel` feature factorises on the current pool, and that sparse
+//! LU was measured **not** bit-identical between 1 and 2 threads on a
+//! 12 x 12 x 4 lattice at `refine = 2` (5625 nodes), for this map and for
+//! [`super::field_map`] alike. The determinism decision (b) of
+//! `docs/design/m3-fields.md` names `default-features = false` as the fix;
+//! that is a manifest change, and the pool gives the same serial solve
+//! without one. Parallel work belongs to the Monte Carlo samples
+//! (`docs/architecture.md`, "Parallelism model"), not inside one solve.
+//!
+//! # Rates
+//!
+//! [`MultiElectrodeMap::rates`] feeds the cell fields to a field-driven
+//! [`GenerationRate`]. A voltage-driven law (for example the power law) is
+//! refused: with more than two terminals there is no single stack voltage,
+//! and choosing one per cell is a modelling decision left to the caller.
+//!
+//! # Example
+//!
+//! ```
+//! use frenkel::fieldmap::conductors::{Conductor, Plane};
+//! use frenkel::fieldmap::multi_electrode::{multi_electrode_map, MultiElectrodeSpec};
+//! use frenkel::lattice::Lattice;
+//! use frenkel::parameter::{Parameter, Source};
+//!
+//! let p = |v, u| Parameter::new(v, u, Source::Assumed, None);
+//! // 2 x 2 columns, 3 layers of 1 nm; layer 1 is a neutral floating plate.
+//! let lattice = Lattice::from_parameters(p(1.0e-9, "m"), p(4.0e-18, "m^2"), p(3.0e-9, "m"))
+//!     .unwrap();
+//! let plate: Vec<u32> = (4..8).collect();
+//! let conductors = vec![
+//!     Conductor::driven("top", 1.0).with_plane(Plane::Top),
+//!     Conductor::floating("plate", 0.0).with_cells(plate),
+//!     Conductor::driven("bottom", 0.0).with_plane(Plane::Bottom),
+//! ];
+//! let map = multi_electrode_map(&MultiElectrodeSpec::new(lattice, vec![3.9; 3], conductors))
+//!     .unwrap();
+//! // Equal gaps and permittivities: the plate sits at V / 2.
+//! assert!((map.potentials()[1] - 0.5).abs() < 1e-9);
+//! ```
+
+use std::fmt;
+
+use geode_core::assembly::electrostatic::{
+    assemble_electrostatic, extract_capacitance, recover_e_field, Electrode, ElectrostaticSystem,
+};
+
+use super::conductors::{
+    solve_floating_potentials, Conductor, ConductorKind, FloatingSolveError, Plane,
+};
+use super::mesh::{check_size, LatticeMesh};
+use super::{CellFields, FieldMapError};
+use crate::kinetics::{Drive, DriveKind, GenerationRate};
+use crate::lattice::Lattice;
+
+/// What to solve: the lattice, the permittivity of each layer, the mesh
+/// refinement and the conductors.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MultiElectrodeSpec {
+    /// The cells. Cells named by a conductor are conductor; the rest are
+    /// dielectric.
+    pub lattice: Lattice,
+    /// Relative permittivity of each layer, from layer 0 down; one entry
+    /// per layer (conductor cells ignore theirs).
+    pub eps_r: Vec<f64>,
+    /// Mesh refinement: each cell edge is split into this many parts.
+    pub refine: u32,
+    /// The conductors. At least one must be driven.
+    pub conductors: Vec<Conductor>,
+}
+
+impl MultiElectrodeSpec {
+    /// A specification with `refine = 1`.
+    #[must_use]
+    pub fn new(lattice: Lattice, eps_r: Vec<f64>, conductors: Vec<Conductor>) -> Self {
+        Self {
+            lattice,
+            eps_r,
+            refine: 1,
+            conductors,
+        }
+    }
+
+    /// Sets the mesh refinement.
+    #[must_use]
+    pub fn with_refine(mut self, refine: u32) -> Self {
+        self.refine = refine;
+        self
+    }
+}
+
+/// Why an N-conductor map or its rates could not be computed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MultiElectrodeError {
+    /// An error shared with the two-electrode map (refinement, permittivity,
+    /// size, solver, missing drive).
+    Map(FieldMapError),
+    /// A conductor names a cell outside the lattice.
+    CellOutOfRange {
+        /// Conductor index.
+        conductor: usize,
+        /// The cell index given.
+        cell: u32,
+    },
+    /// A conductor has neither cells nor planes.
+    EmptyConductor {
+        /// Conductor index.
+        conductor: usize,
+    },
+    /// A driven potential or floating charge is not finite.
+    BadValue {
+        /// Conductor index.
+        conductor: usize,
+    },
+    /// Two conductors share a mesh node (they touch or overlap).
+    ConductorsTouch {
+        /// The lower conductor index.
+        first: usize,
+        /// The higher conductor index.
+        second: usize,
+    },
+    /// A floating conductor touches no dielectric cell.
+    NoCapacitivePath {
+        /// Conductor index.
+        conductor: usize,
+    },
+    /// The floating potentials could not be solved (no driven conductor, or
+    /// a singular `C_FF`).
+    Floating(FloatingSolveError),
+    /// The charge read back from the final solve differs from the requested
+    /// charge of a floating conductor by more than [`CHARGE_TOLERANCE`].
+    ChargeMismatch {
+        /// Conductor index.
+        conductor: usize,
+        /// Requested charge, C.
+        requested: f64,
+        /// Charge from the final solve, C.
+        computed: f64,
+    },
+    /// A voltage-driven rate law was given; a multi-terminal map has no
+    /// single stack voltage (module documentation).
+    NoStackVoltage,
+    /// The one-thread pool for the solves could not be built.
+    ThreadPool(String),
+}
+
+impl fmt::Display for MultiElectrodeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Map(e) => e.fmt(f),
+            Self::CellOutOfRange { conductor, cell } => {
+                write!(f, "conductor {conductor} names cell {cell} outside the lattice")
+            }
+            Self::EmptyConductor { conductor } => {
+                write!(f, "conductor {conductor} has no cells and no planes")
+            }
+            Self::BadValue { conductor } => {
+                write!(f, "conductor {conductor} has a non-finite potential or charge")
+            }
+            Self::ConductorsTouch { first, second } => {
+                write!(f, "conductors {first} and {second} touch")
+            }
+            Self::NoCapacitivePath { conductor } => {
+                write!(f, "floating conductor {conductor} touches no dielectric")
+            }
+            Self::Floating(e) => e.fmt(f),
+            Self::ChargeMismatch {
+                conductor,
+                requested,
+                computed,
+            } => write!(
+                f,
+                "floating conductor {conductor}: charge {computed} C from the solve, {requested} C requested"
+            ),
+            Self::ThreadPool(e) => write!(f, "could not build the solver thread pool: {e}"),
+            Self::NoStackVoltage => write!(
+                f,
+                "a multi-terminal map has no single stack voltage for a voltage-driven law"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for MultiElectrodeError {}
+
+impl From<FieldMapError> for MultiElectrodeError {
+    fn from(e: FieldMapError) -> Self {
+        Self::Map(e)
+    }
+}
+
+impl From<FloatingSolveError> for MultiElectrodeError {
+    fn from(e: FloatingSolveError) -> Self {
+        Self::Floating(e)
+    }
+}
+
+/// Relative tolerance of the floating-charge check (step 3 of the module
+/// documentation), against `|Q_F| + sum_j |C_Fj V_j|`, the size of the terms
+/// that cancel. The solves are direct (sparse LU), so the check passes at
+/// rounding level on the meshes tested; `1e-8` leaves room for the
+/// conditioning of larger meshes while still catching a wrong sign or index,
+/// which is an error of order one.
+pub const CHARGE_TOLERANCE: f64 = 1.0e-8;
+
+/// The solved map: per-cell fields, conductor potentials and charges.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MultiElectrodeMap {
+    cells: CellFields,
+    potentials: Vec<f64>,
+    charges: Vec<f64>,
+    capacitance: Option<Vec<Vec<f64>>>,
+}
+
+impl MultiElectrodeMap {
+    /// The lattice the cells belong to.
+    #[must_use]
+    pub const fn lattice(&self) -> &Lattice {
+        self.cells.lattice()
+    }
+
+    /// Cell-averaged `|E|` in V/m of cell `index`, or `None` inside a
+    /// conductor.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `index` is not a cell of the lattice.
+    #[must_use]
+    pub fn get(&self, index: u32) -> Option<f64> {
+        self.cells.get(index)
+    }
+
+    /// All cells, in lattice order.
+    #[must_use]
+    pub fn as_slice(&self) -> &[Option<f64>] {
+        self.cells.as_slice()
+    }
+
+    /// The largest single-tetrahedron `|E|`, V/m; a diagnostic only (see
+    /// [`CellFields::max_tet_field`]).
+    #[must_use]
+    pub const fn max_tet_field(&self) -> f64 {
+        self.cells.max_tet_field()
+    }
+
+    /// The potential of each conductor, V, in specification order: the
+    /// given value for a driven one, the solved one for a floating one.
+    #[must_use]
+    pub fn potentials(&self) -> &[f64] {
+        &self.potentials
+    }
+
+    /// The net charge of each conductor from the final solve, C, in
+    /// specification order.
+    #[must_use]
+    pub fn charges(&self) -> &[f64] {
+        &self.charges
+    }
+
+    /// The Maxwell capacitance matrix, F, rows and columns in specification
+    /// order. `None` when no conductor floats (it is not computed then).
+    #[must_use]
+    pub fn capacitance(&self) -> Option<&[Vec<f64>]> {
+        self.capacitance.as_deref()
+    }
+
+    /// One [`Drive`] per cell at `temperature` (K), carrying the cell field.
+    /// `None` for a conductor cell.
+    #[must_use]
+    pub fn drives(&self, temperature: f64) -> Vec<Option<Drive>> {
+        self.cells.drives(temperature)
+    }
+
+    /// The generation rate of each cell, 1/s, `None` for a conductor cell.
+    ///
+    /// # Errors
+    ///
+    /// [`MultiElectrodeError::NoStackVoltage`] for a law that reads a
+    /// voltage; [`FieldMapError::MissingDrive`] (wrapped) for a law that
+    /// needs a current density.
+    pub fn rates(
+        &self,
+        law: &dyn GenerationRate,
+        temperature: f64,
+    ) -> Result<Vec<Option<f64>>, MultiElectrodeError> {
+        let kind = law.drive_kind();
+        if matches!(kind, DriveKind::Voltage | DriveKind::VoltageAndCurrent) {
+            return Err(MultiElectrodeError::NoStackVoltage);
+        }
+        let drives = self.drives(temperature);
+        if let Some(first) = drives.iter().flatten().next() {
+            kind.check(first).map_err(FieldMapError::from)?;
+        }
+        Ok(drives
+            .iter()
+            .map(|d| d.as_ref().map(|d| law.rate(d)))
+            .collect())
+    }
+}
+
+fn validate(spec: &MultiElectrodeSpec) -> Result<(), MultiElectrodeError> {
+    check_size(&spec.lattice, spec.refine)?;
+    let layers = spec.lattice.dims().2;
+    if spec.eps_r.len() != layers as usize {
+        return Err(FieldMapError::PermittivityCount {
+            got: spec.eps_r.len(),
+            layers,
+        }
+        .into());
+    }
+    if let Some(&bad) = spec.eps_r.iter().find(|e| !(e.is_finite() && **e > 0.0)) {
+        return Err(FieldMapError::BadPermittivity(bad).into());
+    }
+    let cells = spec.lattice.cell_count();
+    for (i, c) in spec.conductors.iter().enumerate() {
+        if c.cells.is_empty() && c.planes.is_empty() {
+            return Err(MultiElectrodeError::EmptyConductor { conductor: i });
+        }
+        if let Some(&cell) = c.cells.iter().find(|&&cell| cell >= cells) {
+            return Err(MultiElectrodeError::CellOutOfRange { conductor: i, cell });
+        }
+        let value = match c.kind {
+            ConductorKind::Driven { potential } => potential,
+            ConductorKind::Floating { charge } => charge,
+        };
+        if !value.is_finite() {
+            return Err(MultiElectrodeError::BadValue { conductor: i });
+        }
+    }
+    Ok(())
+}
+
+/// The sorted node set of each conductor, and the conductor owning each
+/// mesh node (`None` for a free node).
+type ConductorNodes = (Vec<Vec<u32>>, Vec<Option<usize>>);
+
+/// The sorted node set of each conductor, and the owner of each node.
+fn conductor_nodes(
+    spec: &MultiElectrodeSpec,
+    mesh: &LatticeMesh,
+) -> Result<ConductorNodes, MultiElectrodeError> {
+    let mut owner: Vec<Option<usize>> = vec![None; mesh.mesh.nodes.len()];
+    let mut sets = Vec::with_capacity(spec.conductors.len());
+    for (i, c) in spec.conductors.iter().enumerate() {
+        let mut nodes: Vec<u32> = Vec::new();
+        for &cell in &c.cells {
+            nodes.extend(mesh.cell_nodes(cell));
+        }
+        for plane in &c.planes {
+            nodes.extend(mesh.plane_nodes(match plane {
+                Plane::Top => 0,
+                Plane::Bottom => mesh.bottom_plane(),
+            }));
+        }
+        nodes.sort_unstable();
+        nodes.dedup();
+        for &n in &nodes {
+            match owner[n as usize] {
+                Some(first) => {
+                    return Err(MultiElectrodeError::ConductorsTouch { first, second: i });
+                }
+                None => owner[n as usize] = Some(i),
+            }
+        }
+        sets.push(nodes);
+    }
+    Ok((sets, owner))
+}
+
+/// The net charge on each conductor: `sum over its nodes of (K phi)`, with
+/// the full stiffness `K` (SI, so the result is in C).
+fn reaction_charges(
+    system: &ElectrostaticSystem,
+    phi: &[f64],
+    owner: &[Option<usize>],
+    n: usize,
+) -> Vec<f64> {
+    let k = system.k_full.as_ref();
+    let (col_ptr, row_idx, val) = (k.col_ptr(), k.row_idx(), k.val());
+    let mut q = vec![0.0; n];
+    for (j, &phi_j) in phi.iter().enumerate() {
+        for p in col_ptr[j]..col_ptr[j + 1] {
+            if let Some(c) = owner[row_idx[p]] {
+                q[c] += val[p] * phi_j;
+            }
+        }
+    }
+    q
+}
+
+/// Solves the N-conductor problem and returns the cell-averaged field, the
+/// potential and the charge of every conductor.
+///
+/// # Errors
+///
+/// A [`MultiElectrodeError`] for an invalid specification, a floating
+/// conductor with no capacitive path, a solver failure, or a failed charge
+/// check.
+///
+/// # Panics
+///
+/// Does not panic for a specification that passes validation; it panics only
+/// if the solver breaks its own contract on field or potential length.
+pub fn multi_electrode_map(
+    spec: &MultiElectrodeSpec,
+) -> Result<MultiElectrodeMap, MultiElectrodeError> {
+    validate(spec)?;
+    // One-thread pool: faer factorises on the current rayon pool, and its
+    // parallel sparse LU is not bit-identical across thread counts on meshes
+    // of a few thousand nodes (module documentation, "Determinism").
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .map_err(|e| MultiElectrodeError::ThreadPool(e.to_string()))?;
+    pool.install(|| solve(spec))
+}
+
+/// [`multi_electrode_map`] after validation, on the current pool.
+fn solve(spec: &MultiElectrodeSpec) -> Result<MultiElectrodeMap, MultiElectrodeError> {
+    let lattice = spec.lattice;
+    let n = spec.conductors.len();
+
+    let mut conductor_cell = vec![false; lattice.cell_count() as usize];
+    for c in &spec.conductors {
+        for &cell in &c.cells {
+            conductor_cell[cell as usize] = true;
+        }
+    }
+    let mesh = LatticeMesh::build(&lattice, spec.refine, &spec.eps_r, |cell| {
+        !conductor_cell[cell as usize]
+    });
+    let (node_sets, owner) = conductor_nodes(spec, &mesh)?;
+
+    // A floating conductor must touch at least one dielectric tetrahedron.
+    let mut touches = vec![false; n];
+    for tet in &mesh.mesh.tets {
+        for &v in tet {
+            if let Some(c) = owner[v as usize] {
+                touches[c] = true;
+            }
+        }
+    }
+    for (i, c) in spec.conductors.iter().enumerate() {
+        if matches!(c.kind, ConductorKind::Floating { .. }) && !touches[i] {
+            return Err(MultiElectrodeError::NoCapacitivePath { conductor: i });
+        }
+    }
+
+    let kinds: Vec<ConductorKind> = spec.conductors.iter().map(|c| c.kind).collect();
+    if !kinds
+        .iter()
+        .any(|k| matches!(k, ConductorKind::Driven { .. }))
+    {
+        return Err(FloatingSolveError::NoDriven.into());
+    }
+    let electrodes = |potentials: &[f64]| -> Vec<Electrode> {
+        spec.conductors
+            .iter()
+            .zip(&node_sets)
+            .zip(potentials)
+            .map(|((c, nodes), &v)| Electrode {
+                name: c.name.clone(),
+                nodes: nodes.clone(),
+                voltage: v,
+            })
+            .collect()
+    };
+    let rho = vec![0.0; mesh.mesh.n_tets()];
+    let solver = |e| MultiElectrodeError::Map(FieldMapError::Solver(e));
+
+    // Step 1: floating potentials from the Maxwell matrix.
+    let any_floating = kinds
+        .iter()
+        .any(|k| matches!(k, ConductorKind::Floating { .. }));
+    let (potentials, capacitance) = if any_floating {
+        let unit = electrodes(&vec![0.0; n]);
+        let system =
+            assemble_electrostatic(&mesh.mesh, &mesh.eps_tet, &rho, &unit, &[]).map_err(solver)?;
+        let cap = extract_capacitance(&system, &mesh.mesh, &mesh.eps_tet, &unit, &[], &[])
+            .map_err(solver)?;
+        let v = solve_floating_potentials(&cap.c, &kinds)?;
+        (v, Some(cap.c))
+    } else {
+        let v = kinds
+            .iter()
+            .map(|k| match k {
+                ConductorKind::Driven { potential } => *potential,
+                ConductorKind::Floating { .. } => unreachable!("no floating conductor"),
+            })
+            .collect();
+        (v, None)
+    };
+
+    // Step 2: the forward solve with every conductor pinned.
+    let system = assemble_electrostatic(
+        &mesh.mesh,
+        &mesh.eps_tet,
+        &rho,
+        &electrodes(&potentials),
+        &[],
+    )
+    .map_err(solver)?;
+    let phi = system.solve().map_err(solver)?;
+
+    // Step 3: the charge check on every floating conductor.
+    let charges = reaction_charges(&system, &phi, &owner, n);
+    if let Some(c) = &capacitance {
+        for (i, kind) in kinds.iter().enumerate() {
+            if let ConductorKind::Floating { charge } = *kind {
+                let scale: f64 = charge.abs()
+                    + c[i]
+                        .iter()
+                        .zip(&potentials)
+                        .map(|(cij, vj)| (cij * vj).abs())
+                        .sum::<f64>();
+                if (charges[i] - charge).abs() > CHARGE_TOLERANCE * scale {
+                    return Err(MultiElectrodeError::ChargeMismatch {
+                        conductor: i,
+                        requested: charge,
+                        computed: charges[i],
+                    });
+                }
+            }
+        }
+    }
+
+    let e = recover_e_field(&mesh.mesh, &phi);
+    let (fields, max_tet_field) = mesh.cell_means(&e);
+    Ok(MultiElectrodeMap {
+        cells: CellFields {
+            lattice,
+            // Never read: `MultiElectrodeMap` offers no voltage-carrying
+            // drive (a multi-terminal map has no single stack voltage).
+            voltage: 0.0,
+            fields,
+            max_tet_field,
+        },
+        potentials,
+        charges,
+        capacitance,
+    })
+}

@@ -54,6 +54,10 @@
 //! assert!((e - 5.0e8).abs() < 1e-6 * 5.0e8);
 //! ```
 
+pub mod conductors;
+mod mesh;
+pub mod multi_electrode;
+
 use std::fmt;
 
 use geode_core::assembly::electrostatic::{
