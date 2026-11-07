@@ -7,6 +7,11 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `stack` (#212, M8 first slice): a weakest-link Monte Carlo of a layered
+  stack. Each layer is its own lattice under its field from
+  `fields::solve_stack_uncharged`, integrated by `integrator`; `t_BD` is the
+  minimum over layers, each layer under `stack::layer_seed(seed, layer)`.
+  Design note `docs/design/m8-stacks.md`; roadmap gains M8.
 - `GenerationRate::monotone_in_temperature` (#183), a provided method
   (default `false`, no claim). The per-cell early-exit bound on the ramp
   path is used only for a law that declares its rate monotone in `T` at

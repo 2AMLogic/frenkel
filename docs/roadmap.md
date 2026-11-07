@@ -215,6 +215,28 @@ criterion. The dimension criterion is restated but not shown to hold, so M7
 stays open until #192 resolves it. The floating third conductor stays
 unavailable, as recorded above.
 
+## M8 — Multilayer stacks
+
+Breakdown statistics of a stack whose layers fail on their own lattices.
+Decisions are in [`docs/design/m8-stacks.md`](design/m8-stacks.md).
+
+- Each layer has its own lattice, cell size and field (from M3); a stack
+  sample is the earliest breakdown over the layers, each layer drawing from
+  its own random streams.
+- The stack survival is the product of the layer survivals, checked against
+  a closed form where one exists and against independent single-layer runs
+  elsewhere.
+- Later slices (open): material parameter sets for the layers, interface
+  effects, and CLI exposure.
+
+**Done when:** a two-layer stack Monte Carlo matches the product of the layer
+survivals within statistical error, including the curvature of the Weibull
+plot for unequal layer slopes, bit-identical across thread counts.
+
+**Status (issue #212): first slice done.** `stack` composes `fields`,
+`integrator` and `rng`; the checks above pass. Material parameter sets,
+interface effects and the CLI remain open.
+
 ## Starting reading list
 
 Verify each citation against the paper before citing it in code.

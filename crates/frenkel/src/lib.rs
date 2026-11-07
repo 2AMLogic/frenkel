@@ -23,6 +23,7 @@ pub mod parameter;
 pub mod percolation;
 pub mod rating;
 pub mod rng;
+pub mod stack;
 pub mod stats;
 pub mod stress;
 pub mod testing;
