@@ -240,9 +240,22 @@ provenance row when it first gets a value.**
   equations are used here; the model forms above are the usual statement of
   DBM, **[unchecked]** until they are re-derived and checked against the paper,
   which the implementation issue does before it uses them.
-- A cell is a candidate only if its field exceeds the threshold `E_c` when a
-  threshold is set; with finite `σ_ch`, the grown path is a conductor in the
-  solve (the stencil solver, §2), so the field at the tip is reduced along the path.
+- A cell is a candidate only if its field is `≥ E_c` when a threshold is
+  set; with finite `σ_ch`, the grown path is a conductor in the solve (the
+  stencil solver, §2), so the field at the tip is reduced along the path.
+- **Field cutoff (numerical, not physics; added with #63).** The field is
+  computed from the solver's potential, so a cell at the origin's potential
+  in exact arithmetic (a screened pocket inside a compact cluster) can carry
+  a rounding-level field and, at `η = 0`, weigh like any other candidate.
+  Each step therefore treats `E_i ≤ E_cut` as zero, with
+  `E_cut = c (tol β + (k + 1) ε V_max) / h`: `tol` the solver tolerance,
+  `β = h² |b|` the scale of the solve's right-hand side, `k` the
+  iterations, `ε` the double-precision machine epsilon, `V_max` the largest
+  conductor voltage magnitude and `c = 16`. For a single-cell pocket
+  `|u_i − v_origin| ≤ tol β` follows from the residual test, and the second
+  term bounds rounding (Higham 2002, §2.2, **[textbook]**). `c` is a safety
+  factor about one decade above the bound. The derivation, and what the
+  cutoff costs, are in the `dbm` module documentation.
 
 Rejected: building an anisotropic or time-dependent growth law (a rate per
 cell) now. The roadmap needs the published model first, and a rate law is
@@ -256,7 +269,7 @@ records and abstracts only. Neither full text was read.
 | Citation | Mark | What was checked |
 |---|---|---|
 | L. Niemeyer, L. Pietronero, H. J. Wiesmann, "Fractal dimension of dielectric breakdown," *Phys. Rev. Lett.* 52, 1033 (1984) | **[abstract]** | Journal, volume, first page, year, DOI 10.1103/physrevlett.52.1033 and abstract (simplest nontrivial stochastic breakdown model gives fractal patterns). The issue's "about 1.7" for η = 1 comes from a later comment, not the paper. |
-| H. J. Wiesmann, H. R. Zeller, "A fractal model of dielectric breakdown and prebreakdown in solid dielectrics," *J. Appl. Phys.* 60, 1770 (1986) | **[abstract]** | Journal, volume, first page, year and abstract (breakdown voltage; stable prebreakdown structures). Finite channel conductivity: **[unchecked]**. |
+| H. J. Wiesmann, H. R. Zeller, "A fractal model of dielectric breakdown and prebreakdown in solid dielectrics," *J. Appl. Phys.* 60, 1770 (1986) | **[abstract]** | Journal, volume, first page, year, DOI 10.1063/1.337219 and abstract (breakdown voltage; stable prebreakdown structures). Finite channel conductivity: **[unchecked]**. |
 
 Both are marked, not **[read]**, because no full text was available in this
 session. Per `CONTRIBUTING.md`, the implementation issue upgrades the mark

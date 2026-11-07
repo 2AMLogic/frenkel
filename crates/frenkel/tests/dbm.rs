@@ -279,6 +279,90 @@ fn threshold_is_a_floor_on_the_candidate_field() {
     assert!(rec.chosen_field.iter().all(|&e| e >= 0.99 * e1));
 }
 
+/// The ring of 8 cells around `(cx, cy)`.
+fn ring(grid: &Grid, cx: usize, cy: usize) -> Vec<u32> {
+    let mut cells = Vec::new();
+    for y in cy - 1..=cy + 1 {
+        for x in cx - 1..=cx + 1 {
+            if (x, y) != (cx, cy) {
+                cells.push(idx(grid, x, y));
+            }
+        }
+    }
+    cells
+}
+
+/// 7 x 7 grid: the origin is a 1 V ring of 8 cells around a free pocket at
+/// (2, 2); a 0 V conductor sits at (6, 6). In exact arithmetic the pocket is
+/// at the origin potential; the solver leaves it about one ulp off (judge's
+/// reproducer on PR #179).
+fn screened_pocket(eta_value: f64) -> DbmSpec {
+    let grid = Grid::new(7, 7, 1, H).unwrap();
+    let origin = ring(&grid, 2, 2);
+    let far = idx(&grid, 6, 6);
+    spec(
+        grid,
+        vec![conductor(origin, 1.0), conductor(vec![far], 0.0)],
+        eta_value,
+        1,
+    )
+}
+
+#[test]
+fn a_screened_pocket_never_grows_at_eta_zero() {
+    let spec = screened_pocket(0.0);
+    let pocket = idx(&spec.grid, 2, 2);
+    let choices = first_choices(&spec, 4000);
+    assert!(
+        choices.iter().all(|&(c, _)| c != pocket),
+        "the pocket at the origin potential was chosen"
+    );
+    // The 12 outer neighbours of the ring are all still chosen.
+    let mut seen: Vec<u32> = choices.iter().map(|&(c, _)| c).collect();
+    seen.sort_unstable();
+    seen.dedup();
+    assert_eq!(seen.len(), 12);
+}
+
+/// 9 x 9 grid: the origin is a 1 V ring around a pocket at (2, 2), wrapped
+/// by a -0.37 V conductor on every cell with `x < 5` and `y < 5` outside the
+/// ring, and on the corner (8, 8). The other free cells touch only that
+/// conductor, so the pocket is the only free cell next to the grown set.
+/// Before the cutoff the solve left the pocket 28 ulps off 1 V and it grew;
+/// now the run must report `NoCandidate`. Nothing stops on contact.
+fn pocket_only() -> DbmSpec {
+    let grid = Grid::new(9, 9, 1, H).unwrap();
+    let origin = ring(&grid, 2, 2);
+    let mut outer = Vec::new();
+    for y in 0..9 {
+        for x in 0..9 {
+            let inside = (1..=3).contains(&x) && (1..=3).contains(&y);
+            let wrap = x < 5 && y < 5;
+            if (!inside && wrap) || (x, y) == (8, 8) {
+                outer.push(idx(&grid, x, y));
+            }
+        }
+    }
+    let mut s = spec(
+        grid,
+        vec![conductor(origin, 1.0), conductor(outer, -0.37)],
+        0.0,
+        5,
+    );
+    s.stop_on = StopSet::Only(vec![]);
+    s
+}
+
+#[test]
+fn a_screened_pocket_alone_gives_no_candidate() {
+    let spec = pocket_only();
+    for sample in 0..50 {
+        let rec = run(&spec, SEED, sample).unwrap();
+        assert_eq!(rec.stop, StopReason::NoCandidate, "sample {sample}");
+        assert_eq!(rec.steps, 0);
+    }
+}
+
 /// 3 x 2 grid: origin at (1, 0); conductors A at (0, 1) and B at (2, 1).
 /// The free cell (1, 1) touches both; a threshold leaves it the only
 /// candidate (field 2/3 V / h against 1/2 V / h for (0, 0) and (2, 0)).

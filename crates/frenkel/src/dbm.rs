@@ -41,14 +41,63 @@
 //!   a face with the grown set. Its field is
 //!   `E_i = max_j |u_i - u_j| / h` over its face neighbours `j` in the grown
 //!   set: the stencil's distance from a free centre to a pinned centre is the
-//!   cell edge `h`. A candidate needs `E_i > 0`, so a cell at the origin's
-//!   potential never grows, whatever `eta`.
+//!   cell edge `h`. A candidate needs `E_i > E_cut`, the field cutoff below,
+//!   so a cell the solver cannot tell apart from the origin's potential
+//!   never grows, whatever `eta`.
 //! - The weights are computed as `(E_i / E_max)^eta`, with `E_max` the largest
 //!   candidate field, so a large `eta` cannot overflow. The weight of the
 //!   strongest candidate is exactly 1, so the sum is at least 1.
 //! - **Selection.** One uniform `u` on `[0, 1)` per step; the chosen cell is
 //!   the first candidate, in ascending cell index, whose cumulative weight
 //!   exceeds `u * sum`.
+//!
+//! # Field cutoff (a numerical choice, not physics)
+//!
+//! `E_i` is computed from the solver's potential, not the exact one, so a
+//! raw `E_i > 0` lets rounding decide whether a cell at the origin's
+//! potential grows. The case that matters is a screened pocket: a free cell
+//! whose face neighbours are all in the grown set (a hole in a compact
+//! cluster). Its exact potential is `v_origin`, but the solve leaves it a few
+//! ulps off (on a 7 x 7 grid, `E = 2.2e-7 V/m` at `h = 1 nm`), and at
+//! `eta = 0` it would weigh as much as any other candidate. A step therefore
+//! treats every field `E_i <= E_cut` as zero, with
+//!
+//! `E_cut = c (tol beta + (k + 1) eps V_max) / h`,
+//!
+//! where `tol` is [`Settings::tolerance`], `k` the iterations of this step's
+//! solve, `eps` = [`f64::EPSILON`], `V_max = max |V|` over the conductors,
+//! `beta = sqrt(sum_j s_j^2)` with `s_j` the sum of the pinned voltages on
+//! the faces of free cell `j`, and `c` = [`CUTOFF_FACTOR`] = 16.
+//!
+//! **Derivation.** With coefficient 1 and no source the stencil row of a
+//! free cell is `d_i u_i - sum_{free j} u_j / h^2 = b_i`, with
+//! `d_i = m_i / h^2` (`m_i` in-grid faces) and `b_i = s_i / h^2`, so
+//! `|b| = beta / h^2`. The solver stops when `|r| <= tol |b|`. For a
+//! screened pocket every face is pinned at `v_origin`, so its row reads
+//! `d_i (u_i - v_origin) = -r_i` and
+//! `|u_i - v_origin| <= |r| / d_i <= tol beta`, independent of the grid and
+//! of `h`. The second term bounds the rounding in forming `u_i`: each of the
+//! `k` conjugate-gradient updates (and the final one) rounds once, by at most
+//! `eps |u_i| <= eps V_max` in the standard model of floating-point
+//! arithmetic (N. J. Higham, *Accuracy and Stability of Numerical
+//! Algorithms*, 2nd ed. (SIAM, 2002), section 2.2 **\[textbook\]**; `|u_i|`
+//! stays within the conductor voltages by the discrete maximum principle).
+//! The factor `c = 16` covers what the two terms leave out: the gap between
+//! the solver's recursively updated residual and the true `b - A u`, and
+//! the constants of the rounding model. It lifts the cutoff about one decade
+//! above the bound.
+//!
+//! **What it costs.** A cell whose true potential differs from `v_origin` by
+//! no more than `c (tol beta + (k + 1) eps V_max)` is dropped too. At the
+//! default `tol = 1e-12` that is about `1.6e-11 beta`. For a general free
+//! cell the residual bounds the error only up to the condition number of the
+//! operator, which is larger than 1, so the solver does not resolve the sign
+//! of such a difference either. Decide it by the cutoff, which is stated and
+//! deterministic, not by rounding. A coarser `tol` raises the cutoff in
+//! proportion. A multi-cell enclosed pocket has the same exact potential, but
+//! its error bound carries the inverse of the pocket's own operator, so the
+//! guarantee above is stated for single-cell pockets. Larger ones are
+//! covered only as far as the factor `c` reaches.
 //!
 //! # Blocks reused (`CLAUDE.md`, "a block is designed once")
 //!
@@ -247,7 +296,8 @@ pub enum StopReason {
     Contact,
     /// `max_steps` cells grew without a contact in the stop set.
     StepLimit,
-    /// No candidate cell had a positive field at or above the threshold.
+    /// No candidate cell had a field above the cutoff `E_cut` (module
+    /// documentation, "Field cutoff") and at or above the threshold.
     NoCandidate,
 }
 
@@ -392,6 +442,38 @@ fn touch(
     stop
 }
 
+/// The safety factor `c` of the field cutoff (module documentation, "Field
+/// cutoff"). A numerical choice, not physics.
+pub const CUTOFF_FACTOR: f64 = 16.0;
+
+/// The field cutoff `E_cut = c (tol beta + (k + 1) eps V_max) / h` of one
+/// step (module documentation, "Field cutoff"), with
+/// `beta = sqrt(sum_j (sum_{pinned faces of j} V)^2)` over the free cells
+/// `j`, summed sequentially in cell-index order.
+fn field_cutoff(
+    grid: &Grid,
+    pinned: &[Option<f64>],
+    v_max: f64,
+    tolerance: f64,
+    iterations: usize,
+) -> f64 {
+    let mut beta2 = 0.0_f64;
+    for (j, p) in pinned.iter().enumerate() {
+        if p.is_some() {
+            continue;
+        }
+        let mut s = 0.0_f64;
+        for k in grid.neighbours(j) {
+            if let Some(v) = pinned[k] {
+                s += v;
+            }
+        }
+        beta2 += s * s;
+    }
+    let rounding = (iterations as f64 + 1.0) * f64::EPSILON * v_max;
+    CUTOFF_FACTOR * (tolerance * beta2.sqrt() + rounding) / grid.spacing()
+}
+
 /// One DBM growth run: a pure function of `(seed, sample, spec)`.
 ///
 /// See the module documentation for the model, the stopping rules and the
@@ -401,8 +483,9 @@ fn touch(
 /// **Sharing a `(seed, sample)`.** Streams carry no purpose field
 /// (`crate::rng`), so a run draws the same numbers as any other consumer of
 /// `(seed, sample, k)`. In particular [`crate::percolation::DefectOrder`]
-/// draws `(seed, sample, i)`: a caller that also generates defects for the
-/// same sample must pass a distinct growth seed.
+/// draws `(seed, sample, i)`, and [`crate::integrator::variate`] draws
+/// `(seed, sample, cell)`: a caller that also generates defects or
+/// per-cell variates for the same sample must pass a distinct growth seed.
 ///
 /// # Errors
 ///
@@ -417,6 +500,7 @@ pub fn run(spec: &DbmSpec, seed: u64, sample: u32) -> Result<DbmRecord, DbmError
     let h = grid.spacing();
     let origin = spec.origin;
     let v_origin = checked.voltages[origin];
+    let v_max = checked.voltages.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
 
     let mut pinned: Vec<Option<f64>> = checked
         .owner
@@ -472,6 +556,13 @@ pub fn run(spec: &DbmSpec, seed: u64, sample: u32) -> Result<DbmRecord, DbmError
             potential.as_deref(),
             spec.solver,
         )?;
+        let e_cut = field_cutoff(
+            grid,
+            &pinned,
+            v_max,
+            spec.solver.tolerance,
+            solution.iterations,
+        );
         let u = solution.values;
 
         candidates.clear();
@@ -488,7 +579,7 @@ pub fn run(spec: &DbmSpec, seed: u64, sample: u32) -> Result<DbmRecord, DbmError
                 }
             }
             let Some(e) = e else { continue };
-            if e > 0.0 && checked.threshold.is_none_or(|ec| e >= ec) {
+            if e > e_cut && checked.threshold.is_none_or(|ec| e >= ec) {
                 e_max = e_max.max(e);
                 candidates.push((i, e));
             }

@@ -40,7 +40,10 @@ All notable changes to this project are recorded here. The format follows
   threshold field (Wiesmann and Zeller 1986, [abstract]). Each step is one
   warm-started `stencil::solve` and one uniform of
   `rng::stream(seed, sample, step)`. Stops on contact with a stop-set
-  conductor, on `max_steps`, or when no candidate qualifies; `DbmRecord`
+  conductor, on `max_steps`, or when no candidate qualifies. A field at or
+  below a stated cutoff tied to the solver tolerance
+  (`dbm::CUTOFF_FACTOR`) counts as zero, so a screened pocket at the
+  origin's potential never grows, even at `eta = 0`. `DbmRecord`
   lists the grown cells, the chosen fields and every contact with its step.
   Records are bit-identical on 1, 2 and 8 threads.
 - Per-cell temperature in the generation-rate laws (#66):
