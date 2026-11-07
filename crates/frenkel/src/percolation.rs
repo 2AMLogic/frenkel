@@ -79,10 +79,8 @@ use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::hash::{BuildHasherDefault, Hasher};
 
-use rayon::prelude::*;
-
 use crate::lattice::{Lattice, NeighbourRule};
-use crate::rng::{stream, uniform};
+use crate::rng::{run_samples, stream, uniform, TooManySamples};
 
 /// Multiplicative (Fibonacci) hashing of cell indices: multiply by `2^64/φ`
 /// and fold the high half down (Knuth, The Art of Computer Programming vol.
@@ -441,12 +439,8 @@ pub enum PercolationError {
 
 impl fmt::Display for PercolationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TooManySamples { first, count } => write!(
-                f,
-                "{count} samples from index {first} go past the last sample index {}",
-                u32::MAX
-            ),
+        match *self {
+            Self::TooManySamples { first, count } => TooManySamples { first, count }.fmt(f),
         }
     }
 }
@@ -468,58 +462,14 @@ pub fn run(
     first: u32,
     count: u64,
 ) -> Result<Vec<SampleResult>, PercolationError> {
-    if count == 0 {
-        return Ok(Vec::new());
-    }
-    let last = u64::from(first) + (count - 1);
-    let last =
-        u32::try_from(last).map_err(|_| PercolationError::TooManySamples { first, count })?;
-    Ok((first..=last)
-        .into_par_iter()
-        .map(|s| run_sample(lattice, rule, seed, s))
-        .collect())
+    run_samples(first, count, |s| run_sample(lattice, rule, seed, s)).map_err(
+        |TooManySamples { first, count }| PercolationError::TooManySamples { first, count },
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{run, DefectOrder, PercolationError};
-    use crate::lattice::{Lattice, NeighbourRule};
-    use crate::parameter::{Parameter, Source};
-
-    fn lattice(lateral: u32, layers: u32) -> Lattice {
-        let a0 = 1.0e-9;
-        let side = f64::from(lateral) * a0;
-        Lattice::from_parameters(
-            Parameter::new(a0, "m", Source::Assumed, None),
-            Parameter::new(side * side, "m^2", Source::Assumed, None),
-            Parameter::new(f64::from(layers) * a0, "m", Source::Assumed, None),
-        )
-        .unwrap()
-    }
-
-    #[test]
-    fn sample_count_limit() {
-        let l = lattice(2, 2);
-        assert_eq!(
-            run(&l, NeighbourRule::Face, 0, u32::MAX, 2),
-            Err(PercolationError::TooManySamples {
-                first: u32::MAX,
-                count: 2
-            })
-        );
-        assert_eq!(
-            run(&l, NeighbourRule::Face, 0, 0, (1 << 32) + 1).unwrap_err(),
-            PercolationError::TooManySamples {
-                first: 0,
-                count: (1 << 32) + 1
-            }
-        );
-        assert_eq!(
-            run(&l, NeighbourRule::Face, 0, u32::MAX, 1).unwrap().len(),
-            1
-        );
-        assert!(run(&l, NeighbourRule::Face, 0, 5, 0).unwrap().is_empty());
-    }
+    use super::DefectOrder;
 
     #[test]
     fn swap_storage_stays_sparse() {
