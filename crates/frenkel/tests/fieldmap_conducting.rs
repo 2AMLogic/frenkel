@@ -174,7 +174,10 @@ fn equal_conductivity_is_a_parallel_plate() {
 #[test]
 fn floating_island_sits_at_mid_potential_and_conserves_current() {
     // One conducting cell in the middle of five layers, touching neither
-    // electrode. The geometry is symmetric under z -> d - z, phi -> V - phi.
+    // electrode. The discrete problem is symmetric under point inversion
+    // through the centre, (x, y, z) -> (n - x, n - y, d - z) with
+    // phi -> V - phi, which maps the six Kuhn tetrahedra onto themselves (a
+    // plain z -> d - z mirror does not).
     let l = lattice(5, 5);
     let sigma = sigma_map(&l, 1.0e6, |x, y, z| (x, y, z) == (2, 2, 2));
     let sol = conducting_map(&ConductingSpec::new(l, sigma, 1.0).with_refine(2)).unwrap();
