@@ -72,7 +72,9 @@
 //!   `ζ ∼ E_max^38`; the difference is the voltage dependence of `J`, which
 //!   this law takes as a drive instead of folding into the exponent.
 
-use crate::kinetics::{Bounds, Drive, DriveKind, GenerationRate, NamedParameter, Validity};
+use crate::kinetics::{
+    Bounds, Drive, DriveKind, GenerationRate, NamedParameter, TemperatureScaling, Validity,
+};
 use crate::parameter::{Parameter, Source};
 
 /// Citation key of Suñé and Wu (2004); appears verbatim in
@@ -199,6 +201,17 @@ impl GenerationRate for HydrogenRelease {
         false
     }
 
+    /// `Arrhenius { activation_energy: 0.0 }`: the paper gives one
+    /// temperature and no temperature dependence, so the rate reads none
+    /// and every cell of a temperature field has the weight `1` (issue
+    /// #66). A cell away from 140 °C is reported by
+    /// [`GenerationRate::validity`], not modelled.
+    fn temperature_scaling(&self) -> TemperatureScaling {
+        TemperatureScaling::Arrhenius {
+            activation_energy: 0.0,
+        }
+    }
+
     fn parameters(&self) -> &[NamedParameter] {
         &self.params
     }
@@ -318,6 +331,20 @@ mod tests {
         let out = law.validity().check(&at(300.0));
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].quantity, Quantity::Temperature);
+    }
+
+    #[test]
+    fn declares_no_temperature_activation_and_the_helper_agrees() {
+        let law = HydrogenRelease::new();
+        assert_eq!(
+            law.temperature_scaling(),
+            TemperatureScaling::Arrhenius {
+                activation_energy: 0.0
+            }
+        );
+        // J = 0 gives a zero rate at every temperature (0/0 is skipped).
+        let drives = [drive(2.0, 1.0e4), drive(3.0, 1.0e5), drive(2.5, 0.0)];
+        crate::kinetics::tests::assert_declared_temperature_scaling(&law, &drives);
     }
 
     #[test]
