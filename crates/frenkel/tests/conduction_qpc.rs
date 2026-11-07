@@ -13,7 +13,7 @@ use frenkel::conduction::qpc::{
     ohmic_current, BranchThreshold, QpcError, QuantumPointContact, SpotBranch, CONDUCTANCE_QUANTUM,
 };
 use frenkel::constants::{ELEMENTARY_CHARGE, HBAR};
-use frenkel::parameter::{Parameter, Source};
+use frenkel::parameter::{Parameter, Source, UnitMismatch};
 
 fn q() -> f64 {
     ELEMENTARY_CHARGE.value()
@@ -288,14 +288,14 @@ fn qpc_parameters_are_validated() {
     }
     assert!(matches!(
         QuantumPointContact::new(p(1.0, "1"), p(0.1, "eV"), p(1e20, "1/J")),
-        Err(QpcError::WrongUnit {
+        Err(QpcError::WrongUnit(UnitMismatch {
             name: "phi_rel",
             ..
-        })
+        }))
     ));
     assert!(matches!(
         QuantumPointContact::new(p(1.0, "1"), p(0.0, "J"), p(20.0, "1/eV")),
-        Err(QpcError::WrongUnit { name: "alpha", .. })
+        Err(QpcError::WrongUnit(UnitMismatch { name: "alpha", .. }))
     ));
 }
 
@@ -327,7 +327,7 @@ fn qpc_branch_selector_at_the_cutoff() {
     }
     assert!(matches!(
         BranchThreshold::new(Parameter::new(1.0, "S", Source::Assumed, None)),
-        Err(QpcError::WrongUnit { name: "g_c", .. })
+        Err(QpcError::WrongUnit(UnitMismatch { name: "g_c", .. }))
     ));
 }
 

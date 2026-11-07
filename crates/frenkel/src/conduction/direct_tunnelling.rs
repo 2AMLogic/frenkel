@@ -101,7 +101,9 @@
 
 use crate::conduction::injection::Cathode;
 use crate::conduction::wkb;
-use crate::conduction::{ColumnDefect, Conduction, ConductionError, PotentialProfile};
+use crate::conduction::{
+    positive_parameter, ColumnDefect, Conduction, ConductionError, PotentialProfile,
+};
 use crate::constants;
 use crate::numerics::GaussLegendre;
 use crate::parameter::Parameter;
@@ -156,26 +158,6 @@ pub struct DirectTunnelling {
     space_rule: GaussLegendre,
 }
 
-fn checked(
-    p: Parameter,
-    unit: &'static str,
-    name: &'static str,
-) -> Result<Parameter, ConductionError> {
-    if p.unit() != unit {
-        return Err(ConductionError::WrongUnit {
-            expected: unit,
-            found: p.unit(),
-        });
-    }
-    if p.value() <= 0.0 {
-        return Err(ConductionError::InvalidParameter {
-            name,
-            value: p.value(),
-        });
-    }
-    Ok(p)
-}
-
 fn rule(order: usize, min: usize, name: &'static str) -> Result<GaussLegendre, ConductionError> {
     let bad = ConductionError::InvalidParameter {
         name,
@@ -204,8 +186,8 @@ impl DirectTunnelling {
     ) -> Result<Self, ConductionError> {
         let q = DtQuadrature::default();
         Ok(Self {
-            fermi_energy: checked(fermi_energy, "J", "fermi_energy")?,
-            transverse_mass: checked(transverse_mass, "kg", "transverse_mass")?,
+            fermi_energy: positive_parameter(fermi_energy, "J", "fermi_energy")?,
+            transverse_mass: positive_parameter(transverse_mass, "kg", "transverse_mass")?,
             quadrature: q,
             energy_rule: rule(q.energy_order, 1, "energy_order")?,
             space_rule: rule(q.space_order, 2, "space_order")?,

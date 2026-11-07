@@ -142,7 +142,7 @@ use std::f64::consts::PI;
 use std::fmt;
 
 use crate::constants;
-use crate::parameter::{Parameter, Source};
+use crate::parameter::{Parameter, Source, UnitMismatch};
 
 /// The conductance quantum `G0 = 2 q² / h = q² / (π ħ)`, in S.
 ///
@@ -162,14 +162,7 @@ pub const CONDUCTANCE_QUANTUM: Parameter = Parameter::new(
 #[non_exhaustive]
 pub enum QpcError {
     /// A [`Parameter`] carries a unit label other than the one expected.
-    WrongUnit {
-        /// Which parameter.
-        name: &'static str,
-        /// The unit it requires.
-        expected: &'static str,
-        /// The unit it carries.
-        found: &'static str,
-    },
+    WrongUnit(UnitMismatch),
     /// The mode count `N` is negative.
     InvalidModes(f64),
     /// The curvature `α` is not strictly positive, in 1/J.
@@ -189,11 +182,7 @@ pub enum QpcError {
 impl fmt::Display for QpcError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
-            Self::WrongUnit {
-                name,
-                expected,
-                found,
-            } => write!(f, "{name}: unit is {found:?}, expected {expected:?}"),
+            Self::WrongUnit(e) => fmt::Display::fmt(&e, f),
             Self::InvalidModes(n) => write!(f, "mode count {n} is negative"),
             Self::InvalidCurvature(a) => {
                 write!(f, "barrier curvature {a} 1/J is not strictly positive")
@@ -215,15 +204,9 @@ impl fmt::Display for QpcError {
 
 impl std::error::Error for QpcError {}
 
-fn check_unit(name: &'static str, p: Parameter, expected: &'static str) -> Result<(), QpcError> {
-    if p.unit() == expected {
-        Ok(())
-    } else {
-        Err(QpcError::WrongUnit {
-            name,
-            expected,
-            found: p.unit(),
-        })
+impl From<UnitMismatch> for QpcError {
+    fn from(e: UnitMismatch) -> Self {
+        Self::WrongUnit(e)
     }
 }
 
@@ -253,9 +236,9 @@ impl QuantumPointContact {
     /// [`QpcError::InvalidModes`] for a negative `N` and
     /// [`QpcError::InvalidCurvature`] for `α ≤ 0`.
     pub fn new(modes: Parameter, phi_rel: Parameter, alpha: Parameter) -> Result<Self, QpcError> {
-        check_unit("modes", modes, "1")?;
-        check_unit("phi_rel", phi_rel, "J")?;
-        check_unit("alpha", alpha, "1/J")?;
+        modes.expect_unit("modes", "1")?;
+        phi_rel.expect_unit("phi_rel", "J")?;
+        alpha.expect_unit("alpha", "1/J")?;
         if modes.value() < 0.0 {
             return Err(QpcError::InvalidModes(modes.value()));
         }
@@ -420,7 +403,7 @@ impl BranchThreshold {
     /// [`QpcError::WrongUnit`] for a unit other than `"1"` and
     /// [`QpcError::InvalidCutoff`] for `g_c ≤ 0`.
     pub fn new(g_c: Parameter) -> Result<Self, QpcError> {
-        check_unit("g_c", g_c, "1")?;
+        g_c.expect_unit("g_c", "1")?;
         if g_c.value() <= 0.0 {
             return Err(QpcError::InvalidCutoff(g_c.value()));
         }
@@ -537,11 +520,11 @@ mod tests {
     fn errors_display() {
         let e = QpcError::InvalidSpotConductance(f64::NAN);
         assert!(e.to_string().contains("spot conductance"));
-        let e = QpcError::WrongUnit {
+        let e = QpcError::WrongUnit(UnitMismatch {
             name: "alpha",
             expected: "1/J",
             found: "1/eV",
-        };
+        });
         assert!(e.to_string().contains("alpha"));
     }
 }

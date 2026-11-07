@@ -5,6 +5,16 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Parameter unit checks (#146): one shared `Parameter::expect_unit` and
+  `parameter::UnitMismatch { name, expected, found }` replace eight private
+  helpers. The `WrongUnit` variants of `ConductionError`, `QpcError`,
+  `StackError`, `GrowthError` and `ThermalError` are now `WrongUnit(UnitMismatch)`
+  (each error implements `From<UnitMismatch>`); `ConductionError::WrongUnit`
+  now also names the parameter. The `Display` text of the growth and thermal
+  variants changed to the common `name: unit is "x", expected "y"` form.
+
 ### Fixed
 
 - `StackIv::solve` (#148): the bracketed solves on `V_c` now stop on a

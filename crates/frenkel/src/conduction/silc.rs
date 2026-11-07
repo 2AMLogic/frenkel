@@ -282,7 +282,8 @@
 use crate::conduction::injection::Cathode;
 use crate::conduction::wkb;
 use crate::conduction::{
-    check_temperature, ColumnDefect, Conduction, ConductionError, PotentialProfile,
+    check_temperature, positive_parameter, ColumnDefect, Conduction, ConductionError,
+    PotentialProfile,
 };
 use crate::constants;
 use crate::numerics::GaussLegendre;
@@ -424,21 +425,6 @@ pub struct TrapAssistedTunnelling {
     rule: GaussLegendre,
 }
 
-fn check(p: Parameter, unit: &'static str, name: &'static str) -> Result<f64, ConductionError> {
-    if p.unit() != unit {
-        return Err(ConductionError::WrongUnit {
-            expected: unit,
-            found: p.unit(),
-        });
-    }
-    let v = p.value();
-    if v > 0.0 {
-        Ok(v)
-    } else {
-        Err(ConductionError::InvalidParameter { name, value: v })
-    }
-}
-
 impl TrapAssistedTunnelling {
     /// The channel for traps of depth `trap_depth` (`φ_t`, unit `"J"`) below
     /// the local band edge, attempt frequency `attempt_frequency` (`ν0`, unit
@@ -455,9 +441,9 @@ impl TrapAssistedTunnelling {
         attempt_frequency: Parameter,
         cell_size: Parameter,
     ) -> Result<Self, ConductionError> {
-        check(trap_depth, ENERGY_UNIT, "trap_depth")?;
-        check(attempt_frequency, FREQUENCY_UNIT, "attempt_frequency")?;
-        check(cell_size, LENGTH_UNIT, "cell_size")?;
+        positive_parameter(trap_depth, ENERGY_UNIT, "trap_depth")?;
+        positive_parameter(attempt_frequency, FREQUENCY_UNIT, "attempt_frequency")?;
+        positive_parameter(cell_size, LENGTH_UNIT, "cell_size")?;
         let rule = GaussLegendre::new(DEFAULT_QUADRATURE_ORDER)
             .expect("the default Gauss-Legendre order builds");
         Ok(Self {
