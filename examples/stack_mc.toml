@@ -1,0 +1,26 @@
+# M8: breakdown of a two-layer stack at a constant voltage
+# (frenkel::stack): the field of each layer is solved in 1-D, each layer
+# runs its own Monte Carlo under it, and the stack breaks down when its
+# first layer does. samples.csv says which layer that was. Every layer uses
+# the one [rate_law]; the power law is not allowed here (it is evaluated at
+# a single oxide thickness). The geometry and the law's constants are
+# illustrative, not a dataset.
+schema_version = 1
+
+[rate_law]
+law = "one_over_e"
+lambda_ref = 1.0e-3   # 1/s, rate per vacant cell at E_ref
+E_ref = 5.0e8         # V/m
+G = 3.0e9             # V/m, field constant of the 1/E law
+
+[stack_mc]
+voltage = 2.0         # V, on the electrode before the first layer
+temperature = 398.15  # K
+end_time = 1.0e6      # s, censoring time; absent means no end
+seed = 1
+samples = 64
+neighbour_rule = "face"
+layers = [
+  { area = 6.4e-17, thickness = 2.0e-9, eps_r = 5.0 },   # m^2, m, dimensionless
+  { area = 6.4e-17, thickness = 3.0e-9, eps_r = 3.9 },   # a0 is the 1 nm default
+]

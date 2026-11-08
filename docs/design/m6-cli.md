@@ -1,7 +1,7 @@
 # M6 design note: the command-line front end
 
 Status: written for issue #211 (first M6 slice) and extended by #216
-(second slice). Roadmap: `docs/roadmap.md`, milestone M6. Python bindings,
+(second slice) and #241 (third slice: pulsed stress and `[stack_mc]`). Roadmap: `docs/roadmap.md`, milestone M6. Python bindings,
 the release workflow and the validation suite are later slices.
 
 `frenkel-cli run input.toml` reads a versioned TOML file, runs the sections
@@ -9,7 +9,8 @@ present on the library, and writes `summary.json` and `samples.csv`. The M1
 sections are `[lattice]` + `[percolation]` and `[weibull]` (#211); the M2
 sections `[rate_law]` + `[stress]` + `[integrator]` and the M3 section
 `[stack]` were added by #216 as new optional sections of
-`schema_version = 1`. Each decision below has one choice and a `Rejected:`
+`schema_version = 1`; #241 adds `stress.mode = "pulsed"` and the section
+`[stack_mc]` the same way. Each decision below has one choice and a `Rejected:`
 line.
 
 ## Input contract (`schema_version = 1`)
@@ -54,7 +55,7 @@ is `[lattice].thickness`: there is one oxide, so it is given once.
 | `[integrator].seed` | integer, 0 to 2^63-1 | Random seed. |
 | `[integrator].samples` | integer, at least 1 | Number of samples. |
 | `[integrator].first_sample` | integer, default 0 | Index of the first sample. |
-| `[stress].mode` | `constant_voltage`, `voltage_ramp`, `schedule`; required | The stress. |
+| `[stress].mode` | `constant_voltage`, `voltage_ramp`, `schedule`, `pulsed`; required | The stress. |
 | `[stress].temperature` | number, K, required | Stress temperature. |
 | `[stress].current_density` | number, A/m^2, optional | Static current density at every `t`. Needed by `hydrogen_release`; gives the `Q_BD` column. |
 
@@ -76,6 +77,7 @@ The keys of each stress mode, besides `temperature` and `current_density`:
 | `constant_voltage` | `voltage` (V) | `stress::ConstantVoltage` |
 | `voltage_ramp` | `v0` (V), `ramp_rate` (V/s) | `stress::VoltageRamp` |
 | `schedule` | `segments`, an array of `{ duration, start, end }` or `{ duration, start, rate }` | `stress::schedule::ScheduledStress` |
+| `pulsed` | `period` (s), `duty` (1, in (0, 1]), `v_on` (V), `v_off` (V), `horizon` (s), all required | `stress::PulsedStress::new` (#213) |
 
 A schedule segment drives conductor 0 against conductor 1 held at 0 V, the
 two-conductor stack M2 runs. `start` is the bias (V) at the segment start;
@@ -105,6 +107,73 @@ quadrature works for every law and stress. Rejected: a `closed_form` key now
 can be added later as a new optional key; if it is, a
 `CumulativeReference` error is printed like any other `[integrator]` error.
 
+A `pulsed` stress is the unipolar wave of `PulsedStress`: `v_on` for the
+first `duty * period` of each period and `v_off` for the rest, ending at
+`horizon`. `t_ox` is `[lattice].thickness` and the temperature is
+`stress.temperature`, as for the other modes. `horizon` is the stress end
+time: a sample that has not broken down by then is censored at it, as under
+a schedule with a finite last segment. The library refuses `duty` outside
+(0, 1], a negative voltage and a `horizon` that gives more than
+`MAX_PULSE_EDGES` (100 000) edges, and each refusal is reported against its
+key (`stress.duty: must be in (0, 1]`, `stress.horizon: gives more than
+MAX_PULSE_EDGES edges`). `duty = 1` has no edges and is the constant voltage
+`v_on`.
+
+Decision: `stress.current_density` is refused with `pulsed`. `PulsedStress`
+has no current-density setter, so there is no `Q_BD` column for it, and a
+quietly ignored key would run a different model than the file says.
+Rejected: accepting the key and dropping it.
+
+### `[stack_mc]` (M8 library, #241)
+
+The layered-stack Monte Carlo of `frenkel::stack` (#212): the field of each
+layer is solved in 1-D (`Stack::new`), each layer runs its own integrator
+under that constant field, and a sample's `t_BD` is the earliest layer's.
+
+| Key | Type / unit | Meaning |
+|---|---|---|
+| `[stack_mc].voltage` | number, V, required | Applied on the electrode before the first layer; the last electrode is at 0 V. |
+| `[stack_mc].temperature` | number, K, required | Temperature of every layer. |
+| `[stack_mc].end_time` | number, s, positive, optional | Censoring time. Absent: no end (`f64::INFINITY`, as `Stack::new`). |
+| `[stack_mc].seed`, `samples`, `first_sample` | as `[integrator]` | |
+| `[stack_mc].neighbour_rule` | as `[lattice]`, default `face` | One rule for every layer. |
+| `[stack_mc].layers` | array of `{ a0, area, thickness, eps_r }` | Each builds one `StackLayer` with its own `Lattice`. `a0` is optional (default `SWEEP_A0`, `assumed`); `area` m^2, `thickness` m, `eps_r` dimensionless. |
+
+`[stack_mc]` needs `[rate_law]` and takes its lattices from its own
+`layers`, so it has no `[lattice]` and no `[stress]`. It cannot be combined
+with `[lattice]`, `[percolation]`, `[integrator]` or `[stress]`, nor with
+`[weibull].samples`: `samples.csv` holds one table, one row per sample.
+`[weibull]` without `samples` needs `[percolation]` and so is refused too.
+It may run beside `[stack]`, which writes no per-sample table. Library
+refusals are printed after `[stack_mc]:` (a layer whose `sqrt(area)/a0` is
+not an integer names `[stack_mc].layers[i]`).
+
+Decision: the section is `[stack_mc]`. `[stack]` is the 1-D electrostatic
+solve (`fields::solve_stack`) and keeps its meaning. Rejected: `[layers]`
+(it collides with `[stack].layers`), and extending `[stack]` with sampling
+keys (one section would mean two things, and `[stack]` takes sheet charge,
+which `Stack` does not).
+
+Decision: one rate law for the whole stack. `Stack::new` takes a single
+`&dyn GenerationRate` and a single `NeighbourRule`, so every layer uses the
+file's `[rate_law]` and `neighbour_rule`. Rejected: a rate law per layer (a
+library change, out of scope here).
+
+Decision: `law = "power_law"` is refused with `[stack_mc]`, with a message
+naming `rate_law.law`. `PowerLaw::new(t_ox)` evaluates its thickness-dependent
+parameters and checks its validated range at one oxide thickness, and a
+stack has several. `thermochemical_e`, `one_over_e` and `hydrogen_release`
+do not take a thickness. Rejected: building the power law at the first
+layer's thickness, or at the total thickness (the CLI would invent a
+thickness for the law that no layer has). `hydrogen_release` needs a current
+density, which `Stack` does not set, so the library refuses it and the error
+is printed after `[stack_mc]:`.
+
+Decision: no pulsed stress inside `[stack_mc]`. `Stack` builds a constant
+drive per layer and takes no `PulsedStress`; `stress.mode = "pulsed"` works
+with `[integrator]` only. Rejected: a `[stack_mc]` pulse key (it needs a
+scheduled drive in the library `Stack`).
+
 ### `[stack]` (M3, #216)
 
 | Key | Type / unit | Meaning |
@@ -120,7 +189,9 @@ of `[integrator]`: the integrator's uniform field is `V / t_ox` of
 
 ### Versioning policy
 
-New optional keys and sections may be added without a bump. A key whose
+New optional keys and sections may be added without a bump (#241 adds
+`stress.mode = "pulsed"` and `[stack_mc]` this way; the inputs and examples
+of #211 and #216 parse and run unchanged). A key whose
 meaning, unit or default changes needs a new `schema_version`, and a build
 supports every version it lists. A missing or unsupported version is an
 error that names the supported versions. Unknown keys are rejected
@@ -157,10 +228,25 @@ Columns a section does not produce are absent, not blank.
   into a Weibull fit: no Weibull law survives to infinite time with nonzero
   probability, and `[weibull].samples` refuses a non-finite value. To fit,
   end the stress at a finite time, so the sample is censored there.
+- `[stack_mc]`: `sample,layer,t_BD,censored,defects_0,...,defects_<n-1>`,
+  one `defects_<i>` per layer (`SampleResult::defects` of that layer).
+  `layer` is the 0-based index of the layer that broke down first
+  (`StackSample::layer`, the lowest index on a tie) and is empty for a
+  censored sample, the way `Q_BD` is empty without breakdown. `t_BD` and
+  `censored` follow the integrator encoding above: a sample with no
+  breakdown is censored at `end_time`, or at `inf` when there is none. There
+  is no `Q_BD`: the stack sets no current density. A pulsed integrator run
+  has the integrator columns, without `Q_BD`.
 - `[stack]` has no per-sample rows. A run with no per-sample rows writes no
   `samples.csv`.
 
-`summary.json` has an `integrator` block (law, stress mode, the path the
+`summary.json` has a `stack_mc` block when `[stack_mc]` ran: `law`,
+`voltage`, `layer_field` (V/m, from `Stack::layer_fields`), `paths` (the
+integration path of each layer), seed, `first_sample`, `samples`,
+`neighbour_rule`, `cells` per layer, `broken_down`, `failing_layer_counts`
+(per layer, summing to `broken_down`), `time_calibrated` and
+`out_of_range`. Every number in it is finite. `summary.json` has an
+`integrator` block (law, stress mode, the path the
 library chose, seed, samples, cells, how many samples broke down,
 `time_calibrated` and `out_of_range`) and a `stack` block (`field`,
 `voltage_drop` and `interface_field` per layer and interface,

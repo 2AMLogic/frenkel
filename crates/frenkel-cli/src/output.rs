@@ -9,6 +9,7 @@
 //! in the JSON is finite; it has no per-sample `t_BD`, and its only `null`
 //! is an absent `uncertainty`.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use frenkel::parameter::{Parameter, Source};
@@ -187,6 +188,41 @@ pub struct StackSummary {
     pub capacitance_per_area: f64,
 }
 
+/// Summary of the layered-stack Monte Carlo (`frenkel::stack`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StackMcSummary {
+    /// The input name of the law (`rate_law.law`).
+    pub law: String,
+    /// Applied voltage (V).
+    pub voltage: f64,
+    /// Uniform field in each layer (V/m), in layer order
+    /// (`Stack::layer_fields`).
+    pub layer_field: Vec<f64>,
+    /// The integration path the library chose for each layer.
+    pub paths: Vec<String>,
+    /// Seed.
+    pub seed: u64,
+    /// Index of the first sample.
+    pub first_sample: u32,
+    /// Number of samples.
+    pub samples: u64,
+    /// Neighbour rule (`face`, `face_edge`, `face_edge_corner`).
+    pub neighbour_rule: String,
+    /// Lattice cells `[nx, ny, nz]` of each layer.
+    pub cells: Vec<[u32; 3]>,
+    /// Samples in which some layer broke down before the end time.
+    pub broken_down: u64,
+    /// How many samples each layer broke down first in, in layer order.
+    /// Sums to `broken_down`.
+    pub failing_layer_counts: Vec<u64>,
+    /// False when the law's `lambda_ref` is `assumed` (see
+    /// [`IntegratorSummary::time_calibrated`]).
+    pub time_calibrated: bool,
+    /// Every quantity found outside the law's validated range in any layer
+    /// of any sample, once each, in the order found.
+    pub out_of_range: Vec<String>,
+}
+
 /// The whole `summary.json`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Summary {
@@ -208,6 +244,9 @@ pub struct Summary {
     /// Present when `[stack]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stack: Option<StackSummary>,
+    /// Present when `[stack_mc]` ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stack_mc: Option<StackMcSummary>,
 }
 
 /// One column of `samples.csv`.
@@ -217,6 +256,8 @@ pub enum Column {
     Index(Vec<u32>),
     /// Integer count.
     Count(Vec<u32>),
+    /// A layer index that a sample may not have; an empty cell when absent.
+    OptionalIndex(Vec<Option<usize>>),
     /// Float, written shortest-round-trip (`{:e}`); positive infinity is
     /// written `inf`.
     Float(Vec<f64>),
@@ -232,6 +273,7 @@ impl Column {
             Self::Index(v) | Self::Count(v) => v.len(),
             Self::Float(v) => v.len(),
             Self::OptionalFloat(v) => v.len(),
+            Self::OptionalIndex(v) => v.len(),
             Self::Flag(v) => v.len(),
         }
     }
@@ -245,6 +287,10 @@ impl Column {
                 Some(x) => write!(out, "{x:e}"),
                 None => Ok(()),
             },
+            Self::OptionalIndex(v) => match v[row] {
+                Some(x) => write!(out, "{x}"),
+                None => Ok(()),
+            },
             Self::Flag(v) => write!(out, "{}", v[row]),
         };
     }
@@ -254,7 +300,7 @@ impl Column {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SampleTable {
     /// `(header, column)` pairs, all of the same length.
-    pub columns: Vec<(&'static str, Column)>,
+    pub columns: Vec<(Cow<'static, str>, Column)>,
 }
 
 impl SampleTable {
@@ -265,7 +311,7 @@ impl SampleTable {
         if self.columns.is_empty() {
             return out;
         }
-        let header: Vec<&str> = self.columns.iter().map(|(h, _)| *h).collect();
+        let header: Vec<&str> = self.columns.iter().map(|(h, _)| h.as_ref()).collect();
         out.push_str(&header.join(","));
         out.push('\n');
         let rows = self.columns.first().map_or(0, |(_, c)| c.len());
