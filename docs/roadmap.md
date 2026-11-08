@@ -21,7 +21,7 @@ each milestone says which.
 |-----------|--------|--------------|
 | M0 Foundations | **done** | — |
 | M1 Percolation core | partly | Suñé 2001 is [unchecked], so the named comparison cannot be claimed |
-| M2 Kinetics and TDDB | partly | 1/E law has no published acceleration value; `λ_ref` is assumed for every law (calibration is M11) |
+| M2 Kinetics and TDDB | partly | 1/E law has a sourced field coefficient for `Q_BD` only (Chen 1986, [read]), no `t_BD` `G`; `λ_ref` is assumed for every law (calibration is M11) |
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (waits on geode-fem) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
 | M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
@@ -119,9 +119,10 @@ extrapolation.
 laws reproduce their papers' behaviour, and the comparison is in
 [`reports/m2-model-comparison.md`](reports/m2-model-comparison.md) with
 use-condition ratios in [`reports/m2-rating.md`](reports/m2-rating.md).
-Open: the 1/E law (Chen, Holland and Hu 1985, [abstract]) is checked
-only for its functional form, with no published acceleration value or
-validity range; Wu and Suñé 2005 is [unchecked]; `λ_ref` is `assumed`
+Open: the 1/E law has a sourced field coefficient for hole generation
+and `Q_BD` (H = 78 MV/cm over 7.4 to 14.2 MV/cm, Chen, Holland and Hu 1986,
+[read]), but no `t_BD` constant `G`: the 1985 paper is still [abstract]
+and `G` also needs the Fowler–Nordheim current; Wu and Suñé 2005 is [unchecked]; `λ_ref` is `assumed`
 for every law, so absolute `t_BD` is uncalibrated (M11).
 
 ## M3 — Field maps
