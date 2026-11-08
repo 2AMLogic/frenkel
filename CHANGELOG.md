@@ -14,6 +14,7 @@ All notable changes to this project are recorded here. The format follows
   and the M4 tolerances to `conduction::qpc` (`CONDUCTANCE_QUANTUM_REL_TOL`,
   `ZERO_BIAS_*`), each shared by its test and the report with no value
   changed.
+- `kinetics::one_over_e::chen_1986` (M2): the sourced field coefficient `H` = 78 MV/cm of the 1/E hole-generation (`Q_BD`) law with its validity range, from Chen, Holland and Hu 1986 [read]. It is not a `t_BD` `G`; no constructor uses it, and the 1985 paper stays [abstract].
 - `frenkel-cli validate [-o DIR] [--threads N] [--format md|json]` and
   `frenkel::validation_report` (M6): one registry of published-physics
   checks run at a CI-sized budget and written as one report. Each row names
