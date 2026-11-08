@@ -29,7 +29,7 @@ each milestone says which.
 | M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
 | M8 Stacks and materials | partly | Clause (a) holds (#212); material sets and interlayer check (#240) open |
 | M9 Stress realism | partly | Clause (a) holds (#213); frequency term (#235), recovery and bipolar stress open |
-| M10 Scale and performance | partly | Baseline measured (#214); feedback path O(K) per event (#238), memory 2–3× estimate (#239) |
+| M10 Scale and performance | partly | Baseline measured (#214); state-dependent per-cell hazards O(K) per event; event selection decided: composition–rejection over static temperature bins (`docs/design/m10-events.md`, #238), prototype #243; memory 2–3× estimate (#239) |
 | M11 Calibration and inference | partly | Clause (a) holds on cells with ≥ 30 failures (#215); small-sample shortfall (#237) and model selection (#236) open |
 
 **Order.** M6 starts now on the modules that are stable (M1, M2, M4) and
