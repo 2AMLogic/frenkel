@@ -405,7 +405,11 @@ calibrated to the data compared with.
 **Status (issue #259): clause (c) partly shown.** `recovery` builds the
 McPherson 2023 Eqs. (10)–(11) two-state model with an assumed capture rate
 ([`design/m9-recovery.md`](design/m9-recovery.md)). A longer off time
-lengthens the lifetime, across a capture-rate sweep. Bipolar stress does
+lengthens the lifetime across a capture-rate sweep, but only through the
+duty factor: recovery itself shortens the lifetime relative to the duty
+identity (ratio 0.81 at t_off = 5 ps, 10 MV/cm, c = 1e8 /s; design note
+section 5, with the mechanism in section 4), so the recovery-specific
+effect is negative. Bipolar stress does
 **not** lengthen it under Eq. (11) as printed (it is shorter, because a
 reversed field raises the recovery barrier), so that half of the clause is
 reported as a negative result, not met. Bit-identical on 1, 2 and 8 threads.
