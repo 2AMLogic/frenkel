@@ -25,7 +25,7 @@ each milestone says which.
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (waits on geode-fem) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
 | M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
-| M6 Interfaces and release | partly | CLI v1 in (#211, #216); M8/M9 sections (#241), Python bindings, the M8–M11 rows of the validation report and release open |
+| M6 Interfaces and release | partly | CLI v1 in (#211, #216); M8/M9 sections (#241), Python bindings in (#281; wheels not yet), the M8–M11 rows of the validation report and release open |
 | M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
 | M8 Stacks and materials | **done** | Clauses (a) (#212), (b) (#283) and (c) (#240, qualitative) hold |
 | M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); recovery and bipolar stress open |
@@ -212,7 +212,8 @@ frenkel as a tool others can run.
   First slice (#211): `frenkel-cli run` with the versioned input schema,
   the JSON/CSV writers and the M1 sections (`docs/design/m6-cli.md`). The
   M2 and M3 sections follow in #216.
-- Python bindings.
+- Python bindings (#281: `crates/frenkel-py`, `frenkel.run`; wheels and
+  publishing follow).
 - A validation suite against published measured data, each dataset with a
   provenance row, plus oracle comparisons that commit summary metrics only.
 - User documentation and a release workflow (releases are cut by the
@@ -588,7 +589,15 @@ posterior needs the law of `S = t_BD(λ_ref = 1)` once and no Monte Carlo in
 the sampler, and a grid in `ln λ_ref` gives a 95 % credible interval that
 contains the maximum-likelihood value, bit-identical on 1, 2 and 8 threads.
 The real-data fit waits for a dataset: no row of `docs/data-provenance.md`
-lists measured breakdown times.
+lists measured breakdown times. The statistics-only check on Nelson's
+insulating-fluid table (#265) stopped unbuilt on 2026-11-08. Neither
+Nelson 1972 (IEEE, paywalled) nor his 1982 book (lending copy only) could
+be read, and neither could the O Driscoll thesis (HTTP 403). The
+Nicollian 2007 thesis has no per-device times. The attempt is recorded in
+[`literature/tddb-time-datasets.md`](literature/tddb-time-datasets.md), and
+the sources are listed on #289. Even with the table read, a Nelson fit would
+be statistics-only. The clause's "calibrated, sourced value for that
+dataset" stays open for a thin-film set.
 
 **Risk.** The laws are hard to tell apart inside the stress range of real
 data, so (b) may report "indistinguishable" honestly. A Monte Carlo inside

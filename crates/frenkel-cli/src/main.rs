@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use frenkel_cli::run::{run_text, write_report};
+use frenkel_cli::run::{run_text_threads, write_report};
 use frenkel_cli::validate::{validate, write_validation, Format};
 use frenkel_cli::CliError;
 
@@ -81,14 +81,7 @@ fn run(args: &[String]) -> Result<(), CliError> {
             let input = a.input.as_ref().expect("checked by parse_args");
             let text = std::fs::read_to_string(input)
                 .map_err(|e| CliError::Io(format!("{}: {e}", input.display())))?;
-            let report = match a.threads {
-                None => run_text(&text)?,
-                Some(n) => rayon::ThreadPoolBuilder::new()
-                    .num_threads(n)
-                    .build()
-                    .map_err(|e| CliError::Run(format!("thread pool: {e}")))?
-                    .install(|| run_text(&text))?,
-            };
+            let report = run_text_threads(&text, a.threads)?;
             write_report(&report, &a.out)
         }
         Some("validate") => {

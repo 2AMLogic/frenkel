@@ -688,6 +688,27 @@ pub fn run_text(text: &str) -> Result<Report, CliError> {
     execute(&Input::parse(text)?)
 }
 
+/// Like [`run_text`], on a dedicated thread pool of `threads` workers
+/// (`None`: the global pool). Results do not depend on the thread count.
+///
+/// # Errors
+///
+/// Any [`CliError`] from parsing or running; [`CliError::Run`] if the pool
+/// cannot be built or `threads == Some(0)`.
+pub fn run_text_threads(text: &str, threads: Option<usize>) -> Result<Report, CliError> {
+    match threads {
+        None => run_text(text),
+        Some(0) => Err(CliError::Run(
+            "threads must be a positive integer".to_owned(),
+        )),
+        Some(n) => rayon::ThreadPoolBuilder::new()
+            .num_threads(n)
+            .build()
+            .map_err(|e| CliError::Run(format!("thread pool: {e}")))?
+            .install(|| run_text(text)),
+    }
+}
+
 /// Writes `summary.json` and `samples.csv` into `dir`, creating it. A run
 /// with no per-sample rows (`[stack]` alone) writes no `samples.csv`.
 ///
