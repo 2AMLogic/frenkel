@@ -297,6 +297,30 @@ a user number is a `Parameter` marked `Assumed`; the report says `user`.
 Rejected: a `Source::User` variant now (it changes a type used by every model
 and by the provenance-table test). File it separately if wanted.
 
+## `validate`
+
+`frenkel-cli validate [-o DIR] [--threads N] [--format md|json]` runs
+`frenkel::validation_report::checks(Budget::Ci)` and writes
+`validation-report.md` or `validation-report.json` to `DIR`. It exits non-zero
+if any check fails (the report is written first). The registry lives in the
+library, not the CLI: a check is a `Check` record (`id`, `milestone`, `clause`,
+`observed`, `reference`, `tolerance`, a `Rule`, and `provenance`, the start of
+the `Name` cell of one `docs/data-provenance.md` row). Each entry calls an
+existing library function (`validation::sweep`, `comparison::table`,
+`dbm_validation::run_radial`) and compares it against a tolerance constant that
+the corresponding test also asserts against, so a test and a report row cannot
+disagree. Adding a check is one entry.
+
+The standing of the provenance row (`cited`, `assumed`, `unchecked`) is read
+from the row and printed next to the verdict; a PASS on an `assumed` row is a
+pass of the check, not of its reference. The M7 row is the reduced radial case,
+a regression check on the pipeline: the full case in
+`docs/reports/m7-dbm-statistics.md` does not meet the same criterion, and the
+row's clause says so. The M1 Monte Carlo column agreement is not a row: it is
+a per-point 5 % test and no test asserts it across the grid. Milestones with no
+row yet are listed in the report. The thread count changes no byte of the
+report; `crates/frenkel-cli/tests/validate.rs` checks it on 1, 2 and 8.
+
 ## Crates
 
 `serde` (derive), `serde_json` and `toml` 1.2, as direct dependencies of
