@@ -17,6 +17,7 @@ pub mod fieldmap;
 pub mod fields;
 pub mod growth;
 pub mod integrator;
+pub mod integrator_validation;
 pub mod kinetics;
 pub mod lattice;
 pub mod numerics;
