@@ -10,6 +10,7 @@ All notable changes to this project are recorded here. The format follows
 - `crates/frenkel-py` (#281, M6): Python bindings, `frenkel.run(input,
   threads=None)`, over `frenkel-cli`'s input and run modules (pyo3, maturin).
   New `frenkel_cli::run::run_text_threads`, the pool logic formerly in `main.rs`.
+- `kinetics::one_over_e::chen_1986` (M2): the sourced field coefficient `H` = 78 MV/cm of the 1/E hole-generation (`Q_BD`) law with its validity range, from Chen, Holland and Hu 1986 [read]. It is not a `t_BD` `G`; no constructor uses it, and the 1985 paper stays [abstract].
 - `frenkel-cli validate [-o DIR] [--threads N] [--format md|json]` and
   `frenkel::validation_report` (M6): one registry of published-physics
   checks run at a CI-sized budget and written as one report. Each row names

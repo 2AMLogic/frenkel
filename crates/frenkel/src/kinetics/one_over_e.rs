@@ -1,4 +1,4 @@
-//! The 1/E model of oxide breakdown (Chen, Holland and Hu 1985), as a
+//! The 1/E model of oxide breakdown (Chen, Holland and Hu 1985, 1986), as a
 //! field-driven [`GenerationRate`].
 //!
 //! Design: `docs/design/m2-kinetics.md`, section 2.2 (the law) and section 3
@@ -22,26 +22,41 @@
 //!
 //! # What has been read
 //!
-//! The full text of the paper is closed access and was **not read** for
-//! this implementation. Only its bibliographic record and abstract were
-//! seen, so its citation mark is **\[abstract\]** (`CONTRIBUTING.md`,
-//! "Citation marks"). The abstract states, in words, that `log t_BD` varies
-//! linearly with `1/E`, which is the form above. Under the \[abstract\] mark no
-//! equation number and no number is taken from the paper. Therefore:
+//! Two papers from one group bear on this law.
 //!
-//! - every parameter is [`Source::Assumed`] and supplied by the caller. This
-//!   module ships no value of `G`, `E_ref` or `λ_ref`;
-//! - the rate has **no temperature dependence**. The paper's temperature
+//! **The 1985 paper** (Chen, Holland and Hu, IEEE Trans. Electron Devices
+//! 32, 413) is closed access and was **not read**. Only its bibliographic
+//! record and abstract were seen, so its citation mark is **\[abstract\]**
+//! (`CONTRIBUTING.md`, "Citation marks"). The abstract states, in words, that
+//! `log t_BD` varies linearly with `1/E`, which is the form above. Under the
+//! \[abstract\] mark no equation number and no number is taken from that
+//! paper. Therefore:
+//!
+//! - `lambda_ref`, `E_ref` and `G` are [`Source::Assumed`] and supplied by
+//!   the caller. This module ships no value of them;
+//! - the rate has **no temperature dependence**. The 1985 paper's temperature
 //!   statement is unread (note section 2.2, \[unchecked\]), so none is
 //!   modelled, and [`Validity::temperature`] is unbounded;
 //! - [`OneOverE::validity`] holds only the domain of the formula (positive
-//!   field, positive thickness), not the paper's field limit or thickness
-//!   range, which are unread.
+//!   field, positive thickness), not a field limit or thickness range.
 //!
-//! An implementer who reads the full text upgrades the mark to \[read\], enters
-//! the paper's field limit, thickness range and any temperature term here
-//! with their equation, table or figure numbers, and adds a
-//! `docs/data-provenance.md` row for each.
+//! **The 1986 letter** (Chen, Holland and Hu, IEEE Electron Device Lett.
+//! 7(3), 164, doi:10.1109/EDL.1986.26332) was **read** (\[read\]). It
+//! gives a field coefficient for the *hole-generation* form of the law, and
+//! through its Eq. (4) for the charge to breakdown `Q_BD`, **not** for the
+//! time to breakdown. See [`chen_1986`].
+//!
+//! # Q_BD is not t_BD
+//!
+//! [`OneOverE::G`](OneOverE) is the slope of `ln t_BD` against `1/E`. The
+//! coefficient `H` of [`chen_1986`] is the slope of `ln(γα)`, the hole
+//! generation, against `1/E` (Fig. 2(a)), and so of `ln Q_BD` through
+//! Eq. (4). Since `t_BD = Q_BD / J`, a `t_BD` constant `G` also contains the
+//! field dependence of the Fowler–Nordheim current `J`. **No `G` may be taken
+//! from the 1986 letter.** A `G` built from `H` and a Fowler–Nordheim
+//! coefficient would be a derived quantity, to be labelled derived, with the
+//! Fowler–Nordheim source cited; none is shipped here, and no constructor
+//! turns `H` into a `t_BD` law.
 //!
 //! # Drive
 //!
@@ -70,12 +85,75 @@
 //! - I. C. Chen, S. Holland and C. Hu, "Electrical breakdown in thin gate
 //!   and tunneling oxides," IEEE Trans. Electron Devices 32, 413 (1985),
 //!   doi:10.1109/T-ED.1985.21957. Citation mark \[abstract\].
+//! - I. C. Chen, S. Holland and C. Hu, "Hole trapping and breakdown in thin
+//!   SiO2," IEEE Electron Device Lett. 7(3), 164 (1986),
+//!   doi:10.1109/EDL.1986.26332. Citation mark \[read\].
 
 use super::{
     Bounds, Drive, DriveKind, GenerationRate, InvalidParameter, NamedParameter, TemperatureScaling,
     Validity,
 };
 use crate::parameter::{Parameter, Source};
+
+/// Sourced reference values of the 1/E hole-generation law, from Chen,
+/// Holland and Hu, "Hole trapping and breakdown in thin SiO2," IEEE Electron
+/// Device Lett. 7(3), 164 (1986), doi:10.1109/EDL.1986.26332 (\[read\]).
+///
+/// These are the coefficient of the **hole-generation / `Q_BD`** form
+/// `ln(γα) = const − H/E` (Fig. 2(a), p. 165), and through Eq. (4) (p. 166,
+/// `Q_BD ∝ 1/(η α(E_ox))`) of `ln Q_BD`. They are **not** a `t_BD` constant
+/// `G`: `t_BD = Q_BD / J` also carries the field dependence of the
+/// Fowler–Nordheim current `J`, which the letter does not give. No `G` may be
+/// taken from here. A `G` built from [`H`](chen_1986::H) and a
+/// Fowler–Nordheim coefficient is derived, must be labelled so, and must cite
+/// that coefficient's own source. None is shipped and no constructor builds
+/// a [`OneOverE`] from these.
+///
+/// The validity range is metadata: [`OneOverE::validity`] does not enforce
+/// it. The letter's `α = 3.2×10⁶ e^(−78 MV/cm / E)` cm⁻¹ prefactor is not
+/// entered: it rests on `γ ≈ 0.08`, which the letter calls an "arbitrary but
+/// reasonable choice", and only the product `γα` is measured. The 78 MV/cm
+/// slope does not depend on `γ`.
+///
+/// Samples: n⁺ poly-gate MOS capacitors on p-type Si, oxides of 3.5 to
+/// 20 nm, dry O₂ at 900 °C. Thin oxides (below about 8 nm) depart from the
+/// law, through a low oxide voltage and through the process-dependent
+/// "weakness factor" `η` (p. 166, Fig. 4); no `ΔV_FB` was detectable in the
+/// 3.5 and 4.5 nm oxides.
+pub mod chen_1986 {
+    use crate::parameter::{Parameter, Source};
+
+    /// Citation key: the DOI of the 1986 letter, the key of its row in
+    /// `docs/data-provenance.md`.
+    pub const SOURCE: &str = "doi:10.1109/EDL.1986.26332";
+
+    /// `H`, the field coefficient of the hole-generation (`Q_BD`) form of the
+    /// 1/E law: the slope of `log(γα)` against `1/E`, 78 MV/cm = 7.8e9 V/m
+    /// (Fig. 2(a), p. 165; for the 13 and 20 nm oxides). Not a `t_BD` `G`
+    /// (see the [module documentation](self)). No uncertainty is stated.
+    pub const H: Parameter = Parameter::new(7.8e9, "V/m", Source::Citation(SOURCE), None);
+
+    /// Lower end of the field range over which Fig. 2(a) is a straight line,
+    /// 7.4 MV/cm in V/m (p. 165, "at least for the field range between 7.4
+    /// and 14.2 MV/cm"; the abstract says "7 to 14 MV/cm"). A lower bound
+    /// of the data, not a proven limit of the law.
+    pub const FIELD_MIN: f64 = 7.4e8;
+
+    /// Upper end of the same range, 14.2 MV/cm in V/m (p. 165).
+    pub const FIELD_MAX: f64 = 14.2e8;
+
+    /// Thinnest oxide of the two (13 nm and 20 nm) on which the straight
+    /// line was found, in m (Fig. 2(a), p. 165).
+    pub const OXIDE_THICKNESS_MIN: f64 = 13.0e-9;
+
+    /// Thickest oxide of the same pair, in m (Fig. 2(a), p. 165).
+    pub const OXIDE_THICKNESS_MAX: f64 = 20.0e-9;
+
+    /// Oxide voltage above which the line holds, "about 9 V" (p. 165: the
+    /// 7.9 nm oxide falls below the line at low field, attributed to an oxide
+    /// voltage of 7 to 10 V), in V. An approximate figure.
+    pub const OXIDE_VOLTAGE_MIN: f64 = 9.0;
+}
 
 /// The 1/E law: `λ(E) = λ_ref · exp(G · (1/E_ref − 1/E))`.
 ///
@@ -497,5 +575,60 @@ mod tests {
             OneOverE::try_new(1.0, 1.0e9, 3.0e10).unwrap(),
             OneOverE::new(1.0, 1.0e9, 3.0e10)
         );
+    }
+
+    // Chen, Holland and Hu 1986, Fig. 2(a): H is the slope of ln(gamma alpha)
+    // (and, through Eq. (4), of ln Q_BD) against 1/E. Q_BD ~ exp(+H/E)/eta
+    // here, so d ln(Q_BD) / d(1/E) = H = 78 MV/cm.
+    #[test]
+    fn q_bd_form_built_from_h_has_slope_h_in_inverse_field() {
+        let h = chen_1986::H.value();
+        let ln_q_bd = |e: f64| h / e; // ln Q_BD up to a constant (eta, units)
+        let fields = [
+            chen_1986::FIELD_MIN,
+            9.0e8,
+            1.1e9,
+            1.25e9,
+            chen_1986::FIELD_MAX,
+        ];
+        for w in fields.windows(2) {
+            let (e1, e2) = (w[0], w[1]);
+            let slope = (ln_q_bd(e2) - ln_q_bd(e1)) / (1.0 / e2 - 1.0 / e1);
+            // Closed form to rounding error; 78 MV/cm to 1e-12 relative.
+            assert!((slope / 78.0e6 / 100.0 - 1.0).abs() < 1e-12, "{slope}");
+        }
+    }
+
+    // Guards the MV/cm -> V/m conversion (1 MV/cm = 1e8 V/m) and the
+    // citation, unit and validity metadata.
+    #[test]
+    fn chen_1986_h_carries_citation_unit_and_validity_in_si() {
+        let h = chen_1986::H;
+        assert_eq!(h.value(), 78.0 * 1.0e8);
+        assert_eq!(h.unit(), "V/m");
+        assert_eq!(h.source(), Source::Citation("doi:10.1109/EDL.1986.26332"));
+        assert!(!h.is_assumed());
+        assert!(h.uncertainty().is_none());
+
+        use chen_1986::{FIELD_MAX, FIELD_MIN, OXIDE_THICKNESS_MAX, OXIDE_THICKNESS_MIN};
+        assert_eq!(FIELD_MIN, 7.4 * 1.0e8);
+        assert_eq!(FIELD_MAX, 14.2 * 1.0e8);
+        const { assert!(0.0 < FIELD_MIN && FIELD_MIN < FIELD_MAX) };
+        const { assert!(0.0 < OXIDE_THICKNESS_MIN && OXIDE_THICKNESS_MIN < OXIDE_THICKNESS_MAX) };
+        assert_eq!(OXIDE_THICKNESS_MIN, 13.0e-9);
+        assert_eq!(OXIDE_THICKNESS_MAX, 20.0e-9);
+        assert_eq!(chen_1986::OXIDE_VOLTAGE_MIN, 9.0);
+    }
+
+    // The law's own G, reference field and rate stay assumed: H is not a
+    // t_BD constant and is not wired into the constructor.
+    #[test]
+    fn shipping_h_does_not_make_any_one_over_e_parameter_sourced() {
+        let law = OneOverE::new(1.0, 1.0e9, 3.0e10);
+        assert!(law.parameters().iter().all(|p| p.parameter.is_assumed()));
+        assert!(law
+            .parameters()
+            .iter()
+            .all(|p| p.parameter.value() != chen_1986::H.value()));
     }
 }
