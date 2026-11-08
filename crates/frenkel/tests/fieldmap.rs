@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{lattice, FieldPower};
+use common::{field_power, lattice};
 use frenkel::fieldmap::{field_map, CellFields, FieldMapError, FieldMapSpec};
 use frenkel::fields::{solve_stack, Layer};
 use frenkel::kinetics::one_over_e::OneOverE;
@@ -111,7 +111,7 @@ fn rates_shift_with_the_field_ratio() {
     let idx = |x: usize, y: usize, z: usize| x + 24 * (y + 24 * z);
     let (iw, inw) = (idx(5, 12, 0), idx(18, 12, 1));
 
-    let rates = map.rates(&FieldPower { exponent: 3.0 }, 300.0).unwrap();
+    let rates = map.rates(&field_power(3.0), 300.0).unwrap();
     assert!(close(
         rates[inw].unwrap() / rates[iw].unwrap(),
         (narrow / wide).powi(3),

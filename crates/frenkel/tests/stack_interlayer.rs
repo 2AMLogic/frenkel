@@ -43,14 +43,15 @@ mod common;
 mod interlayer;
 
 use frenkel::integrator;
+use frenkel::integrator_validation::TestLaw;
 use frenkel::stack;
 use frenkel::stack_validation::{
     EPS_SWEEP, RISE_Z_MIN, SAMPLES, SWEEP_SEED as STACK_SEED, THICK_SEED, Z_MAX,
 };
-use interlayer::{lambda_0, rate_of, PowerLaw, EPS_THICK, THICK_CELLS};
+use interlayer::{lambda_0, power_law, rate_of, EPS_THICK, THICK_CELLS};
 
 /// The first layer to break down in each sample, at each point of the sweep.
-fn first_layers(law: &PowerLaw, thick_cells: u32) -> Vec<Vec<Option<usize>>> {
+fn first_layers(law: &TestLaw, thick_cells: u32) -> Vec<Vec<Option<usize>>> {
     EPS_SWEEP
         .iter()
         .map(|&eps_0| {
@@ -104,7 +105,7 @@ fn assert_monotone_per_sample(sweep: &[Vec<Option<usize>>]) {
 
 #[test]
 fn a_lower_thin_layer_eps_r_raises_its_field_share() {
-    let law = PowerLaw::new();
+    let law = power_law();
     let fields: Vec<[f64; 2]> = EPS_SWEEP
         .iter()
         .map(|&eps_0| {
@@ -127,7 +128,7 @@ fn a_lower_thin_layer_eps_r_raises_its_field_share() {
 
 #[test]
 fn the_thin_layer_fraction_rises_as_its_eps_r_falls() {
-    let law = PowerLaw::new();
+    let law = power_law();
     let sweep = first_layers(&law, THICK_CELLS);
     assert_monotone_per_sample(&sweep);
     // The ends also differ beyond noise. The two fractions share variates
@@ -143,7 +144,7 @@ fn the_thin_layer_fraction_rises_as_its_eps_r_falls() {
 
 #[test]
 fn one_cell_on_one_cell_matches_the_exact_ratio() {
-    let law = PowerLaw::new();
+    let law = power_law();
     let sweep = first_layers(&law, 1);
     assert_monotone_per_sample(&sweep);
     for (layers, &eps_0) in sweep.iter().zip(&EPS_SWEEP) {
@@ -164,7 +165,7 @@ fn one_cell_on_one_cell_matches_the_exact_ratio() {
 
 #[test]
 fn the_thin_layer_fraction_matches_the_closed_form() {
-    let law = PowerLaw::new();
+    let law = power_law();
     let sweep = first_layers(&law, THICK_CELLS);
     for (layers, &eps_0) in sweep.iter().zip(&EPS_SWEEP) {
         let s = interlayer::stack(&law, eps_0, THICK_CELLS, f64::INFINITY);

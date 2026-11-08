@@ -24,7 +24,7 @@ use frenkel::lattice::NeighbourRule;
 use frenkel::numerics::linear::line_fit;
 use frenkel::stack::{run, Stack, StackLayer};
 use frenkel::stack_validation::{
-    rate_of, PowerLaw, CURVATURE_MIN, LAYER_SEED, SAMPLES, SIDE, SLOPE_TOL, STACK_SEED,
+    power_law, rate_of, CURVATURE_MIN, LAYER_SEED, SAMPLES, SIDE, SLOPE_TOL, STACK_SEED,
     TEMPERATURE, VOLTAGE, Z_MAX,
 };
 use frenkel::stats::weibull::{fit, weibull_plot};
@@ -68,7 +68,7 @@ struct Bilayer {
 }
 
 fn bilayer_run() -> Bilayer {
-    let law = PowerLaw::new();
+    let law = power_law();
     let layers = bilayer();
     let stack = Stack::new(
         &layers,
@@ -168,7 +168,7 @@ fn equal_layers_keep_the_slope_and_scale_eta_by_the_product_rule() {
     // Two identical one-cell layers carry the same field and each breaks
     // down at its first defect, so the stack is exponential (beta = 1) with
     // rate 2 N g: eta = 1 / (2 N g), half the single layer's.
-    let law = PowerLaw::new();
+    let law = power_law();
     let one = StackLayer {
         lattice: lattice(SIDE, 1),
         eps_r: 8.0,
@@ -205,7 +205,7 @@ fn equal_layers_keep_the_slope_and_scale_eta_by_the_product_rule() {
 fn a_layer_that_does_not_break_down_censors_correctly() {
     // End the stress inside the distribution: some samples break down in
     // some layer, some in none.
-    let law = PowerLaw::new();
+    let law = power_law();
     let layers = bilayer();
     let end = 0.25;
     let stack = Stack::new(
@@ -249,7 +249,7 @@ fn a_layer_that_does_not_break_down_censors_correctly() {
 
 #[test]
 fn a_one_layer_stack_is_the_plain_integrator_run() {
-    let law = PowerLaw::new();
+    let law = power_law();
     let layers = [StackLayer {
         lattice: lattice(SIDE, 4),
         eps_r: 4.0,

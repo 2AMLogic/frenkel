@@ -12,7 +12,7 @@ use common::lattice;
 use frenkel::lattice::NeighbourRule;
 use frenkel::stack::{run, Stack, StackLayer};
 use frenkel::stack_validation::{
-    PowerLaw, DETERMINISM_SAMPLES as SAMPLES, DETERMINISM_SEEDS as SEEDS,
+    power_law, DETERMINISM_SAMPLES as SAMPLES, DETERMINISM_SEEDS as SEEDS,
 };
 use frenkel::testing::{
     assert_f64_bits_identical_across_threads, assert_identical_across_threads,
@@ -24,7 +24,7 @@ use frenkel::testing::{
 type Rows = Vec<(u32, Option<usize>, u64, Vec<u64>)>;
 
 fn rows(seed: u64, first: u32, end: f64) -> Rows {
-    let law = PowerLaw::new();
+    let law = power_law();
     let layers = [
         StackLayer {
             lattice: lattice(6, 1),
@@ -85,7 +85,7 @@ fn different_seeds_give_different_runs() {
 /// `(sample, layer, t_BD bits)` of the interlayer sweep's bilayer with the
 /// thin layer's relative permittivity `eps_0`, `u64::MAX` standing for none.
 fn interlayer_rows(eps_0: f64, seed: u64, end: f64) -> Vec<(u32, Option<usize>, u64)> {
-    let law = interlayer::PowerLaw::new();
+    let law = interlayer::power_law();
     let s = interlayer::stack(&law, eps_0, interlayer::THICK_CELLS, end);
     run(&s, seed, 0, SAMPLES)
         .unwrap()
