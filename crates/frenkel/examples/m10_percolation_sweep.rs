@@ -34,7 +34,8 @@
 //! runs estimates `p_c(L)`; `p_c(L) - p_c = A L^(-1/nu)` with the exact 2-D
 //! `nu = 4/3`, so a weighted straight-line fit of the means against
 //! `L^(-3/4)` has the extrapolated threshold as its intercept.
-//! The random numbers are a local splitmix64 stream, not the crate's.
+//! The random numbers are `frenkel::rng` streams: one per run, keyed on
+//! `(seed, run, 0)` with a seed derived from `L`, so no two sizes share a stream.
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -44,6 +45,7 @@ use std::time::Instant;
 use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation::{run_sample, DefectOrder, Detector};
+use frenkel::rng::{self, ParticleRng};
 use frenkel::stats::summary::mean_and_standard_error;
 
 mod m10_common;
@@ -289,20 +291,15 @@ fn breakdown(args: &[String]) {
     );
 }
 
-struct SplitMix(u64);
-
-impl SplitMix {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-    /// Uniform in `0 .. n` (modulo bias is below 2^-40 for the sizes here).
-    fn below(&mut self, n: usize) -> usize {
-        usize::try_from(self.next() % n as u64).expect("fits")
-    }
+/// Uniform in `0 .. n` from one 53-bit uniform draw (bias below `n * 2^-53`).
+fn below(rng: &mut ParticleRng, n: usize) -> usize {
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )]
+    let k = (rng::uniform(rng) * n as f64) as usize;
+    k.min(n - 1)
 }
 
 fn find(parent: &mut [u32], mut x: u32) -> u32 {
@@ -323,14 +320,15 @@ fn union(parent: &mut [u32], a: u32, b: u32) {
 
 /// Occupation fraction at which an `l x l` square lattice first spans top to
 /// bottom, sites added in random order.
-fn spanning_fraction(l: usize, rng: &mut SplitMix) -> f64 {
+fn spanning_fraction(l: usize, seed: u64, run: u32) -> f64 {
+    let mut rng = rng::stream(seed, run, 0);
     let n = l * l;
     // nodes 0..n are sites, n = top, n + 1 = bottom
     let mut parent: Vec<u32> = (0..u32::try_from(n + 2).expect("size")).collect();
     let mut occupied = vec![false; n];
     let mut order: Vec<u32> = (0..u32::try_from(n).expect("size")).collect();
     for i in 0..n {
-        let j = i + rng.below(n - i);
+        let j = i + below(&mut rng, n - i);
         order.swap(i, j);
     }
     let (top, bottom) = (
@@ -384,9 +382,11 @@ fn threshold(args: &[String]) {
     println!("|---|---|---|---|---|");
     let mut points = Vec::new();
     for &l in &sizes {
-        let mut rng = SplitMix(0x6672_656e_6b65_6c00 ^ l as u64);
+        let seed = 0x6672_656e_6b65_6c00 ^ l as u64;
         let t = Instant::now();
-        let v: Vec<f64> = (0..runs).map(|_| spanning_fraction(l, &mut rng)).collect();
+        let v: Vec<f64> = (0..runs)
+            .map(|r| spanning_fraction(l, seed, u32::try_from(r).expect("runs")))
+            .collect();
         let (mean, se) = mean_and_standard_error(&v);
         println!(
             "| {l} | {runs} | {mean:.6} | {se:.6} | {:.1} |",
