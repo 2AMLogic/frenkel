@@ -21,7 +21,7 @@ use frenkel::integrator::{
     run, run_sample, run_sample_with_events, variate, ConstantStress, IntegratorError, Path,
     Problem, Stress, BOUND_BINS, CUMULATIVE_REL_TOL,
 };
-use frenkel::integrator_validation::thermochemical;
+use frenkel::integrator_validation::{hot_spot, thermochemical};
 use frenkel::kinetics::hydrogen_release::HydrogenRelease;
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::power_law::PowerLaw;
@@ -35,23 +35,6 @@ use frenkel::testing::within_ref as close;
 const A0: f64 = 0.5e-9;
 const T_REF: f64 = 400.0;
 const SEED: u64 = 31;
-
-/// A hot spot in the middle of the lattice: `T = T_REF − 20 + 90 / (1 + r²)`
-/// with `r` the distance from the centre in cells, so the field spans
-/// 380 K to 470 K and some cells are colder than the reference.
-fn hot_spot(l: &Lattice) -> Vec<f64> {
-    let (nx, ny, nz) = l.dims();
-    let centre = |n: u32| f64::from(n - 1) / 2.0;
-    (0..l.cell_count())
-        .map(|c| {
-            let (x, y, z) = l.coords(c);
-            let r2 = (f64::from(x) - centre(nx)).powi(2)
-                + (f64::from(y) - centre(ny)).powi(2)
-                + (f64::from(z) - centre(nz)).powi(2);
-            T_REF - 20.0 + 90.0 / (1.0 + r2)
-        })
-        .collect()
-}
 
 fn power_law() -> PowerLaw {
     PowerLaw::new(2.0e-9).unwrap()

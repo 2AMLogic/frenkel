@@ -23,19 +23,17 @@
 mod common;
 
 use common::{flatten, rel_to as rel};
-use frenkel::constants::BOLTZMANN;
 use frenkel::integrator::{
     run, run_sample_with_events, IntegratorError, Path, Problem, SampleResult, Stress,
     QUADRATURE_ORDER, QUADRATURE_PANELS,
 };
+use frenkel::integrator_validation::thermochemical as e_model;
 use frenkel::kinetics::hydrogen_release::HydrogenRelease;
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::power_law::PowerLaw;
-use frenkel::kinetics::thermochemical_e::ThermochemicalE;
 use frenkel::kinetics::{GenerationRate, Quantity};
 use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::numerics::GaussLegendre;
-use frenkel::parameter::{Parameter, Source};
 use frenkel::stress::{ConstantVoltage, VoltageRamp};
 use frenkel::testing::assert_f64_bits_identical_across_threads;
 
@@ -57,22 +55,6 @@ const T_E: f64 = 400.0;
 
 fn power_law() -> PowerLaw {
     PowerLaw::new(T_OX).unwrap()
-}
-
-/// Illustrative E-model parameters: `λ_ref` = 1 1/s at 5e8 V/m and 400 K,
-/// `γ(400 K)` = 2.5e-9 m/V.
-fn e_model() -> ThermochemicalE {
-    let k = BOLTZMANN.value();
-    let p = |v, unit| Parameter::new(v, unit, Source::Assumed, None);
-    ThermochemicalE::new(
-        p(1.0, "1/s"),
-        p(5.0e8, "V/m"),
-        p(T_E, "K"),
-        p(k * 2.0e4, "J"),
-        p(k * 1.0e-6, "C m"),
-        p(1.0, "1"),
-    )
-    .unwrap()
 }
 
 /// Illustrative 1/E parameters: 1 1/s at 1e9 V/m, `G` = 5e9 V/m.

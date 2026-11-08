@@ -33,15 +33,14 @@
 mod common;
 
 use common::{flatten, rel_to as rel};
-use frenkel::constants::BOLTZMANN;
 use frenkel::integrator::{
     run, run_sample_with_events, IntegratorError, Path, Problem, SampleResult, Stress,
     QUADRATURE_ORDER, QUADRATURE_PANELS,
 };
+use frenkel::integrator_validation::thermochemical as e_model;
 use frenkel::kinetics::hydrogen_release::HydrogenRelease;
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::power_law::PowerLaw;
-use frenkel::kinetics::thermochemical_e::ThermochemicalE;
 use frenkel::kinetics::{
     Bounds, Drive, DriveKind, GenerationRate, NamedParameter, Quantity, Validity,
 };
@@ -81,21 +80,6 @@ const SAMPLES: u64 = 64;
 
 fn power_law() -> PowerLaw {
     PowerLaw::new(T_OX).unwrap()
-}
-
-/// Illustrative E-model parameters, as in `tests/stress_modes.rs`.
-fn e_model() -> ThermochemicalE {
-    let k = BOLTZMANN.value();
-    let p = |v, unit| Parameter::new(v, unit, Source::Assumed, None);
-    ThermochemicalE::new(
-        p(1.0, "1/s"),
-        p(5.0e8, "V/m"),
-        p(T_E, "K"),
-        p(k * 2.0e4, "J"),
-        p(k * 1.0e-6, "C m"),
-        p(1.0, "1"),
-    )
-    .unwrap()
 }
 
 /// Illustrative 1/E parameters, as in `tests/stress_modes.rs`.
