@@ -16,7 +16,7 @@
 
 mod common;
 
-use common::lattice;
+use common::{lattice, FieldPower};
 use frenkel::fieldmap::conductors::{Conductor, FloatingSolveError, Plane};
 use frenkel::fieldmap::multi_electrode::{
     multi_electrode_map, MultiElectrodeError, MultiElectrodeMap, MultiElectrodeSpec,
@@ -26,9 +26,7 @@ use frenkel::fieldmap::FieldMapError;
 use frenkel::fields::{solve_stack, Layer, EPS0};
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::power_law::PowerLaw;
-use frenkel::kinetics::{
-    Bounds, Drive, DriveKind, FieldScaling, GenerationRate, NamedParameter, Validity,
-};
+use frenkel::kinetics::{Drive, GenerationRate};
 use frenkel::lattice::Lattice;
 use frenkel::stack_validation::{FLOATING_EPS as EPS, FLOATING_N as N, FLOATING_V as V};
 use frenkel::testing::{assert_f64_bits_identical_across_threads, within_ref as close};
@@ -208,40 +206,6 @@ fn a_driven_third_conductor_sets_the_layer_fields() {
     layer_field_is(&map, 0, (V - v3) / A0, 1e-9);
     layer_field_is(&map, 2, v3 / (2.0 * A0), 1e-9);
     layer_field_is(&map, 3, v3 / (2.0 * A0), 1e-9);
-}
-
-/// `rate = 2 (E / 1e9)^n`, declared as a field power law. Assumed constants.
-struct FieldPower {
-    exponent: f64,
-}
-
-impl GenerationRate for FieldPower {
-    fn name(&self) -> &'static str {
-        "field-power"
-    }
-    fn drive_kind(&self) -> DriveKind {
-        DriveKind::Field
-    }
-    fn rate(&self, drive: &Drive) -> f64 {
-        2.0 * (drive.field.unwrap() / 1.0e9).powf(self.exponent)
-    }
-    fn is_separable(&self) -> bool {
-        true
-    }
-    fn field_scaling(&self) -> FieldScaling {
-        FieldScaling::PowerLaw {
-            exponent: self.exponent,
-        }
-    }
-    fn parameters(&self) -> &[NamedParameter] {
-        &[]
-    }
-    fn validity(&self) -> Validity {
-        Validity {
-            field: Bounds::UNBOUNDED,
-            ..Validity::UNBOUNDED
-        }
-    }
 }
 
 #[test]

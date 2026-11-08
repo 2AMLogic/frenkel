@@ -402,19 +402,12 @@ impl Cycle {
     }
 }
 
-/// splitmix64 finalizer.
-const fn mix(mut z: u64) -> u64 {
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
-
 /// The seed of the recovery draws, a mix of the run seed and a fixed domain
 /// tag, so that it never keys the same stream as
 /// [`DefectOrder`](crate::percolation::DefectOrder) or the integrator.
 #[must_use]
 pub const fn derived_seed(seed: u64) -> u64 {
-    mix(seed ^ 0x5245_434F_5645_5259)
+    crate::rng::mix64(seed ^ 0x5245_434F_5645_5259)
 }
 
 /// The outcome of one sample.

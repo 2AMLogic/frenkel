@@ -3338,7 +3338,8 @@ fn check_cumulative(problem: &Problem<'_>, gl: &GaussLegendre) -> Result<(), Int
     }
 }
 
-fn gauss_legendre() -> GaussLegendre {
+/// The shared rule of order [`QUADRATURE_ORDER`], for `rating`'s quadrature path.
+pub(crate) fn gauss_legendre() -> GaussLegendre {
     GaussLegendre::new(QUADRATURE_ORDER).expect("fixed order is valid")
 }
 

@@ -53,6 +53,20 @@ pub const fn stream_index(sample: u32, cell: u32) -> u64 {
     ((sample as u64) << 32) | cell as u64
 }
 
+/// A bijection of `u64` with `mix64(0) = 0` (the finalizer of SplitMix64,
+/// Steele, Lea and Flood 2014, **\[unchecked\]**; only its bijectivity and
+/// the fixed point 0 are used, and both follow from each step being
+/// invertible: xor-shift by 30/27/31 and multiplication by an odd constant).
+///
+/// The one seed-mixing primitive: `stack::layer_seed` and
+/// `recovery::derived_seed` both build on it.
+#[must_use]
+pub const fn mix64(mut z: u64) -> u64 {
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
 /// The random stream for `cell` of Monte Carlo `sample` in the run `seed`.
 ///
 /// The result depends only on `(seed, sample, cell)`.
@@ -117,7 +131,13 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{run_samples, stream, stream_index, uniform, TooManySamples};
+    use super::{mix64, run_samples, stream, stream_index, uniform, TooManySamples};
+
+    #[test]
+    fn mix_is_not_the_identity() {
+        assert_ne!(mix64(1), 1);
+        assert_eq!(mix64(0), 0);
+    }
 
     #[test]
     fn sample_count_limit() {
