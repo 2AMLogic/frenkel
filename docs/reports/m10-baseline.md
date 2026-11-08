@@ -291,7 +291,9 @@ No profiler was used. Each item names the measurement behind it.
    arithmetic from the scaling, not a measurement. This path cannot run the
    design size. The event-selection decision and the factorisation trace are
    in `docs/design/m10-events.md` (#238): the case measured here does not
-   factorise, so nothing was changed and nothing was re-measured.
+   factorise, and the note picks composition-rejection over static
+   temperature bins (derived cost per event independent of `K`), to be
+   prototyped and measured in #243. Nothing was changed or re-measured here.
 2. **The per-cell time change costs about 100 us per event and does not
    scale with lattice size per event.** `percell-tc`: 9.5e-5 s/event at 1e5
    cells against 1.1e-6 for the shared clock (about 60x to 90x). 17 s per
