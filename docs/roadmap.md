@@ -27,7 +27,7 @@ each milestone says which.
 | M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
 | M6 Interfaces and release | partly | CLI v1 in (#211, #216); M8/M9 sections (#241), Python bindings, validation report and release open |
 | M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
-| M8 Stacks and materials | partly | Clause (a) holds (#212); material sets and interlayer check (#240) open |
+| M8 Stacks and materials | partly | Clauses (a) (#212) and (c) (#240, qualitative) hold; material sets open |
 | M9 Stress realism | partly | Clause (a) holds (#213); frequency term (#235), recovery and bipolar stress open |
 | M10 Scale and performance | partly | Baseline measured (#214); state-dependent per-cell hazards O(K) per event; event selection decided: composition–rejection over static temperature bins (`docs/design/m10-events.md`, #238), prototype #243; memory 2–3× estimate (#239) |
 | M11 Calibration and inference | partly | Clause (a) holds on cells with ≥ 30 failures (#215); small-sample shortfall (#237) and model selection (#236) open |
@@ -334,8 +334,8 @@ within statistical error (the closed form derived in a design note, with
 Suñé 2009 as the pointer); (b) the HfO2, Al2O3 and SiN sets cite a table or
 equation in a read source for every value; and (c) weakening the
 interlayer moves the breakdown spot into it, the direction Bersuker et al.
-2008 report ([abstract]; the full text is open and is to be read before
-this clause is checked).
+2008 report ([abstract]; the open copy was tried and has no file, see the
+status line for issue #240).
 
 **Risk.** Measured bilayer Weibull data are almost all in closed papers,
 so the measured check may stay qualitative. Charge trapping couples the
@@ -346,8 +346,20 @@ silently assumed away.
 layered stacks (`stack`, composing `fields`, `integrator` and `rng`) is in, and
 the product-of-survivals check of clause (a) passes for independent cells.
 Design decisions are in [`docs/design/m8-stacks.md`](design/m8-stacks.md).
-Material parameter sets (clause b), the interlayer-weakening check (clause c)
-and any CLI exposure remain open.
+Material parameter sets (clause b) and any CLI exposure remain open.
+
+**Status (issue #240): clause (c) shown, qualitatively.** Lowering the
+relative permittivity of a one-cell layer in the interlayer's place, through
+`Stack::new`, raises its field share, so it is weaker: over a factor of 160 in
+the per-cell rate ratio the fraction of breakdowns in that layer rises from
+0.05 to 0.99. Every sample that breaks down in it at one permittivity also
+does so at every lower one (exact, per sample). The fractions match the exact
+`g(E_0) / (g(E_0) + g(E_1))` of a one-cell/one-cell stack and the closed form
+`P(i first) = int f_i S_j dt` within `|z| < 4`; the sweep is bit-identical on
+1, 2 and 8 threads (design note, section 6). Bersuker et al. 2008 stays
+[abstract]: the open copy (hdl:11380/634607) lists no file and was not read,
+so the direction is cited from the abstract only and no number is
+compared.
 
 ## M9 — Stress realism
 
