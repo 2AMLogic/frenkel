@@ -1,5 +1,6 @@
 //! Runs the sections of a parsed [`Input`] on the library.
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use frenkel::fields::{self, Layer};
@@ -12,19 +13,20 @@ use frenkel::kinetics::{GenerationRate, InvalidParameter, OutOfRange};
 use frenkel::lattice::Lattice;
 use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation;
+use frenkel::stack::{self, Stack, StackError, StackLayer};
 use frenkel::stats::weibull::{self, WeibullFit};
 use frenkel::stress::schedule::{Schedule, ScheduledStress, Segment, Terminal};
-use frenkel::stress::{ConstantVoltage, VoltageRamp};
+use frenkel::stress::{ConstantVoltage, PulsedStress, VoltageRamp};
 use frenkel::validation::SWEEP_A0;
 
 use crate::error::CliError;
 use crate::input::{
     Input, IntegratorSection, LatticeSection, LawName, Number, Quantity, RateLawSection,
-    StackSection, StressMode, StressSection,
+    StackMcSection, StackSection, StressMode, StressSection,
 };
 use crate::output::{
     Bounds, Column, IntegratorSummary, InterfaceField, PercolationSummary, Report,
-    ReportedParameter, SampleTable, StackSummary, Summary, WeibullSummary,
+    ReportedParameter, SampleTable, StackMcSummary, StackSummary, Summary, WeibullSummary,
 };
 
 /// A user number as a library parameter. The library `Source` has no user
@@ -148,6 +150,11 @@ fn stress_key(name: &str) -> &'static str {
         "R" => "stress.ramp_rate",
         "t_ox" => "lattice.thickness",
         "T" => "stress.temperature",
+        "period" => "stress.period",
+        "duty" => "stress.duty",
+        "V_on" => "stress.v_on",
+        "V_off" => "stress.v_off",
+        "horizon" => "stress.horizon",
         "J" => "stress.current_density",
         _ => "[stress]",
     }
@@ -225,6 +232,17 @@ fn build_stress(
                 None => stress,
             })
         }
+        StressMode::Pulsed => {
+            let period = user("stress.period", s.period.expect(given), "s")?;
+            let duty = user("stress.duty", s.duty.expect(given), "1")?;
+            let v_on = user("stress.v_on", s.v_on.expect(given), "V")?;
+            let v_off = user("stress.v_off", s.v_off.expect(given), "V")?;
+            let horizon = user("stress.horizon", s.horizon.expect(given), "s")?;
+            Box::new(
+                PulsedStress::new(period, duty, v_on, v_off, t_ox, temperature, horizon)
+                    .map_err(stress_refused)?,
+            )
+        }
     };
     Ok((boxed, reported))
 }
@@ -243,7 +261,7 @@ const fn path_name(path: IntegrationPath) -> &'static str {
 type IntegratorOutput = (
     IntegratorSummary,
     Vec<ReportedParameter>,
-    Vec<(&'static str, Column)>,
+    Vec<(Cow<'static, str>, Column)>,
 );
 
 /// Runs `[integrator]`.
@@ -272,17 +290,17 @@ fn run_integrator(
             out_of_range.push(*o);
         }
     }
-    let mut columns = vec![
+    let mut columns: Vec<(Cow<'static, str>, Column)> = vec![
         (
-            "sample",
+            "sample".into(),
             Column::Index(results.iter().map(|r| r.sample).collect()),
         ),
         (
-            "defects",
+            "defects".into(),
             Column::Count(results.iter().map(|r| r.defects).collect()),
         ),
         (
-            "N_BD",
+            "N_BD".into(),
             Column::Float(
                 results
                     .iter()
@@ -296,18 +314,18 @@ fn run_integrator(
         // the cell is `inf` with `censored = true`, the documented encoding
         // (docs/design/m6-cli.md, Output).
         (
-            "t_BD",
+            "t_BD".into(),
             Column::Float(results.iter().map(|r| r.t_bd.unwrap_or(end)).collect()),
         ),
     ];
     if stress.drive_at(0.0, &[]).current_density.is_some() {
         columns.push((
-            "Q_BD",
+            "Q_BD".into(),
             Column::OptionalFloat(results.iter().map(|r| r.q_bd).collect()),
         ));
     }
     columns.push((
-        "censored",
+        "censored".into(),
         Column::Flag(results.iter().map(|r| r.t_bd.is_none()).collect()),
     ));
     let (nx, ny, nz) = lattice.dims();
@@ -376,6 +394,149 @@ fn run_stack(s: &StackSection) -> Result<(StackSummary, Vec<ReportedParameter>),
     Ok((summary, reported))
 }
 
+/// Why a stack could not be set up, as the CLI reports it (the library error
+/// has no message of its own).
+fn stack_error(e: &StackError) -> CliError {
+    CliError::Run(match e {
+        StackError::Field(f) => format!("[stack_mc]: {f}"),
+        StackError::Integrator { layer, error } => {
+            format!("[stack_mc].layers[{layer}]: {error}")
+        }
+        StackError::TooManySamples(t) => format!("[stack_mc]: {t:?}"),
+    })
+}
+
+/// What `[stack_mc]` adds to the report: its summary, its parameters and
+/// its CSV columns.
+type StackMcOutput = (
+    StackMcSummary,
+    Vec<ReportedParameter>,
+    Vec<(Cow<'static, str>, Column)>,
+);
+
+/// Runs `[stack_mc]`.
+fn run_stack_mc(r: &RateLawSection, m: &StackMcSection) -> Result<StackMcOutput, CliError> {
+    let mut reported = Vec::new();
+    // The power law needs one thickness and `Input::parse` refused it, so
+    // no law built here reads `t_ox`; NaN makes a slip fail loudly.
+    let (law, law_reported) = build_law(r, f64::NAN)?;
+    reported.extend(law_reported);
+    let voltage = reported_user(&mut reported, "stack_mc.voltage", m.voltage, "V")?.value();
+    let temperature =
+        reported_user(&mut reported, "stack_mc.temperature", m.temperature, "K")?.value();
+    let end_time = match m.end_time {
+        Some(n) => reported_user(&mut reported, "stack_mc.end_time", n, "s")?.value(),
+        None => f64::INFINITY,
+    };
+    let mut layers = Vec::with_capacity(m.layers.len());
+    for (i, l) in m.layers.iter().enumerate() {
+        let key = |k: &str| format!("stack_mc.layers[{i}].{k}");
+        let a0 = match l.a0 {
+            Some(n) => reported_user(&mut reported, &key("a0"), n, "m")?,
+            None => {
+                reported.push(ReportedParameter::library(&key("a0"), &SWEEP_A0));
+                SWEEP_A0
+            }
+        };
+        let area = reported_user(&mut reported, &key("area"), l.area, "m^2")?;
+        let thickness = reported_user(&mut reported, &key("thickness"), l.thickness, "m")?;
+        let eps_r = reported_user(&mut reported, &key("eps_r"), l.eps_r, "1")?;
+        let lattice = Lattice::from_parameters(a0, area, thickness)
+            .map_err(|e| CliError::Run(format!("[stack_mc].layers[{i}]: {e}")))?;
+        layers.push(StackLayer {
+            lattice,
+            eps_r: eps_r.value(),
+        });
+    }
+    let rule = m
+        .neighbour_rule
+        .unwrap_or(crate::input::NeighbourRule::Face);
+    let stack = Stack::new(
+        &layers,
+        rule.to_library(),
+        law.as_ref(),
+        voltage,
+        temperature,
+        end_time,
+    )
+    .map_err(|e| stack_error(&e))?;
+    let paths: Vec<String> = stack
+        .problems()
+        .map_err(|e| stack_error(&e))?
+        .iter()
+        .map(|p| path_name(p.path()).to_owned())
+        .collect();
+    let first = m.first_sample.unwrap_or(0);
+    let results = stack::run(&stack, m.seed, first, m.samples).map_err(|e| stack_error(&e))?;
+
+    let n_layers = layers.len();
+    let mut counts = vec![0_u64; n_layers];
+    for l in results.iter().filter_map(|r| r.layer) {
+        counts[l] += 1;
+    }
+    let mut out_of_range: Vec<OutOfRange> = Vec::new();
+    for o in results
+        .iter()
+        .flat_map(|r| &r.layer_results)
+        .flat_map(|r| &r.out_of_range)
+    {
+        if !out_of_range.iter().any(|f| f.quantity == o.quantity) {
+            out_of_range.push(*o);
+        }
+    }
+    // As for the integrator: a sample with no breakdown is `censored` at the
+    // end time, `inf` when there is none.
+    let mut columns: Vec<(Cow<'static, str>, Column)> = vec![
+        (
+            "sample".into(),
+            Column::Index(results.iter().map(|r| r.sample).collect()),
+        ),
+        (
+            "layer".into(),
+            Column::OptionalIndex(results.iter().map(|r| r.layer).collect()),
+        ),
+        (
+            "t_BD".into(),
+            Column::Float(results.iter().map(|r| r.t_bd.unwrap_or(end_time)).collect()),
+        ),
+        (
+            "censored".into(),
+            Column::Flag(results.iter().map(|r| r.t_bd.is_none()).collect()),
+        ),
+    ];
+    for i in 0..n_layers {
+        columns.push((
+            Cow::Owned(format!("defects_{i}")),
+            Column::Count(results.iter().map(|r| r.layer_results[i].defects).collect()),
+        ));
+    }
+    let summary = StackMcSummary {
+        law: r.law_name().name().to_owned(),
+        voltage,
+        layer_field: stack.layer_fields().to_vec(),
+        paths,
+        seed: m.seed,
+        first_sample: first,
+        samples: m.samples,
+        neighbour_rule: rule.name().to_owned(),
+        cells: layers
+            .iter()
+            .map(|l| {
+                let (nx, ny, nz) = l.lattice.dims();
+                [nx, ny, nz]
+            })
+            .collect(),
+        broken_down: results.iter().filter(|r| r.t_bd.is_some()).count() as u64,
+        failing_layer_counts: counts,
+        time_calibrated: results
+            .iter()
+            .flat_map(|r| &r.layer_results)
+            .all(|r| r.time_calibrated),
+        out_of_range: out_of_range.iter().map(ToString::to_string).collect(),
+    };
+    Ok((summary, reported, columns))
+}
+
 fn weibull_summary(fit: &WeibullFit, quantity: Quantity, data_source: &str) -> WeibullSummary {
     WeibullSummary {
         quantity: quantity.name().to_owned(),
@@ -407,10 +568,11 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
     let mut parameters = Vec::new();
     let mut percolation_summary = None;
     let mut weibull_summary_out = None;
-    let mut columns: Vec<(&'static str, Column)> = Vec::new();
+    let mut columns: Vec<(Cow<'static, str>, Column)> = Vec::new();
     let mut n_bd: Vec<f64> = Vec::new();
     let mut integrator_summary = None;
     let mut stack_summary = None;
+    let mut stack_mc_summary = None;
 
     if let (Some(l), Some(r), Some(s), Some(i)) = (
         &input.lattice,
@@ -456,11 +618,11 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
             mean_n_bd,
         });
         columns.push((
-            "sample",
+            "sample".into(),
             Column::Index(results.iter().map(|r| r.sample).collect()),
         ));
-        columns.push(("defects", Column::Count(defects)));
-        columns.push(("N_BD", Column::Float(n_bd.clone())));
+        columns.push(("defects".into(), Column::Count(defects)));
+        columns.push(("N_BD".into(), Column::Float(n_bd.clone())));
     }
 
     if let Some(w) = &input.weibull {
@@ -481,11 +643,18 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
                 weibull_summary_out = Some(weibull_summary(&fit, quantity, "user"));
                 #[allow(clippy::cast_possible_truncation)]
                 let index = (0..samples.len() as u32).collect();
-                columns.push(("sample", Column::Index(index)));
-                columns.push((quantity.name(), Column::Float(samples.clone())));
-                columns.push(("censored", Column::Flag(censored)));
+                columns.push(("sample".into(), Column::Index(index)));
+                columns.push((quantity.name().into(), Column::Float(samples.clone())));
+                columns.push(("censored".into(), Column::Flag(censored)));
             }
         }
+    }
+
+    if let (Some(r), Some(m)) = (&input.rate_law, &input.stack_mc) {
+        let (summary, reported, cols) = run_stack_mc(r, m)?;
+        parameters.extend(reported);
+        stack_mc_summary = Some(summary);
+        columns = cols;
     }
 
     if let Some(st) = &input.stack {
@@ -503,6 +672,7 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
             integrator: integrator_summary,
             weibull: weibull_summary_out,
             stack: stack_summary,
+            stack_mc: stack_mc_summary,
         },
         samples: SampleTable { columns },
     })

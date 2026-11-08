@@ -311,11 +311,18 @@ pub enum StressMode {
     VoltageRamp,
     /// `frenkel::stress::schedule::ScheduledStress`.
     Schedule,
+    /// `frenkel::stress::PulsedStress`.
+    Pulsed,
 }
 
 impl StressMode {
     /// Every mode, in the order the error message lists them.
-    pub const ALL: [Self; 3] = [Self::ConstantVoltage, Self::VoltageRamp, Self::Schedule];
+    pub const ALL: [Self; 4] = [
+        Self::ConstantVoltage,
+        Self::VoltageRamp,
+        Self::Schedule,
+        Self::Pulsed,
+    ];
 
     /// The name used in the input and the summary.
     #[must_use]
@@ -324,6 +331,7 @@ impl StressMode {
             Self::ConstantVoltage => "constant_voltage",
             Self::VoltageRamp => "voltage_ramp",
             Self::Schedule => "schedule",
+            Self::Pulsed => "pulsed",
         }
     }
 
@@ -335,6 +343,13 @@ impl StressMode {
             Self::ConstantVoltage => &[("voltage", true)],
             Self::VoltageRamp => &[("v0", true), ("ramp_rate", true)],
             Self::Schedule => &[("segments", true)],
+            Self::Pulsed => &[
+                ("period", true),
+                ("duty", true),
+                ("v_on", true),
+                ("v_off", true),
+                ("horizon", true),
+            ],
         }
     }
 }
@@ -360,7 +375,7 @@ pub struct SegmentInput {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StressSection {
-    /// `constant_voltage`, `voltage_ramp` or `schedule`.
+    /// `constant_voltage`, `voltage_ramp`, `schedule` or `pulsed`.
     pub mode: Option<String>,
     /// Temperature (K), every mode.
     pub temperature: Option<Number>,
@@ -374,6 +389,17 @@ pub struct StressSection {
     pub ramp_rate: Option<Number>,
     /// Segments, `schedule`.
     pub segments: Option<Vec<SegmentInput>>,
+    /// Pulse period (s), `pulsed`.
+    pub period: Option<Number>,
+    /// Fraction of the period spent on, in (0, 1], `pulsed`.
+    pub duty: Option<Number>,
+    /// Voltage while on (V), `pulsed`.
+    pub v_on: Option<Number>,
+    /// Voltage while off (V), `pulsed`.
+    pub v_off: Option<Number>,
+    /// End of the stress (s), `pulsed`: samples without breakdown by then
+    /// are censored at it.
+    pub horizon: Option<Number>,
 }
 
 impl StressSection {
@@ -423,6 +449,43 @@ pub struct StackSection {
     pub sheet_charge: Option<Vec<Number>>,
 }
 
+/// One layer of `[stack_mc]`: its own lattice and permittivity.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StackMcLayerInput {
+    /// Cell edge `a0` (m). Optional: the default is
+    /// `frenkel::validation::SWEEP_A0`, which is `assumed`.
+    pub a0: Option<Number>,
+    /// Area `A` (m^2).
+    pub area: Number,
+    /// Thickness (m).
+    pub thickness: Number,
+    /// Relative permittivity (dimensionless).
+    pub eps_r: Number,
+}
+
+/// `[stack_mc]`: the layered-stack Monte Carlo (`frenkel::stack`, M8).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StackMcSection {
+    /// Applied voltage (V) on the electrode before the first layer.
+    pub voltage: Number,
+    /// Temperature (K).
+    pub temperature: Number,
+    /// Censoring time (s). Absent: no end (`f64::INFINITY`).
+    pub end_time: Option<Number>,
+    /// Random seed (a TOML integer, so at most `2^63 - 1`).
+    pub seed: u64,
+    /// Number of samples, at least one.
+    pub samples: u64,
+    /// Index of the first sample. Default 0.
+    pub first_sample: Option<u32>,
+    /// Which cells touch, in every layer. Default `face`.
+    pub neighbour_rule: Option<NeighbourRule>,
+    /// Layers, from the electrode at `voltage` to the electrode at 0 V.
+    pub layers: Vec<StackMcLayerInput>,
+}
+
 /// A whole input file.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -443,6 +506,8 @@ pub struct Input {
     pub integrator: Option<IntegratorSection>,
     /// `[stack]`.
     pub stack: Option<StackSection>,
+    /// `[stack_mc]`.
+    pub stack_mc: Option<StackMcSection>,
 }
 
 fn names<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> String {
@@ -561,9 +626,12 @@ impl Input {
             && self.weibull.is_none()
             && self.integrator.is_none()
             && self.stack.is_none()
+            && self.stack_mc.is_none()
         {
             return Err(CliError::Invalid(
-                "nothing to run: give [percolation], [integrator], [weibull] and/or [stack]".into(),
+                "nothing to run: give [percolation], [integrator], [stack_mc], [weibull] \
+                 and/or [stack]"
+                    .into(),
             ));
         }
         if self.percolation.is_some() && self.integrator.is_some() {
@@ -608,9 +676,9 @@ impl Input {
             }
         }
         if let Some(w) = &self.weibull {
-            if w.samples.is_some() && self.integrator.is_some() {
+            if w.samples.is_some() && (self.integrator.is_some() || self.stack_mc.is_some()) {
                 return Err(CliError::Invalid(
-                    "weibull.samples cannot be combined with [integrator]: \
+                    "weibull.samples cannot be combined with [integrator] or [stack_mc]: \
                      samples.csv holds one table, one row per sample"
                         .into(),
                 ));
@@ -662,16 +730,20 @@ impl Input {
     /// `[integrator]`, `[rate_law]` and `[stress]`: all three or none, and
     /// the keys of the chosen law and mode.
     fn validate_integrator(&self) -> Result<(), CliError> {
-        let given = [
-            ("[integrator]", self.integrator.is_some()),
-            ("[rate_law]", self.rate_law.is_some()),
-            ("[stress]", self.stress.is_some()),
-        ];
-        if given.iter().any(|g| g.1) {
-            if let Some((name, _)) = given.iter().find(|g| !g.1) {
-                return Err(CliError::Invalid(format!(
-                    "[integrator], [rate_law] and [stress] go together: {name} is missing"
-                )));
+        if let Some(m) = &self.stack_mc {
+            self.validate_stack_mc(m)?;
+        } else {
+            let given = [
+                ("[integrator]", self.integrator.is_some()),
+                ("[rate_law]", self.rate_law.is_some()),
+                ("[stress]", self.stress.is_some()),
+            ];
+            if given.iter().any(|g| g.1) {
+                if let Some((name, _)) = given.iter().find(|g| !g.1) {
+                    return Err(CliError::Invalid(format!(
+                        "[integrator], [rate_law] and [stress] go together: {name} is missing"
+                    )));
+                }
             }
         }
         if let Some(i) = &self.integrator {
@@ -700,6 +772,11 @@ impl Input {
                 ("voltage", s.voltage),
                 ("v0", s.v0),
                 ("ramp_rate", s.ramp_rate),
+                ("period", s.period),
+                ("duty", s.duty),
+                ("v_on", s.v_on),
+                ("v_off", s.v_off),
+                ("horizon", s.horizon),
             ];
             let mut present: Vec<(&str, bool)> =
                 scalars.iter().map(|(k, n)| (*k, n.is_some())).collect();
@@ -715,6 +792,13 @@ impl Input {
                 mode.keys(),
                 &["temperature", "current_density"],
             )?;
+            // `PulsedStress` sets no current density, so there is no `Q_BD`.
+            if mode == StressMode::Pulsed && s.current_density.is_some() {
+                return Err(CliError::Invalid(
+                    "`stress.current_density` does not apply when `stress.mode = \"pulsed\"`"
+                        .into(),
+                ));
+            }
             for (key, n) in scalars {
                 if let Some(n) = n {
                     check_number(&format!("stress.{key}"), n)?;
@@ -722,6 +806,73 @@ impl Input {
             }
             if let Some(segments) = &s.segments {
                 validate_segments(segments)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Input {
+    /// `[stack_mc]` has its own lattices and no stress, so it excludes the
+    /// sections that would make a second per-sample table, and needs a law
+    /// that does not depend on one thickness.
+    fn validate_stack_mc(&self, m: &StackMcSection) -> Result<(), CliError> {
+        for (name, present) in [
+            ("[lattice]", self.lattice.is_some()),
+            ("[percolation]", self.percolation.is_some()),
+            ("[integrator]", self.integrator.is_some()),
+            ("[stress]", self.stress.is_some()),
+        ] {
+            if present {
+                return Err(CliError::Invalid(format!(
+                    "[stack_mc] cannot be combined with {name}: it has its own layers and \
+                     a constant voltage, and samples.csv holds one table, one row per sample"
+                )));
+            }
+        }
+        let Some(r) = &self.rate_law else {
+            return Err(CliError::Invalid(
+                "[stack_mc] needs [rate_law]: it is missing".into(),
+            ));
+        };
+        if parse_law(r.law.as_deref())? == LawName::PowerLaw {
+            return Err(CliError::Invalid(
+                "`rate_law.law = \"power_law\"` does not apply to [stack_mc]: the power law \
+                 is evaluated at one oxide thickness and a stack has several; use \
+                 thermochemical_e, one_over_e or hydrogen_release"
+                    .into(),
+            ));
+        }
+        if m.samples == 0 {
+            return Err(CliError::Invalid(
+                "stack_mc.samples must be at least 1".into(),
+            ));
+        }
+        if m.layers.is_empty() {
+            return Err(CliError::Invalid(
+                "`stack_mc.layers` needs at least one layer".into(),
+            ));
+        }
+        check_number("stack_mc.voltage", m.voltage)?;
+        check_number("stack_mc.temperature", m.temperature)?;
+        if let Some(t) = m.end_time {
+            check_number("stack_mc.end_time", t)?;
+            if t.value <= 0.0 {
+                return Err(CliError::Invalid(
+                    "stack_mc.end_time must be positive".into(),
+                ));
+            }
+        }
+        for (i, l) in m.layers.iter().enumerate() {
+            for (key, n) in [
+                ("a0", l.a0),
+                ("area", Some(l.area)),
+                ("thickness", Some(l.thickness)),
+                ("eps_r", Some(l.eps_r)),
+            ] {
+                if let Some(n) = n {
+                    check_number(&format!("stack_mc.layers[{i}].{key}"), n)?;
+                }
             }
         }
         Ok(())
