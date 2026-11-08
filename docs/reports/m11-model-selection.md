@@ -246,9 +246,17 @@ Right-class fraction by regime (AIC; the BIC value is identical):
   has a binomial standard error up to 0.022, and the difference of two cells up
   to about 0.03; differences under about 0.04 are not significant.
 - **Sources.** Akaike 1974 stays **[abstract]**. Schwarz 1978
-  (doi:10.1214/aos/1176344136) stays **[unchecked]**: the full text could not
-  be fetched when this was written, so it is not marked read (the roadmap asks
-  for that, and it remains open). The AIC and BIC formulas are **[textbook]**.
+  (doi:10.1214/aos/1176344136) is **[read]** (all four pages, from a scan the
+  operator supplied; the PDF is not in the repository). Page 461 gives the
+  criterion as the largest `ln M_j - (1/2) k_j ln n`, which times `-2` is the
+  `BIC = k ln n - 2 ln L` used here. Page 463 notes that BIC differs from
+  Akaike's criterion only in the factor `(1/2) ln n` on the dimension, so with
+  equal `k` in every model the two rank alike, as this report finds. The paper
+  treats independent, identically distributed observations (pp. 461-462) and
+  does not address censoring, so taking `n` as all observations, censored
+  included, is an assumption of this study and not something Schwarz states.
+  The code's `n` convention is unchanged. The AIC and BIC formulas are
+  **[textbook]**.
   Wu and Suñé 2009 stays **[unchecked]**: no number or equation is taken from
   it. Lawless 2002 and Meeker and Escobar 1998 stay as the roadmap marks them.
 - **Not covered here:** the Bayesian calibration of `λ_ref` (clause c), a
