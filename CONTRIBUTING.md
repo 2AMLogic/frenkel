@@ -110,7 +110,9 @@ These take effect as the code arrives (milestone M0 in `docs/roadmap.md`):
 - Rust stable, `cargo fmt`, `cargo test` green, `cargo clippy -- -D warnings`
   clean, and `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`
   clean.
-- `#![forbid(unsafe_code)]` in the library.
+- `#![forbid(unsafe_code)]` in the library. One exception: the Python binding
+  crate `crates/frenkel-py` uses `#![deny(unsafe_code)]`, because the pyo3
+  macros expand to `unsafe` FFI glue. It has no hand-written `unsafe`.
 - No C/Fortran dependencies in the default build. Every dependency must be
   permissively licensed and come from crates.io or be a pinned sibling
   engine. `cargo deny` enforces this. One scoped exception exists: the

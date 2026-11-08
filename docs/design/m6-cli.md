@@ -1,8 +1,8 @@
 # M6 design note: the command-line front end
 
 Status: written for issue #211 (first M6 slice) and extended by #216
-(second slice) and #241 (third slice: pulsed stress and `[stack_mc]`). Roadmap: `docs/roadmap.md`, milestone M6. Python bindings,
-the release workflow and the validation suite are later slices.
+(second slice) and #241 (third slice: pulsed stress and `[stack_mc]`). Roadmap: `docs/roadmap.md`, milestone M6. Python bindings
+(#281, below), the release workflow and the validation suite are later slices.
 
 `frenkel-cli run input.toml` reads a versioned TOML file, runs the sections
 present on the library, and writes `summary.json` and `samples.csv`. The M1
@@ -327,3 +327,24 @@ identical on 1, 2 and 8 threads (`frenkel::testing::on_threads`, and
 `assert_identical_across_threads` for the integrator) and equal to the
 library's `N_BD`, `t_BD` and `Q_BD` bit for bit. The Weibull fit draws no random numbers; its
 `beta` and `eta` are checked equal to `stats::weibull::fit` by `f64::to_bits`.
+
+## Python bindings (#281)
+
+`crates/frenkel-py` (pyo3, packaged by maturin) exposes
+`frenkel.run(input, threads=None)`. `input` is the schema above as a `dict`
+or a TOML `str`; the result is `{"summary": dict, "samples": {column: list}}`
+with the content of `summary.json` and `samples.csv` (absent optional cells
+are `None`, `inf` stays `float('inf')`, TOML integers and floats stay
+distinct). A dict is written to TOML text and fed to the one parser; the
+thread pool is `frenkel_cli::run::run_text_threads`, shared with `main.rs`.
+`threads=0` is refused as on the command line.
+
+Decision: conversion lives in a pyo3-free module (`core.rs`) tested natively,
+including bit-identity with the CLI at 1, 2 and 8 threads. Rejected:
+re-implementing parsing in the binding; `pythonize` and numpy (new
+dependencies; numpy is a separate decision).
+
+Manual check (`maturin` is not provisioned in CI here): in `crates/frenkel-py`,
+`maturin develop`, then
+`python -c "import frenkel; print(frenkel.run(open('../../examples/weibull.toml').read())['summary'])"`
+and compare with `frenkel-cli run ../../examples/weibull.toml`.

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/frenkel", "crates/frenkel-cli"]
+members = ["crates/frenkel", "crates/frenkel-cli", "crates/frenkel-py"]
 
 # Test builds are optimised: the Monte Carlo statistics tests are
 # compute-bound and ran ~19 min in CI at opt-level 0. A plain build setting;

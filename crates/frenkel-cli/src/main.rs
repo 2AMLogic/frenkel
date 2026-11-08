@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use frenkel_cli::run::{run_text, write_report};
+use frenkel_cli::run::{run_text_threads, write_report};
 use frenkel_cli::CliError;
 
 const USAGE: &str = "usage: frenkel-cli run <input.toml> [-o DIR] [--threads N]\n       \
@@ -63,14 +63,7 @@ fn run(args: &[String]) -> Result<(), CliError> {
             let a = parse_args(&args[1..])?;
             let text = std::fs::read_to_string(&a.input)
                 .map_err(|e| CliError::Io(format!("{}: {e}", a.input.display())))?;
-            let report = match a.threads {
-                None => run_text(&text)?,
-                Some(n) => rayon::ThreadPoolBuilder::new()
-                    .num_threads(n)
-                    .build()
-                    .map_err(|e| CliError::Run(format!("thread pool: {e}")))?
-                    .install(|| run_text(&text))?,
-            };
+            let report = run_text_threads(&text, a.threads)?;
             write_report(&report, &a.out)
         }
         _ => Err(CliError::Usage(USAGE.to_owned())),

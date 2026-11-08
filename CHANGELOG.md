@@ -7,6 +7,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `crates/frenkel-py` (#281, M6): Python bindings, `frenkel.run(input,
+  threads=None)`, over `frenkel-cli`'s input and run modules (pyo3, maturin).
+  New `frenkel_cli::run::run_text_threads`, the pool logic formerly in `main.rs`.
 - `stats::model_selection` (#236, M11 clause b): a censored Weibull fit with a
   stress-dependent scale `ln η = a + b x`, AIC and BIC, and a study of how often
   they pick the generating M2 law on synthetic data across stress range and
