@@ -27,7 +27,7 @@ use std::f64::consts::PI;
 use std::fmt::{self, Write as _};
 
 use crate::comparison::{
-    compare, local_log_slope, table, AnchoredLaws, Law, ANCHOR_SLOPE, ORDER_TOL, SLOPE_TOL,
+    self, compare, local_log_slope, table, AnchoredLaws, Law, ANCHOR_SLOPE, ORDER_TOL, SLOPE_TOL,
     STRESS_VOLTAGES,
 };
 use crate::conduction::qpc::{
@@ -40,6 +40,9 @@ use crate::dbm_validation::{self, D_DLA, RADIAL_CI, RADIAL_CI_MAX_SE};
 use crate::edge_validation as edge;
 use crate::integrator_validation as integ;
 use crate::parameter::{Parameter, Source};
+use crate::rating::{rate, Rating, Request, TEST_HYDROGEN_REL_TOL, TEST_REFERENCE, TEST_REL_TOL};
+use crate::stats::weibull_coverage::{cells, nominal_standard_error, run_cell, Scheme, PASS_HIGH};
+use crate::stress::schedule::Schedule;
 use crate::trend_validation as trend;
 use crate::validation::{self, grid, sweep, SWEEP_SAMPLES, SWEEP_SEED};
 
@@ -176,6 +179,8 @@ pub const M1_CI_LAYERS: [u32; 4] = [1, 2, 5, 10];
 const M1_KEY: &str = "Validation sweep geometry and seed";
 const M2_ANCHOR_KEY: &str = "`comparison::ANCHOR_SLOPE`";
 const M2_TIE_KEY: &str = "`comparison::SLOPE_STEP` and `TIE_REL_TOL`";
+const M2_RATING_KEY: &str = "`rating` test inputs";
+const M11_KEY: &str = "`weibull_coverage` inputs (#215)";
 const M7_DLA_KEY: &str = "`dbm_validation::D_DLA` and `D_DLA_UNCERTAINTY`";
 const M7_INPUTS_KEY: &str = "`dbm_validation` inputs (#64)";
 const M3_KEY: &str = "M3 edge localisation inputs";
@@ -316,6 +321,83 @@ fn m2(out: &mut Vec<Check>) {
         rule: Rule::AtMost,
         provenance: M2_TIE_KEY,
     });
+}
+
+/// Replicates per cell of the reduced M11 coverage run.
+pub const M11_CI_REPLICATES: u32 = 300;
+
+/// Multiple of [`nominal_standard_error`] added to the pass band by the
+/// reduced M11 run (the `2 sigma` convention of the M7 row).
+pub const M11_CI_SIGMAS: f64 = 2.0;
+
+fn rating_bias(r: &[Rating; 4], law: Law) -> f64 {
+    r.iter()
+        .find(|x| x.law == law)
+        .and_then(|x| x.limit.peak_bias())
+        .unwrap_or(f64::NAN)
+}
+
+/// M2 rating: the voltage rating inverts `t_BD(V)` in closed form
+/// (`docs/reports/m2-rating.md`). Calls [`rate`].
+fn m2_rating(out: &mut Vec<Check>) -> Result<(), ReportError> {
+    let reference = TEST_REFERENCE;
+    let request = |schedule: &Schedule, area: f64, fraction: f64, beta: f64| {
+        rate(&Request {
+            oxide_thickness: comparison::OXIDE_THICKNESS.value(),
+            temperature: comparison::TEMPERATURE.value(),
+            area,
+            fraction,
+            beta,
+            schedule,
+            reference,
+        })
+        .map_err(|e| lib_err("M2 rating", e))
+    };
+    // The reference reproduces itself.
+    let hold = Schedule::constant_voltage(reference.voltage, reference.time)
+        .map_err(|e| lib_err("M2 rating schedule", e))?;
+    let own = request(&hold, reference.area, reference.fraction, 1.7)?;
+    out.push(Check {
+        id: "m2.rating_reference_reproduces",
+        milestone: "M2",
+        clause: "rating the reference stress at the reference area and failure fraction returns the reference voltage for every law (largest relative deviation)",
+        observed: Law::ALL
+            .iter()
+            .map(|&l| (rating_bias(&own, l) / reference.voltage - 1.0).abs())
+            .fold(0.0, f64::max),
+        reference: 0.0,
+        tolerance: TEST_REL_TOL,
+        rule: Rule::AtMost,
+        provenance: M2_RATING_KEY,
+    });
+    // Power-law closed form: V = V_ref (Gamma_F / (lambda_ref t))^(1/n).
+    let (area, fraction, beta, t) = (1.0e-8, 1.0e-6, 1.7, 1.0e5);
+    let s = Schedule::constant_voltage(1.0, t).map_err(|e| lib_err("M2 rating schedule", e))?;
+    let r = request(&s, area, fraction, beta)?;
+    let q = (reference.area / area).powf(1.0 / beta)
+        * ((-(-fraction).ln_1p()) / (-(-reference.fraction).ln_1p())).powf(1.0 / beta);
+    let closed = reference.voltage * (q * reference.time / t).powf(1.0 / ANCHOR_SLOPE.value());
+    out.push(Check {
+        id: "m2.rating_power_law_closed_form",
+        milestone: "M2",
+        clause: "the power-law rating equals the closed-form inversion with Weibull area and failure-fraction scaling (relative deviation, 1e-8 m^2, F = 1e-6, beta = 1.7, 1e5 s)",
+        observed: (rating_bias(&r, Law::PowerLaw) / closed - 1.0).abs(),
+        reference: 0.0,
+        tolerance: TEST_REL_TOL,
+        rule: Rule::AtMost,
+        provenance: M2_RATING_KEY,
+    });
+    out.push(Check {
+        id: "m2.rating_hydrogen_closed_form",
+        milestone: "M2",
+        clause: "the hydrogen-release rating equals the power-law closed form at the same case (relative deviation)",
+        observed: (rating_bias(&r, Law::HydrogenRelease) / closed - 1.0).abs(),
+        reference: 0.0,
+        tolerance: TEST_HYDROGEN_REL_TOL,
+        rule: Rule::AtMost,
+        provenance: M2_RATING_KEY,
+    });
+    Ok(())
 }
 
 /// M3: on a geometry with an edge, the first defects shift toward the
@@ -467,6 +549,44 @@ fn m5(out: &mut Vec<Check>) -> Result<(), ReportError> {
     Ok(())
 }
 
+/// M11: coverage of the Weibull confidence bounds
+/// (`docs/reports/m11-coverage.md`). Calls [`run_cell`] on the complete-sample
+/// cells at the largest sample size with [`M11_CI_REPLICATES`] replicates; the
+/// full study (42 cells x 1000 replicates, about 45 s of CPU) is not run.
+fn m11(out: &mut Vec<Check>) {
+    let results: Vec<_> = cells()
+        .iter()
+        .filter(|c| matches!(c.scheme, Scheme::Complete) && c.n == 100)
+        .map(|c| run_cell(c, M11_CI_REPLICATES))
+        .collect();
+    let nominal = crate::stats::weibull::CONFIDENCE_LEVEL;
+    out.push(Check {
+        id: "m11.complete_sample_coverage",
+        milestone: "M11",
+        clause: "the 95 % bounds of complete samples at n = 100 cover the true beta and eta within the pass band plus 2 Monte Carlo standard errors of the reduced run (largest coverage deviation); the reduced run is a regression check on the pipeline, and the 8 failing cells of the full study stay in docs/reports/m11-coverage.md",
+        observed: results
+            .iter()
+            .flat_map(|r| [r.coverage_beta(), r.coverage_eta()])
+            .map(|c| (c - nominal).abs())
+            .fold(0.0, f64::max),
+        reference: 0.0,
+        tolerance: (PASS_HIGH - nominal)
+            + M11_CI_SIGMAS * nominal_standard_error(M11_CI_REPLICATES),
+        rule: Rule::AtMost,
+        provenance: M11_KEY,
+    });
+    out.push(Check {
+        id: "m11.no_fit_errors",
+        milestone: "M11",
+        clause: "no replicate of the reduced complete-sample run fails to fit, so no replicate is counted as not covering (fit errors)",
+        observed: count(results.iter().map(|r| r.fit_errors() as usize).sum()),
+        reference: 0.0,
+        tolerance: 0.0,
+        rule: Rule::AtMost,
+        provenance: M11_KEY,
+    });
+}
+
 /// M7: the radial DBM at `eta = 1` against the fractal dimension of 2-D DLA.
 /// Calls [`dbm_validation::run_radial`] on [`RADIAL_CI`].
 fn m7(out: &mut Vec<Check>) -> Result<(), ReportError> {
@@ -573,17 +693,19 @@ pub fn checks(budget: Budget) -> Result<Vec<Check>, ReportError> {
     let mut out = Vec::new();
     m1(&mut out)?;
     m2(&mut out);
+    m2_rating(&mut out)?;
     m3(&mut out)?;
     m4(&mut out)?;
     m5(&mut out)?;
     m7(&mut out)?;
     m10(&mut out)?;
+    m11(&mut out);
     Ok(out)
 }
 
 /// The milestones with no row in the report yet. Each adds its rows when it
 /// next changes.
-pub const NOT_COVERED: [&str; 3] = ["M8", "M9", "M11"];
+pub const NOT_COVERED: [&str; 2] = ["M8", "M9"];
 
 /// What a provenance row says about its own standing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -818,6 +940,7 @@ mod tests {
         let md = render_markdown(&c, Budget::Ci, MD);
         assert!(md.contains("| PASS | `b` (assumed) |"), "{md}");
         assert!(md.contains("Not covered yet: M8,"));
+        assert!(!md.contains("M11,") && !md.contains("M11\n"));
         let js = render_json(&c, Budget::Ci, MD);
         assert!(js.contains("\"standing\": \"assumed\""), "{js}");
     }

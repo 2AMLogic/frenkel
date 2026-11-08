@@ -51,9 +51,16 @@
 //! and `n` the number of observations **including censored ones**. The
 //! formulas are standard \[textbook\]; the sources are Akaike, *IEEE Trans.
 //! Autom. Control* 19, 716 (1974) (**\[abstract\]**) and Schwarz, *Ann. Stat.*
-//! 6, 461 (1978), doi:10.1214/aos/1176344136 (**\[unchecked\]**: the full text
-//! could not be fetched when this was written, so it is not marked read; no
-//! equation here is taken from it). The lower value wins.
+//! 6, 461 (1978), doi:10.1214/aos/1176344136 (**\[read\]**). Schwarz (p. 461)
+//! chooses the model with the largest `ln M_j - (1/2) k_j ln n`, `M_j` being
+//! the maximised likelihood and `k_j` the dimension of model `j`; times `-2`
+//! that is `BIC = k ln n - 2 ln L`, the form used here. The lower value wins.
+//!
+//! **The convention for `n` is an assumption beyond Schwarz.** His result is
+//! for independent, identically distributed observations from an
+//! exponential-family density (pp. 461-462) and says nothing about censored
+//! data, or about whether `n` should count all units or only failures. Taking
+//! `n` as all observations is this module's choice, not the paper's.
 //!
 //! **In this design AIC and BIC rank the candidates identically.** Every
 //! candidate has the same `k` and the same `n`, so the two criteria differ from
