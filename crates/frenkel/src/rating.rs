@@ -69,7 +69,8 @@
 //!   of closed forms.
 //! - 1/E and hydrogen release: [`GenerationRate::rate`] integrated along
 //!   each segment with the shared [`GaussLegendre`] rule of order
-//!   [`QUADRATURE_ORDER`] on [`SUBDIVISIONS`] equal sub-intervals, summed in
+//!   [`QUADRATURE_ORDER`](crate::integrator::QUADRATURE_ORDER) on [`QUADRATURE_PANELS`] equal sub-intervals (both
+//!   the integrator's, so the two paths share one setting), summed in
 //!   segment order. Hydrogen release reads a current density; it gets the
 //!   #31 anchor [`comparison::current_density`], which is `assumed` and not
 //!   a conduction model (M4).
@@ -127,6 +128,7 @@ use std::fmt;
 use std::fmt::Write as _;
 
 use crate::comparison::{self, AnchoredLaws, Law};
+use crate::integrator::{gauss_legendre, QUADRATURE_PANELS};
 use crate::kinetics::power_law::PowerLaw;
 use crate::kinetics::thermochemical_e::ThermochemicalE;
 use crate::kinetics::{Drive, GenerationRate, OutOfRange};
@@ -153,15 +155,6 @@ pub const S_MIN: f64 = 1.0e-3;
 /// Highest scale `s` of the bracket. Assumed: a bias a thousand times above
 /// the schedule shape.
 pub const S_MAX: f64 = 1.0e3;
-
-/// Order of the Gauss–Legendre rule of the quadrature path. Numerical
-/// parameter, assumed; it integrates a polynomial of degree 31 exactly per
-/// sub-interval.
-pub const QUADRATURE_ORDER: usize = 16;
-
-/// Equal sub-intervals per segment of the quadrature path. Numerical
-/// parameter, assumed; fixed, so the sum is deterministic.
-pub const SUBDIVISIONS: usize = 16;
 
 /// The caller's anchor: a constant `voltage` (V) held for `time` (s) on
 /// `area` (m²) fails a fraction `fraction` of parts. Its `source` is passed
@@ -504,7 +497,7 @@ fn scaled(schedule: &Schedule, scale: f64) -> Result<Schedule, ScheduleError> {
 }
 
 /// `Σ ∫ λ dt` over the segments of `stress`, in segment order: the rate at
-/// the bias [`ScheduledStress::bias`] gives, on [`SUBDIVISIONS`] equal
+/// the bias [`ScheduledStress::bias`] gives, on [`QUADRATURE_PANELS`] equal
 /// sub-intervals per segment.
 fn quadrature_damage(
     stress: &ScheduledStress,
@@ -517,7 +510,7 @@ fn quadrature_damage(
     let mut total = 0.0_f64;
     let mut start = 0.0_f64;
     for &end in segment_ends {
-        for (a, b) in panel_edges(start, end, SUBDIVISIONS) {
+        for (a, b) in panel_edges(start, end, QUADRATURE_PANELS) {
             total += rule.integrate(
                 |t| law.rate(&drive(stress.bias(t).abs(), oxide_thickness, temperature)),
                 a,
@@ -527,11 +520,6 @@ fn quadrature_damage(
         start = end;
     }
     total
-}
-
-fn gauss_legendre() -> Result<GaussLegendre, RatingError> {
-    GaussLegendre::new(QUADRATURE_ORDER)
-        .map_err(|_| RatingError::Parameter("Gauss-Legendre rule could not be built"))
 }
 
 /// The cumulative damage `Γ = ∫ λ dt` (dimensionless, in the law's `λ_ref`
@@ -550,7 +538,7 @@ pub fn accumulated_damage(
     damage: Damage<'_>,
 ) -> Result<f64, RatingError> {
     let shape = shape(schedule, oxide_thickness, temperature)?;
-    let rule = gauss_legendre()?;
+    let rule = gauss_legendre();
     damage_at(&shape, 1.0, damage, &rule, oxide_thickness, temperature)
 }
 
@@ -670,7 +658,7 @@ pub fn rate_law(
     )?;
     let ln_target = reference_damage.ln() + ratio.ln();
 
-    let rule = gauss_legendre()?;
+    let rule = gauss_legendre();
     let failed: Cell<Option<RatingError>> = Cell::new(None);
     let f = |x: f64| -> f64 {
         match damage_at(&shape, x.exp(), damage, &rule, t_ox, temp) {

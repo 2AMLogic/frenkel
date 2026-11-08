@@ -112,6 +112,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- `rating` takes the integrator's `QUADRATURE_ORDER` and `QUADRATURE_PANELS` (#280) instead of its own `rating::QUADRATURE_ORDER` and `rating::SUBDIVISIONS`, which are removed. The quadrature-path `Γ` uses 8 panels per segment, not 16, so it changes in the last digits; agreement with the power-law closed form stays within 1e-9.
 - The typeset check of Palumbo et al. 2014, Eq. (3), is done (#119): it agrees
   with `GrowthLaw::alpha` term by term, so the code is unchanged. The
   provenance rows, the `growth.rs` module doc and the design note record the
