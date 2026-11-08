@@ -23,7 +23,7 @@
 
 mod common;
 
-use common::{lattice_with, p, result_bits};
+use common::{lattice_with, p, result_bits, thermochemical};
 use frenkel::constants::BOLTZMANN;
 use frenkel::fieldmap::{field_map, FieldMapSpec};
 use frenkel::integrator::{
@@ -31,7 +31,6 @@ use frenkel::integrator::{
     Problem, Stress, StressFailure,
 };
 use frenkel::kinetics::one_over_e::OneOverE;
-use frenkel::kinetics::thermochemical_e::ThermochemicalE;
 use frenkel::kinetics::{
     Bounds, Drive, DriveKind, FieldScaling, GenerationRate, NamedParameter, Quantity,
     TemperatureScaling, Validity,
@@ -116,19 +115,6 @@ impl GenerationRate for Stub {
             ..Validity::UNBOUNDED
         }
     }
-}
-
-fn thermochemical() -> ThermochemicalE {
-    let k = BOLTZMANN.value();
-    ThermochemicalE::new(
-        p(1.0, "1/s"),
-        p(5.0e8, "V/m"),
-        p(400.0, "K"),
-        p(k * 2.0e4, "J"),
-        p(k * 1.0e-6, "C m"),
-        p(1.0, "1"),
-    )
-    .unwrap()
 }
 
 /// True for the conductor cells of [`field_profile`]: the top layer of the

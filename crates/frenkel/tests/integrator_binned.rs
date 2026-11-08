@@ -27,14 +27,12 @@
 
 mod common;
 
-use common::{lattice_with, p};
-use frenkel::constants::BOLTZMANN;
+use common::{lattice_with, thermochemical};
 use frenkel::integrator::{
     run, run_sample_with_events, run_sample_with_proposals, BinnedRefusal, ConstantStress, Event,
     IntegratorError, JouleFeedback, Path, Problem, SampleResult, Stress, StressFailure,
 };
 use frenkel::kinetics::power_law::PowerLaw;
-use frenkel::kinetics::thermochemical_e::ThermochemicalE;
 use frenkel::kinetics::{Drive, DriveKind, FieldScaling, GenerationRate, NamedParameter, Validity};
 use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::testing::assert_f64_bits_identical_across_threads;
@@ -56,19 +54,6 @@ fn hot_spot(l: &Lattice) -> Vec<f64> {
             T_REF - 20.0 + 90.0 / (1.0 + r2)
         })
         .collect()
-}
-
-fn thermochemical() -> ThermochemicalE {
-    let k = BOLTZMANN.value();
-    ThermochemicalE::new(
-        p(1.0, "1/s"),
-        p(5.0e8, "V/m"),
-        p(400.0, "K"),
-        p(k * 2.0e4, "J"),
-        p(k * 1.0e-6, "C m"),
-        p(1.0, "1"),
-    )
-    .unwrap()
 }
 
 /// Case (b)'s stress: the field rises with the defect count,
