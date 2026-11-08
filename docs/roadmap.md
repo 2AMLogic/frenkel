@@ -29,7 +29,7 @@ each milestone says which.
 | M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
 | M8 Stacks and materials | partly | First slice done (#212); material sets and interlayer check open |
 | M9 Stress realism | partly | Unipolar pulsed stress built (#213); frequency term, recovery and bipolar stress not built |
-| M10 Scale and performance | partly | Baseline measured, nothing optimised (`docs/reports/m10-baseline.md`, #214) |
+| M10 Scale and performance | partly | Baseline measured, nothing optimised (`docs/reports/m10-baseline.md`, #214); event-selection decision written, no prototype (`design/m10-events.md`, #238) |
 | M11 Calibration and inference | not started | — |
 
 **Order.** M6 starts now on the modules that are stable (M1, M2, M4) and

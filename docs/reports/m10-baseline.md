@@ -175,7 +175,9 @@ No profiler was used. Each item names the measurement behind it.
    proportional to `K`; the 1e6 and 1e7 cells runs exceed 90 s. At 20 ns per
    cell per event, 4.7e7 cells and 1.4e7 events would be about 1e7 s; that is
    arithmetic from the scaling, not a measurement. This path cannot run the
-   design size.
+   design size. The event-selection decision and the factorisation trace are
+   in `docs/design/m10-events.md` (#238): the case measured here does not
+   factorise, so nothing was changed and nothing was re-measured.
 2. **The per-cell time change costs about 100 us per event and does not
    scale with lattice size per event.** `percell-tc`: 9.5e-5 s/event at 1e5
    cells against 1.1e-6 for the shared clock (about 60x to 90x). 17 s per
