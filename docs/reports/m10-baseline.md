@@ -255,16 +255,17 @@ the per-`L` standard errors.
 
 | L | Runs | Mean spanning fraction | Standard error |
 |---|---|---|---|
-| 32 | 2000 | 0.591968 | 0.000781 |
-| 64 | 2000 | 0.592413 | 0.000485 |
-| 128 | 2000 | 0.592998 | 0.000298 |
-| 256 | 2000 | 0.592725 | 0.000182 |
-| 512 | 2000 | 0.592668 | 0.000109 |
-| 1024 | 2000 | 0.592760 | 0.000067 |
+| 32 | 2000 | 0.592332 | 0.000810 |
+| 64 | 2000 | 0.591974 | 0.000499 |
+| 128 | 2000 | 0.592612 | 0.000303 |
+| 256 | 2000 | 0.592830 | 0.000177 |
+| 512 | 2000 | 0.592736 | 0.000109 |
+| 1024 | 2000 | 0.592735 | 0.000065 |
 
-`p_inf` = 0.592780 +/- 0.000082 (`a` = -0.0052, chi^2 = 2.17 for 4 degrees
-of freedom). Difference from 0.592746: +0.000034 = 0.42 standard errors.
-**Pass** (limit 3 standard errors). Caveat: the paper says open-system
+`p_inf` = 0.592798 +/- 0.000081 (`a` = -0.0080, chi^2 = 1.80 for 4 degrees
+of freedom). Difference from 0.592746: +0.000052 = 0.64 standard errors.
+**Pass** (limit 3 standard errors). The random numbers are `frenkel::rng`
+streams, one per run. Caveat: the paper says open-system
 estimates typically converge faster than `L^(-1/nu)`, as `L^(-1-1/nu)`; the
 fit used the exponent the issue named, and the fit quality is acceptable.
 
