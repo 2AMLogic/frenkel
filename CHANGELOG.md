@@ -7,6 +7,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `crates/frenkel-py` (#281, M6): Python bindings, `frenkel.run(input,
+  threads=None)`, over `frenkel-cli`'s input and run modules (pyo3, maturin).
+  New `frenkel_cli::run::run_text_threads`, the pool logic formerly in `main.rs`.
 - `frenkel::materials` (#283, M8 clause b): HfO2, Al2O3 and SiN sets that keep
   every value the read sources report (permittivity, band gap, band offsets to
   Si, electron mass, trap depth) with its table or page, so the spread between

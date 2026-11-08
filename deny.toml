@@ -21,6 +21,10 @@ exceptions = [
     # Permissive, but not on the list above.
     { allow = ["Zlib"], crate = "foldhash" },
     { allow = ["CC0-1.0"], crate = "tiny-keccak" },
+    # Permissive (Apache-2.0 with the LLVM linking/patent exception, no
+    # copyleft). Enters through pyo3-build-config -> target-lexicon for the
+    # frenkel-py bindings.
+    { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "target-lexicon" },
 ]
 
 # Advisories are checked in CI. Only the two accepted ones below are ignored,
