@@ -536,7 +536,7 @@ uncertainty.
   [`reports/m11-coverage.md`](reports/m11-coverage.md); it feeds "Done when"
   (a) and is not a replacement for it.
 - Model selection among the M2 laws by AIC and BIC (Akaike 1974,
-  [abstract]; Schwarz 1978, open), reporting where the data cannot tell
+  [abstract]; Schwarz 1978, [read]), reporting where the data cannot tell
   the laws apart, which Wu and Suñé's comparisons warn of (2009,
   [unchecked]).
 - Bayesian calibration of a kinetic parameter, starting with `λ_ref`, with
@@ -578,7 +578,8 @@ be told apart, apart from a weak E against 1/E signal at 100 per level (0.56
 against 0.38). AIC and BIC give the same picks, because every candidate has
 three parameters. Hydrogen release and the power law have one `η(V)` curve
 with the constant current exponent of `comparison.rs`, so they are one class
-and are tied by construction. Schwarz 1978 is still not read.
+and are tied by construction. Schwarz 1978 is [read]; it does not cover censored data, so
+the study's `n` (all observations) is an assumption beyond it.
 
 Calibration (c) is **open**; its first
 slice (#261, [`design/m11-calibration.md`](design/m11-calibration.md)) shows the method on synthetic
@@ -683,7 +684,9 @@ entry can become [read].
   *IEEE Trans. Autom. Control* 19, 716 (1974).
   doi:10.1109/TAC.1974.1100705.
 - G. Schwarz, "Estimating the dimension of a model," *Ann. Stat.* 6, 461
-  (1978). doi:10.1214/aos/1176344136. Open.
+  (1978). doi:10.1214/aos/1176344136. [read] (pp. 461-464). It treats i.i.d.
+  observations only; the censored-data convention for `n` is an assumption
+  beyond the paper.
 - E. Y. Wu and J. Suñé, "On voltage acceleration models of time to
   breakdown — Part I and Part II," *IEEE Trans. Electron Devices* (2009).
   doi:10.1109/TED.2009.2021721, doi:10.1109/TED.2009.2021725.
