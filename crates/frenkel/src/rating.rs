@@ -839,6 +839,26 @@ pub const TABLE_FRACTION: Parameter = Parameter::new(1.0e-6, "1", Source::Assume
 /// `docs/data-provenance.md`), not an interpolation of them.
 pub const TABLE_BETA: Parameter = Parameter::new(1.7, "1", Source::Assumed, None);
 
+/// Reference of the rating tests and of the validation report. Assumed:
+/// illustrative 3.0 V held for 1e3 s fails half of 1e-12 m² parts (issue #71;
+/// row "`rating` test inputs" in `docs/data-provenance.md`).
+pub const TEST_REFERENCE: Reference = Reference {
+    voltage: 3.0,
+    time: 1.0e3,
+    area: 1.0e-12,
+    fraction: 0.5,
+    source: Source::Assumed,
+};
+
+/// Relative tolerance of the closed-form rating checks. Assumed (issue #71;
+/// row "`rating` test inputs" in `docs/data-provenance.md`).
+pub const TEST_REL_TOL: f64 = 1.0e-10;
+
+/// Relative tolerance of the hydrogen-release check against the power-law
+/// closed form. Assumed (issue #71; row "`rating` test inputs" in
+/// `docs/data-provenance.md`).
+pub const TEST_HYDROGEN_REL_TOL: f64 = 1.0e-9;
+
 /// One budget time, with a [`Rating`] per law in [`Law::ALL`] order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
