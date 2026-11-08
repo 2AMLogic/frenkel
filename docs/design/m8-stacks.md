@@ -1,6 +1,6 @@
 # M8 design note: multilayer stacks, first slice
 
-Status: written for issue #212. Roadmap: `docs/roadmap.md`, milestone M8.
+Status: written for issue #212; section 6 added for issue #240. Roadmap: `docs/roadmap.md`, milestone M8.
 
 M3 solves the field in each layer of a 1-D stack (`fields::solve_stack`).
 M1 and M2 simulate one lattice with one cell size and one rate law. This
@@ -111,7 +111,55 @@ run cannot.
 **Rejected:** adding a layer argument to `rng::stream`. It changes the
 keying every consumer relies on.
 
-## 6. Citations
+## 6. Weakening the interlayer (clause c)
+
+Layer 0 is the interlayer, layer 1 the high-k layer. Scale the interlayer's
+rate prefactor `c_0` (rate `c_0 (E / 1 GV/m)^4`, the one-parameter knob; the
+high-k layer keeps `c_1 = 1`) and record `StackSample::layer`, the layer that
+broke down first. A larger `c_0` is a weaker interlayer.
+
+**Closed form.** For independent layers with times to breakdown `T_i`, densities
+`f_i` and survivals `S_i`,
+
+```text
+P(layer i breaks first) = int_0^inf f_i(t) S_j(t) dt           [textbook]
+```
+
+For a one-cell interlayer, `f_0 = lambda_0 exp(-lambda_0 t)` with
+`lambda_0 = N g_0` (section 3), so the integral is
+`E[1 - exp(-lambda_0 T_1)]` over the high-k layer's time to breakdown. The test
+estimates it by the mean of `1 - exp(-lambda_0 T_1)` over a single-layer Monte
+Carlo of the high-k layer under a different seed, with the standard error of
+that mean. `lambda_0` rises in proportion to `c_0`, so the fraction rises with
+`c_0` from 0 to 1.
+
+**What is checked** (`crates/frenkel/tests/stack_interlayer.rs`, 4000 samples,
+`c_0` = 0.1, 0.3, 1, 3 and 10; no end time, so no sample is censored. A
+censored sample has `layer == None` and would be excluded from the denominator):
+
+- the fraction of samples in the interlayer rises from 0.07 to 0.99. The test
+  requires the ends to differ by more than 4 standard errors, and each step not
+  to fall by more than 2 standard errors of the difference of its two
+  (independent binomial) fractions, so neighbouring values within noise pass;
+- each fraction equals the closed form within `|z| < 4` (largest `|z|` seen
+  about 1);
+- `stack_determinism.rs`: the sweep's bilayer, with a different prefactor per
+  layer, is bit-identical on 1, 2 and 8 threads.
+
+The per-layer prefactor is set by building each layer's `integrator::Problem`
+with its own rate law and combining with `stack::run_sample`; `Stack` itself
+takes one law and is not changed.
+
+**Source: Bersuker et al. (2008), [abstract].** Only the abstract was seen:
+the SiO2 interfacial layer controls the overall degradation and breakdown of
+the high-k gate stack stressed in inversion. The open copy named in the
+roadmap (hdl:11380/634607) was tried: the repository record
+(`iris.unimore.it/handle/11380/634607`) lists no file, so the paper is **not
+read**. The direction (breakdown moves into the weakened interlayer) agrees in
+kind with that abstract; the clause stays qualitative, and no number is
+compared with the paper.
+
+## 7. Citations
 
 - Suñé, Tous and Wu (2009), on breakdown statistics of a stack of layers:
   **[abstract]**. Only the bibliographic record and abstract were seen, and
@@ -119,9 +167,11 @@ keying every consumer relies on.
   is taken from it, and this note does not claim agreement with it. The
   product rule above is derived in section 3 from its stated assumptions
   and is a **[textbook]** result.
+- Bersuker et al. (IEDM 2008, doi:10.1109/IEDM.2008.4796816): **[abstract]**,
+  not read (section 6). Direction only, no equation or number.
 - SplitMix64 finalizer (section 5): **[unchecked]**.
 
-## 7. Out of scope
+## 8. Out of scope
 
 Material parameter sets (HfO2, Al2O3, SiN), interface-trap physics and
 cross-interface clustering, trapped-charge feedback on the stack field,

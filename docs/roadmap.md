@@ -27,7 +27,7 @@ each milestone says which.
 | M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
 | M6 Interfaces and release | not started | Runs in parallel with M8–M11 |
 | M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
-| M8 Stacks and materials | partly | First slice done (#212); material sets and interlayer check open |
+| M8 Stacks and materials | partly | First slice (#212) and interlayer check (#240) done; material sets open |
 | M9 Stress realism | partly | Unipolar pulsed stress built (#213); frequency term, recovery and bipolar stress not built |
 | M10 Scale and performance | partly | Baseline measured, nothing optimised (`docs/reports/m10-baseline.md`, #214) |
 | M11 Calibration and inference | not started | — |
@@ -327,8 +327,8 @@ within statistical error (the closed form derived in a design note, with
 Suñé 2009 as the pointer); (b) the HfO2, Al2O3 and SiN sets cite a table or
 equation in a read source for every value; and (c) weakening the
 interlayer moves the breakdown spot into it, the direction Bersuker et al.
-2008 report ([abstract]; the full text is open and is to be read before
-this clause is checked).
+2008 report ([abstract]; the open copy was tried and has no file, see the
+status line for issue #240).
 
 **Risk.** Measured bilayer Weibull data are almost all in closed papers,
 so the measured check may stay qualitative. Charge trapping couples the
@@ -339,8 +339,16 @@ silently assumed away.
 layered stacks (`stack`, composing `fields`, `integrator` and `rng`) is in, and
 the product-of-survivals check of clause (a) passes for independent cells.
 Design decisions are in [`docs/design/m8-stacks.md`](design/m8-stacks.md).
-Material parameter sets (clause b), the interlayer-weakening check (clause c)
-and any CLI exposure remain open.
+Material parameter sets (clause b) and any CLI exposure remain open.
+
+**Status (issue #240): clause (c) shown, qualitatively.** Scaling the
+interlayer's rate prefactor over a factor of 100 raises the fraction of
+breakdowns in the interlayer from 0.07 to 0.99, and each fraction matches the
+closed form `P(i first) = int f_i S_j dt` within `|z| < 4`; the sweep is
+bit-identical on 1, 2 and 8 threads (design note, section 6). Bersuker et al.
+2008 stays [abstract]: the open copy (hdl:11380/634607) lists no file and was
+not read, so the direction is cited from the abstract only and no number is
+compared.
 
 ## M9 — Stress realism
 
