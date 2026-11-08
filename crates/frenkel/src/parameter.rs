@@ -223,6 +223,17 @@ impl Parameter {
         }
     }
 
+    /// Builds an assumed parameter: a value with no cited source and no
+    /// uncertainty, carrying the `assumed` flag ([`Source::Assumed`]).
+    ///
+    /// # Panics
+    ///
+    /// Panics on the inputs [`Parameter::try_new`] refuses.
+    #[must_use]
+    pub const fn assumed(value: f64, unit: &'static str) -> Self {
+        Self::new(value, unit, Source::Assumed, None)
+    }
+
     /// The value, in SI units.
     #[must_use]
     pub const fn value(&self) -> f64 {

@@ -22,7 +22,7 @@ use crate::integrator;
 use crate::kinetics::{Drive, DriveKind, GenerationRate, NamedParameter, Validity};
 use crate::lattice::{Lattice, NeighbourRule};
 use crate::numerics::linear::line_fit;
-use crate::parameter::{Parameter, Source};
+use crate::parameter::Parameter;
 use crate::stack::{run, Stack, StackLayer};
 use crate::stats::weibull::weibull_plot;
 use crate::testing::{on_threads, DEFAULT_THREAD_COUNTS};
@@ -102,10 +102,6 @@ fn err(what: &str, e: impl std::fmt::Debug) -> StackCheckError {
     StackCheckError(format!("{what}: {e:?}"))
 }
 
-fn assumed(v: f64, unit: &'static str) -> Parameter {
-    Parameter::new(v, unit, Source::Assumed, None)
-}
-
 /// `lateral x lateral` columns of `layers` cells of 1 nm.
 ///
 /// # Panics
@@ -115,9 +111,9 @@ fn assumed(v: f64, unit: &'static str) -> Parameter {
 pub fn lattice(lateral: u32, layers: u32) -> Lattice {
     let side = f64::from(lateral) * CELL;
     Lattice::from_parameters(
-        assumed(CELL, "m"),
-        assumed(side * side, "m^2"),
-        assumed(f64::from(layers) * CELL, "m"),
+        Parameter::assumed(CELL, "m"),
+        Parameter::assumed(side * side, "m^2"),
+        Parameter::assumed(f64::from(layers) * CELL, "m"),
     )
     .expect("valid lattice")
 }
@@ -143,7 +139,7 @@ impl PowerLaw {
         Self {
             params: [NamedParameter {
                 name: "lambda_ref",
-                parameter: assumed(1.0, "1/s"),
+                parameter: Parameter::assumed(1.0, "1/s"),
             }],
         }
     }

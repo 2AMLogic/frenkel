@@ -39,7 +39,7 @@ use crate::kinetics::one_over_e::OneOverE;
 use crate::kinetics::thermochemical_e::ThermochemicalE;
 use crate::kinetics::{Drive, DriveKind, FieldScaling, GenerationRate, NamedParameter, Validity};
 use crate::lattice::{Lattice, NeighbourRule};
-use crate::parameter::{Parameter, Source};
+use crate::parameter::Parameter;
 
 /// Cell edge (m) of the binned-selection cases.
 pub const A0: f64 = 0.5e-9;
@@ -100,10 +100,6 @@ pub const ONE_LAYER_SAMPLES: u32 = 4000;
 /// Seed of the one-layer exponential case.
 pub const ONE_LAYER_SEED: u64 = 11;
 
-fn assumed(v: f64, unit: &'static str) -> Parameter {
-    Parameter::new(v, unit, Source::Assumed, None)
-}
-
 /// Why a case could not be run (a library call failed, not a check).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CaseError(pub String);
@@ -130,9 +126,9 @@ impl From<IntegratorError> for CaseError {
 pub fn lattice_with(a0: f64, lateral: u32, layers: u32) -> Result<Lattice, CaseError> {
     let side = f64::from(lateral) * a0;
     Lattice::from_parameters(
-        assumed(a0, "m"),
-        assumed(side * side, "m^2"),
-        assumed(f64::from(layers) * a0, "m"),
+        Parameter::assumed(a0, "m"),
+        Parameter::assumed(side * side, "m^2"),
+        Parameter::assumed(f64::from(layers) * a0, "m"),
     )
     .map_err(|e| CaseError(format!("lattice: {e:?}")))
 }
@@ -163,12 +159,12 @@ pub fn hot_spot(l: &Lattice) -> Vec<f64> {
 pub fn thermochemical() -> ThermochemicalE {
     let k = BOLTZMANN.value();
     ThermochemicalE::new(
-        assumed(1.0, "1/s"),
-        assumed(5.0e8, "V/m"),
-        assumed(400.0, "K"),
-        assumed(k * 2.0e4, "J"),
-        assumed(k * 1.0e-6, "C m"),
-        assumed(1.0, "1"),
+        Parameter::assumed(1.0, "1/s"),
+        Parameter::assumed(5.0e8, "V/m"),
+        Parameter::assumed(400.0, "K"),
+        Parameter::assumed(k * 2.0e4, "J"),
+        Parameter::assumed(k * 1.0e-6, "C m"),
+        Parameter::assumed(1.0, "1"),
     )
     .expect("fixed valid parameters")
 }

@@ -52,10 +52,6 @@ pub const T_GRID: [f64; 5] = [300.0, 500.0, 750.0, 1000.0, 1500.0];
 /// Spot voltages of the growth-law grid, in V.
 pub const V_GRID: [f64; 4] = [0.5, 1.0, 2.0, 4.0];
 
-fn assumed(v: f64, unit: &'static str) -> Parameter {
-    Parameter::new(v, unit, Source::Assumed, None)
-}
-
 /// A film conductivity as a cited parameter.
 #[must_use]
 pub fn kappa(v: f64) -> Parameter {
@@ -74,9 +70,9 @@ pub fn law(e_a_ev: f64) -> GrowthLaw {
     let e_a = e_a_ev * Q;
     let d0 = 1e-17 * (e_a / (KB * 1000.0)).exp();
     GrowthLaw::new(
-        assumed(d0, "m^2/s"),
-        assumed(e_a, "J"),
-        assumed(1.0, "1"),
+        Parameter::assumed(d0, "m^2/s"),
+        Parameter::assumed(e_a, "J"),
+        Parameter::assumed(1.0, "1"),
         T_OX,
     )
     .expect("valid growth law")
@@ -89,7 +85,7 @@ pub fn law(e_a_ev: f64) -> GrowthLaw {
 /// Never for a finite positive `r_th`.
 #[must_use]
 pub fn heating(r_th: f64) -> SpotHeating {
-    SpotHeating::new(300.0, r_th, assumed(0.5, "1")).expect("valid spot heating")
+    SpotHeating::new(300.0, r_th, Parameter::assumed(0.5, "1")).expect("valid spot heating")
 }
 
 /// Why a trend could not be evaluated (a library call failed).
@@ -127,7 +123,7 @@ pub fn conductivity_rate(k: f64, v: f64, i: f64) -> Result<Option<f64>, TrendErr
         kappa(k),
         FilmPath::Spherical,
         None,
-        assumed(1e-18, "J/K"),
+        Parameter::assumed(1e-18, "J/K"),
         0.5,
     )?;
     let (r_th, _) = spot.resistance(SPOT_RADIUS, T_OX)?;

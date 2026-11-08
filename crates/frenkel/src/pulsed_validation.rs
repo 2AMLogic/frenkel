@@ -26,7 +26,7 @@ use crate::kinetics::power_law::PowerLaw;
 use crate::kinetics::thermochemical_e::ThermochemicalE;
 use crate::kinetics::GenerationRate;
 use crate::lattice::{Lattice, NeighbourRule};
-use crate::parameter::{Parameter, Source};
+use crate::parameter::Parameter;
 use crate::stats::summary::mean_and_standard_error;
 use crate::stress::{ConstantVoltage, FrequencyTerm, PulsedStress, MCPHERSON2023_P0};
 use crate::testing::rel_err;
@@ -130,18 +130,14 @@ fn err(what: &str, e: impl fmt::Debug) -> PulsedError {
     PulsedError(format!("{what}: {e:?}"))
 }
 
-fn assumed(v: f64, unit: &'static str) -> Parameter {
-    Parameter::new(v, unit, Source::Assumed, None)
-}
-
 /// The `6 x 6 x 2` test lattice, `a0` = 1 nm (`assumed`).
 fn lattice() -> Result<Lattice, PulsedError> {
     let a0 = 1.0e-9;
     let side = 6.0 * a0;
     Lattice::from_parameters(
-        assumed(a0, "m"),
-        assumed(side * side, "m^2"),
-        assumed(2.0 * a0, "m"),
+        Parameter::assumed(a0, "m"),
+        Parameter::assumed(side * side, "m^2"),
+        Parameter::assumed(2.0 * a0, "m"),
     )
     .map_err(|e| err("lattice", e))
 }
@@ -259,10 +255,10 @@ fn dh0() -> f64 {
 /// [`PulsedError`] if the law is refused.
 pub fn frequency_law(term: &FrequencyTerm, field: f64) -> Result<ThermochemicalE, PulsedError> {
     ThermochemicalE::new(
-        assumed(1.0, "1/s"),
-        assumed(field, "V/m"),
-        assumed(T, "K"),
-        assumed(dh0(), "J"),
+        Parameter::assumed(1.0, "1/s"),
+        Parameter::assumed(field, "V/m"),
+        Parameter::assumed(T, "K"),
+        Parameter::assumed(dh0(), "J"),
         MCPHERSON2023_P0,
         term.reference_local_field_factor(),
     )
