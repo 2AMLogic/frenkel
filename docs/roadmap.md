@@ -487,7 +487,9 @@ uncertainty.
   already in `docs/data-provenance.md` first, and Nelson 1972's
   insulating-fluid table as a statistics-only check once its source is
   read. No open thin-film table with raw times has been found yet;
-  finding one is part of the milestone.
+  finding one is part of the milestone. The search of 2026-11-08 (issue
+  #264) found none; the record and the fallback are in
+  [`literature/tddb-time-datasets.md`](literature/tddb-time-datasets.md).
 
 **Done when:** (a) on synthetic data with known parameters and type I and
 type II censoring, the 95 % bounds cover the true values in 95 ± 2 % of
