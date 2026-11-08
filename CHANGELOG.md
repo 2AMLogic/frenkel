@@ -10,6 +10,13 @@ All notable changes to this project are recorded here. The format follows
 - `crates/frenkel-py` (#281, M6): Python bindings, `frenkel.run(input,
   threads=None)`, over `frenkel-cli`'s input and run modules (pyo3, maturin).
   New `frenkel_cli::run::run_text_threads`, the pool logic formerly in `main.rs`.
+- `frenkel-cli validate` rows for M3 (edge localisation), M4 (quantum point
+  contact conductance quantum and zero-bias conductance) and M5 (published
+  trends, direction only and marked so in the row). The M3 case moved to
+  `frenkel::edge_validation`, the M5 cases to `frenkel::trend_validation`
+  and the M4 tolerances to `conduction::qpc` (`CONDUCTANCE_QUANTUM_REL_TOL`,
+  `ZERO_BIAS_*`), each shared by its test and the report with no value
+  changed.
 - `kinetics::one_over_e::chen_1986` (M2): the sourced field coefficient `H` = 78 MV/cm of the 1/E hole-generation (`Q_BD`) law with its validity range, from Chen, Holland and Hu 1986 [read]. It is not a `t_BD` `G`; no constructor uses it, and the 1985 paper stays [abstract].
 - `frenkel-cli validate [-o DIR] [--threads N] [--format md|json]` and
   `frenkel::validation_report` (M6): one registry of published-physics
@@ -18,7 +25,7 @@ All notable changes to this project are recorded here. The format follows
   `docs/data-provenance.md` row it rests on, with that row's standing
   (`cited`, `assumed`, `unchecked`) printed next to the verdict. It covers M1
   (column-model bounds), M2 (rate-law comparison) and M7 (radial check);
-  M3, M4, M5, M8, M9, M10 and M11 are listed as not covered. The exit code is
+  M8, M9, M10 and M11 are listed as not covered. The exit code is
   non-zero if any check fails. The report is byte-identical on 1, 2 and 8
   threads. The M2 and M7 tolerances the tests used as literals are now
   `comparison::SLOPE_TOL`, `comparison::ORDER_TOL` and
