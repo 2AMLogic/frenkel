@@ -1,0 +1,30 @@
+# M8: time to breakdown under a unipolar pulsed stress (frenkel::stress::
+# PulsedStress): the voltage is v_on for the first `duty * period` of each
+# period and v_off for the rest, until `horizon`. The power-law voltage
+# acceleration of Wu et al. (2002) is on an 8 x 8 x 3 lattice, as in
+# integrator.toml. The values are illustrative, not measurements, and the
+# law's lambda_ref is the library's `assumed` default, so absolute t_BD is
+# uncalibrated (`time_calibrated = false` in summary.json). A sample with no
+# breakdown by `horizon` is censored there.
+schema_version = 1
+
+[lattice]
+area = 6.4e-17        # m^2   (sqrt(A)/a0 = 8 cells; a0 is the 1 nm default)
+thickness = 3.0e-9    # m     (t_ox/a0 = 3 layers; also the law's t_ox)
+neighbour_rule = "face"
+
+[rate_law]
+law = "power_law"
+
+[stress]
+mode = "pulsed"
+temperature = 398.15  # K
+period = 1.0e-3       # s
+duty = 0.5            # 1, in (0, 1]
+v_on = 4.5            # V
+v_off = 0.0           # V
+horizon = 10.0         # s, the end of the stress (at most 100000 edges)
+
+[integrator]
+seed = 1
+samples = 64
