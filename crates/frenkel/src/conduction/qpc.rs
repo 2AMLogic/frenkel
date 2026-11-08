@@ -158,6 +158,32 @@ pub const CONDUCTANCE_QUANTUM: Parameter = Parameter::new(
     Some(0.0),
 );
 
+/// Relative tolerance on [`CONDUCTANCE_QUANTUM`] against `2 q^2 / h`: both are
+/// computed from the same exact constants, so they agree to rounding. Shared
+/// by the unit test, `crates/frenkel/tests/conduction_qpc.rs` and the
+/// validation report. Numerical, not physical.
+pub const CONDUCTANCE_QUANTUM_REL_TOL: f64 = 1e-15;
+
+/// Relative tolerance on the zero-bias conductance `I(V) / V` read at
+/// `u =` [`ZERO_BIAS_U`] against `N G0 sigma(x)`; the difference is `O(u^2)`
+/// (`crates/frenkel/tests/conduction_qpc.rs`). Numerical, not physical.
+pub const ZERO_BIAS_REL_TOL: f64 = 1e-9;
+
+/// Mode counts of the zero-bias check. Illustrative, `assumed`.
+pub const ZERO_BIAS_MODES: [f64; 3] = [1.0, 2.0, 2.5];
+
+/// Barrier arguments `x = alpha (E_F - Phi)` of the zero-bias check.
+/// Illustrative, `assumed`.
+pub const ZERO_BIAS_X: [f64; 8] = [-12.0, -6.0, -2.0, -0.3, 0.0, 0.7, 3.0, 9.0];
+
+/// Barrier curvature of the zero-bias check, in 1/eV. Illustrative,
+/// `assumed`.
+pub const ZERO_BIAS_ALPHA_PER_EV: f64 = 20.0;
+
+/// The window `u = alpha q V / 2` at which the zero-bias check reads the
+/// conductance.
+pub const ZERO_BIAS_U: f64 = 1e-6;
+
 /// Why a spot model could not be built or a current not evaluated.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
@@ -506,7 +532,7 @@ mod tests {
         let q = constants::ELEMENTARY_CHARGE.value();
         let h = 2.0 * PI * constants::HBAR.value();
         let g0 = 2.0 * q * q / h;
-        assert!((CONDUCTANCE_QUANTUM.value() / g0 - 1.0).abs() < 1e-15);
+        assert!((CONDUCTANCE_QUANTUM.value() / g0 - 1.0).abs() < CONDUCTANCE_QUANTUM_REL_TOL);
         assert_eq!(CONDUCTANCE_QUANTUM.unit(), "S");
         // About 7.748e-5 S (1 / 12906.4 ohm).
         assert!((CONDUCTANCE_QUANTUM.value() - 7.748_091_7e-5).abs() < 1e-12);

@@ -25,7 +25,7 @@ each milestone says which.
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (waits on geode-fem) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
 | M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
-| M6 Interfaces and release | partly | CLI v1 in (#211, #216); M8/M9 sections (#241), Python bindings, validation report and release open |
+| M6 Interfaces and release | partly | CLI v1 in (#211, #216); M8/M9 sections (#241), Python bindings, the M8–M11 rows of the validation report and release open |
 | M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
 | M8 Stacks and materials | partly | Clauses (a) (#212) and (c) (#240, qualitative) hold; material sets open |
 | M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); recovery and bipolar stress open |
@@ -231,13 +231,14 @@ one without bumping it.
 and writes JSON and CSV, bit-identical to the library on 1, 2 and 8
 threads ([`design/m6-cli.md`](design/m6-cli.md)). Open: sections for the
 M8 stack Monte Carlo and M9 pulsed stress (#241), Python bindings, the
-validation report beyond its first slice and the release workflow.
+validation report for M8–M11 and the release workflow.
 `frenkel-cli validate` writes one Markdown or JSON validation report at a
 CI-sized budget (`frenkel::validation_report`): the M1 column-model bounds,
-the M2 rate-law comparison and the M7 radial check, each row with its
-clause, observed value, reference, tolerance, verdict and provenance row,
-bit-identical on 1, 2 and 8 threads. The other milestones add their rows
-when they next change.
+the M2 rate-law comparison, the M3 edge localisation, the M4 quantum point
+contact, the M5 published trends (direction only, so each row says so) and the
+M7 radial check, each row with its clause, observed value, reference,
+tolerance, verdict and provenance row, bit-identical on 1, 2 and 8 threads.
+M8, M9, M10 and M11 add their rows when they next change (#263 follow-ups).
 
 ## M7 — Field-driven growth of the breakdown path
 
