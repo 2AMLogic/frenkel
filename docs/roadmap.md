@@ -588,7 +588,15 @@ posterior needs the law of `S = t_BD(λ_ref = 1)` once and no Monte Carlo in
 the sampler, and a grid in `ln λ_ref` gives a 95 % credible interval that
 contains the maximum-likelihood value, bit-identical on 1, 2 and 8 threads.
 The real-data fit waits for a dataset: no row of `docs/data-provenance.md`
-lists measured breakdown times.
+lists measured breakdown times. The statistics-only check on Nelson's
+insulating-fluid table (#265) stopped unbuilt on 2026-11-08. Neither
+Nelson 1972 (IEEE, paywalled) nor his 1982 book (lending copy only) could
+be read, and neither could the O Driscoll thesis (HTTP 403). The
+Nicollian 2007 thesis has no per-device times. The attempt is recorded in
+[`literature/tddb-time-datasets.md`](literature/tddb-time-datasets.md), and
+the sources are listed on #289. Even with the table read, a Nelson fit would
+be statistics-only. The clause's "calibrated, sourced value for that
+dataset" stays open for a thin-film set.
 
 **Risk.** The laws are hard to tell apart inside the stress range of real
 data, so (b) may report "indistinguishable" honestly. A Monte Carlo inside

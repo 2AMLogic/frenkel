@@ -169,3 +169,11 @@ a provenance row, or a statistics-only dataset such as Nelson 1972 once its
 source is read. That search, the real-data fit and the calibrated sourced
 `Parameter` for that dataset are a follow-up. This slice leaves clause (c)
 open.
+
+The search (#264) found no open thin-film table. The Nelson check (#265)
+stopped on 2026-11-08 because neither Nelson source could be read. Both
+are recorded in `docs/literature/tddb-time-datasets.md`, which also notes
+what a fluid fit would need: a stand-in law for `S` whose `β_S` has its
+own source, since no simulated reference run exists for a fluid. A Nelson
+fit would be statistics-only, so clause (c) stays open for a thin-film set
+in any case.
