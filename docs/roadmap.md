@@ -25,7 +25,7 @@ each milestone says which.
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (waits on geode-fem) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
 | M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
-| M6 Interfaces and release | partly | CLI v1 in (#211, #216); M8/M9 sections (#241), Python bindings in (#281; wheels not yet), the M8–M11 rows of the validation report and release open |
+| M6 Interfaces and release | partly | CLI v1 in (#211, #216), with the M8/M9 sections (#241); Python bindings in (#281; wheels not yet); the validation report carries the M8–M11 rows; release workflow open (#318) |
 | M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
 | M8 Stacks and materials | **done** | Clauses (a) (#212), (b) (#283) and (c) (#240, qualitative) hold |
 | M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); clause (c) open by operator ruling until Rosenbaum 1993 and Nafría 1996 are read (#289); recovery alone shortens lifetime and bipolar is shorter under McPherson 2023 Eq. (11) as printed (#259) |
