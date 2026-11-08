@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+branches.workspace = true
 geode-core.workspace = true
 lindhard.workspace = true
 rayon.workspace = true

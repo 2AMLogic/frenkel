@@ -81,3 +81,65 @@ fn different_seeds_give_different_runs() {
     let ks: std::collections::HashSet<u32> = runs[0].iter().map(|r| r.1).collect();
     assert!(ks.len() > 1);
 }
+
+mod detector_paths {
+    use super::lattice;
+    use frenkel::lattice::NeighbourRule;
+    use frenkel::percolation::{
+        detector_path, run_sample, run_sample_on, DetectorPath, PREFETCH_MIN_CELLS,
+    };
+    use frenkel::testing::lattice_with;
+
+    const RULES: [NeighbourRule; 3] = [
+        NeighbourRule::Face,
+        NeighbourRule::FaceEdge,
+        NeighbourRule::FaceEdgeCorner,
+    ];
+
+    /// The prefetch path (look-ahead, open-addressing node map) gives the
+    /// same `k`, last defect, path and `N_BD` bits as the library path on the
+    /// same `(seed, sample)`. The lattices include 1 x 1 x 1 (breaks down at
+    /// the first defect, before the look-ahead window fills) and thin and
+    /// tall shapes, so both ends of the window and the table's growth are hit.
+    #[test]
+    fn both_detector_paths_are_identical() {
+        let lattices = [
+            lattice(1, 1),
+            lattice(2, 1),
+            lattice(1, 6),
+            lattice(3, 2),
+            lattice(8, 8),
+            lattice(20, 5),
+        ];
+        for l in lattices {
+            for rule in RULES {
+                for seed in [0u64, 1, u64::MAX] {
+                    for sample in [0u32, 1, 2, 17, u32::MAX] {
+                        let a = run_sample_on(&l, rule, seed, sample, DetectorPath::Library);
+                        let b = run_sample_on(&l, rule, seed, sample, DetectorPath::Prefetch);
+                        assert_eq!(a, b, "{:?} {rule:?} seed {seed} sample {sample}", l.dims());
+                        assert_eq!(a.n_bd.to_bits(), b.n_bd.to_bits());
+                    }
+                }
+            }
+        }
+    }
+
+    /// The gate depends on the cell count alone, on either side of the
+    /// crossover, and `run_sample` follows it.
+    #[test]
+    fn gate_is_a_function_of_the_cell_count() {
+        let small = lattice(8, 8);
+        assert_eq!(detector_path(&small), DetectorPath::Library);
+        // 1000 x 1000 x 4 = 4e6 cells: exactly the crossover.
+        let at = lattice_with(1.0e-9, 1000, 4).unwrap();
+        assert_eq!(at.cell_count(), PREFETCH_MIN_CELLS);
+        assert_eq!(detector_path(&at), DetectorPath::Prefetch);
+        let below = lattice_with(1.0e-9, 1000, 3).unwrap();
+        assert_eq!(detector_path(&below), DetectorPath::Library);
+        assert_eq!(
+            run_sample(&small, NeighbourRule::Face, 1, 0),
+            run_sample_on(&small, NeighbourRule::Face, 1, 0, DetectorPath::Library)
+        );
+    }
+}

@@ -7,6 +7,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::percolation` (#334, M10): on lattices of `PREFETCH_MIN_CELLS` (4e6) cells or more, `run_sample` uses a sparse open-addressing node map with a 4-defect look-ahead prefetch (`DetectorPath::Prefetch`, through the new pinned `branches` dependency and `frenkel::mem`); results are bit-identical to `DetectorPath::Library`, which smaller lattices keep. New `detector_path`, `run_sample_on`.
 - `crates/frenkel-py` (#281, M6): Python bindings, `frenkel.run(input,
   threads=None)`, over `frenkel-cli`'s input and run modules (pyo3, maturin).
   New `frenkel_cli::run::run_text_threads`, the pool logic formerly in `main.rs`.
