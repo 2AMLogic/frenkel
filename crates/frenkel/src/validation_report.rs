@@ -6,7 +6,7 @@
 //! `comparison::table`, `dbm_validation::run_radial`) and is asserted by a
 //! test. This module calls those functions and compares what they return
 //! against the tolerance constants the tests assert against
-//! ([`comparison::SLOPE_TOL`], [`comparison::ORDER_TOL`],
+//! ([`crate::comparison::SLOPE_TOL`], [`crate::comparison::ORDER_TOL`],
 //! [`dbm_validation::RADIAL_CI_MAX_SE`], the Dvoretzky-Kiefer-Wolfowitz
 //! thresholds of [`validation::PointResult`] and the radial criterion of
 //! [`dbm_validation::RadialResult::criterion`]), so a report row and a test
