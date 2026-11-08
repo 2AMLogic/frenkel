@@ -19,7 +19,6 @@ use crate::integrator::{run_sample_with_events, ConstantStress, Problem};
 use crate::integrator_validation::TestLaw;
 use crate::kinetics::Drive;
 use crate::lattice::{Lattice, NeighbourRule};
-use crate::parameter::{Parameter, Source};
 use crate::rng::run_samples;
 
 /// Lateral side of the lattice, in cells.
@@ -51,14 +50,7 @@ pub const WRONG_EXPONENT_OFFSETS: [f64; 2] = [-3.0, 3.0];
 /// Never for the arguments used here (positive sizes).
 #[must_use]
 pub fn lattice(lateral: u32, layers: u32) -> Lattice {
-    let a = |v: f64, unit: &'static str| Parameter::new(v, unit, Source::Assumed, None);
-    let side = f64::from(lateral) * A0;
-    Lattice::from_parameters(
-        a(A0, "m"),
-        a(side * side, "m^2"),
-        a(f64::from(layers) * A0, "m"),
-    )
-    .expect("positive sizes")
+    crate::testing::lattice_with(A0, lateral, layers).expect("positive sizes")
 }
 
 /// The field-map specification of the case, with or without the recess.

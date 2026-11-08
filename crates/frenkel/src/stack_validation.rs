@@ -113,13 +113,7 @@ fn assumed(v: f64, unit: &'static str) -> Parameter {
 /// Never for positive arguments.
 #[must_use]
 pub fn lattice(lateral: u32, layers: u32) -> Lattice {
-    let side = f64::from(lateral) * CELL;
-    Lattice::from_parameters(
-        assumed(CELL, "m"),
-        assumed(side * side, "m^2"),
-        assumed(f64::from(layers) * CELL, "m"),
-    )
-    .expect("valid lattice")
+    crate::testing::lattice_with(CELL, lateral, layers).expect("valid lattice")
 }
 
 /// The per-cell rate `(E / 1 GV/m)^EXPONENT`, in 1/s, at `field` (V/m): the
