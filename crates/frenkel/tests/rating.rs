@@ -21,7 +21,8 @@ use frenkel::lattice::NeighbourRule;
 use frenkel::parameter::Source;
 use frenkel::rating::{
     accumulated_damage, rate, rate_law, render_markdown, table, Bracket, Damage, Limit, NoLimit,
-    Rating, RatingError, Reference, Request, BIAS_DECIMALS, TABLE_TIMES,
+    Rating, RatingError, Reference, Request, BIAS_DECIMALS, TABLE_TIMES, TEST_HYDROGEN_REL_TOL,
+    TEST_REFERENCE, TEST_REL_TOL,
 };
 use frenkel::stats::weibull::fit;
 use frenkel::stress::schedule::{Schedule, ScheduleError, Segment, Terminal};
@@ -33,16 +34,10 @@ const BEGIN: &str =
 const END: &str = "<!-- m2-rating:end -->";
 
 /// Relative tolerance of the closed-form checks (issue #71).
-const REL_TOL: f64 = 1.0e-10;
+const REL_TOL: f64 = TEST_REL_TOL;
 
 /// Reference of these tests. Assumed.
-const REF: Reference = Reference {
-    voltage: 3.0,
-    time: 1.0e3,
-    area: 1.0e-12,
-    fraction: 0.5,
-    source: Source::Assumed,
-};
+const REF: Reference = TEST_REFERENCE;
 
 fn request(schedule: &Schedule, area: f64, fraction: f64, beta: f64) -> Request<'_> {
     Request {
@@ -95,7 +90,7 @@ fn constant_stress_matches_the_closed_form_inversion() {
             assert!(close(got_p, p, REL_TOL), "P: {got_p} vs {p} at t = {t}");
             // Hydrogen release with J ∝ V^6 is the power law with n = 44.
             let got_h = bias(of(&r, Law::HydrogenRelease));
-            assert!(close(got_h, p, 1e-9), "H: {got_h} vs {p}");
+            assert!(close(got_h, p, TEST_HYDROGEN_REL_TOL), "H: {got_h} vs {p}");
         }
     }
 }

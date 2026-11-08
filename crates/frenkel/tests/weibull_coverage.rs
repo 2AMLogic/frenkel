@@ -57,7 +57,7 @@ fn table_block_matches_the_library() {
 #[test]
 fn every_cell_runs_the_full_replicate_count() {
     assert_eq!(study().len(), cells().len());
-    assert!(study().iter().all(|r| r.replicates == 1000));
+    assert!(study().iter().all(|r| r.replicates == REPLICATES));
 }
 
 #[test]
