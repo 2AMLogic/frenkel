@@ -7,6 +7,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::materials` (#283, M8 clause b): HfO2, Al2O3 and SiN sets that keep
+  every value the read sources report (permittivity, band gap, band offsets to
+  Si, electron mass, trap depth) with its table or page, so the spread between
+  sources is data. Provenance rows in `docs/data-provenance.md`.
 - `frenkel-cli validate [-o DIR] [--threads N] [--format md|json]` and
   `frenkel::validation_report` (M6): one registry of published-physics
   checks run at a CI-sized budget and written as one report. Each row names

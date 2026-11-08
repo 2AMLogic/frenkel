@@ -27,7 +27,7 @@ each milestone says which.
 | M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
 | M6 Interfaces and release | partly | CLI v1 in (#211, #216); M8/M9 sections (#241), Python bindings, validation report and release open |
 | M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
-| M8 Stacks and materials | partly | Clauses (a) (#212) and (c) (#240, qualitative) hold; material sets open |
+| M8 Stacks and materials | **done** | Clauses (a) (#212), (b) (#283) and (c) (#240, qualitative) hold |
 | M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); recovery and bipolar stress open |
 | M10 Scale and performance | partly | Baseline measured (#214); state-dependent per-cell hazards O(K) per event by default; composition–rejection over static temperature bins decided (`docs/design/m10-events.md`, #238) and built as an opt-in (#243): within 20 % of its 1e3 cost to 1e6 cells, 1.8–2.0× at 1e7; memory 2–3× estimate (#239) |
 | M11 Calibration and inference | partly | Clause (a) holds on cells with ≥ 30 failures (#215); small-sample shortfall (#237); clause (b) met on synthetic data (#236); calibration (c) open, first slice on synthetic data (#261) |
@@ -353,6 +353,16 @@ layered stacks (`stack`, composing `fields`, `integrator` and `rng`) is in, and
 the product-of-survivals check of clause (a) passes for independent cells.
 Design decisions are in [`docs/design/m8-stacks.md`](design/m8-stacks.md).
 Material parameter sets (clause b) and any CLI exposure remain open.
+
+**Status (issue #283): clause (b) built.** `materials` holds the HfO2, Al2O3 and
+SiN sets as every reported value with its table, figure or page, from Robertson
+and Wallace 2015, Gritsenko 2012, Strand et al. 2026 (the 2018 paper named
+above was not the one read) and Gismatulin et al. 2021. Measured spread across
+the entries: conduction-band offset to Si 1.3 to 2.0 eV (HfO2) and 1.6 to
+2.8 eV (Al2O3); Al2O3 gap 5.6 to 8.8 eV (phase and method); SiN gap 4.5 to
+5.3 eV; trap depth 0.8 to 3.5 eV (HfO2). No source read gives an electron mass
+for HfO2 or Al2O3, so none is stored. Values are not yet wired into any
+model.
 
 **Status (issue #240): clause (c) shown, qualitatively.** Lowering the
 relative permittivity of a one-cell layer in the interlayer's place, through
