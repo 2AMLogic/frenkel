@@ -72,6 +72,145 @@ sweep `a0` = 1 nm. Neither enters the cost.
 Sizes up to 5e7 were all accepted (`LatticeError::TooManyCells` starts above
 `u32::MAX - 1` cells and was not reached).
 
+## Percolation cost per defect, by part (issue #260)
+
+Clause (a) of M10 wants a log-log slope of 1.00 +/- 0.05 from 1e5 to 5e7
+cells. Against defects the sweep above has slope 1.22. This section splits
+that growth. Nothing in `src/` changed.
+
+`cargo run --release --example m10_percolation_sweep -- breakdown LATERAL LAYERS SAMPLES`
+(one process per size, `RAYON_NUM_THREADS=1`, `Face` rule, seed 1). For each
+sample it takes the defect count `k` of `run_sample`, draws the first `k`
+cells of `DefectOrder` alone (stored in a `Vec`), then replays that same
+order through the library `Detector::add` and through bench-local copies of
+the detector in four forms. Every column is microseconds per defect, summed
+over the samples. The parts are separated by subtraction, so each has the
+noise of two timings.
+
+| Column | What is timed |
+|---|---|
+| total | `run_sample` (order, detector, breakdown path) |
+| order | `DefectOrder::next`, `k` draws |
+| add | the library's `Detector::add`, `k` calls |
+| nbrs | neighbour enumeration and electrode tests only, nothing stored |
+| hash look | hash node map (the library's `CellMap`): insert and neighbour lookups, no union-find |
+| hash full | the same with union-find and the spanning test |
+| dense look | node map as a `Vec<u32>` of one entry per cell: insert and lookups, no union-find |
+| dense full | the same with union-find and the spanning test |
+
+Host: the machine above (Xeon Platinum 8488C), commit 89d778b, `rustc`
+1.99.0 `--release`, load average 6 to 7 (1 min) during the runs, a shared
+worker. Samples: 10, 5, 3, 2; at 4.7e7 cells two samples is 53 M defects,
+but whole-run scatter is of order 10 to 20 %, as in the sweep table.
+
+| Cells | Samples | Defects (total) | total | order | add | nbrs | hash look | hash full | dense look | dense full | Peak MiB |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1.0e5 | 10 | 215 573 | 0.2624 | 0.1406 | 0.1033 | 0.0366 | 0.0884 | 0.1032 | 0.0435 | 0.0546 | 4 |
+| 9.99e5 | 5 | 902 592 | 0.3001 | 0.1470 | 0.1183 | 0.0346 | 0.1007 | 0.1139 | 0.0722 | 0.0903 | 15 |
+| 1.0e7 | 3 | 4 731 980 | 0.4385 | 0.1800 | 0.2004 | 0.0350 | 0.1400 | 0.1771 | 0.1266 | 0.1750 | 130 |
+| 4.7e7 | 2 | 26 603 933 | 0.8541 | 0.2672 | 0.5138 | 0.0338 | 0.2727 | 0.5869 | 0.3360 | 0.4659 | 689 |
+
+The peak is that of the process, which holds the order and the replay
+detectors; it is not the memory of `run_sample` alone (481 MiB at 4.7e7
+cells, above).
+
+Slope against defects, 1e5 to 4.7e7 cells (`1 + ln(cost ratio) / ln(defect
+ratio)`. The defect ratio is the defects per sample at each end: 215 573 / 10
+= 21 557 at 1e5 cells and 26 603 933 / 2 = 13.30 M at 4.7e7 cells, so the
+defect count rises 617x (ln 617 = 6.425). The cost per defect rises by the
+ratio in the second column):
+
+| Part | Cost ratio | Slope against defects |
+|---|---|---|
+| total (`run_sample`) | 3.25 | **1.184** |
+| defect order | 1.90 | 1.10 |
+| library `add` | 4.97 | 1.25 |
+| neighbour enumeration | 0.92 | 0.99 |
+| hash node map, lookups (`hash look`) | 3.08 | 1.175 |
+| union-find, hash form (`hash full - hash look`) | 21 | 1.47 |
+| dense node map, lookups (`dense look`) | 7.72 | 1.32 |
+| union-find, dense form (`dense full - dense look`) | 11.7 | 1.38 |
+
+The slope of 1.184 here, against 1.22 in the sweep table, is from the
+1e5 and 4.7e7 rows (the sweep's 1.22 uses its 5e7 row and its own defect
+counts, 0.2188 x 1e5 and 0.2825 x 5e7 cells, a ratio of 646) with other
+samples. The totals of this run are lower than the sweep's: 0.262 us per
+defect at 1e5 against 0.29, and 0.854 us at 4.7e7 against 1.065 us for the
+sweep's 4.7e7 row (13.9389 s / 13.09 M defects) and 1.20 us for its 5e7 row,
+29 % below. Both runs are on a shared worker at load 6 to 7 with 2 to 3
+samples at the large sizes and whole-run scatter of 10 to 20 %, so a 20 to
+30 % difference at one end is larger than the scatter alone makes likely and
+is **not explained here**; it moves the slope by 0.04. The slope against
+defects is therefore 1.18 to 1.22 by these two measurements, and every
+conclusion below holds across that range.
+
+Share of `total` at 4.7e7 cells: the defect order 31 %, `add` 60 %, the rest
+(breakdown path, loop) 9 %. Within `add` at 4.7e7: neighbour enumeration
+0.034 us, node-map lookups 0.24 us (hash look minus nbrs), union-find 0.31 us.
+At 1e5 cells the same parts are 0.037, 0.052 and 0.015 us. So the growth of
+0.59 us per defect between 1e5 and 4.7e7 cells is about 0.13 us in the order, 0.19
+us in the node map and 0.30 us in the union-find; the arithmetic that is
+not enumeration does not change with size.
+
+### The cache-miss hypothesis
+
+Counters: **not available**. `perf stat` is refused on this host
+(`perf_event_paranoid` = 4, no `CAP_PERFMON`), and the host settings are not
+to be changed from a sweep. The evidence below is timing only.
+
+Experiment: replace the node map by a dense array of `u32`, one per cell
+(188 MiB at 4.7e7 cells), with no hashing and no probing.
+
+| Cells | hash look | dense look | hash full | dense full | Dense saves (full) |
+|---|---|---|---|---|---|
+| 1.0e5 | 0.0884 | 0.0435 | 0.1032 | 0.0546 | 0.049 us (47 %) |
+| 1.0e7 | 0.1400 | 0.1266 | 0.1771 | 0.1750 | 0.002 us (1 %) |
+| 4.7e7 | 0.2727 | 0.3360 | 0.5869 | 0.4659 | 0.121 us (21 %) |
+
+Result: **the hypothesis is supported, and the dense array is not the
+remedy.** The dense lookup does no hashing and its cost still rises 7.7x
+(0.0435 to 0.336 us) while the operation count does not change, so random
+access over a few hundred MiB is what grows, not hashing. At 4.7e7 cells the
+dense form is no faster than the hash map for lookups alone (0.336 against
+0.273 us; not explained here) and saves 21 % overall only because it makes the union-find
+`find`s cheaper, whose arrays are the same `Vec`s. It saves most where it
+matters least: replacing the node map by a dense array and keeping everything
+else the same projects a total of 0.214 us at 1e5 and 0.733 us at 4.7e7
+cells, slope **1.192**, which is no better than the current 1.184. It also
+costs 188 MiB at 4.7e7 cells where the map costs 144 MiB, and 4 B per cell
+at every size where the map costs 0 B per cell at small ones.
+**Not kept; no change to `src/`.**
+
+A locality-preserving internal order (Morton or blocked) was **not tried**.
+The defects arrive in a uniformly random order by construction, so the cell
+a defect touches is random whatever the numbering; a relabelling can only
+help the neighbour lookups after the first, not the first touch of each
+defect, and the dense run above already shows that touch is the cost. A
+relabelling would also have to be applied to `DefectOrder` and to the maps
+of `run_sample` while keeping the results bit-identical. This is a reasoned
+exclusion, not a measurement.
+
+### Conclusion on clause (a)
+
+Near-linear scaling is **not reachable by a bit-identical change to the
+detector**. Every part that touches a random cell (the defect order, the
+node lookups, the `parent` and `size` arrays of the union-find) grows with
+the working set, and together they are 0.6 us per defect between 1e5 and
+4.7e7 cells while the operation count is flat. The working set at 4.7e7
+cells (481 MiB) is 4.6 times the 105 MiB L3 of this host (shared with other jobs), and each defect makes
+about seven random touches (one order draw, one node insert, six neighbour
+lookups, and the `find`s). That is the memory hierarchy, a structural cost
+of random-order percolation on a lattice that does not fit in cache. The
+inverse-Ackermann factor of the union-find is not separated by these
+timings; its operation count was not measured.
+
+Proposed restatement of clause (a): *a full occupation sweep costs no more
+than 1.3 us per defect from 1e5 to 5e7 cells on the stated host (log-log
+slope against defects at most 1.25, measured 1.18 to 1.22), and its peak
+memory stays within the budget the design note states.* The text of the
+clause in `docs/roadmap.md` is **not** changed here; the number of the
+restatement is for a person to accept.
+
 ## Integrator cost per sample and per event
 
 `cargo run --release --example m10_integrator_cost -- PATH LATERAL LAYERS SAMPLES`.
@@ -436,8 +575,10 @@ No profiler was used. Each item names the measurement behind it.
 4. **Percolation per-defect cost grows with size**: 0.29 us per defect at
    1e5 cells, 0.59 us at 1e7, 1.06 us at 4.7e7 (from the sweep table). The
    steps are consistent with cache misses in random access over a few
-   hundred MiB, but the split between the defect order, union-find and the
-   rest was not separated; that is a hypothesis.
+   hundred MiB. Issue #260 separated them ("Percolation cost per defect, by
+   part"): of the 0.59 us growth, about 0.13 us is the defect order, 0.19
+   us the node map and 0.30 us the union-find; a dense node array does not
+   improve the slope (1.192 projected against 1.184).
 5. **Next-reaction on the shared clock is not a bottleneck**: 0.7 to 1.9 us
    per event over four decades of `K`.
 
@@ -447,6 +588,7 @@ No profiler was used. Each item names the measurement behind it.
 cargo build --release --examples -j2
 for s in "100 10 20" "316 10 10" "1000 10 5" "1000 20 3" "1000 47 3"; do
   target/release/examples/m10_percolation_sweep sweep $s; done
+target/release/examples/m10_percolation_sweep breakdown 1000 47 2   # issue #260; likewise 100 10 10, 316 10 5, 1000 10 3
 target/release/examples/m10_percolation_sweep threshold 2000 32 64 128 256 512 1024
 target/release/examples/m10_integrator_cost timechange 1000 47 1   # likewise nrm, hazards
 target/release/examples/m10_memory_accounting hazards 1000 47      # likewise timechange, nrm, percolation

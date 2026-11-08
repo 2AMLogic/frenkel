@@ -7,6 +7,15 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `docs/design/m11-calibration.md` and `tests/m11_calibration.rs` (#261, M11
+  clause (c), first slice): `λ_ref` is a pure time scale under a
+  time-constant stress (tested; a ramped field is not), so a grid posterior
+  in `ln λ_ref` from synthetic censored times needs one reference run and no
+  Monte Carlo in the sampler. Its 95 % credible interval contains the
+  maximum-likelihood value, the `stats::weibull::fit` value and the true
+  value, bit-identical on 1, 2 and 8 threads. Clause (c) stays open: no
+  provenance-listed dataset has measured times.
+
 - `Problem::with_binned_selection` and `Path::BinnedHazards` (#243, M10):
   an opt-in composition-rejection over the 16 static temperature bins for
   a `General` law that declares `monotone_in_temperature` under a

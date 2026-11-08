@@ -238,6 +238,34 @@ proposals. The acceptance of the whole run is not traced, but it cannot
 fall below the `min_b a_min,b` column. The bound for 380 to 470 K agrees
 with the estimate in the review of PR #244 (about 0.48 at 16 bins).
 
+#### Limits and the decision (#257)
+
+Two limits of the opt-in are **documented, not guarded**.
+
+1. **Acceptance floor.** The floor `min_b a_min,b` above is not bounded
+   below by the method. Outside the 380 to 470 K range of the table it can
+   be small: with `ΔH/k` = 2e4 K, 300 to 1500 K and 16 bins, bin 0 is 300 to
+   375 K and `a_min,0 = exp(−2e4 (1/300 − 1/375))` = `e^−13.3`, so up to
+   about 6e5 proposals per event (arithmetic only, not run through the
+   library). The result stays exact; only the speed is lost.
+2. **Termination.** The bounds use the static `T_lo,b` and `T_hi,b`, which
+   include cells that already fired. If a monotone law returns rate 0 for
+   every vacant cell while a bound is positive, under a stress with an
+   infinite end and no breakpoint left, every proposal is rejected, each
+   advances `t` by a finite `Δt`, and the loop never ends. `per_cell_hazards`
+   returns "no breakdown" in that case. No in-tree law reaches it
+   (`ThermochemicalE` is the only monotone law and its rate is strictly
+   positive).
+
+**Decision.** Document both limits (module documentation and the
+`with_binned_selection` doc comment) and leave the behaviour unchanged. The
+acceptance cost is a speed matter, not a correctness one, and a build-time
+refusal would need a stated floor constant with no measurement behind it. The
+hang needs a law nobody has written. A runtime proposal cap per event is
+rejected: it is a new mechanism and would change results for slow but valid
+runs. The "make it the default" decision (section 7) must cite this and
+weigh both limits.
+
 ### 5.4 Cost per event (derived; to be measured in #243)
 
 Per **accepted** event:
@@ -341,7 +369,9 @@ in `tests/integrator_thermal.rs`,
 `tests/integrator_fields.rs` (a uniform map with conductors), the `PerCellHazards` rows of
 `tests/integrator_thermal_determinism.rs`) pin today's bits for case (b),
 and making it the default changes every existing result on that path:
-that takes its own written decision after the measurement. The builder
+that takes its own written decision after the measurement, which must
+cite the two unguarded limits of section 5.3 (acceptance floor over a wide
+range, and non-termination for a law whose vacant-cell rate is 0). The builder
 returns an error unless the problem is case (b) in the sense of section
 5.6: `General` law declaring `monotone_in_temperature`, non-uniform static
 `T_i`, state-dependent piecewise-constant stress, `δ = 0`, no Joule
