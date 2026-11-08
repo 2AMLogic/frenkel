@@ -28,7 +28,7 @@ each milestone says which.
 | M6 Interfaces and release | partly | CLI v1 in (#211, #216); M8/M9 sections (#241), Python bindings, validation report and release open |
 | M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
 | M8 Stacks and materials | partly | Clauses (a) (#212) and (c) (#240, qualitative) hold; material sets open |
-| M9 Stress realism | partly | Clause (a) holds (#213); frequency term (#235), recovery and bipolar stress open |
+| M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); recovery and bipolar stress open |
 | M10 Scale and performance | partly | Baseline measured (#214); state-dependent per-cell hazards O(K) per event by default; composition–rejection over static temperature bins decided (`docs/design/m10-events.md`, #238) and built as an opt-in (#243): within 20 % of its 1e3 cost to 1e6 cells, 1.8–2.0× at 1e7; memory 2–3× estimate (#239) |
 | M11 Calibration and inference | partly | Clause (a) holds on cells with ≥ 30 failures (#215); small-sample shortfall (#237) and model selection (#236) open |
 
@@ -394,6 +394,14 @@ are in place, bit-identical on 1, 2 and 8 threads. The `1 / duty` factor is
 derived and agrees with McPherson 2023 Eq. 20 ([read]). The frequency
 term, recovery and bipolar stress are not built.
 
+**Status, clause (b) (issue #235): built.** `stress::FrequencyTerm` scales
+the on-state field of `PulsedStress` by `L(f)/L(f0)` (Eqs. (16), (18)–(19)),
+and Eq. (20)'s exponential emerges from the thermochemical-E rate. At 125 °C
+and 50 % duty the Monte Carlo log–log slope from 1 kHz to 1 GHz is
+0.148, 0.197, 0.247, 0.296 (±0.003) at 6, 8, 10, 12 MV/cm; Eq. (20) gives 0.148, 0.197, 0.247, 0.296 and Fig. 19 reads 0.14,
+0.19, 0.24, 0.29 (within 0.01). Implementation check only: `n` is
+calibrated to the data compared with.
+
 **Status (issue #259): clause (c) partly shown.** `recovery` builds the
 McPherson 2023 Eqs. (10)–(11) two-state model with an assumed capture rate
 ([`design/m9-recovery.md`](design/m9-recovery.md)). A longer off time
@@ -495,7 +503,9 @@ uncertainty.
   already in `docs/data-provenance.md` first, and Nelson 1972's
   insulating-fluid table as a statistics-only check once its source is
   read. No open thin-film table with raw times has been found yet;
-  finding one is part of the milestone.
+  finding one is part of the milestone. The search of 2026-11-08 (issue
+  #264) found none; the record and the fallback are in
+  [`literature/tddb-time-datasets.md`](literature/tddb-time-datasets.md).
 
 **Done when:** (a) on synthetic data with known parameters and type I and
 type II censoring, the 95 % bounds cover the true values in 95 ± 2 % of
