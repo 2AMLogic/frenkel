@@ -582,12 +582,152 @@ No profiler was used. Each item names the measurement behind it.
 5. **Next-reaction on the shared clock is not a bottleneck**: 0.7 to 1.9 us
    per event over four decades of `K`.
 
+## Percolation slope: layout, union-find and order variants (issue #317)
+
+Clause (a) still wants a log-log slope of 1.00 +/- 0.05 against defects from
+1e5 to 5e7 cells. #260 left three approaches open. This section tries each.
+Nothing in `src/` changed; the variants are bench-local in
+`m10_percolation_sweep -- variants LATERAL LAYERS SAMPLES [AHEAD]`, which
+replays the library's own `DefectOrder` and asserts that every variant breaks
+down at the same defect as `Detector` (and that the look-ahead order equals
+`DefectOrder` element for element).
+
+Protocol as in #260: release build, `RAYON_NUM_THREADS=1`, `Face` rule, seed
+1, one process per size, samples 10, 5, 3, 2 at 1e5, 1e6, 1e7, 4.7e7 cells
+(same defect totals as #260). Host: Xeon Platinum 8488C, shared worker, `nice`;
+load average (1 min) 6.2 at the start of the first pass, 2 to 5 during the
+runs. The 1e5 to 1e7 rows were run twice and 4.7e7 twice; both passes are
+given. `perf stat` is still unavailable, so timing only. Cost is microseconds
+per defect, summed over samples.
+
+| Column | What is timed |
+|---|---|
+| order | `DefectOrder`, `k` draws |
+| order ahead | the same sequence, each draw's position `j` (a function of its own stream only) computed 16 draws early and its swap-map entry touched then |
+| lib add | the library `Detector::add` |
+| hash AoS | the library's design with `parent` and `size` interleaved in one array |
+| cell rm | no node map: union-find indexed by cell, `(parent, size)` interleaved, row-major cell index, path halving |
+| cell rm full | the same with full path compression |
+| cell tiled | the same with 4 x 4 x 4 blocks of 64 consecutive slots |
+| cell rm +16 | cell rm, touching the slot of the defect 16 places later in the order |
+| cell tiled +16 | the same on the tiled layout |
+
+First pass (pass 2 for 4.7e7 and for the three smaller sizes follows):
+
+| Cells | Defects | order | order ahead | lib add | hash AoS | cell rm | cell rm full | cell tiled | cell rm +16 | cell tiled +16 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1.0e5 | 215 573 | 0.1499 | 0.1557 | 0.1126 | 0.1160 | 0.0379 | 0.0373 | 0.0423 | 0.0391 | 0.0442 |
+| 9.99e5 | 902 592 | 0.1636 | 0.1655 | 0.1360 | 0.1358 | 0.0600 | 0.0547 | 0.0692 | 0.0630 | 0.0797 |
+| 1.0e7 | 4 731 980 | 0.2167 | 0.2077 | 0.2845 | 0.2761 | 0.1367 | 0.1394 | 0.1511 | 0.1570 | 0.2127 |
+| 4.7e7 | 26 603 933 | 0.3411 | 0.3278 | 0.6732 | 0.6138 | 0.1588 | 0.1663 | 0.1800 | 0.1807 | 0.2426 |
+
+Second pass:
+
+| Cells | Defects | order | order ahead | lib add | hash AoS | cell rm | cell rm full | cell tiled | cell rm +16 | cell tiled +16 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1.0e5 | 215 573 | 0.1613 | 0.1673 | 0.1263 | 0.1329 | 0.0441 | 0.0432 | 0.0499 | 0.0463 | 0.0523 |
+| 9.99e5 | 902 592 | 0.1795 | 0.1754 | 0.1494 | 0.1526 | 0.0845 | 0.0648 | 0.0870 | 0.0874 | 0.1217 |
+| 1.0e7 | 4 731 980 | 0.2409 | 0.2360 | 0.3133 | 0.2966 | 0.1502 | 0.1458 | 0.1633 | 0.1715 | 0.2301 |
+| 4.7e7 | 26 603 933 | 0.3433 | 0.3223 | 0.6490 | 0.6007 | 0.1530 | 0.1599 | 0.1788 | 0.1863 | 0.2443 |
+
+(Two more columns, the look-ahead that also touches the six face neighbours,
+are in the program's output; they were no better than the plain look-ahead:
+0.2298 and 0.2715 us at 4.7e7 cells.)
+
+Slope against defects, 1e5 to 4.7e7 cells, with the defect ratio 617 used in
+#260 (`1 + ln(cost ratio) / ln 617`); the two values are pass 1 and pass 2.
+"Order + part" is the sum of the two columns, i.e. a replay without the
+breakdown path (about 9 % of `total` at 4.7e7 cells in #260):
+
+| Quantity | Slope |
+|---|---|
+| order | 1.128, 1.118 |
+| order ahead | 1.116, 1.102 |
+| lib add | 1.278, 1.255 |
+| hash AoS | 1.259, 1.235 |
+| cell rm | 1.223, 1.194 |
+| cell tiled | 1.225, 1.199 |
+| order + lib add | **1.210, 1.193** |
+| order + hash AoS | 1.199, 1.181 |
+| order + cell rm | **1.152, 1.137** |
+| order + cell rm full | 1.155, 1.140 |
+| order + cell tiled | 1.155, 1.141 |
+
+The "order + lib add" slope (1.19 to 1.21) is the #260 figure (1.184 for
+`total`) reproduced, within its stated scatter.
+
+### Approach 3: union-find variants
+
+- **Interleaving `parent` and `size`** (hash AoS): 9 to 10 % off `add` at 4.7e7
+  cells, slope 1.19 to 1.20 for order + add. A small gain, not a change in
+  kind.
+- **Full path compression** against halving: no difference (1.155 against
+  1.152; within scatter).
+- **Look-ahead along the known order** (touching the slot of the defect 16
+  later, with or without its face neighbours): **slower** than none at every
+  size from 1e6 on (cell rm 0.1588 to 0.1807 us at 4.7e7). The work between
+  two defects is too short for the touched line to arrive early, and the
+  extra coordinate arithmetic costs more than it hides. Not pursued with
+  other distances.
+
+### Approach 1: cell-keyed and tiled layout
+
+- **Dropping the node map** (union-find indexed directly by cell) is the one
+  variant that moves the slope: `add` falls from 0.65 to 0.15 us at 4.7e7
+  cells and order + add from slope 1.20 to 1.14 to 1.15. It removes the
+  hash probe and the id indirection, so each neighbour is one load instead of
+  a probe plus a `find` on a random id.
+- **The 4 x 4 x 4 tiled layout is no better than row-major** (1.155 against
+  1.152; 0.1800 against 0.1588 us at 4.7e7 cells). The first touch of each
+  defect is random whatever the numbering, and with `x` the fast index a
+  row-major `x` neighbour is already adjacent; the extra index arithmetic
+  more than pays for any gain in the `y` and `z` neighbours. This confirms by
+  measurement what #260 argued.
+
+### Approach 2: defect order
+
+`DefectOrder` is a lazy Fisher-Yates shuffle (see the module documentation),
+not a global sort, so bucketing by quantile does not apply: output `i`
+depends on every earlier swap. The look-ahead variant above is the part that
+can be done without changing the sequence (the position of draw `i + d` does
+not depend on the swaps, so its map entry can be touched early). It gains
+about 2 to 7 % at 4.7e7 cells (0.3278 and 0.3223 against 0.3411 and 0.3433
+us), slope 1.10 to 1.12 against 1.12 to 1.13. That is within the scatter of
+these runs and the order's own slope stays above 1.10. A different order
+(sorted, parallel) is out of scope: it changes the sequence.
+
+### Result and decision
+
+**The slope does not reach 1.00 +/- 0.05 by any bit-identical variant
+tried.** The best, a cell-indexed union-find with no node map, gives order +
+detector at 1.14 to 1.15 against 1.19 to 1.21. Even with the detector cost
+held at its 1e5 value the defect order alone is 1.10 to 1.13, so the order
+sets a floor above 1.05 by itself. Both reported slope measures: the
+`total` of #260 is 1.184 and the sweep table's is 1.22, and the replayed
+order + `add` here is 1.19 to 1.21.
+
+The cell-indexed variant is **not landed in `src/`**, for a reason apart from
+the slope. `Detector` is documented as sparse: its maps grow with the defects
+drawn, not with the lattice (module documentation, "Detection"). A
+cell-indexed array costs 8 B per cell whatever the defect count: 376 MiB at
+4.7e7 cells (the library's node map, `parent`, `size` are 336 MiB at the
+breakdown point; `cells` stays), and 32 GiB of address space at the
+`u32::MAX - 1` cell cap, where the sparse map needs only the defects. That is
+a change to the memory contract in `docs/design/m10-events.md`, not a layout
+detail, and it still leaves the slope above the clause. It is recorded as a
+measured option for a person to accept: roughly 0.35 us of 1.0 us per defect
+at 4.7e7 cells, 1.14 to 1.15 slope, for dense memory.
+
+**The roadmap clause stays open.** Its text is not edited here; the operator
+is asked again, with these measurements.
+
 ## Reproducing
 
 ```text
 cargo build --release --examples -j2
 for s in "100 10 20" "316 10 10" "1000 10 5" "1000 20 3" "1000 47 3"; do
   target/release/examples/m10_percolation_sweep sweep $s; done
+target/release/examples/m10_percolation_sweep variants 1000 47 2    # issue #317; likewise 100 10 10, 316 10 5, 1000 10 3
 target/release/examples/m10_percolation_sweep breakdown 1000 47 2   # issue #260; likewise 100 10 10, 316 10 5, 1000 10 3
 target/release/examples/m10_percolation_sweep threshold 2000 32 64 128 256 512 1024
 target/release/examples/m10_integrator_cost timechange 1000 47 1   # likewise nrm, hazards
