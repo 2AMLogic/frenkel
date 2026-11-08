@@ -582,12 +582,249 @@ No profiler was used. Each item names the measurement behind it.
 5. **Next-reaction on the shared clock is not a bottleneck**: 0.7 to 1.9 us
    per event over four decades of `K`.
 
+## Percolation slope: layout, union-find and order variants (issue #317)
+
+Clause (a) still wants a log-log slope of 1.00 +/- 0.05 against defects from
+1e5 to 5e7 cells. #260 left three approaches open. This section tries each.
+Nothing in `src/` changed; the variants are bench-local in
+`m10_percolation_sweep -- variants LATERAL LAYERS SAMPLES [D1,D2,D3]`, which
+replays the library's own `DefectOrder` and asserts that every variant breaks
+down at the same defect as `Detector` (and that each order variant equals
+`DefectOrder` element for element). Everything below was measured at
+frenkel commit `4b6e909` (the example; the report commit only adds this text),
+`rustc 1.99.0 (b940084d7 2026-09-28)`. An earlier draft of this section,
+measured with demand-load look-ahead and without Morton, was replaced by these
+runs; its absolute times (up to 40 % higher for `lib add`) are not comparable,
+so compare columns only within a pass.
+
+Protocol as in #260: release build, `RAYON_NUM_THREADS=1`, `Face` rule, seed
+1, one process per size, samples 10, 5, 3, 2 at 1e5, 1e6, 1e7, 4.7e7 cells
+(same defect totals as #260), `nice`. Host: Xeon Platinum 8488C, shared
+worker. Two full passes were run back to back. The 1 min load average
+(including the run itself) was 1.3 to 1.9 at the start of each run of pass 1
+and 3.5 to 3.8 for pass 2. `perf stat` is still unavailable, so timing only,
+and no claim below about *why* a variant is faster rests on a counter.
+Cost is microseconds per defect, summed over samples; each cell below is
+`pass 1 / pass 2`.
+
+| Column | What is timed |
+|---|---|
+| order | the library `DefectOrder`, `k` draws |
+| order table | the same sequence on a bench-local open-addressing swap table (Fibonacci hash, linear probing, load factor at most 1/2, allocated before the timer starts), no prefetch |
+| order table pfD | the same, with the buckets of `j` and of `i + D` (the key read, then removed, at that draw) software-prefetched (`_mm_prefetch`, `T0`) when the position `j` of draw `i + D` is computed `D` draws early (`j` depends only on the draw's own stream) |
+| lib add | the library `Detector::add` |
+| hash AoS | the library's design with `parent` and `size` interleaved in one array |
+| cell rm | no node map: union-find indexed by cell, `(parent, size)` interleaved, row-major slot, path halving |
+| cell rm full | the same with full path compression |
+| cell tile4, tile8 | the same on 4 x 4 x 4 (64 slots, 512 B) and 8 x 8 x 8 (512 slots, 4 KiB, one page) blocks |
+| cell morton | the same on a Morton (bit-interleaved) slot, each axis contributing only its own bits |
+| cell ... demand16 | `cell rm`, with a demand load of the slot of the defect 16 places later |
+| cell ... pfD | `cell` with a software prefetch of that defect's own slot, `D` places ahead |
+| cell ... pfnD | the same, also prefetching its six face neighbours (the other slots the update reads) |
+
+All cell layouts index as `tx[x] + ty[y] + tz[z]` through three small tables,
+so the index cost is the same for every layout and only the placement
+differs. The prefetch is a hint: it holds no load-buffer or reorder-buffer
+entry once issued, unlike the demand load used in the first draft.
+
+Order:
+
+| Cells | Defects | order (library) | order table | order table pf4 | order table pf16 | order table pf64 |
+|---|---|---|---|---|---|---|
+| 1.00e5 | 215 573 | 0.1353 / 0.1360 | 0.1196 / 0.1193 | 0.1145 / 0.1156 | 0.1156 / 0.1147 | 0.1146 / 0.1140 |
+| 9.99e5 | 902 592 | 0.1432 / 0.1412 | 0.1412 / 0.1398 | 0.1172 / 0.1173 | 0.1173 / 0.1172 | 0.1165 / 0.1167 |
+| 1.00e7 | 4 731 980 | 0.1816 / 0.1800 | 0.2410 / 0.2284 | 0.1253 / 0.1222 | 0.1250 / 0.1214 | 0.1250 / 0.1222 |
+| 4.70e7 | 26 603 933 | 0.2524 / 0.2576 | 0.2749 / 0.2816 | 0.1316 / 0.1354 | 0.1316 / 0.1350 | 0.1322 / 0.1350 |
+
+Detector, no look-ahead:
+
+| Cells | Defects | lib add | hash AoS | cell rm | cell rm full | cell tile4 | cell tile8 | cell morton |
+|---|---|---|---|---|---|---|---|---|
+| 1.00e5 | 215 573 | 0.1037 / 0.0991 | 0.1041 / 0.0971 | 0.0381 / 0.0350 | 0.0384 / 0.0361 | 0.0378 / 0.0339 | 0.0397 / 0.0367 | 0.0385 / 0.0357 |
+| 9.99e5 | 902 592 | 0.1184 / 0.1158 | 0.1201 / 0.1165 | 0.0566 / 0.0541 | 0.0482 / 0.0478 | 0.0531 / 0.0520 | 0.0583 / 0.0550 | 0.0834 / 0.0774 |
+| 1.00e7 | 4 731 980 | 0.1960 / 0.1935 | 0.2104 / 0.1887 | 0.1254 / 0.1211 | 0.1256 / 0.1283 | 0.1184 / 0.1295 | 0.1303 / 0.1324 | 0.1353 / 0.1329 |
+| 4.70e7 | 26 603 933 | 0.4738 / 0.4745 | 0.4399 / 0.4245 | 0.1639 / 0.1622 | 0.1640 / 0.1633 | 0.1534 / 0.1499 | 0.1551 / 0.1535 | 0.1558 / 0.1516 |
+
+Detector, row-major, with look-ahead:
+
+| Cells | Defects | cell rm demand16 | cell rm pf4 | cell rm pf16 | cell rm pf64 | cell rm pfn4 | cell rm pfn16 | cell rm pfn64 |
+|---|---|---|---|---|---|---|---|---|
+| 1.00e5 | 215 573 | 0.0407 / 0.0378 | 0.0391 / 0.0381 | 0.0388 / 0.0365 | 0.0384 / 0.0374 | 0.0486 / 0.0457 | 0.0495 / 0.0461 | 0.0504 / 0.0467 |
+| 9.99e5 | 902 592 | 0.0555 / 0.0521 | 0.0523 / 0.0483 | 0.0523 / 0.0482 | 0.0496 / 0.0481 | 0.0468 / 0.0447 | 0.0508 / 0.0454 | 0.0470 / 0.0468 |
+| 1.00e7 | 4 731 980 | 0.1487 / 0.1452 | 0.1376 / 0.1219 | 0.1427 / 0.1227 | 0.1417 / 0.1264 | 0.0787 / 0.0752 | 0.0760 / 0.0725 | 0.0812 / 0.0754 |
+| 4.70e7 | 26 603 933 | 0.1795 / 0.1898 | 0.1672 / 0.1685 | 0.1678 / 0.1695 | 0.1699 / 0.1804 | 0.1003 / 0.1067 | 0.1010 / 0.1099 | 0.1117 / 0.1147 |
+
+Detector, Morton, with look-ahead:
+
+| Cells | Defects | cell morton pf4 | cell morton pf16 | cell morton pf64 | cell morton pfn4 | cell morton pfn16 | cell morton pfn64 |
+|---|---|---|---|---|---|---|---|
+| 1.00e5 | 215 573 | 0.0413 / 0.0377 | 0.0415 / 0.0377 | 0.0399 / 0.0371 | 0.0501 / 0.0459 | 0.0497 / 0.0461 | 0.0497 / 0.0465 |
+| 9.99e5 | 902 592 | 0.0772 / 0.0692 | 0.0712 / 0.0683 | 0.0721 / 0.0685 | 0.0702 / 0.0666 | 0.0722 / 0.0669 | 0.0693 / 0.0677 |
+| 1.00e7 | 4 731 980 | 0.1511 / 0.1312 | 0.1518 / 0.1296 | 0.1439 / 0.1351 | 0.0959 / 0.0861 | 0.0898 / 0.0851 | 0.0959 / 0.0889 |
+| 4.70e7 | 26 603 933 | 0.1462 / 0.1606 | 0.1441 / 0.1533 | 0.1438 / 0.1582 | 0.1012 / 0.1060 | 0.1059 / 0.1071 | 0.1051 / 0.1252 |
+
+Slope against defects, 1e5 to 4.7e7 cells, with the defect ratio 617 used in
+#260 (`1 + ln(cost ratio) / ln 617`, per-sample defect ratio
+26 603 933 / 2 over 215 573 / 10); the two values are pass 1 and pass 2. A
+sum of two columns is a replay without the breakdown path (about 9 % of
+`total` at 4.7e7 cells in #260).
+
+| Quantity | Slope |
+|---|---|
+| order (library) | 1.097, 1.099 |
+| order table (no prefetch) | 1.130, 1.134 |
+| order table pf4 | 1.022, 1.025 |
+| order table pf16 | 1.020, 1.025 |
+| order table pf64 | 1.022, 1.026 |
+| lib add | 1.236, 1.244 |
+| hash AoS | 1.224, 1.230 |
+| cell rm | 1.227, 1.239 |
+| cell tile8 | 1.212, 1.223 |
+| cell morton | 1.218, 1.225 |
+| cell rm pf16 (slot only) | 1.228, 1.239 |
+| cell rm pfn4 (slot and neighbours) | 1.113, 1.132 |
+| cell rm pfn16 | 1.111, 1.135 |
+| cell rm pfn64 | 1.124, 1.140 |
+| cell morton pfn4 | 1.109, 1.130 |
+| cell morton pfn16 | 1.118, 1.131 |
+
+| Quantity (sum of the two columns) | Slope |
+|---|---|
+| order + lib add | 1.173, 1.177 |
+| order + hash AoS | 1.165, 1.167 |
+| order + cell rm | 1.136, 1.140 |
+| order + cell tile8 | 1.132, 1.135 |
+| order + cell morton | 1.133, 1.135 |
+| order + cell rm pfn16 | 1.101, 1.109 |
+| order table pf16 + lib add | 1.158, 1.163 |
+| order table pf16 + cell rm | 1.102, 1.107 |
+| order table pf16 + cell tile8 | 1.095, 1.100 |
+| order table pf16 + cell morton | 1.097, 1.100 |
+| order table pf16 + cell rm pf16 | 1.103, 1.109 |
+| order table pf16 + cell rm pfn4 | 1.054, 1.064 |
+| order table pf16 + cell rm pfn16 | 1.053, 1.065 |
+| order table pf16 + cell rm pfn64 | 1.060, 1.068 |
+| order table pf16 + cell morton pfn4 | 1.053, 1.063 |
+| order table pf16 + cell morton pfn16 | 1.056, 1.064 |
+
+The "order + lib add" slope (1.17 to 1.18) is the #260 figure (1.184 for
+`total`) reproduced, within its stated scatter.
+
+### Approach 2: defect order
+
+`DefectOrder` is a lazy Fisher-Yates shuffle (see the module documentation),
+not a global sort, so bucketing by quantile does not apply: output `i`
+depends on every earlier swap. What can be done without changing the sequence
+is to compute the position `j` of draw `i + D` early (it depends only on its
+own stream) and prefetch the two swap-map buckets that draw will use. That
+needs the bucket address, which `hashbrown` does not give, hence the
+bench-local table.
+
+- **The table alone does not help**: slope 1.13 against 1.10 for the library
+  order, and slower at 1e7 and 4.7e7 cells (0.2749 and 0.2816 against 0.2524
+  and 0.2576 us at 4.7e7).
+- **The prefetch does**: at 4.7e7 cells the order falls from 0.2524 / 0.2576
+  to 0.1316 / 0.1350 us (D = 16), and its slope from 1.10 to **1.02**. D = 4,
+  16 and 64 give the same (1.020 to 1.026), so the lead is not critical.
+- The first draft's claim that the order sets a floor above 1.05 is
+  therefore **withdrawn**: it rested on a demand load, which is not a
+  prefetch. Whether the demand load's cost came from holding a load-buffer
+  entry is a reading, not something measured here.
+
+A different order (sorted, parallel) is out of scope: it changes the
+sequence. The prefetched order is element for element the library's.
+
+### Approach 3: union-find variants
+
+- **Interleaving `parent` and `size`** (hash AoS): saves 7.2 % and 10.5 % of
+  `add` at 4.7e7 cells (0.4738 to 0.4399 and 0.4745 to 0.4245 us), slope 1.17
+  for order + add. A small gain, not a change in kind.
+- **Full path compression** against halving: no difference (order + cell: 1.136 / 1.139
+  against 1.136 / 1.140; within scatter).
+- **Look-ahead along the known order.** A demand load of the next-but-16
+  slot is **slower** (0.1795 / 0.1898 against 0.1639 / 0.1622 us at 4.7e7). A
+  prefetch of that slot alone is no faster than none (0.1678 / 0.1695, at D
+  = 4, 16 and 64 alike). A prefetch of the slot **and its six face
+  neighbours** is: at 4.7e7 cells `cell rm` falls from 0.1639 / 0.1622 to
+  0.1010 / 0.1099 us (D = 16) and the detector slope from 1.23 / 1.24 to
+  1.11 / 1.14. The misses are in the neighbours, not in the defect's own slot,
+  which also explains why prefetching only the slot did nothing. Part of
+  that slope drop is the extra work at the small size: `cell rm pfn16` costs
+  0.0495 / 0.0461 us at 1e5 cells against 0.0381 / 0.0350.
+
+### Approach 1: cell-keyed and tiled layout
+
+- **Dropping the node map** (union-find indexed directly by cell) moves the
+  slope: `add` falls from 0.47 to 0.16 us at 4.7e7 cells and order + add
+  from slope 1.17 to 1.14. It removes the hash probe and the id indirection,
+  so each neighbour is one load instead of a probe plus a `find` on a random
+  id.
+- **Layouts.** At 4.7e7 cells 4 x 4 x 4 tiles, 8 x 8 x 8 tiles and Morton
+  are each about 5 to 8 % cheaper than row-major (0.1534, 0.1551, 0.1558
+  against 0.1639 us in pass 1); the detector slope moves from 1.23 / 1.24 to
+  1.21 to 1.23, and order + cell from 1.136 / 1.140 to 1.132 to 1.136. The
+  locality hypothesis is therefore **supported but small**: the first draft's
+  "no better than row-major", from a 4 x 4 x 4 tile that loses page locality
+  in `y`, is withdrawn. The 8 x 8 x 8 tile (one page) is not better than the
+  4 x 4 x 4 one. Morton is **worse** at 1e6 cells (0.0834 / 0.0774 against
+  0.0566 / 0.0541 us): its slot space is padded to powers of two per axis
+  (2^26 slots for 1000 x 1000 x 47, 512 MiB against 359 MiB; 2^22 for
+  316 x 316 x 10, four times the cells), which costs cache and TLB at
+  mid sizes. With the neighbour prefetch, row-major and Morton are within
+  scatter of each other (order table pf16 + cell: 1.053 to 1.065 and 1.053 to
+  1.064); the tiles were not run with it.
+- **Not tried: transparent huge pages** (`madvise(MADV_HUGEPAGE)`, needs
+  `unsafe` and a libc binding), nor separating first-touch page faults of the
+  cell arrays (zero-filled lazily, so they fall inside the timer; at 4.7e7
+  cells about 92 000 pages, an estimated 1 to 4 % of the run, not measured).
+
+### Result and decision
+
+**Order + detector now reaches 1.05 to 1.07 by bit-identical variants, at the
+edge of the clause's band and not demonstrably inside it.** The best are the
+prefetched order (D = 16) with a cell-indexed union-find that prefetches
+its neighbours: 1.053 / 1.065 (row-major, D = 16), 1.054 / 1.064 (D = 4),
+1.053 / 1.063 (Morton, D = 4), against 1.17 to 1.18 for the library's order
+and `add` and 1.14 for the library's order with the unprefetched cell array.
+The scatter between the two passes (0.01) is of the order of the distance to
+the 1.05 limit, and the figure excludes the breakdown path, so the clause is
+not shown to be met. At 4.7e7 cells the cost of order + detector falls from
+0.726 / 0.732 us to 0.233 / 0.245 us per defect. The other halves of the
+slope are separate: with the prefetched order the order contributes 1.02, so
+what is left is the detector, 1.11 to 1.14.
+
+Neither variant is landed in `src/`, for a reason apart from the slope:
+
+- The cell-indexed array costs 8 B per cell whatever the defect count: 376 MB
+  (359 MiB) at 4.7e7 cells, against 336 MiB for the library's node map,
+  `parent` and `size` at the breakdown point (#260; `cells` stays), and
+  32 GiB of address space at the `u32::MAX - 1` cell cap, where the sparse
+  map needs only the defects. `Detector` is documented as sparse: its maps
+  grow with the defects drawn, not with the lattice (module documentation,
+  "Detection"). Changing that is a change to the memory contract in
+  `docs/design/m10-events.md`, not a layout detail.
+- The open-addressing swap table is sized for the draws up front: the next
+  power of two above `2k` slots of 8 B (2^25 slots, 256 MiB, at 4.7e7 cells,
+  `k` about 1.3e7). The library's map grows with the draws. That is a second
+  memory trade, smaller than the first.
+
+Both are recorded as measured options for a person to accept. The order
+prefetch alone takes order + `add` only from 1.17 / 1.18 to 1.16 (`order
+table pf16 + lib add`); the detector's neighbour prefetch carries most of the
+gain. A neighbour prefetch on the library's own sparse node map would keep
+the memory contract, but needs a bucket address that `hashbrown` does not
+give and is not measured.
+
+**The roadmap clause stays open.** Its text is not edited here; the operator
+is asked again, with these measurements.
+
 ## Reproducing
 
 ```text
 cargo build --release --examples -j2
 for s in "100 10 20" "316 10 10" "1000 10 5" "1000 20 3" "1000 47 3"; do
   target/release/examples/m10_percolation_sweep sweep $s; done
+target/release/examples/m10_percolation_sweep variants 1000 47 2    # issue #317, column names on stderr; likewise 100 10 10, 316 10 5, 1000 10 3
 target/release/examples/m10_percolation_sweep breakdown 1000 47 2   # issue #260; likewise 100 10 10, 316 10 5, 1000 10 3
 target/release/examples/m10_percolation_sweep threshold 2000 32 64 128 256 512 1024
 target/release/examples/m10_integrator_cost timechange 1000 47 1   # likewise nrm, hazards

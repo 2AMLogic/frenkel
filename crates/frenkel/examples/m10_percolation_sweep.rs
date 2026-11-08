@@ -26,6 +26,17 @@
 //! cargo run --release --example m10_percolation_sweep -- breakdown LATERAL LAYERS SAMPLES
 //! ```
 //!
+//! `variants` (issue #317) times bench-local alternatives (interleaved
+//! `parent`/`size`, a union-find indexed by cell with no node map, in row-major,
+//! 4x4x4-tiled, 8x8x8-tiled and Morton layouts, software prefetch (of the
+//! slot, and of it and its neighbours) along the known defect order, and the
+//! defect order on an open-addressing swap table with its buckets prefetched)
+//! and asserts each gives the library's breakdown defect and order.
+//!
+//! ```text
+//! cargo run --release --example m10_percolation_sweep -- variants LATERAL LAYERS SAMPLES [D1,D2,D3]
+//! ```
+//!
 //! `threshold` does not use the library: `Lattice` has no 2-D spanning case.
 //! It adds sites to an `L x L` square lattice in random order (Newman and
 //! Ziff, Phys. Rev. Lett. 85, 4104 (2000), arXiv:cond-mat/0005264), joins
@@ -285,6 +296,568 @@ fn breakdown(args: &[String]) {
     );
 }
 
+/// Cell -> slot of the bench-local cell-indexed detector. Every layout is
+/// `slot = tx[x] + ty[y] + tz[z]` (three small, cache-resident tables), so the
+/// index cost is the same for all of them and only the placement differs.
+struct Layout {
+    tx: Vec<usize>,
+    ty: Vec<usize>,
+    tz: Vec<usize>,
+    slots: usize,
+}
+
+/// Placement of the cells in the slot array.
+#[derive(Clone, Copy)]
+enum Place {
+    /// `x` fastest, then `y`, then `z` (the library's cell index).
+    Row,
+    /// Blocks of `2^b` per axis, `8^b` consecutive slots each, row-major
+    /// inside a block and across blocks.
+    Tile(u32),
+    /// Bit-interleaved (Z-order) with each axis contributing only as many
+    /// bits as its extent needs, so the slot count is the product of the
+    /// extents rounded up to powers of two.
+    Morton,
+}
+
+impl Layout {
+    fn new(dims: (u32, u32, u32), place: Place) -> Self {
+        let (nx, ny, nz) = dims;
+        let (nxu, nyu, nzu) = (nx as usize, ny as usize, nz as usize);
+        match place {
+            Place::Row => Layout {
+                tx: (0..nxu).collect(),
+                ty: (0..nyu).map(|y| y * nxu).collect(),
+                tz: (0..nzu).map(|z| z * nxu * nyu).collect(),
+                slots: nxu * nyu * nzu,
+            },
+            Place::Tile(b) => {
+                let (nbx, nby, nbz) = (
+                    nxu.div_ceil(1 << b),
+                    nyu.div_ceil(1 << b),
+                    nzu.div_ceil(1 << b),
+                );
+                let blk = 1usize << (3 * b);
+                let m = (1usize << b) - 1;
+                Layout {
+                    tx: (0..nxu).map(|x| (x >> b) * blk + (x & m)).collect(),
+                    ty: (0..nyu)
+                        .map(|y| (y >> b) * nbx * blk + ((y & m) << b))
+                        .collect(),
+                    tz: (0..nzu)
+                        .map(|z| (z >> b) * nbx * nby * blk + ((z & m) << (2 * b)))
+                        .collect(),
+                    slots: nbx * nby * nbz * blk,
+                }
+            }
+            Place::Morton => {
+                let bits = |n: u32| (u32::BITS - (n - 1).leading_zeros()) as usize;
+                let nb = [bits(nx), bits(ny), bits(nz)];
+                // Output bit position of bit `b` of each axis, round-robin
+                // over the axes that still have bits left.
+                let mut pos = [Vec::new(), Vec::new(), Vec::new()];
+                let mut next = 0usize;
+                for b in 0..nb.iter().copied().max().unwrap_or(0) {
+                    for a in 0..3 {
+                        if b < nb[a] {
+                            pos[a].push(next);
+                            next += 1;
+                        }
+                    }
+                }
+                let spread = |a: usize, v: usize| -> usize {
+                    (0..nb[a])
+                        .filter(|&b| (v >> b) & 1 == 1)
+                        .map(|b| 1usize << pos[a][b])
+                        .sum()
+                };
+                Layout {
+                    tx: (0..nxu).map(|x| spread(0, x)).collect(),
+                    ty: (0..nyu).map(|y| spread(1, y)).collect(),
+                    tz: (0..nzu).map(|z| spread(2, z)).collect(),
+                    slots: 1usize << next,
+                }
+            }
+        }
+    }
+    #[inline(always)]
+    fn slot(&self, x: u32, y: u32, z: u32) -> usize {
+        self.tx[x as usize] + self.ty[y as usize] + self.tz[z as usize]
+    }
+}
+
+/// Face neighbours of `(x, y, z)` as slots, inside the lattice only.
+fn face_slots(
+    lay: &Layout,
+    dims: (u32, u32, u32),
+    x: u32,
+    y: u32,
+    z: u32,
+    out: &mut [usize; 6],
+) -> usize {
+    let (nx, ny, nz) = dims;
+    let mut n = 0;
+    if x > 0 {
+        out[n] = lay.slot(x - 1, y, z);
+        n += 1;
+    }
+    if x + 1 < nx {
+        out[n] = lay.slot(x + 1, y, z);
+        n += 1;
+    }
+    if y > 0 {
+        out[n] = lay.slot(x, y - 1, z);
+        n += 1;
+    }
+    if y + 1 < ny {
+        out[n] = lay.slot(x, y + 1, z);
+        n += 1;
+    }
+    if z > 0 {
+        out[n] = lay.slot(x, y, z - 1);
+        n += 1;
+    }
+    if z + 1 < nz {
+        out[n] = lay.slot(x, y, z + 1);
+        n += 1;
+    }
+    n
+}
+
+/// Non-binding software prefetch of the line holding `p` into all cache
+/// levels. It never faults and holds no load-buffer or reorder-buffer entry
+/// once issued. Off x86_64 it does nothing, and the prefetch columns then
+/// measure no prefetch.
+#[inline(always)]
+fn prefetch<T>(p: *const T) {
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: a prefetch is a hint; it reads nothing and cannot fault.
+    unsafe {
+        core::arch::x86_64::_mm_prefetch::<{ core::arch::x86_64::_MM_HINT_T0 }>(p.cast::<i8>());
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = p;
+}
+
+/// How `replay_cells` uses its knowledge of the defect order.
+#[derive(Clone, Copy, PartialEq)]
+enum Ahead {
+    None,
+    /// A demand load of the slot of the defect `d` places later (it holds a
+    /// load-buffer entry until the data arrives).
+    Demand(usize),
+    /// A software prefetch of that slot.
+    Prefetch(usize),
+    /// A software prefetch of that slot and of its face neighbours, which
+    /// are the other slots the update reads.
+    PrefetchNb(usize),
+}
+
+fn aos_find(e: &mut [[u32; 2]], mut x: u32, full: bool) -> u32 {
+    if full {
+        let mut r = x;
+        while e[r as usize][0] != r {
+            r = e[r as usize][0];
+        }
+        while e[x as usize][0] != r {
+            let next = e[x as usize][0];
+            e[x as usize][0] = r;
+            x = next;
+        }
+        r
+    } else {
+        while e[x as usize][0] != x {
+            let g = e[e[x as usize][0] as usize][0];
+            e[x as usize][0] = g;
+            x = g;
+        }
+        x
+    }
+}
+
+fn aos_union(e: &mut [[u32; 2]], a: u32, b: u32, full: bool) {
+    let (ra, rb) = (aos_find(e, a, full), aos_find(e, b, full));
+    if ra != rb {
+        let (big, small) = if e[ra as usize][1] >= e[rb as usize][1] {
+            (ra, rb)
+        } else {
+            (rb, ra)
+        };
+        e[small as usize][0] = big;
+        e[big as usize][1] += e[small as usize][1];
+    }
+}
+
+/// Variant: hash node map (the library's) with `parent` and `size`
+/// interleaved in one array. Returns (seconds, index of the defect at which
+/// the electrodes first connect).
+fn replay_hash_aos(lattice: &Lattice, rule: NeighbourRule, order: &[u32]) -> (f64, usize) {
+    let mut node = HashNodes(HashMap::default());
+    let mut e: Vec<[u32; 2]> = vec![[0, 1], [1, 1]];
+    let mut first = usize::MAX;
+    let t = Instant::now();
+    for (i, &cell) in order.iter().enumerate() {
+        let id = u32::try_from(e.len()).expect("ids");
+        e.push([id, 1]);
+        node.insert(cell, id);
+        if lattice.touches_top(cell) {
+            aos_union(&mut e, id, 0, false);
+        }
+        if lattice.touches_bottom(cell) {
+            aos_union(&mut e, id, 1, false);
+        }
+        for nb in lattice.neighbours(cell, rule) {
+            if let Some(other) = node.get(nb) {
+                aos_union(&mut e, id, other, false);
+            }
+        }
+        if first == usize::MAX && aos_find(&mut e, 0, false) == aos_find(&mut e, 1, false) {
+            first = i;
+        }
+    }
+    (t.elapsed().as_secs_f64(), first)
+}
+
+/// Variant: union-find indexed by cell slot, no node map. `parent`/`size`
+/// interleaved; size 0 marks a vacant slot. `ahead` reads or prefetches the
+/// slot of a later defect of the (known) order. `full` selects full path
+/// compression over halving. Face rule only.
+fn replay_cells(
+    lattice: &Lattice,
+    lay: &Layout,
+    order: &[u32],
+    full: bool,
+    ahead: Ahead,
+) -> (f64, usize) {
+    let dims = lattice.dims();
+    let top = u32::try_from(lay.slots).expect("slots");
+    let bottom = top + 1;
+    let mut e: Vec<[u32; 2]> = vec![[0, 0]; lay.slots + 2];
+    e[top as usize] = [top, 1];
+    e[bottom as usize] = [bottom, 1];
+    let mut first = usize::MAX;
+    let mut sink = 0u32;
+    let mut nb = [0usize; 6];
+    let t = Instant::now();
+    for (i, &cell) in order.iter().enumerate() {
+        match ahead {
+            Ahead::None => {}
+            Ahead::Demand(d) | Ahead::Prefetch(d) | Ahead::PrefetchNb(d) => {
+                if let Some(&f) = order.get(i + d) {
+                    let (x, y, z) = lattice.coords(f);
+                    let s = lay.slot(x, y, z);
+                    if matches!(ahead, Ahead::Demand(_)) {
+                        sink ^= e[s][0];
+                    } else {
+                        prefetch(e.as_ptr().wrapping_add(s));
+                    }
+                    if matches!(ahead, Ahead::PrefetchNb(_)) {
+                        let n = face_slots(lay, dims, x, y, z, &mut nb);
+                        for &ns in &nb[..n] {
+                            prefetch(e.as_ptr().wrapping_add(ns));
+                        }
+                    }
+                }
+            }
+        }
+        let (x, y, z) = lattice.coords(cell);
+        let s = lay.slot(x, y, z);
+        let id = u32::try_from(s).expect("slot");
+        e[s] = [id, 1];
+        if z == 0 {
+            aos_union(&mut e, id, top, full);
+        }
+        if z == dims.2 - 1 {
+            aos_union(&mut e, id, bottom, full);
+        }
+        let n = face_slots(lay, dims, x, y, z, &mut nb);
+        for &ns in &nb[..n] {
+            if e[ns][1] != 0 {
+                aos_union(&mut e, id, u32::try_from(ns).expect("slot"), full);
+            }
+        }
+        if first == usize::MAX && aos_find(&mut e, top, full) == aos_find(&mut e, bottom, full) {
+            first = i;
+        }
+    }
+    black_box(sink);
+    (t.elapsed().as_secs_f64(), first)
+}
+
+/// Open-addressing (linear probing, backward-shift deletion) `u32 -> u32`
+/// map with the library's Fibonacci hash, so the address of a key's first
+/// bucket is known and can be prefetched. `u32::MAX` marks an empty bucket
+/// (cells are below `u32::MAX - 1`). Load factor at most 1/2, allocated
+/// before timing.
+struct SwapTable {
+    e: Vec<[u32; 2]>,
+    mask: usize,
+    shift: u32,
+}
+
+impl SwapTable {
+    const EMPTY: u32 = u32::MAX;
+    fn new(max_live: usize) -> Self {
+        let cap = (2 * max_live.max(8)).next_power_of_two();
+        SwapTable {
+            e: vec![[Self::EMPTY, 0]; cap],
+            mask: cap - 1,
+            shift: 64 - cap.trailing_zeros(),
+        }
+    }
+    #[inline(always)]
+    fn home(&self, key: u32) -> usize {
+        (u64::from(key).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> self.shift) as usize
+    }
+    #[inline(always)]
+    fn prefetch(&self, key: u32) {
+        prefetch(self.e.as_ptr().wrapping_add(self.home(key)));
+    }
+    fn get(&self, key: u32) -> Option<u32> {
+        let mut i = self.home(key);
+        loop {
+            let [k, v] = self.e[i];
+            if k == key {
+                return Some(v);
+            }
+            if k == Self::EMPTY {
+                return None;
+            }
+            i = (i + 1) & self.mask;
+        }
+    }
+    fn insert(&mut self, key: u32, val: u32) {
+        let mut i = self.home(key);
+        loop {
+            let k = self.e[i][0];
+            if k == key || k == Self::EMPTY {
+                self.e[i] = [key, val];
+                return;
+            }
+            i = (i + 1) & self.mask;
+        }
+    }
+    fn remove(&mut self, key: u32) {
+        let mut i = self.home(key);
+        loop {
+            let k = self.e[i][0];
+            if k == Self::EMPTY {
+                return;
+            }
+            if k == key {
+                break;
+            }
+            i = (i + 1) & self.mask;
+        }
+        let mut j = i;
+        loop {
+            j = (j + 1) & self.mask;
+            let kj = self.e[j][0];
+            if kj == Self::EMPTY {
+                break;
+            }
+            let h = self.home(kj);
+            if (j.wrapping_sub(h) & self.mask) >= (j.wrapping_sub(i) & self.mask) {
+                self.e[i] = self.e[j];
+                i = j;
+            }
+        }
+        self.e[i][0] = Self::EMPTY;
+    }
+}
+
+/// Variant of `DefectOrder` on the open-addressing `SwapTable`: the same
+/// sequence. With `ahead` > 0 the position `j` of draw `i + ahead` (which
+/// depends only on its stream, not on the swaps) is computed `ahead` draws
+/// early, and the buckets of `j` and of `i + ahead` (read at that draw, then
+/// removed) are software-prefetched then. `ahead` = 0 is the table alone.
+fn order_oa(seed: u64, sample: u32, n: u32, k: usize, ahead: usize) -> (f64, Vec<u32>) {
+    let pick = |i: u32| -> u32 {
+        let span = n - i;
+        let u = rng::uniform(&mut rng::stream(seed, sample, i));
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let offset = ((u * f64::from(span)) as u32).min(span - 1);
+        i + offset
+    };
+    let mut swaps = SwapTable::new(k);
+    let mut out = Vec::with_capacity(k);
+    let mut ring = std::collections::VecDeque::with_capacity(ahead + 1);
+    let au = u32::try_from(ahead).expect("ahead");
+    let t = Instant::now();
+    for i in 0..ahead.min(k) {
+        let j = pick(u32::try_from(i).expect("i"));
+        swaps.prefetch(j);
+        swaps.prefetch(u32::try_from(i).expect("i"));
+        ring.push_back(j);
+    }
+    for i in 0..k {
+        let iu = u32::try_from(i).expect("i");
+        if ahead > 0 && i + ahead < k {
+            let j = pick(iu + au);
+            swaps.prefetch(j);
+            swaps.prefetch(iu + au);
+            ring.push_back(j);
+        }
+        let j = if ahead > 0 {
+            ring.pop_front().expect("ring")
+        } else {
+            pick(iu)
+        };
+        let picked = swaps.get(j).unwrap_or(j);
+        if j != iu {
+            let displaced = swaps.get(iu).unwrap_or(iu);
+            swaps.insert(j, displaced);
+        }
+        swaps.remove(iu);
+        out.push(picked);
+    }
+    (t.elapsed().as_secs_f64(), out)
+}
+
+/// `variants` (issue #317): bench-local alternatives for the detector's
+/// layout and the defect order, replayed over the library's own order. Each
+/// must break down at the same defect as the library and each order variant
+/// must equal `DefectOrder`; the program asserts it. Prints the column names
+/// on stderr and one row of microseconds per defect on stdout.
+fn variants(args: &[String]) {
+    let lateral: u32 = args[0].parse().expect("lateral");
+    let layers: u32 = args[1].parse().expect("layers");
+    let samples: u32 = args[2].parse().expect("samples");
+    let dists: Vec<usize> = args.get(3).map_or(vec![4, 16, 64], |a| {
+        a.split(',').map(|d| d.parse().expect("distance")).collect()
+    });
+    let rule = NeighbourRule::Face;
+    let l = lattice(lateral, layers).expect("lattice");
+    let cells = l.cell_count();
+    let dims = l.dims();
+    let lay_row = Layout::new(dims, Place::Row);
+    let lay_t4 = Layout::new(dims, Place::Tile(2));
+    let lay_t8 = Layout::new(dims, Place::Tile(3));
+    let lay_mo = Layout::new(dims, Place::Morton);
+
+    let mut names: Vec<String> = vec!["order".into(), "order table".into()];
+    names.extend(dists.iter().map(|d| format!("order table pf{d}")));
+    names.extend(
+        [
+            "lib add",
+            "hash AoS",
+            "cell rm",
+            "cell rm full",
+            "cell tile4",
+            "cell tile8",
+            "cell morton",
+        ]
+        .map(String::from),
+    );
+    names.push(format!("cell rm demand{}", dists[1.min(dists.len() - 1)]));
+    names.extend(dists.iter().map(|d| format!("cell rm pf{d}")));
+    names.extend(dists.iter().map(|d| format!("cell morton pf{d}")));
+    names.extend(dists.iter().map(|d| format!("cell rm pfn{d}")));
+    names.extend(dists.iter().map(|d| format!("cell morton pfn{d}")));
+    let mut sum = vec![0.0f64; names.len()];
+    let mut defects = 0u64;
+    for s in 0..samples {
+        let full = run_sample(&l, rule, 1, s).defects as usize;
+        defects += full as u64;
+        let order: Vec<u32> = DefectOrder::new(1, s, cells).take(full).collect();
+        let want = full - 1;
+        let mut c = 0;
+        // library order alone
+        let t = Instant::now();
+        let again: Vec<u32> = DefectOrder::new(1, s, cells).take(full).collect();
+        sum[c] += t.elapsed().as_secs_f64();
+        assert_eq!(again, order);
+        c += 1;
+        // the order on the open-addressing table, without and with prefetch
+        for ahead in std::iter::once(0).chain(dists.iter().copied()) {
+            let (secs, o) = order_oa(1, s, cells, full, ahead);
+            assert_eq!(
+                o, order,
+                "order variant (ahead {ahead}) must equal DefectOrder"
+            );
+            sum[c] += secs;
+            c += 1;
+        }
+        // library detector
+        let t = Instant::now();
+        let mut d = Detector::new(l, rule);
+        for &x in &order {
+            d.add(x);
+        }
+        sum[c] += t.elapsed().as_secs_f64();
+        assert!(d.is_broken_down());
+        c += 1;
+        let mut check = |c: &mut usize, (secs, first): (f64, usize)| {
+            assert_eq!(
+                first, want,
+                "variant {} must break down at the same defect",
+                names[*c]
+            );
+            sum[*c] += secs;
+            *c += 1;
+        };
+        check(&mut c, replay_hash_aos(&l, rule, &order));
+        check(
+            &mut c,
+            replay_cells(&l, &lay_row, &order, false, Ahead::None),
+        );
+        check(
+            &mut c,
+            replay_cells(&l, &lay_row, &order, true, Ahead::None),
+        );
+        check(
+            &mut c,
+            replay_cells(&l, &lay_t4, &order, false, Ahead::None),
+        );
+        check(
+            &mut c,
+            replay_cells(&l, &lay_t8, &order, false, Ahead::None),
+        );
+        check(
+            &mut c,
+            replay_cells(&l, &lay_mo, &order, false, Ahead::None),
+        );
+        let demand = dists[1.min(dists.len() - 1)];
+        check(
+            &mut c,
+            replay_cells(&l, &lay_row, &order, false, Ahead::Demand(demand)),
+        );
+        for &d in &dists {
+            check(
+                &mut c,
+                replay_cells(&l, &lay_row, &order, false, Ahead::Prefetch(d)),
+            );
+        }
+        for &d in &dists {
+            check(
+                &mut c,
+                replay_cells(&l, &lay_mo, &order, false, Ahead::Prefetch(d)),
+            );
+        }
+        for &d in &dists {
+            check(
+                &mut c,
+                replay_cells(&l, &lay_row, &order, false, Ahead::PrefetchNb(d)),
+            );
+        }
+        for &d in &dists {
+            check(
+                &mut c,
+                replay_cells(&l, &lay_mo, &order, false, Ahead::PrefetchNb(d)),
+            );
+        }
+        assert_eq!(c, names.len());
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let per = |x: f64| x / defects as f64 * 1e6;
+    let cols: Vec<String> = sum.iter().map(|&x| format!("{:.4}", per(x))).collect();
+    eprintln!("columns: {}", names.join(" | "));
+    println!(
+        "| {lateral} x {lateral} x {layers} | {cells} | {samples} | {defects} | {} |",
+        cols.join(" | ")
+    );
+}
+
 /// Uniform in `0 .. n` from one 53-bit uniform draw (bias below `n * 2^-53`).
 fn below(rng: &mut ParticleRng, n: usize) -> usize {
     #[allow(
@@ -430,7 +1003,8 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("sweep") if args.len() >= 4 => sweep(&args[1..]),
         Some("breakdown") if args.len() >= 4 => breakdown(&args[1..]),
+        Some("variants") if args.len() >= 4 => variants(&args[1..]),
         Some("threshold") if args.len() >= 2 => threshold(&args[1..]),
-        _ => eprintln!("usage: sweep LATERAL LAYERS SAMPLES [rule] | breakdown LATERAL LAYERS SAMPLES | threshold RUNS [L ...]"),
+        _ => eprintln!("usage: sweep LATERAL LAYERS SAMPLES [rule] | breakdown LATERAL LAYERS SAMPLES | variants LATERAL LAYERS SAMPLES [D1,D2,D3] | threshold RUNS [L ...]"),
     }
 }
