@@ -5,9 +5,7 @@
 //! Each test crate compiles this module on its own and uses a subset.
 #![allow(dead_code)]
 
-use frenkel::constants::BOLTZMANN;
 use frenkel::integrator::{Event, SampleResult};
-use frenkel::kinetics::thermochemical_e::ThermochemicalE;
 use frenkel::lattice::Lattice;
 use frenkel::parameter::{Parameter, Source};
 use frenkel::stress::VoltageRamp;
@@ -22,23 +20,6 @@ pub fn p(v: f64, unit: &'static str) -> Parameter {
 
 #[allow(unused_imports)] // each test crate uses a subset
 pub use frenkel::testing::{rel_err as rel, rel_err_ref as rel_to};
-
-/// The shared thermochemical-E reference law (`Assumed` parameters):
-/// `nu0 = 1 1/s`, `E0 = 5e8 V/m`, `T_ref = 400 K`, `dH0 = 2e4 k_B`,
-/// Phys. 84, 1513 (1998), see `frenkel::kinetics::thermochemical_e`.
-/// Phys. 84, 1513 (1998);/// `frenkel::kinetics::thermochemical_e`).
-pub fn thermochemical() -> ThermochemicalE {
-    let k = BOLTZMANN.value();
-    ThermochemicalE::new(
-        p(1.0, "1/s"),
-        p(5.0e8, "V/m"),
-        p(400.0, "K"),
-        p(k * 2.0e4, "J"),
-        p(k * 1.0e-6, "C m"),
-        p(1.0, "1"),
-    )
-    .unwrap()
-}
 
 /// `lateral x lateral` columns of `layers` cells of side [`A0`].
 pub fn lattice(lateral: u32, layers: u32) -> Lattice {

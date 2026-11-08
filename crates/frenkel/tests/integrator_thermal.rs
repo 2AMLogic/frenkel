@@ -15,12 +15,13 @@
 
 mod common;
 
-use common::{lattice_with, p, result_bits, thermochemical};
+use common::{lattice_with, p, result_bits};
 use frenkel::constants::BOLTZMANN;
 use frenkel::integrator::{
     run, run_sample, run_sample_with_events, variate, ConstantStress, IntegratorError, Path,
     Problem, Stress, BOUND_BINS, CUMULATIVE_REL_TOL,
 };
+use frenkel::integrator_validation::thermochemical;
 use frenkel::kinetics::hydrogen_release::HydrogenRelease;
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::power_law::PowerLaw;

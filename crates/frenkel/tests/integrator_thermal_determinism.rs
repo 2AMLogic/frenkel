@@ -18,8 +18,9 @@
 
 mod common;
 
-use common::{lattice_with, p, thermochemical};
+use common::{lattice_with, p};
 use frenkel::integrator::{run, ConstantStress, Path, Problem, Stress};
+use frenkel::integrator_validation::thermochemical;
 use frenkel::kinetics::power_law::PowerLaw;
 use frenkel::kinetics::{Drive, GenerationRate};
 use frenkel::lattice::NeighbourRule;

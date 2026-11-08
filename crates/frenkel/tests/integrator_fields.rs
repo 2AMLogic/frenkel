@@ -23,13 +23,14 @@
 
 mod common;
 
-use common::{lattice_with, p, result_bits, thermochemical};
+use common::{lattice_with, p, result_bits};
 use frenkel::constants::BOLTZMANN;
 use frenkel::fieldmap::{field_map, FieldMapSpec};
 use frenkel::integrator::{
     run, run_sample_with_events, variate, ConstantStress, IntegratorError, JouleFeedback, Path,
     Problem, Stress, StressFailure,
 };
+use frenkel::integrator_validation::thermochemical;
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::{
     Bounds, Drive, DriveKind, FieldScaling, GenerationRate, NamedParameter, Quantity,
