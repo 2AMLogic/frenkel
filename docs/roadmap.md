@@ -13,7 +13,7 @@ that completes it.
 
 ## Status at a glance
 
-Audited against main on 2026-11-07, and refreshed after the first M6–M11 slices. "Partly" means the code is in place
+Audited against main on 2026-11-08, after the first M6–M11 slices. "Partly" means the code is in place
 and a named clause of the done-when is still open; the status line under
 each milestone says which.
 
@@ -25,11 +25,11 @@ each milestone says which.
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (waits on geode-fem) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
 | M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
-| M6 Interfaces and release | partly | CLI v1 in (#211, #216); M8/M9 sections (#241), Python bindings in (#281; wheels not yet), the M8–M11 rows of the validation report and release open |
+| M6 Interfaces and release | partly | CLI v1 in (#211, #216), with the M8/M9 sections (#241); Python bindings in (#281; wheels not yet); the validation report carries the M8–M11 rows; release workflow open (#318) |
 | M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
 | M8 Stacks and materials | **done** | Clauses (a) (#212), (b) (#283) and (c) (#240, qualitative) hold |
-| M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); recovery and bipolar stress open |
-| M10 Scale and performance | partly | Baseline measured (#214); state-dependent per-cell hazards O(K) per event by default; composition–rejection over static temperature bins decided (`docs/design/m10-events.md`, #238) and built as an opt-in (#243): within 20 % of its 1e3 cost to 1e6 cells, 1.8–2.0× at 1e7; memory 2–3× estimate (#239) |
+| M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); clause (c) open by operator ruling until Rosenbaum 1993 and Nafría 1996 are read (#289); recovery alone shortens lifetime and bipolar is shorter under McPherson 2023 Eq. (11) as printed (#259) |
+| M10 Scale and performance | partly | Baseline measured (#214); operator ruling 2026-11-08 keeps clause (a) at 1.00 ± 0.05, the proposed restatement is not accepted, follow-up #317; state-dependent per-cell hazards O(K) per event by default; composition–rejection over static temperature bins decided (`docs/design/m10-events.md`, #238) and built as an opt-in (#243): within 20 % of its 1e3 cost to 1e6 cells, 1.8–2.0× at 1e7; memory 2–3× estimate (#239) |
 | M11 Calibration and inference | partly | Clause (a) holds on cells with ≥ 30 failures (#215); small-sample shortfall (#237); clause (b) met on synthetic data (#236); calibration (c) open, first slice on synthetic data (#261) |
 
 **Order.** M6 starts now on the modules that are stable (M1, M2, M4) and
@@ -233,16 +233,16 @@ one without bumping it.
 (`schema_version = 1`) TOML input with percolation and Weibull sections
 (#211) and rate-law, stress, integrator and 1-D stack sections (#216),
 and writes JSON and CSV, bit-identical to the library on 1, 2 and 8
-threads ([`design/m6-cli.md`](design/m6-cli.md)). Open: sections for the
-M8 stack Monte Carlo and M9 pulsed stress (#241), Python bindings, the
-validation report for M8–M11 and the release workflow.
+threads ([`design/m6-cli.md`](design/m6-cli.md)), with the M8 stack Monte
+Carlo and M9 pulsed stress sections (#241, closed). Python bindings are in
+(#281; wheels and publishing not yet). Open: the release workflow (#318).
 `frenkel-cli validate` writes one Markdown or JSON validation report at a
 CI-sized budget (`frenkel::validation_report`): the M1 column-model bounds,
 the M2 rate-law comparison, the M3 edge localisation, the M4 quantum point
 contact, the M5 published trends (direction only, so each row says so) and the
 M7 radial check, each row with its clause, observed value, reference,
 tolerance, verdict and provenance row, bit-identical on 1, 2 and 8 threads.
-M8, M9, M10 and M11 add their rows when they next change (#263 follow-ups).
+The report also carries the M8, M9, M10 and M11 rows (#294, #295, #299, #301, #302).
 
 ## M7 — Field-driven growth of the breakdown path
 
@@ -436,6 +436,12 @@ effect is negative. Bipolar stress does
 reversed field raises the recovery barrier), so that half of the clause is
 reported as a negative result, not met. Bit-identical on 1, 2 and 8 threads.
 
+**Status, clause (c) (operator ruling 2026-11-08): open.** Clauses (a) and
+(b) hold. Clause (c) stays open until Rosenbaum 1993 and Nafría 1996 are read
+(#289). Until then: recovery alone shortens the lifetime, and bipolar stress is
+shorter under McPherson 2023 Eq. (11) as printed. Trapped-charge feedback is
+out of scope for now (#285, below).
+
 **Status (issue #285): trapped-charge feedback, out of scope for now.**
 [`design/m9-trapped-charge.md`](design/m9-trapped-charge.md) derives that a
 trapped charge shifts the local field by an amount independent of the applied
@@ -505,7 +511,9 @@ access over a working set 4.6 times the L3; a dense node array does not
 improve the slope (1.192 projected, 1.184 measured), so no code changed.
 Near-linear scaling is not reachable bit-identically; the report proposes
 restating clause (a) as at most 1.3 us per defect (slope at most 1.25).
-The clause text is unchanged until that is accepted. Clause (c) holds on the shared clock (0.7 to
+Operator ruling 2026-11-08: that restatement is not accepted, clause (a) stays
+at 1.00 ± 0.05, and the follow-up is #317; the proposal above is kept as
+history. Clause (c) holds on the shared clock (0.7 to
 1.9 us per event over four decades of `K`) but not on the default
 state-dependent per-cell path, which is O(K) per event (#238). The
 opt-in binned selection for that case (#243,
