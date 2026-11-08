@@ -27,7 +27,7 @@ use std::f64::consts::PI;
 use std::fmt::{self, Write as _};
 
 use crate::comparison::{
-    compare, local_log_slope, table, AnchoredLaws, Law, ANCHOR_SLOPE, ORDER_TOL, SLOPE_TOL,
+    self, compare, local_log_slope, table, AnchoredLaws, Law, ANCHOR_SLOPE, ORDER_TOL, SLOPE_TOL,
     STRESS_VOLTAGES,
 };
 use crate::conduction::qpc::{
@@ -38,7 +38,13 @@ use crate::constants::{ELEMENTARY_CHARGE, HBAR};
 use crate::dbm_stats::Z_95;
 use crate::dbm_validation::{self, D_DLA, RADIAL_CI, RADIAL_CI_MAX_SE};
 use crate::edge_validation as edge;
+use crate::integrator_validation as integ;
 use crate::parameter::{Parameter, Source};
+use crate::pulsed_validation as pulsed;
+use crate::rating::{rate, Rating, Request, TEST_HYDROGEN_REL_TOL, TEST_REFERENCE, TEST_REL_TOL};
+use crate::stack_validation as stack;
+use crate::stats::weibull_coverage::{cells, nominal_standard_error, run_cell, Scheme, PASS_HIGH};
+use crate::stress::schedule::Schedule;
 use crate::trend_validation as trend;
 use crate::validation::{self, grid, sweep, SWEEP_SAMPLES, SWEEP_SEED};
 
@@ -175,13 +181,21 @@ pub const M1_CI_LAYERS: [u32; 4] = [1, 2, 5, 10];
 const M1_KEY: &str = "Validation sweep geometry and seed";
 const M2_ANCHOR_KEY: &str = "`comparison::ANCHOR_SLOPE`";
 const M2_TIE_KEY: &str = "`comparison::SLOPE_STEP` and `TIE_REL_TOL`";
+const M2_RATING_KEY: &str = "`rating` test inputs";
+const M11_KEY: &str = "`weibull_coverage` inputs (#215)";
 const M7_DLA_KEY: &str = "`dbm_validation::D_DLA` and `D_DLA_UNCERTAINTY`";
 const M7_INPUTS_KEY: &str = "`dbm_validation` inputs (#64)";
 const M3_KEY: &str = "M3 edge localisation inputs";
 const M4_G0_KEY: &str = "`conduction::qpc::CONDUCTANCE_QUANTUM`";
 const M4_MODES_KEY: &str = "QPC mode count `N`";
 const M5_KAPPA_KEY: &str = "M5 trend: growth rate against film thermal conductivity";
+const M9_DUTY_KEY: &str = "`PulsedStress` duty-cycle test inputs (#213)";
+const M9_FREQ_KEY: &str = "Frequency-term test inputs (#235)";
+const M10_BINNED_KEY: &str = "M10 integrator validation inputs";
+const M10_ONE_LAYER_KEY: &str = "M10 one-layer exponential inputs";
 const M5_RISE_KEY: &str = "M5 trend: growth rate against spot temperature and spot voltage";
+const M8_STACK_KEY: &str = "`stack` test inputs (#212)";
+const M8_DIVIDER_KEY: &str = "M3 multi-electrode stack test inputs";
 
 #[allow(clippy::cast_precision_loss)]
 fn count(n: usize) -> f64 {
@@ -313,6 +327,83 @@ fn m2(out: &mut Vec<Check>) {
         rule: Rule::AtMost,
         provenance: M2_TIE_KEY,
     });
+}
+
+/// Replicates per cell of the reduced M11 coverage run.
+pub const M11_CI_REPLICATES: u32 = 300;
+
+/// Multiple of [`nominal_standard_error`] added to the pass band by the
+/// reduced M11 run (the `2 sigma` convention of the M7 row).
+pub const M11_CI_SIGMAS: f64 = 2.0;
+
+fn rating_bias(r: &[Rating; 4], law: Law) -> f64 {
+    r.iter()
+        .find(|x| x.law == law)
+        .and_then(|x| x.limit.peak_bias())
+        .unwrap_or(f64::NAN)
+}
+
+/// M2 rating: the voltage rating inverts `t_BD(V)` in closed form
+/// (`docs/reports/m2-rating.md`). Calls [`rate`].
+fn m2_rating(out: &mut Vec<Check>) -> Result<(), ReportError> {
+    let reference = TEST_REFERENCE;
+    let request = |schedule: &Schedule, area: f64, fraction: f64, beta: f64| {
+        rate(&Request {
+            oxide_thickness: comparison::OXIDE_THICKNESS.value(),
+            temperature: comparison::TEMPERATURE.value(),
+            area,
+            fraction,
+            beta,
+            schedule,
+            reference,
+        })
+        .map_err(|e| lib_err("M2 rating", e))
+    };
+    // The reference reproduces itself.
+    let hold = Schedule::constant_voltage(reference.voltage, reference.time)
+        .map_err(|e| lib_err("M2 rating schedule", e))?;
+    let own = request(&hold, reference.area, reference.fraction, 1.7)?;
+    out.push(Check {
+        id: "m2.rating_reference_reproduces",
+        milestone: "M2",
+        clause: "rating the reference stress at the reference area and failure fraction returns the reference voltage for every law (largest relative deviation)",
+        observed: Law::ALL
+            .iter()
+            .map(|&l| (rating_bias(&own, l) / reference.voltage - 1.0).abs())
+            .fold(0.0, f64::max),
+        reference: 0.0,
+        tolerance: TEST_REL_TOL,
+        rule: Rule::AtMost,
+        provenance: M2_RATING_KEY,
+    });
+    // Power-law closed form: V = V_ref (Gamma_F / (lambda_ref t))^(1/n).
+    let (area, fraction, beta, t) = (1.0e-8, 1.0e-6, 1.7, 1.0e5);
+    let s = Schedule::constant_voltage(1.0, t).map_err(|e| lib_err("M2 rating schedule", e))?;
+    let r = request(&s, area, fraction, beta)?;
+    let q = (reference.area / area).powf(1.0 / beta)
+        * ((-(-fraction).ln_1p()) / (-(-reference.fraction).ln_1p())).powf(1.0 / beta);
+    let closed = reference.voltage * (q * reference.time / t).powf(1.0 / ANCHOR_SLOPE.value());
+    out.push(Check {
+        id: "m2.rating_power_law_closed_form",
+        milestone: "M2",
+        clause: "the power-law rating equals the closed-form inversion with Weibull area and failure-fraction scaling (relative deviation, 1e-8 m^2, F = 1e-6, beta = 1.7, 1e5 s)",
+        observed: (rating_bias(&r, Law::PowerLaw) / closed - 1.0).abs(),
+        reference: 0.0,
+        tolerance: TEST_REL_TOL,
+        rule: Rule::AtMost,
+        provenance: M2_RATING_KEY,
+    });
+    out.push(Check {
+        id: "m2.rating_hydrogen_closed_form",
+        milestone: "M2",
+        clause: "the hydrogen-release rating equals the power-law closed form at the same case (relative deviation)",
+        observed: (rating_bias(&r, Law::HydrogenRelease) / closed - 1.0).abs(),
+        reference: 0.0,
+        tolerance: TEST_HYDROGEN_REL_TOL,
+        rule: Rule::AtMost,
+        provenance: M2_RATING_KEY,
+    });
+    Ok(())
 }
 
 /// M3: on a geometry with an edge, the first defects shift toward the
@@ -464,6 +555,175 @@ fn m5(out: &mut Vec<Check>) -> Result<(), ReportError> {
     Ok(())
 }
 
+/// M8: the gate stacks. Calls [`stack::bilayer_result`],
+/// [`stack::interlayer_result`], [`stack::floating_plate_divider_error`] and
+/// [`stack::determinism_differences`]. Every input and reference is
+/// `assumed` (illustrative test inputs; the references are computed from
+/// derivations, not from data), and the clause (c) rows are direction only.
+fn m8(out: &mut Vec<Check>) -> Result<(), ReportError> {
+    let se = |what: &'static str| move |e: stack::StackCheckError| lib_err(what, e.0);
+    let b = stack::bilayer_result().map_err(se("M8 bilayer"))?;
+    out.push(Check {
+        id: "m8.stack_survival_product_rule",
+        milestone: "M8",
+        clause: "the survival of a two-layer stack is the product of the layer survivals (weakest link, docs/design/m8-stacks.md section 3; a textbook result, inputs and the stub rate law assumed): largest |z| over seven quantiles, in standard errors",
+        observed: b.max_z,
+        reference: 0.0,
+        tolerance: stack::Z_MAX,
+        rule: Rule::AtMost,
+        provenance: M8_STACK_KEY,
+    });
+    out.push(Check {
+        id: "m8.stack_weibull_curvature",
+        milestone: "M8",
+        clause: "the Weibull plot of the two-layer stack is curved as the product rule says (assumed inputs): the slope rise from the 2-20 % to the 80-98 % failures, measured and predicted, exceeds its floor (floor minus the smaller rise)",
+        observed: stack::CURVATURE_MIN - b.slope_rise.min(b.predicted_slope_rise),
+        reference: 0.0,
+        tolerance: 0.0,
+        rule: Rule::AtMost,
+        provenance: M8_STACK_KEY,
+    });
+    out.push(Check {
+        id: "m8.stack_weibull_slope",
+        milestone: "M8",
+        clause: "the measured Weibull plot slopes of the two-layer stack agree with the product-rule prediction (assumed inputs): larger of the low-range and high-range differences",
+        observed: b.slope_gap,
+        reference: 0.0,
+        tolerance: stack::SLOPE_TOL,
+        rule: Rule::AtMost,
+        provenance: M8_STACK_KEY,
+    });
+    let i = stack::interlayer_result().map_err(se("M8 interlayer"))?;
+    out.push(Check {
+        id: "m8.interlayer_monotone",
+        milestone: "M8",
+        clause: "direction only (clause (c), docs/design/m8-stacks.md section 6; assumed inputs, no published number): a sample that breaks down in the thin layer stays there as its permittivity falls (samples that leave it, exact)",
+        observed: count(i.monotone_violations),
+        reference: 0.0,
+        tolerance: 0.0,
+        rule: Rule::AtMost,
+        provenance: M8_STACK_KEY,
+    });
+    out.push(Check {
+        id: "m8.interlayer_fraction_rises",
+        milestone: "M8",
+        clause: "direction only (clause (c), docs/design/m8-stacks.md section 6; assumed inputs, no published number): the thin-layer share of breakdowns rises as its permittivity falls, the ends of the sweep differing by more than a floor in standard errors (floor minus the rise)",
+        observed: stack::RISE_Z_MIN - i.rise_z,
+        reference: 0.0,
+        tolerance: 0.0,
+        rule: Rule::AtMost,
+        provenance: M8_STACK_KEY,
+    });
+    out.push(Check {
+        id: "m8.floating_plate_divider",
+        milestone: "M8",
+        clause: "a neutral floating plate in a four-layer stack sits at the series capacitor divider V c_top / (c_top + c_bot) (docs/design/m3-fields.md; assumed inputs, the reference is computed in the check): relative difference",
+        observed: stack::floating_plate_divider_error().map_err(se("M8 floating plate"))?,
+        reference: 0.0,
+        tolerance: stack::DIVIDER_TOL,
+        rule: Rule::AtMost,
+        provenance: M8_DIVIDER_KEY,
+    });
+    out.push(Check {
+        id: "m8.stack_thread_determinism",
+        milestone: "M8",
+        clause: "the stack samples (t_BD, first layer, each layer's t_BD) have the same bits on 1, 2 and 8 threads (assumed inputs; samples that differ, exact)",
+        observed: count(stack::determinism_differences().map_err(se("M8 determinism"))?),
+        reference: 0.0,
+        tolerance: 0.0,
+        rule: Rule::Within,
+        provenance: M8_STACK_KEY,
+    });
+    Ok(())
+}
+
+/// M9: the unipolar pulsed stress. Calls [`pulsed::duty_factor_worst`],
+/// [`pulsed::code_ratio_error`], [`pulsed::eq20_slope_vs_fig19`] and
+/// [`pulsed::eq20_slope_vs_stated`]. The Monte Carlo slope test of the
+/// frequency term (8 runs of 400 samples) is not part of the CI report.
+fn m9(out: &mut Vec<Check>) -> Result<(), ReportError> {
+    let pe = |what: &'static str| move |err: pulsed::PulsedError| lib_err(what, err);
+    out.push(Check {
+        id: "m9.duty_cycle_factor",
+        milestone: "M9",
+        clause: "the duty-cycle factor t_BD = t_DC / D, the first factor of McPherson 2023, Eq. (20): the worst over duties 0.1 to 0.9 of (|D mean(t_pulsed) - mean(t_DC)| - D (1 - D) P) / SE, in standard errors of the difference; stress values and sample count assumed",
+        observed: pulsed::duty_factor_worst().map_err(pe("M9 duty-cycle factor"))?,
+        reference: 0.0,
+        tolerance: pulsed::Z,
+        rule: Rule::AtMost,
+        provenance: M9_DUTY_KEY,
+    });
+    out.push(Check {
+        id: "m9.frequency_code_ratio",
+        milestone: "M9",
+        clause: "the lifetime ratio t(f) / t(f0) the code gives for the frequency term equals McPherson 2023, Eq. (20)'s exponential, coded independently (worst relative difference over 6 to 12 MV/cm and 1 kHz to 1 GHz); an implementation check, the exponent n is calibrated at second hand",
+        observed: pulsed::code_ratio_error().map_err(pe("M9 code ratio"))?,
+        reference: 0.0,
+        tolerance: pulsed::CODE_RATIO_TOL,
+        rule: Rule::AtMost,
+        provenance: M9_FREQ_KEY,
+    });
+    out.push(Check {
+        id: "m9.eq20_slope_vs_fig19",
+        milestone: "M9",
+        clause: "Eq. (20)'s log-log slope from 1 kHz to 1 GHz is within 0.01 of McPherson 2023, Fig. 19's m = 0.14, 0.19, 0.24, 0.29 at 6, 8, 10, 12 MV/cm (worst difference); the Fig. 19 values are read from a figure [read]",
+        observed: pulsed::eq20_slope_vs_fig19(),
+        reference: 0.0,
+        tolerance: pulsed::FIG19_TOL,
+        rule: Rule::AtMost,
+        provenance: M9_FREQ_KEY,
+    });
+    out.push(Check {
+        id: "m9.eq20_slope_vs_stated",
+        milestone: "M9",
+        clause: "Eq. (20)'s slopes computed from the formula agree with the hand-computed values 0.148, 0.197, 0.247, 0.296 (worst difference); the stated values are derived, not read from the paper",
+        observed: pulsed::eq20_slope_vs_stated(),
+        reference: 0.0,
+        tolerance: pulsed::EQ20_TOL,
+        rule: Rule::AtMost,
+        provenance: M9_FREQ_KEY,
+    });
+    Ok(())
+}
+
+/// M11: coverage of the Weibull confidence bounds
+/// (`docs/reports/m11-coverage.md`). Calls [`run_cell`] on the complete-sample
+/// cells at the largest sample size with [`M11_CI_REPLICATES`] replicates; the
+/// full study (42 cells x 1000 replicates, about 45 s of CPU) is not run.
+fn m11(out: &mut Vec<Check>) {
+    let results: Vec<_> = cells()
+        .iter()
+        .filter(|c| matches!(c.scheme, Scheme::Complete) && c.n == 100)
+        .map(|c| run_cell(c, M11_CI_REPLICATES))
+        .collect();
+    let nominal = crate::stats::weibull::CONFIDENCE_LEVEL;
+    out.push(Check {
+        id: "m11.complete_sample_coverage",
+        milestone: "M11",
+        clause: "the 95 % bounds of complete samples at n = 100 cover the true beta and eta within the pass band plus 2 Monte Carlo standard errors of the reduced run (largest coverage deviation); the reduced run is a regression check on the pipeline, and the 8 failing cells of the full study stay in docs/reports/m11-coverage.md",
+        observed: results
+            .iter()
+            .flat_map(|r| [r.coverage_beta(), r.coverage_eta()])
+            .map(|c| (c - nominal).abs())
+            .fold(0.0, f64::max),
+        reference: 0.0,
+        tolerance: (PASS_HIGH - nominal)
+            + M11_CI_SIGMAS * nominal_standard_error(M11_CI_REPLICATES),
+        rule: Rule::AtMost,
+        provenance: M11_KEY,
+    });
+    out.push(Check {
+        id: "m11.no_fit_errors",
+        milestone: "M11",
+        clause: "no replicate of the reduced complete-sample run fails to fit, so no replicate is counted as not covering (fit errors)",
+        observed: count(results.iter().map(|r| r.fit_errors() as usize).sum()),
+        reference: 0.0,
+        tolerance: 0.0,
+        rule: Rule::AtMost,
+        provenance: M11_KEY,
+    });
+}
+
 /// M7: the radial DBM at `eta = 1` against the fractal dimension of 2-D DLA.
 /// Calls [`dbm_validation::run_radial`] on [`RADIAL_CI`].
 fn m7(out: &mut Vec<Check>) -> Result<(), ReportError> {
@@ -504,6 +764,61 @@ fn m7(out: &mut Vec<Check>) -> Result<(), ReportError> {
     Ok(())
 }
 
+/// M10: the binned event selection and the exponential first-passage
+/// statistics of the time integrator. Calls
+/// [`integ::FirstEvents::run`], [`integ::binned_vs_per_cell_ks`] and
+/// [`integ::one_layer_exponential_z`]. Each observed value is the test
+/// statistic the milestone's tests assert, the reference is 0 and the
+/// tolerance is the critical value the tests use at `alpha` = 0.001. The
+/// inputs are assumed round numbers; the references are textbook
+/// distributions, not data.
+fn m10(out: &mut Vec<Check>) -> Result<(), ReportError> {
+    let first = integ::FirstEvents::run().map_err(|e| lib_err("M10 first events", e))?;
+    out.push(Check {
+        id: "m10.binned_first_event_mean_time",
+        milestone: "M10",
+        clause: "the mean first-event time of the binned selection equals 1 / sum r (|z| of the sample mean, 20000 samples; Exp(sum r) has a standard deviation equal to its mean), two-sided at alpha = 0.001",
+        observed: first.mean_time_z().abs(),
+        reference: 0.0,
+        tolerance: integ::Z_CRITICAL,
+        rule: Rule::AtMost,
+        provenance: M10_BINNED_KEY,
+    });
+    out.push(Check {
+        id: "m10.binned_first_event_cells",
+        milestone: "M10",
+        clause: "the cell that fires first under the binned selection has probability r_i / sum r (chi-square of the cell counts, 7 degrees of freedom, 20000 samples), alpha = 0.001",
+        observed: first.chi_square(),
+        reference: 0.0,
+        tolerance: integ::CHI_SQUARE_7_CRITICAL,
+        rule: Rule::AtMost,
+        provenance: M10_BINNED_KEY,
+    });
+    out.push(Check {
+        id: "m10.binned_vs_per_cell_ks",
+        milestone: "M10",
+        clause: "t_BD and Q_BD of the binned selection follow the per-cell-hazard distribution (larger of the two two-sample Kolmogorov-Smirnov statistics, 6 x 6 x 4 cells, 3000 samples on each path, disjoint seeds), alpha = 0.001",
+        observed: integ::binned_vs_per_cell_ks().map_err(|e| lib_err("M10 KS case", e))?,
+        reference: 0.0,
+        tolerance: integ::ks_critical(integ::KS_SAMPLES),
+        rule: Rule::AtMost,
+        provenance: M10_BINNED_KEY,
+    });
+    out.push(Check {
+        id: "m10.one_layer_exponential",
+        milestone: "M10",
+        clause: "with one layer of constant-rate cells the first defect breaks down, so t_BD is exponential with mean 1 / (K lambda) (|z| of the sample mean, 8 x 8 x 1 cells, 4000 samples)",
+        observed: integ::one_layer_exponential_z()
+            .map_err(|e| lib_err("M10 one-layer case", e))?
+            .abs(),
+        reference: 0.0,
+        tolerance: integ::ONE_LAYER_Z_CRITICAL,
+        rule: Rule::AtMost,
+        provenance: M10_ONE_LAYER_KEY,
+    });
+    Ok(())
+}
+
 /// Runs every check of the registry at `budget`, in milestone order.
 ///
 /// # Errors
@@ -515,16 +830,21 @@ pub fn checks(budget: Budget) -> Result<Vec<Check>, ReportError> {
     let mut out = Vec::new();
     m1(&mut out)?;
     m2(&mut out);
+    m2_rating(&mut out)?;
     m3(&mut out)?;
     m4(&mut out)?;
     m5(&mut out)?;
     m7(&mut out)?;
+    m8(&mut out)?;
+    m9(&mut out)?;
+    m10(&mut out)?;
+    m11(&mut out);
     Ok(out)
 }
 
 /// The milestones with no row in the report yet. Each adds its rows when it
 /// next changes.
-pub const NOT_COVERED: [&str; 4] = ["M8", "M9", "M10", "M11"];
+pub const NOT_COVERED: [&str; 0] = [];
 
 /// What a provenance row says about its own standing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -622,7 +942,11 @@ pub fn render_markdown(checks: &[Check], budget: Budget, provenance_md: &str) ->
         s,
         "\nA PASS on a row whose standing is `assumed` or `unchecked` is a pass of the \
          check, not of its reference. Not covered yet: {}.",
-        NOT_COVERED.join(", ")
+        if NOT_COVERED.is_empty() {
+            "none".to_owned()
+        } else {
+            NOT_COVERED.join(", ")
+        }
     )
     .unwrap();
     s
@@ -758,7 +1082,8 @@ mod tests {
         }];
         let md = render_markdown(&c, Budget::Ci, MD);
         assert!(md.contains("| PASS | `b` (assumed) |"), "{md}");
-        assert!(md.contains("Not covered yet: M8,"));
+        assert!(md.contains("Not covered yet: none."));
+        assert!(!md.contains("M11,") && !md.contains("M11\n"));
         let js = render_json(&c, Budget::Ci, MD);
         assert!(js.contains("\"standing\": \"assumed\""), "{js}");
     }

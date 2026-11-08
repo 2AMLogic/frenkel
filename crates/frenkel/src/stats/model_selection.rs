@@ -51,9 +51,16 @@
 //! and `n` the number of observations **including censored ones**. The
 //! formulas are standard \[textbook\]; the sources are Akaike, *IEEE Trans.
 //! Autom. Control* 19, 716 (1974) (**\[abstract\]**) and Schwarz, *Ann. Stat.*
-//! 6, 461 (1978), doi:10.1214/aos/1176344136 (**\[unchecked\]**: the full text
-//! could not be fetched when this was written, so it is not marked read; no
-//! equation here is taken from it). The lower value wins.
+//! 6, 461 (1978), doi:10.1214/aos/1176344136 (**\[read\]**). Schwarz (p. 461)
+//! chooses the model with the largest `ln M_j - (1/2) k_j ln n`, `M_j` being
+//! the maximised likelihood and `k_j` the dimension of model `j`; times `-2`
+//! that is `BIC = k ln n - 2 ln L`, the form used here. The lower value wins.
+//!
+//! **The convention for `n` is an assumption beyond Schwarz.** His result is
+//! for independent, identically distributed observations from an
+//! exponential-family density (pp. 461-462) and says nothing about censored
+//! data, or about whether `n` should count all units or only failures. Taking
+//! `n` as all observations is this module's choice, not the paper's.
 //!
 //! **In this design AIC and BIC rank the candidates identically.** Every
 //! candidate has the same `k` and the same `n`, so the two criteria differ from
@@ -90,7 +97,7 @@
 use std::fmt::Write as _;
 
 use crate::comparison::{drive, AnchoredLaws, Law, OXIDE_THICKNESS};
-use crate::numerics::{bisect, RootError};
+use crate::numerics::{bisect, expand_bracket, saturate_inf, RootError};
 use crate::rng::{run_samples, stream, uniform};
 
 /// Study seed ("MODELSEL" in ASCII bytes).
@@ -292,16 +299,6 @@ fn prepare(samples: &[f64], censored: &[bool], covariate: &[f64]) -> Result<Prep
     })
 }
 
-fn clamp(v: f64) -> f64 {
-    if v == f64::INFINITY {
-        f64::MAX
-    } else if v == f64::NEG_INFINITY {
-        -f64::MAX
-    } else {
-        v
-    }
-}
-
 /// `A_j(β) = Σ exp(β d_i)`, `B_j(β) = Σ d_i exp(β d_i)` per level.
 fn level_sums(p: &Prepared, beta: f64) -> Vec<(f64, f64)> {
     p.levels
@@ -399,11 +396,11 @@ fn solve_slope(p: &Prepared, sums: &[(f64, f64)]) -> Result<(f64, f64, f64), Fit
 /// [`FitError`]: invalid input, a level with no failure, no finite maximum.
 pub fn fit(samples: &[f64], censored: &[bool], covariate: &[f64]) -> Result<StressFit, FitError> {
     let p = prepare(samples, censored, covariate)?;
-    let score = |t: f64| -> f64 {
+    let mut score = |t: f64| -> f64 {
         let beta = t.exp();
         let sums = level_sums(&p, beta);
         match solve_slope(&p, &sums) {
-            Ok((_, _, q)) => clamp(p.r / beta + p.sum_fail_d - p.r * q),
+            Ok((_, _, q)) => saturate_inf(p.r / beta + p.sum_fail_d - p.r * q),
             Err(_) => f64::NAN,
         }
     };
@@ -416,24 +413,9 @@ pub fn fit(samples: &[f64], censored: &[bool], covariate: &[f64]) -> Result<Stre
     } else {
         // Decreasing in ln β: walk up if positive, down if negative.
         let dir = if g0 > 0.0 { 1.0 } else { -1.0 };
-        let mut prev = 0.0_f64;
-        let mut step = 1.0_f64;
-        loop {
-            let span = step.min(MAX_SPAN);
-            let t = dir * span;
-            let v = score(t);
-            if v.is_nan() {
-                return Err(FitError::Degenerate);
-            }
-            if (v > 0.0) != (g0 > 0.0) || v == 0.0 {
-                break bisect(score, prev.min(t), prev.max(t), TOL_BETA, MAX_ITER)?;
-            }
-            if span >= MAX_SPAN {
-                return Err(FitError::Degenerate);
-            }
-            prev = t;
-            step *= 2.0;
-        }
+        let (a, b) = expand_bracket(&mut score, 0.0, g0 > 0.0, dir, 1.0, MAX_SPAN)
+            .ok_or(FitError::Degenerate)?;
+        bisect(score, a, b, TOL_BETA, MAX_ITER)?
     };
     let beta = t.exp();
     let sums = level_sums(&p, beta);

@@ -19,10 +19,9 @@
 mod common;
 
 use common::{lattice_with, p};
-use frenkel::constants::BOLTZMANN;
 use frenkel::integrator::{run, ConstantStress, Path, Problem, Stress};
+use frenkel::integrator_validation::thermochemical;
 use frenkel::kinetics::power_law::PowerLaw;
-use frenkel::kinetics::thermochemical_e::ThermochemicalE;
 use frenkel::kinetics::{Drive, GenerationRate};
 use frenkel::lattice::NeighbourRule;
 use frenkel::numerics::stencil::Grid;
@@ -143,19 +142,6 @@ fn weighted_next_reaction_path_is_bit_identical_on_1_2_and_8_threads() {
         });
         assert!(v.iter().all(|x| x.is_finite()));
     }
-}
-
-fn thermochemical() -> ThermochemicalE {
-    let k = BOLTZMANN.value();
-    ThermochemicalE::new(
-        p(1.0, "1/s"),
-        p(5.0e8, "V/m"),
-        p(400.0, "K"),
-        p(k * 2.0e4, "J"),
-        p(k * 1.0e-6, "C m"),
-        p(1.0, "1"),
-    )
-    .unwrap()
 }
 
 #[test]

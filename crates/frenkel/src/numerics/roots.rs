@@ -144,9 +144,85 @@ pub fn bisect_rel<F: FnMut(f64) -> f64>(
     }
 }
 
+/// Maps `±∞` to `±f64::MAX` so an overflowed but correctly signed value can
+/// still steer a bisection. NaN is passed through (and rejected by
+/// [`bisect`]).
+#[must_use]
+pub fn saturate_inf(v: f64) -> f64 {
+    if v == f64::INFINITY {
+        f64::MAX
+    } else if v == f64::NEG_INFINITY {
+        -f64::MAX
+    } else {
+        v
+    }
+}
+
+/// Walks `t` away from `t0` in direction `dir` (`±1`), doubling the step from
+/// `step0`, until `f` takes the sign opposite to `positive_at_t0` (or is
+/// exactly zero). Returns the bracket `(previous, t)`, in walk order, ready for
+/// [`bisect`]. The distance from `t0` is capped at `max_span`; `None` is
+/// returned if no sign change is found within it, or if `f` returns NaN.
+pub fn expand_bracket<F: FnMut(f64) -> f64>(
+    f: &mut F,
+    t0: f64,
+    positive_at_t0: bool,
+    dir: f64,
+    step0: f64,
+    max_span: f64,
+) -> Option<(f64, f64)> {
+    let mut prev = t0;
+    let mut step = step0;
+    loop {
+        let span = step.min(max_span);
+        let t = t0 + dir * span;
+        let v = f(t);
+        if v.is_nan() {
+            return None;
+        }
+        if (v > 0.0) != positive_at_t0 || v == 0.0 {
+            return Some((prev, t));
+        }
+        if span >= max_span {
+            return None;
+        }
+        prev = t;
+        step *= 2.0;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn expand_bracket_finds_sign_change_both_directions() {
+        let mut f = |t: f64| 5.0 - t;
+        let (a, b) = expand_bracket(&mut f, 0.0, true, 1.0, 1.0, 40.0).unwrap();
+        assert!(f(a) > 0.0 && f(b) <= 0.0, "a={a} b={b}");
+        let mut g = |t: f64| t + 5.0;
+        let (a, b) = expand_bracket(&mut g, 0.0, true, -1.0, 1.0, 40.0).unwrap();
+        assert!(g(a) > 0.0 && g(b) <= 0.0, "a={a} b={b}");
+    }
+
+    #[test]
+    fn expand_bracket_respects_cap_and_nan() {
+        let mut never = |_: f64| 1.0;
+        assert!(expand_bracket(&mut never, 0.0, true, 1.0, 1.0, 40.0).is_none());
+        let mut nan = |_: f64| f64::NAN;
+        assert!(expand_bracket(&mut nan, 0.0, true, 1.0, 1.0, 40.0).is_none());
+        // A root exactly at the cap is still found.
+        let mut at_cap = |t: f64| 40.0 - t;
+        assert!(expand_bracket(&mut at_cap, 0.0, true, 1.0, 1.0, 40.0).is_some());
+    }
+
+    #[test]
+    fn saturate_inf_maps_infinities_only() {
+        assert_eq!(saturate_inf(f64::INFINITY), f64::MAX);
+        assert_eq!(saturate_inf(f64::NEG_INFINITY), -f64::MAX);
+        assert_eq!(saturate_inf(1.5), 1.5);
+        assert!(saturate_inf(f64::NAN).is_nan());
+    }
 
     #[test]
     fn sqrt_two() {

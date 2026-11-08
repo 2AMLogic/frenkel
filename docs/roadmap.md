@@ -27,7 +27,7 @@ each milestone says which.
 | M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
 | M6 Interfaces and release | partly | CLI v1 in (#211, #216); M8/M9 sections (#241), Python bindings in (#281; wheels not yet), the M8–M11 rows of the validation report and release open |
 | M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
-| M8 Stacks and materials | partly | Clauses (a) (#212) and (c) (#240, qualitative) hold; material sets open |
+| M8 Stacks and materials | **done** | Clauses (a) (#212), (b) (#283) and (c) (#240, qualitative) hold |
 | M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); recovery and bipolar stress open |
 | M10 Scale and performance | partly | Baseline measured (#214); state-dependent per-cell hazards O(K) per event by default; composition–rejection over static temperature bins decided (`docs/design/m10-events.md`, #238) and built as an opt-in (#243): within 20 % of its 1e3 cost to 1e6 cells, 1.8–2.0× at 1e7; memory 2–3× estimate (#239) |
 | M11 Calibration and inference | partly | Clause (a) holds on cells with ≥ 30 failures (#215); small-sample shortfall (#237); clause (b) met on synthetic data (#236); calibration (c) open, first slice on synthetic data (#261) |
@@ -333,7 +333,7 @@ Breakdown of a stack, not a single film.
 - Stack fields from M3's 1-D solution feed each layer's rate law.
 - Material parameter sets for HfO2, Al2O3 and SiN (permittivity, band gap,
   band offsets, trap energies) as `Parameter`s with sources: Robertson and
-  Wallace 2015 (open), Strand et al. 2018 (open), Gritsenko 2012 (open).
+  Wallace 2015 (read), Strand et al. 2026 (read), Gritsenko 2012 (read).
   Reported values differ between papers (the size of the spread is to be
   measured from the read sources, not assumed); the sets record the
   spread, not a single pick.
@@ -357,7 +357,18 @@ silently assumed away.
 layered stacks (`stack`, composing `fields`, `integrator` and `rng`) is in, and
 the product-of-survivals check of clause (a) passes for independent cells.
 Design decisions are in [`docs/design/m8-stacks.md`](design/m8-stacks.md).
-Material parameter sets (clause b) and any CLI exposure remain open.
+Material parameter sets (clause b) were open at that point; see issue #283
+below. CLI exposure remains open.
+
+**Status (issue #283): clause (b) built.** `materials` holds the HfO2, Al2O3 and
+SiN sets as every reported value with its table, figure or page, from Robertson
+and Wallace 2015, Gritsenko 2012, Strand et al. 2026 (the 2018 paper named
+above was not the one read) and Gismatulin et al. 2021. Measured spread across
+the entries: conduction-band offset to Si 1.3 to 2.0 eV (HfO2) and 1.6 to
+2.8 eV (Al2O3); Al2O3 gap 5.6 to 8.8 eV (phase and method); SiN gap 4.5 to
+5.3 eV; trap depth 0.8 to 3.5 eV (HfO2). No source read gives an electron mass
+for HfO2 or Al2O3, so none is stored. Values are not yet wired into any
+model.
 
 **Status (issue #240): clause (c) shown, qualitatively.** Lowering the
 relative permittivity of a one-cell layer in the interlayer's place, through
@@ -526,7 +537,7 @@ uncertainty.
   [`reports/m11-coverage.md`](reports/m11-coverage.md); it feeds "Done when"
   (a) and is not a replacement for it.
 - Model selection among the M2 laws by AIC and BIC (Akaike 1974,
-  [abstract]; Schwarz 1978, open), reporting where the data cannot tell
+  [abstract]; Schwarz 1978, [read]), reporting where the data cannot tell
   the laws apart, which Wu and Suñé's comparisons warn of (2009,
   [unchecked]).
 - Bayesian calibration of a kinetic parameter, starting with `λ_ref`, with
@@ -568,7 +579,8 @@ be told apart, apart from a weak E against 1/E signal at 100 per level (0.56
 against 0.38). AIC and BIC give the same picks, because every candidate has
 three parameters. Hydrogen release and the power law have one `η(V)` curve
 with the constant current exponent of `comparison.rs`, so they are one class
-and are tied by construction. Schwarz 1978 is still not read.
+and are tied by construction. Schwarz 1978 is [read]; it does not cover censored data, so
+the study's `n` (all observations) is an assumption beyond it.
 
 Calibration (c) is **open**; its first
 slice (#261, [`design/m11-calibration.md`](design/m11-calibration.md)) shows the method on synthetic
@@ -630,12 +642,13 @@ entry can become [read].
   doi:10.1109/IEDM.2008.4796816. Open.
 - J. Robertson and R. M. Wallace, "High-K materials and metal gates for
   CMOS applications," *Mater. Sci. Eng. R* 88, 1 (2015).
-  doi:10.1016/j.mser.2014.11.001. Open.
-- J. Strand et al., "Intrinsic charge trapping in amorphous oxide films:
-  status and challenges," *J. Phys.: Condens. Matter* 30, 233001 (2018).
-  doi:10.1088/1361-648X/aac005. Open.
+  doi:10.1016/j.mser.2014.11.001. Read (issue #283).
+- J. Strand et al., *Adv. Funct. Mater.* 36 (2026).
+  doi:10.1002/adfm.202526647. Read (issue #283). The 2018 *J. Phys.:
+  Condens. Matter* 30, 233001 paper once named here was not the one read.
 - V. A. Gritsenko, "Electronic structure of silicon nitride,"
-  *Phys.-Usp.* 55, 498 (2012). doi:10.3367/UFNe.0182.201205d.0531. Open.
+  *Phys.-Usp.* 55, 498 (2012). doi:10.3367/UFNe.0182.201205d.0531. Read
+  (issue #283).
 - J. W. McPherson, "Physical model for the frequency dependence of
   time-dependent dielectric breakdown (TDDB)," *AIP Advances* 13, 055217
   (2023). doi:10.1063/5.0150268. Open, CC BY. [read]: all 11 pages, for
@@ -672,7 +685,9 @@ entry can become [read].
   *IEEE Trans. Autom. Control* 19, 716 (1974).
   doi:10.1109/TAC.1974.1100705.
 - G. Schwarz, "Estimating the dimension of a model," *Ann. Stat.* 6, 461
-  (1978). doi:10.1214/aos/1176344136. Open.
+  (1978). doi:10.1214/aos/1176344136. [read] (pp. 461-464). It treats i.i.d.
+  observations only; the censored-data convention for `n` is an assumption
+  beyond the paper.
 - E. Y. Wu and J. Suñé, "On voltage acceleration models of time to
   breakdown — Part I and Part II," *IEEE Trans. Electron Devices* (2009).
   doi:10.1109/TED.2009.2021721, doi:10.1109/TED.2009.2021725.

@@ -19,12 +19,11 @@ mod common;
 use common::{lattice_with, p};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use frenkel::constants::BOLTZMANN;
 use frenkel::integrator::{
     run, run_sample_with_events, ConstantStress, Event, IntegratorError, JouleFeedback, Path,
     Problem, SampleResult, StressFailure,
 };
-use frenkel::kinetics::thermochemical_e::ThermochemicalE;
+use frenkel::integrator_validation::thermochemical as law;
 use frenkel::kinetics::Drive;
 use frenkel::lattice::NeighbourRule;
 use frenkel::numerics::stencil::Grid;
@@ -107,19 +106,6 @@ impl JouleFeedback for Joule {
         out.copy_from_slice(&self.field(defects));
         Ok(())
     }
-}
-
-fn law() -> ThermochemicalE {
-    let k = BOLTZMANN.value();
-    ThermochemicalE::new(
-        p(1.0, "1/s"),
-        p(5.0e8, "V/m"),
-        p(400.0, "K"),
-        p(k * 2.0e4, "J"),
-        p(k * 1.0e-6, "C m"),
-        p(1.0, "1"),
-    )
-    .unwrap()
 }
 
 fn stress() -> ConstantStress {

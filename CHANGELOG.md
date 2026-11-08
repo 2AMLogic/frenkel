@@ -10,6 +10,10 @@ All notable changes to this project are recorded here. The format follows
 - `crates/frenkel-py` (#281, M6): Python bindings, `frenkel.run(input,
   threads=None)`, over `frenkel-cli`'s input and run modules (pyo3, maturin).
   New `frenkel_cli::run::run_text_threads`, the pool logic formerly in `main.rs`.
+- `frenkel::materials` (#283, M8 clause b): HfO2, Al2O3 and SiN sets that keep
+  every value the read sources report (permittivity, band gap, band offsets to
+  Si, electron mass, trap depth) with its table or page, so the spread between
+  sources is data. Provenance rows in `docs/data-provenance.md`.
 - `frenkel-cli validate` rows for M3 (edge localisation), M4 (quantum point
   contact conductance quantum and zero-bias conductance) and M5 (published
   trends, direction only and marked so in the row). The M3 case moved to
@@ -111,6 +115,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- `rating` takes the integrator's `QUADRATURE_ORDER` and `QUADRATURE_PANELS` (#280) instead of its own `rating::QUADRATURE_ORDER` and `rating::SUBDIVISIONS`, which are removed. The quadrature-path `Γ` uses 8 panels per segment, not 16, so it changes in the last digits; agreement with the power-law closed form stays within 1e-9.
 - The typeset check of Palumbo et al. 2014, Eq. (3), is done (#119): it agrees
   with `GrowthLaw::alpha` term by term, so the code is unchanged. The
   provenance rows, the `growth.rs` module doc and the design note record the

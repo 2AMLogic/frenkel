@@ -15,16 +15,16 @@
 
 mod common;
 
-use common::{lattice_with, p, result_bits};
+use common::{lattice_with, result_bits};
 use frenkel::constants::BOLTZMANN;
 use frenkel::integrator::{
     run, run_sample, run_sample_with_events, variate, ConstantStress, IntegratorError, Path,
     Problem, Stress, BOUND_BINS, CUMULATIVE_REL_TOL,
 };
+use frenkel::integrator_validation::{hot_spot, thermochemical, TestLaw};
 use frenkel::kinetics::hydrogen_release::HydrogenRelease;
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::power_law::PowerLaw;
-use frenkel::kinetics::thermochemical_e::ThermochemicalE;
 use frenkel::kinetics::{Drive, GenerationRate, Quantity, TemperatureScaling};
 use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::percolation::Detector;
@@ -36,38 +36,8 @@ const A0: f64 = 0.5e-9;
 const T_REF: f64 = 400.0;
 const SEED: u64 = 31;
 
-/// A hot spot in the middle of the lattice: `T = T_REF − 20 + 90 / (1 + r²)`
-/// with `r` the distance from the centre in cells, so the field spans
-/// 380 K to 470 K and some cells are colder than the reference.
-fn hot_spot(l: &Lattice) -> Vec<f64> {
-    let (nx, ny, nz) = l.dims();
-    let centre = |n: u32| f64::from(n - 1) / 2.0;
-    (0..l.cell_count())
-        .map(|c| {
-            let (x, y, z) = l.coords(c);
-            let r2 = (f64::from(x) - centre(nx)).powi(2)
-                + (f64::from(y) - centre(ny)).powi(2)
-                + (f64::from(z) - centre(nz)).powi(2);
-            T_REF - 20.0 + 90.0 / (1.0 + r2)
-        })
-        .collect()
-}
-
 fn power_law() -> PowerLaw {
     PowerLaw::new(2.0e-9).unwrap()
-}
-
-fn thermochemical() -> ThermochemicalE {
-    let k = BOLTZMANN.value();
-    ThermochemicalE::new(
-        p(1.0, "1/s"),
-        p(5.0e8, "V/m"),
-        p(400.0, "K"),
-        p(k * 2.0e4, "J"),
-        p(k * 1.0e-6, "C m"),
-        p(1.0, "1"),
-    )
-    .unwrap()
 }
 
 /// Constant drive `a` until `at`, then `b`: a piecewise-constant stress
@@ -643,43 +613,6 @@ fn per_cell_time_change_censors_at_the_end_time() {
     assert!(broken > 0 && broken < 25, "{broken} of 25 broke down");
 }
 
-/// A `General` law whose rate peaks at `centre`, so it is not monotone in
-/// `T` over the hot spot: `rate = λ (E / 1e9) exp(−((T − centre) / 20 K)²)`.
-/// Separable in `E` and `T`, so on a single linear segment the result has
-/// the closed form `Γ_i = c_i (e0 t + s t² / 2)`. Whether the bound may be
-/// used depends on where the peak falls among the bins: centred on a cell
-/// temperature strictly inside a bin it breaks that bin's envelope and the
-/// bound is refused; elsewhere the envelope may hold.
-struct Peaked {
-    centre: f64,
-    params: [frenkel::kinetics::NamedParameter; 1],
-}
-
-impl GenerationRate for Peaked {
-    fn name(&self) -> &'static str {
-        "peaked"
-    }
-    fn drive_kind(&self) -> frenkel::kinetics::DriveKind {
-        frenkel::kinetics::DriveKind::Field
-    }
-    fn rate(&self, d: &Drive) -> f64 {
-        d.field.unwrap() / 1.0e9 * (-((d.temperature - self.centre) / 20.0).powi(2)).exp()
-    }
-    fn is_separable(&self) -> bool {
-        true
-    }
-    fn monotone_in_temperature(&self) -> bool {
-        // A declaration, possibly false: the spot check is the guard.
-        true
-    }
-    fn parameters(&self) -> &[frenkel::kinetics::NamedParameter] {
-        &self.params
-    }
-    fn validity(&self) -> frenkel::kinetics::Validity {
-        frenkel::kinetics::Validity::UNBOUNDED
-    }
-}
-
 /// A single linear field segment `E = 6·10⁸ V/m (1 + t / 1 s)`.
 const LINEAR: LinearRamp = LinearRamp {
     e0: 6.0e8,
@@ -726,13 +659,7 @@ fn a_law_not_monotone_in_temperature_still_matches_with_or_without_the_bound() {
     // Peak on a cell temperature inside a bin: that bin's envelope misses
     // it, the bound is refused and every cell is solved.
     for (centre, bound) in [(420.0, true), (inner, false)] {
-        let law = Peaked {
-            centre,
-            params: [frenkel::kinetics::NamedParameter {
-                name: "lambda_ref",
-                parameter: p(1.0, "1/s"),
-            }],
-        };
+        let law = TestLaw::new(move |t| (-((t - centre) / 20.0).powi(2)).exp(), true).separable();
         assert_eq!(law.temperature_scaling(), TemperatureScaling::General);
         let p = Problem::new(l, NeighbourRule::Face, &law, &LINEAR)
             .unwrap()
@@ -792,58 +719,25 @@ fn check_single_segment_closed_form(
 /// elsewhere. A check against the global extremes alone passes it, yet the
 /// per-bin envelope misses the `w = 50` cells (the Judge's reproducer on
 /// PR #181).
-struct Sandwiched {
-    hottest: f64,
-    inner: f64,
-    params: [frenkel::kinetics::NamedParameter; 1],
-}
-
-impl GenerationRate for Sandwiched {
-    fn name(&self) -> &'static str {
-        "sandwiched"
-    }
-    fn drive_kind(&self) -> frenkel::kinetics::DriveKind {
-        frenkel::kinetics::DriveKind::Field
-    }
-    fn rate(&self, d: &Drive) -> f64 {
-        let w = if d.temperature == self.hottest {
-            100.0
-        } else if d.temperature == self.inner {
-            50.0
-        } else {
-            1.0
-        };
-        d.field.unwrap() / 1.0e9 * w
-    }
-    fn is_separable(&self) -> bool {
-        true
-    }
-    fn monotone_in_temperature(&self) -> bool {
-        // A declaration, possibly false: the spot check is the guard.
-        true
-    }
-    fn parameters(&self) -> &[frenkel::kinetics::NamedParameter] {
-        &self.params
-    }
-    fn validity(&self) -> frenkel::kinetics::Validity {
-        frenkel::kinetics::Validity::UNBOUNDED
-    }
-}
-
 #[test]
 fn a_law_sandwiched_but_not_monotone_inside_a_bin_still_matches() {
     let l = lattice_with(A0, 8, 4);
     let temps = hot_spot(&l);
     let (inner, hottest) = inside_a_bin(&temps, 383.495);
     assert!((inner - 383.495).abs() < 0.01, "inner {inner}");
-    let law = Sandwiched {
-        hottest,
-        inner,
-        params: [frenkel::kinetics::NamedParameter {
-            name: "lambda_ref",
-            parameter: p(1.0, "1/s"),
-        }],
-    };
+    let law = TestLaw::new(
+        move |t| {
+            if t == hottest {
+                100.0
+            } else if t == inner {
+                50.0
+            } else {
+                1.0
+            }
+        },
+        true,
+    )
+    .separable();
     assert_eq!(law.temperature_scaling(), TemperatureScaling::General);
     let p = Problem::new(l, NeighbourRule::Face, &law, &LINEAR)
         .unwrap()
@@ -1159,41 +1053,11 @@ fn lagged_refresh_cost_and_error() {
 /// A `General` law that makes no declaration (the trait default) never uses
 /// the early-exit bound, even though its rate is in fact monotone in `T` and
 /// would pass the spot check; every cell is solved and the result is exact.
-struct Undeclared {
-    params: [frenkel::kinetics::NamedParameter; 1],
-}
-
-impl GenerationRate for Undeclared {
-    fn name(&self) -> &'static str {
-        "undeclared"
-    }
-    fn drive_kind(&self) -> frenkel::kinetics::DriveKind {
-        frenkel::kinetics::DriveKind::Field
-    }
-    fn rate(&self, d: &Drive) -> f64 {
-        d.field.unwrap() / 1.0e9 * (d.temperature / 300.0)
-    }
-    fn is_separable(&self) -> bool {
-        true
-    }
-    fn parameters(&self) -> &[frenkel::kinetics::NamedParameter] {
-        &self.params
-    }
-    fn validity(&self) -> frenkel::kinetics::Validity {
-        frenkel::kinetics::Validity::UNBOUNDED
-    }
-}
-
 #[test]
 fn a_general_law_without_the_declaration_does_not_use_the_bound() {
     let l = lattice_with(A0, 8, 4);
     let temps = hot_spot(&l);
-    let law = Undeclared {
-        params: [frenkel::kinetics::NamedParameter {
-            name: "lambda_ref",
-            parameter: p(1.0, "1/s"),
-        }],
-    };
+    let law = TestLaw::new(|t| t / 300.0, false).separable();
     assert_eq!(law.temperature_scaling(), TemperatureScaling::General);
     assert!(!law.monotone_in_temperature());
     let p = Problem::new(l, NeighbourRule::Face, &law, &LINEAR)
