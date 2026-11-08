@@ -818,6 +818,180 @@ give and is not measured.
 **The roadmap clause stays open.** Its text is not edited here; the operator
 is asked again, with these measurements.
 
+## Percolation slope: neighbour prefetch on the sparse node map (issue #317, second pass)
+
+The operator's ruling of 2026-11-08 asked for one more bounded experiment:
+prefetch the neighbours' node-map entries along the known defect order, on the
+**sparse** map, so that the memory contract of `Detector` holds (its maps grow
+with the defects drawn, not with the lattice). The section above left this
+unmeasured because `hashbrown` gives no bucket address. Nothing in `src/`
+changed. The variants are bench-local in
+`m10_percolation_sweep -- sparse LATERAL LAYERS SAMPLES [D1,D2,D3]`. They
+replay the library's own `DefectOrder`, assert that every detector variant
+breaks down at the same defect as `Detector`, and assert that every order
+variant equals `DefectOrder` element for element. The assertions held on
+every run below and on debug runs at 30 x 30 x 10, at 31 x 31 x 7 with
+D = 1, 5, 33, and at 1 x 1 x 1.
+
+**Different host.** This pass ran on an Apple M3 Ultra (28 cores, 96 GiB,
+macOS 27), not the Xeon Platinum 8488C used above, so absolute times and
+slopes are not comparable with the section above. The library pair is
+re-measured here as the baseline. Frenkel commit `553df96` (the example),
+`rustc 1.99.0 (b940084d7 2026-09-28)`. The protocol is otherwise as in #260
+and the section above: release build, `RAYON_NUM_THREADS=1`, `Face` rule,
+seed 1, one process per size, samples 10, 5, 3 and 2 at 1e5, 1e6, 1e7 and
+4.7e7 cells (the same defect totals), `nice`, two passes back to back. The
+host was shared with other work: the 1, 5 and 15 min load averages at the
+start of each run were 13.7 to 14.1, 11.5 to 11.6 and 10.4 to 10.5 in pass
+1, and 11.1 to 12.0, 11.7 to 11.9 and 10.7 to 10.8 in pass 2, on 28 cores.
+Timing only, with no hardware counters. Each cell is `pass 1 / pass 2`, in
+microseconds per defect.
+
+| Column | What is timed |
+|---|---|
+| order, order table pfD, lib add | as in the section above (library order; the open-addressing swap table with its buckets prefetched `D` draws early; library `Detector::add`) |
+| sparse fib | the library's sparse detector (cell -> node map, node ids in insertion order, union by size, path halving), with `parent` and `size` interleaved and the map on a bench-local open-addressing table: linear probing, the library's Fibonacci hash, 16 buckets at the start, doubled and rehashed inside the timer whenever an insert would take the load factor above 1/2. Like the library's map, it grows with the defects |
+| sparse low | the same, with bucket = low bits of the cell index (`cell mod capacity`). Defects are a uniformly random subset of the cells, so the buckets stay evenly loaded, and the `x` neighbours of a cell share a cache line |
+| ... pfnD | at defect `i`, prefetch the home buckets of defect `i + D` and of its face neighbours |
+| ... pfnuD | `pfnD`, and also, at defect `i`, look up the neighbours of defect `i + D/2` in the map (their buckets were prefetched `D/2` defects earlier) and prefetch the union-find entries of those that are already defective |
+
+The prefetch is `_mm_prefetch` (`T0`) on x86_64 and `PRFM PLDL1KEEP` (inline
+assembly, since the stable `core::arch::aarch64` has no prefetch intrinsic)
+on aarch64, so it is a real non-binding prefetch on this host too.
+
+Order and library detector:
+
+| Cells | Defects | order | order table pf4 | order table pf16 | order table pf64 | lib add |
+|---|---|---|---|---|---|---|
+| 1.00e5 | 215 573 | 0.1690 / 0.1614 | 0.1451 / 0.1444 | 0.1450 / 0.1447 | 0.1467 / 0.1450 | 0.0817 / 0.0760 |
+| 9.99e5 | 902 592 | 0.1730 / 0.1686 | 0.1498 / 0.1447 | 0.1484 / 0.1443 | 0.1497 / 0.1434 | 0.0850 / 0.0787 |
+| 1.00e7 | 4 731 980 | 0.1862 / 0.1768 | 0.1498 / 0.1486 | 0.1500 / 0.1485 | 0.1497 / 0.1482 | 0.1125 / 0.1110 |
+| 4.70e7 | 26 603 933 | 0.2440 / 0.2446 | 0.1558 / 0.1560 | 0.1554 / 0.1552 | 0.1547 / 0.1551 | 0.3307 / 0.3410 |
+
+Sparse detector, Fibonacci buckets:
+
+| Cells | Defects | sparse fib | pfn4 | pfn16 | pfn64 | pfnu4 | pfnu16 | pfnu64 |
+|---|---|---|---|---|---|---|---|---|
+| 1.00e5 | 215 573 | 0.1020 / 0.0939 | 0.1194 / 0.1116 | 0.1167 / 0.1076 | 0.1174 / 0.1094 | 0.1793 / 0.1696 | 0.1770 / 0.1679 | 0.1760 / 0.1648 |
+| 9.99e5 | 902 592 | 0.1047 / 0.0969 | 0.1187 / 0.1097 | 0.1181 / 0.1101 | 0.1225 / 0.1120 | 0.1814 / 0.1647 | 0.1804 / 0.1648 | 0.1842 / 0.1685 |
+| 1.00e7 | 4 731 980 | 0.1725 / 0.1550 | 0.1300 / 0.1291 | 0.1355 / 0.1321 | 0.1357 / 0.1342 | 0.1835 / 0.1755 | 0.1867 / 0.1818 | 0.1891 / 0.1831 |
+| 4.70e7 | 26 603 933 | 0.3493 / 0.3530 | 0.2250 / 0.2339 | 0.2331 / 0.2338 | 0.2366 / 0.2407 | 0.2327 / 0.2296 | 0.2352 / 0.2341 | 0.2375 / 0.2342 |
+
+Sparse detector, low-bits buckets:
+
+| Cells | Defects | sparse low | pfn4 | pfn16 | pfn64 | pfnu4 | pfnu16 | pfnu64 |
+|---|---|---|---|---|---|---|---|---|
+| 1.00e5 | 215 573 | 0.0965 / 0.0898 | 0.1146 / 0.1121 | 0.1132 / 0.1084 | 0.1141 / 0.1111 | 0.1752 / 0.1655 | 0.1738 / 0.1642 | 0.1725 / 0.1649 |
+| 9.99e5 | 902 592 | 0.1028 / 0.0931 | 0.1172 / 0.1092 | 0.1174 / 0.1093 | 0.1171 / 0.1105 | 0.1755 / 0.1661 | 0.1737 / 0.1684 | 0.1738 / 0.1678 |
+| 1.00e7 | 4 731 980 | 0.1536 / 0.1427 | 0.1313 / 0.1237 | 0.1344 / 0.1266 | 0.1400 / 0.1292 | 0.1823 / 0.1720 | 0.1806 / 0.1765 | 0.1846 / 0.1819 |
+| 4.70e7 | 26 603 933 | 0.3358 / 0.3356 | 0.2235 / 0.2289 | 0.2263 / 0.2296 | 0.2324 / 0.2376 | 0.2271 / 0.2285 | 0.2241 / 0.2356 | 0.2263 / 0.2407 |
+
+Slopes, 1e5 to 4.7e7 cells, computed as `1 + ln(cost ratio) / ln 617.05`
+(the per-sample defect ratio, as above). The two values are pass 1 and pass
+2. A sum of two columns is a replay without the breakdown path.
+
+| Quantity | Slope |
+|---|---|
+| order (library) | 1.057, 1.065 |
+| order table pf4 / pf16 / pf64 | 1.011 / 1.011 / 1.008, 1.012 / 1.011 / 1.010 |
+| lib add | 1.218, 1.234 |
+| sparse fib / sparse low (no prefetch) | 1.192 / 1.194, 1.206 / 1.205 |
+| sparse fib pfn4 / pfn16 / pfn64 | 1.099 / 1.108 / 1.109, 1.115 / 1.121 / 1.123 |
+| sparse low pfn4 / pfn16 / pfn64 | 1.104 / 1.108 / 1.111, 1.111 / 1.117 / 1.118 |
+| sparse fib pfnu4 / pfnu16 / pfnu64 | 1.041 / 1.044 / 1.047, 1.047 / 1.052 / 1.055 |
+| sparse low pfnu4 / pfnu16 / pfnu64 | 1.040 / 1.040 / 1.042, 1.050 / 1.056 / 1.059 |
+
+| Quantity (sum of the two columns) | Slope | Cost at 1e5 cells | Cost at 4.7e7 cells |
+|---|---|---|---|
+| order + lib add (the library) | 1.129, 1.141 | 0.2507 / 0.2374 | 0.5747 / 0.5856 |
+| order table pf16 + lib add | 1.119, 1.126 | 0.2267 / 0.2207 | 0.4861 / 0.4962 |
+| order table pf16 + sparse low | 1.111, 1.115 | 0.2415 / 0.2345 | 0.4912 / 0.4908 |
+| order table pf16 + sparse low pfn4 | 1.059, 1.063 | 0.2596 / 0.2568 | 0.3789 / 0.3841 |
+| order table pf16 + sparse fib pfn4 | 1.057, 1.065 | 0.2644 / 0.2563 | 0.3804 / 0.3891 |
+| order table pf16 + sparse low pfnu4 | 1.028, 1.033 | 0.3202 / 0.3102 | 0.3825 / 0.3837 |
+| order table pf16 + sparse low pfnu16 | 1.027, 1.037 | 0.3188 / 0.3089 | 0.3795 / 0.3908 |
+| order table pf16 + sparse fib pfnu4 | 1.028, 1.031 | 0.3243 / 0.3143 | 0.3881 / 0.3848 |
+| order + sparse low pfnu16 (library order) | 1.048, 1.060 | 0.3428 / 0.3256 | 0.4681 / 0.4802 |
+| cheapest measured pair at each size | 1.080, 1.086 | 0.2267 / 0.2207 | 0.3789 / 0.3837 |
+
+The last row takes, at each size, the cheapest of all the measured
+order + detector pairs: `order table pf16 + lib add` up to 1e7 cells, and
+`order table pf16 + sparse low pfn4` (pass 1) or `pfnu4` (pass 2) at 4.7e7
+cells.
+
+### What the prefetch does
+
+- **The bucket prefetch works on the sparse map.** At 4.7e7 cells it takes
+  the sparse detector from 0.3493 / 0.3530 us (Fibonacci) and 0.3358 /
+  0.3356 us (low bits) to 0.2235 to 0.2407 us per defect, roughly a third
+  cheaper. The detector slope falls from 1.19 to 1.21 to 1.10 to 1.12.
+  D = 4, 16 and 64 differ by about one pass-to-pass scatter, with D = 4
+  slightly the best, so the lead is not critical. The map lookup, not only
+  the dense array of the section above, carries the neighbour misses.
+- **The second stage (`pfnu`) adds no speed where it matters.** At 4.7e7
+  cells `pfnu` costs the same as `pfn` (0.2241 to 0.2407 us against 0.2235
+  to 0.2407 us). Up to 1e7 cells its extra map lookup of six neighbours
+  costs about 0.045 to 0.065 us per defect over `pfn`, so it is 73 to 83 %
+  dearer than `sparse` at 1e5 cells (0.1738 / 0.1642 against 0.0965 /
+  0.0898 us, low bits). At 4.7e7 cells the union-find misses it removes pay
+  for that lookup, and it is no dearer than `pfn`, but no cheaper either.
+- **Low bits against Fibonacci.** The low-bits buckets are 2 to 11 %
+  cheaper with no prefetch (the most at 1e7 cells), and within about 5 % of
+  Fibonacci with it. Their
+  effect is small.
+- **The open-addressing map alone** is no gain over the library's
+  `hashbrown` map (sparse fib 0.3493 / 0.3530 against lib add 0.3307 /
+  0.3410 us at 4.7e7 cells, and dearer at every size). Only the prefetch it
+  makes possible helps.
+
+### Result
+
+**The best bit-identical sparse pairs have slopes of 1.027 to 1.037, which is
+inside 1.00 +/- 0.05. But this is not a scaling improvement, and it is not
+landed.** Three reasons:
+
+1. **The low slope comes from slowing the small end.** `order table pf16 +
+   sparse low pfnu16` costs 0.3188 / 0.3089 us per defect at 1e5 cells
+   against 0.2507 / 0.2374 us for the library, 27 to 30 % more. It is dearer
+   than the library at 1e6 and 1e7 cells too (0.3221 / 0.3127 and 0.3306 /
+   0.3250 against 0.2580 / 0.2473 and 0.2987 / 0.2878 us). It is cheaper only
+   at 4.7e7 cells (0.3795 / 0.3908 against 0.5747 / 0.5856 us). A fixed cost
+   added at every size lowers `1 + ln(cost ratio) / ln 617` without making
+   the large size any cheaper: `pfnu` and `pfn` cost the same at 4.7e7
+   cells, yet their slopes differ by 0.03. With the cheapest measured pair at
+   each size, which is what a size-gated prefetch could achieve at best, the
+   slope is **1.080 / 1.086**, outside the band. The bucket prefetch alone
+   (`pfn4`), with no overhead from the second stage, gives 1.057 to 1.065.
+2. **The prefetch needs `unsafe`.** Both instructions are reached only through
+   `core::arch` intrinsics or inline assembly, and `src/` is
+   `#![forbid(unsafe_code)]` (`crates/frenkel/src/lib.rs`). Stable Rust has
+   no safe prefetch. A demand load is not a substitute: the section above
+   measured it as slower than nothing. Landing it would need a decision to
+   lift `forbid(unsafe_code)` for one module, or a dependency that wraps the
+   instruction. Neither was taken here. Without the prefetch, the
+   open-addressing map and the low-bits buckets (slope 1.111 / 1.115 with
+   the prefetched order) are no better than the library.
+3. **The order half still needs its own table.** In the best pairs the
+   prefetched order is the open-addressing swap table of the section above,
+   sized for the draws up front (`2k` slots, rounded up to a power of two).
+   That size grows with the defects, not the cells, so it is sparse, but it
+   needs `k` in advance or a growable table, which was not measured. With the
+   library's order, the best sparse pairs are 1.048 to 1.060.
+
+The library's own slope on this host is 1.129 / 1.141 (`order + lib add`,
+replay without the breakdown path), against 1.17 to 1.18 on the Xeon above.
+The memory contract and the clause text are unchanged. **The clause stays
+open, and it goes back to the operator** with these results. Under the slope
+metric, a bit-identical sparse variant can get inside the band, but only by
+paying a fixed cost at the small sizes. A variant that is no dearer than the
+library anywhere reaches 1.08 at best, and either way the prefetch needs
+`unsafe` code.
+
+Not tried within this pass's two-hour bound: a growable swap table with the
+order prefetch; prefetching the union-find entries of the neighbours'
+*roots*, which would need a third stage; and transparent or explicit huge
+pages for the sparse tables.
+
 ## Reproducing
 
 ```text
@@ -825,6 +999,7 @@ cargo build --release --examples -j2
 for s in "100 10 20" "316 10 10" "1000 10 5" "1000 20 3" "1000 47 3"; do
   target/release/examples/m10_percolation_sweep sweep $s; done
 target/release/examples/m10_percolation_sweep variants 1000 47 2    # issue #317, column names on stderr; likewise 100 10 10, 316 10 5, 1000 10 3
+target/release/examples/m10_percolation_sweep sparse 1000 47 2      # issue #317 second pass; likewise 100 10 10, 316 10 5, 1000 10 3
 target/release/examples/m10_percolation_sweep breakdown 1000 47 2   # issue #260; likewise 100 10 10, 316 10 5, 1000 10 3
 target/release/examples/m10_percolation_sweep threshold 2000 32 64 128 256 512 1024
 target/release/examples/m10_integrator_cost timechange 1000 47 1   # likewise nrm, hazards
