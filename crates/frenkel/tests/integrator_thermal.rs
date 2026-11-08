@@ -21,10 +21,10 @@ use frenkel::integrator::{
     run, run_sample, run_sample_with_events, variate, ConstantStress, IntegratorError, Path,
     Problem, Stress, BOUND_BINS, CUMULATIVE_REL_TOL,
 };
+use frenkel::integrator_validation::thermochemical;
 use frenkel::kinetics::hydrogen_release::HydrogenRelease;
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::power_law::PowerLaw;
-use frenkel::kinetics::thermochemical_e::ThermochemicalE;
 use frenkel::kinetics::{Drive, GenerationRate, Quantity, TemperatureScaling};
 use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::percolation::Detector;
@@ -55,19 +55,6 @@ fn hot_spot(l: &Lattice) -> Vec<f64> {
 
 fn power_law() -> PowerLaw {
     PowerLaw::new(2.0e-9).unwrap()
-}
-
-fn thermochemical() -> ThermochemicalE {
-    let k = BOLTZMANN.value();
-    ThermochemicalE::new(
-        p(1.0, "1/s"),
-        p(5.0e8, "V/m"),
-        p(400.0, "K"),
-        p(k * 2.0e4, "J"),
-        p(k * 1.0e-6, "C m"),
-        p(1.0, "1"),
-    )
-    .unwrap()
 }
 
 /// Constant drive `a` until `at`, then `b`: a piecewise-constant stress

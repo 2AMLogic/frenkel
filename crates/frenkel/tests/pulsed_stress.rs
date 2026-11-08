@@ -21,37 +21,21 @@
 mod common;
 
 use frenkel::integrator::{run, Problem, Stress};
-use frenkel::kinetics::power_law::PowerLaw;
 use frenkel::kinetics::GenerationRate;
 use frenkel::lattice::NeighbourRule;
-use frenkel::stats::summary::mean_and_standard_error;
+use frenkel::pulsed_validation::{
+    dc_times, duty_mean_excess, power_law, pulsed as pulsed_stress, pulsed_times, DUTIES, PERIOD,
+    SAMPLES, SEED_DC, SEED_SHARED, T_HOT, T_OX, V_ON, Z,
+};
 use frenkel::stress::{ConstantVoltage, PulsedStress};
 use frenkel::testing::assert_f64_bits_identical_across_threads;
 
-const T_OX: f64 = 2.0e-9;
-const T_HOT: f64 = 413.15;
-const V_ON: f64 = 4.0;
-
-fn law() -> PowerLaw {
-    PowerLaw::new(T_OX).unwrap()
+fn law() -> frenkel::kinetics::power_law::PowerLaw {
+    power_law().unwrap()
 }
 
-/// Period, s, small against `t_DC / D` (`t_DC` is 0.05 to 0.5 s here).
-/// Assumed.
-const PERIOD: f64 = 1.0e-3;
-
-/// Horizon, s: far past every breakdown time, and 60 000 edges at `PERIOD`.
-/// Assumed.
-const HORIZON: f64 = 30.0;
-
-const SAMPLES: u64 = 400;
-
-/// Confidence of the statistical check: 3.5 standard errors of the
-/// difference (two-sided level about 5e-4 per duty). Assumed.
-const Z: f64 = 3.5;
-
 fn pulsed(duty: f64) -> PulsedStress {
-    PulsedStress::new(PERIOD, duty, V_ON, 0.0, T_OX, T_HOT, HORIZON).unwrap()
+    pulsed_stress(duty).unwrap()
 }
 
 /// `t_BD` of `SAMPLES` samples with the closed-form `Γ` (the quadrature over
@@ -219,21 +203,16 @@ fn breakdown_on_an_edge_and_a_horizon_inside_a_period() {
 
 #[test]
 fn duty_cycle_factor_per_sample_and_in_the_mean() {
-    let cv = ConstantVoltage::new(V_ON, T_OX, T_HOT);
-    let law = law();
-    let g_dc = cv.cumulative(&law);
-    let dc = t_bds(&cv, &g_dc, 11);
-    let dc_other = t_bds(&cv, &g_dc, 12);
-    for duty in [0.1, 0.3, 0.5, 0.7, 0.9] {
-        let s = pulsed(duty);
-        let g = s.cumulative(&law);
+    let dc = dc_times(SEED_SHARED).unwrap();
+    let dc_other = dc_times(SEED_DC).unwrap();
+    for duty in DUTIES {
         // Common random numbers: the same seed, so sample i has the same
         // variates, and breakdown happens at the same accumulated on time
         // `t_DC`. The on time by `t` is `D t + s(t)` with the sawtooth
         // `s = (1 - D) r` for `r <= D P` and `D P - D r` after, `r = t mod P`,
         // so `0 <= s <= D (1 - D) P`. Hence `D t_pulsed - t_DC = -s` lies in
         // `[-D (1 - D) P, 0]` (to the root-solve tolerance, 1e-9 relative).
-        let same = t_bds(&s, &g, 11);
+        let same = pulsed_times(duty, SEED_SHARED).unwrap();
         let bound = duty * (1.0 - duty) * PERIOD;
         for (tp, td) in same.iter().zip(&dc) {
             let excess = duty * tp - td;
@@ -244,15 +223,9 @@ fn duty_cycle_factor_per_sample_and_in_the_mean() {
             );
         }
         // Independent seeds: mean `D t_pulsed` against mean `t_DC`, to
-        // `Z` standard errors of the difference.
-        let (mp, sp) = mean_and_standard_error(&t_bds(&s, &g, 13));
-        let (md, sd) = mean_and_standard_error(&dc_other);
-        let se = (duty * duty * sp * sp + sd * sd).sqrt();
-        assert!(
-            (duty * mp - md).abs() <= Z * se + duty * (1.0 - duty) * PERIOD,
-            "D {duty}: {} vs {md}, se {se}",
-            duty * mp
-        );
+        // `Z` standard errors of the difference (plus the sawtooth band).
+        let z = duty_mean_excess(duty, &dc_other).unwrap();
+        assert!(z <= Z, "D {duty}: {z} standard errors, limit {Z}");
     }
 }
 
