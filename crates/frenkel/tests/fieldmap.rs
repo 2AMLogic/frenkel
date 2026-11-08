@@ -3,13 +3,11 @@
 
 mod common;
 
-use common::lattice;
+use common::{lattice, FieldPower};
 use frenkel::fieldmap::{field_map, CellFields, FieldMapError, FieldMapSpec};
 use frenkel::fields::{solve_stack, Layer};
 use frenkel::kinetics::one_over_e::OneOverE;
-use frenkel::kinetics::{
-    Bounds, Drive, DriveKind, FieldScaling, GenerationRate, NamedParameter, Validity,
-};
+use frenkel::kinetics::{Drive, DriveKind, GenerationRate, NamedParameter, Validity};
 use frenkel::testing::within_ref as close;
 
 const A0: f64 = 1.0e-9;
@@ -83,40 +81,6 @@ fn corner_cell_averages_converge_while_the_point_maximum_grows() {
     assert!(close(far[1], far[2], 1e-2), "{far:?}");
 }
 
-/// `rate = 2 (E / 1e9)^n`, declared as a power law. Assumed constants.
-struct PowerStub {
-    exponent: f64,
-}
-
-impl GenerationRate for PowerStub {
-    fn name(&self) -> &'static str {
-        "power-stub"
-    }
-    fn drive_kind(&self) -> DriveKind {
-        DriveKind::Field
-    }
-    fn rate(&self, drive: &Drive) -> f64 {
-        2.0 * (drive.field.unwrap() / 1.0e9).powf(self.exponent)
-    }
-    fn is_separable(&self) -> bool {
-        true
-    }
-    fn field_scaling(&self) -> FieldScaling {
-        FieldScaling::PowerLaw {
-            exponent: self.exponent,
-        }
-    }
-    fn parameters(&self) -> &[NamedParameter] {
-        &[]
-    }
-    fn validity(&self) -> Validity {
-        Validity {
-            field: Bounds::UNBOUNDED,
-            ..Validity::UNBOUNDED
-        }
-    }
-}
-
 struct CurrentStub;
 
 impl GenerationRate for CurrentStub {
@@ -147,7 +111,7 @@ fn rates_shift_with_the_field_ratio() {
     let idx = |x: usize, y: usize, z: usize| x + 24 * (y + 24 * z);
     let (iw, inw) = (idx(5, 12, 0), idx(18, 12, 1));
 
-    let rates = map.rates(&PowerStub { exponent: 3.0 }, 300.0).unwrap();
+    let rates = map.rates(&FieldPower { exponent: 3.0 }, 300.0).unwrap();
     assert!(close(
         rates[inw].unwrap() / rates[iw].unwrap(),
         (narrow / wide).powi(3),

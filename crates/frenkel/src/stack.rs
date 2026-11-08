@@ -171,21 +171,11 @@ pub struct StackSample {
     pub layer_results: Vec<SampleResult>,
 }
 
-/// A bijection of `u64` with `mix64(0) = 0` (the finalizer of SplitMix64,
-/// Steele, Lea and Flood 2014, **\[unchecked\]**; only its bijectivity and
-/// the fixed point 0 are used, and both follow from each step being
-/// invertible: xor-shift by 30/27/31 and multiplication by an odd constant).
-const fn mix64(mut z: u64) -> u64 {
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^ (z >> 31)
-}
-
 /// The seed layer `layer` runs the integrator under: `seed ^ mix64(layer)`.
 /// Injective in `layer` for a fixed `seed`; `layer_seed(seed, 0) == seed`.
 #[must_use]
 pub const fn layer_seed(seed: u64, layer: usize) -> u64 {
-    seed ^ mix64(layer as u64)
+    seed ^ crate::rng::mix64(layer as u64)
 }
 
 /// Combines per-layer results into the stack sample.
@@ -261,11 +251,5 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn mix_is_not_the_identity() {
-        assert_ne!(mix64(1), 1);
-        assert_eq!(mix64(0), 0);
     }
 }
