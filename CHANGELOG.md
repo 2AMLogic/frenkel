@@ -120,6 +120,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- The per-module unit-label constants (`dbm::VOLTAGE_UNIT`, `dbm::ENERGY_UNIT`, `growth::ENERGY_UNIT`, `thermal::LENGTH_UNIT` and the rest) are removed (#324). The labels live once in `frenkel::parameter::unit` (`unit::ENERGY`, `unit::LENGTH`, ...). The two conductivities are now distinct: `unit::ELECTRICAL_CONDUCTIVITY` (`S/m`, formerly `dbm::CONDUCTIVITY_UNIT`) and `unit::THERMAL_CONDUCTIVITY` (`W/(m K)`, formerly `thermal::CONDUCTIVITY_UNIT`). Label values are unchanged.
 - `rating` takes the integrator's `QUADRATURE_ORDER` and `QUADRATURE_PANELS` (#280) instead of its own `rating::QUADRATURE_ORDER` and `rating::SUBDIVISIONS`, which are removed. The quadrature-path `Γ` uses 8 panels per segment, not 16, so it changes in the last digits; agreement with the power-law closed form stays within 1e-9.
 - The typeset check of Palumbo et al. 2014, Eq. (3), is done (#119): it agrees
   with `GrowthLaw::alpha` term by term, so the code is unchanged. The

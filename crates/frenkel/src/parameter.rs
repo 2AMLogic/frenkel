@@ -110,6 +110,48 @@ impl fmt::Display for ParameterError {
 
 impl std::error::Error for ParameterError {}
 
+/// The unit labels a [`Parameter`] is checked against, defined once.
+///
+/// Every label is an SI unit written as a plain string (see the module
+/// documentation, section "Units"). Models pass these to
+/// [`Parameter::expect_unit`] and to [`Parameter::new`]. The two conductivities
+/// are named apart on purpose: they are different quantities with different
+/// labels.
+pub mod unit {
+    /// Electrical potential, volt.
+    pub const VOLTAGE: &str = "V";
+    /// Electric field, volt per metre.
+    pub const FIELD: &str = "V/m";
+    /// A dimensionless number (exponents, factors).
+    pub const DIMENSIONLESS: &str = "1";
+    /// Electrical conductivity, siemens per metre.
+    pub const ELECTRICAL_CONDUCTIVITY: &str = "S/m";
+    /// Thermal conductivity, watt per metre kelvin.
+    pub const THERMAL_CONDUCTIVITY: &str = "W/(m K)";
+    /// Electric charge, coulomb.
+    pub const CHARGE: &str = "C";
+    /// Energy, joule (not eV).
+    pub const ENERGY: &str = "J";
+    /// Permittivity, farad per metre.
+    pub const PERMITTIVITY: &str = "F/m";
+    /// Diffusivity, square metre per second.
+    pub const DIFFUSIVITY: &str = "m^2/s";
+    /// Length, metre.
+    pub const LENGTH: &str = "m";
+    /// Heat capacity, joule per kelvin.
+    pub const HEAT_CAPACITY: &str = "J/K";
+    /// Volumetric heat capacity, joule per cubic metre kelvin.
+    pub const VOLUMETRIC_HEAT_CAPACITY: &str = "J/(m^3 K)";
+    /// Mass, kilogram.
+    pub const MASS: &str = "kg";
+    /// Frequency, per second.
+    pub const FREQUENCY: &str = "1/s";
+    /// Resistance, ohm.
+    pub const RESISTANCE: &str = "ohm";
+    /// Conductance, siemens.
+    pub const CONDUCTANCE: &str = "S";
+}
+
 /// A [`Parameter`] carries a unit label other than the one a model requires.
 ///
 /// The one shared shape of the unit check; each domain error wraps it in its
@@ -221,6 +263,17 @@ impl Parameter {
             Ok(p) => p,
             Err(e) => panic!("{}", e.message()),
         }
+    }
+
+    /// Builds an assumed parameter: a value with no cited source and no
+    /// uncertainty, carrying the `assumed` flag ([`Source::Assumed`]).
+    ///
+    /// # Panics
+    ///
+    /// Panics on the inputs [`Parameter::try_new`] refuses.
+    #[must_use]
+    pub const fn assumed(value: f64, unit: &'static str) -> Self {
+        Self::new(value, unit, Source::Assumed, None)
     }
 
     /// The value, in SI units.

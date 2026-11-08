@@ -16,7 +16,7 @@
 
 mod common;
 
-use common::{lattice, FieldPower};
+use common::{field_power, lattice};
 use frenkel::fieldmap::conductors::{Conductor, FloatingSolveError, Plane};
 use frenkel::fieldmap::multi_electrode::{
     multi_electrode_map, MultiElectrodeError, MultiElectrodeMap, MultiElectrodeSpec,
@@ -224,7 +224,7 @@ fn rates_follow_the_third_conductor_bias_by_the_field_ratio() {
 
     // A field power law, through the map's own coupling: cell by cell.
     let n = 3.0;
-    let law = FieldPower { exponent: n };
+    let law = field_power(n);
     let (ra, rb) = (a.rates(&law, 300.0).unwrap(), b.rates(&law, 300.0).unwrap());
     // The 1/E law, against the law applied to the analytic fields.
     let one_over_e = OneOverE::new(2.0, 1.0e9, 3.0e9);
@@ -304,7 +304,7 @@ fn a_partial_third_conductor_shifts_rates_only_under_itself() {
             assert!(close(at(m, beside, 16, z).unwrap(), v / (4.0 * A0), 1e-3));
         }
     }
-    let law = FieldPower { exponent: 3.0 };
+    let law = field_power(3.0);
     let (ra, rb) = (a.rates(&law, 300.0).unwrap(), b.rates(&law, 300.0).unwrap());
     let ratio = |x, z| {
         let c = l.index(x, 16, z).unwrap() as usize;

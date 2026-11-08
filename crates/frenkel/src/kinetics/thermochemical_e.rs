@@ -414,19 +414,15 @@ mod tests {
     const DH0_OVER_K: f64 = 2.0e4;
     const P0_OVER_K: f64 = 1.0e-6;
 
-    fn assumed(value: f64, unit: &'static str) -> Parameter {
-        Parameter::new(value, unit, Source::Assumed, None)
-    }
-
     fn law_with(l: f64) -> ThermochemicalE {
         let k = BOLTZMANN.value();
         ThermochemicalE::new(
-            assumed(LAMBDA_REF, "1/s"),
-            assumed(E_REF, "V/m"),
-            assumed(T_REF, "K"),
-            assumed(k * DH0_OVER_K, "J"),
-            assumed(k * P0_OVER_K, "C m"),
-            assumed(l, "1"),
+            Parameter::assumed(LAMBDA_REF, "1/s"),
+            Parameter::assumed(E_REF, "V/m"),
+            Parameter::assumed(T_REF, "K"),
+            Parameter::assumed(k * DH0_OVER_K, "J"),
+            Parameter::assumed(k * P0_OVER_K, "C m"),
+            Parameter::assumed(l, "1"),
         )
         .unwrap()
     }
@@ -584,12 +580,12 @@ mod tests {
         // lambda_ref = 0 is allowed and gives no generation.
         let k = BOLTZMANN.value();
         let off = ThermochemicalE::new(
-            assumed(0.0, "1/s"),
-            assumed(E_REF, "V/m"),
-            assumed(T_REF, "K"),
-            assumed(k * DH0_OVER_K, "J"),
-            assumed(k * P0_OVER_K, "C m"),
-            assumed(1.0, "1"),
+            Parameter::assumed(0.0, "1/s"),
+            Parameter::assumed(E_REF, "V/m"),
+            Parameter::assumed(T_REF, "K"),
+            Parameter::assumed(k * DH0_OVER_K, "J"),
+            Parameter::assumed(k * P0_OVER_K, "C m"),
+            Parameter::assumed(1.0, "1"),
         )
         .unwrap();
         assert_eq!(off.rate(&Drive::new(300.0).with_field(1.0e9)), 0.0);
@@ -685,9 +681,9 @@ mod tests {
             Parameter::new(v, unit, Source::Citation(MCPHERSON_MOGUL1998), None)
         };
         let law = ThermochemicalE::new(
-            assumed(LAMBDA_REF, "1/s"),
-            assumed(1.0e9, "V/m"),
-            assumed(348.0, "K"),
+            Parameter::assumed(LAMBDA_REF, "1/s"),
+            Parameter::assumed(1.0e9, "V/m"),
+            Parameter::assumed(348.0, "K"),
             cited(1.15 * e, "J"),
             cited(3.6 * e * angstrom, "C m"),
             cited(2.0, "1"),
@@ -824,18 +820,18 @@ mod tests {
     fn invalid_parameters_are_refused() {
         let k = BOLTZMANN.value();
         let good = [
-            assumed(LAMBDA_REF, "1/s"),
-            assumed(E_REF, "V/m"),
-            assumed(T_REF, "K"),
-            assumed(k * DH0_OVER_K, "J"),
-            assumed(k * P0_OVER_K, "C m"),
-            assumed(1.0, "1"),
+            Parameter::assumed(LAMBDA_REF, "1/s"),
+            Parameter::assumed(E_REF, "V/m"),
+            Parameter::assumed(T_REF, "K"),
+            Parameter::assumed(k * DH0_OVER_K, "J"),
+            Parameter::assumed(k * P0_OVER_K, "C m"),
+            Parameter::assumed(1.0, "1"),
         ];
         let build = |p: [Parameter; 6]| ThermochemicalE::new(p[0], p[1], p[2], p[3], p[4], p[5]);
         assert!(build(good).is_ok());
 
         let mut ev = good;
-        ev[3] = assumed(1.7, "eV");
+        ev[3] = Parameter::assumed(1.7, "eV");
         let err = build(ev).unwrap_err();
         assert_eq!(err.name, "dH0");
         assert_eq!(
@@ -844,18 +840,18 @@ mod tests {
         );
 
         let mut neg = good;
-        neg[0] = assumed(-1.0, "1/s");
+        neg[0] = Parameter::assumed(-1.0, "1/s");
         assert_eq!(build(neg).unwrap_err().name, "lambda_ref");
         for (i, name) in [(2, "T_ref"), (3, "dH0"), (4, "p0"), (5, "L")] {
             let mut zero = good;
-            zero[i] = assumed(0.0, NAMES[i].1);
+            zero[i] = Parameter::assumed(0.0, NAMES[i].1);
             let err = build(zero).unwrap_err();
             assert_eq!(err.name, name);
             assert_eq!(err.reason, "must be positive");
         }
         // A negative reference field is allowed by the form.
         let mut e = good;
-        e[1] = assumed(-1.0e8, "V/m");
+        e[1] = Parameter::assumed(-1.0e8, "V/m");
         assert!(build(e).is_ok());
     }
 }

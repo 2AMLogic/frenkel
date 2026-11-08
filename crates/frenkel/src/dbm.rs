@@ -374,23 +374,8 @@
 use std::fmt;
 
 use crate::numerics::stencil::{self, Grid, Problem, Settings, StencilError};
-use crate::parameter::{Parameter, UnitMismatch};
+use crate::parameter::{unit, Parameter, UnitMismatch};
 use crate::rng;
-
-/// Unit label required of a conductor voltage.
-pub const VOLTAGE_UNIT: &str = "V";
-/// Unit label required of the threshold field `E_c`.
-pub const FIELD_UNIT: &str = "V/m";
-/// Unit label required of the growth exponent `eta`.
-pub const EXPONENT_UNIT: &str = "1";
-/// Unit label required of a conductivity (channel or dielectric).
-pub const CONDUCTIVITY_UNIT: &str = "S/m";
-/// Unit label required of the charge budget.
-pub const CHARGE_UNIT: &str = "C";
-/// Unit label required of the energy budget.
-pub const ENERGY_UNIT: &str = "J";
-/// Unit label required of the permittivity.
-pub const PERMITTIVITY_UNIT: &str = "F/m";
 
 /// The largest conductivity ratio `sigma_ch / sigma_d` that
 /// [`Channel::Finite`] accepts: `1e6`. A numerical ceiling, not physics
@@ -604,7 +589,7 @@ impl From<StencilError> for DbmError {
 pub struct Conductor {
     /// Cell indices `x + nx (y + ny z)` of the grid. Repeats are allowed.
     pub cells: Vec<u32>,
-    /// The voltage, unit [`VOLTAGE_UNIT`].
+    /// The voltage, unit [`unit::VOLTAGE`].
     pub voltage: Parameter,
 }
 
@@ -630,9 +615,9 @@ pub struct DbmSpec {
     pub conductors: Vec<Conductor>,
     /// The conductor the path grows from (index into `conductors`).
     pub origin: usize,
-    /// The growth exponent `eta >= 0`, unit [`EXPONENT_UNIT`]. No default.
+    /// The growth exponent `eta >= 0`, unit [`unit::DIMENSIONLESS`]. No default.
     pub eta: Parameter,
-    /// The threshold field `E_c >= 0`, unit [`FIELD_UNIT`], or `None` for no
+    /// The threshold field `E_c >= 0`, unit [`unit::FIELD`], or `None` for no
     /// threshold. No default.
     pub threshold: Option<Parameter>,
     /// The step limit, at least 1. No default.
@@ -650,7 +635,7 @@ pub enum Channel {
     #[default]
     Ideal,
     /// Grown cells are free cells of conductivity `channel` in a dielectric
-    /// of conductivity `dielectric`, both unit [`CONDUCTIVITY_UNIT`],
+    /// of conductivity `dielectric`, both unit [`unit::ELECTRICAL_CONDUCTIVITY`],
     /// positive and finite, with ratio at most [`MAX_CONDUCTIVITY_RATIO`]
     /// and ratio times [`Settings::tolerance`] at most
     /// [`MAX_RATIO_TOLERANCE_PRODUCT`].
@@ -671,9 +656,9 @@ pub enum Channel {
 /// "Stopping"). Each is positive and finite when set; `None` is no limit.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Budget {
-    /// The limit on `|Q_origin|`, unit [`CHARGE_UNIT`].
+    /// The limit on `|Q_origin|`, unit [`unit::CHARGE`].
     pub charge: Option<Parameter>,
-    /// The limit on `W`, unit [`ENERGY_UNIT`].
+    /// The limit on `W`, unit [`unit::ENERGY`].
     pub energy: Option<Parameter>,
 }
 
@@ -686,7 +671,7 @@ pub struct DbmOptions {
     /// Charge and energy limits; they need [`Channel::Ideal`] and a
     /// permittivity.
     pub budget: Budget,
-    /// The permittivity `eps`, unit [`PERMITTIVITY_UNIT`], positive and
+    /// The permittivity `eps`, unit [`unit::PERMITTIVITY`], positive and
     /// finite, or `None`. When set (ideal mode only) the record carries the
     /// terminal charges and the energy.
     pub permittivity: Option<Parameter>,
@@ -801,7 +786,7 @@ fn check(spec: &DbmSpec, options: &DbmOptions) -> Result<Checked, DbmError> {
                 _ => owner[i] = Some(k),
             }
         }
-        voltages.push(c.voltage.expect_unit("conductor voltage", VOLTAGE_UNIT)?);
+        voltages.push(c.voltage.expect_unit("conductor voltage", unit::VOLTAGE)?);
     }
     let stops = match &spec.stop_on {
         StopSet::AllButOrigin => (0..count).map(|k| k != spec.origin).collect(),
@@ -816,14 +801,14 @@ fn check(spec: &DbmSpec, options: &DbmOptions) -> Result<Checked, DbmError> {
             stops
         }
     };
-    let eta = spec.eta.expect_unit("eta", EXPONENT_UNIT)?;
+    let eta = spec.eta.expect_unit("eta", unit::DIMENSIONLESS)?;
     if !(eta.is_finite() && eta >= 0.0) {
         return Err(DbmError::InvalidEta(eta));
     }
     let threshold = match spec.threshold {
         None => None,
         Some(p) => {
-            let e = p.expect_unit("threshold field", FIELD_UNIT)?;
+            let e = p.expect_unit("threshold field", unit::FIELD)?;
             if e < 0.0 {
                 return Err(DbmError::NegativeThreshold(e));
             }
@@ -840,8 +825,10 @@ fn check(spec: &DbmSpec, options: &DbmOptions) -> Result<Checked, DbmError> {
             channel,
             dielectric,
         } => {
-            let sigma = channel.expect_unit("channel conductivity", CONDUCTIVITY_UNIT)?;
-            let sigma_d = dielectric.expect_unit("dielectric conductivity", CONDUCTIVITY_UNIT)?;
+            let sigma =
+                channel.expect_unit("channel conductivity", unit::ELECTRICAL_CONDUCTIVITY)?;
+            let sigma_d =
+                dielectric.expect_unit("dielectric conductivity", unit::ELECTRICAL_CONDUCTIVITY)?;
             for s in [sigma, sigma_d] {
                 if !(s.is_finite() && s > 0.0) {
                     return Err(DbmError::InvalidConductivity(s));
@@ -866,7 +853,7 @@ fn check(spec: &DbmSpec, options: &DbmOptions) -> Result<Checked, DbmError> {
     let permittivity = match options.permittivity {
         None => None,
         Some(p) => {
-            let e = p.expect_unit("permittivity", PERMITTIVITY_UNIT)?;
+            let e = p.expect_unit("permittivity", unit::PERMITTIVITY)?;
             if !(e.is_finite() && e > 0.0) {
                 return Err(DbmError::NonPositivePermittivity(e));
             }
@@ -886,8 +873,8 @@ fn check(spec: &DbmSpec, options: &DbmOptions) -> Result<Checked, DbmError> {
             }
         }
     };
-    let charge_budget = budget(options.budget.charge, "charge budget", CHARGE_UNIT)?;
-    let energy_budget = budget(options.budget.energy, "energy budget", ENERGY_UNIT)?;
+    let charge_budget = budget(options.budget.charge, "charge budget", unit::CHARGE)?;
+    let energy_budget = budget(options.budget.energy, "energy budget", unit::ENERGY)?;
     let any_budget = charge_budget.is_some() || energy_budget.is_some();
     if let Mode::Finite { .. } = mode {
         if any_budget {
@@ -1451,7 +1438,7 @@ mod tests {
     // Test inputs only, all assumed (`docs/data-provenance.md`, "dbm test
     // inputs" and "dbm slice-2 test inputs").
     fn volts(v: f64) -> Parameter {
-        Parameter::new(v, VOLTAGE_UNIT, Source::Assumed, None)
+        Parameter::new(v, unit::VOLTAGE, Source::Assumed, None)
     }
 
     fn line_spec(len: usize) -> DbmSpec {
@@ -1469,7 +1456,7 @@ mod tests {
                 },
             ],
             origin: 0,
-            eta: Parameter::new(1.0, EXPONENT_UNIT, Source::Assumed, None),
+            eta: Parameter::new(1.0, unit::DIMENSIONLESS, Source::Assumed, None),
             threshold: None,
             max_steps: 100,
             stop_on: StopSet::AllButOrigin,
@@ -1510,8 +1497,18 @@ mod tests {
     fn finite(ratio: f64) -> DbmOptions {
         DbmOptions {
             channel: Channel::Finite {
-                channel: Parameter::new(ratio * 1e-6, CONDUCTIVITY_UNIT, Source::Assumed, None),
-                dielectric: Parameter::new(1e-6, CONDUCTIVITY_UNIT, Source::Assumed, None),
+                channel: Parameter::new(
+                    ratio * 1e-6,
+                    unit::ELECTRICAL_CONDUCTIVITY,
+                    Source::Assumed,
+                    None,
+                ),
+                dielectric: Parameter::new(
+                    1e-6,
+                    unit::ELECTRICAL_CONDUCTIVITY,
+                    Source::Assumed,
+                    None,
+                ),
             },
             ..DbmOptions::default()
         }

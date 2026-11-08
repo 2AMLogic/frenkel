@@ -39,7 +39,7 @@ use crate::kinetics::one_over_e::OneOverE;
 use crate::kinetics::thermochemical_e::ThermochemicalE;
 use crate::kinetics::{Drive, DriveKind, FieldScaling, GenerationRate, NamedParameter, Validity};
 use crate::lattice::{Lattice, NeighbourRule};
-use crate::parameter::{Parameter, Source};
+use crate::parameter::Parameter;
 
 /// Cell edge (m) of the binned-selection cases.
 pub const A0: f64 = 0.5e-9;
@@ -100,10 +100,6 @@ pub const ONE_LAYER_SAMPLES: u32 = 4000;
 /// Seed of the one-layer exponential case.
 pub const ONE_LAYER_SEED: u64 = 11;
 
-fn assumed(v: f64, unit: &'static str) -> Parameter {
-    Parameter::new(v, unit, Source::Assumed, None)
-}
-
 /// Why a case could not be run (a library call failed, not a check).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CaseError(pub String);
@@ -128,13 +124,8 @@ impl From<IntegratorError> for CaseError {
 ///
 /// [`CaseError`] if the lattice is refused.
 pub fn lattice_with(a0: f64, lateral: u32, layers: u32) -> Result<Lattice, CaseError> {
-    let side = f64::from(lateral) * a0;
-    Lattice::from_parameters(
-        assumed(a0, "m"),
-        assumed(side * side, "m^2"),
-        assumed(f64::from(layers) * a0, "m"),
-    )
-    .map_err(|e| CaseError(format!("lattice: {e:?}")))
+    crate::testing::lattice_with(a0, lateral, layers)
+        .map_err(|e| CaseError(format!("lattice: {e:?}")))
 }
 
 /// `T = T_REF − 20 + 90 / (1 + r²)`, `r` the distance from the centre in
@@ -163,12 +154,12 @@ pub fn hot_spot(l: &Lattice) -> Vec<f64> {
 pub fn thermochemical() -> ThermochemicalE {
     let k = BOLTZMANN.value();
     ThermochemicalE::new(
-        assumed(1.0, "1/s"),
-        assumed(5.0e8, "V/m"),
-        assumed(400.0, "K"),
-        assumed(k * 2.0e4, "J"),
-        assumed(k * 1.0e-6, "C m"),
-        assumed(1.0, "1"),
+        Parameter::assumed(1.0, "1/s"),
+        Parameter::assumed(5.0e8, "V/m"),
+        Parameter::assumed(400.0, "K"),
+        Parameter::assumed(k * 2.0e4, "J"),
+        Parameter::assumed(k * 1.0e-6, "C m"),
+        Parameter::assumed(1.0, "1"),
     )
     .expect("fixed valid parameters")
 }
@@ -207,6 +198,13 @@ pub struct TestLaw {
     separable: bool,
     /// Exponent of a power-law field scaling, or `None` for `General`.
     pub field_power: Option<f64>,
+    /// Reference field of the field factor, V/m.
+    field_ref: f64,
+    /// Constant prefactor of the rate, 1/s.
+    prefactor: f64,
+    /// Whether a power-law field factor is declared as
+    /// [`FieldScaling::PowerLaw`] (otherwise `General`).
+    declare_power: bool,
     params: [NamedParameter; 0],
 }
 
@@ -220,8 +218,32 @@ impl TestLaw {
             monotone,
             separable: false,
             field_power: None,
+            field_ref: 1.0e9,
+            prefactor: 1.0,
+            declare_power: true,
             params: [],
         }
+    }
+
+    /// A pure field power law, `rate = prefactor (E / field_ref)^exponent`
+    /// per second, with no temperature dependence, declared separable and
+    /// as [`FieldScaling::PowerLaw`]. Assumed constants; a test law, not a
+    /// physics model.
+    #[must_use]
+    pub fn power_law(exponent: f64, field_ref: f64, prefactor: f64) -> Self {
+        let mut law = Self::new(|_| 1.0, false);
+        law.field_power = Some(exponent);
+        law.field_ref = field_ref;
+        law.prefactor = prefactor;
+        law
+    }
+
+    /// Keeps the power-law rate but declares the field scaling `General`,
+    /// so the integrator takes its per-cell path.
+    #[must_use]
+    pub fn undeclared_scaling(mut self) -> Self {
+        self.declare_power = false;
+        self
     }
 
     /// Declares the law separable in `E` and `T` although its field
@@ -241,15 +263,16 @@ impl GenerationRate for TestLaw {
         DriveKind::Field
     }
     fn rate(&self, d: &Drive) -> f64 {
-        let e = d.field.expect("checked") / 1.0e9;
+        let e = d.field.expect("checked") / self.field_ref;
         let e = self.field_power.map_or(e, |n| e.powf(n));
-        e * (self.shape)(d.temperature)
+        self.prefactor * e * (self.shape)(d.temperature)
     }
     fn is_separable(&self) -> bool {
         self.separable || self.field_power.is_some()
     }
     fn field_scaling(&self) -> FieldScaling {
         self.field_power
+            .filter(|_| self.declare_power)
             .map_or(FieldScaling::General, |exponent| FieldScaling::PowerLaw {
                 exponent,
             })

@@ -8,17 +8,13 @@
 
 use frenkel::integrator::Stress;
 use frenkel::kinetics::Drive;
-use frenkel::parameter::{Parameter, Source};
+use frenkel::parameter::Parameter;
 
 // The fixtures shared with the library validation cases and the thermal
 // tests: one copy of each (`frenkel::integrator_validation`).
 pub use frenkel::integrator_validation::{hot_spot, thermochemical as law, A0, T_REF};
 
 pub const SEED: u64 = 31;
-
-pub fn assumed(v: f64, unit: &'static str) -> Parameter {
-    Parameter::new(v, unit, Source::Assumed, None)
-}
 
 /// The field rises with the defect count: `E = 6e8 + 0.8e8 n / K` V/m.
 pub struct Rising {

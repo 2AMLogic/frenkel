@@ -287,16 +287,12 @@ use crate::conduction::{
 };
 use crate::constants;
 use crate::numerics::GaussLegendre;
-use crate::parameter::Parameter;
+use crate::parameter::{unit, Parameter};
 
 /// Gauss–Legendre order used unless [`TrapAssistedTunnelling::with_quadrature_order`]
 /// sets another. The `σ`-substituted integrand is a polynomial of degree 2,
 /// integrated exactly by any order of at least 2.
 pub const DEFAULT_QUADRATURE_ORDER: usize = 16;
-
-const ENERGY_UNIT: &str = "J";
-const FREQUENCY_UNIT: &str = "1/s";
-const LENGTH_UNIT: &str = "m";
 
 /// The two tunnelling exponents of one trap and the attempt frequency.
 ///
@@ -436,9 +432,9 @@ impl TrapAssistedTunnelling {
         attempt_frequency: Parameter,
         cell_size: Parameter,
     ) -> Result<Self, ConductionError> {
-        positive_parameter(trap_depth, ENERGY_UNIT, "trap_depth")?;
-        positive_parameter(attempt_frequency, FREQUENCY_UNIT, "attempt_frequency")?;
-        positive_parameter(cell_size, LENGTH_UNIT, "cell_size")?;
+        positive_parameter(trap_depth, unit::ENERGY, "trap_depth")?;
+        positive_parameter(attempt_frequency, unit::FREQUENCY, "attempt_frequency")?;
+        positive_parameter(cell_size, unit::LENGTH, "cell_size")?;
         let rule = GaussLegendre::new(DEFAULT_QUADRATURE_ORDER)
             .expect("the default Gauss-Legendre order builds");
         Ok(Self {

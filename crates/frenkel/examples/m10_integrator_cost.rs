@@ -32,9 +32,10 @@ use std::time::Instant;
 use frenkel::integrator::{run_sample_with_proposals, ConstantStress, Path, Problem, Stress};
 use frenkel::kinetics::Drive;
 use frenkel::lattice::{Lattice, NeighbourRule};
+use frenkel::parameter::Parameter;
 
 mod m10_common;
-use m10_common::{assumed, hot_spot, law, peak_rss_mib, Ramp, Rising, A0, SEED, T_REF};
+use m10_common::{hot_spot, law, peak_rss_mib, Ramp, Rising, A0, SEED, T_REF};
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
@@ -48,9 +49,9 @@ fn main() {
     let samples: u32 = a[3].parse().expect("samples");
     let side = f64::from(lateral) * A0;
     let l = match Lattice::from_parameters(
-        assumed(A0, "m"),
-        assumed(side * side, "m^2"),
-        assumed(f64::from(layers) * A0, "m"),
+        Parameter::assumed(A0, "m"),
+        Parameter::assumed(side * side, "m^2"),
+        Parameter::assumed(f64::from(layers) * A0, "m"),
     ) {
         Ok(l) => l,
         Err(e) => {
