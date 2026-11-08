@@ -23,125 +23,48 @@
 
 mod common;
 
-use frenkel::constants::{BOLTZMANN, ELEMENTARY_CHARGE};
-use frenkel::integrator::{run, Problem, Stress};
+use frenkel::integrator::Stress;
 use frenkel::kinetics::power_law::PowerLaw;
 use frenkel::kinetics::thermochemical_e::ThermochemicalE;
 use frenkel::kinetics::GenerationRate;
-use frenkel::lattice::NeighbourRule;
-use frenkel::stress::{FrequencyTerm, PulsedStress, MCPHERSON2023_P0};
+use frenkel::pulsed_validation::{
+    code_ratio_error, eq20_slope, eq20_slope_vs_fig19, eq20_slope_vs_stated, frequency_law,
+    frequency_stress, frequency_times, volts, CODE_RATIO_TOL, DUTY, EQ20_M, EQ20_TOL, F0,
+    FIELDS_MV_CM, FIG19_M, FIG19_TOL, FREQUENCY_SAMPLES as SAMPLES, F_MAX, T, T_OX, Z,
+};
+use frenkel::stats::summary::mean_and_standard_error as mean_and_se;
+use frenkel::stress::{FrequencyTerm, PulsedStress};
 use frenkel::testing::assert_f64_bits_identical_across_threads;
 
-const T_OX: f64 = 2.0e-9;
-/// 125 C.
-const T: f64 = 398.15;
-const DUTY: f64 = 0.5;
-const F0: f64 = 1.0e3;
-const F_MAX: f64 = 1.0e9;
-/// Horizon, s: far past every breakdown time (the longest is well under
-/// 1e4 s). Assumed.
-const HORIZON: f64 = 1.0e6;
-const FIELDS_MV_CM: [f64; 4] = [6.0, 8.0, 10.0, 12.0];
-/// Fig. 19's slopes, read from the figure.
-const FIG19_M: [f64; 4] = [0.14, 0.19, 0.24, 0.29];
-/// Eq. (20)'s slopes as the issue states them (hand arithmetic, checked
-/// below against the formula).
-const EQ20_M: [f64; 4] = [0.148, 0.197, 0.247, 0.296];
-
-/// Assumed: from a measured spread, see `sample_spread_is_measured`.
-const SAMPLES: u64 = 400;
-const Z: f64 = 3.5;
-
-fn volts(mv_cm: f64) -> f64 {
-    mv_cm * 1.0e8 * T_OX
-}
-
-fn dh0() -> f64 {
-    // 2.4 eV, the value of McPherson 2023 as recorded on #213.
-    2.4 * ELEMENTARY_CHARGE.value()
-}
-
-/// The law for the term: `L = L(f0)`, `p0` of the paper. `lambda_ref` is a
-/// calibration constant that cancels in every ratio (`assumed`, 1/s) and
-/// `E_ref`, `T_ref` are set to the test condition so the rate at `f0` is
-/// `lambda_ref`.
 fn law(term: &FrequencyTerm, field: f64) -> ThermochemicalE {
-    ThermochemicalE::new(
-        common::p(1.0, "1/s"),
-        common::p(field, "V/m"),
-        common::p(T, "K"),
-        common::p(dh0(), "J"),
-        MCPHERSON2023_P0,
-        term.reference_local_field_factor(),
-    )
-    .unwrap()
+    frequency_law(term, field).unwrap()
 }
 
 fn pulsed(freq: f64, duty: f64, mv_cm: f64, term: &FrequencyTerm) -> PulsedStress {
-    PulsedStress::without_edges(1.0 / freq, duty, volts(mv_cm), 0.0, T_OX, T, HORIZON)
-        .unwrap()
-        .with_frequency_term(*term)
-        .unwrap()
-}
-
-/// Eq. (20)'s exponential, coded from the paper independently of the
-/// library: `exp{eps_r [1 - (f0/f)^n] p0 E / (3 kT)}`.
-fn eq20_factor(freq: f64, mv_cm: f64) -> f64 {
-    let (eps, n) = (4.0, 0.01);
-    let p0_e = MCPHERSON2023_P0.value() * mv_cm * 1.0e8;
-    (eps * (1.0 - (F0 / freq).powf(n)) * p0_e / (3.0 * BOLTZMANN.value() * T)).exp()
-}
-
-fn eq20_slope(mv_cm: f64) -> f64 {
-    eq20_factor(F_MAX, mv_cm).ln() / (F_MAX / F0).ln()
+    frequency_stress(freq, duty, mv_cm, term).unwrap()
 }
 
 fn t_bds(s: &PulsedStress, law: &ThermochemicalE, seed: u64) -> Vec<f64> {
-    let gamma = s.cumulative(law);
-    let p = Problem::new(common::lattice(6, 2), NeighbourRule::Face, law, s)
-        .unwrap()
-        .with_cumulative(&gamma);
-    run(&p, seed, 0, SAMPLES)
-        .unwrap()
-        .iter()
-        .map(|r| r.t_bd.expect("breaks down before the horizon"))
-        .collect()
-}
-
-fn mean_and_se(x: &[f64]) -> (f64, f64) {
-    #[allow(clippy::cast_precision_loss)]
-    let n = x.len() as f64;
-    let m = x.iter().sum::<f64>() / n;
-    let var = x.iter().map(|v| (v - m).powi(2)).sum::<f64>() / (n - 1.0);
-    (m, (var / n).sqrt())
+    frequency_times(s, law, seed).unwrap()
 }
 
 #[test]
 fn test_a_code_ratio_equals_eq_20() {
-    let term = FrequencyTerm::mcpherson_2023();
-    for mv_cm in FIELDS_MV_CM {
-        let law = law(&term, mv_cm * 1.0e8);
-        let g_f0 = law.rate(&pulsed(F0, DUTY, mv_cm, &term).drive(0.0, 0));
-        for f in [1.0e3, 1.0e4, 1.0e6, 1.0e8, F_MAX] {
-            let g_f = law.rate(&pulsed(f, DUTY, mv_cm, &term).drive(0.0, 0));
-            let ratio = g_f0 / g_f; // lifetime ratio, t(f) / t(f0)
-            let want = eq20_factor(f, mv_cm);
-            assert!(
-                common::rel(ratio, want) < 1e-10,
-                "{mv_cm} MV/cm, {f} Hz: {ratio} vs {want}"
-            );
-        }
-    }
+    let worst = code_ratio_error().unwrap();
+    assert!(worst < CODE_RATIO_TOL, "worst relative difference {worst}");
 }
 
 #[test]
 fn test_c_eq_20_slopes_are_within_0_01_of_fig_19() {
-    for ((mv_cm, fig), stated) in FIELDS_MV_CM.iter().zip(FIG19_M).zip(EQ20_M) {
-        let m = eq20_slope(*mv_cm);
-        println!("{mv_cm} MV/cm: Eq. (20) slope {m:.4}, Fig. 19 {fig}");
-        assert!((m - fig).abs() <= 0.01, "{mv_cm}: {m} vs {fig}");
-        assert!((m - stated).abs() < 5e-4, "{mv_cm}: {m} vs {stated}");
+    for (mv_cm, fig) in FIELDS_MV_CM.iter().zip(FIG19_M) {
+        println!(
+            "{mv_cm} MV/cm: Eq. (20) slope {:.4}, Fig. 19 {fig}",
+            eq20_slope(*mv_cm)
+        );
     }
+    assert!(eq20_slope_vs_fig19() <= FIG19_TOL);
+    assert!(eq20_slope_vs_stated() < EQ20_TOL);
+    assert_eq!(EQ20_M.len(), FIELDS_MV_CM.len());
 }
 
 /// Mean `t_BD` at `freq` and its standard error.

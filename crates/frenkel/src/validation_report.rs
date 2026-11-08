@@ -39,6 +39,7 @@ use crate::dbm_stats::Z_95;
 use crate::dbm_validation::{self, D_DLA, RADIAL_CI, RADIAL_CI_MAX_SE};
 use crate::edge_validation as edge;
 use crate::parameter::{Parameter, Source};
+use crate::pulsed_validation as pulsed;
 use crate::trend_validation as trend;
 use crate::validation::{self, grid, sweep, SWEEP_SAMPLES, SWEEP_SEED};
 
@@ -181,6 +182,8 @@ const M3_KEY: &str = "M3 edge localisation inputs";
 const M4_G0_KEY: &str = "`conduction::qpc::CONDUCTANCE_QUANTUM`";
 const M4_MODES_KEY: &str = "QPC mode count `N`";
 const M5_KAPPA_KEY: &str = "M5 trend: growth rate against film thermal conductivity";
+const M9_DUTY_KEY: &str = "`PulsedStress` duty-cycle test inputs (#213)";
+const M9_FREQ_KEY: &str = "Frequency-term test inputs (#235)";
 const M5_RISE_KEY: &str = "M5 trend: growth rate against spot temperature and spot voltage";
 
 #[allow(clippy::cast_precision_loss)]
@@ -464,6 +467,55 @@ fn m5(out: &mut Vec<Check>) -> Result<(), ReportError> {
     Ok(())
 }
 
+/// M9: the unipolar pulsed stress. Calls [`pulsed::duty_factor_worst`],
+/// [`pulsed::code_ratio_error`], [`pulsed::eq20_slope_vs_fig19`] and
+/// [`pulsed::eq20_slope_vs_stated`]. The Monte Carlo slope test of the
+/// frequency term (8 runs of 400 samples) is not part of the CI report.
+fn m9(out: &mut Vec<Check>) -> Result<(), ReportError> {
+    let pe = |what: &'static str| move |err: pulsed::PulsedError| lib_err(what, err);
+    out.push(Check {
+        id: "m9.duty_cycle_factor",
+        milestone: "M9",
+        clause: "the duty-cycle factor t_BD = t_DC / D, the first factor of McPherson 2023, Eq. (20): the worst over duties 0.1 to 0.9 of (|D mean(t_pulsed) - mean(t_DC)| - D (1 - D) P) / SE, in standard errors of the difference; stress values and sample count assumed",
+        observed: pulsed::duty_factor_worst().map_err(pe("M9 duty-cycle factor"))?,
+        reference: 0.0,
+        tolerance: pulsed::Z,
+        rule: Rule::AtMost,
+        provenance: M9_DUTY_KEY,
+    });
+    out.push(Check {
+        id: "m9.frequency_code_ratio",
+        milestone: "M9",
+        clause: "the lifetime ratio t(f) / t(f0) the code gives for the frequency term equals McPherson 2023, Eq. (20)'s exponential, coded independently (worst relative difference over 6 to 12 MV/cm and 1 kHz to 1 GHz); an implementation check, the exponent n is calibrated at second hand",
+        observed: pulsed::code_ratio_error().map_err(pe("M9 code ratio"))?,
+        reference: 0.0,
+        tolerance: pulsed::CODE_RATIO_TOL,
+        rule: Rule::AtMost,
+        provenance: M9_FREQ_KEY,
+    });
+    out.push(Check {
+        id: "m9.eq20_slope_vs_fig19",
+        milestone: "M9",
+        clause: "Eq. (20)'s log-log slope from 1 kHz to 1 GHz is within 0.01 of McPherson 2023, Fig. 19's m = 0.14, 0.19, 0.24, 0.29 at 6, 8, 10, 12 MV/cm (worst difference); the Fig. 19 values are read from a figure [read]",
+        observed: pulsed::eq20_slope_vs_fig19(),
+        reference: 0.0,
+        tolerance: pulsed::FIG19_TOL,
+        rule: Rule::AtMost,
+        provenance: M9_FREQ_KEY,
+    });
+    out.push(Check {
+        id: "m9.eq20_slope_vs_stated",
+        milestone: "M9",
+        clause: "Eq. (20)'s slopes computed from the formula agree with the hand-computed values 0.148, 0.197, 0.247, 0.296 (worst difference); the stated values are derived, not read from the paper",
+        observed: pulsed::eq20_slope_vs_stated(),
+        reference: 0.0,
+        tolerance: pulsed::EQ20_TOL,
+        rule: Rule::AtMost,
+        provenance: M9_FREQ_KEY,
+    });
+    Ok(())
+}
+
 /// M7: the radial DBM at `eta = 1` against the fractal dimension of 2-D DLA.
 /// Calls [`dbm_validation::run_radial`] on [`RADIAL_CI`].
 fn m7(out: &mut Vec<Check>) -> Result<(), ReportError> {
@@ -519,12 +571,13 @@ pub fn checks(budget: Budget) -> Result<Vec<Check>, ReportError> {
     m4(&mut out)?;
     m5(&mut out)?;
     m7(&mut out)?;
+    m9(&mut out)?;
     Ok(out)
 }
 
 /// The milestones with no row in the report yet. Each adds its rows when it
 /// next changes.
-pub const NOT_COVERED: [&str; 4] = ["M8", "M9", "M10", "M11"];
+pub const NOT_COVERED: [&str; 3] = ["M8", "M10", "M11"];
 
 /// What a provenance row says about its own standing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
