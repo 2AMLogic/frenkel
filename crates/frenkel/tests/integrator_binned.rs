@@ -27,72 +27,19 @@
 
 mod common;
 
-use common::{lattice_with, p};
-use frenkel::constants::BOLTZMANN;
+use common::lattice_with;
 use frenkel::integrator::{
     run, run_sample_with_events, run_sample_with_proposals, BinnedRefusal, ConstantStress, Event,
     IntegratorError, JouleFeedback, Path, Problem, SampleResult, Stress, StressFailure,
 };
+use frenkel::integrator_validation::{
+    self as case, hot_spot, ks_critical, quartic, thermochemical, FirstEvents, Rising, TestLaw, A0,
+    CHI_SQUARE_7_CRITICAL, KS_SAMPLES, T_REF, Z_CRITICAL,
+};
 use frenkel::kinetics::power_law::PowerLaw;
-use frenkel::kinetics::thermochemical_e::ThermochemicalE;
-use frenkel::kinetics::{Drive, DriveKind, FieldScaling, GenerationRate, NamedParameter, Validity};
+use frenkel::kinetics::{Drive, GenerationRate};
 use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::testing::assert_f64_bits_identical_across_threads;
-
-const A0: f64 = 0.5e-9;
-const T_REF: f64 = 400.0;
-
-/// `T = T_REF − 20 + 90 / (1 + r²)`, `r` the distance from the centre in
-/// cells (as `m10_integrator_cost.rs` and `integrator_thermal.rs`).
-fn hot_spot(l: &Lattice) -> Vec<f64> {
-    let (nx, ny, nz) = l.dims();
-    let centre = |n: u32| f64::from(n - 1) / 2.0;
-    (0..l.cell_count())
-        .map(|c| {
-            let (x, y, z) = l.coords(c);
-            let r2 = (f64::from(x) - centre(nx)).powi(2)
-                + (f64::from(y) - centre(ny)).powi(2)
-                + (f64::from(z) - centre(nz)).powi(2);
-            T_REF - 20.0 + 90.0 / (1.0 + r2)
-        })
-        .collect()
-}
-
-fn thermochemical() -> ThermochemicalE {
-    let k = BOLTZMANN.value();
-    ThermochemicalE::new(
-        p(1.0, "1/s"),
-        p(5.0e8, "V/m"),
-        p(400.0, "K"),
-        p(k * 2.0e4, "J"),
-        p(k * 1.0e-6, "C m"),
-        p(1.0, "1"),
-    )
-    .unwrap()
-}
-
-/// Case (b)'s stress: the field rises with the defect count,
-/// `E = e0 + 0.8e8 n / K` V/m, and so does the current density,
-/// `J = 1 + 0.5 n / K` A/m², so that `Q_BD` is not `t_BD`.
-struct Rising {
-    cells: u32,
-    e0: f64,
-}
-
-impl Stress for Rising {
-    fn drive(&self, _t: f64, n: u32) -> Drive {
-        let x = f64::from(n) / f64::from(self.cells);
-        Drive::new(T_REF)
-            .with_field(self.e0 + 0.8e8 * x)
-            .with_current_density(1.0 + 0.5 * x)
-    }
-    fn is_state_dependent(&self) -> bool {
-        true
-    }
-    fn is_piecewise_constant(&self) -> bool {
-        true
-    }
-}
 
 /// A linear field ramp: not piecewise constant.
 struct Ramp;
@@ -106,63 +53,6 @@ impl Stress for Ramp {
     }
 }
 
-/// A test law: `rate = (E / 1e9 V/m) · shape(T)`, `General` in `T`, with
-/// a monotonicity declaration and a field scaling chosen per test.
-struct TestLaw {
-    shape: fn(f64) -> f64,
-    monotone: bool,
-    field_power: Option<f64>,
-    params: [NamedParameter; 0],
-}
-
-impl TestLaw {
-    fn new(shape: fn(f64) -> f64, monotone: bool) -> Self {
-        Self {
-            shape,
-            monotone,
-            field_power: None,
-            params: [],
-        }
-    }
-}
-
-impl GenerationRate for TestLaw {
-    fn name(&self) -> &'static str {
-        "binned test law"
-    }
-    fn drive_kind(&self) -> DriveKind {
-        DriveKind::Field
-    }
-    fn rate(&self, d: &Drive) -> f64 {
-        let e = d.field.expect("checked") / 1.0e9;
-        let e = self.field_power.map_or(e, |n| e.powf(n));
-        e * (self.shape)(d.temperature)
-    }
-    fn is_separable(&self) -> bool {
-        self.field_power.is_some()
-    }
-    fn field_scaling(&self) -> FieldScaling {
-        self.field_power
-            .map_or(FieldScaling::General, |exponent| FieldScaling::PowerLaw {
-                exponent,
-            })
-    }
-    fn monotone_in_temperature(&self) -> bool {
-        self.monotone
-    }
-    fn parameters(&self) -> &[NamedParameter] {
-        &self.params
-    }
-    fn validity(&self) -> Validity {
-        Validity::UNBOUNDED
-    }
-}
-
-/// `(T / 400 K)^4`: rising in `T`, a spread of about 50 over 300 to 800 K.
-fn quartic(t: f64) -> f64 {
-    (t / T_REF).powi(4)
-}
-
 /// A narrow peak at 304 K: not monotone in `T`.
 fn peak_304(t: f64) -> f64 {
     (-((t - 304.0) / 3.0).powi(2)).exp()
@@ -174,35 +64,7 @@ fn binned<'a>(
     stress: &'a dyn Stress,
     temps: &'a [f64],
 ) -> Problem<'a> {
-    Problem::new(l, NeighbourRule::Face, law, stress)
-        .unwrap()
-        .with_temperatures(temps)
-        .unwrap()
-        .with_binned_selection()
-        .unwrap()
-}
-
-/// The largest gap between the empirical distribution functions of `a` and
-/// `b` (the two-sample Kolmogorov-Smirnov statistic, \[textbook\]).
-fn ks_statistic(mut a: Vec<f64>, mut b: Vec<f64>) -> f64 {
-    a.sort_by(f64::total_cmp);
-    b.sort_by(f64::total_cmp);
-    #[allow(clippy::cast_precision_loss)]
-    let (na, nb) = (a.len() as f64, b.len() as f64);
-    let (mut i, mut j, mut d) = (0, 0, 0.0_f64);
-    while i < a.len() && j < b.len() {
-        let x = a[i].min(b[j]);
-        while i < a.len() && a[i] <= x {
-            i += 1;
-        }
-        while j < b.len() && b[j] <= x {
-            j += 1;
-        }
-        #[allow(clippy::cast_precision_loss)]
-        let gap = (i as f64 / na - j as f64 / nb).abs();
-        d = d.max(gap);
-    }
-    d
+    case::binned(l, law, stress, temps).unwrap()
 }
 
 /// Case (b) on 6 x 6 x 4 cells, hot-spot temperatures and the rising field:
@@ -213,64 +75,9 @@ fn ks_statistic(mut a: Vec<f64>, mut b: Vec<f64>) -> f64 {
 /// 0.0503 here.
 #[test]
 fn binned_matches_per_cell_hazards_in_distribution_ks() {
-    const N: u64 = 3000;
-    let l = lattice_with(A0, 6, 4);
-    let temps = hot_spot(&l);
-    let law = thermochemical();
-    let s = Rising {
-        cells: l.cell_count(),
-        e0: 6.0e8,
-    };
-    let default = Problem::new(l, NeighbourRule::Face, &law, &s)
-        .unwrap()
-        .with_temperatures(&temps)
-        .unwrap();
-    assert_eq!(default.path(), Path::PerCellHazards);
-    let opt_in = binned(l, &law, &s, &temps);
-    let a = run(&default, 1, 0, N).unwrap();
-    let b = run(&opt_in, 2, 0, N).unwrap();
-    let take = |rs: &[SampleResult], q: bool| -> Vec<f64> {
-        rs.iter()
-            .map(|r| if q { r.q_bd } else { r.t_bd }.expect("every sample breaks down"))
-            .collect()
-    };
-    #[allow(clippy::cast_precision_loss)]
-    let critical = 1.9495 * ((2 * N) as f64 / (N * N) as f64).sqrt();
-    for q in [false, true] {
-        let d = ks_statistic(take(&a, q), take(&b, q));
-        assert!(d < critical, "Q_BD {q}: D = {d}, critical {critical}");
-    }
-}
-
-/// Eight cells on 2 x 2 x 2, all with different temperatures over 300 to
-/// 800 K; 16 bins of 31.25 K put the four coldest cells (300 to 330 K) in
-/// one bin, so proposals there are rejected at a rate up to about 1/3.
-/// Cells 0 to 3 form the bottom layer, so the first event never breaks
-/// down, and before it the drive is the one at zero defects: the first
-/// event is the minimum of independent exponentials of rates `r_i`.
-const FIRST_TEMPS: [f64; 8] = [300.0, 310.0, 320.0, 600.0, 330.0, 340.0, 700.0, 800.0];
-
-/// Samples of the first-event tests.
-const FIRST_SAMPLES: u32 = 20_000;
-
-/// The first event of each of [`FIRST_SAMPLES`] samples, and the rates.
-fn first_events() -> (Vec<Event>, Vec<f64>) {
-    let l = lattice_with(A0, 2, 2);
-    let law = TestLaw::new(quartic, true);
-    let s = Rising {
-        cells: l.cell_count(),
-        e0: 6.0e8,
-    };
-    let p = binned(l, &law, &s, &FIRST_TEMPS);
-    let d = s.drive(0.0, 0);
-    let rates = FIRST_TEMPS
-        .iter()
-        .map(|&temperature| law.rate(&Drive { temperature, ..d }))
-        .collect();
-    let first = (0..FIRST_SAMPLES)
-        .map(|sample| run_sample_with_events(&p, 243, sample).1[0])
-        .collect();
-    (first, rates)
+    let d = case::binned_vs_per_cell_ks().unwrap();
+    let critical = ks_critical(KS_SAMPLES);
+    assert!(d < critical, "D = {d}, critical {critical}");
 }
 
 /// Which cell fires first, over 20 000 samples, against `r_i / Σ r`:
@@ -278,21 +85,13 @@ fn first_events() -> (Vec<Event>, Vec<f64>) {
 /// 24.322). The smallest expected count is about 190.
 #[test]
 fn binned_first_event_cell_frequencies_match_rates_chi_square() {
-    let (first, rates) = first_events();
-    let total: f64 = rates.iter().sum();
-    let mut counts = [0_u32; 8];
-    for e in &first {
-        counts[e.cell as usize] += 1;
-    }
-    let chi2: f64 = rates
-        .iter()
-        .zip(counts)
-        .map(|(r, c)| {
-            let expected = f64::from(FIRST_SAMPLES) * r / total;
-            (f64::from(c) - expected).powi(2) / expected
-        })
-        .sum();
-    assert!(chi2 < 24.322, "chi-square {chi2}, counts {counts:?}");
+    let first = FirstEvents::run().unwrap();
+    let chi2 = first.chi_square();
+    assert!(
+        chi2 < CHI_SQUARE_7_CRITICAL,
+        "chi-square {chi2}, counts {:?}",
+        first.counts()
+    );
 }
 
 /// The mean first-event time over 20 000 samples against `1 / Σ r`: the
@@ -301,12 +100,10 @@ fn binned_first_event_cell_frequencies_match_rates_chi_square() {
 /// (`|z| < 3.2905`).
 #[test]
 fn binned_first_event_mean_time_matches() {
-    let (first, rates) = first_events();
-    let mu = 1.0 / rates.iter().sum::<f64>();
-    let n = f64::from(FIRST_SAMPLES);
-    let mean = first.iter().map(|e| e.time).sum::<f64>() / n;
-    let z = (mean - mu) / (mu / n.sqrt());
-    assert!(z.abs() < 3.2905, "mean {mean}, expected {mu}, z {z}");
+    let first = FirstEvents::run().unwrap();
+    let (mu, mean) = first.mean_time();
+    let z = first.mean_time_z();
+    assert!(z.abs() < Z_CRITICAL, "mean {mean}, expected {mu}, z {z}");
 }
 
 const SEEDS: [u64; 3] = [0, 1, u64::MAX];
