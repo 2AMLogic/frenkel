@@ -96,7 +96,7 @@ pub use poole_frenkel::{Lowering, PooleFrenkel};
 
 use crate::constants;
 use crate::fields::{Layer, StackSolution};
-use crate::parameter::{Parameter, Source, UnitMismatch};
+use crate::parameter::{unit, Parameter, Source, UnitMismatch};
 
 /// Why a conduction type could not be built or a current not evaluated.
 ///
@@ -251,11 +251,6 @@ pub(super) fn softplus(y: f64) -> f64 {
 /// still rejecting a solution of a different stack.
 pub const SOLUTION_CONSISTENCY_TOLERANCE: f64 = 1e-9;
 
-/// Unit label of [`ConductionLayer::affinity_offset`].
-const ENERGY_UNIT: &str = "J";
-/// Unit label of [`ConductionLayer::effective_mass`].
-const MASS_UNIT: &str = "kg";
-
 /// One layer of a stack with its conduction data.
 ///
 /// Holds the [`crate::fields::Layer`] (thickness, relative permittivity) unchanged
@@ -297,8 +292,8 @@ impl ConductionLayer {
         affinity_offset: Parameter,
         effective_mass: Parameter,
     ) -> Result<Self, ConductionError> {
-        affinity_offset.expect_unit("affinity_offset", ENERGY_UNIT)?;
-        let m = effective_mass.expect_unit("effective_mass", MASS_UNIT)?;
+        affinity_offset.expect_unit("affinity_offset", unit::ENERGY)?;
+        let m = effective_mass.expect_unit("effective_mass", unit::MASS)?;
         if !(m.is_finite() && m > 0.0) {
             return Err(ConductionError::InvalidEffectiveMass(m));
         }
@@ -330,12 +325,12 @@ impl ConductionLayer {
     ) -> Result<Self, ConductionError> {
         let offset_j = offset_ev * constants::ELEMENTARY_CHARGE.value();
         let mass_kg = mass_ratio * constants::ELECTRON_MASS.value();
-        let affinity_offset = Parameter::try_new(offset_j, ENERGY_UNIT, offset_source, None)
+        let affinity_offset = Parameter::try_new(offset_j, unit::ENERGY, offset_source, None)
             .map_err(|_| ConductionError::InvalidAffinityOffset(offset_j))?;
         if !(mass_kg.is_finite() && mass_kg > 0.0) {
             return Err(ConductionError::InvalidEffectiveMass(mass_kg));
         }
-        let effective_mass = Parameter::try_new(mass_kg, MASS_UNIT, mass_source, None)
+        let effective_mass = Parameter::try_new(mass_kg, unit::MASS, mass_source, None)
             .map_err(|_| ConductionError::InvalidEffectiveMass(mass_kg))?;
         Self::new(layer, affinity_offset, effective_mass)
     }

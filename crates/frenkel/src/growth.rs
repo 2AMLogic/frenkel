@@ -53,15 +53,8 @@ use core::fmt;
 use crate::conduction::stack::StackError;
 use crate::constants::{BOLTZMANN, ELEMENTARY_CHARGE};
 use crate::numerics::ode::{integrate_rk4, OdeError};
-use crate::parameter::{Parameter, UnitMismatch};
+use crate::parameter::{unit, Parameter, UnitMismatch};
 use crate::thermal::{self, steady_temperature, ThermalError};
-
-/// Unit label required of `D0`.
-pub const DIFFUSIVITY_UNIT: &str = "m^2/s";
-/// Unit label required of `E_a` (joules, not eV).
-pub const ENERGY_UNIT: &str = "J";
-/// Unit label required of the dimensionless factors `f1` and `f2`.
-pub const DIMENSIONLESS_UNIT: &str = "1";
 
 /// Why a growth quantity could not be computed.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -181,9 +174,9 @@ impl GrowthLaw {
         f1: Parameter,
         t_ox: f64,
     ) -> Result<Self, GrowthError> {
-        positive("D0", d0.expect_unit("D0", DIFFUSIVITY_UNIT)?)?;
-        non_negative("E_a", e_a.expect_unit("E_a", ENERGY_UNIT)?)?;
-        positive("f1", f1.expect_unit("f1", DIMENSIONLESS_UNIT)?)?;
+        positive("D0", d0.expect_unit("D0", unit::DIFFUSIVITY)?)?;
+        non_negative("E_a", e_a.expect_unit("E_a", unit::ENERGY)?)?;
+        positive("f1", f1.expect_unit("f1", unit::DIMENSIONLESS)?)?;
         positive("t_ox", t_ox)?;
         Ok(Self { d0, e_a, f1, t_ox })
     }
@@ -290,7 +283,7 @@ impl SpotHeating {
     pub fn new(t0: f64, r_th: f64, f2: Parameter) -> Result<Self, GrowthError> {
         positive("T0", t0)?;
         positive("r_th", r_th)?;
-        let v = positive("f2", f2.expect_unit("f2", DIMENSIONLESS_UNIT)?)?;
+        let v = positive("f2", f2.expect_unit("f2", unit::DIMENSIONLESS)?)?;
         if v > 1.0 {
             return Err(GrowthError::InvalidCriteria("f2 above 1"));
         }
@@ -661,9 +654,9 @@ mod tests {
     fn law(e_a_ev: f64) -> GrowthLaw {
         let d0 = 1e-17 * (e_a_ev * EV / (KB * 1000.0)).exp();
         GrowthLaw::new(
-            Parameter::new(d0, DIFFUSIVITY_UNIT, Source::Assumed, None),
-            Parameter::new(e_a_ev * EV, ENERGY_UNIT, Source::Assumed, None),
-            Parameter::new(1.0, DIMENSIONLESS_UNIT, Source::Assumed, None),
+            Parameter::new(d0, unit::DIFFUSIVITY, Source::Assumed, None),
+            Parameter::new(e_a_ev * EV, unit::ENERGY, Source::Assumed, None),
+            Parameter::new(1.0, unit::DIMENSIONLESS, Source::Assumed, None),
             2e-9,
         )
         .unwrap()
@@ -673,7 +666,7 @@ mod tests {
         SpotHeating::new(
             300.0,
             r_th,
-            Parameter::new(0.5, DIMENSIONLESS_UNIT, Source::Assumed, None),
+            Parameter::new(0.5, unit::DIMENSIONLESS, Source::Assumed, None),
         )
         .unwrap()
     }
@@ -1005,9 +998,9 @@ mod tests {
         let bad = Parameter::new(1.0, "eV", Source::Assumed, None);
         assert!(matches!(
             GrowthLaw::new(
-                Parameter::new(1e-15, DIFFUSIVITY_UNIT, Source::Assumed, None),
+                Parameter::new(1e-15, unit::DIFFUSIVITY, Source::Assumed, None),
                 bad,
-                Parameter::new(1.0, DIMENSIONLESS_UNIT, Source::Assumed, None),
+                Parameter::new(1.0, unit::DIMENSIONLESS, Source::Assumed, None),
                 2e-9
             ),
             Err(GrowthError::WrongUnit(UnitMismatch { name: "E_a", .. }))

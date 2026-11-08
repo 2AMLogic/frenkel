@@ -75,14 +75,11 @@
 //! assert!((out - 1.0e-6).abs() < 1e-15);
 //! ```
 
-use super::{positive, ThermalError, CONDUCTIVITY_UNIT};
+use super::{positive, ThermalError};
 use crate::numerics::stencil::{self, Grid, Problem, Settings, StencilError};
-use crate::parameter::{Parameter, Source};
+use crate::parameter::{unit, Parameter, Source};
 use std::f64::consts::PI;
 use std::fmt;
-
-/// Unit label required of a volumetric heat capacity [`Parameter`].
-pub const VOLUMETRIC_HEAT_CAPACITY_UNIT: &str = "J/(m^3 K)";
 
 /// Why a heat-field quantity could not be computed.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -184,13 +181,13 @@ impl Material {
         positive(
             "kappa",
             kappa
-                .expect_unit("kappa", CONDUCTIVITY_UNIT)
+                .expect_unit("kappa", unit::THERMAL_CONDUCTIVITY)
                 .map_err(ThermalError::from)?,
         )?;
         positive(
             "rho_c",
             heat_capacity
-                .expect_unit("rho_c", VOLUMETRIC_HEAT_CAPACITY_UNIT)
+                .expect_unit("rho_c", unit::VOLUMETRIC_HEAT_CAPACITY)
                 .map_err(ThermalError::from)?,
         )?;
         Ok(Self {
@@ -539,18 +536,26 @@ mod tests {
     // inputs only (the same rows as the parent module's tests).
     const KAPPA_AL2O3: Parameter = Parameter::new(
         30.0,
-        CONDUCTIVITY_UNIT,
+        unit::THERMAL_CONDUCTIVITY,
         Source::Citation(PALUMBO_2014),
         None,
     );
-    const KAPPA_HFO2: Parameter =
-        Parameter::new(1.1, CONDUCTIVITY_UNIT, Source::Citation(PALUMBO_2014), None);
-    const KAPPA_SIO2: Parameter =
-        Parameter::new(1.4, CONDUCTIVITY_UNIT, Source::Citation(PALUMBO_2014), None);
+    const KAPPA_HFO2: Parameter = Parameter::new(
+        1.1,
+        unit::THERMAL_CONDUCTIVITY,
+        Source::Citation(PALUMBO_2014),
+        None,
+    );
+    const KAPPA_SIO2: Parameter = Parameter::new(
+        1.4,
+        unit::THERMAL_CONDUCTIVITY,
+        Source::Citation(PALUMBO_2014),
+        None,
+    );
 
     // Illustrative, unsourced.
     const VOLUMETRIC_HEAT_CAPACITY_ASSUMED: Parameter =
-        Parameter::new(2.0e6, VOLUMETRIC_HEAT_CAPACITY_UNIT, Source::Assumed, None);
+        Parameter::new(2.0e6, unit::VOLUMETRIC_HEAT_CAPACITY, Source::Assumed, None);
 
     /// Every test parameter with the name of its row in
     /// `docs/data-provenance.md`.
