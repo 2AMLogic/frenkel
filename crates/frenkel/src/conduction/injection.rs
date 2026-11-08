@@ -85,6 +85,7 @@ mod tests {
     use crate::constants::ELEMENTARY_CHARGE;
     use crate::fields::{solve_stack_uncharged, Layer};
     use crate::parameter::Source;
+    use crate::testing::rel_err;
 
     const Q: f64 = ELEMENTARY_CHARGE.value();
 
@@ -108,10 +109,6 @@ mod tests {
         PotentialProfile::new(&layers, &sol).unwrap()
     }
 
-    fn close(a: f64, b: f64) -> bool {
-        (a - b).abs() <= 1e-12 * a.abs().max(b.abs()).max(Q)
-    }
-
     #[test]
     fn zero_bias_has_no_cathode() {
         assert_eq!(Cathode::of(&profile(&[(3e-9, 3.0)], 0.0)), None);
@@ -123,25 +120,25 @@ mod tests {
         let c = Cathode::of(&profile(&[(2e-9, 1.0), (2e-9, 2.0)], 1.5)).unwrap();
         assert!(c.at_far_end);
         assert_eq!(c.fermi_level, 0.0);
-        assert!(close(c.bias_energy, 1.5 * Q));
-        assert!(close(c.barrier, 2.0 * Q));
+        assert!(rel_err(c.bias_energy, 1.5 * Q) <= 1e-12);
+        assert!(rel_err(c.barrier, 2.0 * Q) <= 1e-12);
     }
 
     #[test]
     fn negative_bias_injects_from_z_equal_zero() {
         let c = Cathode::of(&profile(&[(2e-9, 1.0), (2e-9, 2.0)], -1.5)).unwrap();
         assert!(!c.at_far_end);
-        assert!(close(c.fermi_level, 1.5 * Q));
-        assert!(close(c.bias_energy, 1.5 * Q));
-        assert!(close(c.barrier, 1.0 * Q));
+        assert!(rel_err(c.fermi_level, 1.5 * Q) <= 1e-12);
+        assert!(rel_err(c.bias_energy, 1.5 * Q) <= 1e-12);
+        assert!(rel_err(c.barrier, 1.0 * Q) <= 1e-12);
     }
 
     #[test]
     fn single_layer_anode_side_drops_by_the_bias() {
         for v in [2.0, -2.0] {
             let c = Cathode::of(&profile(&[(4e-9, 3.0)], v)).unwrap();
-            assert!(close(c.barrier, 3.0 * Q));
-            assert!(close(c.anode_side_barrier, 1.0 * Q));
+            assert!(rel_err(c.barrier, 3.0 * Q) <= 1e-12);
+            assert!(rel_err(c.anode_side_barrier, 1.0 * Q) <= 1e-12);
         }
     }
 }

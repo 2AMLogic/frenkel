@@ -27,6 +27,7 @@ use frenkel::rating::{
 use frenkel::stats::weibull::fit;
 use frenkel::stress::schedule::{Schedule, ScheduleError, Segment, Terminal};
 use frenkel::stress::ConstantVoltage;
+use frenkel::testing::within_ref as close;
 
 const REPORT: &str = include_str!("../../../docs/reports/m2-rating.md");
 const BEGIN: &str =
@@ -57,10 +58,6 @@ fn bias(r: &Rating) -> f64 {
 
 fn of(ratings: &[Rating; 4], law: Law) -> &Rating {
     ratings.iter().find(|r| r.law == law).unwrap()
-}
-
-fn close(a: f64, b: f64, tol: f64) -> bool {
-    (a / b - 1.0).abs() < tol
 }
 
 /// `Γ_F / (λ(V_ref) t_ref)` written out, independent of the library.

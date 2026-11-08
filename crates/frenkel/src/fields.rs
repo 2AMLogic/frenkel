@@ -306,11 +306,8 @@ pub fn solve_stack(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::rel_err;
     use proptest::prelude::*;
-
-    fn rel_close(a: f64, b: f64, tol: f64) -> bool {
-        (a - b).abs() <= tol * a.abs().max(b.abs())
-    }
 
     /// Closed form of the design note, no interface charge, written
     /// independently of the solver.
@@ -340,10 +337,10 @@ mod tests {
         // t = (1, 1), eps = (1, 4): E = (0.8, 0.2) V.
         let sol =
             solve_stack_uncharged(&[Layer::new(1.0, 1.0), Layer::new(1.0, 4.0)], 1.0).unwrap();
-        assert!(rel_close(sol.field[0], 0.8, 1e-14));
-        assert!(rel_close(sol.field[1], 0.2, 1e-14));
+        assert!(rel_err(sol.field[0], 0.8) <= 1e-14);
+        assert!(rel_err(sol.field[1], 0.2) <= 1e-14);
         // C/A = eps0 / (1/1 + 1/4)
-        assert!(rel_close(sol.capacitance_per_area, EPS0 / 1.25, 1e-14));
+        assert!(rel_err(sol.capacitance_per_area, EPS0 / 1.25) <= 1e-14);
     }
 
     #[test]
@@ -351,21 +348,17 @@ mod tests {
         let layers = two_layer();
         let sol = solve_stack_uncharged(&layers, 1.0).unwrap();
         for (e, c) in sol.field.iter().zip(closed_form(&layers, 1.0)) {
-            assert!(rel_close(*e, c, 1e-12));
+            assert!(rel_err(*e, c) <= 1e-12);
         }
         // Hand value: S = 5e-9/3.9 + 3e-9/20 = 1.4326923...e-9 m.
         let s = 5e-9 / 3.9 + 3e-9 / 20.0;
-        assert!(rel_close(sol.field[0], 1.0 / (3.9 * s), 1e-12));
+        assert!(rel_err(sol.field[0], 1.0 / (3.9 * s)) <= 1e-12);
         let total: f64 = sol.voltage_drop.iter().sum();
-        assert!(rel_close(total, 1.0, 1e-12));
+        assert!(rel_err(total, 1.0) <= 1e-12);
         // Series capacitors: 1/C = t1/(eps0 eps1) + t2/(eps0 eps2).
         let c1 = EPS0 * 3.9 / 5e-9;
         let c2 = EPS0 * 20.0 / 3e-9;
-        assert!(rel_close(
-            sol.capacitance_per_area,
-            c1 * c2 / (c1 + c2),
-            1e-12
-        ));
+        assert!(rel_err(sol.capacitance_per_area, c1 * c2 / (c1 + c2)) <= 1e-12);
     }
 
     #[test]
@@ -374,30 +367,22 @@ mod tests {
         let v = 2.3;
         let sol = solve_stack_uncharged(&layers, v).unwrap();
         for (e, c) in sol.field.iter().zip(closed_form(&layers, v)) {
-            assert!(rel_close(*e, c, 1e-12));
+            assert!(rel_err(*e, c) <= 1e-12);
         }
         let total: f64 = sol.voltage_drop.iter().sum();
-        assert!(rel_close(total, v, 1e-12));
+        assert!(rel_err(total, v) <= 1e-12);
         // D continuity: eps_i E_i is the same in every layer.
         for w in layers.iter().zip(&sol.field).collect::<Vec<_>>().windows(2) {
-            assert!(rel_close(
-                w[0].0.eps_r * w[0].1,
-                w[1].0.eps_r * w[1].1,
-                1e-12
-            ));
+            assert!(rel_err(w[0].0.eps_r * w[0].1, w[1].0.eps_r * w[1].1) <= 1e-12);
         }
     }
 
     #[test]
     fn single_layer_is_v_over_t() {
         let sol = solve_stack_uncharged(&[Layer::new(4e-9, 9.0)], 2.0).unwrap();
-        assert!(rel_close(sol.field[0], 2.0 / 4e-9, 1e-14));
+        assert!(rel_err(sol.field[0], 2.0 / 4e-9) <= 1e-14);
         assert!(sol.interface_field.is_empty());
-        assert!(rel_close(
-            sol.capacitance_per_area,
-            EPS0 * 9.0 / 4e-9,
-            1e-14
-        ));
+        assert!(rel_err(sol.capacitance_per_area, EPS0 * 9.0 / 4e-9) <= 1e-14);
     }
 
     #[test]
@@ -405,7 +390,7 @@ mod tests {
         let layers = [Layer::new(1e-9, 1000.0), Layer::new(100e-9, 2.0)];
         let sol = solve_stack_uncharged(&layers, 1.0).unwrap();
         for (e, c) in sol.field.iter().zip(closed_form(&layers, 1.0)) {
-            assert!(rel_close(*e, c, 1e-12));
+            assert!(rel_err(*e, c) <= 1e-12);
         }
         // The low-eps layer carries almost all of the voltage.
         assert!(sol.voltage_drop[1] > 0.999);
@@ -441,9 +426,9 @@ mod tests {
             .zip(&sol.field)
             .map(|(l, e)| e * l.thickness)
             .sum();
-        assert!(rel_close(total, v, 1e-12));
+        assert!(rel_err(total, v) <= 1e-12);
         let drop_total: f64 = sol.voltage_drop.iter().sum();
-        assert!(rel_close(drop_total, v, 1e-12));
+        assert!(rel_err(drop_total, v) <= 1e-12);
         // Capacitance does not depend on the charge.
         let plain = solve_stack_uncharged(&layers, v).unwrap();
         assert_eq!(plain.capacitance_per_area, sol.capacitance_per_area);
@@ -508,7 +493,7 @@ mod tests {
                 layers.iter().map(|l| Layer::new(l.thickness * k, l.eps_r)).collect();
             let sol = solve_stack_uncharged(&scaled, v).unwrap();
             for (a, b) in base.field.iter().zip(&sol.field) {
-                prop_assert!(rel_close(a / k, *b, 1e-12));
+                prop_assert!(rel_err(a / k, *b) <= 1e-12);
             }
         }
 
@@ -521,7 +506,7 @@ mod tests {
             let rev: Vec<Layer> = layers.iter().rev().copied().collect();
             let sol = solve_stack_uncharged(&rev, v).unwrap();
             for (a, b) in base.field.iter().zip(sol.field.iter().rev()) {
-                prop_assert!(rel_close(*a, *b, 1e-12));
+                prop_assert!(rel_err(*a, *b) <= 1e-12);
             }
         }
 

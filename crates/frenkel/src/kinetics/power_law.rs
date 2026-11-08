@@ -328,6 +328,7 @@ impl GenerationRate for PowerLaw {
 mod tests {
     use super::*;
     use crate::kinetics::Quantity;
+    use crate::testing::within_ref as close;
 
     // Expected values below are computed from Wu et al. (2002), Eq. (4)
     // (power law in V) and the Arrhenius factor of note section 2.3.
@@ -336,10 +337,6 @@ mod tests {
 
     fn law() -> PowerLaw {
         PowerLaw::new(T_OX).unwrap()
-    }
-
-    fn close(a: f64, b: f64, rel: f64) -> bool {
-        (a - b).abs() <= rel * b.abs().max(f64::MIN_POSITIVE)
     }
 
     #[test]
