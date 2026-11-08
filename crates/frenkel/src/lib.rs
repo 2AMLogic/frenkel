@@ -12,6 +12,7 @@ pub mod constants;
 pub mod dbm;
 pub mod dbm_stats;
 pub mod dbm_validation;
+pub mod edge_validation;
 pub mod fieldmap;
 pub mod fields;
 pub mod growth;
@@ -30,6 +31,7 @@ pub mod stats;
 pub mod stress;
 pub mod testing;
 pub mod thermal;
+pub mod trend_validation;
 pub mod validation;
 pub mod validation_report;
 

@@ -33,25 +33,17 @@ use frenkel::conduction::stack::{Drive, SeriesCircuit, SpotModel, StackIv};
 use frenkel::conduction::{Conduction, ConductionLayer, DirectTunnelling, DtQuadrature};
 use frenkel::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE};
 use frenkel::fields::Layer;
-use frenkel::growth::{
-    classify, GrowthLaw, OhmicDivider, RegimeCriteria, SpotHeating, Trajectory, ValidityLimits,
-};
+use frenkel::growth::{classify, OhmicDivider, RegimeCriteria, Trajectory, ValidityLimits};
 use frenkel::lattice::Lattice;
 use frenkel::parameter::{Parameter, Source};
 use frenkel::testing::assert_f64_bits_identical_across_threads;
 use frenkel::thermal::{FilmPath, LumpedSpot};
+use frenkel::trend_validation::{
+    heating, kappa, law, E_A_EV, KAPPA_AL2O3, KAPPA_HFO2, KAPPA_SI3N4, KAPPA_SIO2, PALUMBO_2014,
+    SPOT_RADIUS, T_GRID, T_OX, V_GRID,
+};
 
 const Q: f64 = ELEMENTARY_CHARGE.value();
-const KB: f64 = 1.380_649e-23;
-const T_OX: f64 = 2e-9;
-
-/// Palumbo, Lombardo and Eizenberg 2014, as keyed in
-/// `docs/data-provenance.md`.
-const PALUMBO_2014: &str = "doi:10.1063/1.4882116";
-
-fn kappa(v: f64) -> Parameter {
-    Parameter::new(v, "W/(m K)", Source::Citation(PALUMBO_2014), None)
-}
 
 fn layers() -> Vec<ConductionLayer> {
     vec![ConductionLayer::from_ev(
@@ -87,19 +79,6 @@ fn bare_stack(r_s: f64, g_p: f64) -> StackIv {
 /// The breakdown path: both cells of column (0, 0).
 fn path(l: &Lattice) -> Vec<u32> {
     vec![l.index(0, 0, 0).unwrap(), l.index(0, 0, 1).unwrap()]
-}
-
-/// Growth law with `E_a` in eV and `D(1000 K)` = 1e-17 m^2/s, `f1` = 1, the
-/// round numbers of the growth and compliance tests (inside the ranges of
-/// Palumbo et al. 2014; test inputs only).
-fn law(e_a_ev: f64) -> GrowthLaw {
-    let e_a = e_a_ev * Q;
-    let d0 = 1e-17 * (e_a / (KB * 1000.0)).exp();
-    GrowthLaw::new(p(d0, "m^2/s"), p(e_a, "J"), p(1.0, "1"), T_OX).unwrap()
-}
-
-fn heating(r_th: f64) -> SpotHeating {
-    SpotHeating::new(300.0, r_th, p(0.5, "1")).unwrap()
 }
 
 fn limits() -> ValidityLimits {
@@ -188,12 +167,12 @@ fn lower_film_conductivity_grows_faster_and_equal_conductivity_grows_equally() {
         .unwrap()
     };
     let rate = |k: f64, v: f64, i: f64| {
-        let (r_th, _) = spot(k).resistance(0.2e-9, T_OX).unwrap();
+        let (r_th, _) = spot(k).resistance(SPOT_RADIUS, T_OX).unwrap();
         let t = heating(r_th).t_spot(v, i).unwrap();
         assert!(t < 1500.0, "kappa {k}, V {v}, I {i}: T {t}");
         law(0.5).alpha(t, v).unwrap()
     };
-    let (al2o3, si3n4, hfo2, sio2) = (30.0, 30.0, 1.1, 1.4);
+    let (al2o3, si3n4, hfo2, sio2) = (KAPPA_AL2O3, KAPPA_SI3N4, KAPPA_HFO2, KAPPA_SIO2);
     for v in [1.0, 2.0, 3.0] {
         for i in [1e-7, 1e-6, 5e-6] {
             let a_al = rate(al2o3, v, i);
@@ -206,11 +185,6 @@ fn lower_film_conductivity_grows_faster_and_equal_conductivity_grows_equally() {
         }
     }
 }
-
-/// The `(E_a, T, V_spot)` grid of the growth-law tests (#27).
-const E_A_EV: [f64; 3] = [0.3, 0.5, 0.7];
-const T_GRID: [f64; 5] = [300.0, 500.0, 750.0, 1000.0, 1500.0];
-const V_GRID: [f64; 4] = [0.5, 1.0, 2.0, 4.0];
 
 /// The growth rate rises with spot temperature at fixed `V_spot`.
 ///
