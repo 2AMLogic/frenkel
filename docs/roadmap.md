@@ -21,7 +21,7 @@ each milestone says which.
 |-----------|--------|--------------|
 | M0 Foundations | **done** | — |
 | M1 Percolation core | partly | Suñé 2001 is [unchecked], so the named comparison cannot be claimed |
-| M2 Kinetics and TDDB | partly | 1/E law has no published acceleration value; `λ_ref` is assumed for every law (calibration is M11) |
+| M2 Kinetics and TDDB | partly | 1/E law has a sourced field coefficient for `Q_BD` only (Chen 1986, [read]), no `t_BD` `G`; `λ_ref` is assumed for every law (calibration is M11) |
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (waits on geode-fem) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
 | M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
@@ -119,9 +119,10 @@ extrapolation.
 laws reproduce their papers' behaviour, and the comparison is in
 [`reports/m2-model-comparison.md`](reports/m2-model-comparison.md) with
 use-condition ratios in [`reports/m2-rating.md`](reports/m2-rating.md).
-Open: the 1/E law (Chen, Holland and Hu 1985, [abstract]) is checked
-only for its functional form, with no published acceleration value or
-validity range; Wu and Suñé 2005 is [unchecked]; `λ_ref` is `assumed`
+Open: the 1/E law has a sourced field coefficient for hole generation
+and `Q_BD` (H = 78 MV/cm over 7.4 to 14.2 MV/cm, Chen, Holland and Hu 1986,
+[read]), but no `t_BD` constant `G`: the 1985 paper is still [abstract]
+and `G` also needs the Fowler–Nordheim current; Wu and Suñé 2005 is [unchecked]; `λ_ref` is `assumed`
 for every law, so absolute `t_BD` is uncalibrated (M11).
 
 ## M3 — Field maps
@@ -156,6 +157,8 @@ on a stepped map the fraction of first defects in the enhanced region,
 for `n` = 6 and rejects `n` = 3 and 9, bit-identical on 1, 2 and 8
 threads. Open: trapped-charge feedback is not built; it waits on geode-fem reusing a
 factorization (upstream gap #3 in [`design/m3-fields.md`](design/m3-fields.md)).
+The design question, scaling and cost are in
+[`design/m9-trapped-charge.md`](design/m9-trapped-charge.md) (#285).
 
 ## M4 — Conduction
 
@@ -429,6 +432,17 @@ effect is negative. Bipolar stress does
 **not** lengthen it under Eq. (11) as printed (it is shorter, because a
 reversed field raises the recovery barrier), so that half of the clause is
 reported as a negative result, not met. Bit-identical on 1, 2 and 8 threads.
+
+**Status (issue #285): trapped-charge feedback, out of scope for now.**
+[`design/m9-trapped-charge.md`](design/m9-trapped-charge.md) derives that a
+trapped charge shifts the local field by an amount independent of the applied
+field (relative size `1/E0`), leaves the thermochemical E acceleration
+unchanged when the charge per defect is fixed, and bends the power-law and 1/E
+exponents at low field by an amount set by the assumed trapped sheet density.
+The opt-in binned selection (#243) does not carry over. No clause is adopted:
+the only candidate measured dataset (the SiO2 TDDB data behind Vecchi et al.
+2024, ref. [39] there) cannot be used until its original paper is read, and
+the loop waits on M3 gap 3. A clause (d) is drafted in the note, not adopted.
 
 **Risk.** Published recovery kinetics for generated defects (not trapped
 charge) are thin and mostly closed, and the two are hard to tell apart in
