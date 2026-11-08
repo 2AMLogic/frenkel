@@ -138,6 +138,7 @@ use crate::dbm::{self, DbmError, DbmRecord, DbmSpec};
 use crate::numerics::line_fit;
 use crate::numerics::stencil::Grid;
 use crate::rng::{self, TooManySamples};
+use crate::stats::summary::mean_and_standard_error;
 
 /// The 0.975 quantile of the standard normal distribution, the `z` of a
 /// two-sided 95 % interval, to double precision (**\[textbook\]**; the
@@ -672,9 +673,7 @@ pub fn gyration_dimension(
         nu_per_run.push(ols_slope(&ln_n, &ln_r));
     }
     let n = nu_per_run.len() as f64;
-    let nu = nu_per_run.iter().sum::<f64>() / n;
-    let var = nu_per_run.iter().map(|v| (v - nu) * (v - nu)).sum::<f64>() / (n - 1.0);
-    let nu_standard_error = (var / n).sqrt();
+    let (nu, nu_standard_error) = mean_and_standard_error(&nu_per_run);
     Ok(DimensionEstimate {
         masses,
         nu_per_run,
@@ -788,17 +787,11 @@ impl LocalDimensions {
     /// as in [`gyration_dimension`].
     #[must_use]
     pub fn dimensions(&self) -> Vec<(f64, f64)> {
-        let n = self.runs() as f64;
         (0..self.windows.len())
             .map(|k| {
-                let nu = self.nu_per_run.iter().map(|r| r[k]).sum::<f64>() / n;
-                let var = self
-                    .nu_per_run
-                    .iter()
-                    .map(|r| (r[k] - nu) * (r[k] - nu))
-                    .sum::<f64>()
-                    / (n - 1.0);
-                (1.0 / nu, (var / n).sqrt() / (nu * nu))
+                let column: Vec<f64> = self.nu_per_run.iter().map(|r| r[k]).collect();
+                let (nu, se) = mean_and_standard_error(&column);
+                (1.0 / nu, se / (nu * nu))
             })
             .collect()
     }
@@ -998,13 +991,11 @@ pub fn fourfold_harmonic(
         }
         per_run.push(sum / count);
     }
-    let n = per_run.len() as f64;
-    let mean = per_run.iter().sum::<f64>() / n;
-    let var = per_run.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / (n - 1.0);
+    let (mean, standard_error) = mean_and_standard_error(&per_run);
     Ok(FourfoldHarmonic {
         mass,
         mean,
-        standard_error: (var / n).sqrt(),
+        standard_error,
     })
 }
 

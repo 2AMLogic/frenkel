@@ -46,6 +46,7 @@ use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation::{run_sample, DefectOrder, Detector};
 use frenkel::rng::{self, ParticleRng};
+use frenkel::stats::summary::mean_and_standard_error;
 
 mod m10_common;
 use m10_common::peak_rss_mib;
@@ -386,11 +387,7 @@ fn threshold(args: &[String]) {
         let v: Vec<f64> = (0..runs)
             .map(|r| spanning_fraction(l, seed, u32::try_from(r).expect("runs")))
             .collect();
-        #[allow(clippy::cast_precision_loss)]
-        let n = runs as f64;
-        let mean = v.iter().sum::<f64>() / n;
-        let var = v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0);
-        let se = (var / n).sqrt();
+        let (mean, se) = mean_and_standard_error(&v);
         println!(
             "| {l} | {runs} | {mean:.6} | {se:.6} | {:.1} |",
             t.elapsed().as_secs_f64()

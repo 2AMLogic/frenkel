@@ -24,6 +24,7 @@ use frenkel::integrator::{run, Problem, Stress};
 use frenkel::kinetics::power_law::PowerLaw;
 use frenkel::kinetics::GenerationRate;
 use frenkel::lattice::NeighbourRule;
+use frenkel::stats::summary::mean_and_standard_error;
 use frenkel::stress::{ConstantVoltage, PulsedStress};
 use frenkel::testing::assert_f64_bits_identical_across_threads;
 
@@ -66,14 +67,6 @@ fn t_bds(stress: &dyn Stress, gamma: &(dyn Fn(f64) -> f64 + Sync), seed: u64) ->
         .iter()
         .map(|r| r.t_bd.expect("breaks down before the horizon"))
         .collect()
-}
-
-fn mean_and_se(x: &[f64]) -> (f64, f64) {
-    #[allow(clippy::cast_precision_loss)]
-    let n = x.len() as f64;
-    let m = x.iter().sum::<f64>() / n;
-    let var = x.iter().map(|v| (v - m).powi(2)).sum::<f64>() / (n - 1.0);
-    (m, (var / n).sqrt())
 }
 
 #[test]
@@ -252,8 +245,8 @@ fn duty_cycle_factor_per_sample_and_in_the_mean() {
         }
         // Independent seeds: mean `D t_pulsed` against mean `t_DC`, to
         // `Z` standard errors of the difference.
-        let (mp, sp) = mean_and_se(&t_bds(&s, &g, 13));
-        let (md, sd) = mean_and_se(&dc_other);
+        let (mp, sp) = mean_and_standard_error(&t_bds(&s, &g, 13));
+        let (md, sd) = mean_and_standard_error(&dc_other);
         let se = (duty * duty * sp * sp + sd * sd).sqrt();
         assert!(
             (duty * mp - md).abs() <= Z * se + duty * (1.0 - duty) * PERIOD,
