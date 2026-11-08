@@ -11,6 +11,31 @@ All notable changes to this project are recorded here. The format follows
   stress-dependent scale `ln η = a + b x`, AIC and BIC, and a study of how often
   they pick the generating M2 law on synthetic data across stress range and
   sample size. Report `docs/reports/m11-model-selection.md`.
+- `docs/design/m11-calibration.md` and `tests/m11_calibration.rs` (#261, M11
+  clause (c), first slice): `λ_ref` is a pure time scale under a
+  time-constant stress (tested; a ramped field is not), so a grid posterior
+  in `ln λ_ref` from synthetic censored times needs one reference run and no
+  Monte Carlo in the sampler. Its 95 % credible interval contains the
+  maximum-likelihood value, the `stats::weibull::fit` value and the true
+  value, bit-identical on 1, 2 and 8 threads. Clause (c) stays open: no
+  provenance-listed dataset has measured times.
+
+- `Problem::with_binned_selection` and `Path::BinnedHazards` (#243, M10):
+  an opt-in composition-rejection over the 16 static temperature bins for
+  a `General` law that declares `monotone_in_temperature` under a
+  non-uniform temperature and a state-dependent piecewise-constant stress
+  (design `docs/design/m10-events.md`). Exact in distribution, not
+  bit-identical to `PerCellHazards`, which stays the default with its bits
+  unchanged. The builder refuses every other case
+  (`IntegratorError::BinnedSelection` with a `BinnedRefusal`). A false
+  monotonicity declaration, a tie that cannot be moved inside its stress
+  segment, and a non-finite bin bound stop the sample with the new
+  `StressFailure` variants `FalseMonotonicity`, `TieAtBreakpoint` and
+  `BoundNotFinite`. `run_sample_with_proposals` reports the proposals of a
+  sample; the CLI names the path `binned_hazards`. Measured in
+  `docs/reports/m10-baseline.md`: 3.6e-7 to 4.5e-7 s per event from 1e3 to
+  1e6 cells, against 1.2e-5 to 1.2e-3 for `PerCellHazards`.
+
 - `stack` (#212, M8 first slice): a weakest-link Monte Carlo of a layered
   stack. Each layer is its own lattice under its field from
   `fields::solve_stack_uncharged`, integrated by `integrator`; `t_BD` is the
