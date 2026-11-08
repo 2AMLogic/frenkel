@@ -15,7 +15,7 @@
 //! - the guard against a false monotonicity declaration, and every refusal
 //!   of `Problem::with_binned_selection`.
 //!
-//! Two edge cases are tested on their helpers in `src/integrator.rs`, not
+//! Two edge cases are tested on their helpers in `src/integrator/binned.rs`, not
 //! here: the one-ulp move of a tied event and its refusal at a breakpoint
 //! (forcing a tie through a full run is impractical), and the unbiased
 //! integer draw of the cell. Every significance level below is that of one
