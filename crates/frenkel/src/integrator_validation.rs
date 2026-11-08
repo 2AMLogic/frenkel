@@ -202,8 +202,9 @@ impl Stress for Rising {
 /// A test law: `rate = (E / 1e9 V/m) · shape(T)`, `General` in `T`, with
 /// a monotonicity declaration and a field scaling chosen per test.
 pub struct TestLaw {
-    shape: fn(f64) -> f64,
+    shape: Box<dyn Fn(f64) -> f64 + Send + Sync>,
     monotone: bool,
+    separable: bool,
     /// Exponent of a power-law field scaling, or `None` for `General`.
     pub field_power: Option<f64>,
     params: [NamedParameter; 0],
@@ -213,13 +214,22 @@ impl TestLaw {
     /// A law with the temperature factor `shape` and the monotonicity
     /// declaration `monotone`.
     #[must_use]
-    pub fn new(shape: fn(f64) -> f64, monotone: bool) -> Self {
+    pub fn new(shape: impl Fn(f64) -> f64 + Send + Sync + 'static, monotone: bool) -> Self {
         Self {
-            shape,
+            shape: Box::new(shape),
             monotone,
+            separable: false,
             field_power: None,
             params: [],
         }
+    }
+
+    /// Declares the law separable in `E` and `T` although its field
+    /// scaling is `General`.
+    #[must_use]
+    pub fn separable(mut self) -> Self {
+        self.separable = true;
+        self
     }
 }
 
@@ -236,7 +246,7 @@ impl GenerationRate for TestLaw {
         e * (self.shape)(d.temperature)
     }
     fn is_separable(&self) -> bool {
-        self.field_power.is_some()
+        self.separable || self.field_power.is_some()
     }
     fn field_scaling(&self) -> FieldScaling {
         self.field_power
