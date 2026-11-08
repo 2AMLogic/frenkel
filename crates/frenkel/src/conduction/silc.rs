@@ -282,7 +282,7 @@
 use crate::conduction::injection::Cathode;
 use crate::conduction::wkb;
 use crate::conduction::{
-    check_temperature, positive_parameter, ColumnDefect, Conduction, ConductionError,
+    check_temperature, positive_parameter, softplus, ColumnDefect, Conduction, ConductionError,
     PotentialProfile,
 };
 use crate::constants;
@@ -349,11 +349,6 @@ impl TrapRates {
     pub fn current(&self) -> f64 {
         self.ln_current().exp()
     }
-}
-
-/// `ln(1 + e^y)` without overflow or loss of precision.
-fn softplus(y: f64) -> f64 {
-    y.max(0.0) + (-y.abs()).exp().ln_1p()
 }
 
 /// `ln(e^d − 1)` for `d > 0`.
