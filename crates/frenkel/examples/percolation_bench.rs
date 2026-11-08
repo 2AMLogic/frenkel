@@ -12,19 +12,11 @@
 use std::time::Instant;
 
 use frenkel::lattice::{Lattice, NeighbourRule};
-use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation::run;
-use frenkel::testing::on_threads;
+use frenkel::testing::{lattice_with, on_threads};
 
 fn lattice(lateral: u32, layers: u32) -> Lattice {
-    let a0 = 1.0e-9;
-    let side = f64::from(lateral) * a0;
-    Lattice::from_parameters(
-        Parameter::new(a0, "m", Source::Assumed, None),
-        Parameter::new(side * side, "m^2", Source::Assumed, None),
-        Parameter::new(f64::from(layers) * a0, "m", Source::Assumed, None),
-    )
-    .expect("valid lattice")
+    lattice_with(1.0e-9, lateral, layers).expect("valid lattice")
 }
 
 fn main() {

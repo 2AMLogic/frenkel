@@ -916,14 +916,7 @@ mod tests {
     use crate::parameter::Source;
 
     fn lattice(n: u32, layers: u32) -> Lattice {
-        let a0 = 1e-9;
-        let side = f64::from(n) * a0;
-        Lattice::from_parameters(
-            Parameter::new(a0, "m", Source::Assumed, None),
-            Parameter::new(side * side, "m^2", Source::Assumed, None),
-            Parameter::new(f64::from(layers) * a0, "m", Source::Assumed, None),
-        )
-        .unwrap()
+        crate::testing::lattice_with(1e-9, n, layers).unwrap()
     }
 
     #[test]
