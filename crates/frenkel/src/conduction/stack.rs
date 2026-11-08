@@ -202,7 +202,7 @@ use crate::conduction::{
 use crate::fields::{solve_stack_uncharged, FieldError, Layer};
 use crate::lattice::{Lattice, INTEGER_TOLERANCE};
 use crate::numerics::{bisect_rel, RootError};
-use crate::parameter::{Parameter, UnitMismatch};
+use crate::parameter::{unit, Parameter, UnitMismatch};
 
 /// Relative tolerance of the bracketed solves on `V_c`: bisection stops when
 /// the half-width of the bracket is at most this fraction of `|V_c|` (or at
@@ -231,9 +231,6 @@ pub const SOLVE_MAX_ITER: usize = 200;
 /// docs, "Continuity and monotonicity of the channels"). Numerical, not
 /// physical.
 pub const RESIDUAL_TOLERANCE: f64 = 1e-6;
-
-const RESISTANCE_UNIT: &str = "ohm";
-const CONDUCTANCE_UNIT: &str = "S";
 
 /// Why a stack could not be built or an operating point not found.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -407,8 +404,8 @@ impl SeriesCircuit {
     /// [`Parameter`] is always finite ([`Parameter::try_new`] refuses
     /// anything else), so a non-finite value cannot reach this point.
     pub fn new(r_series: Parameter, g_parallel: Parameter) -> Result<Self, StackError> {
-        r_series.expect_unit("r_series", RESISTANCE_UNIT)?;
-        g_parallel.expect_unit("g_parallel", CONDUCTANCE_UNIT)?;
+        r_series.expect_unit("r_series", unit::RESISTANCE)?;
+        g_parallel.expect_unit("g_parallel", unit::CONDUCTANCE)?;
         // `!(x >= 0)` also catches a NaN, should one ever get through.
         if !(r_series.value() >= 0.0 && r_series.value().is_finite()) {
             return Err(StackError::InvalidSeriesResistance(r_series.value()));

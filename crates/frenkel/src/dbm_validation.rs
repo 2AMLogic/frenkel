@@ -42,7 +42,7 @@
 
 use std::fmt::Write as _;
 
-use crate::dbm::{Conductor, DbmRecord, DbmSpec, StopSet, EXPONENT_UNIT, VOLTAGE_UNIT};
+use crate::dbm::{Conductor, DbmRecord, DbmSpec, StopSet};
 use crate::dbm_stats::{
     self, contact_statistics, fourfold_harmonic, gyration_dimension, largest_extent,
     local_dimensions, monotone_increase, rms_gyration_dimension, touched, CorrectionExponent,
@@ -51,7 +51,7 @@ use crate::dbm_stats::{
 };
 use crate::numerics::line_fit;
 use crate::numerics::stencil::{Grid, Settings};
-use crate::parameter::{Parameter, Source};
+use crate::parameter::{unit, Parameter, Source};
 
 /// The 2-D DLA fractal dimension, `D = 1.712`.
 ///
@@ -89,11 +89,11 @@ stencil";
 pub const CELL_EDGE: f64 = 1e-9;
 
 fn volts(v: f64) -> Parameter {
-    Parameter::new(v, VOLTAGE_UNIT, Source::Assumed, None)
+    Parameter::new(v, unit::VOLTAGE, Source::Assumed, None)
 }
 
 fn eta_one() -> Parameter {
-    Parameter::new(1.0, EXPONENT_UNIT, Source::Assumed, None)
+    Parameter::new(1.0, unit::DIMENSIONLESS, Source::Assumed, None)
 }
 
 /// A radial fractal-dimension case.

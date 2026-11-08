@@ -4,27 +4,24 @@
 //! Every `eta`, threshold, voltage, cell size and seed here is a test input
 //! (`Source::Assumed`; `docs/data-provenance.md`, row "`dbm` test inputs").
 
-use frenkel::dbm::{
-    run, Conductor, Contact, DbmError, DbmSpec, StopReason, StopSet, EXPONENT_UNIT, FIELD_UNIT,
-    VOLTAGE_UNIT,
-};
+use frenkel::dbm::{run, Conductor, Contact, DbmError, DbmSpec, StopReason, StopSet};
 use frenkel::numerics::stencil::{self, Grid, Problem, Settings};
-use frenkel::parameter::{Parameter, ParameterError, Source};
+use frenkel::parameter::{unit, Parameter, ParameterError, Source};
 use frenkel::rng;
 
 const H: f64 = 1e-9;
 const SEED: u64 = 63_001;
 
 fn volts(v: f64) -> Parameter {
-    Parameter::new(v, VOLTAGE_UNIT, Source::Assumed, None)
+    Parameter::new(v, unit::VOLTAGE, Source::Assumed, None)
 }
 
 fn eta(x: f64) -> Parameter {
-    Parameter::new(x, EXPONENT_UNIT, Source::Assumed, None)
+    Parameter::new(x, unit::DIMENSIONLESS, Source::Assumed, None)
 }
 
 fn field(e: f64) -> Parameter {
-    Parameter::new(e, FIELD_UNIT, Source::Assumed, None)
+    Parameter::new(e, unit::FIELD, Source::Assumed, None)
 }
 
 fn conductor(cells: Vec<u32>, v: f64) -> Conductor {
@@ -485,11 +482,11 @@ fn invalid_specs_are_refused_with_typed_errors() {
     assert_eq!(run(&s, 0, 0), Err(DbmError::InvalidEta(-0.5)));
     // A non-finite eta cannot be built as a Parameter in the first place.
     assert_eq!(
-        Parameter::try_new(f64::NAN, EXPONENT_UNIT, Source::Assumed, None),
+        Parameter::try_new(f64::NAN, unit::DIMENSIONLESS, Source::Assumed, None),
         Err(ParameterError::NonFiniteValue)
     );
     assert_eq!(
-        Parameter::try_new(f64::INFINITY, EXPONENT_UNIT, Source::Assumed, None),
+        Parameter::try_new(f64::INFINITY, unit::DIMENSIONLESS, Source::Assumed, None),
         Err(ParameterError::NonFiniteValue)
     );
 

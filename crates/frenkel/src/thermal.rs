@@ -93,16 +93,9 @@
 pub mod coupling;
 pub mod field;
 
-use crate::parameter::{Parameter, Source, UnitMismatch};
+use crate::parameter::{unit, Parameter, Source, UnitMismatch};
 use std::f64::consts::PI;
 use std::fmt;
-
-/// Unit label required of a thermal conductivity [`Parameter`].
-pub const CONDUCTIVITY_UNIT: &str = "W/(m K)";
-/// Unit label required of the outer-radius [`Parameter`].
-pub const LENGTH_UNIT: &str = "m";
-/// Unit label required of the heat-capacity [`Parameter`].
-pub const HEAT_CAPACITY_UNIT: &str = "J/K";
 
 /// Why a thermal quantity could not be computed.
 ///
@@ -541,19 +534,23 @@ impl LumpedSpot {
         heat_capacity: Parameter,
         max_ratio: f64,
     ) -> Result<Self, ThermalError> {
-        positive("kappa", kappa.expect_unit("kappa", CONDUCTIVITY_UNIT)?)?;
+        positive(
+            "kappa",
+            kappa.expect_unit("kappa", unit::THERMAL_CONDUCTIVITY)?,
+        )?;
         if let FilmPath::Cylindrical { outer_radius } = &film {
-            positive("b", outer_radius.expect_unit("b", LENGTH_UNIT)?)?;
+            positive("b", outer_radius.expect_unit("b", unit::LENGTH)?)?;
         }
         if let Some(e) = &electrodes {
             positive(
                 "kappa_el",
-                e.kappa_el.expect_unit("kappa_el", CONDUCTIVITY_UNIT)?,
+                e.kappa_el
+                    .expect_unit("kappa_el", unit::THERMAL_CONDUCTIVITY)?,
             )?;
         }
         positive(
             "c_th",
-            heat_capacity.expect_unit("c_th", HEAT_CAPACITY_UNIT)?,
+            heat_capacity.expect_unit("c_th", unit::HEAT_CAPACITY)?,
         )?;
         positive("max_ratio", max_ratio)?;
         Ok(Self {
@@ -689,28 +686,36 @@ mod tests {
     // against the paper. Not known to be thin-film values; test inputs only.
     const KAPPA_AL2O3: Parameter = Parameter::new(
         30.0,
-        CONDUCTIVITY_UNIT,
+        unit::THERMAL_CONDUCTIVITY,
         Source::Citation(PALUMBO_2014),
         None,
     );
     const KAPPA_SI3N4: Parameter = Parameter::new(
         30.0,
-        CONDUCTIVITY_UNIT,
+        unit::THERMAL_CONDUCTIVITY,
         Source::Citation(PALUMBO_2014),
         None,
     );
-    const KAPPA_HFO2: Parameter =
-        Parameter::new(1.1, CONDUCTIVITY_UNIT, Source::Citation(PALUMBO_2014), None);
-    const KAPPA_SIO2: Parameter =
-        Parameter::new(1.4, CONDUCTIVITY_UNIT, Source::Citation(PALUMBO_2014), None);
+    const KAPPA_HFO2: Parameter = Parameter::new(
+        1.1,
+        unit::THERMAL_CONDUCTIVITY,
+        Source::Citation(PALUMBO_2014),
+        None,
+    );
+    const KAPPA_SIO2: Parameter = Parameter::new(
+        1.4,
+        unit::THERMAL_CONDUCTIVITY,
+        Source::Citation(PALUMBO_2014),
+        None,
+    );
 
     // Illustrative values, not material data.
     const KAPPA_EL_ASSUMED: Parameter =
-        Parameter::new(100.0, CONDUCTIVITY_UNIT, Source::Assumed, None);
+        Parameter::new(100.0, unit::THERMAL_CONDUCTIVITY, Source::Assumed, None);
     const OUTER_RADIUS_ASSUMED: Parameter =
-        Parameter::new(5.0e-9, LENGTH_UNIT, Source::Assumed, None);
+        Parameter::new(5.0e-9, unit::LENGTH, Source::Assumed, None);
     const HEAT_CAPACITY_ASSUMED: Parameter =
-        Parameter::new(1.0e-18, HEAT_CAPACITY_UNIT, Source::Assumed, None);
+        Parameter::new(1.0e-18, unit::HEAT_CAPACITY, Source::Assumed, None);
 
     /// Every test parameter with the name of its row in
     /// `docs/data-provenance.md`.
@@ -1076,7 +1081,7 @@ mod tests {
             LumpedSpot::new(wrong, FilmPath::Spherical, None, HEAT_CAPACITY_ASSUMED, 0.5),
             Err(ThermalError::WrongUnit(UnitMismatch {
                 name: "kappa",
-                expected: CONDUCTIVITY_UNIT,
+                expected: unit::THERMAL_CONDUCTIVITY,
                 found: "W/mK"
             }))
         );
@@ -1093,13 +1098,13 @@ mod tests {
             ),
             Err(ThermalError::WrongUnit(UnitMismatch { name: "b", .. }))
         ));
-        let neg_c = Parameter::new(-1.0, HEAT_CAPACITY_UNIT, Source::Assumed, None);
+        let neg_c = Parameter::new(-1.0, unit::HEAT_CAPACITY, Source::Assumed, None);
         assert_eq!(
             LumpedSpot::new(KAPPA_HFO2, FilmPath::Spherical, None, neg_c, 0.5),
             Err(ThermalError::NotPositive("c_th"))
         );
         let el_wrong = Electrodes {
-            kappa_el: Parameter::new(0.0, CONDUCTIVITY_UNIT, Source::Assumed, None),
+            kappa_el: Parameter::new(0.0, unit::THERMAL_CONDUCTIVITY, Source::Assumed, None),
             count: ElectrodeCount::One,
         };
         assert_eq!(
