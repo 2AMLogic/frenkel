@@ -281,6 +281,28 @@
 //!   clamped (that would bias the result). A bound that is not finite stops
 //!   it with [`StressFailure::BoundNotFinite`].
 //!
+//! Two limits are documented and not guarded (issue #257; decision in note
+//! section 5.3 and section 7):
+//!
+//! - **Acceptance floor.** The acceptance of a proposal in bin `b` is at
+//!   least `a_min,b = r(T_lo,b) / r(T_hi,b)`, and the proposals per event
+//!   average at most `1 / min_b a_min,b`. For an Arrhenius-type rate this is
+//!   `exp(-(ΔH/k)(1/T_lo,b - 1/T_hi,b))`. A wide temperature range makes the
+//!   coldest bin's floor small: `ΔH/k` = 2e4 K over 300 to 1500 K at 16 bins
+//!   (bin 0 is 300 to 375 K) gives `e^-13.3`, about 6e5 proposals per event
+//!   in the worst case. The method stays exact, only slower than
+//!   [`Path::PerCellHazards`]; no check refuses such a problem.
+//! - **No termination.** The bin bounds use the static `T_lo,b` and
+//!   `T_hi,b`, which include cells that have already fired. If a monotone
+//!   law returns rate 0 for every vacant cell while a bound is still
+//!   positive, under a stress with an infinite end and no breakpoint left,
+//!   every proposal is rejected and advances `t` by a finite `Δt`, so the
+//!   loop never ends; [`Path::PerCellHazards`] returns "no breakdown" there.
+//!   No in-tree law reaches this (`ThermochemicalE` is the only law that
+//!   declares monotonicity, and its rate is strictly positive); a law added
+//!   later must not return 0 for a vacant cell under the stress it is
+//!   declared monotone for.
+//!
 //! The cost per event is `O(B + 1/a)` rate calls and draws (`B` bins,
 //! acceptance `a`), independent of `K`; measured in
 //! `docs/reports/m10-baseline.md`. [`run_sample_with_proposals`] reports the
@@ -1575,6 +1597,20 @@ impl<'a> Problem<'a> {
     /// [`Problem::with_refresh_tolerance`] or [`Problem::with_joule_feedback`]
     /// checks it again and fails if the case no longer holds. The opt-in
     /// cannot be cleared by a later call.
+    ///
+    /// # Limits (not checked)
+    ///
+    /// - The acceptance of a proposal is at least `min_b r(T_lo,b)/r(T_hi,b)`.
+    ///   Over a wide temperature range this is small: `ΔH/k` = 2e4 K over
+    ///   300 to 1500 K at 16 bins gives `e^-13.3`, about 6e5 proposals per
+    ///   event. The method stays exact but is far slower than the default.
+    /// - If a monotone law returns rate 0 for every vacant cell while a bin
+    ///   bound is positive, under an infinite stress with no breakpoint left,
+    ///   the sample does not terminate (the default path reports no
+    ///   breakdown). No in-tree law does this.
+    ///
+    /// The decision to document and not guard is in the module
+    /// documentation, "Binned selection", and in note section 5.3.
     ///
     /// # Errors
     ///
