@@ -7,6 +7,11 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `.github/workflows/release.yml` and `docs/release.md` (#318, M6): a `v*` tag runs
+  CI, builds `frenkel-cli` binaries and abi3 `frenkel-py` wheels for macOS
+  arm64 and Linux x86_64, and creates a draft GitHub Release with checksums.
+  A manual run builds the artifacts without a release. `ci.yml` gains
+  `workflow_call`. No registry publishing.
 - `crates/frenkel-py` (#281, M6): Python bindings, `frenkel.run(input,
   threads=None)`, over `frenkel-cli`'s input and run modules (pyo3, maturin).
   New `frenkel_cli::run::run_text_threads`, the pool logic formerly in `main.rs`.
