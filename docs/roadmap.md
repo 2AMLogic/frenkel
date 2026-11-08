@@ -517,8 +517,14 @@ below the band and all at small samples or heavy censoring, which (a)
 reports rather than requires: seven at `n` = 10, and one at `n` = 30 under
 Type II censoring with `q` = 0.5 (15 failures; η coverage 0.917, about 4.8
 standard errors low). Its β = 2 counterpart passes at 0.951, although
-Type II coverage should not depend on β; #237 investigates both. Model selection (b) is #236; calibration (c) is not
-started.
+Type II coverage should not depend on β; #237 investigates both. Model selection (b) is #236. Calibration (c) is **open**; its first
+slice (#261, [`design/m11-calibration.md`](design/m11-calibration.md)) shows the method on synthetic
+data: under a time-constant stress `λ_ref` is a pure time scale, so the
+posterior needs the law of `S = t_BD(λ_ref = 1)` once and no Monte Carlo in
+the sampler, and a grid in `ln λ_ref` gives a 95 % credible interval that
+contains the maximum-likelihood value, bit-identical on 1, 2 and 8 threads.
+The real-data fit waits for a dataset: no row of `docs/data-provenance.md`
+lists measured breakdown times.
 
 **Risk.** The laws are hard to tell apart inside the stress range of real
 data, so (b) may report "indistinguishable" honestly. A Monte Carlo inside
