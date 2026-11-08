@@ -111,18 +111,136 @@ are the shared-clock and independent-hazard controls; `hazards-fb` has the
 field rising with the defect count, so every event rescales every vacant
 cell.
 
-| `K` (cells) | nrm s/event | hazards s/event | hazards-fb s/event | percell-tc s/event |
-|---|---|---|---|---|
-| 1.0e3 | 7.18e-7 | 7.69e-7 | 1.81e-5 | 8.92e-5 |
-| 1.0e4 | 7.86e-7 | 1.16e-6 | 1.81e-4 | 9.51e-5 |
-| 1.0e5 | 9.21e-7 | 1.50e-6 | 1.97e-3 | 1.02e-4 |
-| 1.0e6 | 1.12e-6 | 1.67e-6 | not measured (> 90 s) | 1.04e-4 |
-| 1.0e7 | 1.64e-6 | 2.93e-6 | not measured (> 90 s) | not measured (> 90 s) |
+| `K` (cells) | nrm s/event | hazards s/event | hazards-fb s/event | percell-tc s/event | hazards-fb-binned s/event (#243, other host) |
+|---|---|---|---|---|---|
+| 1.0e3 | 7.18e-7 | 7.69e-7 | 1.81e-5 | 8.92e-5 | 3.61e-7 to 4.05e-7 |
+| 1.0e4 | 7.86e-7 | 1.16e-6 | 1.81e-4 | 9.51e-5 | 3.69e-7 to 4.04e-7 |
+| 1.0e5 | 9.21e-7 | 1.50e-6 | 1.97e-3 | 1.02e-4 | 3.77e-7 to 4.17e-7 |
+| 1.0e6 | 1.12e-6 | 1.67e-6 | not measured (> 90 s) | 1.04e-4 | 4.18e-7 to 4.52e-7 |
+| 1.0e7 | 1.64e-6 | 2.93e-6 | not measured (> 90 s) | not measured (> 90 s) | 7.24e-7 to 7.39e-7 |
+
+The last column was measured on another host (section "Binned selection
+(issue #243)" below, with a same-host `hazards-fb` and `nrm` for
+comparison), so compare it across rows, not with the other columns.
 
 Over four decades of `K`: `nrm` grows 2.3x, `hazards` 3.8x,
 `percell-tc` is flat (about 90 to 104 us), and `hazards-fb` grows in
 proportion to `K` (1.8e-5 to 1.97e-3 s between 1e3 and 1e5 cells, about
 18 to 20 ns per vacant cell per event).
+
+## Binned selection (issue #243)
+
+`Problem::with_binned_selection` opts case (b) of
+`docs/design/m10-events.md` (the `hazards-fb` problem) in to
+`Path::BinnedHazards`, composition-rejection over the 16 static
+temperature bins of the note's section 5. The `hazards-fb-binned` `PATH`
+of `m10_integrator_cost` is `hazards-fb` with that opt-in; the example now
+also prints proposals per event (`run_sample_with_proposals`, accepted and
+rejected, `BinnedHazards` only).
+
+### Machine and conditions
+
+| | |
+|---|---|
+| CPU | Apple M3 Ultra, `hw.ncpu` = 28 |
+| RAM | 96 GiB |
+| OS | macOS 27.0.1 |
+| `rustc` | 1.99.0 (b940084d7 2026-09-28), `--release` |
+| Commit | df3987f (`main`) plus the files of #243 |
+| Threads | 1 (`RAYON_NUM_THREADS=1`; `run_sample` is sequential), one process per lattice size |
+| Peak memory | `maximum resident set size` of `/usr/bin/time -l`, in MiB (2^20 bytes); the example's `VmHWM` column is Linux only and printed `n/a` |
+
+Shared workstation; `uptime` load averages (1, 5, 15 min) were 12.21,
+11.91, 11.91 before the first pass and 9.62, 10.81, 11.44 after the last.
+The binned rows were taken three times (the first pass with the memory
+column, then two repeats); the range of the three is given. `hazards-fb`
+rows are one pass; `timeout 90` on `hazards-fb`.
+
+### Cost per event, `L x L x 10` cells
+
+Thermochemical E law, `Face` rule, seed 31, the rising field and the
+hot-spot temperature field of `hazards-fb`.
+
+| Cells | Path | Samples | Events/sample | s/event | Proposals/event | Peak MiB |
+|---|---|---|---|---|---|---|
+| 1.0e3 | `hazards-fb` | 50 | 283.1 | 1.155e-5 | | 3 |
+| 1.0e4 | `hazards-fb` | 10 | 1 826.4 | 1.129e-4 | | 4 |
+| 1.0e5 | `hazards-fb` | 1 | 11 934 | 1.21e-3 to 1.23e-3 (two runs) | | 14 |
+| 9.99e5 | `hazards-fb` | 1 | **timeout** (> 90 s) | | | |
+| 1.0e3 | `hazards-fb-binned` | 200 | 286.9 | 3.61e-7 to 4.05e-7 | 1.151 | 3 |
+| 1.0e4 | `hazards-fb-binned` | 50 | 1 745.1 | 3.69e-7 to 4.04e-7 | 1.365 | 3 |
+| 1.0e5 | `hazards-fb-binned` | 10 | 17 700.3 | 3.77e-7 to 4.17e-7 | 1.466 | 5 |
+| 9.99e5 | `hazards-fb-binned` | 3 | 143 916.7 | 4.18e-7 to 4.52e-7 | 1.492 | 24 |
+| 1.0e7 | `hazards-fb-binned` | 2 | 1 424 186.5 | 7.24e-7 to 7.39e-7 (two runs) | 1.496 | 233 to 244 |
+| 1.0e3 | `nrm` (control) | 200 | 333.2 | 5.61e-7 | | |
+| 1.0e4 | `nrm` | 50 | 2 686.5 | 7.25e-7 | | |
+| 1.0e5 | `nrm` | 10 | 20 998.0 | 9.20e-7 | | |
+| 9.99e5 | `nrm` | 3 | 192 978.7 | 9.83e-7 | | |
+| 1.0e7 | `nrm` | 2 | 1 549 888.5 | 1.22e-6 | | |
+
+The two paths sample the same distribution with different draws, so the
+event counts of a few samples differ (exactness is tested, not measured
+here: `crates/frenkel/tests/integrator_binned.rs`). 1e7 cells is outside
+the range #243 asked for (1e3 to 1e6) and is given for the trend.
+
+### Comparison
+
+- **Against `hazards-fb`:** 29x to 32x cheaper per event at 1e3 cells,
+  about 300x at 1e4 and about 3 000x at 1e5; at 1e6 cells `hazards-fb` did
+  not finish one sample in 90 s, and the binned path takes 0.06 s per
+  sample.
+- **Proposals per event:** 1.15 to 1.50, rising with `K` towards the
+  derived bound of about 1.5 (`1 / min_b a_min,b`, note section 5.3: 0.664
+  to 0.670 on these lattices), flat at 1.49 to 1.50 from 1e6 cells. Far
+  below the stop criterion of about 3.
+- **Against `log K` (M10 "Done when" (c)):** from 1e3 to 1e6 cells `ln K`
+  doubles and the cost per event grows 1.12x to 1.18x (pass by pass); to
+  1e7 cells `ln K` grows 2.33x and the cost 1.8x to 2.0x. Within `log K` over the
+  measured range.
+- **Against the 20 % clause** (a constant-cost method within 20 % of its
+  cost at 1e3 channels): **holds to 1e6 cells** (1.12x to 1.18x, a thin
+  margin) and **fails at 1e7** (1.8x to 2.0x).
+- **Which term grows.** The operation count is flat: proposals per event
+  are 1.49 at 1e6 and 1.50 at 1e7, the bound evaluations are at most 2 per
+  occupied bin per event (7 of 16 bins occupied, note section 5.3), and
+  nothing else in the loop depends on `K`. Up to 1e6 cells part of the
+  12 % to 18 % is the proposal count itself (1.15 to 1.49 proposals, +30 %),
+  so the cost per proposal falls slightly. From 1e6 to 1e7 cells the
+  proposal count does not move and the cost rises by about 0.3 us per event,
+  so that growth is memory latency, not operations. The same-host `nrm`
+  control, which shares the detector but reads no `T_i` and no bin list,
+  rises by 0.24 us per event over the same step (9.8e-7 to 1.22e-6 s).
+  That points to the detector (bottleneck 4 below) for most of the step
+  and the random reads of `T_i` (8 B/cell) and of the bin lists
+  (4 B/cell) for the rest, under 0.1 us. This split is an inference from
+  the control, not a profile.
+- **Memory:** 24 MiB at 1e6 cells and 233 to 244 MiB at 1e7, against 429
+  MiB for `PerCellHazards` at 1e7 after #239 (other host). The binned path
+  holds one `u32` per dielectric cell in the bins plus the caller's
+  temperature field and the detector, and no per-cell variate, rate or
+  heap (note section 5.4).
+- **Against the shared clock:** on this host the binned path is cheaper
+  per event than `nrm` at every size (3.6e-7 against 5.6e-7 at 1e3; 7.3e-7
+  against 1.22e-6 at 1e7). `nrm` sorts all `K` variates per sample; the
+  binned path does no sort.
+
+The method stays opt-in. Making it the default for case (b) changes the
+bits of every existing result on that path and needs its own written
+decision (note section 7).
+
+### Reproducing (#243)
+
+```text
+CARGO_TARGET_DIR=... cargo build --release -p frenkel --example m10_integrator_cost
+B=$CARGO_TARGET_DIR/release/examples/m10_integrator_cost
+export RAYON_NUM_THREADS=1
+for spec in "10 200" "32 50" "100 10" "316 3" "1000 2"; do set -- $spec
+  /usr/bin/time -l $B hazards-fb-binned $1 10 $2; done
+for spec in "10 50" "32 10" "100 1" "316 1"; do set -- $spec
+  /usr/bin/time -l timeout 90 $B hazards-fb $1 10 $2; done
+for spec in "10 200" "32 50" "100 10" "316 3" "1000 2"; do set -- $spec
+  $B nrm $1 10 $2; done
+```
 
 ## 2-D site-percolation threshold
 
@@ -292,8 +410,14 @@ No profiler was used. Each item names the measurement behind it.
    design size. The event-selection decision and the factorisation trace are
    in `docs/design/m10-events.md` (#238): the case measured here does not
    factorise, and the note picks composition-rejection over static
-   temperature bins (derived cost per event independent of `K`), to be
-   prototyped and measured in #243. Nothing was changed or re-measured here.
+   temperature bins. **#243 built it as an opt-in
+   (`Problem::with_binned_selection`, `Path::BinnedHazards`) and measured
+   it** (section "Binned selection (issue #243)", another host): 3.6e-7 to
+   4.5e-7 s/event from 1e3 to 1e6 cells (within 20 % of the 1e3 cost),
+   7.3e-7 at 1e7 (1.8x to 2.0x, outside it; the operation count is flat at 1.5
+   proposals per event, so the growth is memory latency, most of it the
+   detector's by the `nrm` control), against 1.2e-5 to 1.2e-3 s/event for
+   `hazards-fb` on the same host. The default path is unchanged.
 2. **The per-cell time change costs about 100 us per event and does not
    scale with lattice size per event.** `percell-tc`: 9.5e-5 s/event at 1e5
    cells against 1.1e-6 for the shared clock (about 60x to 90x). 17 s per
