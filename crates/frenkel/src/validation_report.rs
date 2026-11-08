@@ -42,6 +42,7 @@ use crate::integrator_validation as integ;
 use crate::parameter::{Parameter, Source};
 use crate::pulsed_validation as pulsed;
 use crate::rating::{rate, Rating, Request, TEST_HYDROGEN_REL_TOL, TEST_REFERENCE, TEST_REL_TOL};
+use crate::stack_validation as stack;
 use crate::stats::weibull_coverage::{cells, nominal_standard_error, run_cell, Scheme, PASS_HIGH};
 use crate::stress::schedule::Schedule;
 use crate::trend_validation as trend;
@@ -193,6 +194,8 @@ const M9_FREQ_KEY: &str = "Frequency-term test inputs (#235)";
 const M10_BINNED_KEY: &str = "M10 integrator validation inputs";
 const M10_ONE_LAYER_KEY: &str = "M10 one-layer exponential inputs";
 const M5_RISE_KEY: &str = "M5 trend: growth rate against spot temperature and spot voltage";
+const M8_STACK_KEY: &str = "`stack` test inputs (#212)";
+const M8_DIVIDER_KEY: &str = "M3 multi-electrode stack test inputs";
 
 #[allow(clippy::cast_precision_loss)]
 fn count(n: usize) -> f64 {
@@ -552,6 +555,88 @@ fn m5(out: &mut Vec<Check>) -> Result<(), ReportError> {
     Ok(())
 }
 
+/// M8: the gate stacks. Calls [`stack::bilayer_result`],
+/// [`stack::interlayer_result`], [`stack::floating_plate_divider_error`] and
+/// [`stack::determinism_differences`]. Every input and reference is
+/// `assumed` (illustrative test inputs; the references are computed from
+/// derivations, not from data), and the clause (c) rows are direction only.
+fn m8(out: &mut Vec<Check>) -> Result<(), ReportError> {
+    let se = |what: &'static str| move |e: stack::StackCheckError| lib_err(what, e.0);
+    let b = stack::bilayer_result().map_err(se("M8 bilayer"))?;
+    out.push(Check {
+        id: "m8.stack_survival_product_rule",
+        milestone: "M8",
+        clause: "the survival of a two-layer stack is the product of the layer survivals (weakest link, docs/design/m8-stacks.md section 3; a textbook result, inputs and the stub rate law assumed): largest |z| over seven quantiles, in standard errors",
+        observed: b.max_z,
+        reference: 0.0,
+        tolerance: stack::Z_MAX,
+        rule: Rule::AtMost,
+        provenance: M8_STACK_KEY,
+    });
+    out.push(Check {
+        id: "m8.stack_weibull_curvature",
+        milestone: "M8",
+        clause: "the Weibull plot of the two-layer stack is curved as the product rule says (assumed inputs): the slope rise from the 2-20 % to the 80-98 % failures, measured and predicted, exceeds its floor (floor minus the smaller rise)",
+        observed: stack::CURVATURE_MIN - b.slope_rise.min(b.predicted_slope_rise),
+        reference: 0.0,
+        tolerance: 0.0,
+        rule: Rule::AtMost,
+        provenance: M8_STACK_KEY,
+    });
+    out.push(Check {
+        id: "m8.stack_weibull_slope",
+        milestone: "M8",
+        clause: "the measured Weibull plot slopes of the two-layer stack agree with the product-rule prediction (assumed inputs): larger of the low-range and high-range differences",
+        observed: b.slope_gap,
+        reference: 0.0,
+        tolerance: stack::SLOPE_TOL,
+        rule: Rule::AtMost,
+        provenance: M8_STACK_KEY,
+    });
+    let i = stack::interlayer_result().map_err(se("M8 interlayer"))?;
+    out.push(Check {
+        id: "m8.interlayer_monotone",
+        milestone: "M8",
+        clause: "direction only (clause (c), docs/design/m8-stacks.md section 6; assumed inputs, no published number): a sample that breaks down in the thin layer stays there as its permittivity falls (samples that leave it, exact)",
+        observed: count(i.monotone_violations),
+        reference: 0.0,
+        tolerance: 0.0,
+        rule: Rule::AtMost,
+        provenance: M8_STACK_KEY,
+    });
+    out.push(Check {
+        id: "m8.interlayer_fraction_rises",
+        milestone: "M8",
+        clause: "direction only (clause (c), docs/design/m8-stacks.md section 6; assumed inputs, no published number): the thin-layer share of breakdowns rises as its permittivity falls, the ends of the sweep differing by more than a floor in standard errors (floor minus the rise)",
+        observed: stack::RISE_Z_MIN - i.rise_z,
+        reference: 0.0,
+        tolerance: 0.0,
+        rule: Rule::AtMost,
+        provenance: M8_STACK_KEY,
+    });
+    out.push(Check {
+        id: "m8.floating_plate_divider",
+        milestone: "M8",
+        clause: "a neutral floating plate in a four-layer stack sits at the series capacitor divider V c_top / (c_top + c_bot) (docs/design/m3-fields.md; assumed inputs, the reference is computed in the check): relative difference",
+        observed: stack::floating_plate_divider_error().map_err(se("M8 floating plate"))?,
+        reference: 0.0,
+        tolerance: stack::DIVIDER_TOL,
+        rule: Rule::AtMost,
+        provenance: M8_DIVIDER_KEY,
+    });
+    out.push(Check {
+        id: "m8.stack_thread_determinism",
+        milestone: "M8",
+        clause: "the stack samples (t_BD, first layer, each layer's t_BD) have the same bits on 1, 2 and 8 threads (assumed inputs; samples that differ, exact)",
+        observed: count(stack::determinism_differences().map_err(se("M8 determinism"))?),
+        reference: 0.0,
+        tolerance: 0.0,
+        rule: Rule::Within,
+        provenance: M8_STACK_KEY,
+    });
+    Ok(())
+}
+
 /// M9: the unipolar pulsed stress. Calls [`pulsed::duty_factor_worst`],
 /// [`pulsed::code_ratio_error`], [`pulsed::eq20_slope_vs_fig19`] and
 /// [`pulsed::eq20_slope_vs_stated`]. The Monte Carlo slope test of the
@@ -750,6 +835,7 @@ pub fn checks(budget: Budget) -> Result<Vec<Check>, ReportError> {
     m4(&mut out)?;
     m5(&mut out)?;
     m7(&mut out)?;
+    m8(&mut out)?;
     m9(&mut out)?;
     m10(&mut out)?;
     m11(&mut out);
@@ -758,7 +844,7 @@ pub fn checks(budget: Budget) -> Result<Vec<Check>, ReportError> {
 
 /// The milestones with no row in the report yet. Each adds its rows when it
 /// next changes.
-pub const NOT_COVERED: [&str; 1] = ["M8"];
+pub const NOT_COVERED: [&str; 0] = [];
 
 /// What a provenance row says about its own standing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -856,7 +942,11 @@ pub fn render_markdown(checks: &[Check], budget: Budget, provenance_md: &str) ->
         s,
         "\nA PASS on a row whose standing is `assumed` or `unchecked` is a pass of the \
          check, not of its reference. Not covered yet: {}.",
-        NOT_COVERED.join(", ")
+        if NOT_COVERED.is_empty() {
+            "none".to_owned()
+        } else {
+            NOT_COVERED.join(", ")
+        }
     )
     .unwrap();
     s
@@ -992,7 +1082,7 @@ mod tests {
         }];
         let md = render_markdown(&c, Budget::Ci, MD);
         assert!(md.contains("| PASS | `b` (assumed) |"), "{md}");
-        assert!(md.contains("Not covered yet: M8."));
+        assert!(md.contains("Not covered yet: none."));
         assert!(!md.contains("M11,") && !md.contains("M11\n"));
         let js = render_json(&c, Budget::Ci, MD);
         assert!(js.contains("\"standing\": \"assumed\""), "{js}");

@@ -28,6 +28,7 @@ use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::power_law::PowerLaw;
 use frenkel::kinetics::{Drive, GenerationRate};
 use frenkel::lattice::Lattice;
+use frenkel::stack_validation::{FLOATING_EPS as EPS, FLOATING_N as N, FLOATING_V as V};
 use frenkel::testing::{assert_f64_bits_identical_across_threads, within_ref as close};
 
 const A0: f64 = 1.0e-9;
@@ -69,9 +70,6 @@ fn stack(n: u32, eps_r: &[f64], v: f64, plates: Vec<(u32, Conductor)>) -> MultiE
 
 // Floating plate in layer 1 of four: d_top = 1 nm (eps 3.9), d_bot = 2 nm
 // (eps 7.5). The plate's own permittivity entry is unused.
-const EPS: [f64; 4] = [3.9, 1.0, 7.5, 7.5];
-const V: f64 = 1.2;
-const N: u32 = 4;
 
 fn c_top() -> f64 {
     EPS0 * 3.9 / A0

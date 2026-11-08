@@ -17,22 +17,17 @@
 //! and `assumed` (`docs/data-provenance.md`, "stack test inputs").
 
 mod common;
-#[path = "common/interlayer.rs"]
-mod interlayer;
 
 use common::lattice;
 use frenkel::integrator;
 use frenkel::lattice::NeighbourRule;
 use frenkel::numerics::linear::line_fit;
 use frenkel::stack::{run, Stack, StackLayer};
+use frenkel::stack_validation::{
+    rate_of, PowerLaw, CURVATURE_MIN, LAYER_SEED, SAMPLES, SIDE, SLOPE_TOL, STACK_SEED,
+    TEMPERATURE, VOLTAGE, Z_MAX,
+};
 use frenkel::stats::weibull::{fit, weibull_plot};
-use interlayer::{rate_of, PowerLaw, SIDE, TEMPERATURE, VOLTAGE};
-
-const SAMPLES: u64 = 4000;
-const STACK_SEED: u64 = 212_001;
-const LAYER_SEED: u64 = 212_002;
-/// Largest accepted |z| of a survival difference, in standard errors.
-const Z_MAX: f64 = 4.0;
 
 /// A thin layer of 1 cell (permittivity 8) on a layer of 4 cells (4).
 fn bilayer() -> [StackLayer; 2] {
@@ -167,12 +162,6 @@ fn the_bilayer_weibull_plot_is_curved_as_the_product_rule_says() {
     assert!((s_lo - p_lo).abs() < SLOPE_TOL, "low {s_lo} vs {p_lo}");
     assert!((s_hi - p_hi).abs() < SLOPE_TOL, "high {s_hi} vs {p_hi}");
 }
-
-/// Smallest accepted rise of the plot slope from the 2-20 % to the 80-98 %
-/// range of the failures.
-const CURVATURE_MIN: f64 = 1.0;
-/// Largest accepted difference between measured and predicted plot slope.
-const SLOPE_TOL: f64 = 0.15;
 
 #[test]
 fn equal_layers_keep_the_slope_and_scale_eta_by_the_product_rule() {

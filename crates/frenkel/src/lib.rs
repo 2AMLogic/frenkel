@@ -29,6 +29,7 @@ pub mod rating;
 pub mod recovery;
 pub mod rng;
 pub mod stack;
+pub mod stack_validation;
 pub mod stats;
 pub mod stress;
 pub mod testing;
