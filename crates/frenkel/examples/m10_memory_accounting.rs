@@ -37,10 +37,11 @@ use std::cell::UnsafeCell;
 use frenkel::integrator::{run_sample, ConstantStress, Problem, Stress};
 use frenkel::kinetics::Drive;
 use frenkel::lattice::{Lattice, NeighbourRule};
+use frenkel::parameter::Parameter;
 use frenkel::percolation;
 
 mod m10_common;
-use m10_common::{assumed, hot_spot, law, peak_rss_mib, Ramp, Rising, A0, SEED, T_REF};
+use m10_common::{hot_spot, law, peak_rss_mib, Ramp, Rising, A0, SEED, T_REF};
 
 /// Blocks of at least this many bytes are tracked individually.
 const BIG: usize = 1 << 20;
@@ -165,9 +166,9 @@ fn main() {
     let layers: u32 = a[2].parse().expect("layers");
     let side = f64::from(lateral) * A0;
     let l = Lattice::from_parameters(
-        assumed(A0, "m"),
-        assumed(side * side, "m^2"),
-        assumed(f64::from(layers) * A0, "m"),
+        Parameter::assumed(A0, "m"),
+        Parameter::assumed(side * side, "m^2"),
+        Parameter::assumed(f64::from(layers) * A0, "m"),
     )
     .expect("lattice");
     let cells = l.cell_count();
