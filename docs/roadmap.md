@@ -231,7 +231,13 @@ one without bumping it.
 and writes JSON and CSV, bit-identical to the library on 1, 2 and 8
 threads ([`design/m6-cli.md`](design/m6-cli.md)). Open: sections for the
 M8 stack Monte Carlo and M9 pulsed stress (#241), Python bindings, the
-validation report and the release workflow.
+validation report beyond its first slice and the release workflow.
+`frenkel-cli validate` writes one Markdown or JSON validation report at a
+CI-sized budget (`frenkel::validation_report`): the M1 column-model bounds,
+the M2 rate-law comparison and the M7 radial check, each row with its
+clause, observed value, reference, tolerance, verdict and provenance row,
+bit-identical on 1, 2 and 8 threads. The other milestones add their rows
+when they next change.
 
 ## M7 — Field-driven growth of the breakdown path
 

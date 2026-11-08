@@ -7,6 +7,18 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel-cli validate [-o DIR] [--threads N] [--format md|json]` and
+  `frenkel::validation_report` (M6): one registry of published-physics
+  checks run at a CI-sized budget and written as one report. Each row names
+  its clause, observed value, reference, tolerance, PASS/FAIL and the
+  `docs/data-provenance.md` row it rests on, with that row's standing
+  (`cited`, `assumed`, `unchecked`) printed next to the verdict. It covers M1
+  (column-model bounds), M2 (rate-law comparison) and M7 (radial check);
+  M3, M4, M5, M8, M9, M10 and M11 are listed as not covered. The exit code is
+  non-zero if any check fails. The report is byte-identical on 1, 2 and 8
+  threads. The M2 and M7 tolerances the tests used as literals are now
+  `comparison::SLOPE_TOL`, `comparison::ORDER_TOL` and
+  `dbm_validation::RADIAL_CI_MAX_SE`, shared by the tests and the report.
 - `stats::model_selection` (#236, M11 clause b): a censored Weibull fit with a
   stress-dependent scale `ln η = a + b x`, AIC and BIC, and a study of how often
   they pick the generating M2 law on synthetic data across stress range and

@@ -1,0 +1,598 @@
+//! The validation report: one registry of the published-physics checks of the
+//! milestones, run at a CI-sized budget and rendered as Markdown or JSON.
+//!
+//! The roadmap's M6 done-when ends "and get the validation report". Each
+//! milestone's check lives in a library function (`validation::sweep`,
+//! `comparison::table`, `dbm_validation::run_radial`) and is asserted by a
+//! test. This module calls those functions and compares what they return
+//! against the tolerance constants the tests assert against
+//! ([`crate::comparison::SLOPE_TOL`], [`crate::comparison::ORDER_TOL`],
+//! [`dbm_validation::RADIAL_CI_MAX_SE`], the Dvoretzky-Kiefer-Wolfowitz
+//! thresholds of [`validation::PointResult`] and the radial criterion of
+//! [`dbm_validation::RadialResult::criterion`]), so a report row and a test
+//! can not disagree about a tolerance. A check is one [`Check`] record: its
+//! clause, observed value, reference, tolerance, verdict and the
+//! `docs/data-provenance.md` row it rests on.
+//!
+//! The report does not turn an open clause into a green line. The status of a
+//! row's provenance (`cited`, `assumed` or `unchecked`) is printed next to the
+//! verdict, and the report lists the milestones it does not cover.
+//!
+//! Adding a check is one entry in the milestone's function below (or a new
+//! function called from [`checks`]). Every number in a [`Check`] comes from a
+//! deterministic library call, so the rendered bytes do not depend on the
+//! thread count.
+
+use std::fmt::{self, Write as _};
+
+use crate::comparison::{
+    compare, local_log_slope, table, AnchoredLaws, Law, ANCHOR_SLOPE, ORDER_TOL, SLOPE_TOL,
+    STRESS_VOLTAGES,
+};
+use crate::dbm_validation::{self, D_DLA, RADIAL_CI, RADIAL_CI_MAX_SE};
+use crate::validation::{self, grid, sweep, SWEEP_SAMPLES, SWEEP_SEED};
+
+/// The text of `docs/data-provenance.md`, the table every [`Check`] names a
+/// row of.
+pub const PROVENANCE: &str = include_str!("../../../docs/data-provenance.md");
+
+/// How much work [`checks`] does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Budget {
+    /// What `cargo test --workspace` can afford. The same cases as the
+    /// milestones' own CI tests.
+    Ci,
+}
+
+impl Budget {
+    /// The name printed in the report.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Ci => "ci",
+        }
+    }
+}
+
+/// How a [`Check`] compares its observed value with its reference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rule {
+    /// `|observed - reference| <= tolerance`.
+    Within,
+    /// `observed - reference <= tolerance`: a one-sided bound.
+    AtMost,
+}
+
+impl Rule {
+    /// The rule as printed in the report.
+    #[must_use]
+    pub const fn text(self) -> &'static str {
+        match self {
+            Self::Within => "|observed - reference| <= tolerance",
+            Self::AtMost => "observed - reference <= tolerance",
+        }
+    }
+}
+
+/// The outcome of a [`Check`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// The rule holds.
+    Pass,
+    /// The rule does not hold, or a number is not finite.
+    Fail,
+}
+
+impl Verdict {
+    /// `PASS` or `FAIL`.
+    #[must_use]
+    pub const fn text(self) -> &'static str {
+        match self {
+            Self::Pass => "PASS",
+            Self::Fail => "FAIL",
+        }
+    }
+}
+
+/// One published-physics check.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Check {
+    /// Unique identifier, `m<milestone>.<name>`.
+    pub id: &'static str,
+    /// The milestone it belongs to, as `M1`, `M2`, `M7`.
+    pub milestone: &'static str,
+    /// What is checked, and against what.
+    pub clause: &'static str,
+    /// What the library returned.
+    pub observed: f64,
+    /// The value `observed` is compared with.
+    pub reference: f64,
+    /// The allowed difference, in the unit of `observed`.
+    pub tolerance: f64,
+    /// How the three are compared.
+    pub rule: Rule,
+    /// The start of the `Name` cell of the `docs/data-provenance.md` row the
+    /// check rests on. It must select exactly one row (a test checks this).
+    pub provenance: &'static str,
+}
+
+impl Check {
+    /// The verdict: [`Verdict::Fail`] if any of the three numbers is not
+    /// finite, else the [`Rule`] decides.
+    #[must_use]
+    pub fn verdict(&self) -> Verdict {
+        let (o, r, t) = (self.observed, self.reference, self.tolerance);
+        if !(o.is_finite() && r.is_finite() && t.is_finite()) {
+            return Verdict::Fail;
+        }
+        let holds = match self.rule {
+            Rule::Within => (o - r).abs() <= t,
+            Rule::AtMost => o - r <= t,
+        };
+        if holds {
+            Verdict::Pass
+        } else {
+            Verdict::Fail
+        }
+    }
+}
+
+/// Why the report could not be produced (a library call failed, not a check).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReportError(pub String);
+
+impl fmt::Display for ReportError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "validation report: {}", self.0)
+    }
+}
+
+impl std::error::Error for ReportError {}
+
+fn lib_err(what: &str, e: impl fmt::Display) -> ReportError {
+    ReportError(format!("{what}: {e}"))
+}
+
+/// Lateral sides of the M1 sweep points of the [`Budget::Ci`] budget.
+pub const M1_CI_SIDES: [u32; 1] = [4];
+
+/// Layer counts of the M1 sweep points of the [`Budget::Ci`] budget (the
+/// points of `every_bound_check_holds_on_the_side_4_points` in
+/// `crates/frenkel/tests/percolation_validation.rs`).
+pub const M1_CI_LAYERS: [u32; 4] = [1, 2, 5, 10];
+
+const M1_KEY: &str = "Validation sweep geometry and seed";
+const M2_ANCHOR_KEY: &str = "`comparison::ANCHOR_SLOPE`";
+const M2_TIE_KEY: &str = "`comparison::SLOPE_STEP` and `TIE_REL_TOL`";
+const M7_DLA_KEY: &str = "`dbm_validation::D_DLA` and `D_DLA_UNCERTAINTY`";
+const M7_INPUTS_KEY: &str = "`dbm_validation` inputs (#64)";
+
+#[allow(clippy::cast_precision_loss)]
+fn count(n: usize) -> f64 {
+    n as f64
+}
+
+/// M1: the column model bounds the simulated breakdown count
+/// (`docs/validation/percolation.md`). Calls [`validation::sweep`].
+fn m1(out: &mut Vec<Check>) -> Result<(), ReportError> {
+    let points = grid(&M1_CI_SIDES, &M1_CI_LAYERS);
+    let results = sweep(&points, SWEEP_SEED, SWEEP_SAMPLES).map_err(|e| lib_err("M1 sweep", e))?;
+    let first = results
+        .first()
+        .ok_or_else(|| ReportError("M1 sweep returned no points".to_owned()))?;
+    let fold = |f: fn(&validation::PointResult) -> f64, g: fn(f64, f64) -> f64, init: f64| {
+        results.iter().map(f).fold(init, g)
+    };
+    out.push(Check {
+        id: "m1.pathwise_bound",
+        milestone: "M1",
+        clause:
+            "k_sim <= k_col for every sample of every sweep point (sweep points that violate it)",
+        observed: count(results.iter().filter(|r| !r.pathwise_bound).count()),
+        reference: 0.0,
+        tolerance: 0.0,
+        rule: Rule::AtMost,
+        provenance: M1_KEY,
+    });
+    out.push(Check {
+        id: "m1.dominance",
+        milestone: "M1",
+        clause: "S_sim(k) <= S(k) within the one-sided DKW threshold at CHECK_ALPHA (largest excess over the points)",
+        observed: fold(|r| r.dominance_excess, f64::max, f64::NEG_INFINITY),
+        reference: 0.0,
+        tolerance: fold(validation::PointResult::dkw_one_sided, f64::min, f64::INFINITY),
+        rule: Rule::AtMost,
+        provenance: M1_KEY,
+    });
+    out.push(Check {
+        id: "m1.eta_bound",
+        milestone: "M1",
+        clause: "the lower 95 % bound of the fitted eta is at most the column 1 - 1/e quantile (sweep points that violate it)",
+        observed: count(
+            results
+                .iter()
+                .filter(|r| r.eta_bound_holds() == Some(false))
+                .count(),
+        ),
+        reference: 0.0,
+        tolerance: 0.0,
+        rule: Rule::AtMost,
+        provenance: M1_KEY,
+    });
+    debug_assert!(first.samples == SWEEP_SAMPLES);
+    Ok(())
+}
+
+/// M2: the four rate laws, anchored to the same local slope, extrapolate in
+/// the order the hypotheses predict (`docs/reports/m2-model-comparison.md`).
+/// Calls [`comparison::table`] and [`comparison::compare`].
+fn m2(out: &mut Vec<Check>) {
+    let rows = table();
+    let mut slope_dev: f64 = 0.0;
+    for vs in STRESS_VOLTAGES {
+        let laws = AnchoredLaws::new(vs);
+        for law in Law::ALL {
+            let slope = local_log_slope(laws.get(law), vs);
+            slope_dev = slope_dev.max((slope - ANCHOR_SLOPE.value()).abs());
+        }
+    }
+    out.push(Check {
+        id: "m2.anchor_slope",
+        milestone: "M2",
+        clause: "every law has d ln(lambda) / d ln(V) = 44 at each stress voltage (largest deviation from ANCHOR_SLOPE)",
+        observed: slope_dev,
+        reference: 0.0,
+        tolerance: SLOPE_TOL,
+        rule: Rule::AtMost,
+        provenance: M2_ANCHOR_KEY,
+    });
+    out.push(Check {
+        id: "m2.ordering",
+        milestone: "M2",
+        clause:
+            "the extrapolated ratios order as E < P = H < 1/E on every grid row (rows that do not)",
+        observed: count(
+            rows.iter()
+                .filter(|r| {
+                    let (e, p, inv) = (
+                        r.point(Law::ThermochemicalE).ratio,
+                        r.point(Law::PowerLaw).ratio,
+                        r.point(Law::OneOverE).ratio,
+                    );
+                    !(e < p && p < inv && r.ordering() == "E < P = H < 1/E")
+                })
+                .count(),
+        ),
+        reference: 0.0,
+        tolerance: 0.0,
+        rule: Rule::AtMost,
+        provenance: M2_TIE_KEY,
+    });
+    out.push(Check {
+        id: "m2.hydrogen_release_equals_power_law",
+        milestone: "M2",
+        clause: "hydrogen release and the power law share their voltage exponent, so their ratios agree (largest relative difference over the grid)",
+        observed: rows
+            .iter()
+            .map(|r| {
+                (r.point(Law::HydrogenRelease).ratio / r.point(Law::PowerLaw).ratio - 1.0).abs()
+            })
+            .fold(0.0, f64::max),
+        reference: 0.0,
+        tolerance: ORDER_TOL,
+        rule: Rule::AtMost,
+        provenance: M2_ANCHOR_KEY,
+    });
+    out.push(Check {
+        id: "m2.equal_voltages",
+        milestone: "M2",
+        clause: "a use voltage equal to the stress voltage gives a ratio of exactly 1 (largest deviation over the laws and stress voltages)",
+        observed: STRESS_VOLTAGES
+            .iter()
+            .flat_map(|&vs| compare(vs, vs).points)
+            .map(|p| (p.ratio - 1.0).abs())
+            .fold(0.0, f64::max),
+        reference: 0.0,
+        tolerance: 0.0,
+        rule: Rule::AtMost,
+        provenance: M2_TIE_KEY,
+    });
+}
+
+/// M7: the radial DBM at `eta = 1` against the fractal dimension of 2-D DLA.
+/// Calls [`dbm_validation::run_radial`] on [`RADIAL_CI`].
+fn m7(out: &mut Vec<Check>) -> Result<(), ReportError> {
+    let r = dbm_validation::run_radial(&RADIAL_CI).map_err(|e| lib_err("M7 radial case", e))?;
+    let e = &r.estimate;
+    let (_, bound) = r.criterion();
+    out.push(Check {
+        id: "m7.radial_dimension",
+        milestone: "M7",
+        clause: "the radial DBM at eta = 1 gives the fractal dimension of 2-D DLA (Somfai et al. 2003) within 2 sqrt(SE^2 + sigma^2); the reduced case is a regression check on the pipeline, not evidence of agreement (the full case in docs/reports/m7-dbm-statistics.md does not meet this criterion)",
+        observed: e.dimension,
+        reference: D_DLA,
+        tolerance: bound,
+        rule: Rule::Within,
+        provenance: M7_DLA_KEY,
+    });
+    out.push(Check {
+        id: "m7.radial_standard_error",
+        milestone: "M7",
+        clause: "the standard error of D of the reduced radial case stays below its ceiling, so the criterion above cannot pass vacuously",
+        observed: e.dimension_standard_error,
+        reference: 0.0,
+        tolerance: RADIAL_CI_MAX_SE,
+        rule: Rule::AtMost,
+        provenance: M7_INPUTS_KEY,
+    });
+    out.push(Check {
+        id: "m7.rim_not_touched",
+        milestone: "M7",
+        clause: "every run of the reduced radial case reaches its largest mass without touching the grounded rim (runs reduced, against runs started)",
+        observed: count(e.runs()),
+        #[allow(clippy::cast_precision_loss)]
+        reference: RADIAL_CI.runs as f64,
+        tolerance: 0.0,
+        rule: Rule::Within,
+        provenance: M7_INPUTS_KEY,
+    });
+    Ok(())
+}
+
+/// Runs every check of the registry at `budget`, in milestone order.
+///
+/// # Errors
+///
+/// [`ReportError`] if a library call fails. A check that does not hold is a
+/// [`Verdict::Fail`], not an error.
+pub fn checks(budget: Budget) -> Result<Vec<Check>, ReportError> {
+    let Budget::Ci = budget;
+    let mut out = Vec::new();
+    m1(&mut out)?;
+    m2(&mut out);
+    m7(&mut out)?;
+    Ok(out)
+}
+
+/// The milestones with no row in the report yet. Each adds its rows when it
+/// next changes.
+pub const NOT_COVERED: [&str; 7] = ["M3", "M4", "M5", "M8", "M9", "M10", "M11"];
+
+/// What a provenance row says about its own standing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// The row cites a source and carries no `[unchecked]` mark.
+    Cited,
+    /// The row's source is `assumed: ...`.
+    Assumed,
+    /// The row carries the `[unchecked]` citation mark.
+    Unchecked,
+    /// No row, or more than one row, starts with the key.
+    Unresolved,
+}
+
+impl Standing {
+    /// The word printed in the report.
+    #[must_use]
+    pub const fn text(self) -> &'static str {
+        match self {
+            Self::Cited => "cited",
+            Self::Assumed => "assumed",
+            Self::Unchecked => "unchecked",
+            Self::Unresolved => "unresolved",
+        }
+    }
+}
+
+/// Looks `key` up in the provenance table `md`: the one row whose `Name` cell
+/// starts with `key`. [`Standing::Unresolved`] if none or several do.
+#[must_use]
+pub fn standing(md: &str, key: &str) -> Standing {
+    let mut found = None;
+    for line in md.lines() {
+        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
+        if cells.len() < 7 || !cells[1].starts_with(key) {
+            continue;
+        }
+        if found.replace((cells[5], line)).is_some() {
+            return Standing::Unresolved;
+        }
+    }
+    match found {
+        None => Standing::Unresolved,
+        Some((source, _)) if source.starts_with("assumed") => Standing::Assumed,
+        Some((_, line)) if line.contains("[unchecked]") => Standing::Unchecked,
+        Some(_) => Standing::Cited,
+    }
+}
+
+fn num(x: f64) -> String {
+    format!("{x:.6e}")
+}
+
+/// The report as Markdown: a summary line, one table row per check, and the
+/// list of milestones not covered. `provenance_md` is the text of
+/// `docs/data-provenance.md` ([`PROVENANCE`]).
+#[must_use]
+pub fn render_markdown(checks: &[Check], budget: Budget, provenance_md: &str) -> String {
+    let failed = checks
+        .iter()
+        .filter(|c| c.verdict() == Verdict::Fail)
+        .count();
+    let mut s = String::from("# frenkel validation report\n\n");
+    writeln!(
+        s,
+        "Budget `{}`. {} checks, {} failed. Every tolerance is the constant the \
+         corresponding test asserts against.\n",
+        budget.name(),
+        checks.len(),
+        failed
+    )
+    .unwrap();
+    s.push_str(
+        "| id | milestone | clause | observed | reference | tolerance | rule | verdict | provenance (standing) |\n\
+         |---|---|---|---|---|---|---|---|---|\n",
+    );
+    for c in checks {
+        writeln!(
+            s,
+            "| `{}` | {} | {} | {} | {} | {} | {} | {} | {} ({}) |",
+            c.id,
+            c.milestone,
+            c.clause,
+            num(c.observed),
+            num(c.reference),
+            num(c.tolerance),
+            c.rule.text(),
+            c.verdict().text(),
+            c.provenance,
+            standing(provenance_md, c.provenance).text()
+        )
+        .unwrap();
+    }
+    writeln!(
+        s,
+        "\nA PASS on a row whose standing is `assumed` or `unchecked` is a pass of the \
+         check, not of its reference. Not covered yet: {}.",
+        NOT_COVERED.join(", ")
+    )
+    .unwrap();
+    s
+}
+
+fn json_str(s: &str) -> String {
+    let mut out = String::from("\"");
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            c if (c as u32) < 0x20 => write!(out, "\\u{:04x}", c as u32).unwrap(),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn json_num(x: f64) -> String {
+    if x.is_finite() {
+        format!("{x:?}")
+    } else {
+        "null".to_owned()
+    }
+}
+
+/// The report as JSON: `{"budget", "passed", "failed", "not_covered",
+/// "checks": [...]}` with the fields of [`Check`], the verdict and the
+/// provenance standing per check. Numbers use the shortest text that reads
+/// back to the same `f64`.
+#[must_use]
+pub fn render_json(checks: &[Check], budget: Budget, provenance_md: &str) -> String {
+    let failed = checks
+        .iter()
+        .filter(|c| c.verdict() == Verdict::Fail)
+        .count();
+    let mut s = String::new();
+    writeln!(s, "{{").unwrap();
+    writeln!(s, "  \"budget\": {},", json_str(budget.name())).unwrap();
+    writeln!(s, "  \"passed\": {},", checks.len() - failed).unwrap();
+    writeln!(s, "  \"failed\": {failed},").unwrap();
+    let nc: Vec<String> = NOT_COVERED.iter().map(|m| json_str(m)).collect();
+    writeln!(s, "  \"not_covered\": [{}],", nc.join(", ")).unwrap();
+    writeln!(s, "  \"checks\": [").unwrap();
+    for (i, c) in checks.iter().enumerate() {
+        let sep = if i + 1 == checks.len() { "" } else { "," };
+        writeln!(
+            s,
+            "    {{\"id\": {}, \"milestone\": {}, \"clause\": {}, \"observed\": {}, \
+             \"reference\": {}, \"tolerance\": {}, \"rule\": {}, \"verdict\": {}, \
+             \"provenance\": {}, \"standing\": {}}}{sep}",
+            json_str(c.id),
+            json_str(c.milestone),
+            json_str(c.clause),
+            json_num(c.observed),
+            json_num(c.reference),
+            json_num(c.tolerance),
+            json_str(c.rule.text()),
+            json_str(c.verdict().text()),
+            json_str(c.provenance),
+            json_str(standing(provenance_md, c.provenance).text())
+        )
+        .unwrap();
+    }
+    writeln!(s, "  ]\n}}").unwrap();
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(rule: Rule, observed: f64, reference: f64, tolerance: f64) -> Check {
+        Check {
+            id: "t",
+            milestone: "M0",
+            clause: "c",
+            observed,
+            reference,
+            tolerance,
+            rule,
+            provenance: "k",
+        }
+    }
+
+    #[test]
+    fn rules_decide_the_verdict() {
+        assert_eq!(check(Rule::Within, 1.5, 1.0, 0.5).verdict(), Verdict::Pass);
+        assert_eq!(check(Rule::Within, 0.4, 1.0, 0.5).verdict(), Verdict::Fail);
+        assert_eq!(check(Rule::AtMost, -9.0, 0.0, 0.0).verdict(), Verdict::Pass);
+        assert_eq!(check(Rule::AtMost, 0.1, 0.0, 0.0).verdict(), Verdict::Fail);
+    }
+
+    #[test]
+    fn a_non_finite_number_fails() {
+        for bad in [f64::NAN, f64::INFINITY] {
+            assert_eq!(check(Rule::AtMost, bad, 0.0, 1.0).verdict(), Verdict::Fail);
+            assert_eq!(check(Rule::AtMost, 0.0, 0.0, bad).verdict(), Verdict::Fail);
+        }
+    }
+
+    const MD: &str = "| Name | V | U | W | Source | Unc | Notes |\n\
+        |---|---|---|---|---|---|---|\n\
+        | `a` one | 1 | 1 | f | doi:1 | 0 | [read] |\n\
+        | `b` two | 1 | 1 | f | assumed: x | 0 | |\n\
+        | `c` three | 1 | 1 | f | doi:2 | 0 | [unchecked] |\n\
+        | `d` four | 1 | 1 | f | doi:3 | 0 | |\n\
+        | `d` five | 1 | 1 | f | doi:3 | 0 | |\n";
+
+    #[test]
+    fn standing_reads_the_row() {
+        assert_eq!(standing(MD, "`a`"), Standing::Cited);
+        assert_eq!(standing(MD, "`b`"), Standing::Assumed);
+        assert_eq!(standing(MD, "`c`"), Standing::Unchecked);
+        assert_eq!(standing(MD, "`d`"), Standing::Unresolved);
+        assert_eq!(standing(MD, "`zz`"), Standing::Unresolved);
+    }
+
+    #[test]
+    fn json_text_is_escaped_and_non_finite_is_null() {
+        assert_eq!(json_str("a\"b\\c\n"), "\"a\\\"b\\\\c\\n\"");
+        assert_eq!(json_num(f64::NAN), "null");
+        assert_eq!(json_num(1e-5), "1e-5");
+    }
+
+    #[test]
+    fn renderers_name_standing_and_gaps() {
+        let c = [Check {
+            provenance: "`b`",
+            ..check(Rule::AtMost, 0.0, 0.0, 0.0)
+        }];
+        let md = render_markdown(&c, Budget::Ci, MD);
+        assert!(md.contains("| PASS | `b` (assumed) |"), "{md}");
+        assert!(md.contains("Not covered yet: M3,"));
+        let js = render_json(&c, Budget::Ci, MD);
+        assert!(js.contains("\"standing\": \"assumed\""), "{js}");
+    }
+}
