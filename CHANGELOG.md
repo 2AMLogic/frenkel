@@ -7,6 +7,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `stats::model_selection` (#236, M11 clause b): a censored Weibull fit with a
+  stress-dependent scale `ln η = a + b x`, AIC and BIC, and a study of how often
+  they pick the generating M2 law on synthetic data across stress range and
+  sample size. Report `docs/reports/m11-model-selection.md`.
 - `stack` (#212, M8 first slice): a weakest-link Monte Carlo of a layered
   stack. Each layer is its own lattice under its field from
   `fields::solve_stack_uncharged`, integrated by `integrator`; `t_BD` is the

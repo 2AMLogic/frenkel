@@ -460,6 +460,18 @@ value for that dataset.
 data, so (b) may report "indistinguishable" honestly. A Monte Carlo inside
 a sampler is expensive, which is why M10 comes first.
 
+**Status: partly.** Clause (b) is met on synthetic data, with its limits
+stated: [`reports/m11-model-selection.md`](reports/m11-model-selection.md)
+(issue #236, `stats::model_selection`). Across a stress range of 1.5 (highest
+over lowest voltage) AIC and BIC pick the right class of law in at least 0.92
+of replicates at every sample size tried; at 1.2 only E and 1/E are resolved,
+and only at 100 observations per level; at 1.05 the laws cannot be told apart.
+AIC and BIC give the same picks, because every candidate has three
+parameters. Hydrogen release and the power law have one `η(V)` curve with the
+constant current exponent of `comparison.rs`, so they are one class and are
+tied by construction. Schwarz 1978 is still not read. Clause (a) is
+only partly reported (#215), and clauses (c) and (d) are open.
+
 ## Starting reading list
 
 Verify each citation against the paper before citing it in code.
