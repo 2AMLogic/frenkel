@@ -32,23 +32,14 @@ use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation::run_sample;
 
+mod m10_common;
+use m10_common::peak_rss_mib;
+
 /// Published 2-D site-percolation threshold, square lattice, nearest
 /// neighbours. Newman and Ziff (2000) and later work; see
 /// `docs/data-provenance.md`.
 const PC_2D: f64 = 0.592_746;
 const NU_2D: f64 = 4.0 / 3.0;
-
-fn peak_rss_mib() -> Option<f64> {
-    let s = std::fs::read_to_string("/proc/self/status").ok()?;
-    let kb: f64 = s
-        .lines()
-        .find(|l| l.starts_with("VmHWM:"))?
-        .split_whitespace()
-        .nth(1)?
-        .parse()
-        .ok()?;
-    Some(kb / 1024.0)
-}
 
 fn lattice(lateral: u32, layers: u32) -> Result<Lattice, frenkel::lattice::LatticeError> {
     let a0 = 1.0e-9;
