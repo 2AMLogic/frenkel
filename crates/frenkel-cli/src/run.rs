@@ -253,6 +253,7 @@ const fn path_name(path: IntegrationPath) -> &'static str {
         IntegrationPath::NextReaction => "next_reaction",
         IntegrationPath::PerCellHazards => "per_cell_hazards",
         IntegrationPath::PerCellTimeChange => "per_cell_time_change",
+        IntegrationPath::BinnedHazards => "binned_hazards",
     }
 }
 

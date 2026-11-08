@@ -7,6 +7,22 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `Problem::with_binned_selection` and `Path::BinnedHazards` (#243, M10):
+  an opt-in composition-rejection over the 16 static temperature bins for
+  a `General` law that declares `monotone_in_temperature` under a
+  non-uniform temperature and a state-dependent piecewise-constant stress
+  (design `docs/design/m10-events.md`). Exact in distribution, not
+  bit-identical to `PerCellHazards`, which stays the default with its bits
+  unchanged. The builder refuses every other case
+  (`IntegratorError::BinnedSelection` with a `BinnedRefusal`). A false
+  monotonicity declaration, a tie that cannot be moved inside its stress
+  segment, and a non-finite bin bound stop the sample with the new
+  `StressFailure` variants `FalseMonotonicity`, `TieAtBreakpoint` and
+  `BoundNotFinite`. `run_sample_with_proposals` reports the proposals of a
+  sample; the CLI names the path `binned_hazards`. Measured in
+  `docs/reports/m10-baseline.md`: 3.6e-7 to 4.5e-7 s per event from 1e3 to
+  1e6 cells, against 1.2e-5 to 1.2e-3 for `PerCellHazards`.
+
 - `stack` (#212, M8 first slice): a weakest-link Monte Carlo of a layered
   stack. Each layer is its own lattice under its field from
   `fields::solve_stack_uncharged`, integrated by `integrator`; `t_BD` is the
