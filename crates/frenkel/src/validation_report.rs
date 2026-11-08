@@ -23,16 +23,26 @@
 //! deterministic library call, so the rendered bytes do not depend on the
 //! thread count.
 
+use std::f64::consts::PI;
 use std::fmt::{self, Write as _};
 
 use crate::comparison::{
     self, compare, local_log_slope, table, AnchoredLaws, Law, ANCHOR_SLOPE, ORDER_TOL, SLOPE_TOL,
     STRESS_VOLTAGES,
 };
+use crate::conduction::qpc::{
+    QuantumPointContact, CONDUCTANCE_QUANTUM, CONDUCTANCE_QUANTUM_REL_TOL, ZERO_BIAS_ALPHA_PER_EV,
+    ZERO_BIAS_MODES, ZERO_BIAS_REL_TOL, ZERO_BIAS_U, ZERO_BIAS_X,
+};
+use crate::constants::{ELEMENTARY_CHARGE, HBAR};
+use crate::dbm_stats::Z_95;
 use crate::dbm_validation::{self, D_DLA, RADIAL_CI, RADIAL_CI_MAX_SE};
+use crate::edge_validation as edge;
+use crate::parameter::{Parameter, Source};
 use crate::rating::{rate, Rating, Request, TEST_HYDROGEN_REL_TOL, TEST_REFERENCE, TEST_REL_TOL};
 use crate::stats::weibull_coverage::{cells, nominal_standard_error, run_cell, Scheme, PASS_HIGH};
 use crate::stress::schedule::Schedule;
+use crate::trend_validation as trend;
 use crate::validation::{self, grid, sweep, SWEEP_SAMPLES, SWEEP_SEED};
 
 /// The text of `docs/data-provenance.md`, the table every [`Check`] names a
@@ -172,6 +182,11 @@ const M2_RATING_KEY: &str = "`rating` test inputs";
 const M11_KEY: &str = "`weibull_coverage` inputs (#215)";
 const M7_DLA_KEY: &str = "`dbm_validation::D_DLA` and `D_DLA_UNCERTAINTY`";
 const M7_INPUTS_KEY: &str = "`dbm_validation` inputs (#64)";
+const M3_KEY: &str = "M3 edge localisation inputs";
+const M4_G0_KEY: &str = "`conduction::qpc::CONDUCTANCE_QUANTUM`";
+const M4_MODES_KEY: &str = "QPC mode count `N`";
+const M5_KAPPA_KEY: &str = "M5 trend: growth rate against film thermal conductivity";
+const M5_RISE_KEY: &str = "M5 trend: growth rate against spot temperature and spot voltage";
 
 #[allow(clippy::cast_precision_loss)]
 fn count(n: usize) -> f64 {
@@ -382,6 +397,155 @@ fn m2_rating(out: &mut Vec<Check>) -> Result<(), ReportError> {
     Ok(())
 }
 
+/// M3: on a geometry with an edge, the first defects shift toward the
+/// enhanced-field region by the amount the field ratio and the rate law
+/// predict (`docs/reports/m3-edge-localisation.md`). Calls
+/// [`edge::first_defects`] and [`edge::predicted`].
+fn m3(out: &mut Vec<Check>) -> Result<(), ReportError> {
+    let e = |what: &'static str| move |err: crate::fieldmap::FieldMapError| lib_err(what, err);
+    let spec = edge::spec(true);
+    let cells = edge::first_defects(&spec).map_err(e("M3 first defects"))?;
+    let obs = edge::observed(&cells);
+    let iv = obs
+        .wilson(Z_95)
+        .ok_or_else(|| ReportError("M3 run has no trials".to_owned()))?;
+    let est = obs
+        .estimate()
+        .ok_or_else(|| ReportError("M3 run has no trials".to_owned()))?;
+    let want = edge::predicted(&spec, edge::EXPONENT).map_err(e("M3 prediction"))?;
+    // The 95 % interval holds `want` exactly when `|est - want|` is at most
+    // the distance from the estimate to the interval end on `want`'s side.
+    let reach = if want >= est {
+        iv.upper - est
+    } else {
+        est - iv.lower
+    };
+    out.push(Check {
+        id: "m3.edge_fraction",
+        milestone: "M3",
+        clause: "the share of first defects in the recessed (enhanced-field) region equals sum w_i over the region / sum w_i, w_i = (E_i / E_ref)^n from the map's own cell fields, inside the 95 % Wilson interval of the share (tolerance: estimate to the interval end on the prediction's side). The rate law is an assumed power-law stub, so this tests the map-to-integrator chain, not a physics model",
+        observed: est,
+        reference: want,
+        tolerance: reach,
+        rule: Rule::Within,
+        provenance: M3_KEY,
+    });
+    let mut accepted = 0_usize;
+    for off in edge::WRONG_EXPONENT_OFFSETS {
+        let w = edge::predicted(&spec, edge::EXPONENT + off).map_err(e("M3 wrong exponent"))?;
+        accepted += usize::from(iv.lower <= w && w <= iv.upper);
+    }
+    out.push(Check {
+        id: "m3.wrong_exponents_rejected",
+        milestone: "M3",
+        clause: "the same interval rejects the predictions of exponents n - 3 and n + 3 (exponents whose prediction it accepts)",
+        observed: count(accepted),
+        reference: 0.0,
+        tolerance: 0.0,
+        rule: Rule::AtMost,
+        provenance: M3_KEY,
+    });
+    let flat = edge::predicted(&edge::spec(false), edge::EXPONENT).map_err(e("M3 flat map"))?;
+    out.push(Check {
+        id: "m3.flat_map_half",
+        milestone: "M3",
+        clause: "without the recess the predicted share of the half-lattice region is exactly 1/2",
+        observed: flat,
+        reference: 0.5,
+        tolerance: edge::FLAT_TOL,
+        rule: Rule::Within,
+        provenance: M3_KEY,
+    });
+    Ok(())
+}
+
+fn sigma(x: f64) -> f64 {
+    1.0 / (1.0 + (-x).exp())
+}
+
+/// M4: the quantum point contact of the post-breakdown spot
+/// (`docs/design/m4-conduction.md` section 3.1). Calls
+/// [`QuantumPointContact::current`]. The rest of M4 (the pre-breakdown
+/// mechanisms, the stack I-V) is asserted by its tests only.
+fn m4(out: &mut Vec<Check>) -> Result<(), ReportError> {
+    let q = ELEMENTARY_CHARGE.value();
+    let g0 = 2.0 * q * q / (2.0 * PI * HBAR.value());
+    out.push(Check {
+        id: "m4.conductance_quantum",
+        milestone: "M4",
+        clause: "CONDUCTANCE_QUANTUM equals 2 q^2 / h computed independently (ratio)",
+        observed: CONDUCTANCE_QUANTUM.value() / g0,
+        reference: 1.0,
+        tolerance: CONDUCTANCE_QUANTUM_REL_TOL,
+        rule: Rule::Within,
+        provenance: M4_G0_KEY,
+    });
+    let alpha = ZERO_BIAS_ALPHA_PER_EV / q;
+    let v = 2.0 * ZERO_BIAS_U / ZERO_BIAS_ALPHA_PER_EV;
+    let mut dev: f64 = 0.0;
+    for n in ZERO_BIAS_MODES {
+        for x in ZERO_BIAS_X {
+            let a = |val: f64, unit: &'static str| Parameter::new(val, unit, Source::Assumed, None);
+            let c = QuantumPointContact::new(a(n, "1"), a(-x / alpha, "J"), a(alpha, "1/J"))
+                .map_err(|e| lib_err("M4 contact", format!("{e:?}")))?;
+            let i = c
+                .current(v)
+                .map_err(|e| lib_err("M4 contact current", format!("{e:?}")))?;
+            dev = dev.max((i / v / (n * g0 * sigma(x)) - 1.0).abs());
+        }
+    }
+    out.push(Check {
+        id: "m4.qpc_zero_bias_conductance",
+        milestone: "M4",
+        clause: "I(V) / V of the Landauer contact at a window u = 1e-6 equals N G0 sigma(x) (largest relative deviation over the mode counts and barrier arguments). Mode count, barrier and curvature are assumed test inputs, and the model's published source is unchecked",
+        observed: dev,
+        reference: 0.0,
+        tolerance: ZERO_BIAS_REL_TOL,
+        rule: Rule::AtMost,
+        provenance: M4_MODES_KEY,
+    });
+    Ok(())
+}
+
+/// M5: the published trends of the spot growth. Calls
+/// [`trend::conductivity_violations`], [`trend::temperature_violations`] and
+/// [`trend::voltage_violations`]. Every row is direction (or equality) only:
+/// the sources give no number.
+fn m5(out: &mut Vec<Check>) -> Result<(), ReportError> {
+    let te = |what: &'static str| move |err: trend::TrendError| lib_err(what, format!("{err:?}"));
+    out.push(Check {
+        id: "m5.film_conductivity_trend",
+        milestone: "M5",
+        clause: "direction and equality only (Palumbo et al. 2014, Fig. 4): films of equal conductivity (Al2O3, Si3N4) grow equally bit for bit, and growth is faster the lower the conductivity (HfO2 > SiO2 > Al2O3) (voltage and current points that violate it)",
+        observed: count(trend::conductivity_violations().map_err(te("M5 conductivity trend"))?),
+        reference: 0.0,
+        tolerance: 0.0,
+        rule: Rule::AtMost,
+        provenance: M5_KAPPA_KEY,
+    });
+    out.push(Check {
+        id: "m5.growth_rises_with_temperature",
+        milestone: "M5",
+        clause: "direction only (Palumbo et al. 2014, Eqs. (3) to (6)): the growth rate rises with the spot temperature on every activation-energy and voltage line (lines that do not)",
+        observed: count(trend::temperature_violations().map_err(te("M5 temperature trend"))?),
+        reference: 0.0,
+        tolerance: 0.0,
+        rule: Rule::AtMost,
+        provenance: M5_RISE_KEY,
+    });
+    out.push(Check {
+        id: "m5.growth_rises_with_voltage",
+        milestone: "M5",
+        clause: "direction only (Palumbo et al. 2014, Eqs. (3) to (6)): the growth rate rises with the spot voltage on every activation-energy and temperature line (lines that do not)",
+        observed: count(trend::voltage_violations().map_err(te("M5 voltage trend"))?),
+        reference: 0.0,
+        tolerance: 0.0,
+        rule: Rule::AtMost,
+        provenance: M5_RISE_KEY,
+    });
+    Ok(())
+}
+
 /// M11: coverage of the Weibull confidence bounds
 /// (`docs/reports/m11-coverage.md`). Calls [`run_cell`] on the complete-sample
 /// cells at the largest sample size with [`M11_CI_REPLICATES`] replicates; the
@@ -472,6 +636,9 @@ pub fn checks(budget: Budget) -> Result<Vec<Check>, ReportError> {
     m1(&mut out)?;
     m2(&mut out);
     m2_rating(&mut out)?;
+    m3(&mut out)?;
+    m4(&mut out)?;
+    m5(&mut out)?;
     m7(&mut out)?;
     m11(&mut out);
     Ok(out)
@@ -479,7 +646,7 @@ pub fn checks(budget: Budget) -> Result<Vec<Check>, ReportError> {
 
 /// The milestones with no row in the report yet. Each adds its rows when it
 /// next changes.
-pub const NOT_COVERED: [&str; 6] = ["M3", "M4", "M5", "M8", "M9", "M10"];
+pub const NOT_COVERED: [&str; 3] = ["M8", "M9", "M10"];
 
 /// What a provenance row says about its own standing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -713,7 +880,7 @@ mod tests {
         }];
         let md = render_markdown(&c, Budget::Ci, MD);
         assert!(md.contains("| PASS | `b` (assumed) |"), "{md}");
-        assert!(md.contains("Not covered yet: M3,"));
+        assert!(md.contains("Not covered yet: M8,"));
         assert!(!md.contains("M11,") && !md.contains("M11\n"));
         let js = render_json(&c, Budget::Ci, MD);
         assert!(js.contains("\"standing\": \"assumed\""), "{js}");

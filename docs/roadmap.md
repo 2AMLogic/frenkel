@@ -25,7 +25,7 @@ each milestone says which.
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (waits on geode-fem) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
 | M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
-| M6 Interfaces and release | partly | CLI v1 in (#211, #216); M8/M9 sections (#241), Python bindings, validation report and release open |
+| M6 Interfaces and release | partly | CLI v1 in (#211, #216); M8/M9 sections (#241), Python bindings, the M8–M11 rows of the validation report and release open |
 | M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
 | M8 Stacks and materials | partly | Clauses (a) (#212) and (c) (#240, qualitative) hold; material sets open |
 | M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); recovery and bipolar stress open |
@@ -157,6 +157,8 @@ on a stepped map the fraction of first defects in the enhanced region,
 for `n` = 6 and rejects `n` = 3 and 9, bit-identical on 1, 2 and 8
 threads. Open: trapped-charge feedback is not built; it waits on geode-fem reusing a
 factorization (upstream gap #3 in [`design/m3-fields.md`](design/m3-fields.md)).
+The design question, scaling and cost are in
+[`design/m9-trapped-charge.md`](design/m9-trapped-charge.md) (#285).
 
 ## M4 — Conduction
 
@@ -232,13 +234,14 @@ one without bumping it.
 and writes JSON and CSV, bit-identical to the library on 1, 2 and 8
 threads ([`design/m6-cli.md`](design/m6-cli.md)). Open: sections for the
 M8 stack Monte Carlo and M9 pulsed stress (#241), Python bindings, the
-validation report beyond its first slice and the release workflow.
+validation report for M8–M11 and the release workflow.
 `frenkel-cli validate` writes one Markdown or JSON validation report at a
 CI-sized budget (`frenkel::validation_report`): the M1 column-model bounds,
-the M2 rate-law comparison and the M7 radial check, each row with its
-clause, observed value, reference, tolerance, verdict and provenance row,
-bit-identical on 1, 2 and 8 threads. The other milestones add their rows
-when they next change.
+the M2 rate-law comparison, the M3 edge localisation, the M4 quantum point
+contact, the M5 published trends (direction only, so each row says so) and the
+M7 radial check, each row with its clause, observed value, reference,
+tolerance, verdict and provenance row, bit-identical on 1, 2 and 8 threads.
+M8, M9, M10 and M11 add their rows when they next change (#263 follow-ups).
 
 ## M7 — Field-driven growth of the breakdown path
 
@@ -421,6 +424,17 @@ effect is negative. Bipolar stress does
 reversed field raises the recovery barrier), so that half of the clause is
 reported as a negative result, not met. Bit-identical on 1, 2 and 8 threads.
 
+**Status (issue #285): trapped-charge feedback, out of scope for now.**
+[`design/m9-trapped-charge.md`](design/m9-trapped-charge.md) derives that a
+trapped charge shifts the local field by an amount independent of the applied
+field (relative size `1/E0`), leaves the thermochemical E acceleration
+unchanged when the charge per defect is fixed, and bends the power-law and 1/E
+exponents at low field by an amount set by the assumed trapped sheet density.
+The opt-in binned selection (#243) does not carry over. No clause is adopted:
+the only candidate measured dataset (the SiO2 TDDB data behind Vecchi et al.
+2024, ref. [39] there) cannot be used until its original paper is read, and
+the loop waits on M3 gap 3. A clause (d) is drafted in the note, not adopted.
+
 **Risk.** Published recovery kinetics for generated defects (not trapped
 charge) are thin and mostly closed, and the two are hard to tell apart in
 measurements. McPherson's frequency term has one calibrated parameter,
@@ -511,7 +525,7 @@ uncertainty.
   [`reports/m11-coverage.md`](reports/m11-coverage.md); it feeds "Done when"
   (a) and is not a replacement for it.
 - Model selection among the M2 laws by AIC and BIC (Akaike 1974,
-  [abstract]; Schwarz 1978, open), reporting where the data cannot tell
+  [abstract]; Schwarz 1978, [read]), reporting where the data cannot tell
   the laws apart, which Wu and Suñé's comparisons warn of (2009,
   [unchecked]).
 - Bayesian calibration of a kinetic parameter, starting with `λ_ref`, with
@@ -553,7 +567,8 @@ be told apart, apart from a weak E against 1/E signal at 100 per level (0.56
 against 0.38). AIC and BIC give the same picks, because every candidate has
 three parameters. Hydrogen release and the power law have one `η(V)` curve
 with the constant current exponent of `comparison.rs`, so they are one class
-and are tied by construction. Schwarz 1978 is still not read.
+and are tied by construction. Schwarz 1978 is [read]; it does not cover censored data, so
+the study's `n` (all observations) is an assumption beyond it.
 
 Calibration (c) is **open**; its first
 slice (#261, [`design/m11-calibration.md`](design/m11-calibration.md)) shows the method on synthetic
@@ -657,7 +672,9 @@ entry can become [read].
   *IEEE Trans. Autom. Control* 19, 716 (1974).
   doi:10.1109/TAC.1974.1100705.
 - G. Schwarz, "Estimating the dimension of a model," *Ann. Stat.* 6, 461
-  (1978). doi:10.1214/aos/1176344136. Open.
+  (1978). doi:10.1214/aos/1176344136. [read] (pp. 461-464). It treats i.i.d.
+  observations only; the censored-data convention for `n` is an assumption
+  beyond the paper.
 - E. Y. Wu and J. Suñé, "On voltage acceleration models of time to
   breakdown — Part I and Part II," *IEEE Trans. Electron Devices* (2009).
   doi:10.1109/TED.2009.2021721, doi:10.1109/TED.2009.2021725.

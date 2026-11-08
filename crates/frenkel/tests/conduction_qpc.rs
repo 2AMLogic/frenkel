@@ -11,6 +11,8 @@ use std::f64::consts::PI;
 
 use frenkel::conduction::qpc::{
     ohmic_current, BranchThreshold, QpcError, QuantumPointContact, SpotBranch, CONDUCTANCE_QUANTUM,
+    CONDUCTANCE_QUANTUM_REL_TOL, ZERO_BIAS_ALPHA_PER_EV, ZERO_BIAS_MODES, ZERO_BIAS_REL_TOL,
+    ZERO_BIAS_U, ZERO_BIAS_X,
 };
 use frenkel::constants::{ELEMENTARY_CHARGE, HBAR};
 use frenkel::parameter::{Parameter, Source, UnitMismatch};
@@ -46,23 +48,23 @@ fn volts_for_u(alpha_per_ev: f64, u: f64) -> f64 {
     2.0 * u / alpha_per_ev
 }
 
-const ALPHA: f64 = 20.0; // 1/eV, illustrative
+const ALPHA: f64 = ZERO_BIAS_ALPHA_PER_EV; // 1/eV, illustrative
 
 #[test]
 fn qpc_conductance_quantum_matches_two_q_squared_over_h() {
-    assert!((CONDUCTANCE_QUANTUM.value() / g0() - 1.0).abs() < 1e-15);
+    assert!((CONDUCTANCE_QUANTUM.value() / g0() - 1.0).abs() < CONDUCTANCE_QUANTUM_REL_TOL);
     assert!(!CONDUCTANCE_QUANTUM.is_assumed());
 }
 
 #[test]
 fn qpc_zero_bias_conductance_is_n_g0_sigma() {
     // I(V)/V at u = 1e-6 differs from the slope at 0 by O(u^2) relative.
-    let tol = 1e-9;
-    for &n in &[1.0, 2.0, 2.5] {
-        for &x in &[-12.0, -6.0, -2.0, -0.3, 0.0, 0.7, 3.0, 9.0] {
+    let tol = ZERO_BIAS_REL_TOL;
+    for &n in &ZERO_BIAS_MODES {
+        for &x in &ZERO_BIAS_X {
             let c = contact(n, ALPHA, x);
             let expected = n * g0() * sigma(x);
-            let v = volts_for_u(ALPHA, 1e-6);
+            let v = volts_for_u(ALPHA, ZERO_BIAS_U);
             let g = c.current(v).unwrap() / v;
             assert!(
                 (g / expected - 1.0).abs() < tol,
