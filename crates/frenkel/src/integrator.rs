@@ -3440,14 +3440,7 @@ mod tests {
     }
 
     fn lattice(lateral: u32, layers: u32) -> Lattice {
-        let a0 = 1.0e-9;
-        let side = f64::from(lateral) * a0;
-        Lattice::from_parameters(
-            Parameter::new(a0, "m", Source::Assumed, None),
-            Parameter::new(side * side, "m^2", Source::Assumed, None),
-            Parameter::new(f64::from(layers) * a0, "m", Source::Assumed, None),
-        )
-        .unwrap()
+        crate::testing::lattice_with(1.0e-9, lateral, layers).unwrap()
     }
 
     /// rate = λ, read from the field (separable or not, as flagged).

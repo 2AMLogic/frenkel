@@ -7,11 +7,10 @@
 //! and "`dbm` slice-2 test inputs").
 
 use frenkel::dbm::{
-    run, run_with, Channel, Conductor, Contact, DbmOptions, DbmRecord, DbmSpec, StopReason,
-    StopSet, CONDUCTIVITY_UNIT, EXPONENT_UNIT, PERMITTIVITY_UNIT, VOLTAGE_UNIT,
+    run, run_with, Channel, Conductor, Contact, DbmOptions, DbmRecord, DbmSpec, StopReason, StopSet,
 };
 use frenkel::numerics::stencil::{Grid, Settings};
-use frenkel::parameter::{Parameter, Source};
+use frenkel::parameter::{unit, Parameter, Source};
 use frenkel::rng::run_samples;
 use frenkel::testing::{
     assert_f64_bits_identical_across_threads, assert_identical_across_threads,
@@ -34,7 +33,7 @@ fn radial() -> DbmSpec {
         })
         .map(|i| i as u32)
         .collect();
-    let volts = |v| Parameter::new(v, VOLTAGE_UNIT, Source::Assumed, None);
+    let volts = |v| Parameter::new(v, unit::VOLTAGE, Source::Assumed, None);
     DbmSpec {
         grid,
         conductors: vec![
@@ -48,7 +47,7 @@ fn radial() -> DbmSpec {
             },
         ],
         origin: 0,
-        eta: Parameter::new(1.0, EXPONENT_UNIT, Source::Assumed, None),
+        eta: Parameter::new(1.0, unit::DIMENSIONLESS, Source::Assumed, None),
         threshold: None,
         max_steps: 30,
         stop_on: StopSet::AllButOrigin,
@@ -165,8 +164,8 @@ fn slice_2_records_are_bit_identical_on_1_2_and_8_threads() {
     let p = |v, unit| Parameter::new(v, unit, Source::Assumed, None);
     let finite = DbmOptions {
         channel: Channel::Finite {
-            channel: p(1e-5, CONDUCTIVITY_UNIT),
-            dielectric: p(1e-6, CONDUCTIVITY_UNIT),
+            channel: p(1e-5, unit::ELECTRICAL_CONDUCTIVITY),
+            dielectric: p(1e-6, unit::ELECTRICAL_CONDUCTIVITY),
         },
         ..DbmOptions::default()
     };
@@ -183,7 +182,7 @@ fn slice_2_records_are_bit_identical_on_1_2_and_8_threads() {
     assert!(any_r, "no sample reached the rim");
 
     let charged = DbmOptions {
-        permittivity: Some(p(1e-11, PERMITTIVITY_UNIT)),
+        permittivity: Some(p(1e-11, unit::PERMITTIVITY)),
         ..DbmOptions::default()
     };
     let bits = assert_f64_bits_identical_across_threads(|| slice_2_bits(&charged));

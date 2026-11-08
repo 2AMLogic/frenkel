@@ -31,13 +31,7 @@ pub fn lattice(lateral: u32, layers: u32) -> Lattice {
 
 /// `lateral x lateral` columns of `layers` cells of side `a0` (m).
 pub fn lattice_with(a0: f64, lateral: u32, layers: u32) -> Lattice {
-    let side = f64::from(lateral) * a0;
-    Lattice::from_parameters(
-        p(a0, "m"),
-        p(side * side, "m^2"),
-        p(f64::from(layers) * a0, "m"),
-    )
-    .unwrap()
+    frenkel::testing::lattice_with(a0, lateral, layers).unwrap()
 }
 
 /// Everything a sample result and its event log carry, as bits.

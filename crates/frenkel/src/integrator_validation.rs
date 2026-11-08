@@ -124,13 +124,8 @@ impl From<IntegratorError> for CaseError {
 ///
 /// [`CaseError`] if the lattice is refused.
 pub fn lattice_with(a0: f64, lateral: u32, layers: u32) -> Result<Lattice, CaseError> {
-    let side = f64::from(lateral) * a0;
-    Lattice::from_parameters(
-        Parameter::assumed(a0, "m"),
-        Parameter::assumed(side * side, "m^2"),
-        Parameter::assumed(f64::from(layers) * a0, "m"),
-    )
-    .map_err(|e| CaseError(format!("lattice: {e:?}")))
+    crate::testing::lattice_with(a0, lateral, layers)
+        .map_err(|e| CaseError(format!("lattice: {e:?}")))
 }
 
 /// `T = T_REF − 20 + 90 / (1 + r²)`, `r` the distance from the centre in

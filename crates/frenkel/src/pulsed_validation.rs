@@ -132,14 +132,7 @@ fn err(what: &str, e: impl fmt::Debug) -> PulsedError {
 
 /// The `6 x 6 x 2` test lattice, `a0` = 1 nm (`assumed`).
 fn lattice() -> Result<Lattice, PulsedError> {
-    let a0 = 1.0e-9;
-    let side = 6.0 * a0;
-    Lattice::from_parameters(
-        Parameter::assumed(a0, "m"),
-        Parameter::assumed(side * side, "m^2"),
-        Parameter::assumed(2.0 * a0, "m"),
-    )
-    .map_err(|e| err("lattice", e))
+    crate::testing::lattice_with(1.0e-9, 6, 2).map_err(|e| err("lattice", e))
 }
 
 /// The breakdown times of `samples` samples of `stress` under `law`, with the

@@ -10,11 +10,10 @@ mod common;
 use common::p;
 use frenkel::dbm::{
     candidate_fields, run, run_with, Budget, Channel, Conductor, Contact, DbmError, DbmOptions,
-    DbmSpec, StopReason, StopSet, CHARGE_UNIT, CONDUCTIVITY_UNIT, ENERGY_UNIT, EXPONENT_UNIT,
-    MAX_CONDUCTIVITY_RATIO, MAX_RATIO_TOLERANCE_PRODUCT, PERMITTIVITY_UNIT, VOLTAGE_UNIT,
+    DbmSpec, StopReason, StopSet, MAX_CONDUCTIVITY_RATIO, MAX_RATIO_TOLERANCE_PRODUCT,
 };
 use frenkel::numerics::stencil::{self, Grid, Problem, Settings};
-use frenkel::parameter::{Parameter, ParameterError, Source};
+use frenkel::parameter::{unit, Parameter, ParameterError, Source};
 
 const H: f64 = 1e-9;
 const SEED: u64 = 178_001;
@@ -26,7 +25,7 @@ const EPS: f64 = 1e-11;
 fn conductor(cells: Vec<u32>, v: f64) -> Conductor {
     Conductor {
         cells,
-        voltage: p(v, VOLTAGE_UNIT),
+        voltage: p(v, unit::VOLTAGE),
     }
 }
 
@@ -39,7 +38,7 @@ fn spec(grid: Grid, conductors: Vec<Conductor>, max_steps: u32) -> DbmSpec {
         grid,
         conductors,
         origin: 0,
-        eta: p(1.0, EXPONENT_UNIT),
+        eta: p(1.0, unit::DIMENSIONLESS),
         threshold: None,
         max_steps,
         stop_on: StopSet::AllButOrigin,
@@ -50,8 +49,8 @@ fn spec(grid: Grid, conductors: Vec<Conductor>, max_steps: u32) -> DbmSpec {
 fn finite(ratio: f64) -> DbmOptions {
     DbmOptions {
         channel: Channel::Finite {
-            channel: p(ratio * SIGMA_D, CONDUCTIVITY_UNIT),
-            dielectric: p(SIGMA_D, CONDUCTIVITY_UNIT),
+            channel: p(ratio * SIGMA_D, unit::ELECTRICAL_CONDUCTIVITY),
+            dielectric: p(SIGMA_D, unit::ELECTRICAL_CONDUCTIVITY),
         },
         ..DbmOptions::default()
     }
@@ -59,7 +58,7 @@ fn finite(ratio: f64) -> DbmOptions {
 
 fn with_charge() -> DbmOptions {
     DbmOptions {
-        permittivity: Some(p(EPS, PERMITTIVITY_UNIT)),
+        permittivity: Some(p(EPS, unit::PERMITTIVITY)),
         ..DbmOptions::default()
     }
 }
@@ -389,8 +388,8 @@ fn line_budget_state(k: u32) -> (f64, f64) {
 fn budget(charge: Option<f64>, energy: Option<f64>) -> DbmOptions {
     DbmOptions {
         budget: Budget {
-            charge: charge.map(|c| p(c, CHARGE_UNIT)),
-            energy: energy.map(|e| p(e, ENERGY_UNIT)),
+            charge: charge.map(|c| p(c, unit::CHARGE)),
+            energy: energy.map(|e| p(e, unit::ENERGY)),
         },
         ..with_charge()
     }
@@ -455,13 +454,13 @@ fn slice_2_inputs_are_refused_with_typed_errors() {
     let err = |o: &DbmOptions| run_with(&s, o, 0, 0).unwrap_err();
 
     let mut o = finite(10.0);
-    o.budget.charge = Some(p(1e-18, CHARGE_UNIT));
+    o.budget.charge = Some(p(1e-18, unit::CHARGE));
     assert_eq!(err(&o), DbmError::BudgetNeedsIdealPath);
 
     let o = DbmOptions {
         budget: Budget {
             charge: None,
-            energy: Some(p(1e-18, ENERGY_UNIT)),
+            energy: Some(p(1e-18, unit::ENERGY)),
         },
         ..DbmOptions::default()
     };
@@ -478,23 +477,28 @@ fn slice_2_inputs_are_refused_with_typed_errors() {
 
     let mut o = finite(10.0);
     o.channel = Channel::Finite {
-        channel: p(0.0, CONDUCTIVITY_UNIT),
-        dielectric: p(SIGMA_D, CONDUCTIVITY_UNIT),
+        channel: p(0.0, unit::ELECTRICAL_CONDUCTIVITY),
+        dielectric: p(SIGMA_D, unit::ELECTRICAL_CONDUCTIVITY),
     };
     assert_eq!(err(&o), DbmError::InvalidConductivity(0.0));
     o.channel = Channel::Finite {
-        channel: p(1.0, CONDUCTIVITY_UNIT),
-        dielectric: p(-1.0, CONDUCTIVITY_UNIT),
+        channel: p(1.0, unit::ELECTRICAL_CONDUCTIVITY),
+        dielectric: p(-1.0, unit::ELECTRICAL_CONDUCTIVITY),
     };
     assert_eq!(err(&o), DbmError::InvalidConductivity(-1.0));
     // A non-finite conductivity cannot be built as a Parameter at all.
     assert_eq!(
-        Parameter::try_new(f64::INFINITY, CONDUCTIVITY_UNIT, Source::Assumed, None),
+        Parameter::try_new(
+            f64::INFINITY,
+            unit::ELECTRICAL_CONDUCTIVITY,
+            Source::Assumed,
+            None
+        ),
         Err(ParameterError::NonFiniteValue)
     );
     o.channel = Channel::Finite {
-        channel: p(1e300, CONDUCTIVITY_UNIT),
-        dielectric: p(1e-300, CONDUCTIVITY_UNIT),
+        channel: p(1e300, unit::ELECTRICAL_CONDUCTIVITY),
+        dielectric: p(1e-300, unit::ELECTRICAL_CONDUCTIVITY),
     };
     assert_eq!(
         err(&o),
@@ -502,10 +506,10 @@ fn slice_2_inputs_are_refused_with_typed_errors() {
     );
 
     let mut o = with_charge();
-    o.permittivity = Some(p(0.0, PERMITTIVITY_UNIT));
+    o.permittivity = Some(p(0.0, unit::PERMITTIVITY));
     assert_eq!(err(&o), DbmError::NonPositivePermittivity(0.0));
     let mut o = finite(10.0);
-    o.permittivity = Some(p(EPS, PERMITTIVITY_UNIT));
+    o.permittivity = Some(p(EPS, unit::PERMITTIVITY));
     assert_eq!(err(&o), DbmError::PermittivityNeedsIdealPath);
 
     // Wrong unit labels, one per new quantity.
@@ -513,7 +517,7 @@ fn slice_2_inputs_are_refused_with_typed_errors() {
     assert!(wrong(DbmOptions {
         channel: Channel::Finite {
             channel: p(1.0, "S"),
-            dielectric: p(SIGMA_D, CONDUCTIVITY_UNIT),
+            dielectric: p(SIGMA_D, unit::ELECTRICAL_CONDUCTIVITY),
         },
         ..DbmOptions::default()
     }));
