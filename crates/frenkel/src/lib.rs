@@ -19,6 +19,7 @@ pub mod growth;
 pub mod integrator;
 pub mod kinetics;
 pub mod lattice;
+pub mod materials;
 pub mod numerics;
 pub mod parameter;
 pub mod percolation;
