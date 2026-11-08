@@ -10,5 +10,6 @@ pub mod error;
 pub mod input;
 pub mod output;
 pub mod run;
+pub mod validate;
 
 pub use error::CliError;

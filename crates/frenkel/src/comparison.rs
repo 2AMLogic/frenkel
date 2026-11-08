@@ -141,6 +141,19 @@ pub const SLOPE_STEP: f64 = 1.0e-4;
 /// (about 1e-14) and far below any functional-form difference on the grid.
 pub const TIE_REL_TOL: f64 = 1.0e-9;
 
+/// Tolerance on the central-difference slope `d ln λ / d ln V` against
+/// [`ANCHOR_SLOPE`]. Assumed: the truncation error of a step of
+/// [`SLOPE_STEP`] is about 1e-7 for these laws and the rounding about 1e-10.
+/// Shared by `crates/frenkel/tests/m2_model_comparison.rs` and
+/// [`crate::validation_report`].
+pub const SLOPE_TOL: f64 = 1.0e-5;
+
+/// Relative tolerance on the hydrogen-release to power-law ratio, which the
+/// two laws share analytically (`h / p = 1`). Assumed: far above the
+/// rounding of the rate evaluations (about 1e-14). Shared by the same test
+/// and [`crate::validation_report`].
+pub const ORDER_TOL: f64 = 1.0e-12;
+
 /// The four M2 laws, in table order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Law {

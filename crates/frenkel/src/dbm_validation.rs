@@ -126,6 +126,13 @@ pub const RADIAL_CI: RadialCase = RadialCase {
     runs: 24,
 };
 
+/// Ceiling on the standard error of `D` for [`RADIAL_CI`]. The reduced case's
+/// standard error is about 0.044, so 0.06 leaves about 35 % margin while
+/// still failing a pipeline whose error has blown up: without it the
+/// [`RadialResult::criterion`] could pass vacuously. Shared by
+/// `crates/frenkel/tests/dbm_stats.rs` and [`crate::validation_report`].
+pub const RADIAL_CI_MAX_SE: f64 = 0.06;
+
 /// The full case of the report (`cargo run --release --example
 /// m7_dbm_statistics`): a rim of radius 100, masses 50 to 1000, 64 runs.
 pub const RADIAL_FULL: RadialCase = RadialCase {

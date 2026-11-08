@@ -28,7 +28,8 @@ use frenkel::dbm_stats::{
 use frenkel::dbm_validation::{
     radial_spec, render_radial, render_rim_check, render_size, render_sweep, run_radial,
     run_radial_with_size, run_sweep, sweep_case, three_conductor_spec, RadialCase, RadialResult,
-    SweepResult, D_DLA, FLOATING_UNAVAILABLE, RADIAL_CI, RADIAL_FULL, RIM_CHECK, SIZE_FULL,
+    SweepResult, D_DLA, FLOATING_UNAVAILABLE, RADIAL_CI, RADIAL_CI_MAX_SE, RADIAL_FULL, RIM_CHECK,
+    SIZE_FULL,
 };
 use frenkel::testing::{assert_identical_across_threads, DEFAULT_THREAD_COUNTS};
 
@@ -303,7 +304,7 @@ fn reduced_radial_case_meets_the_dimension_criterion() {
     // The criterion must not pass vacuously: the reduced case's standard
     // error is about 0.044 (above), so 0.06 leaves ~35 % margin while
     // still failing a pipeline whose error has blown up.
-    assert!(e.dimension_standard_error < 0.06, "{e:?}");
+    assert!(e.dimension_standard_error < RADIAL_CI_MAX_SE, "{e:?}");
     assert!(e.mean_radius.windows(2).all(|w| w[0] < w[1]));
 }
 
