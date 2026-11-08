@@ -28,10 +28,10 @@
 //!
 //! `variants` (issue #317) times bench-local alternatives (interleaved
 //! `parent`/`size`, a union-find indexed by cell with no node map, in row-major,
-//! 4x4x4-tiled, 8x8x8-tiled and Morton layouts, software prefetch along the
-//! known defect order, and the defect order on an open-addressing swap table
-//! with its buckets prefetched) and asserts each gives the library's
-//! breakdown defect and order.
+//! 4x4x4-tiled, 8x8x8-tiled and Morton layouts, software prefetch (of the
+//! slot, and of it and its neighbours) along the known defect order, and the
+//! defect order on an open-addressing swap table with its buckets prefetched)
+//! and asserts each gives the library's breakdown defect and order.
 //!
 //! ```text
 //! cargo run --release --example m10_percolation_sweep -- variants LATERAL LAYERS SAMPLES [D1,D2,D3]
@@ -454,6 +454,9 @@ enum Ahead {
     Demand(usize),
     /// A software prefetch of that slot.
     Prefetch(usize),
+    /// A software prefetch of that slot and of its face neighbours, which
+    /// are the other slots the update reads.
+    PrefetchNb(usize),
 }
 
 fn aos_find(e: &mut [[u32; 2]], mut x: u32, full: bool) -> u32 {
@@ -545,7 +548,7 @@ fn replay_cells(
     for (i, &cell) in order.iter().enumerate() {
         match ahead {
             Ahead::None => {}
-            Ahead::Demand(d) | Ahead::Prefetch(d) => {
+            Ahead::Demand(d) | Ahead::Prefetch(d) | Ahead::PrefetchNb(d) => {
                 if let Some(&f) = order.get(i + d) {
                     let (x, y, z) = lattice.coords(f);
                     let s = lay.slot(x, y, z);
@@ -553,6 +556,12 @@ fn replay_cells(
                         sink ^= e[s][0];
                     } else {
                         prefetch(e.as_ptr().wrapping_add(s));
+                    }
+                    if matches!(ahead, Ahead::PrefetchNb(_)) {
+                        let n = face_slots(lay, dims, x, y, z, &mut nb);
+                        for &ns in &nb[..n] {
+                            prefetch(e.as_ptr().wrapping_add(ns));
+                        }
                     }
                 }
             }
@@ -749,6 +758,8 @@ fn variants(args: &[String]) {
     names.push(format!("cell rm demand{}", dists[1.min(dists.len() - 1)]));
     names.extend(dists.iter().map(|d| format!("cell rm pf{d}")));
     names.extend(dists.iter().map(|d| format!("cell morton pf{d}")));
+    names.extend(dists.iter().map(|d| format!("cell rm pfn{d}")));
+    names.extend(dists.iter().map(|d| format!("cell morton pfn{d}")));
     let mut sum = vec![0.0f64; names.len()];
     let mut defects = 0u64;
     for s in 0..samples {
@@ -827,6 +838,18 @@ fn variants(args: &[String]) {
             check(
                 &mut c,
                 replay_cells(&l, &lay_mo, &order, false, Ahead::Prefetch(d)),
+            );
+        }
+        for &d in &dists {
+            check(
+                &mut c,
+                replay_cells(&l, &lay_row, &order, false, Ahead::PrefetchNb(d)),
+            );
+        }
+        for &d in &dists {
+            check(
+                &mut c,
+                replay_cells(&l, &lay_mo, &order, false, Ahead::PrefetchNb(d)),
             );
         }
         assert_eq!(c, names.len());
