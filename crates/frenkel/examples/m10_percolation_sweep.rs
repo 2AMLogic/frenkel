@@ -31,6 +31,7 @@ use std::time::Instant;
 use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation::run_sample;
+use frenkel::stats::summary::mean_and_standard_error;
 
 /// Published 2-D site-percolation threshold, square lattice, nearest
 /// neighbours. Newman and Ziff (2000) and later work; see
@@ -197,11 +198,7 @@ fn threshold(args: &[String]) {
         let mut rng = SplitMix(0x6672_656e_6b65_6c00 ^ l as u64);
         let t = Instant::now();
         let v: Vec<f64> = (0..runs).map(|_| spanning_fraction(l, &mut rng)).collect();
-        #[allow(clippy::cast_precision_loss)]
-        let n = runs as f64;
-        let mean = v.iter().sum::<f64>() / n;
-        let var = v.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0);
-        let se = (var / n).sqrt();
+        let (mean, se) = mean_and_standard_error(&v);
         println!(
             "| {l} | {runs} | {mean:.6} | {se:.6} | {:.1} |",
             t.elapsed().as_secs_f64()

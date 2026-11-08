@@ -22,6 +22,7 @@ use frenkel::fields::{solve_stack_uncharged, Layer};
 use frenkel::lattice::Lattice;
 use frenkel::parameter::{Parameter, Source, UnitMismatch};
 use frenkel::percolation::DefectOrder;
+use frenkel::stats::summary::mean_and_standard_error;
 use frenkel::testing::assert_f64_bits_identical_across_threads;
 use rayon::prelude::*;
 
@@ -346,12 +347,9 @@ fn silc_mean_leakage_is_linear_in_defect_count_and_thread_independent() {
             .map(|kz| t.trap_current(&p, (f64::from(kz) + 0.5) * A0, T).unwrap())
             .sum::<f64>()
             / f64::from(nz);
-        let n = f64::from(samples);
         for (j, &k) in ks.iter().enumerate() {
             let xs: Vec<f64> = flat.iter().skip(j).step_by(ks.len()).copied().collect();
-            let mean = xs.iter().sum::<f64>() / n;
-            let var = xs.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0);
-            let se = (var / n).sqrt();
+            let (mean, se) = mean_and_standard_error(&xs);
             let want = k as f64 * i_bar;
             println!(
                 "V = {v}, k = {k}: mean {mean:.4e} A, k * i_bar {want:.4e} A, {:.2} SE",

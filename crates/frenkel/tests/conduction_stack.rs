@@ -27,6 +27,7 @@ use frenkel::fields::{solve_stack_uncharged, Layer};
 use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation::{run_sample, DefectOrder};
+use frenkel::stats::summary::mean_and_standard_error;
 use frenkel::testing::assert_f64_bits_identical_across_threads;
 use rayon::prelude::*;
 
@@ -255,14 +256,6 @@ fn leakage_rises_with_nested_defect_sets() {
     }
 }
 
-/// Mean and standard error of the mean.
-fn mean_se(x: &[f64]) -> (f64, f64) {
-    let n = x.len() as f64;
-    let m = x.iter().sum::<f64>() / n;
-    let var = x.iter().map(|v| (v - m).powi(2)).sum::<f64>() / (n - 1.0);
-    (m, (var / n).sqrt())
-}
-
 #[test]
 fn leakage_excess_is_linear_in_defect_count_and_thread_independent() {
     const SAMPLES: u32 = 64;
@@ -297,9 +290,9 @@ fn leakage_excess_is_linear_in_defect_count_and_thread_independent() {
             .map(|i| flat[3 * i + j] / k as f64)
             .collect()
     };
-    let (m1, s1) = mean_se(&per_defect(0, K));
-    let (m2, s2) = mean_se(&per_defect(1, 2 * K));
-    let (m4, s4) = mean_se(&per_defect(2, 4 * K));
+    let (m1, s1) = mean_and_standard_error(&per_defect(0, K));
+    let (m2, s2) = mean_and_standard_error(&per_defect(1, 2 * K));
+    let (m4, s4) = mean_and_standard_error(&per_defect(2, 4 * K));
     eprintln!(
         "excess per defect at V = {V} V over {SAMPLES} samples: \
          k={K}: {m1:.4e} +- {s1:.2e} A; k={}: {m2:.4e} +- {s2:.2e} A; k={}: {m4:.4e} +- {s4:.2e} A; \
