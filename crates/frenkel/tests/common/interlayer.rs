@@ -19,16 +19,17 @@
 #![allow(dead_code)]
 
 use crate::common::lattice;
+use frenkel::integrator_validation::TestLaw;
 use frenkel::lattice::NeighbourRule;
 use frenkel::stack::{Stack, StackLayer};
 pub use frenkel::stack_validation::{
-    rate_of, PowerLaw, EPS_THICK, SIDE, TEMPERATURE, THICK_CELLS, VOLTAGE,
+    power_law, rate_of, EPS_THICK, SIDE, TEMPERATURE, THICK_CELLS, VOLTAGE,
 };
 
 /// The bilayer: a one-cell thin layer of permittivity `eps_0` on a thick
 /// layer of `thick_cells` cells and permittivity `EPS_THICK`, stress ending
 /// at `end` (`f64::INFINITY` for none).
-pub fn stack(law: &PowerLaw, eps_0: f64, thick_cells: u32, end: f64) -> Stack<'_> {
+pub fn stack(law: &TestLaw, eps_0: f64, thick_cells: u32, end: f64) -> Stack<'_> {
     let layers = [
         StackLayer {
             lattice: lattice(SIDE, 1),

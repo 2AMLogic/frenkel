@@ -6,9 +6,7 @@
 #![allow(dead_code)]
 
 use frenkel::integrator::{Event, SampleResult};
-use frenkel::kinetics::{
-    Bounds, Drive, DriveKind, FieldScaling, GenerationRate, NamedParameter, Validity,
-};
+use frenkel::integrator_validation::TestLaw;
 use frenkel::lattice::Lattice;
 use frenkel::parameter::{Parameter, Source};
 use frenkel::stress::VoltageRamp;
@@ -75,36 +73,8 @@ pub fn flatten(rs: &[SampleResult], ramp: Option<&VoltageRamp>) -> Vec<f64> {
 }
 
 /// `rate = 2 (E / 1e9)^n` per second, declared as a field power law. Assumed
-/// constants; a test stub, not a physics model.
-pub struct FieldPower {
-    pub exponent: f64,
-}
-
-impl GenerationRate for FieldPower {
-    fn name(&self) -> &'static str {
-        "field-power"
-    }
-    fn drive_kind(&self) -> DriveKind {
-        DriveKind::Field
-    }
-    fn rate(&self, drive: &Drive) -> f64 {
-        2.0 * (drive.field.unwrap() / 1.0e9).powf(self.exponent)
-    }
-    fn is_separable(&self) -> bool {
-        true
-    }
-    fn field_scaling(&self) -> FieldScaling {
-        FieldScaling::PowerLaw {
-            exponent: self.exponent,
-        }
-    }
-    fn parameters(&self) -> &[NamedParameter] {
-        &[]
-    }
-    fn validity(&self) -> Validity {
-        Validity {
-            field: Bounds::UNBOUNDED,
-            ..Validity::UNBOUNDED
-        }
-    }
+/// constants; a test law, not a physics model.
+#[must_use]
+pub fn field_power(exponent: f64) -> TestLaw {
+    TestLaw::power_law(exponent, 1.0e9, 2.0)
 }

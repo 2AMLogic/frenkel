@@ -19,7 +19,7 @@ use crate::fieldmap::conductors::{Conductor, Plane};
 use crate::fieldmap::multi_electrode::{multi_electrode_map, MultiElectrodeSpec};
 use crate::fields::EPS0;
 use crate::integrator;
-use crate::kinetics::{Drive, DriveKind, GenerationRate, NamedParameter, Validity};
+use crate::integrator_validation::TestLaw;
 use crate::lattice::{Lattice, NeighbourRule};
 use crate::numerics::linear::line_fit;
 use crate::parameter::{Parameter, Source};
@@ -130,50 +130,11 @@ pub fn rate_of(field: f64) -> f64 {
 }
 
 /// The stub law as a [`GenerationRate`]: `rate = (E / 1 GV/m)^4` per second,
-/// a field power law, not a physics model.
-#[derive(Debug, Clone, Copy)]
-pub struct PowerLaw {
-    params: [NamedParameter; 1],
-}
-
-impl PowerLaw {
-    /// The stub law.
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            params: [NamedParameter {
-                name: "lambda_ref",
-                parameter: assumed(1.0, "1/s"),
-            }],
-        }
-    }
-}
-
-impl Default for PowerLaw {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl GenerationRate for PowerLaw {
-    fn name(&self) -> &'static str {
-        "field power-law stub"
-    }
-    fn drive_kind(&self) -> DriveKind {
-        DriveKind::Field
-    }
-    fn rate(&self, d: &Drive) -> f64 {
-        rate_of(d.field.expect("checked"))
-    }
-    fn is_separable(&self) -> bool {
-        true
-    }
-    fn parameters(&self) -> &[NamedParameter] {
-        &self.params
-    }
-    fn validity(&self) -> Validity {
-        Validity::UNBOUNDED
-    }
+/// a field power law, not a physics model. Its field scaling is left
+/// undeclared (`General`), so the stack runs take the per-cell path.
+#[must_use]
+pub fn power_law() -> TestLaw {
+    TestLaw::power_law(EXPONENT, 1.0e9, 1.0).undeclared_scaling()
 }
 
 /// A thin layer of 1 cell (permittivity 8) on a layer of 4 cells (4).
@@ -235,7 +196,7 @@ pub struct BilayerResult {
 ///
 /// [`StackCheckError`] if a library call fails.
 pub fn bilayer_result() -> Result<BilayerResult, StackCheckError> {
-    let law = PowerLaw::new();
+    let law = power_law();
     let layers = bilayer();
     let stack = Stack::new(
         &layers,
@@ -321,7 +282,7 @@ pub fn bilayer_result() -> Result<BilayerResult, StackCheckError> {
 
 /// The interlayer sweep's bilayer: a one-cell thin layer of permittivity
 /// `eps_0` on a thick layer of `thick_cells` cells and [`EPS_THICK`].
-fn sweep_stack(law: &PowerLaw, eps_0: f64, thick_cells: u32) -> Result<Stack<'_>, StackCheckError> {
+fn sweep_stack(law: &TestLaw, eps_0: f64, thick_cells: u32) -> Result<Stack<'_>, StackCheckError> {
     let layers = [
         StackLayer {
             lattice: lattice(SIDE, 1),
@@ -363,7 +324,7 @@ pub struct InterlayerResult {
 ///
 /// [`StackCheckError`] if a library call fails or a sample is censored.
 pub fn interlayer_result() -> Result<InterlayerResult, StackCheckError> {
-    let law = PowerLaw::new();
+    let law = power_law();
     let mut sweep: Vec<Vec<Option<usize>>> = Vec::new();
     for &eps_0 in &EPS_SWEEP {
         let s = sweep_stack(&law, eps_0, THICK_CELLS)?;
@@ -446,7 +407,7 @@ pub fn floating_plate_divider_error() -> Result<f64, StackCheckError> {
 ///
 /// [`StackCheckError`] if a library call fails.
 pub fn determinism_differences() -> Result<usize, StackCheckError> {
-    let law = PowerLaw::new();
+    let law = power_law();
     let layers = bilayer();
     let stack = Stack::new(
         &layers,

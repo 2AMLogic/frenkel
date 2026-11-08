@@ -16,9 +16,8 @@
 use crate::dbm_stats::Proportion;
 use crate::fieldmap::{field_map, FieldMapError, FieldMapSpec};
 use crate::integrator::{run_sample_with_events, ConstantStress, Problem};
-use crate::kinetics::{
-    Bounds, Drive, DriveKind, FieldScaling, GenerationRate, NamedParameter, Validity,
-};
+use crate::integrator_validation::TestLaw;
+use crate::kinetics::Drive;
 use crate::lattice::{Lattice, NeighbourRule};
 use crate::parameter::{Parameter, Source};
 use crate::rng::run_samples;
@@ -78,40 +77,6 @@ pub fn spec(recessed: bool) -> FieldMapSpec {
     }
 }
 
-/// `rate = (E / E_ref)^n`, a power law in the field. Assumed.
-struct PowerStub {
-    exponent: f64,
-}
-
-impl GenerationRate for PowerStub {
-    fn name(&self) -> &'static str {
-        "power-stub"
-    }
-    fn drive_kind(&self) -> DriveKind {
-        DriveKind::Field
-    }
-    fn rate(&self, d: &Drive) -> f64 {
-        (d.field.unwrap() / E_REF).powf(self.exponent)
-    }
-    fn is_separable(&self) -> bool {
-        true
-    }
-    fn field_scaling(&self) -> FieldScaling {
-        FieldScaling::PowerLaw {
-            exponent: self.exponent,
-        }
-    }
-    fn parameters(&self) -> &[NamedParameter] {
-        &[]
-    }
-    fn validity(&self) -> Validity {
-        Validity {
-            field: Bounds::UNBOUNDED,
-            ..Validity::UNBOUNDED
-        }
-    }
-}
-
 /// The cell of the first defect of each of [`RUNS`] samples, from the
 /// integrator, on the map of `spec`.
 ///
@@ -124,7 +89,7 @@ impl GenerationRate for PowerStub {
 /// If a library call on the fixed case fails or a sample has no defect.
 pub fn first_defects(spec: &FieldMapSpec) -> Result<Vec<u32>, FieldMapError> {
     let map = field_map(spec)?;
-    let law = PowerStub { exponent: EXPONENT };
+    let law = TestLaw::power_law(EXPONENT, E_REF, 1.0);
     let stress = ConstantStress(Drive::new(300.0).with_field(E_REF));
     let problem = Problem::new(lattice(SIDE, LAYERS), NeighbourRule::Face, &law, &stress)
         .unwrap()

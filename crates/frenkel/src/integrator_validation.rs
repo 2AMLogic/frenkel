@@ -207,6 +207,13 @@ pub struct TestLaw {
     separable: bool,
     /// Exponent of a power-law field scaling, or `None` for `General`.
     pub field_power: Option<f64>,
+    /// Reference field of the field factor, V/m.
+    field_ref: f64,
+    /// Constant prefactor of the rate, 1/s.
+    prefactor: f64,
+    /// Whether a power-law field factor is declared as
+    /// [`FieldScaling::PowerLaw`] (otherwise `General`).
+    declare_power: bool,
     params: [NamedParameter; 0],
 }
 
@@ -220,8 +227,32 @@ impl TestLaw {
             monotone,
             separable: false,
             field_power: None,
+            field_ref: 1.0e9,
+            prefactor: 1.0,
+            declare_power: true,
             params: [],
         }
+    }
+
+    /// A pure field power law, `rate = prefactor (E / field_ref)^exponent`
+    /// per second, with no temperature dependence, declared separable and
+    /// as [`FieldScaling::PowerLaw`]. Assumed constants; a test law, not a
+    /// physics model.
+    #[must_use]
+    pub fn power_law(exponent: f64, field_ref: f64, prefactor: f64) -> Self {
+        let mut law = Self::new(|_| 1.0, false);
+        law.field_power = Some(exponent);
+        law.field_ref = field_ref;
+        law.prefactor = prefactor;
+        law
+    }
+
+    /// Keeps the power-law rate but declares the field scaling `General`,
+    /// so the integrator takes its per-cell path.
+    #[must_use]
+    pub fn undeclared_scaling(mut self) -> Self {
+        self.declare_power = false;
+        self
     }
 
     /// Declares the law separable in `E` and `T` although its field
@@ -241,15 +272,16 @@ impl GenerationRate for TestLaw {
         DriveKind::Field
     }
     fn rate(&self, d: &Drive) -> f64 {
-        let e = d.field.expect("checked") / 1.0e9;
+        let e = d.field.expect("checked") / self.field_ref;
         let e = self.field_power.map_or(e, |n| e.powf(n));
-        e * (self.shape)(d.temperature)
+        self.prefactor * e * (self.shape)(d.temperature)
     }
     fn is_separable(&self) -> bool {
         self.separable || self.field_power.is_some()
     }
     fn field_scaling(&self) -> FieldScaling {
         self.field_power
+            .filter(|_| self.declare_power)
             .map_or(FieldScaling::General, |exponent| FieldScaling::PowerLaw {
                 exponent,
             })
