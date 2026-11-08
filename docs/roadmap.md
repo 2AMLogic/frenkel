@@ -445,7 +445,14 @@ the defects-per-cell fraction at breakdown varies with the shape (0.2188
 at 1e5, 0.2825 at 5e7). Against the number of defects the slope is
 1.22, still outside 1.00 ± 0.05: the time per defect rises from 0.29 to
 1.20 us between the same two rows. The growth
-per defect is consistent with cache misses but not yet separated. Clause (c) holds on the shared clock (0.7 to
+per defect was separated in #260 ([report](reports/m10-baseline.md),
+"Percolation cost per defect, by part"): about 0.13 us of the 0.59 us rise is the
+defect order, 0.19 us the node map and 0.30 us the union-find, all random
+access over a working set 4.6 times the L3; a dense node array does not
+improve the slope (1.256 projected, 1.245 measured), so no code changed.
+Near-linear scaling is not reachable bit-identically; the report proposes
+restating clause (a) as at most 1.3 us per defect (slope at most 1.25).
+The clause text is unchanged until that is accepted. Clause (c) holds on the shared clock (0.7 to
 1.9 us per event over four decades of `K`) but not on the default
 state-dependent per-cell path, which is O(K) per event (#238). The
 opt-in binned selection for that case (#243,
