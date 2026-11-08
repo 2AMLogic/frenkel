@@ -28,7 +28,7 @@ each milestone says which.
 | M6 Interfaces and release | not started | Runs in parallel with M8–M11 |
 | M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
 | M8 Stacks and materials | partly | First slice done (#212); material sets and interlayer check open |
-| M9 Stress realism | partly | Unipolar pulsed stress built (#213); frequency term, recovery and bipolar stress not built |
+| M9 Stress realism | partly | Unipolar pulsed stress (#213) and its frequency term (#235) built; recovery and bipolar stress not built |
 | M10 Scale and performance | partly | Baseline measured, nothing optimised (`docs/reports/m10-baseline.md`, #214) |
 | M11 Calibration and inference | not started | — |
 
@@ -374,6 +374,14 @@ duty cycle, on and off voltages, exact edges) and the duty-cycle clause (a)
 are in place, bit-identical on 1, 2 and 8 threads. The `1 / duty` factor is
 derived and agrees with McPherson 2023 Eq. 20 ([read]). The frequency
 term, recovery and bipolar stress are not built.
+
+**Status, clause (b) (issue #235): built.** `stress::FrequencyTerm` scales
+the on-state field of `PulsedStress` by `L(f)/L(f0)` (Eqs. (16), (18)–(19)),
+and Eq. (20)'s exponential emerges from the thermochemical-E rate. At 125 °C
+and 50 % duty the Monte Carlo log–log slope from 1 kHz to 1 GHz is
+0.148, 0.197, 0.247, 0.296 (±0.003) at 6, 8, 10, 12 MV/cm; Eq. (20) gives 0.148, 0.197, 0.247, 0.296 and Fig. 19 reads 0.14,
+0.19, 0.24, 0.29 (within 0.01). Implementation check only: `n` is
+calibrated to the data compared with.
 
 **Risk.** Published recovery kinetics for generated defects (not trapped
 charge) are thin and mostly closed, and the two are hard to tell apart in
