@@ -109,25 +109,25 @@ fn different_seeds_give_different_runs() {
     assert_ne!(a, rows(u64::MAX, 0, f64::INFINITY));
 }
 
-/// `(sample, layer, t_BD bits)` of the interlayer sweep's bilayer (a
-/// different rate prefactor per layer), `u64::MAX` standing for none.
-fn interlayer_rows(c0: f64, seed: u64, end: f64) -> Vec<(u32, Option<usize>, u64)> {
-    let model = interlayer::Interlayer::new(c0, end);
-    let problems = model.problems();
-    frenkel::rng::run_samples(0, SAMPLES, |s| {
-        let r = frenkel::stack::run_sample(&problems, seed, s);
-        (s, r.layer, r.t_bd.map_or(u64::MAX, f64::to_bits))
-    })
-    .unwrap()
+/// `(sample, layer, t_BD bits)` of the interlayer sweep's bilayer with the
+/// thin layer's relative permittivity `eps_0`, `u64::MAX` standing for none.
+fn interlayer_rows(eps_0: f64, seed: u64, end: f64) -> Vec<(u32, Option<usize>, u64)> {
+    let law = interlayer::PowerLaw::new();
+    let s = interlayer::stack(&law, eps_0, interlayer::THICK_CELLS, end);
+    run(&s, seed, 0, SAMPLES)
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.sample, r.layer, r.t_bd.map_or(u64::MAX, f64::to_bits)))
+        .collect()
 }
 
 #[test]
 fn interlayer_sweep_samples_are_bit_identical_on_1_2_and_8_threads() {
-    for c0 in [0.1, 1.0, 10.0] {
+    for eps_0 in [32.0, 16.0, 9.0] {
         for seed in SEEDS {
             for end in [f64::INFINITY, 0.25] {
                 let r = assert_identical_across_threads(&DEFAULT_THREAD_COUNTS, || {
-                    interlayer_rows(c0, seed, end)
+                    interlayer_rows(eps_0, seed, end)
                 });
                 assert_eq!(r.len(), SAMPLES as usize);
             }

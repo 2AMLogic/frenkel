@@ -348,13 +348,17 @@ the product-of-survivals check of clause (a) passes for independent cells.
 Design decisions are in [`docs/design/m8-stacks.md`](design/m8-stacks.md).
 Material parameter sets (clause b) and any CLI exposure remain open.
 
-**Status (issue #240): clause (c) shown, qualitatively.** Scaling the
-interlayer's rate prefactor over a factor of 100 raises the fraction of
-breakdowns in the interlayer from 0.07 to 0.99, and each fraction matches the
-closed form `P(i first) = int f_i S_j dt` within `|z| < 4`; the sweep is
-bit-identical on 1, 2 and 8 threads (design note, section 6). Bersuker et al.
-2008 stays [abstract]: the open copy (hdl:11380/634607) lists no file and was
-not read, so the direction is cited from the abstract only and no number is
+**Status (issue #240): clause (c) shown, qualitatively.** Lowering the
+relative permittivity of a one-cell layer in the interlayer's place, through
+`Stack::new`, raises its field share, so it is weaker: over a factor of 160 in
+the per-cell rate ratio the fraction of breakdowns in that layer rises from
+0.05 to 0.99. Every sample that breaks down in it at one permittivity also
+does so at every lower one (exact, per sample). The fractions match the exact
+`g(E_0) / (g(E_0) + g(E_1))` of a one-cell/one-cell stack and the closed form
+`P(i first) = int f_i S_j dt` within `|z| < 4`; the sweep is bit-identical on
+1, 2 and 8 threads (design note, section 6). Bersuker et al. 2008 stays
+[abstract]: the open copy (hdl:11380/634607) lists no file and was not read,
+so the direction is cited from the abstract only and no number is
 compared.
 
 ## M9 — Stress realism

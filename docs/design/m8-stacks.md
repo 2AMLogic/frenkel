@@ -113,42 +113,79 @@ keying every consumer relies on.
 
 ## 6. Weakening the interlayer (clause c)
 
-Layer 0 is the interlayer, layer 1 the high-k layer. Scale the interlayer's
-rate prefactor `c_0` (rate `c_0 (E / 1 GV/m)^4`, the one-parameter knob; the
-high-k layer keeps `c_1 = 1`) and record `StackSample::layer`, the layer that
-broke down first. A larger `c_0` is a weaker interlayer.
+**Knob.** `Stack::new` takes one rate law for all layers, so the knob it has
+is the field share. Layer 0 is a one-cell **thin layer** in the interlayer's
+place, layer 1 a four-cell **thick layer** with `eps_r` 8, both `6 x 6`
+columns under the stub `(E / 1 GV/m)^4`. The sweep lowers the thin layer's
+relative permittivity `eps_0` through `Stack::new`. For the uncharged stack
 
-**Closed form.** For independent layers with times to breakdown `T_i`, densities
-`f_i` and survivals `S_i`,
+```text
+E_0 = V eps_1 / (eps_1 t_0 + eps_0 t_1),   E_1 = V eps_0 / (eps_1 t_0 + eps_0 t_1)
+```
+
+so `E_0 / E_1 = eps_1 / eps_0`: a lower interlayer `eps_r` raises its field
+share (and lowers the other layer's), so it is weaker.
+
+**Labels.** The layers are named by thickness, not "interlayer" and
+"high-k". With one law for both layers, the thin layer is the stronger one
+only while its field is the lower, that is while `eps_0 > eps_1`. Over that
+part of the sweep the "interlayer" would have the higher permittivity, the
+reverse of an SiO2 interlayer under a high-k film. The geometry of sections
+3 and 4 (#212) is a separate test and keeps its permittivities.
+
+**Closed forms.** For independent layers with times to breakdown `T_i`,
+densities `f_i` and survivals `S_i`,
 
 ```text
 P(layer i breaks first) = int_0^inf f_i(t) S_j(t) dt           [textbook]
 ```
 
-For a one-cell interlayer, `f_0 = lambda_0 exp(-lambda_0 t)` with
-`lambda_0 = N g_0` (section 3), so the integral is
-`E[1 - exp(-lambda_0 T_1)]` over the high-k layer's time to breakdown. The test
-estimates it by the mean of `1 - exp(-lambda_0 T_1)` over a single-layer Monte
-Carlo of the high-k layer under a different seed, with the standard error of
-that mean. `lambda_0` rises in proportion to `c_0`, so the fraction rises with
-`c_0` from 0 to 1.
+- Thin layer on a **one-cell** thick layer: both are exponential with rates
+  `N g(E_0)` and `N g(E_1)` (section 3), so the fraction is exactly
+  `g(E_0) / (g(E_0) + g(E_1))`, with no Monte Carlo error on the reference
+  side. The test compares with it using the binomial standard error of the
+  exact value alone.
+- Thin layer on the **four-cell** thick layer: `f_0 = lambda_0 exp(-lambda_0
+  t)` with `lambda_0 = N g(E_0)`, so the integral is `E[1 - exp(-lambda_0
+  T_1)]` over the thick layer's time to breakdown. The test estimates it from
+  a single-layer Monte Carlo of the thick layer at its field in the same
+  stack, under a different seed, with the standard error of that mean. The
+  stack run and that run are independent, so their variances add.
+
+**Exact per-sample monotonicity.** Every sweep point runs under the same seed
+and sample indices, so each cell has the same variate at every point; only
+the rates change. With one separable law under constant stress, a layer's
+time to breakdown scales as `1 / g` in every sample. Lowering `eps_0` raises
+`g(E_0)` and lowers `g(E_1)`, so `t_0` moves earlier and `t_1` later sample by
+sample, and "thin layer first" can only switch from false to true. The test
+asserts this exactly: every sample that breaks down in the thin layer at one
+`eps_0` also does so at every lower `eps_0`, so the count never falls. The fractions at different
+points share variates and are positively correlated, not independent.
 
 **What is checked** (`crates/frenkel/tests/stack_interlayer.rs`, 4000 samples,
-`c_0` = 0.1, 0.3, 1, 3 and 10; no end time, so no sample is censored. A
-censored sample has `layer == None` and would be excluded from the denominator):
+`eps_0` = 32, 24, 16, 12 and 9, so the per-cell rate ratio `(eps_1 /
+eps_0)^4` spans a factor of 160; no end time, so no sample is censored. A
+censored sample has `layer == None` and would be excluded from the
+denominator):
 
-- the fraction of samples in the interlayer rises from 0.07 to 0.99. The test
-  requires the ends to differ by more than 4 standard errors, and each step not
-  to fall by more than 2 standard errors of the difference of its two
-  (independent binomial) fractions, so neighbouring values within noise pass;
-- each fraction equals the closed form within `|z| < 4` (largest `|z|` seen
-  about 1);
-- `stack_determinism.rs`: the sweep's bilayer, with a different prefactor per
-  layer, is bit-identical on 1, 2 and 8 threads.
+- the fields move as above, and `E_0 / E_1 = eps_1 / eps_0`;
+- per-sample monotonicity holds exactly along the sweep, for the four-cell
+  and the one-cell thick layer (0 violations). The thin-layer counts are 191,
+  543, 2104, 3550 and 3977 of 4000 (four-cell) and 17, 51, 212, 641 and 1574
+  (one-cell);
+- for the four-cell thick layer the fraction rises from 0.05 to 0.99; the ends
+  differ by more than 4 standard errors (the sum of the two variances, which
+  overstates the variance of the difference since the fractions are
+  positively correlated), and they lie on either side of 0.5;
+- one-cell thick layer: each fraction equals `g(E_0) / (g(E_0) + g(E_1))`
+  within `|z| < 4` (largest `|z|` seen 1.6);
+- four-cell thick layer: each fraction equals the closed form within
+  `|z| < 4` (largest `|z|` seen 0.9);
+- `stack_determinism.rs`: the sweep's bilayer at `eps_0` = 32, 16 and 9 is
+  bit-identical on 1, 2 and 8 threads, with and without an end time.
 
-The per-layer prefactor is set by building each layer's `integrator::Problem`
-with its own rate law and combining with `stack::run_sample`; `Stack` itself
-takes one law and is not changed.
+A per-layer rate prefactor is not a knob of `Stack` (it would need a per-layer
+law) and is not used.
 
 **Source: Bersuker et al. (2008), [abstract].** Only the abstract was seen:
 the SiO2 interfacial layer controls the overall degradation and breakdown of
