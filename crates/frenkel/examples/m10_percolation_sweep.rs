@@ -16,6 +16,16 @@
 //! `/proc/self/status` (Linux only; `n/a` elsewhere). A lattice the library
 //! refuses (`LatticeError::TooManyCells`) is printed as refused.
 //!
+//! `breakdown` (issue #260) splits the per-defect cost of one sample into the
+//! defect order (`DefectOrder`), the node-map lookups and the union-find, by
+//! replaying the same defect order through bench-local copies of the detector
+//! with the node map as a hash map (the library's) or as a dense array, with
+//! and without the union-find. See `docs/reports/m10-baseline.md`.
+//!
+//! ```text
+//! cargo run --release --example m10_percolation_sweep -- breakdown LATERAL LAYERS SAMPLES
+//! ```
+//!
 //! `threshold` does not use the library: `Lattice` has no 2-D spanning case.
 //! It adds sites to an `L x L` square lattice in random order (Newman and
 //! Ziff, Phys. Rev. Lett. 85, 4104 (2000), arXiv:cond-mat/0005264), joins
@@ -26,30 +36,24 @@
 //! `L^(-3/4)` has the extrapolated threshold as its intercept.
 //! The random numbers are a local splitmix64 stream, not the crate's.
 
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+use std::hint::black_box;
 use std::time::Instant;
 
 use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::parameter::{Parameter, Source};
-use frenkel::percolation::run_sample;
+use frenkel::percolation::{run_sample, DefectOrder, Detector};
 use frenkel::stats::summary::mean_and_standard_error;
+
+mod m10_common;
+use m10_common::peak_rss_mib;
 
 /// Published 2-D site-percolation threshold, square lattice, nearest
 /// neighbours. Newman and Ziff (2000) and later work; see
 /// `docs/data-provenance.md`.
 const PC_2D: f64 = 0.592_746;
 const NU_2D: f64 = 4.0 / 3.0;
-
-fn peak_rss_mib() -> Option<f64> {
-    let s = std::fs::read_to_string("/proc/self/status").ok()?;
-    let kb: f64 = s
-        .lines()
-        .find(|l| l.starts_with("VmHWM:"))?
-        .split_whitespace()
-        .nth(1)?
-        .parse()
-        .ok()?;
-    Some(kb / 1024.0)
-}
 
 fn lattice(lateral: u32, layers: u32) -> Result<Lattice, frenkel::lattice::LatticeError> {
     let a0 = 1.0e-9;
@@ -97,6 +101,191 @@ fn sweep(args: &[String]) {
     println!(
         "| {lateral} x {lateral} x {layers} | {cells} | {rule:?} | {samples} | {mean:.4} | \
          {min:.4} | {max:.4} | {frac:.5} | {rss} |"
+    );
+}
+
+/// Bench-local copy of the library's `CellHasher` (Fibonacci hashing).
+#[derive(Default, Clone, Copy)]
+struct CellHasher(u64);
+
+impl Hasher for CellHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+    fn write_u32(&mut self, n: u32) {
+        self.write_u64(u64::from(n));
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0 ^ n).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+}
+
+/// Cell -> node storage of the bench-local detector.
+trait NodeStore {
+    fn get(&self, cell: u32) -> Option<u32>;
+    fn insert(&mut self, cell: u32, id: u32);
+}
+
+struct HashNodes(HashMap<u32, u32, BuildHasherDefault<CellHasher>>);
+
+impl NodeStore for HashNodes {
+    fn get(&self, cell: u32) -> Option<u32> {
+        self.0.get(&cell).copied()
+    }
+    fn insert(&mut self, cell: u32, id: u32) {
+        self.0.insert(cell, id);
+    }
+}
+
+/// One `u32` per cell, `u32::MAX` for "not defective". Node ids are defects
+/// plus 2, so they stay below `u32::MAX` for every size measured here.
+struct DenseNodes(Vec<u32>);
+
+impl NodeStore for DenseNodes {
+    fn get(&self, cell: u32) -> Option<u32> {
+        let v = self.0[cell as usize];
+        (v != u32::MAX).then_some(v)
+    }
+    fn insert(&mut self, cell: u32, id: u32) {
+        self.0[cell as usize] = id;
+    }
+}
+
+fn uf_find(parent: &mut [u32], mut x: u32) -> u32 {
+    while parent[x as usize] != x {
+        let g = parent[parent[x as usize] as usize];
+        parent[x as usize] = g;
+        x = g;
+    }
+    x
+}
+
+fn uf_union(parent: &mut [u32], size: &mut [u32], a: u32, b: u32) {
+    let (ra, rb) = (uf_find(parent, a), uf_find(parent, b));
+    if ra != rb {
+        let (big, small) = if size[ra as usize] >= size[rb as usize] {
+            (ra, rb)
+        } else {
+            (rb, ra)
+        };
+        parent[small as usize] = big;
+        size[big as usize] += size[small as usize];
+    }
+}
+
+/// The library's detector over a chosen node store; `uf` false skips every
+/// union and the spanning test (lookups and inserts only). Returns seconds
+/// and whether the electrodes ended connected.
+fn replay<N: NodeStore>(
+    lattice: &Lattice,
+    rule: NeighbourRule,
+    mut node: N,
+    order: &[u32],
+    uf: bool,
+) -> (f64, bool) {
+    let mut parent: Vec<u32> = vec![0, 1];
+    let mut size: Vec<u32> = vec![1, 1];
+    let mut broken = false;
+    let mut sink = 0u32;
+    let t = Instant::now();
+    for &cell in order {
+        let id = u32::try_from(parent.len()).expect("ids");
+        parent.push(id);
+        size.push(1);
+        node.insert(cell, id);
+        if uf && lattice.touches_top(cell) {
+            uf_union(&mut parent, &mut size, id, 0);
+        }
+        if uf && lattice.touches_bottom(cell) {
+            uf_union(&mut parent, &mut size, id, 1);
+        }
+        for nb in lattice.neighbours(cell, rule) {
+            if let Some(other) = node.get(nb) {
+                if uf {
+                    uf_union(&mut parent, &mut size, id, other);
+                } else {
+                    sink ^= other;
+                }
+            }
+        }
+        if uf && !broken {
+            broken = uf_find(&mut parent, 0) == uf_find(&mut parent, 1);
+        }
+    }
+    black_box(sink);
+    (t.elapsed().as_secs_f64(), broken)
+}
+
+fn breakdown(args: &[String]) {
+    let lateral: u32 = args[0].parse().expect("lateral");
+    let layers: u32 = args[1].parse().expect("layers");
+    let samples: u32 = args[2].parse().expect("samples");
+    let rule = NeighbourRule::Face;
+    let l = lattice(lateral, layers).expect("lattice");
+    let cells = l.cell_count();
+    // seconds summed over samples, per part
+    let mut sum = [0.0f64; 8];
+    let mut defects = 0u64;
+    for s in 0..samples {
+        let t = Instant::now();
+        let r = run_sample(&l, rule, 1, s);
+        sum[0] += t.elapsed().as_secs_f64();
+        let full = r.defects;
+        defects += u64::from(full);
+        // 1: defect order alone, k draws, stored
+        let mut order = Vec::with_capacity(full as usize);
+        let t = Instant::now();
+        order.extend(DefectOrder::new(1, s, cells).take(full as usize));
+        sum[1] += t.elapsed().as_secs_f64();
+        // 2: library Detector::add over the stored order
+        let mut d = Detector::new(l, rule);
+        let t = Instant::now();
+        for &c in &order {
+            d.add(c);
+        }
+        sum[2] += t.elapsed().as_secs_f64();
+        assert!(d.is_broken_down() && d.defect_count() == full);
+        // 3: neighbour enumeration only (no node storage, no union-find)
+        let t = Instant::now();
+        let mut acc = 0u32;
+        for &c in &order {
+            for nb in l.neighbours(c, rule) {
+                acc ^= nb;
+            }
+            acc ^= u32::from(l.touches_top(c)) ^ u32::from(l.touches_bottom(c));
+        }
+        black_box(acc);
+        sum[3] += t.elapsed().as_secs_f64();
+        // 4/5: hash node map, lookups only / full; 6/7: dense, lookups only / full
+        let hash = || HashNodes(HashMap::default());
+        let dense = || DenseNodes(vec![u32::MAX; cells as usize]);
+        sum[4] += replay(&l, rule, hash(), &order, false).0;
+        let (t5, b5) = replay(&l, rule, hash(), &order, true);
+        sum[5] += t5;
+        sum[6] += replay(&l, rule, dense(), &order, false).0;
+        let (t7, b7) = replay(&l, rule, dense(), &order, true);
+        sum[7] += t7;
+        assert!(b5 && b7, "replay must reach breakdown");
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let per = |x: f64| x / defects as f64 * 1e6;
+    let rss = peak_rss_mib().map_or("n/a".to_string(), |m| format!("{m:.0}"));
+    println!(
+        "| {lateral} x {lateral} x {layers} | {cells} | {samples} | {defects} | {:.4} | {:.4} | \
+         {:.4} | {:.4} | {:.4} | {:.4} | {:.4} | {:.4} | {rss} |",
+        per(sum[0]),
+        per(sum[1]),
+        per(sum[2]),
+        per(sum[3]),
+        per(sum[4]),
+        per(sum[5]),
+        per(sum[6]),
+        per(sum[7]),
     );
 }
 
@@ -246,7 +435,8 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("sweep") if args.len() >= 4 => sweep(&args[1..]),
+        Some("breakdown") if args.len() >= 4 => breakdown(&args[1..]),
         Some("threshold") if args.len() >= 2 => threshold(&args[1..]),
-        _ => eprintln!("usage: sweep LATERAL LAYERS SAMPLES [rule] | threshold RUNS [L ...]"),
+        _ => eprintln!("usage: sweep LATERAL LAYERS SAMPLES [rule] | breakdown LATERAL LAYERS SAMPLES | threshold RUNS [L ...]"),
     }
 }

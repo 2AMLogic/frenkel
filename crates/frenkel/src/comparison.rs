@@ -78,7 +78,7 @@ use crate::kinetics::hydrogen_release::HydrogenRelease;
 use crate::kinetics::one_over_e::OneOverE;
 use crate::kinetics::power_law::{self, PowerLaw};
 use crate::kinetics::thermochemical_e::ThermochemicalE;
-use crate::kinetics::{Drive, GenerationRate, OutOfRange, Quantity};
+use crate::kinetics::{Drive, GenerationRate, OutOfRange};
 use crate::parameter::{Parameter, Source};
 
 /// Oxide thickness of the grid, m: the thickness at which `n = 44` was read
@@ -472,19 +472,9 @@ pub fn table() -> Vec<Row> {
         .collect()
 }
 
-fn symbol(q: Quantity) -> &'static str {
-    match q {
-        Quantity::Field => "E",
-        Quantity::Voltage => "V",
-        Quantity::CurrentDensity => "J",
-        Quantity::Temperature => "T",
-        Quantity::OxideThickness => "t_ox",
-    }
-}
-
 fn flags(list: &[OutOfRange]) -> String {
     list.iter()
-        .map(|o| symbol(o.quantity))
+        .map(|o| o.quantity.symbol())
         .collect::<Vec<_>>()
         .join(", ")
 }

@@ -235,6 +235,14 @@ pub(crate) fn positive_parameter(
     }
 }
 
+/// `ln(1 + e^y)` without overflow or loss of precision for large `|y|`.
+///
+/// Written as `max(y, 0) + ln(1 + e^{-|y|})`, so the exponential is at most
+/// 1. Shared by the mechanisms whose rate or supply function is a softplus.
+pub(super) fn softplus(y: f64) -> f64 {
+    y.max(0.0) + (-y.abs()).exp().ln_1p()
+}
+
 /// Relative tolerance of the check that `field * thickness` equals the
 /// solution's voltage drop in each layer. A pure consistency check, not a
 /// physical quantity: [`crate::fields::solve_stack`] computes the drop as
@@ -718,6 +726,13 @@ mod tests {
 
     const Q: f64 = constants::ELEMENTARY_CHARGE.value();
     const M0: f64 = constants::ELECTRON_MASS.value();
+
+    #[test]
+    fn softplus_is_stable() {
+        assert_eq!(softplus(1000.0), 1000.0);
+        assert_eq!(softplus(-1000.0), 0.0);
+        assert!((softplus(0.0) - 2f64.ln()).abs() < 1e-15);
+    }
 
     fn rel_close(a: f64, b: f64, tol: f64) -> bool {
         (a - b).abs() <= tol * a.abs().max(b.abs())

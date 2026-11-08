@@ -28,7 +28,7 @@ each milestone says which.
 | M6 Interfaces and release | partly | CLI v1 in (#211, #216); M8/M9 sections (#241), Python bindings, validation report and release open |
 | M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
 | M8 Stacks and materials | partly | Clauses (a) (#212) and (c) (#240, qualitative) hold; material sets open |
-| M9 Stress realism | partly | Clause (a) holds (#213); frequency term (#235), recovery and bipolar stress open |
+| M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); recovery and bipolar stress open |
 | M10 Scale and performance | partly | Baseline measured (#214); state-dependent per-cell hazards O(K) per event by default; composition–rejection over static temperature bins decided (`docs/design/m10-events.md`, #238) and built as an opt-in (#243): within 20 % of its 1e3 cost to 1e6 cells, 1.8–2.0× at 1e7; memory 2–3× estimate (#239) |
 | M11 Calibration and inference | partly | Clause (a) holds on cells with ≥ 30 failures (#215); small-sample shortfall (#237) and model selection (#236) open |
 
@@ -394,6 +394,22 @@ are in place, bit-identical on 1, 2 and 8 threads. The `1 / duty` factor is
 derived and agrees with McPherson 2023 Eq. 20 ([read]). The frequency
 term, recovery and bipolar stress are not built.
 
+**Status, clause (b) (issue #235): built.** `stress::FrequencyTerm` scales
+the on-state field of `PulsedStress` by `L(f)/L(f0)` (Eqs. (16), (18)–(19)),
+and Eq. (20)'s exponential emerges from the thermochemical-E rate. At 125 °C
+and 50 % duty the Monte Carlo log–log slope from 1 kHz to 1 GHz is
+0.148, 0.197, 0.247, 0.296 (±0.003) at 6, 8, 10, 12 MV/cm; Eq. (20) gives 0.148, 0.197, 0.247, 0.296 and Fig. 19 reads 0.14,
+0.19, 0.24, 0.29 (within 0.01). Implementation check only: `n` is
+calibrated to the data compared with.
+
+**Status (issue #259): clause (c) partly shown.** `recovery` builds the
+McPherson 2023 Eqs. (10)–(11) two-state model with an assumed capture rate
+([`design/m9-recovery.md`](design/m9-recovery.md)). A longer off time
+lengthens the lifetime, across a capture-rate sweep. Bipolar stress does
+**not** lengthen it under Eq. (11) as printed (it is shorter, because a
+reversed field raises the recovery barrier), so that half of the clause is
+reported as a negative result, not met. Bit-identical on 1, 2 and 8 threads.
+
 **Risk.** Published recovery kinetics for generated defects (not trapped
 charge) are thin and mostly closed, and the two are hard to tell apart in
 measurements. McPherson's frequency term has one calibrated parameter,
@@ -445,7 +461,14 @@ the defects-per-cell fraction at breakdown varies with the shape (0.2188
 at 1e5, 0.2825 at 5e7). Against the number of defects the slope is
 1.22, still outside 1.00 ± 0.05: the time per defect rises from 0.29 to
 1.20 us between the same two rows. The growth
-per defect is consistent with cache misses but not yet separated. Clause (c) holds on the shared clock (0.7 to
+per defect was separated in #260 ([report](reports/m10-baseline.md),
+"Percolation cost per defect, by part"): about 0.13 us of the 0.59 us rise is the
+defect order, 0.19 us the node map and 0.30 us the union-find, all random
+access over a working set 4.6 times the L3; a dense node array does not
+improve the slope (1.192 projected, 1.184 measured), so no code changed.
+Near-linear scaling is not reachable bit-identically; the report proposes
+restating clause (a) as at most 1.3 us per defect (slope at most 1.25).
+The clause text is unchanged until that is accepted. Clause (c) holds on the shared clock (0.7 to
 1.9 us per event over four decades of `K`) but not on the default
 state-dependent per-cell path, which is O(K) per event (#238). The
 opt-in binned selection for that case (#243,
@@ -487,7 +510,9 @@ uncertainty.
   already in `docs/data-provenance.md` first, and Nelson 1972's
   insulating-fluid table as a statistics-only check once its source is
   read. No open thin-film table with raw times has been found yet;
-  finding one is part of the milestone.
+  finding one is part of the milestone. The search of 2026-11-08 (issue
+  #264) found none; the record and the fallback are in
+  [`literature/tddb-time-datasets.md`](literature/tddb-time-datasets.md).
 
 **Done when:** (a) on synthetic data with known parameters and type I and
 type II censoring, the 95 % bounds cover the true values in 95 ± 2 % of
@@ -507,8 +532,14 @@ below the band and all at small samples or heavy censoring, which (a)
 reports rather than requires: seven at `n` = 10, and one at `n` = 30 under
 Type II censoring with `q` = 0.5 (15 failures; η coverage 0.917, about 4.8
 standard errors low). Its β = 2 counterpart passes at 0.951, although
-Type II coverage should not depend on β; #237 investigates both. Model selection (b) is #236; calibration (c) is not
-started.
+Type II coverage should not depend on β; #237 investigates both. Model selection (b) is #236. Calibration (c) is **open**; its first
+slice (#261, [`design/m11-calibration.md`](design/m11-calibration.md)) shows the method on synthetic
+data: under a time-constant stress `λ_ref` is a pure time scale, so the
+posterior needs the law of `S = t_BD(λ_ref = 1)` once and no Monte Carlo in
+the sampler, and a grid in `ln λ_ref` gives a 95 % credible interval that
+contains the maximum-likelihood value, bit-identical on 1, 2 and 8 threads.
+The real-data fit waits for a dataset: no row of `docs/data-provenance.md`
+lists measured breakdown times.
 
 **Risk.** The laws are hard to tell apart inside the stress range of real
 data, so (b) may report "indistinguishable" honestly. A Monte Carlo inside
