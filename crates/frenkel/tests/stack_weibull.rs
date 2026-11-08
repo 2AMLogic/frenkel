@@ -17,64 +17,22 @@
 //! and `assumed` (`docs/data-provenance.md`, "stack test inputs").
 
 mod common;
+#[path = "common/interlayer.rs"]
+mod interlayer;
 
-use common::{lattice, p};
+use common::lattice;
 use frenkel::integrator;
-use frenkel::kinetics::{Drive, DriveKind, GenerationRate, NamedParameter, Validity};
 use frenkel::lattice::NeighbourRule;
 use frenkel::numerics::linear::line_fit;
 use frenkel::stack::{run, Stack, StackLayer};
 use frenkel::stats::weibull::{fit, weibull_plot};
+use interlayer::{rate_of, PowerLaw, SIDE, TEMPERATURE, VOLTAGE};
 
-const EXPONENT: f64 = 4.0;
-const VOLTAGE: f64 = 5.0;
-const TEMPERATURE: f64 = 300.0;
-const SIDE: u32 = 6;
 const SAMPLES: u64 = 4000;
 const STACK_SEED: u64 = 212_001;
 const LAYER_SEED: u64 = 212_002;
 /// Largest accepted |z| of a survival difference, in standard errors.
 const Z_MAX: f64 = 4.0;
-
-struct PowerLaw {
-    params: [NamedParameter; 1],
-}
-
-impl PowerLaw {
-    fn new() -> Self {
-        Self {
-            params: [NamedParameter {
-                name: "lambda_ref",
-                parameter: p(1.0, "1/s"),
-            }],
-        }
-    }
-}
-
-fn rate_of(field: f64) -> f64 {
-    (field / 1.0e9).powf(EXPONENT)
-}
-
-impl GenerationRate for PowerLaw {
-    fn name(&self) -> &'static str {
-        "field power-law stub"
-    }
-    fn drive_kind(&self) -> DriveKind {
-        DriveKind::Field
-    }
-    fn rate(&self, d: &Drive) -> f64 {
-        rate_of(d.field.expect("checked"))
-    }
-    fn is_separable(&self) -> bool {
-        true
-    }
-    fn parameters(&self) -> &[NamedParameter] {
-        &self.params
-    }
-    fn validity(&self) -> Validity {
-        Validity::UNBOUNDED
-    }
-}
 
 /// A thin layer of 1 cell (permittivity 8) on a layer of 4 cells (4).
 fn bilayer() -> [StackLayer; 2] {
