@@ -129,7 +129,7 @@ pub fn rate_of(field: f64) -> f64 {
     (field / 1.0e9).powf(EXPONENT)
 }
 
-/// The stub law as a [`GenerationRate`]: `rate = (E / 1 GV/m)^4` per second,
+/// The stub law as a [`GenerationRate`](crate::kinetics::GenerationRate): `rate = (E / 1 GV/m)^4` per second,
 /// a field power law, not a physics model. Its field scaling is left
 /// undeclared (`General`), so the stack runs take the per-cell path.
 #[must_use]
