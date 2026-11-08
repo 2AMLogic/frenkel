@@ -278,10 +278,7 @@ pub fn solve_floating_potentials(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn close(a: f64, b: f64) -> bool {
-        (a - b).abs() <= 1e-12 * b.abs().max(1.0)
-    }
+    use crate::testing::within_ref;
 
     #[test]
     fn series_capacitors_by_hand() {
@@ -299,7 +296,7 @@ mod tests {
             ConductorKind::Driven { potential: 0.0 },
         ];
         let v = solve_floating_potentials(&c, &kinds).unwrap();
-        assert!(close(v[1], (0.5 + ct * 2.0) / (ct + cb)));
+        assert!(within_ref(v[1], (0.5 + ct * 2.0) / (ct + cb), 1e-12));
         assert_eq!((v[0], v[2]), (2.0, 0.0));
     }
 
@@ -321,7 +318,7 @@ mod tests {
         let v = solve_floating_potentials(&c, &kinds).unwrap();
         for (k, i) in [1, 2].into_iter().enumerate() {
             let got: f64 = (0..4).map(|j| c[i][j] * v[j]).sum();
-            assert!(close(got, q[k]), "{got} vs {}", q[k]);
+            assert!(within_ref(got, q[k], 1e-12), "{got} vs {}", q[k]);
         }
     }
 

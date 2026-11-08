@@ -243,10 +243,6 @@ mod tests {
             .with_current_density(current_density)
     }
 
-    fn close(a: f64, b: f64) -> bool {
-        within_ref(a, b, 1e-12)
-    }
-
     #[test]
     fn declares_a_current_driven_non_separable_law() {
         let law = HydrogenRelease::new();
@@ -279,7 +275,7 @@ mod tests {
         let law = HydrogenRelease::new();
         let r1 = law.rate(&drive(2.2, 1.0e3));
         for k in [3.0, 10.0, 1.0e3] {
-            assert!(close(law.rate(&drive(2.2, k * 1.0e3)), k * r1));
+            assert!(within_ref(law.rate(&drive(2.2, k * 1.0e3)), k * r1, 1e-12));
         }
     }
 
@@ -292,16 +288,16 @@ mod tests {
         let law = HydrogenRelease::new();
         let j = 1.0e4;
         let r = |v: f64| law.rate(&drive(v, j));
-        assert!(close(r(2.2) / r(2.0), 37.404_343_444_773_63));
-        assert!(close(r(2.4) / r(2.0), 1_020.674_699_978_530_8));
-        assert!(close(r(2.0), 2.076_918_743_413_935_3e-4));
+        assert!(within_ref(r(2.2) / r(2.0), 37.404_343_444_773_63, 1e-12));
+        assert!(within_ref(r(2.4) / r(2.0), 1_020.674_699_978_530_8, 1e-12));
+        assert!(within_ref(r(2.0), 2.076_918_743_413_935_3e-4, 1e-12));
         // The log-log slope is the exponent at every voltage in range.
         for v in [1.9, 2.3, 3.0, 3.5] {
             let slope = (r(v * 1.01) / r(v)).ln() / 1.01_f64.ln();
             assert!((slope - 38.0).abs() < 1e-9);
         }
         // Polarity: the yield is set by |V| (E_max cancels the polarity).
-        assert!(close(law.rate(&drive(-2.2, -1.0e4)), r(2.2)));
+        assert!(within_ref(law.rate(&drive(-2.2, -1.0e4)), r(2.2), 1e-12));
     }
 
     // (c) Zero without current or without energy, never negative or

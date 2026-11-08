@@ -403,6 +403,7 @@ mod tests {
     use super::*;
     use crate::kinetics::Quantity;
     use crate::parameter::Source;
+    use crate::testing::within_ref as close;
 
     // Illustrative numbers, not material data (all `Assumed`). They are
     // chosen as multiples of k_B so the expected values can be worked by
@@ -435,10 +436,6 @@ mod tests {
         let drive = Drive::new(t).with_field(e);
         law.drive_kind().check(&drive).unwrap();
         (law.rate(&drive) / LAMBDA_REF).ln()
-    }
-
-    fn close(a: f64, b: f64, rel: f64) -> bool {
-        (a - b).abs() <= rel * b.abs().max(1e-300)
     }
 
     #[test]

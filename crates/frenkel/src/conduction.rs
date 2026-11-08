@@ -718,6 +718,7 @@ mod tests {
     use super::*;
     use crate::fields::{solve_stack, solve_stack_uncharged};
     use crate::numerics::GaussLegendre;
+    use crate::testing::rel_err;
 
     const Q: f64 = constants::ELEMENTARY_CHARGE.value();
     const M0: f64 = constants::ELECTRON_MASS.value();
@@ -727,10 +728,6 @@ mod tests {
         assert_eq!(softplus(1000.0), 1000.0);
         assert_eq!(softplus(-1000.0), 0.0);
         assert!((softplus(0.0) - 2f64.ln()).abs() < 1e-15);
-    }
-
-    fn rel_close(a: f64, b: f64, tol: f64) -> bool {
-        (a - b).abs() <= tol * a.abs().max(b.abs())
     }
 
     // Illustrative (assumed) values for tests only, not material data: the
@@ -906,13 +903,13 @@ mod tests {
         assert_eq!(s.u_end, offset);
         // Potential part rises by qV towards z = L, i.e. drops by qV from the
         // cathode to the anode.
-        assert!(rel_close(s.u_end - s.u_start, Q * v, 1e-12));
+        assert!(rel_err(s.u_end - s.u_start, Q * v) <= 1e-12);
         // Slope is q E = q V / t.
-        assert!(rel_close(s.slope(), Q * v / 4e-9, 1e-12));
+        assert!(rel_err(s.slope(), Q * v / 4e-9) <= 1e-12);
         // Straight line: the midpoint is the mean of the ends.
         let mid = p.value(2e-9).unwrap();
-        assert!(rel_close(mid, 0.5 * (s.u_start + s.u_end), 1e-12));
-        assert!(rel_close(p.applied_voltage(), v, 1e-12));
+        assert!(rel_err(mid, 0.5 * (s.u_start + s.u_end)) <= 1e-12);
+        assert!(rel_err(p.applied_voltage(), v) <= 1e-12);
     }
 
     #[test]
@@ -923,11 +920,11 @@ mod tests {
         let p = PotentialProfile::new(&layers, &sol).unwrap();
         let segs = p.segments();
         for (s, e) in segs.iter().zip(&sol.field) {
-            assert!(rel_close(s.slope(), Q * e, 1e-12));
+            assert!(rel_err(s.slope(), Q * e) <= 1e-12);
         }
         // Step at the interface equals the offset difference.
         let step = segs[1].u_start - segs[0].u_end;
-        assert!(rel_close(step, (1.5 - 3.1) * Q, 1e-12));
+        assert!(rel_err(step, (1.5 - 3.1) * Q) <= 1e-12);
         // value() at the interface is on the upper layer's side.
         assert_eq!(p.value(5e-9).unwrap(), segs[1].u_start);
         assert_eq!(p.layer_index(5e-9).unwrap(), 1);
@@ -935,9 +932,9 @@ mod tests {
         assert_eq!(p.effective_mass(1e-9).unwrap(), 0.5 * M0);
         // Total potential-energy rise across the stack is qV.
         let pot_rise: f64 = segs.iter().map(|s| s.u_end - s.u_start).sum();
-        assert!(rel_close(pot_rise, Q * v, 1e-12));
-        assert!(rel_close(p.applied_voltage(), v, 1e-12));
-        assert!(rel_close(p.thickness(), 8e-9, 1e-15));
+        assert!(rel_err(pot_rise, Q * v) <= 1e-12);
+        assert!(rel_err(p.applied_voltage(), v) <= 1e-12);
+        assert!(rel_err(p.thickness(), 8e-9) <= 1e-15);
     }
 
     #[test]
@@ -946,7 +943,7 @@ mod tests {
         let sol = solve_stack(&geometry(&layers), 1.0, &[1e-3]).unwrap();
         let p = PotentialProfile::new(&layers, &sol).unwrap();
         for (s, e) in p.segments().iter().zip(&sol.field) {
-            assert!(rel_close(s.slope(), Q * e, 1e-12));
+            assert!(rel_err(s.slope(), Q * e) <= 1e-12);
         }
     }
 
@@ -967,10 +964,10 @@ mod tests {
         let pos = profile(&layers, 1.0);
         let neg = profile(&layers, -1.0);
         for (a, b) in pos.segments().iter().zip(neg.segments()) {
-            assert!(rel_close(a.slope(), -b.slope(), 1e-12));
+            assert!(rel_err(a.slope(), -b.slope()) <= 1e-12);
             assert!(b.slope() < 0.0);
         }
-        assert!(rel_close(neg.applied_voltage(), -1.0, 1e-12));
+        assert!(rel_err(neg.applied_voltage(), -1.0) <= 1e-12);
     }
 
     #[test]
@@ -1068,7 +1065,7 @@ mod tests {
         for s in p.segments() {
             let quad = gl.integrate(|z| s.value(z), s.z_start, s.z_end);
             let trap = 0.5 * (s.u_start + s.u_end) * (s.z_end - s.z_start);
-            assert!(rel_close(quad, trap, 1e-12), "{quad} vs {trap}");
+            assert!(rel_err(quad, trap) <= 1e-12, "{quad} vs {trap}");
         }
     }
 
