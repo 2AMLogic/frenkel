@@ -13,7 +13,7 @@ that completes it.
 
 ## Status at a glance
 
-Audited against main on 2026-11-07; refreshed 2026-11-08. "Partly" means the code is in place
+Audited against main on 2026-11-07, and refreshed after the first M6–M11 slices. "Partly" means the code is in place
 and a named clause of the done-when is still open; the status line under
 each milestone says which.
 
@@ -30,7 +30,7 @@ each milestone says which.
 | M8 Stacks and materials | partly | Clause (a) holds (#212); material sets and interlayer check (#240) open |
 | M9 Stress realism | partly | Clause (a) holds (#213); frequency term (#235), recovery and bipolar stress open |
 | M10 Scale and performance | partly | Baseline measured (#214); feedback path O(K) per event (#238), memory 2–3× estimate (#239) |
-| M11 Calibration and inference | partly | Coverage study run (#215): fails at n = 30 for heavy Type II censoring (#237); model selection (#236) open |
+| M11 Calibration and inference | partly | Clause (a) holds on cells with ≥ 30 failures (#215); small-sample shortfall (#237) and model selection (#236) open |
 
 **Order.** M6 starts now on the modules that are stable (M1, M2, M4) and
 grows with each milestone. M8, M9 and M10 can proceed in any order. M11
@@ -426,10 +426,14 @@ measured baseline, not chosen in advance.
 **Status (issue #214): partly.** The baseline is measured
 ([`reports/m10-baseline.md`](reports/m10-baseline.md)). Clause (b) holds:
 `p_inf` = 0.592780 ± 0.000082 against 0.592746, 0.42 standard errors.
-Clause (a) does not: from 1e5 to 5e7 cells the sweep's time per sample
-grows with log–log slope 1.27 (computed from the report's table), and the
-time per defect grows too, from 0.29 to 1.06 us, consistent with cache
-misses but not yet separated. Clause (c) holds on the shared clock (0.7 to
+Clause (a) does not: from 1e5 to 5e7 cells (1 × 10 to 1000 × 50
+layers) the sweep's time per sample grows with log–log slope 1.27,
+computed from the report's table. Part of that is more defects, since
+the defects-per-cell fraction at breakdown varies with the shape (0.2188
+at 1e5, 0.2825 at 5e7). Against the number of defects the slope is
+1.22, still outside 1.00 ± 0.05: the time per defect rises from 0.29 to
+1.20 us between the same two rows. The growth
+per defect is consistent with cache misses but not yet separated. Clause (c) holds on the shared clock (0.7 to
 1.9 us per event over four decades of `K`) but not on the
 state-dependent per-cell path, which is O(K) per event (#238). Peak memory
 is 2 to 3 times the design note's estimate (#239). Nothing is optimised
@@ -477,10 +481,13 @@ value for that dataset.
 
 **Status (issue #215): partly.** The coverage study is in
 ([`reports/m11-coverage.md`](reports/m11-coverage.md)): 34 of 42 cells
-pass the 95 ± 2 % band. Seven failures are at `n` = 10, which clause (a)
-only reports. One is at `n` = 30 (Type II, `q` = 0.5, β = 5: η coverage
-0.917, about 4.8 standard errors low), so clause (a) does not yet hold;
-#237 investigates. Model selection (b) is #236; calibration (c) is not
+pass the 95 ± 2 % band, and every cell with at least 30 failures passes,
+so clause (a) holds on the cells it covers. The eight failures are all
+below the band and all at small samples or heavy censoring, which (a)
+reports rather than requires: seven at `n` = 10, and one at `n` = 30 under
+Type II censoring with `q` = 0.5 (15 failures; η coverage 0.917, about 4.8
+standard errors low). Its β = 2 counterpart passes at 0.951, although
+Type II coverage should not depend on β; #237 investigates both. Model selection (b) is #236; calibration (c) is not
 started.
 
 **Risk.** The laws are hard to tell apart inside the stress range of real
