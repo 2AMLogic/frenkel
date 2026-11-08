@@ -34,9 +34,10 @@
 //!   entry's `location` where the source states it. Defect levels referred to
 //!   the valence-band maximum (oxygen vacancies and interstitials) are not
 //!   entries.
-//! - Read-off values from figures carry about 0.1 eV of reading error;
-//!   no entry states a standard uncertainty, so each has `uncertainty() ==
-//!   None`.
+//! - Read-off values from figures carry about 0.1 eV of reading error,
+//!   recorded as a standard uncertainty of 0.1 eV on every [`Kind::ReadOff`]
+//!   entry (the issue's curator guidance, not a figure from a source). Other
+//!   entries state none, so they have `uncertainty() == None`.
 //!
 //! Provenance rows: `docs/data-provenance.md`, one per set.
 
@@ -98,6 +99,10 @@ pub struct Reported {
     pub location: &'static str,
 }
 
+/// Reading error of a value taken from a figure, in eV (about 0.1 eV; an
+/// estimate of the reader, not a number a source states).
+const READ_OFF_UNCERTAINTY_EV: f64 = 0.1;
+
 const fn ev(
     quantity: Quantity,
     value: f64,
@@ -107,7 +112,15 @@ const fn ev(
 ) -> Reported {
     Reported {
         quantity,
-        parameter: Parameter::new(value, "eV", source, None),
+        parameter: Parameter::new(
+            value,
+            "eV",
+            source,
+            match kind {
+                Kind::ReadOff => Some(READ_OFF_UNCERTAINTY_EV),
+                _ => None,
+            },
+        ),
         kind,
         location,
     }
@@ -326,7 +339,8 @@ mod tests {
                 };
                 assert_eq!(e.parameter.unit(), unit, "{} {:?}", s.name, e.location);
                 assert!(e.parameter.value() > 0.0);
-                assert_eq!(e.parameter.uncertainty(), None);
+                let expected = (e.kind == Kind::ReadOff).then_some(0.1);
+                assert_eq!(e.parameter.uncertainty(), expected, "{} {:?}", s.name, e.location);
             }
         }
     }

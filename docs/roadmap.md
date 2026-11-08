@@ -331,7 +331,7 @@ Breakdown of a stack, not a single film.
 - Stack fields from M3's 1-D solution feed each layer's rate law.
 - Material parameter sets for HfO2, Al2O3 and SiN (permittivity, band gap,
   band offsets, trap energies) as `Parameter`s with sources: Robertson and
-  Wallace 2015 (open), Strand et al. 2018 (open), Gritsenko 2012 (open).
+  Wallace 2015 (read), Strand et al. 2026 (read), Gritsenko 2012 (read).
   Reported values differ between papers (the size of the spread is to be
   measured from the read sources, not assumed); the sets record the
   spread, not a single pick.
@@ -355,7 +355,8 @@ silently assumed away.
 layered stacks (`stack`, composing `fields`, `integrator` and `rng`) is in, and
 the product-of-survivals check of clause (a) passes for independent cells.
 Design decisions are in [`docs/design/m8-stacks.md`](design/m8-stacks.md).
-Material parameter sets (clause b) and any CLI exposure remain open.
+Material parameter sets (clause b) were open at that point; see issue #283
+below. CLI exposure remains open.
 
 **Status (issue #283): clause (b) built.** `materials` holds the HfO2, Al2O3 and
 SiN sets as every reported value with its table, figure or page, from Robertson
@@ -638,12 +639,13 @@ entry can become [read].
   doi:10.1109/IEDM.2008.4796816. Open.
 - J. Robertson and R. M. Wallace, "High-K materials and metal gates for
   CMOS applications," *Mater. Sci. Eng. R* 88, 1 (2015).
-  doi:10.1016/j.mser.2014.11.001. Open.
-- J. Strand et al., "Intrinsic charge trapping in amorphous oxide films:
-  status and challenges," *J. Phys.: Condens. Matter* 30, 233001 (2018).
-  doi:10.1088/1361-648X/aac005. Open.
+  doi:10.1016/j.mser.2014.11.001. Read (issue #283).
+- J. Strand et al., *Adv. Funct. Mater.* 36 (2026).
+  doi:10.1002/adfm.202526647. Read (issue #283). The 2018 *J. Phys.:
+  Condens. Matter* 30, 233001 paper once named here was not the one read.
 - V. A. Gritsenko, "Electronic structure of silicon nitride,"
-  *Phys.-Usp.* 55, 498 (2012). doi:10.3367/UFNe.0182.201205d.0531. Open.
+  *Phys.-Usp.* 55, 498 (2012). doi:10.3367/UFNe.0182.201205d.0531. Read
+  (issue #283).
 - J. W. McPherson, "Physical model for the frequency dependence of
   time-dependent dielectric breakdown (TDDB)," *AIP Advances* 13, 055217
   (2023). doi:10.1063/5.0150268. Open, CC BY. [read]: all 11 pages, for
