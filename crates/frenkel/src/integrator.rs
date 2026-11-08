@@ -2022,7 +2022,10 @@ fn per_cell_hazards<V: Fn(u32) -> f64>(
     let state_dependent = stress.is_state_dependent();
     // The temperature field of the segment: the caller's, until a Joule
     // refresh replaces it (issue #172). `None` without a temperature field.
-    let mut temps: Option<Vec<f64>> = temperatures.map(<[f64]>::to_vec);
+    // Borrowed until a Joule heat solve writes it, so a run without feedback
+    // holds no second K-long copy (issue #239).
+    let mut temps: Option<std::borrow::Cow<'_, [f64]>> =
+        temperatures.map(std::borrow::Cow::Borrowed);
     // The heat solves a refresh needs and the power they were made at.
     let tracked = state_dependent || feedback.is_some();
     let mut p_last = 0.0_f64;
@@ -2138,7 +2141,7 @@ fn per_cell_hazards<V: Fn(u32) -> f64>(
                         let temps = temps
                             .as_mut()
                             .expect("Joule feedback is set with a temperature field");
-                        if let Err(f) = fb.model.temperatures(&d, &defects, temps) {
+                        if let Err(f) = fb.model.temperatures(&d, &defects, temps.to_mut()) {
                             result.stress_failure = Some(f);
                             result.defects = n;
                             return;

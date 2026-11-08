@@ -130,15 +130,44 @@ eight failures are at `n = 10`; the eighth is Type II, `q = 0.5`, `n = 30`,
 
 **Dependence on `β`.** For complete and Type II samples the coverage should not
 depend on the true `(β, η)`, since the log-lifetimes form a location-scale
-family (a textbook argument, not derived here). The two `β` values were run on
-different streams and the study did not test the invariance formally. Of the 24
-paired coverages (complete and Type II, 12 cells, two parameters), 3 differ by
-more than 2 standard errors of the difference (0.97 %): Type II `q = 0.1`,
-`n = 10` η (3.0), `q = 0.5`, `n = 10` β (2.1) and `q = 0.5`, `n = 30` η (3.5;
-0.951 at `β = 2`, 0.917 at `β = 5`). About 1 in 24 is expected by chance, so
-this is mildly more than noise and is left as an open observation, not a
-finding; the study neither supports nor refutes the invariance. Type I coverage is not exactly invariant, because the
-stop time depends on `(β, η)`.
+family (a textbook argument, not derived here). The main study ran the two `β`
+values on different streams. Of the 24 paired coverages (complete and Type II,
+12 cells, two parameters), 3 differ by more than 2 standard errors of the
+difference (0.97 %): Type II `q = 0.1`, `n = 10` η (3.0), `q = 0.5`, `n = 10` β
+(2.1) and `q = 0.5`, `n = 30` η (3.5; 0.951 at `β = 2`, 0.917 at `β = 5`). Type I
+coverage is not exactly invariant, because the stop time depends on `(β, η)`.
+
+**Follow-up on Type II, `q = 0.5`, `n = 30` (issue #237).** The invariance was
+tested directly with `cargo run --release --example m11_type_ii_investigation`:
+four further seeds, 10 000 replicates each, and `β = 2` and `β = 5` drawn from
+the *same* uniform stream (same seed, replicate and cell key; only the inverse
+transform differs).
+
+| seed | cover β (both `β`) | cover η (both `β`) |
+|---|---|---|
+| `0x5eed0001` | 0.9383 | 0.9343 |
+| `0x5eed0002` | 0.9357 | 0.9297 |
+| `0x5eed0003` | 0.9287 | 0.9336 |
+| `0x5eed0004` | 0.9306 | 0.9340 |
+| pooled (40 000) | 0.9333 | 0.9329 |
+
+- **The coverage is exactly the same at `β = 2` and `β = 5`**, replicate for
+  replicate, with 0 fit errors. The invariance holds in the implementation, so
+  the bound computation (root bracket and tolerance included) has no `β`
+  artifact in this cell. The 0.951 against 0.917 gap in the main table was
+  sampling noise across different streams.
+- **The 0.917 was also mostly noise.** The pooled coverage is 0.933 for β and
+  0.933 for η (standard error 0.0012 at that level), against the 1000-replicate
+  figure of 0.917. The four per-seed η values range from 0.930 to 0.934. The
+  cell therefore sits at the lower edge of the band, about 1.7 percentage points
+  below nominal: mildly anti-conservative, as the other small-failure-count
+  cells are, but not a defect that needs a corrected bound. The 1000-replicate
+  FAIL of the main table is a draw from a distribution whose centre is about 0.933,
+  0.3 % above the band edge.
+- **No calibration correction was tried**, because the shortfall is not shown to
+  be real at the band. A Bartlett-corrected ratio is the first candidate if a
+  later study finds a Type II cell below 0.93 on a larger sample. The `n = 10`
+  cells are reported only; they were not re-run.
 
 **Relation to the milestone criterion.** M11 "Done when" (a) asks for
 95 ± 2 % coverage at samples of at least 30 failures. The cells that reach
@@ -152,7 +181,8 @@ against (a).
 with up to 30 % censoring and for `n ≥ 100` throughout. At `n = 10`, and for
 heavy Type II censoring at `n ≤ 30`, quote them as approximate: the observed
 coverage is as low as 87 %. Changing the bound construction is outside this
-study (no calibration correction was tried).
+study (no calibration correction was tried; see the follow-up above for the
+`n = 30` Type II cell).
 
 ## 4. Reproducing
 
@@ -161,4 +191,6 @@ RAYON_NUM_THREADS=2 cargo run --release --example m11_weibull_coverage
 ```
 
 takes about 45 s of CPU time (release build) after compiling. The two blocks above are its
-output at seed `0x434f564552414745`.
+output at seed `0x434f564552414745`. The follow-up of section 3 is
+`cargo run --release --example m11_type_ii_investigation` (its seeds are listed in the
+example and in `docs/data-provenance.md`).

@@ -1,7 +1,11 @@
 # M10 baseline: measured cost at the design lattice size (issue #214)
 
 First slice of M10 (issue #214; see the `## M10` section of
-`docs/roadmap.md`). Nothing in `src/` changed and nothing was optimised.
+`docs/roadmap.md`). Nothing in `src/` changed and nothing was optimised
+there. Issue #239 added the memory accounting below and one bit-identical
+memory reduction in `per_cell_hazards`; the peak-memory columns of the
+integrator table are the figures from #214 (commit 96dd7b0), before that
+reduction.
 Issue #206 was merged after commit 96dd7b0 (the measured commit), and the
 per-cell rows (`PerCellHazards`, `PerCellTimeChange`) were not re-taken; they
 may differ. Re-measure them only if that is judged worth about 1 min per row
@@ -146,6 +150,116 @@ of freedom). Difference from 0.592746: +0.000034 = 0.42 standard errors.
 estimates typically converge faster than `L^(-1/nu)`, as `L^(-1-1/nu)`; the
 fit used the exponent the issue named, and the fit quality is acceptable.
 
+## Memory accounting (issue #239)
+
+`cargo run --release --example m10_memory_accounting -- PATH LATERAL LAYERS`,
+one sample, seed 31, one thread, one process per size, on commit 859392a
+(`main`; the library is unchanged by it) on the same host as above. A
+counting global allocator (bench-local, in the example; the library's public
+API is untouched) keeps the live bytes *requested* and a table of the live
+blocks of 1 MiB or more, copied at the highest total reached. The blocks
+below are those large blocks, live together at the peak. They are capacity
+(what the allocator was asked for), not the pages touched, so they are
+compared with `VmHWM` rather than equated to it. Names are matched from
+the source by size and count; the line numbers are at 859392a.
+
+### Bytes per cell by array, 4.7e7 cells (1000 x 1000 x 47)
+
+Size is `capacity * size_of::<T>()`. A `Vec` grown by pushes has power-of-two
+capacity (the 2^24-element `Vec<u32>` below holds 13.7e6 defects); a
+`HashMap<u32, u32>` (hashbrown) costs 9 bytes per bucket (8 payload plus one
+control byte), power-of-two buckets, 7/8 maximum load.
+
+| Array (source) | Type, count | MiB | B/cell | In |
+|---|---|---|---|---|
+| sorted variates `order` (`integrator.rs:1618`, `sorted_variates`) | `Vec<(f64, u32)>`, K (16 bytes: 12 plus 4 padding) | 717.2 | 16.000 | `TimeChange`, `NextReaction` |
+| detector node map `node` (`percolation.rs:220`) | `HashMap<u32, u32>`, 2^24 buckets | 144.0 | 3.213 | all four |
+| detector `parent`, `size`, `cells` (`percolation.rs:221-224`) | 3 x `Vec<u32>`, 2^24 elements | 3 x 64.0 | 3 x 1.428 | all four |
+| next-reaction defect list `cells` (`integrator.rs:1824`) | `Vec<u32>`, 2^24 elements | 64.0 | 1.428 | `NextReaction` |
+| caller's temperature field | `Vec<f64>`, K | 358.6 | 8.000 | `PerCellHazards`, caller-owned |
+| copy of the field `temps` (`integrator.rs:2025`) | `Vec<f64>`, K | 358.6 | 8.000 | `PerCellHazards`, before #239 |
+| unconsumed hazards `left` (`integrator.rs:2031`) | `Vec<f64>`, K | 358.6 | 8.000 | `PerCellHazards` |
+| rates `rates` (`integrator.rs:2032`) | `Vec<f64>`, K | 358.6 | 8.000 | `PerCellHazards` |
+| firing queue `firing`, then the heap built from it (`integrator.rs:2059`, `2076`) | `Vec<Reverse<Firing>>`, 2^26 elements of 16 bytes | 1024.0 | 22.846 | `PerCellHazards` |
+| defect list `defects` (`integrator.rs:2034`) | `Vec<u32>`; pushed only if `tracked` | not live here | | `PerCellHazards` with a state-dependent stress or feedback |
+| defect order swaps `swaps` (`percolation.rs:139`) | `HashMap<u32, u32>`, 2^24 buckets | 144.0 | 3.213 | `percolation::run_sample` only |
+
+Sums at the peak, in MiB (4.7e7 cells, one sample):
+
+| Case | Large blocks live (capacity) | `VmHWM` | Capacity minus `VmHWM` | Explanation of the difference |
+|---|---|---|---|---|
+| `TimeChange` | 1053.2 (717.2 + 144.0 + 3 x 64.0) | 1056 | -3 | 3 MiB: executable, stacks, small blocks. None unexplained beyond that |
+| `NextReaction` | 1117.2 (the same plus one 64.0) | 1107 | +10 | the last 2^24-element `Vec<u32>`s are 13.7e6 / 16.8e6 full: 12 MiB of untouched tail each is not resident |
+| `PerCellHazards` (as measured at #214) | 2794.3, of which 358.6 the caller's | 2490 | +304 | the firing queue holds 4.7e7 x 16 = 717 MiB of 1024 MiB capacity; 307 MiB untouched |
+| `PerCellHazards` after #239 | 2435.7, of which 358.6 the caller's | 2132 | +304 | same |
+| `percolation::run_sample` alone | 552.0 (144.0 + 144.0 + 72.0 + 3 x 64.0) | 481 | +71 | the 72.0 is the previous table of a map being rehashed; tails of the `Vec`s |
+
+The 4.7e7 `percolation::run_sample` figure of 481 MiB agrees with the
+sweep table (483 MiB). The two 144 MiB maps are the detector's `node` and
+`DefectOrder::swaps`; they have the same size, so the split is read from the
+source, not measured. `PerCellHazards` with a state-dependent stress
+(`hazards-fb`) adds the 2^24-element `defects` list (64 MiB, estimate); it
+could not be run (over 90 s at 3e6 cells, as in the table above).
+`PerCellTimeChange` was measured at 1e6 cells only (30.9 MiB of large
+blocks, 32 MiB `VmHWM`): the per-bin `Vec<(f64, u32)>` of `Bin::cells`
+(`integrator.rs:2367-2379`) has 16.8 B/cell of capacity at 2^20 elements,
+the caller's field 8 B/cell, the detector as above; 4.7e7 cells exceed the
+100 s limit, so no value is given.
+
+At 1e7 cells (1000 x 1000 x 10) the same arrays scale linearly (capacity in
+MiB): `TimeChange` 194.6 (`VmHWM` 200), `NextReaction` 202.6 (208),
+`PerCellHazards` 603.2 (505; before #239; 429 after), `percolation` 60.0 (67).
+The per-cell parts are the same bytes per cell; the detector's maps and
+`Vec`s step by powers of two, so they are 1.89 and 0.84 B/cell at that
+size against 3.21 and 1.43 at 4.7e7.
+
+### Proposed reductions (estimates, not implemented)
+
+Savings are at 4.7e7 cells. "Resident" is what `VmHWM` would fall by;
+"capacity" is what the allocator is asked for.
+
+| Proposal | Estimated saving | Why it is not done here |
+|---|---|---|
+| Store the sorted variates as two arrays (`f64`, `u32`): 12 instead of 16 B/cell | 4 B/cell = 179 MiB resident, `TimeChange`, `NextReaction` | changes the data structure of the order |
+| Next-reaction path reads the detector's defect list (`Detector::defects`) instead of keeping its own `cells` | 1.4 B/cell = 64 MiB capacity, about 52 MiB resident | the two lists are equal by construction, but the change touches the stress interface |
+| Reserve the firing queue to the vacant-cell count instead of growing by doubling | 322 MiB capacity (1024 to 717), about 0 resident | untouched capacity is not resident; of no use for `VmHWM` |
+| Union-find `size` as a narrower type | at most 3 B/cell of the 4: 3 x 13.7e6 = about 39 MiB resident | a component can reach K cells, so a narrower type needs a bound or a wider fallback |
+| Drop `left`/`rates` for cells that never fire (conductors) | depends on the field map | not a property of this lattice |
+
+The largest items are the sorted variates (`order`, 717 MiB) and, on
+`PerCellHazards`, the four K-long `f64` arrays (4 x 359 MiB) plus the
+firing queue. The design note's 0.4 GB in section 5.2 (K variates of 8 bytes
+= 359 MiB) therefore left out the cell index (a factor 2 with padding) and
+the detector (336 MiB).
+
+### Reduction implemented: borrow the temperature field (`integrator.rs:2025`)
+
+`per_cell_hazards` copied the caller's temperature field up front
+(`temperatures.map(<[f64]>::to_vec)`) because a Joule heat solve writes it.
+It now holds a `Cow`: borrowed, and copied (`to_mut`) at the first heat
+solve. Without feedback no copy is made. Nothing is computed differently.
+
+| | Before | After | Change |
+|---|---|---|---|
+| `PerCellHazards`, 4.7e7 cells, large blocks | 2794.3 MiB | 2435.7 MiB | -358.6 MiB (8 B/cell) |
+| `PerCellHazards`, 4.7e7 cells, `VmHWM` | 2490 MiB | 2132 MiB | -358 MiB |
+| `PerCellHazards`, 1e7 cells, `VmHWM` | 505 MiB | 429 MiB | -76 MiB |
+
+Bit-identical, shown by comparing the bit patterns of `t_BD` and `Q_BD` of
+sample 0, seed 31, before and after (the example prints them):
+
+| Cells | Before `t_BD`, `Q_BD` | After | Equal |
+|---|---|---|---|
+| 1.0e7 | `0x3ff921a8b1a022d0`, `0x3ff921a8b1a022d0` | the same | yes |
+| 4.7e7 | `0x400b718e17a26767`, `0x400b718e17a26767` | the same | yes |
+
+(`Q_BD` equals `t_BD` because the constant current density is 1 A/m^2.)
+The existing tests pass unchanged: `integrator` (lib, 13), `integrator_determinism`,
+`integrator_thermal`, `integrator_thermal_determinism` and
+`integrator_thermal_feedback` (the last exercises the copy-on-write path). The
+temperature-field row in the peak-memory column of the integrator table
+above was taken before this change.
+
 ## Comparison with the design-note estimates
 
 Design note `docs/design/m2-kinetics.md` sections 5.2 and 5.4. Measured at
@@ -153,9 +267,9 @@ Design note `docs/design/m2-kinetics.md` sections 5.2 and 5.4. Measured at
 
 | Estimate | Measured | Verdict |
 |---|---|---|
-| Per-cell hazards, about 1.1 GB (5.4) | 2489 MiB = 2.61 GB; 2130 MiB (2.23 GB) without the caller's temperature field | **differs: 2.4x higher** (2.0x without the field) |
-| Per-cell time change, about 0.75 GB (5.4) | not measured at 4.7e7; 34 MiB at 1e6 cells | **not measured** |
-| Storing `K` variates, about 0.4 GB (5.2) | the uniform time-change path peaks at 1055 MiB = 1.11 GB | **differs: 2.8x higher**; this is the whole process, not the variates alone |
+| Per-cell hazards, about 1.1 GB (5.4) | 2489 MiB = 2.61 GB; 2130 MiB (2.23 GB) without the caller's temperature field. After #239: 2132 MiB = 2.24 GB with the field, 1773 MiB (1.86 GB) without it | **differs: 2.4x higher at #214; 2.0x after #239** (1.7x without the field). Accounted for: four K-long `f64` arrays (1.5 GB, one of them the caller's), the firing queue (717 MiB used of 1024 MiB), the detector (336 MiB) |
+| Per-cell time change, about 0.75 GB (5.4) | not measured at 4.7e7; 34 MiB at 1e6 cells (30.9 MiB of large blocks: 16.8 B per cell in the bins, 8 for the caller's field, the detector) | **not measured** |
+| Storing `K` variates, about 0.4 GB (5.2) | the uniform time-change path peaks at 1055 MiB = 1.11 GB; the sorted variates alone are 717 MiB = 0.75 GB (16 B per cell) | **differs: 1.9x higher for the variates alone** (0.75 against 0.4 GB), 2.8x for the process; the rest is the detector (336 MiB) |
 | About 60 s per sample (5.2, 5.4) | 23.0 s (time change), 25.8 s (next reaction), 49.3 s (per-cell hazards); per-cell time change not measured | **agrees within a factor of 2.6**: 1.2x to 2.6x faster than 60 s, but see events |
 | 80 to 130 us per root solve (5.4) | 95 to 104 us per event on `PerCellTimeChange` | **cannot be compared**: root solves were not counted. Per event it is in the range, which fits only if there is about one solve per event |
 | About 5e5 events before breakdown, from a critical fraction of 1e-2 (5.2) | 1.37e7 events at 4.7e7 cells (fraction 0.29); 0.08 to 0.28 across the sweeps | **differs: 27x more events**, 8 to 28x across rules and shapes |
@@ -184,9 +298,14 @@ No profiler was used. Each item names the measurement behind it.
    sample at 1e6 cells; 1e7 cells exceeds 100 s. Root-solve counts are not
    exposed, so the share of time in solves is inferred, not measured.
 3. **Memory is 2 to 3x the note's estimates** (2489 MiB per-cell hazards,
-   1055 MiB time change at 4.7e7 cells). Which arrays dominate was not
-   measured; the 1e7 to 4.7e7 ratio (206 to 1055 MiB, 5.1x for 4.7x the
-   cells) is linear in `K`.
+   1055 MiB time change at 4.7e7 cells; issue #214), and the arrays are now
+   accounted for (issue #239, "Memory accounting" above, to within 3 MiB of
+   `VmHWM` once untouched capacity is separated). Time change is the sorted
+   variates (717 MiB, 16 B per cell with padding) plus the detector
+   (336 MiB). Per-cell hazards is four K-long `f64` arrays, the firing
+   queue (1024 MiB of capacity, 717 MiB used) and the detector. After #239 the
+   per-cell hazards peak is 2132 MiB (a copy of the temperature field is no
+   longer made). The remaining reductions are proposals.
 4. **Percolation per-defect cost grows with size**: 0.29 us per defect at
    1e5 cells, 0.59 us at 1e7, 1.06 us at 4.7e7 (from the sweep table). The
    steps are consistent with cache misses in random access over a few
@@ -203,6 +322,7 @@ for s in "100 10 20" "316 10 10" "1000 10 5" "1000 20 3" "1000 47 3"; do
   target/release/examples/m10_percolation_sweep sweep $s; done
 target/release/examples/m10_percolation_sweep threshold 2000 32 64 128 256 512 1024
 target/release/examples/m10_integrator_cost timechange 1000 47 1   # likewise nrm, hazards
+target/release/examples/m10_memory_accounting hazards 1000 47      # likewise timechange, nrm, percolation
 ```
 
 `timeout 100` was used on the per-cell runs; a run that hit it is marked not
