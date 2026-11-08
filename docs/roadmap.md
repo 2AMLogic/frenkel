@@ -13,7 +13,7 @@ that completes it.
 
 ## Status at a glance
 
-Audited against main on 2026-11-07. "Partly" means the code is in place
+Audited against main on 2026-11-07, and refreshed after the first M6–M11 slices. "Partly" means the code is in place
 and a named clause of the done-when is still open; the status line under
 each milestone says which.
 
@@ -22,15 +22,15 @@ each milestone says which.
 | M0 Foundations | **done** | — |
 | M1 Percolation core | partly | Suñé 2001 is [unchecked], so the named comparison cannot be claimed |
 | M2 Kinetics and TDDB | partly | 1/E law has no published acceleration value; `λ_ref` is assumed for every law (calibration is M11) |
-| M3 Field maps | partly | No Monte Carlo shows breakdown shifting toward an edge; trapped-charge feedback not built |
+| M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (waits on geode-fem) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
 | M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
-| M6 Interfaces and release | not started | Runs in parallel with M8–M11 |
+| M6 Interfaces and release | partly | CLI v1 in (#211, #216); M8/M9 sections (#241), Python bindings, validation report and release open |
 | M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
-| M8 Stacks and materials | partly | First slice (#212) and interlayer check (#240) done; material sets open |
-| M9 Stress realism | partly | Unipolar pulsed stress built (#213); frequency term, recovery and bipolar stress not built |
-| M10 Scale and performance | partly | Baseline measured, nothing optimised (`docs/reports/m10-baseline.md`, #214) |
-| M11 Calibration and inference | not started | — |
+| M8 Stacks and materials | partly | Clauses (a) (#212) and (c) (#240, qualitative) hold; material sets open |
+| M9 Stress realism | partly | Clause (a) holds (#213); frequency term (#235), recovery and bipolar stress open |
+| M10 Scale and performance | partly | Baseline measured (#214); feedback path O(K) per event (#238), memory 2–3× estimate (#239) |
+| M11 Calibration and inference | partly | Clause (a) holds on cells with ≥ 30 failures (#215); small-sample shortfall (#237) and model selection (#236) open |
 
 **Order.** M6 starts now on the modules that are stable (M1, M2, M4) and
 grows with each milestone. M8, M9 and M10 can proceed in any order. M11
@@ -149,11 +149,12 @@ clause is met for a power-law stub on a stepped geometry
 closed-form tests,
 `crates/frenkel/tests/fieldmap.rs::two_layers_agree_with_the_1d_stack`), and
 per-cell field weights drive generation
-(`crates/frenkel/tests/integrator_fields.rs`). Open: no
-Monte Carlo on a stepped geometry yet checks *where* breakdown lands
-against the field ratio and rate law; only per-cell rate ratios are
-tested. This is a missing test and report, not missing physics.
-Trapped-charge feedback is not built; it waits on geode-fem reusing a
+(`crates/frenkel/tests/integrator_fields.rs`). The edge clause holds
+(#210, [`reports/m3-edge-localisation.md`](reports/m3-edge-localisation.md)):
+on a stepped map the fraction of first defects in the enhanced region,
+0.8093 with 95 % interval [0.7968, 0.8211], contains the predicted 0.8190
+for `n` = 6 and rejects `n` = 3 and 9, bit-identical on 1, 2 and 8
+threads. Open: trapped-charge feedback is not built; it waits on geode-fem reusing a
 factorization (upstream gap #3 in [`design/m3-fields.md`](design/m3-fields.md)).
 
 ## M4 — Conduction
@@ -224,7 +225,13 @@ input schema. The schema carries a version number from its first release,
 and a milestone may add fields but not change the meaning of an existing
 one without bumping it.
 
-**Status: not started.** `frenkel-cli` prints its version only.
+**Status: partly.** `frenkel-cli run input.toml` takes a versioned
+(`schema_version = 1`) TOML input with percolation and Weibull sections
+(#211) and rate-law, stress, integrator and 1-D stack sections (#216),
+and writes JSON and CSV, bit-identical to the library on 1, 2 and 8
+threads ([`design/m6-cli.md`](design/m6-cli.md)). Open: sections for the
+M8 stack Monte Carlo and M9 pulsed stress (#241), Python bindings, the
+validation report and the release workflow.
 
 ## M7 — Field-driven growth of the breakdown path
 
@@ -424,6 +431,22 @@ agree with an exact sort within the sketch's stated bound; all
 bit-identical on 1, 2 and 8 threads. Wall-clock targets are set from the
 measured baseline, not chosen in advance.
 
+**Status (issue #214): partly.** The baseline is measured
+([`reports/m10-baseline.md`](reports/m10-baseline.md)). Clause (b) holds:
+`p_inf` = 0.592780 ± 0.000082 against 0.592746, 0.42 standard errors.
+Clause (a) does not: from 1e5 to 5e7 cells (1 × 10 to 1000 × 50
+layers) the sweep's time per sample grows with log–log slope 1.27,
+computed from the report's table. Part of that is more defects, since
+the defects-per-cell fraction at breakdown varies with the shape (0.2188
+at 1e5, 0.2825 at 5e7). Against the number of defects the slope is
+1.22, still outside 1.00 ± 0.05: the time per defect rises from 0.29 to
+1.20 us between the same two rows. The growth
+per defect is consistent with cache misses but not yet separated. Clause (c) holds on the shared clock (0.7 to
+1.9 us per event over four decades of `K`) but not on the
+state-dependent per-cell path, which is O(K) per event (#238). Peak memory
+is 2 to 3 times the design note's estimate (#239). Nothing is optimised
+yet.
+
 **Risk.** Parallel cluster merging is order-dependent, so determinism
 needs a fixed merge order. Memory at the design size is about 0.75–1.1 GB
 per sample by the design note's estimate, and has not been measured.
@@ -463,6 +486,17 @@ reported rate across the stress range; (c) a Bayesian fit of `λ_ref` to a
 provenance-listed dataset gives a 95 % credible interval that contains
 the maximum-likelihood value, and M2's `λ_ref` gains a calibrated, sourced
 value for that dataset.
+
+**Status (issue #215): partly.** The coverage study is in
+([`reports/m11-coverage.md`](reports/m11-coverage.md)): 34 of 42 cells
+pass the 95 ± 2 % band, and every cell with at least 30 failures passes,
+so clause (a) holds on the cells it covers. The eight failures are all
+below the band and all at small samples or heavy censoring, which (a)
+reports rather than requires: seven at `n` = 10, and one at `n` = 30 under
+Type II censoring with `q` = 0.5 (15 failures; η coverage 0.917, about 4.8
+standard errors low). Its β = 2 counterpart passes at 0.951, although
+Type II coverage should not depend on β; #237 investigates both. Model selection (b) is #236; calibration (c) is not
+started.
 
 **Risk.** The laws are hard to tell apart inside the stress range of real
 data, so (b) may report "indistinguishable" honestly. A Monte Carlo inside
