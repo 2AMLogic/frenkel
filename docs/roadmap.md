@@ -30,7 +30,7 @@ each milestone says which.
 | M8 Stacks and materials | partly | Clause (a) holds (#212); material sets and interlayer check (#240) open |
 | M9 Stress realism | partly | Clause (a) holds (#213); frequency term (#235), recovery and bipolar stress open |
 | M10 Scale and performance | partly | Baseline measured (#214); feedback path O(K) per event (#238), memory 2–3× estimate (#239) |
-| M11 Calibration and inference | partly | Clause (a) holds on cells with ≥ 30 failures (#215); small-sample shortfall (#237) and model selection (#236) open |
+| M11 Calibration and inference | partly | Clause (a) holds on cells with ≥ 30 failures (#215); small-sample shortfall (#237); clause (b) met on synthetic data (#236), calibration (c) not started |
 
 **Order.** M6 starts now on the modules that are stable (M1, M2, M4) and
 grows with each milestone. M8, M9 and M10 can proceed in any order. M11
@@ -487,24 +487,22 @@ below the band and all at small samples or heavy censoring, which (a)
 reports rather than requires: seven at `n` = 10, and one at `n` = 30 under
 Type II censoring with `q` = 0.5 (15 failures; η coverage 0.917, about 4.8
 standard errors low). Its β = 2 counterpart passes at 0.951, although
-Type II coverage should not depend on β; #237 investigates both. Model selection (b) is #236; calibration (c) is not
-started.
+Type II coverage should not depend on β; #237 investigates both. Clause (b) is met on synthetic data, with its limits
+stated: [`reports/m11-model-selection.md`](reports/m11-model-selection.md)
+(issue #236, `stats::model_selection`). Across a stress range of 1.5 (highest
+over lowest voltage) AIC and BIC pick the right class of law in at least 0.92
+of replicates at every sample size tried; at 1.2 E and 1/E are at about the
+0.9 threshold, and only at 100 observations per level; at 1.05 the laws cannot
+be told apart, apart from a weak E against 1/E signal at 100 per level (0.56
+against 0.38). AIC and BIC give the same picks, because every candidate has
+three parameters. Hydrogen release and the power law have one `η(V)` curve
+with the constant current exponent of `comparison.rs`, so they are one class
+and are tied by construction. Schwarz 1978 is still not read. Calibration (c)
+is not started.
 
 **Risk.** The laws are hard to tell apart inside the stress range of real
 data, so (b) may report "indistinguishable" honestly. A Monte Carlo inside
 a sampler is expensive, which is why M10 comes first.
-
-**Status: partly.** Clause (b) is met on synthetic data, with its limits
-stated: [`reports/m11-model-selection.md`](reports/m11-model-selection.md)
-(issue #236, `stats::model_selection`). Across a stress range of 1.5 (highest
-over lowest voltage) AIC and BIC pick the right class of law in at least 0.92
-of replicates at every sample size tried; at 1.2 only E and 1/E are resolved,
-and only at 100 observations per level; at 1.05 the laws cannot be told apart.
-AIC and BIC give the same picks, because every candidate has three
-parameters. Hydrogen release and the power law have one `η(V)` curve with the
-constant current exponent of `comparison.rs`, so they are one class and are
-tied by construction. Schwarz 1978 is still not read. Clause (a) is
-only partly reported (#215), and clauses (c) and (d) are open.
 
 ## Starting reading list
 

@@ -9,8 +9,8 @@
 use std::sync::OnceLock;
 
 use frenkel::stats::model_selection::{
-    cells, hydrogen_power_law_gap, render_regimes, render_summary, render_table, run_outcomes,
-    run_study, CellResult, Criterion, Outcome, REPLICATES, TIE_TOL,
+    cells, draw, fit, hydrogen_power_law_gap, render_regimes, render_summary, render_table,
+    run_outcomes, run_study, CellResult, Criterion, Outcome, REPLICATES, TIE_TOL,
 };
 use frenkel::testing::assert_f64_bits_identical_across_threads;
 
@@ -102,8 +102,16 @@ fn reduced_study_is_bit_identical_on_1_2_and_8_threads() {
                     Outcome::OtherError => v.extend([f64::NAN, f64::NAN, 3.0]),
                 }
             }
+            // The fit itself, not only the pick: shape, intercept, slope and
+            // log-likelihood of a few replicates.
+            for rep in 0..4 {
+                let sample = draw(&all[i], rep);
+                let x: Vec<f64> = sample.voltage.iter().map(|v| v.ln()).collect();
+                let f = fit(&sample.times, &sample.censored, &x).expect("fit converges");
+                v.extend([f.beta, f.intercept, f.slope, f.log_likelihood]);
+            }
         }
         v
     });
-    assert_eq!(out.len(), picks.len() * 24 * 3);
+    assert_eq!(out.len(), picks.len() * (24 * 3 + 4 * 4));
 }

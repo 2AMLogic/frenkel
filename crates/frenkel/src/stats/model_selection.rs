@@ -114,10 +114,12 @@ pub const REPLICATES: u32 = 500;
 /// rounding of a fit (about 1e-9 relative to a log-likelihood of order 1e2)
 /// and far below any real difference between forms.
 pub const TIE_TOL: f64 = 1.0e-9;
-/// A cell whose probability of picking the right class is at most
-/// `1/3 + 3 σ` (`σ` the binomial standard error at `1/3`) is "chance or worse":
-/// the picks are not distinguishable from a random choice of class.
-pub const CHANCE_SIGMAS: f64 = 3.0;
+/// A cell is "indistinguishable" when its right-class fraction exceeds the
+/// largest rate at which data from another class pick the same class by less
+/// than this many two-sample standard errors. A fixed baseline of one third
+/// is the wrong null: with no curvature information in the data, E and 1/E
+/// split the picks between them and the pair is rarely picked.
+pub const SEPARATION_SIGMAS: f64 = 3.0;
 /// A cell is "resolved" when the right class is picked at least this often.
 pub const RESOLVED: f64 = 0.9;
 
@@ -733,6 +735,25 @@ impl Picks {
         }
     }
 
+    /// Picks, for data from `data`, that named exactly the class of
+    /// `class`: E alone, 1/E alone, or the power-law/hydrogen-release pair
+    /// alone. For `data` in that class this is [`Picks::class_correct`].
+    #[must_use]
+    pub fn class_picked(&self, data: Law, class: Law) -> u32 {
+        let same = |a: Law, b: Law| {
+            let pair = |l: Law| matches!(l, Law::PowerLaw | Law::HydrogenRelease);
+            a == b || (pair(a) && pair(b))
+        };
+        if same(data, class) {
+            return self.class_correct(data);
+        }
+        match class {
+            Law::ThermochemicalE => self.to_e,
+            Law::OneOverE => self.to_one_over_e,
+            _ => self.to_pair,
+        }
+    }
+
     /// Picks that named the right class: a hit, or for the pair a tie
     /// between the two (and only those).
     #[must_use]
@@ -778,26 +799,47 @@ impl CellResult {
     pub fn class_fraction(&self) -> f64 {
         f64::from(self.aic.class_correct(self.cell.law)) / f64::from(self.replicates)
     }
-
-    /// Verdict from [`CHANCE_SIGMAS`] and [`RESOLVED`].
-    #[must_use]
-    pub fn verdict(&self) -> &'static str {
-        let f = self.class_fraction();
-        if f >= RESOLVED {
-            "resolved"
-        } else if f <= chance_ceiling(self.replicates) {
-            "chance or worse"
-        } else {
-            "partial"
-        }
-    }
 }
 
-/// The class-fraction at or below which a cell is "chance or worse":
-/// `1/3 + CHANCE_SIGMAS · sqrt((1/3)(2/3)/replicates)`.
+/// The largest rate, among the cells at the same range and sample size whose
+/// data come from another class, at which the AIC picks name `r`'s class,
+/// with that cell's replicate count. `None` if there is no such cell.
+fn strongest_rival(results: &[CellResult], r: &CellResult) -> Option<(f64, u32)> {
+    let pair = |l: Law| matches!(l, Law::PowerLaw | Law::HydrogenRelease);
+    results
+        .iter()
+        .filter(|o| o.cell.ratio == r.cell.ratio && o.cell.n == r.cell.n)
+        .filter(|o| o.cell.law != r.cell.law && !(pair(o.cell.law) && pair(r.cell.law)))
+        .map(|o| {
+            let k = o.aic.class_picked(o.cell.law, r.cell.law);
+            (f64::from(k) / f64::from(o.replicates), o.replicates)
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+/// Verdict on cell `r` among `results`, from [`SEPARATION_SIGMAS`] and
+/// [`RESOLVED`]: "resolved" when the right class is picked at least
+/// [`RESOLVED`] of the time; "indistinguishable" when its right-class
+/// fraction does not exceed the strongest rival rate (see
+/// [`SEPARATION_SIGMAS`]) by that many two-sample standard errors; otherwise
+/// "weakly separated".
 #[must_use]
-pub fn chance_ceiling(replicates: u32) -> f64 {
-    1.0 / 3.0 + CHANCE_SIGMAS * (2.0 / 9.0 / f64::from(replicates.max(1))).sqrt()
+pub fn verdict(results: &[CellResult], r: &CellResult) -> &'static str {
+    let f = r.class_fraction();
+    if f >= RESOLVED {
+        return "resolved";
+    }
+    let Some((rival, rival_n)) = strongest_rival(results, r) else {
+        return "weakly separated";
+    };
+    let se = (f * (1.0 - f) / f64::from(r.replicates.max(1))
+        + rival * (1.0 - rival) / f64::from(rival_n.max(1)))
+    .sqrt();
+    if f - rival > SEPARATION_SIGMAS * se {
+        "weakly separated"
+    } else {
+        "indistinguishable"
+    }
 }
 
 /// Reduces outcomes to tallies, sequentially in replicate order.
@@ -914,7 +956,7 @@ pub fn render_regimes(results: &[CellResult]) -> String {
                     .find(|r| r.cell.law == law && r.cell.ratio == ratio && r.cell.n == n);
                 match r {
                     Some(r) => {
-                        let _ = write!(s, " {:.3} ({}) |", r.class_fraction(), r.verdict());
+                        let _ = write!(s, " {:.3} ({}) |", r.class_fraction(), verdict(results, r));
                     }
                     None => s.push_str(" - |"),
                 }
@@ -930,7 +972,7 @@ pub fn render_regimes(results: &[CellResult]) -> String {
 #[must_use]
 pub fn render_summary(results: &[CellResult]) -> String {
     let reps = results.first().map_or(0, |r| r.replicates);
-    let count = |v: &str| results.iter().filter(|r| r.verdict() == v).count();
+    let count = |v: &str| results.iter().filter(|r| verdict(results, r) == v).count();
     let differ: u32 = results.iter().map(|r| r.criteria_differ).sum();
     let total: u64 = results.iter().map(|r| u64::from(r.replicates)).sum();
     let errors: u32 = results.iter().map(CellResult::fit_errors).sum();
@@ -959,12 +1001,12 @@ pub fn render_summary(results: &[CellResult]) -> String {
     let _ = writeln!(s, "Fit errors in total: {errors}.");
     let _ = writeln!(
         s,
-        "Right-class fraction: {} cells resolved (at least {RESOLVED}), {} at chance or worse (at most \
-         {:.3}, one third plus {CHANCE_SIGMAS} standard errors), {} partial.",
+        "Right-class fraction: {} cells resolved (at least {RESOLVED}), {} weakly separated, {} \
+         indistinguishable (within {SEPARATION_SIGMAS} standard errors of the rate at which data \
+         from another class pick the same class).",
         count("resolved"),
-        count("chance or worse"),
-        chance_ceiling(reps.max(1)),
-        count("partial"),
+        count("weakly separated"),
+        count("indistinguishable"),
     );
     s
 }
