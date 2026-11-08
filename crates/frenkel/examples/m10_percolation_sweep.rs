@@ -43,10 +43,10 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use frenkel::lattice::{Lattice, NeighbourRule};
-use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation::{run_sample, DefectOrder, Detector};
 use frenkel::rng::{self, ParticleRng};
 use frenkel::stats::summary::mean_and_standard_error;
+use frenkel::testing::lattice_with;
 
 mod m10_common;
 use m10_common::peak_rss_mib;
@@ -58,13 +58,7 @@ const PC_2D: f64 = 0.592_746;
 const NU_2D: f64 = 4.0 / 3.0;
 
 fn lattice(lateral: u32, layers: u32) -> Result<Lattice, frenkel::lattice::LatticeError> {
-    let a0 = 1.0e-9;
-    let side = f64::from(lateral) * a0;
-    Lattice::from_parameters(
-        Parameter::new(a0, "m", Source::Assumed, None),
-        Parameter::new(side * side, "m^2", Source::Assumed, None),
-        Parameter::new(f64::from(layers) * a0, "m", Source::Assumed, None),
-    )
+    lattice_with(1.0e-9, lateral, layers)
 }
 
 fn sweep(args: &[String]) {
