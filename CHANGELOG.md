@@ -7,6 +7,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `stats::model_selection` (#236, M11 clause b): a censored Weibull fit with a
+  stress-dependent scale `ln η = a + b x`, AIC and BIC, and a study of how often
+  they pick the generating M2 law on synthetic data across stress range and
+  sample size. Report `docs/reports/m11-model-selection.md`.
 - `docs/design/m11-calibration.md` and `tests/m11_calibration.rs` (#261, M11
   clause (c), first slice): `λ_ref` is a pure time scale under a
   time-constant stress (tested; a ramped field is not), so a grid posterior
