@@ -38,6 +38,7 @@ use crate::constants::{ELEMENTARY_CHARGE, HBAR};
 use crate::dbm_stats::Z_95;
 use crate::dbm_validation::{self, D_DLA, RADIAL_CI, RADIAL_CI_MAX_SE};
 use crate::edge_validation as edge;
+use crate::integrator_validation as integ;
 use crate::parameter::{Parameter, Source};
 use crate::rating::{rate, Rating, Request, TEST_HYDROGEN_REL_TOL, TEST_REFERENCE, TEST_REL_TOL};
 use crate::stats::weibull_coverage::{cells, nominal_standard_error, run_cell, Scheme, PASS_HIGH};
@@ -186,6 +187,8 @@ const M3_KEY: &str = "M3 edge localisation inputs";
 const M4_G0_KEY: &str = "`conduction::qpc::CONDUCTANCE_QUANTUM`";
 const M4_MODES_KEY: &str = "QPC mode count `N`";
 const M5_KAPPA_KEY: &str = "M5 trend: growth rate against film thermal conductivity";
+const M10_BINNED_KEY: &str = "M10 integrator validation inputs";
+const M10_ONE_LAYER_KEY: &str = "M10 one-layer exponential inputs";
 const M5_RISE_KEY: &str = "M5 trend: growth rate against spot temperature and spot voltage";
 
 #[allow(clippy::cast_precision_loss)]
@@ -624,6 +627,61 @@ fn m7(out: &mut Vec<Check>) -> Result<(), ReportError> {
     Ok(())
 }
 
+/// M10: the binned event selection and the exponential first-passage
+/// statistics of the time integrator. Calls
+/// [`integ::FirstEvents::run`], [`integ::binned_vs_per_cell_ks`] and
+/// [`integ::one_layer_exponential_z`]. Each observed value is the test
+/// statistic the milestone's tests assert, the reference is 0 and the
+/// tolerance is the critical value the tests use at `alpha` = 0.001. The
+/// inputs are assumed round numbers; the references are textbook
+/// distributions, not data.
+fn m10(out: &mut Vec<Check>) -> Result<(), ReportError> {
+    let first = integ::FirstEvents::run().map_err(|e| lib_err("M10 first events", e))?;
+    out.push(Check {
+        id: "m10.binned_first_event_mean_time",
+        milestone: "M10",
+        clause: "the mean first-event time of the binned selection equals 1 / sum r (|z| of the sample mean, 20000 samples; Exp(sum r) has a standard deviation equal to its mean), two-sided at alpha = 0.001",
+        observed: first.mean_time_z().abs(),
+        reference: 0.0,
+        tolerance: integ::Z_CRITICAL,
+        rule: Rule::AtMost,
+        provenance: M10_BINNED_KEY,
+    });
+    out.push(Check {
+        id: "m10.binned_first_event_cells",
+        milestone: "M10",
+        clause: "the cell that fires first under the binned selection has probability r_i / sum r (chi-square of the cell counts, 7 degrees of freedom, 20000 samples), alpha = 0.001",
+        observed: first.chi_square(),
+        reference: 0.0,
+        tolerance: integ::CHI_SQUARE_7_CRITICAL,
+        rule: Rule::AtMost,
+        provenance: M10_BINNED_KEY,
+    });
+    out.push(Check {
+        id: "m10.binned_vs_per_cell_ks",
+        milestone: "M10",
+        clause: "t_BD and Q_BD of the binned selection follow the per-cell-hazard distribution (larger of the two two-sample Kolmogorov-Smirnov statistics, 6 x 6 x 4 cells, 3000 samples on each path, disjoint seeds), alpha = 0.001",
+        observed: integ::binned_vs_per_cell_ks().map_err(|e| lib_err("M10 KS case", e))?,
+        reference: 0.0,
+        tolerance: integ::ks_critical(integ::KS_SAMPLES),
+        rule: Rule::AtMost,
+        provenance: M10_BINNED_KEY,
+    });
+    out.push(Check {
+        id: "m10.one_layer_exponential",
+        milestone: "M10",
+        clause: "with one layer of constant-rate cells the first defect breaks down, so t_BD is exponential with mean 1 / (K lambda) (|z| of the sample mean, 8 x 8 x 1 cells, 4000 samples)",
+        observed: integ::one_layer_exponential_z()
+            .map_err(|e| lib_err("M10 one-layer case", e))?
+            .abs(),
+        reference: 0.0,
+        tolerance: integ::ONE_LAYER_Z_CRITICAL,
+        rule: Rule::AtMost,
+        provenance: M10_ONE_LAYER_KEY,
+    });
+    Ok(())
+}
+
 /// Runs every check of the registry at `budget`, in milestone order.
 ///
 /// # Errors
@@ -640,13 +698,14 @@ pub fn checks(budget: Budget) -> Result<Vec<Check>, ReportError> {
     m4(&mut out)?;
     m5(&mut out)?;
     m7(&mut out)?;
+    m10(&mut out)?;
     m11(&mut out);
     Ok(out)
 }
 
 /// The milestones with no row in the report yet. Each adds its rows when it
 /// next changes.
-pub const NOT_COVERED: [&str; 3] = ["M8", "M9", "M10"];
+pub const NOT_COVERED: [&str; 2] = ["M8", "M9"];
 
 /// What a provenance row says about its own standing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -21,14 +21,12 @@ use common::lattice;
 use frenkel::integrator::{
     run, run_sample_with_events, variate, ConstantStress, Path, Problem, Stress,
 };
+use frenkel::integrator_validation::{exponential_mean_z, E_REF, LAMBDA, ONE_LAYER_Z_CRITICAL};
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::{Drive, DriveKind, GenerationRate, NamedParameter, Validity};
 use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::parameter::{Parameter, Source};
 use frenkel::stats::weibull::fit;
-
-const LAMBDA: f64 = 0.5;
-const E_REF: f64 = 1.0e9;
 
 /// The 1/E law at its reference field: rate exactly `LAMBDA`.
 fn one_over_e() -> OneOverE {
@@ -75,11 +73,14 @@ fn one_layer_constant_stress_is_exponential_with_rate_k_lambda() {
     let t = t_bd(&a);
     #[allow(clippy::cast_precision_loss)]
     let nf = n as f64;
-    let mean = t.iter().sum::<f64>() / nf;
     let mu = 1.0 / (k * LAMBDA);
     // Exp: sd = mean, so the standard error of the mean is mu / sqrt(n).
-    let z = (mean - mu) / (mu / nf.sqrt());
-    assert!(z.abs() < 4.0, "z = {z}, mean {mean}, expected {mu}");
+    let z = exponential_mean_z(&t, mu);
+    assert!(
+        z.abs() < ONE_LAYER_Z_CRITICAL,
+        "z = {z}, mean {}, expected {mu}",
+        t.iter().sum::<f64>() / nf
+    );
     let f = fit(&t, &[]).unwrap();
     assert!(f.beta_bounds.contains(1.0), "beta {:?}", f.beta_bounds);
     assert!(f.eta_bounds.contains(mu), "eta {:?} vs {mu}", f.eta_bounds);
