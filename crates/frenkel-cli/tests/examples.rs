@@ -5,11 +5,13 @@ use std::path::{Path, PathBuf};
 
 use frenkel::fields::{self, Layer};
 use frenkel::integrator::{self, Problem};
+use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::power_law::PowerLaw;
 use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::parameter::{Parameter, Source};
+use frenkel::stack::{self, Stack, StackLayer};
 use frenkel::stats::weibull;
-use frenkel::stress::ConstantVoltage;
+use frenkel::stress::{ConstantVoltage, PulsedStress};
 use frenkel::testing::{assert_identical_across_threads, on_threads, DEFAULT_THREAD_COUNTS};
 use frenkel_cli::run::{run_text, write_report};
 use frenkel_cli::CliError;
@@ -297,6 +299,32 @@ fn new_examples_run_and_write_parseable_output() {
     // No per-sample rows: no samples.csv.
     assert!(!dir.join("samples.csv").exists());
     let _ = std::fs::remove_dir_all(dir);
+
+    for (name, header, key) in [
+        (
+            "pulsed.toml",
+            "sample,defects,N_BD,t_BD,censored\n",
+            "integrator",
+        ),
+        (
+            "stack_mc.toml",
+            "sample,layer,t_BD,censored,defects_0,defects_1\n",
+            "stack_mc",
+        ),
+    ] {
+        let report = run_text(&example(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let dir = tmp(name);
+        write_report(&report, &dir).unwrap();
+        let json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("summary.json")).unwrap())
+                .unwrap();
+        assert_eq!(json["schema_version"], 1);
+        assert_eq!(json[key]["samples"], 64, "{name}");
+        let csv = std::fs::read_to_string(dir.join("samples.csv")).unwrap();
+        assert!(csv.starts_with(header), "{name}: {csv}");
+        assert_eq!(csv.lines().count(), 65, "{name}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
 
 /// The library problem of `examples/integrator.toml`, run directly.
@@ -683,6 +711,50 @@ fn integrator_and_stack_errors_name_the_key_path() {
     let e =
         err(&with_law_and_stress("law = \"power_law\"", cv).replace("samples = 8", "samples = 0"));
     assert!(e.contains("integrator.samples"), "{e}");
+    // Pulsed stress.
+    let pulsed = "mode = \"pulsed\"\ntemperature = 300.0\nperiod = 1e-3\nduty = 0.5\n\
+                  v_on = 3.0\nv_off = 0.0\nhorizon = 1.0";
+    run_text(&with_law_and_stress("law = \"power_law\"", pulsed)).unwrap();
+    for key in ["period", "duty", "v_on", "v_off", "horizon"] {
+        let missing: String = pulsed
+            .lines()
+            .filter(|l| !l.starts_with(key))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let e = err(&with_law_and_stress("law = \"power_law\"", &missing));
+        assert!(
+            e.contains(&format!("`stress.{key}` is required")),
+            "{key}: {e}"
+        );
+    }
+    let e = err(&with_law_and_stress(
+        "law = \"power_law\"",
+        &format!("{cv}\nperiod = 1e-3"),
+    ));
+    assert!(e.contains("`stress.period` does not apply"), "{e}");
+    let e = err(&with_law_and_stress(
+        "law = \"power_law\"",
+        &format!("{pulsed}\ncurrent_density = 1.0"),
+    ));
+    assert!(e.contains("`stress.current_density` does not apply"), "{e}");
+    let e = err(&with_law_and_stress(
+        "law = \"power_law\"",
+        &pulsed.replace("duty = 0.5", "duty = 0.0"),
+    ));
+    assert!(e.starts_with("stress.duty"), "{e}");
+    let e = err(&with_law_and_stress(
+        "law = \"power_law\"",
+        &pulsed.replace("horizon = 1.0", "horizon = 1.0e3"),
+    ));
+    assert!(
+        e.starts_with("stress.horizon") && e.contains("MAX_PULSE_EDGES"),
+        "{e}"
+    );
+    let e = err(&with_law_and_stress(
+        "law = \"power_law\"",
+        &pulsed.replace("v_on = 3.0", "v_on = -3.0"),
+    ));
+    assert!(e.starts_with("stress.v_on"), "{e}");
     // Stack.
     let e = err("schema_version = 1\n[stack]\nvoltage = 1.0\nlayers = [{ thickness = 1e-9 }]\n");
     assert!(e.contains("eps_r"), "{e}");
@@ -735,4 +807,284 @@ fn inputs_from_211_still_parse_and_add_no_new_output() {
         run_text(PERCOLATION_211).unwrap(),
         run_text(&example("percolation.toml")).unwrap()
     );
+}
+
+/// The library run of `examples/pulsed.toml`.
+fn pulsed_example_on_the_library() -> (Vec<integrator::SampleResult>, f64) {
+    let lattice = Lattice::from_parameters(
+        Parameter::new(1.0e-9, "m", Source::Assumed, None),
+        Parameter::new(6.4e-17, "m^2", Source::Assumed, None),
+        Parameter::new(3.0e-9, "m", Source::Assumed, None),
+    )
+    .unwrap();
+    let law = PowerLaw::new(3.0e-9).unwrap();
+    let stress = PulsedStress::new(1.0e-3, 0.5, 4.5, 0.0, 3.0e-9, 398.15, 10.0).unwrap();
+    let problem = Problem::new(lattice, NeighbourRule::Face, &law, &stress).unwrap();
+    (
+        integrator::run(&problem, 1, 0, 64).unwrap(),
+        lattice.volume(),
+    )
+}
+
+#[test]
+fn pulsed_cli_matches_library_bit_for_bit() {
+    let csv = run_text(&example("pulsed.toml")).unwrap().samples_csv();
+    let (lib, volume) = pulsed_example_on_the_library();
+    assert!(lib.iter().all(|r| r.t_bd.is_some()));
+    let t_bd: Vec<u64> = lib.iter().map(|r| r.t_bd.unwrap().to_bits()).collect();
+    let n_bd: Vec<u64> = lib
+        .iter()
+        .map(|r| (f64::from(r.defects) / volume).to_bits())
+        .collect();
+    assert_eq!(bits(&column(&csv, "t_BD")), t_bd);
+    assert_eq!(bits(&column(&csv, "N_BD")), n_bd);
+    assert!(
+        csv.starts_with("sample,defects,N_BD,t_BD,censored\n"),
+        "no Q_BD"
+    );
+    let json = summary(&example("pulsed.toml"));
+    assert_eq!(json["integrator"]["stress"], "pulsed");
+    for (key, value) in [
+        ("stress.period", 1.0e-3),
+        ("stress.duty", 0.5),
+        ("stress.v_on", 4.5),
+        ("stress.v_off", 0.0),
+        ("stress.horizon", 10.0),
+    ] {
+        let p = param(&json, key);
+        assert_eq!(p["source"], "user", "{key}");
+        assert_eq!(p["value"].as_f64().unwrap().to_bits(), f64::to_bits(value));
+    }
+}
+
+#[test]
+fn pulsed_edge_cases() {
+    let with = |stress: &str| with_law_and_stress("law = \"power_law\"", stress);
+    // duty = 1: no edges, the constant voltage v_on.
+    let pulsed = with(
+        "mode = \"pulsed\"\ntemperature = 300.0\nperiod = 1e-3\nduty = 1.0\n\
+         v_on = 4.5\nv_off = 0.0\nhorizon = 1.0e6",
+    );
+    let constant = with("mode = \"constant_voltage\"\ntemperature = 300.0\nvoltage = 4.5");
+    let (p, c) = (run_text(&pulsed).unwrap(), run_text(&constant).unwrap());
+    assert_eq!(
+        column(&p.samples_csv(), "t_BD"),
+        column(&c.samples_csv(), "t_BD")
+    );
+    // A pulse train that stops before any breakdown: censored at the horizon.
+    let short = with(
+        "mode = \"pulsed\"\ntemperature = 300.0\nperiod = 1e-9\nduty = 0.5\n\
+         v_on = 1.0\nv_off = 0.0\nhorizon = 1.0e-6",
+    );
+    let csv = run_text(&short).unwrap().samples_csv();
+    assert!(column(&csv, "censored").iter().all(|c| c == "true"));
+    assert!(column(&csv, "t_BD").iter().all(|t| t == "1e-6"), "{csv}");
+}
+
+#[test]
+fn pulsed_cli_is_identical_on_1_2_and_8_threads() {
+    let text = example("pulsed.toml");
+    let (json, csv) = assert_identical_across_threads(&DEFAULT_THREAD_COUNTS, || {
+        let r = run_text(&text).unwrap();
+        (r.summary_json(), r.samples_csv())
+    });
+    let (lib, _) = pulsed_example_on_the_library();
+    let t_bd: Vec<u64> = lib.iter().map(|r| r.t_bd.unwrap().to_bits()).collect();
+    assert_eq!(bits(&column(&csv, "t_BD")), t_bd);
+    assert!(json.contains("\"pulsed\""));
+}
+
+/// The library run of `examples/stack_mc.toml`.
+fn stack_mc_example_on_the_library() -> Vec<stack::StackSample> {
+    let layer = |t: f64, eps_r: f64| StackLayer {
+        lattice: Lattice::from_parameters(
+            Parameter::new(1.0e-9, "m", Source::Assumed, None),
+            Parameter::new(6.4e-17, "m^2", Source::Assumed, None),
+            Parameter::new(t, "m", Source::Assumed, None),
+        )
+        .unwrap(),
+        eps_r,
+    };
+    let layers = [layer(2.0e-9, 5.0), layer(3.0e-9, 3.9)];
+    let law = OneOverE::try_new(1.0e-3, 5.0e8, 3.0e9).unwrap();
+    let s = Stack::new(&layers, NeighbourRule::Face, &law, 2.0, 398.15, 1.0e6).unwrap();
+    stack::run(&s, 1, 0, 64).unwrap()
+}
+
+#[test]
+fn stack_mc_cli_matches_library_bit_for_bit() {
+    let csv = run_text(&example("stack_mc.toml")).unwrap().samples_csv();
+    let lib = stack_mc_example_on_the_library();
+    let t_bd: Vec<u64> = lib.iter().map(|r| r.t_bd.unwrap().to_bits()).collect();
+    let layer: Vec<String> = lib.iter().map(|r| r.layer.unwrap().to_string()).collect();
+    assert_eq!(bits(&column(&csv, "t_BD")), t_bd);
+    assert_eq!(column(&csv, "layer"), layer);
+    assert!(column(&csv, "censored").iter().all(|c| c == "false"));
+    for i in 0..2 {
+        let defects: Vec<String> = lib
+            .iter()
+            .map(|r| r.layer_results[i].defects.to_string())
+            .collect();
+        assert_eq!(column(&csv, &format!("defects_{i}")), defects);
+    }
+    // Both layers are exercised, so the column is not trivially constant.
+    assert!(layer.iter().any(|l| l == "0") && layer.iter().any(|l| l == "1"));
+    let json = summary(&example("stack_mc.toml"));
+    let counts = json["stack_mc"]["failing_layer_counts"].as_array().unwrap();
+    for (i, c) in counts.iter().enumerate() {
+        let want = lib.iter().filter(|r| r.layer == Some(i)).count();
+        assert_eq!(c.as_u64().unwrap() as usize, want);
+    }
+    assert_eq!(json["stack_mc"]["broken_down"], 64);
+    assert_eq!(json["stack_mc"]["layer_field"].as_array().unwrap().len(), 2);
+    let p = param(&json, "stack_mc.layers[1].thickness");
+    assert_eq!(p["source"], "user");
+    assert_eq!(param(&json, "stack_mc.layers[0].a0")["source"], "assumed");
+    assert_summary_has_no_non_finite_number(&json, "summary");
+}
+
+#[test]
+fn stack_mc_cli_is_identical_on_1_2_and_8_threads() {
+    let text = example("stack_mc.toml");
+    let (json, csv) = assert_identical_across_threads(&DEFAULT_THREAD_COUNTS, || {
+        let r = run_text(&text).unwrap();
+        (r.summary_json(), r.samples_csv())
+    });
+    let lib = stack_mc_example_on_the_library();
+    let t_bd: Vec<u64> = lib.iter().map(|r| r.t_bd.unwrap().to_bits()).collect();
+    assert_eq!(bits(&column(&csv, "t_BD")), t_bd);
+    assert!(json.contains("\"stack_mc\""));
+}
+
+/// `examples/stack_mc.toml` with `[stack_mc]` keys replaced.
+fn stack_mc_text(head: &str, layers: &str) -> String {
+    format!(
+        "schema_version = 1\n[rate_law]\nlaw = \"one_over_e\"\nlambda_ref = 1.0e-3\n\
+         E_ref = 5.0e8\nG = 3.0e9\n[stack_mc]\n{head}\nseed = 1\nsamples = 4\n\
+         layers = [{layers}]\n"
+    )
+}
+
+const TWO_LAYERS: &str = "{ area = 6.4e-17, thickness = 2.0e-9, eps_r = 5.0 }, \
+                          { area = 6.4e-17, thickness = 3.0e-9, eps_r = 3.9 }";
+
+#[test]
+fn stack_mc_censored_samples_have_no_layer() {
+    // Censored at a finite end time: t_BD is that time, `layer` is empty.
+    let text = stack_mc_text(
+        "voltage = 0.5\ntemperature = 300.0\nend_time = 1.0e-3",
+        TWO_LAYERS,
+    );
+    let report = run_text(&text).unwrap();
+    let csv = report.samples_csv();
+    assert!(
+        column(&csv, "censored").iter().all(|c| c == "true"),
+        "{csv}"
+    );
+    assert!(column(&csv, "layer").iter().all(String::is_empty), "{csv}");
+    assert!(column(&csv, "t_BD").iter().all(|t| t == "1e-3"), "{csv}");
+    let json: serde_json::Value = serde_json::from_str(&report.summary_json()).unwrap();
+    assert_eq!(json["stack_mc"]["broken_down"], 0);
+    assert_summary_has_no_non_finite_number(&json, "summary");
+    // No end time and no rate: `inf`, as for the integrator (#216).
+    let text = stack_mc_text("voltage = 0.0\ntemperature = 300.0", TWO_LAYERS);
+    let csv = run_text(&text).unwrap().samples_csv();
+    assert!(column(&csv, "t_BD").iter().all(|t| t == "inf"), "{csv}");
+    assert!(
+        column(&csv, "censored").iter().all(|c| c == "true"),
+        "{csv}"
+    );
+    assert!(column(&csv, "layer").iter().all(String::is_empty), "{csv}");
+}
+
+#[test]
+fn a_one_layer_stack_mc_is_the_integrator_run_of_that_layer() {
+    let text = stack_mc_text(
+        "voltage = 1.5\ntemperature = 300.0",
+        "{ area = 6.4e-17, thickness = 3.0e-9, eps_r = 3.9 }",
+    );
+    let csv = run_text(&text).unwrap().samples_csv();
+    let lattice = Lattice::from_parameters(
+        Parameter::new(1.0e-9, "m", Source::Assumed, None),
+        Parameter::new(6.4e-17, "m^2", Source::Assumed, None),
+        Parameter::new(3.0e-9, "m", Source::Assumed, None),
+    )
+    .unwrap();
+    let law = OneOverE::try_new(1.0e-3, 5.0e8, 3.0e9).unwrap();
+    let stress = ConstantVoltage::new(1.5, 3.0e-9, 300.0);
+    let problem = Problem::new(lattice, NeighbourRule::Face, &law, &stress).unwrap();
+    // Layer 0 keeps the run's seed (`stack::layer_seed`).
+    let lib = integrator::run(&problem, 1, 0, 4).unwrap();
+    let t_bd: Vec<u64> = lib.iter().map(|r| r.t_bd.unwrap().to_bits()).collect();
+    assert_eq!(bits(&column(&csv, "t_BD")), t_bd);
+    assert!(column(&csv, "layer").iter().all(|l| l == "0"));
+}
+
+#[test]
+fn stack_mc_errors_name_the_key_path() {
+    let head = "voltage = 2.0\ntemperature = 300.0";
+    run_text(&stack_mc_text(head, TWO_LAYERS)).unwrap();
+    // The power law is one thickness: refused, naming the key.
+    let e = err(&stack_mc_text(head, TWO_LAYERS).replace(
+        "law = \"one_over_e\"\nlambda_ref = 1.0e-3\nE_ref = 5.0e8\nG = 3.0e9",
+        "law = \"power_law\"",
+    ));
+    assert!(e.contains("rate_law.law") && e.contains("power_law"), "{e}");
+    // Needs [rate_law]; excludes the sections with their own table.
+    let e = err(&format!(
+        "schema_version = 1\n[stack_mc]\n{head}\nseed = 1\nsamples = 4\nlayers = [{TWO_LAYERS}]\n"
+    ));
+    assert!(e.contains("[stack_mc] needs [rate_law]"), "{e}");
+    let e = err(&format!(
+        "{}[lattice]\narea = 6.4e-17\nthickness = 3.0e-9\n[percolation]\nseed = 1\nsamples = 2\n",
+        stack_mc_text(head, TWO_LAYERS)
+    ));
+    assert!(
+        e.contains("[stack_mc] cannot be combined with [lattice]"),
+        "{e}"
+    );
+    let e = err(&format!(
+        "{}[weibull]\nsamples = [1.0, 2.0]\n",
+        stack_mc_text(head, TWO_LAYERS)
+    ));
+    assert!(e.contains("weibull.samples cannot be combined"), "{e}");
+    // Values.
+    let e = err(&stack_mc_text("voltage = 2.0", TWO_LAYERS));
+    assert!(e.contains("temperature"), "{e}");
+    let e = err(&stack_mc_text(
+        &format!("{head}\nend_time = 0.0"),
+        TWO_LAYERS,
+    ));
+    assert!(e.contains("stack_mc.end_time"), "{e}");
+    let e = err(&stack_mc_text(head, ""));
+    assert!(e.contains("stack_mc.layers"), "{e}");
+    let e = err(&stack_mc_text(
+        head,
+        "{ area = 6.4e-17, thickness = 2.0e-9 }",
+    ));
+    assert!(e.contains("eps_r"), "{e}");
+    let e = err(&stack_mc_text(
+        head,
+        "{ area = 6.4e-17, thickness = nan, eps_r = 3.9 }",
+    ));
+    assert!(e.contains("stack_mc.layers[0].thickness"), "{e}");
+    let e = err(&stack_mc_text(head, TWO_LAYERS).replace("samples = 4", "samples = 0"));
+    assert!(e.contains("stack_mc.samples"), "{e}");
+    // A layer whose sqrt(area)/a0 is not an integer: the library refuses it,
+    // and the message names the layer.
+    let e = err(&stack_mc_text(
+        head,
+        &format!("{TWO_LAYERS}, {{ area = 6.5e-17, thickness = 2.0e-9, eps_r = 3.9 }}"),
+    ));
+    assert!(e.contains("[stack_mc].layers[2]"), "{e}");
+    // A law that needs a current density, which the stack does not set: the
+    // library's refusal is printed against the layer.
+    let e = err(&stack_mc_text(head, TWO_LAYERS).replace(
+        "law = \"one_over_e\"\nlambda_ref = 1.0e-3\nE_ref = 5.0e8\nG = 3.0e9",
+        "law = \"hydrogen_release\"",
+    ));
+    assert!(e.contains("[stack_mc]"), "{e}");
+    // Unknown key.
+    let e = err(&stack_mc_text(&format!("{head}\nvolts = 1.0"), TWO_LAYERS));
+    assert!(e.contains("volts"), "{e}");
 }
