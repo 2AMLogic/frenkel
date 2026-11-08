@@ -22,6 +22,7 @@ pub mod numerics;
 pub mod parameter;
 pub mod percolation;
 pub mod rating;
+pub mod recovery;
 pub mod rng;
 pub mod stack;
 pub mod stats;

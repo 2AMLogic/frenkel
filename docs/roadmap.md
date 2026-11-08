@@ -402,6 +402,14 @@ and 50 % duty the Monte Carlo log–log slope from 1 kHz to 1 GHz is
 0.19, 0.24, 0.29 (within 0.01). Implementation check only: `n` is
 calibrated to the data compared with.
 
+**Status (issue #259): clause (c) partly shown.** `recovery` builds the
+McPherson 2023 Eqs. (10)–(11) two-state model with an assumed capture rate
+([`design/m9-recovery.md`](design/m9-recovery.md)). A longer off time
+lengthens the lifetime, across a capture-rate sweep. Bipolar stress does
+**not** lengthen it under Eq. (11) as printed (it is shorter, because a
+reversed field raises the recovery barrier), so that half of the clause is
+reported as a negative result, not met. Bit-identical on 1, 2 and 8 threads.
+
 **Risk.** Published recovery kinetics for generated defects (not trapped
 charge) are thin and mostly closed, and the two are hard to tell apart in
 measurements. McPherson's frequency term has one calibrated parameter,
