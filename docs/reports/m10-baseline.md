@@ -115,23 +115,34 @@ detectors; it is not the memory of `run_sample` alone (481 MiB at 4.7e7
 cells, above).
 
 Slope against defects, 1e5 to 4.7e7 cells (`1 + ln(cost ratio) / ln(defect
-ratio)`; the defect count rises 123x, the cost per defect by the ratio in
-the second column):
+ratio)`. The defect ratio is the defects per sample at each end: 215 573 / 10
+= 21 557 at 1e5 cells and 26 603 933 / 2 = 13.30 M at 4.7e7 cells, so the
+defect count rises 617x (ln 617 = 6.425). The cost per defect rises by the
+ratio in the second column):
 
 | Part | Cost ratio | Slope against defects |
 |---|---|---|
-| total (`run_sample`) | 3.25 | **1.245** |
-| defect order | 1.90 | 1.133 |
-| library `add` | 4.97 | 1.333 |
-| neighbour enumeration | 0.92 | 0.98 |
-| hash node map, lookups (`hash look`) | 3.08 | 1.234 |
-| union-find, hash form (`hash full - hash look`) | 21 | 1.63 |
-| dense node map, lookups (`dense look`) | 7.72 | 1.425 |
-| union-find, dense form (`dense full - dense look`) | 11.7 | 1.51 |
+| total (`run_sample`) | 3.25 | **1.184** |
+| defect order | 1.90 | 1.10 |
+| library `add` | 4.97 | 1.25 |
+| neighbour enumeration | 0.92 | 0.99 |
+| hash node map, lookups (`hash look`) | 3.08 | 1.175 |
+| union-find, hash form (`hash full - hash look`) | 21 | 1.47 |
+| dense node map, lookups (`dense look`) | 7.72 | 1.32 |
+| union-find, dense form (`dense full - dense look`) | 11.7 | 1.38 |
 
-The slope of 1.245 here, against 1.22 in the sweep table, is from the
-1e5 and 4.7e7 rows (the sweep's 1.22 uses its 5e7 row) with other samples;
-the difference is within the scatter.
+The slope of 1.184 here, against 1.22 in the sweep table, is from the
+1e5 and 4.7e7 rows (the sweep's 1.22 uses its 5e7 row and its own defect
+counts, 0.2188 x 1e5 and 0.2825 x 5e7 cells, a ratio of 646) with other
+samples. The totals of this run are lower than the sweep's: 0.262 us per
+defect at 1e5 against 0.29, and 0.854 us at 4.7e7 against 1.065 us for the
+sweep's 4.7e7 row (13.9389 s / 13.09 M defects) and 1.20 us for its 5e7 row,
+29 % below. Both runs are on a shared worker at load 6 to 7 with 2 to 3
+samples at the large sizes and whole-run scatter of 10 to 20 %, so a 20 to
+30 % difference at one end is larger than the scatter alone makes likely and
+is **not explained here**; it moves the slope by 0.04. The slope against
+defects is therefore 1.18 to 1.22 by these two measurements, and every
+conclusion below holds across that range.
 
 Share of `total` at 4.7e7 cells: the defect order 31 %, `add` 60 %, the rest
 (breakdown path, loop) 9 %. Within `add` at 4.7e7: neighbour enumeration
@@ -165,7 +176,7 @@ dense form is no faster than the hash map for lookups alone (0.336 against
 `find`s cheaper, whose arrays are the same `Vec`s. It saves most where it
 matters least: replacing the node map by a dense array and keeping everything
 else the same projects a total of 0.214 us at 1e5 and 0.733 us at 4.7e7
-cells, slope **1.256**, which is no better than the current 1.245. It also
+cells, slope **1.192**, which is no better than the current 1.184. It also
 costs 188 MiB at 4.7e7 cells where the map costs 144 MiB, and 4 B per cell
 at every size where the map costs 0 B per cell at small ones.
 **Not kept; no change to `src/`.**
@@ -195,7 +206,7 @@ timings; its operation count was not measured.
 
 Proposed restatement of clause (a): *a full occupation sweep costs no more
 than 1.3 us per defect from 1e5 to 5e7 cells on the stated host (log-log
-slope against defects at most 1.25, measured 1.22 to 1.245), and its peak
+slope against defects at most 1.25, measured 1.18 to 1.22), and its peak
 memory stays within the budget the design note states.* The text of the
 clause in `docs/roadmap.md` is **not** changed here; the number of the
 restatement is for a person to accept.
@@ -566,7 +577,7 @@ No profiler was used. Each item names the measurement behind it.
    hundred MiB. Issue #260 separated them ("Percolation cost per defect, by
    part"): of the 0.59 us growth, about 0.13 us is the defect order, 0.19
    us the node map and 0.30 us the union-find; a dense node array does not
-   improve the slope (1.256 projected against 1.245).
+   improve the slope (1.192 projected against 1.184).
 5. **Next-reaction on the shared clock is not a bottleneck**: 0.7 to 1.9 us
    per event over four decades of `K`.
 

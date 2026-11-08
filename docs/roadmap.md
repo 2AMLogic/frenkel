@@ -449,7 +449,7 @@ per defect was separated in #260 ([report](reports/m10-baseline.md),
 "Percolation cost per defect, by part"): about 0.13 us of the 0.59 us rise is the
 defect order, 0.19 us the node map and 0.30 us the union-find, all random
 access over a working set 4.6 times the L3; a dense node array does not
-improve the slope (1.256 projected, 1.245 measured), so no code changed.
+improve the slope (1.192 projected, 1.184 measured), so no code changed.
 Near-linear scaling is not reachable bit-identically; the report proposes
 restating clause (a) as at most 1.3 us per defect (slope at most 1.25).
 The clause text is unchanged until that is accepted. Clause (c) holds on the shared clock (0.7 to
