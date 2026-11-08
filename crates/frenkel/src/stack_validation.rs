@@ -22,7 +22,6 @@ use crate::integrator;
 use crate::integrator_validation::TestLaw;
 use crate::lattice::{Lattice, NeighbourRule};
 use crate::numerics::linear::line_fit;
-use crate::parameter::{Parameter, Source};
 use crate::stack::{run, Stack, StackLayer};
 use crate::stats::weibull::weibull_plot;
 use crate::testing::{on_threads, DEFAULT_THREAD_COUNTS};
@@ -100,10 +99,6 @@ pub struct StackCheckError(pub String);
 
 fn err(what: &str, e: impl std::fmt::Debug) -> StackCheckError {
     StackCheckError(format!("{what}: {e:?}"))
-}
-
-fn assumed(v: f64, unit: &'static str) -> Parameter {
-    Parameter::new(v, unit, Source::Assumed, None)
 }
 
 /// `lateral x lateral` columns of `layers` cells of 1 nm.
