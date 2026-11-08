@@ -259,6 +259,18 @@ impl Quantity {
         }
     }
 
+    /// The short symbol of the quantity, as printed in tables.
+    #[must_use]
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            Self::Field => "E",
+            Self::Voltage => "V",
+            Self::CurrentDensity => "J",
+            Self::Temperature => "T",
+            Self::OxideThickness => "t_ox",
+        }
+    }
+
     const fn label(self) -> &'static str {
         match self {
             Self::Field => "field",
