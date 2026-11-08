@@ -29,7 +29,7 @@ each milestone says which.
 | M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
 | M8 Stacks and materials | partly | Clauses (a) (#212) and (c) (#240, qualitative) hold; material sets open |
 | M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); recovery and bipolar stress open |
-| M10 Scale and performance | partly | Baseline measured (#214); state-dependent per-cell hazards O(K) per event; event selection decided: composition–rejection over static temperature bins (`docs/design/m10-events.md`, #238), prototype #243; memory 2–3× estimate (#239) |
+| M10 Scale and performance | partly | Baseline measured (#214); state-dependent per-cell hazards O(K) per event by default; composition–rejection over static temperature bins decided (`docs/design/m10-events.md`, #238) and built as an opt-in (#243): within 20 % of its 1e3 cost to 1e6 cells, 1.8–2.0× at 1e7; memory 2–3× estimate (#239) |
 | M11 Calibration and inference | partly | Clause (a) holds on cells with ≥ 30 failures (#215); small-sample shortfall (#237) and model selection (#236) open |
 
 **Order.** M6 starts now on the modules that are stable (M1, M2, M4) and
@@ -454,8 +454,16 @@ at 1e5, 0.2825 at 5e7). Against the number of defects the slope is
 1.22, still outside 1.00 ± 0.05: the time per defect rises from 0.29 to
 1.20 us between the same two rows. The growth
 per defect is consistent with cache misses but not yet separated. Clause (c) holds on the shared clock (0.7 to
-1.9 us per event over four decades of `K`) but not on the
-state-dependent per-cell path, which is O(K) per event (#238). Peak memory
+1.9 us per event over four decades of `K`) but not on the default
+state-dependent per-cell path, which is O(K) per event (#238). The
+opt-in binned selection for that case (#243,
+`Problem::with_binned_selection`) costs 3.6e-7 to 4.5e-7 s per event
+from 1e3 to 1e6 cells, within `log K` and within 20 % of its cost at
+1e3, at 1.15 to 1.50 proposals per event; at 1e7 cells it is 1.8 to 2.0
+times the 1e3 cost with the operation count flat, so the 20 % clause
+fails there on memory latency, most of it the detector's
+([`reports/m10-baseline.md`](reports/m10-baseline.md), "Binned
+selection"; another host). It is not the default. Peak memory
 is 2 to 3 times the design note's estimate (#239). Nothing is optimised
 yet.
 
