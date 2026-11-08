@@ -63,7 +63,7 @@
 use core::fmt;
 use std::io::{self, Write};
 
-use crate::numerics::{bisect, RootError};
+use crate::numerics::{bisect, expand_bracket, saturate_inf, RootError};
 
 /// Confidence level of every bound this module reports. Fixed: there is no
 /// confidence-level argument (issue scope).
@@ -403,7 +403,7 @@ impl Data {
             }
             sum_exp += (beta * z).exp();
         }
-        clamp(self.r * beta.ln() + beta * sum_fail_z - self.sum_ln_fail - sum_exp)
+        saturate_inf(self.r * beta.ln() + beta * sum_fail_z - self.sum_ln_fail - sum_exp)
     }
 
     /// `∂ℓ/∂β` at fixed `ln η`: `r/β + Σ_fail z - Σ z exp(β z)`. Strictly
@@ -419,49 +419,7 @@ impl Data {
             }
             sum_zexp += z * (beta * z).exp();
         }
-        clamp(self.r / beta + sum_fail_z - sum_zexp)
-    }
-}
-
-/// Maps `±∞` to `±f64::MAX` so an overflowed but correctly signed value can
-/// still steer a bisection. NaN is passed through (and rejected by `bisect`).
-fn clamp(v: f64) -> f64 {
-    if v == f64::INFINITY {
-        f64::MAX
-    } else if v == f64::NEG_INFINITY {
-        -f64::MAX
-    } else {
-        v
-    }
-}
-
-/// Walks `t` away from `t0` in direction `dir` (`±1`), doubling the step from
-/// `step0`, until `f` takes the sign opposite to `positive_at_t0`. Returns the
-/// bracket, or `None` if none is found within [`MAX_SPAN`].
-fn expand_bracket<F: FnMut(f64) -> f64>(
-    f: &mut F,
-    t0: f64,
-    positive_at_t0: bool,
-    dir: f64,
-    step0: f64,
-) -> Option<(f64, f64)> {
-    let mut prev = t0;
-    let mut step = step0;
-    loop {
-        let span = (step).min(MAX_SPAN);
-        let t = t0 + dir * span;
-        let v = f(t);
-        if v.is_nan() {
-            return None;
-        }
-        if (v > 0.0) != positive_at_t0 || v == 0.0 {
-            return Some((prev, t));
-        }
-        if span >= MAX_SPAN {
-            return None;
-        }
-        prev = t;
-        step *= 2.0;
+        saturate_inf(self.r / beta + sum_fail_z - sum_zexp)
     }
 }
 
@@ -504,14 +462,14 @@ pub fn fit(samples: &[f64], censored: &[bool]) -> Result<WeibullFit, WeibullErro
     // Start from the complete-sample moment estimate β ≈ π/(√6 · sd(ln x))
     // of the failures [textbook: sd of ln x is π/(β√6) for a Weibull].
     let t0 = initial_ln_beta(samples, &data.failed);
-    let mut g = |t: f64| clamp(data.profile_score(t.exp()));
+    let mut g = |t: f64| saturate_inf(data.profile_score(t.exp()));
     let g0 = g(t0);
     let beta_hat = if g0 == 0.0 {
         t0.exp()
     } else {
         let dir = if g0 < 0.0 { 1.0 } else { -1.0 };
-        let (a, b) =
-            expand_bracket(&mut g, t0, g0 > 0.0, dir, 1.0).ok_or(WeibullError::Degenerate)?;
+        let (a, b) = expand_bracket(&mut g, t0, g0 > 0.0, dir, 1.0, MAX_SPAN)
+            .ok_or(WeibullError::Degenerate)?;
         bisect(&mut g, a, b, TOL_POINT, MAX_ITER)?.exp()
     };
     let ln_eta_hat = data.ln_eta_given_beta(beta_hat);
@@ -521,12 +479,12 @@ pub fn fit(samples: &[f64], censored: &[bool]) -> Result<WeibullFit, WeibullErro
     // β bounds: the profile log-likelihood crosses the threshold once on
     // each side of β̂.
     let t_hat = beta_hat.ln();
-    let mut fb = |t: f64| clamp(data.profile_loglik_beta(t.exp())) - threshold;
-    let beta_lower = match expand_bracket(&mut fb, t_hat, true, -1.0, 0.05) {
+    let mut fb = |t: f64| saturate_inf(data.profile_loglik_beta(t.exp())) - threshold;
+    let beta_lower = match expand_bracket(&mut fb, t_hat, true, -1.0, 0.05, MAX_SPAN) {
         Some((a, b)) => bisect(&mut fb, a, b, TOL_BOUND, MAX_ITER)?.exp(),
         None => 0.0,
     };
-    let beta_upper = match expand_bracket(&mut fb, t_hat, true, 1.0, 0.05) {
+    let beta_upper = match expand_bracket(&mut fb, t_hat, true, 1.0, 0.05, MAX_SPAN) {
         Some((a, b)) => bisect(&mut fb, a, b, TOL_BOUND, MAX_ITER)?.exp(),
         None => f64::INFINITY,
     };
@@ -534,11 +492,11 @@ pub fn fit(samples: &[f64], censored: &[bool]) -> Result<WeibullFit, WeibullErro
     // η bounds: profile over β at each fixed ln η.
     let mut fe = |s: f64| profile_loglik_eta(&data, s, t_hat) - threshold;
     let step = 0.25 / beta_hat;
-    let eta_lower = match expand_bracket(&mut fe, ln_eta_hat, true, -1.0, step) {
+    let eta_lower = match expand_bracket(&mut fe, ln_eta_hat, true, -1.0, step, MAX_SPAN) {
         Some((a, b)) => bisect(&mut fe, a, b, TOL_BOUND, MAX_ITER)?.exp(),
         None => 0.0,
     };
-    let eta_upper = match expand_bracket(&mut fe, ln_eta_hat, true, 1.0, step) {
+    let eta_upper = match expand_bracket(&mut fe, ln_eta_hat, true, 1.0, step, MAX_SPAN) {
         Some((a, b)) => bisect(&mut fe, a, b, TOL_BOUND, MAX_ITER)?.exp(),
         None => f64::INFINITY,
     };
@@ -570,7 +528,7 @@ fn profile_loglik_eta(data: &Data, ln_eta: f64, t_start: f64) -> f64 {
         t_start
     } else {
         let dir = if h0 > 0.0 { 1.0 } else { -1.0 };
-        match expand_bracket(&mut h, t_start, h0 > 0.0, dir, 0.5) {
+        match expand_bracket(&mut h, t_start, h0 > 0.0, dir, 0.5, MAX_SPAN) {
             Some((a, b)) => bisect(&mut h, a, b, TOL_INNER, MAX_ITER).unwrap_or(b),
             // The score keeps one sign over the whole span: the supremum is at
             // the end of the span.
