@@ -22,6 +22,7 @@ use common::{lattice, p};
 use frenkel::integrator;
 use frenkel::kinetics::{Drive, DriveKind, GenerationRate, NamedParameter, Validity};
 use frenkel::lattice::NeighbourRule;
+use frenkel::numerics::linear::line_fit;
 use frenkel::stack::{run, Stack, StackLayer};
 use frenkel::stats::weibull::{fit, weibull_plot};
 
@@ -100,12 +101,8 @@ fn se(s: f64, n: usize) -> f64 {
 
 /// Least-squares slope of `y` on `x`.
 fn slope(pts: &[(f64, f64)]) -> f64 {
-    let n = pts.len() as f64;
-    let mx = pts.iter().map(|q| q.0).sum::<f64>() / n;
-    let my = pts.iter().map(|q| q.1).sum::<f64>() / n;
-    let sxy: f64 = pts.iter().map(|q| (q.0 - mx) * (q.1 - my)).sum();
-    let sxx: f64 = pts.iter().map(|q| (q.0 - mx).powi(2)).sum();
-    sxy / sxx
+    let (x, y): (Vec<f64>, Vec<f64>) = pts.iter().copied().unzip();
+    line_fit(&x, &y).unwrap().slope
 }
 
 struct Bilayer {

@@ -102,7 +102,7 @@
 use crate::conduction::injection::Cathode;
 use crate::conduction::wkb;
 use crate::conduction::{
-    positive_parameter, ColumnDefect, Conduction, ConductionError, PotentialProfile,
+    positive_parameter, softplus, ColumnDefect, Conduction, ConductionError, PotentialProfile,
 };
 use crate::constants;
 use crate::numerics::GaussLegendre;
@@ -273,15 +273,6 @@ impl DirectTunnelling {
     }
 }
 
-/// `ln(1 + e^x)` without overflow.
-fn softplus(x: f64) -> f64 {
-    if x > 0.0 {
-        x + (-x).exp().ln_1p()
-    } else {
-        x.exp().ln_1p()
-    }
-}
-
 /// The supply function `N(ε) = k_B T ln[(1 + e^{−ε/kT}) / (1 + e^{−(ε+qV)/kT})]`,
 /// in J, for `ε` relative to the cathode Fermi level and `qv = q|V| >= 0`.
 fn supply(eps: f64, qv: f64, kt: f64) -> f64 {
@@ -355,12 +346,5 @@ mod tests {
         // Tiny kT does not produce NaN or ln 0.
         assert!(supply(-0.3, 1.0, 1e-300).is_finite());
         assert_eq!(supply(-0.3, 0.0, kt), 0.0);
-    }
-
-    #[test]
-    fn softplus_is_stable() {
-        assert_eq!(softplus(1000.0), 1000.0);
-        assert_eq!(softplus(-1000.0), 0.0);
-        assert!((softplus(0.0) - 2f64.ln()).abs() < 1e-15);
     }
 }

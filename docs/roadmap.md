@@ -30,7 +30,7 @@ each milestone says which.
 | M8 Stacks and materials | partly | Clauses (a) (#212) and (c) (#240, qualitative) hold; material sets open |
 | M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); recovery and bipolar stress open |
 | M10 Scale and performance | partly | Baseline measured (#214); state-dependent per-cell hazards O(K) per event by default; composition–rejection over static temperature bins decided (`docs/design/m10-events.md`, #238) and built as an opt-in (#243): within 20 % of its 1e3 cost to 1e6 cells, 1.8–2.0× at 1e7; memory 2–3× estimate (#239) |
-| M11 Calibration and inference | partly | Clause (a) holds on cells with ≥ 30 failures (#215); small-sample shortfall (#237) and model selection (#236) open |
+| M11 Calibration and inference | partly | Clause (a) holds on cells with ≥ 30 failures (#215); small-sample shortfall (#237); clause (b) met on synthetic data (#236); calibration (c) open, first slice on synthetic data (#261) |
 
 **Order.** M6 starts now on the modules that are stable (M1, M2, M4) and
 grows with each milestone. M8, M9 and M10 can proceed in any order. M11
@@ -408,6 +408,18 @@ and 50 % duty the Monte Carlo log–log slope from 1 kHz to 1 GHz is
 0.19, 0.24, 0.29 (within 0.01). Implementation check only: `n` is
 calibrated to the data compared with.
 
+**Status (issue #259): clause (c) partly shown.** `recovery` builds the
+McPherson 2023 Eqs. (10)–(11) two-state model with an assumed capture rate
+([`design/m9-recovery.md`](design/m9-recovery.md)). A longer off time
+lengthens the lifetime across a capture-rate sweep, but only through the
+duty factor: recovery itself shortens the lifetime relative to the duty
+identity (ratio 0.81 at t_off = 5 ps, 10 MV/cm, c = 1e8 /s; design note
+section 5, with the mechanism in section 4), so the recovery-specific
+effect is negative. Bipolar stress does
+**not** lengthen it under Eq. (11) as printed (it is shorter, because a
+reversed field raises the recovery barrier), so that half of the clause is
+reported as a negative result, not met. Bit-identical on 1, 2 and 8 threads.
+
 **Risk.** Published recovery kinetics for generated defects (not trapped
 charge) are thin and mostly closed, and the two are hard to tell apart in
 measurements. McPherson's frequency term has one calibrated parameter,
@@ -530,7 +542,19 @@ below the band and all at small samples or heavy censoring, which (a)
 reports rather than requires: seven at `n` = 10, and one at `n` = 30 under
 Type II censoring with `q` = 0.5 (15 failures; η coverage 0.917, about 4.8
 standard errors low). Its β = 2 counterpart passes at 0.951, although
-Type II coverage should not depend on β; #237 investigates both. Model selection (b) is #236. Calibration (c) is **open**; its first
+Type II coverage should not depend on β; #237 investigates both. Clause (b) is met on synthetic data, with its limits
+stated: [`reports/m11-model-selection.md`](reports/m11-model-selection.md)
+(issue #236, `stats::model_selection`). Across a stress range of 1.5 (highest
+over lowest voltage) AIC and BIC pick the right class of law in at least 0.92
+of replicates at every sample size tried; at 1.2 E and 1/E are at about the
+0.9 threshold, and only at 100 observations per level; at 1.05 the laws cannot
+be told apart, apart from a weak E against 1/E signal at 100 per level (0.56
+against 0.38). AIC and BIC give the same picks, because every candidate has
+three parameters. Hydrogen release and the power law have one `η(V)` curve
+with the constant current exponent of `comparison.rs`, so they are one class
+and are tied by construction. Schwarz 1978 is still not read.
+
+Calibration (c) is **open**; its first
 slice (#261, [`design/m11-calibration.md`](design/m11-calibration.md)) shows the method on synthetic
 data: under a time-constant stress `λ_ref` is a pure time scale, so the
 posterior needs the law of `S = t_BD(λ_ref = 1)` once and no Monte Carlo in

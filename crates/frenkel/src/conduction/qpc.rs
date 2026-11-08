@@ -141,6 +141,7 @@
 use std::f64::consts::PI;
 use std::fmt;
 
+use crate::conduction::softplus;
 use crate::constants;
 use crate::parameter::{Parameter, Source, UnitMismatch};
 
@@ -320,11 +321,6 @@ fn logistic(x: f64) -> f64 {
     }
 }
 
-/// `l(y) = ln(1 + e^y)`, without overflow or loss for large `|y|`.
-fn log1p_exp(y: f64) -> f64 {
-    y.max(0.0) + (-y.abs()).exp().ln_1p()
-}
-
 /// `ln[(1 + e^{x+u}) / (1 + e^{x−u})]` for `x + u ≤ 0`: every exponential is
 /// at most 1, and the difference `e^{x+u} − e^{x−u}` is formed as
 /// `e^{x+u} (1 − e^{−2u})` with `expm1`, so there is no cancellation.
@@ -344,7 +340,7 @@ fn window(x: f64, u: f64) -> f64 {
         // ln(1 + e^y) = y + ln(1 + e^{−y}) on both terms.
         2.0 * u - window_below(-x, u)
     } else {
-        log1p_exp(x + u) - log1p_exp(x - u)
+        softplus(x + u) - softplus(x - u)
     }
 }
 

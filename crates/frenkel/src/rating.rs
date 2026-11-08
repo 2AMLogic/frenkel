@@ -129,7 +129,7 @@ use std::fmt::Write as _;
 use crate::comparison::{self, AnchoredLaws, Law};
 use crate::kinetics::power_law::PowerLaw;
 use crate::kinetics::thermochemical_e::ThermochemicalE;
-use crate::kinetics::{Drive, GenerationRate, OutOfRange, Quantity};
+use crate::kinetics::{Drive, GenerationRate, OutOfRange};
 use crate::numerics::quadrature::panel_edges;
 use crate::numerics::{bisect, GaussLegendre, RootError};
 use crate::parameter::{Parameter, Source};
@@ -906,16 +906,6 @@ pub fn table() -> Vec<Row> {
         .collect()
 }
 
-fn symbol(q: Quantity) -> &'static str {
-    match q {
-        Quantity::Field => "E",
-        Quantity::Voltage => "V",
-        Quantity::CurrentDensity => "J",
-        Quantity::Temperature => "T",
-        Quantity::OxideThickness => "t_ox",
-    }
-}
-
 /// Decimal places of every printed bias.
 pub const BIAS_DECIMALS: usize = 4;
 
@@ -930,7 +920,7 @@ fn cell(rating: &Rating) -> String {
         let q: Vec<&str> = rating
             .out_of_range
             .iter()
-            .map(|o| symbol(o.quantity))
+            .map(|o| o.quantity.symbol())
             .collect();
         let _ = write!(s, " **OUT: {}**", q.join(", "));
     }

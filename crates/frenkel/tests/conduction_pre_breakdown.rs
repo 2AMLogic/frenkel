@@ -31,6 +31,7 @@ use frenkel::conduction::{
 };
 use frenkel::constants::{BOLTZMANN, ELECTRON_MASS, ELEMENTARY_CHARGE, HBAR};
 use frenkel::fields::{solve_stack_uncharged, Layer};
+use frenkel::numerics::linear::{line_fit, LineFit};
 use frenkel::numerics::GaussLegendre;
 use frenkel::parameter::{Parameter, Source, UnitMismatch};
 
@@ -84,17 +85,6 @@ fn pf(phi_t_ev: f64, eps_opt: f64, mu_nc: f64, lowering: Lowering) -> PooleFrenk
         lowering,
     )
     .unwrap()
-}
-
-/// Least-squares line `y = slope x + intercept`.
-fn fit(x: &[f64], y: &[f64]) -> (f64, f64) {
-    let n = x.len() as f64;
-    let mx = x.iter().sum::<f64>() / n;
-    let my = y.iter().sum::<f64>() / n;
-    let sxy: f64 = x.iter().zip(y).map(|(a, b)| (a - mx) * (b - my)).sum();
-    let sxx: f64 = x.iter().map(|a| (a - mx) * (a - mx)).sum();
-    let slope = sxy / sxx;
-    (slope, my - slope * mx)
 }
 
 // ---------------------------------------------------------------------------
@@ -456,7 +446,9 @@ fn fn_is_a_straight_line_with_slope_minus_b() {
     // Reference from the formula of design note 2.1, written here.
     let b = 4.0 * (2.0 * m * M0).sqrt() * (phi * Q).powf(1.5) / (3.0 * HB * Q);
     let a = Q.powi(3) * M0 / (16.0 * PI * PI * HB * m * M0 * phi * Q);
-    let (slope, intercept) = fit(&x, &y);
+    let LineFit {
+        slope, intercept, ..
+    } = line_fit(&x, &y).unwrap();
     eprintln!(
         "FN slope rel err {:e}, intercept abs err {:e}",
         rel(slope, -b),
@@ -526,8 +518,8 @@ fn pf_is_straight_in_sqrt_field_and_schottky_halves_the_slope() {
     let eps = 4.0 * frenkel::constants::VACUUM_PERMITTIVITY.value();
     let beta = (Q.powi(3) / (PI * eps)).sqrt();
     let want = beta / (KB * temp);
-    let (sf, _) = fit(&x, &yf);
-    let (sh, _) = fit(&x, &yh);
+    let sf = line_fit(&x, &yf).unwrap().slope;
+    let sh = line_fit(&x, &yh).unwrap().slope;
     eprintln!(
         "PF slope rel err {:e}, half {:e}",
         rel(sf, want),
@@ -549,7 +541,7 @@ fn pf_arrhenius_slope() {
         x.push(1.0 / temp);
         y.push((m.current_density(&p, &[], temp).unwrap() / f).ln());
     }
-    let (slope, _) = fit(&x, &y);
+    let slope = line_fit(&x, &y).unwrap().slope;
     let want = -(1.0 * Q - m.beta().value() * f.sqrt()) / KB;
     eprintln!("PF Arrhenius slope rel err {:e}", rel(slope, want));
     assert!(rel(slope, want) < 1e-9);
@@ -660,7 +652,11 @@ fn dt_ln_j_is_linear_in_thickness_with_slope_minus_two_kappa() {
         x.push(t);
         y.push(j.ln());
     }
-    let (slope, icpt) = fit(&x, &y);
+    let LineFit {
+        slope,
+        intercept: icpt,
+        ..
+    } = line_fit(&x, &y).unwrap();
     let kappa = (2.0 * m * M0 * (phi - v / 2.0) * Q).sqrt() / HB;
     let resid = x
         .iter()

@@ -19,6 +19,10 @@ All notable changes to this project are recorded here. The format follows
   threads. The M2 and M7 tolerances the tests used as literals are now
   `comparison::SLOPE_TOL`, `comparison::ORDER_TOL` and
   `dbm_validation::RADIAL_CI_MAX_SE`, shared by the tests and the report.
+- `stats::model_selection` (#236, M11 clause b): a censored Weibull fit with a
+  stress-dependent scale `ln η = a + b x`, AIC and BIC, and a study of how often
+  they pick the generating M2 law on synthetic data across stress range and
+  sample size. Report `docs/reports/m11-model-selection.md`.
 - `docs/design/m11-calibration.md` and `tests/m11_calibration.rs` (#261, M11
   clause (c), first slice): `λ_ref` is a pure time scale under a
   time-constant stress (tested; a ramped field is not), so a grid posterior
