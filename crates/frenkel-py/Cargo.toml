@@ -1,0 +1,26 @@
+[package]
+name = "frenkel-py"
+description = "Python bindings for frenkel (pyo3)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Enabled only by maturin (`[tool.maturin] features` in pyproject.toml), so
+# `cargo test --workspace` links against libpython.
+extension-module = ["pyo3/extension-module"]
+
+[dependencies]
+frenkel-cli = { path = "../frenkel-cli" }
+pyo3 = "0.30.1"
+serde_json.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+frenkel = { path = "../frenkel" }

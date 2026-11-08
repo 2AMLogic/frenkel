@@ -25,7 +25,7 @@ each milestone says which.
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (waits on geode-fem) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
 | M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
-| M6 Interfaces and release | partly | CLI v1 in (#211, #216); M8/M9 sections (#241), Python bindings, the M8–M11 rows of the validation report and release open |
+| M6 Interfaces and release | partly | CLI v1 in (#211, #216); M8/M9 sections (#241), Python bindings in (#281; wheels not yet), the M8–M11 rows of the validation report and release open |
 | M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
 | M8 Stacks and materials | **done** | Clauses (a) (#212), (b) (#283) and (c) (#240, qualitative) hold |
 | M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); recovery and bipolar stress open |
@@ -212,7 +212,8 @@ frenkel as a tool others can run.
   First slice (#211): `frenkel-cli run` with the versioned input schema,
   the JSON/CSV writers and the M1 sections (`docs/design/m6-cli.md`). The
   M2 and M3 sections follow in #216.
-- Python bindings.
+- Python bindings (#281: `crates/frenkel-py`, `frenkel.run`; wheels and
+  publishing follow).
 - A validation suite against published measured data, each dataset with a
   provenance row, plus oracle comparisons that commit summary metrics only.
 - User documentation and a release workflow (releases are cut by the
