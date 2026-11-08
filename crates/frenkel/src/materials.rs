@@ -340,7 +340,13 @@ mod tests {
                 assert_eq!(e.parameter.unit(), unit, "{} {:?}", s.name, e.location);
                 assert!(e.parameter.value() > 0.0);
                 let expected = (e.kind == Kind::ReadOff).then_some(0.1);
-                assert_eq!(e.parameter.uncertainty(), expected, "{} {:?}", s.name, e.location);
+                assert_eq!(
+                    e.parameter.uncertainty(),
+                    expected,
+                    "{} {:?}",
+                    s.name,
+                    e.location
+                );
             }
         }
     }
