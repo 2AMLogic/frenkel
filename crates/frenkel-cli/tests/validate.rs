@@ -15,10 +15,10 @@ fn ci_report_is_identical_on_1_2_and_8_threads_and_passes() {
         (v.text, v.failed)
     });
     assert_eq!(md.1, 0, "a check failed:\n{}", md.0);
-    for milestone in ["M1", "M2", "M3", "M4", "M5", "M7"] {
+    for milestone in ["M1", "M2", "M3", "M4", "M5", "M7", "M8"] {
         assert!(md.0.contains(&format!("| {milestone} |")), "{milestone}");
     }
-    assert!(md.0.contains("Not covered yet: M8,"));
+    assert!(md.0.contains("Not covered yet: M9,"));
 
     // The JSON report parses, agrees with the Markdown on the check ids, and
     // every provenance key resolves to exactly one row.

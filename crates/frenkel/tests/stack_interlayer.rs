@@ -44,19 +44,10 @@ mod interlayer;
 
 use frenkel::integrator;
 use frenkel::stack;
+use frenkel::stack_validation::{
+    EPS_SWEEP, RISE_Z_MIN, SAMPLES, SWEEP_SEED as STACK_SEED, THICK_SEED, Z_MAX,
+};
 use interlayer::{lambda_0, rate_of, PowerLaw, EPS_THICK, THICK_CELLS};
-
-/// The thin layer's relative permittivity, from the strongest thin layer to
-/// the weakest. The per-cell rate ratio `g(E_0) / g(E_1) = (EPS_THICK /
-/// eps_0)^4` runs from 1/256 to 0.62, a factor of 160.
-const EPS_SWEEP: [f64; 5] = [32.0, 24.0, 16.0, 12.0, 9.0];
-const SAMPLES: u64 = 4000;
-const STACK_SEED: u64 = 240_001;
-const THICK_SEED: u64 = 240_002;
-/// Largest accepted |z| of the Monte Carlo against a reference.
-const Z_MAX: f64 = 4.0;
-/// The ends of the sweep must differ by more than this many standard errors.
-const RISE_Z_MIN: f64 = 4.0;
 
 /// The first layer to break down in each sample, at each point of the sweep.
 fn first_layers(law: &PowerLaw, thick_cells: u32) -> Vec<Vec<Option<usize>>> {

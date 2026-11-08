@@ -8,50 +8,23 @@ mod common;
 #[path = "common/interlayer.rs"]
 mod interlayer;
 
-use common::{lattice, p};
-use frenkel::kinetics::{Drive, DriveKind, GenerationRate, NamedParameter, Validity};
+use common::lattice;
 use frenkel::lattice::NeighbourRule;
 use frenkel::stack::{run, Stack, StackLayer};
+use frenkel::stack_validation::{
+    PowerLaw, DETERMINISM_SAMPLES as SAMPLES, DETERMINISM_SEEDS as SEEDS,
+};
 use frenkel::testing::{
     assert_f64_bits_identical_across_threads, assert_identical_across_threads,
     DEFAULT_THREAD_COUNTS,
 };
-
-const SAMPLES: u64 = 256;
-const SEEDS: [u64; 3] = [0, 1, u64::MAX];
-
-struct PowerLaw([NamedParameter; 1]);
-
-impl GenerationRate for PowerLaw {
-    fn name(&self) -> &'static str {
-        "field power-law stub"
-    }
-    fn drive_kind(&self) -> DriveKind {
-        DriveKind::Field
-    }
-    fn rate(&self, d: &Drive) -> f64 {
-        (d.field.expect("checked") / 1.0e9).powf(4.0)
-    }
-    fn is_separable(&self) -> bool {
-        true
-    }
-    fn parameters(&self) -> &[NamedParameter] {
-        &self.0
-    }
-    fn validity(&self) -> Validity {
-        Validity::UNBOUNDED
-    }
-}
 
 /// `(sample, layer, t_BD bits, per-layer t_BD bits)` per sample, `u64::MAX`
 /// standing for none.
 type Rows = Vec<(u32, Option<usize>, u64, Vec<u64>)>;
 
 fn rows(seed: u64, first: u32, end: f64) -> Rows {
-    let law = PowerLaw([NamedParameter {
-        name: "lambda_ref",
-        parameter: p(1.0, "1/s"),
-    }]);
+    let law = PowerLaw::new();
     let layers = [
         StackLayer {
             lattice: lattice(6, 1),

@@ -18,61 +18,12 @@
 //! "stack test inputs").
 #![allow(dead_code)]
 
-use crate::common::{lattice, p};
-use frenkel::kinetics::{Drive, DriveKind, GenerationRate, NamedParameter, Validity};
+use crate::common::lattice;
 use frenkel::lattice::NeighbourRule;
 use frenkel::stack::{Stack, StackLayer};
-
-pub const EXPONENT: f64 = 4.0;
-pub const VOLTAGE: f64 = 5.0;
-pub const TEMPERATURE: f64 = 300.0;
-pub const SIDE: u32 = 6;
-/// Relative permittivity of the thick layer.
-pub const EPS_THICK: f64 = 8.0;
-/// Cells across the thick layer in the main sweep.
-pub const THICK_CELLS: u32 = 4;
-
-/// `rate = (E / 1 GV/m)^4` per second.
-pub struct PowerLaw {
-    params: [NamedParameter; 1],
-}
-
-impl PowerLaw {
-    pub fn new() -> Self {
-        Self {
-            params: [NamedParameter {
-                name: "lambda_ref",
-                parameter: p(1.0, "1/s"),
-            }],
-        }
-    }
-}
-
-/// The per-cell rate (1/s) at `field` (V/m).
-pub fn rate_of(field: f64) -> f64 {
-    (field / 1.0e9).powf(EXPONENT)
-}
-
-impl GenerationRate for PowerLaw {
-    fn name(&self) -> &'static str {
-        "field power-law stub"
-    }
-    fn drive_kind(&self) -> DriveKind {
-        DriveKind::Field
-    }
-    fn rate(&self, d: &Drive) -> f64 {
-        rate_of(d.field.expect("checked"))
-    }
-    fn is_separable(&self) -> bool {
-        true
-    }
-    fn parameters(&self) -> &[NamedParameter] {
-        &self.params
-    }
-    fn validity(&self) -> Validity {
-        Validity::UNBOUNDED
-    }
-}
+pub use frenkel::stack_validation::{
+    rate_of, PowerLaw, EPS_THICK, SIDE, TEMPERATURE, THICK_CELLS, VOLTAGE,
+};
 
 /// The bilayer: a one-cell thin layer of permittivity `eps_0` on a thick
 /// layer of `thick_cells` cells and permittivity `EPS_THICK`, stress ending

@@ -18,63 +18,16 @@
 
 mod common;
 
-use common::{lattice, p};
+use common::lattice;
 use frenkel::integrator;
-use frenkel::kinetics::{Drive, DriveKind, GenerationRate, NamedParameter, Validity};
 use frenkel::lattice::NeighbourRule;
 use frenkel::numerics::linear::line_fit;
 use frenkel::stack::{run, Stack, StackLayer};
+use frenkel::stack_validation::{
+    rate_of, PowerLaw, CURVATURE_MIN, LAYER_SEED, SAMPLES, SIDE, SLOPE_TOL, STACK_SEED,
+    TEMPERATURE, VOLTAGE, Z_MAX,
+};
 use frenkel::stats::weibull::{fit, weibull_plot};
-
-const EXPONENT: f64 = 4.0;
-const VOLTAGE: f64 = 5.0;
-const TEMPERATURE: f64 = 300.0;
-const SIDE: u32 = 6;
-const SAMPLES: u64 = 4000;
-const STACK_SEED: u64 = 212_001;
-const LAYER_SEED: u64 = 212_002;
-/// Largest accepted |z| of a survival difference, in standard errors.
-const Z_MAX: f64 = 4.0;
-
-struct PowerLaw {
-    params: [NamedParameter; 1],
-}
-
-impl PowerLaw {
-    fn new() -> Self {
-        Self {
-            params: [NamedParameter {
-                name: "lambda_ref",
-                parameter: p(1.0, "1/s"),
-            }],
-        }
-    }
-}
-
-fn rate_of(field: f64) -> f64 {
-    (field / 1.0e9).powf(EXPONENT)
-}
-
-impl GenerationRate for PowerLaw {
-    fn name(&self) -> &'static str {
-        "field power-law stub"
-    }
-    fn drive_kind(&self) -> DriveKind {
-        DriveKind::Field
-    }
-    fn rate(&self, d: &Drive) -> f64 {
-        rate_of(d.field.expect("checked"))
-    }
-    fn is_separable(&self) -> bool {
-        true
-    }
-    fn parameters(&self) -> &[NamedParameter] {
-        &self.params
-    }
-    fn validity(&self) -> Validity {
-        Validity::UNBOUNDED
-    }
-}
 
 /// A thin layer of 1 cell (permittivity 8) on a layer of 4 cells (4).
 fn bilayer() -> [StackLayer; 2] {
@@ -209,12 +162,6 @@ fn the_bilayer_weibull_plot_is_curved_as_the_product_rule_says() {
     assert!((s_lo - p_lo).abs() < SLOPE_TOL, "low {s_lo} vs {p_lo}");
     assert!((s_hi - p_hi).abs() < SLOPE_TOL, "high {s_hi} vs {p_hi}");
 }
-
-/// Smallest accepted rise of the plot slope from the 2-20 % to the 80-98 %
-/// range of the failures.
-const CURVATURE_MIN: f64 = 1.0;
-/// Largest accepted difference between measured and predicted plot slope.
-const SLOPE_TOL: f64 = 0.15;
 
 #[test]
 fn equal_layers_keep_the_slope_and_scale_eta_by_the_product_rule() {
