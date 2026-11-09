@@ -20,7 +20,8 @@
 
 mod common;
 
-use frenkel::integrator::{run, ConstantStress, Problem, Stress};
+use frenkel::integrator::{run, ConstantStress, Problem};
+use frenkel::integrator_validation::FieldRamp;
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::Drive;
 use frenkel::lattice::NeighbourRule;
@@ -72,26 +73,16 @@ fn lambda_ref_is_a_pure_time_scale_under_constant_stress() {
     }
 }
 
-/// A field that ramps in time, `E(t) = E_REF (1 + t / tau)`. Not a pure
-/// scale: the clock `tau` does not scale with `λ_ref`.
-struct RampStress {
-    tau: f64,
-}
-
-impl Stress for RampStress {
-    fn drive(&self, t: f64, _defects: u32) -> Drive {
-        Drive::new(300.0).with_field(E_REF * (1.0 + t / self.tau))
-    }
-    fn is_piecewise_constant(&self) -> bool {
-        false
-    }
-}
-
 #[test]
 fn a_time_varying_stress_is_not_a_pure_scale() {
     let lambda0 = 1.0e-2;
     let c = 4.0;
-    let stress = RampStress { tau: 1.0 / lambda0 };
+    let stress = FieldRamp {
+        temperature: 300.0,
+        e0: E_REF,
+        slope: E_REF * lambda0,
+        j: None,
+    };
     let t = |lambda: f64| -> Vec<f64> {
         let law = OneOverE::new(lambda, E_REF, G);
         let p = Problem::new(

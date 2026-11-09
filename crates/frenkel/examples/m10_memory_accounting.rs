@@ -41,7 +41,7 @@ use frenkel::parameter::Parameter;
 use frenkel::percolation;
 
 mod m10_common;
-use m10_common::{hot_spot, law, peak_rss_mib, Ramp, Rising, A0, SEED, T_REF};
+use m10_common::{hot_spot, law, peak_rss_mib, ramp, rising, A0, SEED, T_REF};
 
 /// Blocks of at least this many bytes are tracked individually.
 const BIG: usize = 1 << 20;
@@ -179,7 +179,7 @@ fn main() {
             .with_field(6.0e8)
             .with_current_density(1.0),
     );
-    let rising = Rising { cells };
+    let rising = rising(cells);
     let temps = if kind.starts_with("hazards") || kind == "percell-tc" {
         hot_spot(&l)
     } else {
@@ -188,7 +188,7 @@ fn main() {
     let stress: &dyn Stress = match kind.as_str() {
         "timechange" | "hazards" => &constant,
         "nrm" | "hazards-fb" => &rising,
-        "percell-tc" => &Ramp,
+        "percell-tc" => &ramp(),
         "percolation" => &constant,
         other => panic!("unknown PATH {other}"),
     };
