@@ -20,7 +20,7 @@ mod common;
 
 use common::{lattice_with, p};
 use frenkel::integrator::{run, ConstantStress, Path, Problem, Stress};
-use frenkel::integrator_validation::thermochemical;
+use frenkel::integrator_validation::{thermochemical, FieldFeedback};
 use frenkel::kinetics::power_law::PowerLaw;
 use frenkel::kinetics::{Drive, GenerationRate};
 use frenkel::lattice::NeighbourRule;
@@ -182,33 +182,15 @@ fn per_cell_time_change_path_is_bit_identical_on_1_2_and_8_threads() {
     }
 }
 
-/// `E = 6e8 V/m (1 + n / 4K)`, `J = 1 A/m^2`: the field rises with the
-/// defect count.
-struct FieldFeedback;
-
-impl Stress for FieldFeedback {
-    fn drive(&self, _t: f64, n: u32) -> Drive {
-        let cells = f64::from(SIDE * SIDE * SIDE);
-        Drive::new(400.0)
-            .with_field(6.0e8 * (1.0 + f64::from(n) / (4.0 * cells)))
-            .with_current_density(1.0)
-    }
-    fn is_state_dependent(&self) -> bool {
-        true
-    }
-    fn is_piecewise_constant(&self) -> bool {
-        true
-    }
-}
-
 fn feedback_workload(delta: f64, seed: u64) -> Vec<f64> {
     let law = thermochemical();
     let temps = temperatures(1.0e-7);
+    let stress = FieldFeedback::new(SIDE * SIDE * SIDE, 6.0e8, 1.5e8);
     let p = Problem::new(
         lattice_with(A0, SIDE, SIDE),
         NeighbourRule::Face,
         &law,
-        &FieldFeedback,
+        &stress,
     )
     .unwrap()
     .with_temperatures(&temps)

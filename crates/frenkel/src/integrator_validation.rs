@@ -190,6 +190,121 @@ impl Stress for Rising {
     }
 }
 
+/// A state-dependent field stress: both the field and the current density
+/// rise linearly with the defect fraction `x = n / K`,
+/// `E = e0 + e_slope x` V/m and `J = j0 + j_slope x` A/m², at one
+/// temperature. Piecewise constant, so the next-reaction paths apply.
+#[derive(Debug, Clone, Copy)]
+pub struct FieldFeedback {
+    /// Cell count `K`.
+    pub cells: u32,
+    /// Temperature (K).
+    pub temperature: f64,
+    /// Field (V/m) at zero defects.
+    pub e0: f64,
+    /// Rise of the field (V/m) from zero to all cells defective.
+    pub e_slope: f64,
+    /// Current density (A/m²) at zero defects.
+    pub j0: f64,
+    /// Rise of the current density (A/m²) from zero to all cells defective.
+    pub j_slope: f64,
+}
+
+impl FieldFeedback {
+    /// The field `e0 + e_slope n / K` at `T_REF` and a constant 1 A/m².
+    #[must_use]
+    pub fn new(cells: u32, e0: f64, e_slope: f64) -> Self {
+        Self {
+            cells,
+            temperature: T_REF,
+            e0,
+            e_slope,
+            j0: 1.0,
+            j_slope: 0.0,
+        }
+    }
+}
+
+impl Stress for FieldFeedback {
+    fn drive(&self, _t: f64, n: u32) -> Drive {
+        let x = f64::from(n) / f64::from(self.cells);
+        Drive::new(self.temperature)
+            .with_field(self.e0 + self.e_slope * x)
+            .with_current_density(self.j0 + self.j_slope * x)
+    }
+    fn is_state_dependent(&self) -> bool {
+        true
+    }
+    fn is_piecewise_constant(&self) -> bool {
+        true
+    }
+}
+
+/// A linear field ramp `E(t) = e0 + slope t` at one temperature, with an
+/// optional constant current density. Not piecewise constant.
+#[derive(Debug, Clone, Copy)]
+pub struct FieldRamp {
+    /// Temperature (K).
+    pub temperature: f64,
+    /// Field (V/m) at `t = 0`.
+    pub e0: f64,
+    /// Rise of the field (V/m per second).
+    pub slope: f64,
+    /// Constant current density (A/m²), if the case reads one.
+    pub j: Option<f64>,
+}
+
+impl FieldRamp {
+    /// `E(t) = e0 + slope t` at `T_REF`, with no current density.
+    #[must_use]
+    pub fn new(e0: f64, slope: f64) -> Self {
+        Self {
+            temperature: T_REF,
+            e0,
+            slope,
+            j: None,
+        }
+    }
+}
+
+impl Stress for FieldRamp {
+    fn drive(&self, t: f64, _: u32) -> Drive {
+        let d = Drive::new(self.temperature).with_field(self.e0 + self.slope * t);
+        self.j.map_or(d, |j| d.with_current_density(j))
+    }
+    fn is_piecewise_constant(&self) -> bool {
+        false
+    }
+}
+
+/// Constant drive `a` until `at`, then `b`: a piecewise-constant stress with
+/// one breakpoint.
+#[derive(Debug, Clone, Copy)]
+pub struct Step {
+    /// The drive before `at`.
+    pub a: Drive,
+    /// The drive from `at` on.
+    pub b: Drive,
+    /// The breakpoint (s).
+    pub at: [f64; 1],
+}
+
+impl Stress for Step {
+    fn drive(&self, t: f64, _: u32) -> Drive {
+        if t < self.at[0] {
+            self.a
+        } else {
+            self.b
+        }
+    }
+    fn is_piecewise_constant(&self) -> bool {
+        true
+    }
+    fn breakpoints(&self) -> &[f64] {
+        &self.at
+    }
+}
+
 /// A test law: `rate = (E / 1e9 V/m) · shape(T)`, `General` in `T`, with
 /// a monotonicity declaration and a field scaling chosen per test.
 pub struct TestLaw {

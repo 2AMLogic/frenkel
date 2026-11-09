@@ -21,7 +21,9 @@ use common::lattice;
 use frenkel::integrator::{
     run, run_sample_with_events, variate, ConstantStress, Path, Problem, Stress,
 };
-use frenkel::integrator_validation::{exponential_mean_z, E_REF, LAMBDA, ONE_LAYER_Z_CRITICAL};
+use frenkel::integrator_validation::{
+    exponential_mean_z, FieldFeedback, E_REF, LAMBDA, ONE_LAYER_Z_CRITICAL,
+};
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::{Drive, DriveKind, GenerationRate, NamedParameter, Validity};
 use frenkel::lattice::{Lattice, NeighbourRule};
@@ -278,25 +280,6 @@ impl GenerationRate for CurrentDriven {
     }
 }
 
-/// The current rises with the defect count: `J = 1 + 4 n / K` A/m^2.
-struct Feedback {
-    cells: u32,
-}
-
-impl Stress for Feedback {
-    fn drive(&self, _t: f64, defects: u32) -> Drive {
-        Drive::new(300.0)
-            .with_field(E_REF)
-            .with_current_density(1.0 + 4.0 * f64::from(defects) / f64::from(self.cells))
-    }
-    fn is_state_dependent(&self) -> bool {
-        true
-    }
-    fn is_piecewise_constant(&self) -> bool {
-        true
-    }
-}
-
 /// Brute-force Gibson–Bruck reference: every vacant cell keeps an explicit
 /// putative time; after each event every cell is recomputed (rescaled to the
 /// new rate) and the minimum `(time, cell)` is the next event.
@@ -346,8 +329,13 @@ fn brute_force(
 fn next_reaction_matches_brute_force_reference() {
     let l = lattice(4, 3);
     let law = CurrentDriven::new();
-    let s = Feedback {
+    let s = FieldFeedback {
         cells: l.cell_count(),
+        temperature: 300.0,
+        e0: E_REF,
+        e_slope: 0.0,
+        j0: 1.0,
+        j_slope: 4.0,
     };
     let p = Problem::new(l, NeighbourRule::Face, &law, &s).unwrap();
     assert_eq!(p.path(), Path::NextReaction);

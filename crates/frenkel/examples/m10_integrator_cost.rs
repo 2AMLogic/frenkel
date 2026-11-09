@@ -35,7 +35,7 @@ use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::parameter::Parameter;
 
 mod m10_common;
-use m10_common::{hot_spot, law, peak_rss_mib, Ramp, Rising, A0, SEED, T_REF};
+use m10_common::{hot_spot, law, peak_rss_mib, ramp, rising, A0, SEED, T_REF};
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
@@ -66,7 +66,7 @@ fn main() {
             .with_field(6.0e8)
             .with_current_density(1.0),
     );
-    let rising = Rising { cells };
+    let rising = rising(cells);
     let temps = if kind.starts_with("hazards") || kind == "percell-tc" {
         hot_spot(&l)
     } else {
@@ -75,7 +75,7 @@ fn main() {
     let stress: &dyn Stress = match kind {
         "timechange" | "hazards" => &constant,
         "nrm" | "hazards-fb" | "hazards-fb-binned" => &rising,
-        "percell-tc" => &Ramp,
+        "percell-tc" => &ramp(),
         other => panic!("unknown PATH {other}"),
     };
     let mut p = Problem::new(l, NeighbourRule::Face, &law, stress).expect("problem");
