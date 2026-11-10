@@ -39,7 +39,7 @@ use std::fmt::Write as _;
 use crate::dbm_landing::{
     landing_spec, LandingError, LandingGeometry, Outcome, CELL_EDGE, COUNTER, ORIGIN, THIRD,
 };
-use crate::dbm_stats::{Proportion, Z_95};
+use crate::dbm_stats::Proportion;
 use crate::lattice::{Lattice, NeighbourRule};
 use crate::numerics::stencil::{solve, Problem, Settings};
 use crate::parameter::{Parameter, Source};
@@ -418,13 +418,7 @@ pub fn report_block(name: &str) -> Result<Option<String>, LandingError> {
 }
 
 fn wilson(p: Proportion) -> String {
-    let i = p.wilson(Z_95).expect("trials > 0");
-    format!(
-        "{:.3} [{:.3}, {:.3}]",
-        p.estimate().expect("trials > 0"),
-        i.lower,
-        i.upper
-    )
+    p.wilson_cell(3, " ").expect("trials > 0")
 }
 
 /// The Markdown table of the outcomes of a sweep (Wilson 95 % intervals).

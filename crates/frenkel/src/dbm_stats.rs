@@ -342,6 +342,19 @@ impl Proportion {
         Some(Interval { lower, upper })
     }
 
+    /// The estimate and its Wilson interval at [`Z_95`] as report text,
+    /// `"{estimate}{separator}[{lower}, {upper}]"` with `precision` decimals;
+    /// `None` with no trials, so a caller picks its own zero-trial policy.
+    #[must_use]
+    pub fn wilson_cell(&self, precision: usize, separator: &str) -> Option<String> {
+        let estimate = self.estimate()?;
+        let i = self.wilson(Z_95)?;
+        Some(format!(
+            "{estimate:.precision$}{separator}[{:.precision$}, {:.precision$}]",
+            i.lower, i.upper
+        ))
+    }
+
     /// Compares the Wilson half-width at `z` with `requested`.
     ///
     /// # Errors

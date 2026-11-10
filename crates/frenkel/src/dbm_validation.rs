@@ -47,7 +47,7 @@ use crate::dbm_stats::{
     self, contact_statistics, fourfold_harmonic, gyration_dimension, largest_extent,
     local_dimensions, monotone_increase, rms_gyration_dimension, touched, CorrectionExponent,
     DimensionEstimate, FourfoldHarmonic, GyrationCentre, GyrationWindow, LocalDimensions,
-    MonotoneCheck, Proportion, RmsDimension, SizeExtrapolation, StatsError, Z_95,
+    MonotoneCheck, Proportion, RmsDimension, SizeExtrapolation, StatsError,
 };
 use crate::numerics::line_fit;
 use crate::numerics::stencil::{Grid, Settings};
@@ -397,13 +397,7 @@ pub fn run_sweep(case: &SweepCase) -> Result<SweepResult, StatsError> {
 }
 
 fn wilson_cell(p: Proportion) -> String {
-    let i = p.wilson(Z_95).expect("trials > 0");
-    format!(
-        "{:.4} | [{:.4}, {:.4}]",
-        p.estimate().expect("trials > 0"),
-        i.lower,
-        i.upper
-    )
+    p.wilson_cell(4, " | ").expect("trials > 0")
 }
 
 /// The Markdown block of the sweep in the report.

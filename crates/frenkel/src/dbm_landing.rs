@@ -673,13 +673,7 @@ pub fn report_block(name: &str) -> Result<Option<String>, LandingError> {
 }
 
 fn wilson(p: Proportion) -> String {
-    let i = p.wilson(Z_95).expect("trials > 0");
-    format!(
-        "{:.3} [{:.3}, {:.3}]",
-        p.estimate().expect("trials > 0"),
-        i.lower,
-        i.upper
-    )
+    p.wilson_cell(3, " ").expect("trials > 0")
 }
 
 /// The Markdown table of outcome probabilities (Wilson intervals), the

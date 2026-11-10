@@ -71,8 +71,7 @@ use crate::stats::weibull::Interval;
 
 use super::{DefectOrder, Detector, BOTTOM, TOP};
 
-/// Normal quantile for a two-sided 95 % interval \[textbook\].
-const Z_95: f64 = 1.959_963_984_540_054;
+use crate::dbm_stats::Z_95;
 
 /// Fewer survivors than this at some level of some root raises
 /// [`RegimeWarning::SparseLevels`]: the per-level fraction is then a count of
