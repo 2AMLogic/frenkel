@@ -5,7 +5,7 @@
 //! A graded layer is not a new integrator. It is expanded into many thin
 //! uniform [`ConductionLayer`]s, each carrying the value of the three
 //! quantities at its midpoint, and the expansion is handed to
-//! [`crate::fields::solve_stack`] and [`PotentialProfile::new`] like any other
+//! [`crate::fields::solve_stack`] and [`crate::conduction::PotentialProfile::new`] like any other
 //! stack. Two consequences:
 //!
 //! - The field is consistent with the varying permittivity because the stack
