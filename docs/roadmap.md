@@ -290,8 +290,8 @@ probabilities shifting with the bias of the third conductor.
 1, 2 and 8 threads) and both checks are in place, with numbers in
 [`reports/m7-dbm-statistics.md`](reports/m7-dbm-statistics.md). The
 three-conductor sweep meets its monotone criterion; the floating third
-conductor is unavailable, because the lattice stencil has no floating
-constraint. The fractal dimension does **not** yet agree. Against the 2-D
+conductor, unavailable at that point because the lattice stencil had no
+floating constraint, now runs (issue #365, below). The fractal dimension does **not** yet agree. Against the 2-D
 DLA value 1.712 ± 0.002 (Somfai, Ball, DeVita and Sander 2003, [read]; the
 Niemeyer, Pietronero and Wiesmann value stays [abstract]), clusters of up to
 1000 cells give `D = 1.752 ± 0.010`, about 4 standard errors high. Not
@@ -334,8 +334,8 @@ run needs an operator-approved compute budget and is #196; M7 waits on it.
 
 **Status (issue #188): open.** The three-conductor sweep meets its
 criterion. The dimension criterion is restated but not shown to hold, so M7
-stays open until #196 resolves it. The floating third conductor stays
-unavailable, as recorded above.
+stays open until #196 resolves it. The floating third conductor runs
+since #365 (below).
 
 **Status (issue #355): three-conductor landing.** The three-conductor clause
 now has landing statistics on the DBM model with a third conductor at a fixed
@@ -347,8 +347,9 @@ dependence on `eta` is clear in the cost and not in the landing probability at
 the geometries swept, and the leading-order estimate of the design note
 (section 6) does not agree with the observed probabilities (right direction,
 too flat). A film/surrounding permittivity contrast is not expressible (one
-stencil). The floating third conductor still waits on #354 (split off as
-#365); the percolation model is #368. M7 itself stays open (#196).
+stencil). The floating third conductor (issue #365) runs
+through the same sweep, with the zero-net-charge constraint added to
+`numerics::stencil` (`solve_floating`); the percolation model is #368. M7 itself stays open (#196).
 
 ## M8 — Gate stacks and materials
 
@@ -390,7 +391,9 @@ Design decisions are in [`docs/design/m8-stacks.md`](design/m8-stacks.md).
 Material parameter sets (clause b) were open at that point; see issue #283
 below. CLI exposure remains open.
 
-**Status (issue #363): population variation built.** `population` draws per-sample thickness, area, edge enhancement and roughness and an extrinsic sub-population, and reports failure fraction against time by mode (`docs/design/m1-m8-population.md`); stacks are open (#390), mixture fits and per-mode area scaling (#367).
+**Status (issue #363): population variation built.** `population` draws per-sample thickness, area, edge enhancement and roughness and an extrinsic sub-population, and reports failure fraction against time by mode (`docs/design/m1-m8-population.md`); stacks are #390 (below), mixture fits and per-mode area scaling (#367).
+
+**Status (issue #390): stack populations built.** `stack::StackPopulation` runs the `population` draws through the layered weakest link, with per-layer area rounding and failure fractions by mode (`docs/design/m8-stacks.md` section 9).
 
 **Status (issue #283): clause (b) built.** `materials` holds the HfO2, Al2O3 and
 SiN sets as every reported value with its table, figure or page, from Robertson

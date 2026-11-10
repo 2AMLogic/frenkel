@@ -30,6 +30,6 @@ pub mod roots;
 pub mod stencil;
 
 pub use linear::{line_fit, solve_tridiagonal, LineFit};
-pub use ode::{integrate_rk4, rk4_step, OdeError};
+pub use ode::{integrate_rk4, rk4_step, OdeError, MAX_STATE_BYTES};
 pub use quadrature::{GaussLegendre, QuadratureError};
 pub use roots::{bisect, bisect_rel, expand_bracket, saturate_inf, RootError};

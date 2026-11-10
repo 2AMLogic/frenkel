@@ -18,8 +18,8 @@
 //!    monotonically as `V3` moves away from the origin's potential
 //!    ([`crate::dbm_stats::monotone_increase`]).
 //!
-//! The floating third conductor is **not available**: see
-//! [`FLOATING_UNAVAILABLE`].
+//! The floating third conductor is not part of this sweep: it runs in the
+//! landing sweep ([`FLOATING_IN_LANDING`], issue #365).
 //!
 //! **Outcome (issue #64).** The sweep meets its criterion. The full radial
 //! case ([`RADIAL_FULL`]) gives `D = 1.752 +- 0.010` and **fails** the
@@ -78,11 +78,10 @@ pub const D_DLA: f64 = 1.712;
 /// (Somfai et al. 2003, **\[read\]**).
 pub const D_DLA_UNCERTAINTY: f64 = 0.002;
 
-/// Why the floating third conductor cannot be run (issue #64).
-pub const FLOATING_UNAVAILABLE: &str = "unavailable: `dbm::run` solves with \
-`numerics::stencil`, which has no zero-net-charge constraint for a floating \
-conductor; #57 added that constraint to the field-map solve, not to the lattice \
-stencil";
+/// Where the floating third conductor is run (issues #64, #365): the lattice
+/// stencil now has the zero-net-charge constraint
+/// (`numerics::stencil::solve_floating`), used by `dbm_landing`.
+pub const FLOATING_IN_LANDING: &str = "run in the three-conductor landing sweep, not here: see `docs/reports/m7-three-conductor-landing.md` (issue #365)";
 
 /// The cell edge of the validation grids (m). Assumed; the growth and the
 /// statistics do not depend on it (every field scales by `1 / h`).
@@ -439,7 +438,7 @@ pub fn render_sweep(result: &SweepResult) -> String {
     }
     writeln!(
         s,
-        "| floating | - | - | - | - | - | - | - |\n\nFloating third conductor: {FLOATING_UNAVAILABLE}.\n"
+        "| floating | - | - | - | - | - | - | - |\n\nFloating third conductor: {FLOATING_IN_LANDING}.\n"
     )
     .unwrap();
     let z: Vec<String> = result

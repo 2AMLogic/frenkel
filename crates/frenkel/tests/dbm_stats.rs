@@ -5,8 +5,8 @@
 //! - Wilson intervals against the score equation they solve, at 0 and 1,
 //!   and a run count too low for a requested half-width.
 //! - The three-conductor sweep: P(third conductor) rises monotonically as
-//!   `V3` moves away from the origin's potential; the floating row is
-//!   reported unavailable.
+//!   `V3` moves away from the origin's potential; the floating row points
+//!   to the landing sweep (issue #365).
 //! - The reduced radial fractal-dimension case meets the pass criterion
 //!   against the 2-D DLA value at its low power; the full case, which fails
 //!   it, its size analysis (issue #188) and the rim check are `#[ignore]`d
@@ -28,7 +28,7 @@ use frenkel::dbm_stats::{
 use frenkel::dbm_validation::{
     radial_spec, render_radial, render_rim_check, render_size, render_sweep, run_radial,
     run_radial_with_size, run_sweep, sweep_case, three_conductor_spec, RadialCase, RadialResult,
-    SweepResult, D_DLA, FLOATING_UNAVAILABLE, RADIAL_CI, RADIAL_CI_MAX_SE, RADIAL_FULL, RIM_CHECK,
+    SweepResult, D_DLA, FLOATING_IN_LANDING, RADIAL_CI, RADIAL_CI_MAX_SE, RADIAL_FULL, RIM_CHECK,
     SIZE_FULL,
 };
 use frenkel::testing::{
@@ -260,10 +260,10 @@ fn third_conductor_contact_rises_monotonically_with_its_bias() {
 }
 
 #[test]
-fn floating_third_conductor_is_reported_unavailable() {
+fn floating_third_conductor_is_pointed_to_the_landing_sweep() {
     let block = embedded_block(REPORT, "m7-", "m7_dbm_statistics", "sweep");
     assert!(block.contains("| floating |"));
-    assert!(block.contains(FLOATING_UNAVAILABLE));
+    assert!(block.contains(FLOATING_IN_LANDING));
 }
 
 #[test]

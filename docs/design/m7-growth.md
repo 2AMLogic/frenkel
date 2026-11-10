@@ -469,6 +469,101 @@ the one permittivity and that the charges scale with it, and says that a
 contrast between film and surroundings needs a per-region coefficient in the
 stencil (not designed here).
 
+## 7. Landing statistics for the percolation model, and a second path (issue #368)
+
+Two questions that section 6 (first contact of DBM growth) does not answer.
+Each element below is marked **standard** (a textbook construction),
+**modelling choice** (made here, no source read for this project gives it)
+or **[unchecked]** (named after a paper whose full text was not read; nothing
+is taken from it). No rate law from a paper is used.
+
+### 7.1 Percolation with several conductors and a per-cell field
+
+`percolation.rs` draws defects in a uniformly random order and detects a
+cluster joining a top and a bottom layer. The three-conductor geometry of
+section 6 has an origin `O`, a counter electrode `C` and a third conductor
+`T`, none of them a layer. The definition:
+
+- **Conductors are metal (modelling choice).** Their cells are never
+  defective: defects are generated in the oxide cells only. A cell of the
+  oxide lattice is every grid cell outside the three conductors.
+- **Touching (modelling choice).** A defective cell touches conductor `k`
+  when a face neighbour of it is a cell of `k` (the `Face` neighbour rule;
+  the same rule that joins defective cells to each other). A defective
+  cluster touches `k` when any of its cells does.
+- **Outcome (modelling choice).** Defects are added one at a time. The run
+  ends at the first defect after which a defective cluster touches `O` and
+  `T`, `O` and `C`, or `O`, `T` and `C`. The outcome is `T` alone, `C` alone,
+  or both (the same defect closes both chains: the tie of section 6). A
+  cluster that joins `T` to `C` without touching `O` is not an outcome: the
+  stressed origin is the end of the chain, as in the DBM growth. If every
+  oxide cell with a positive weight is defective and no chain exists, the
+  outcome is "neither".
+- **Connectivity (standard).** Incremental union-find (Tarjan 1975,
+  `percolation.rs`) with one node per conductor instead of the two electrode
+  nodes: `Detector::with_conductors`. There is no second detector.
+- **Per-cell field (modelling choice).** The field enters the order of
+  generation, not the geometry. Defect `i` is drawn with probability
+  proportional to the weight `w_i = (E_i / E_max)^eta` among the cells not yet
+  defective, `E_i` the field magnitude at oxide cell `i`. `eta = 0` or a
+  constant field gives `w_i = 1`: the uniform order, so with a uniform field
+  the outcome follows the geometry alone, which is the limit check. The
+  power-law form is the form of the DBM growth weight (section 4), so one
+  exponent serves both models; it is not a rate law of a paper. The E-model
+  (rate exponential in `E`) and the power-law model of the time to
+  breakdown in the literature are **[unchecked]** and are not used; a run with
+  either form is a different weight function, not a different method.
+- **The field `E_i` (standard discretisation).** The Laplace solution of the
+  lattice stencil of section 2 (`numerics::stencil`, coefficient 1, the three
+  conductors pinned at their potentials, no flux through the outer faces,
+  no grown path), differentiated by the central difference over face
+  neighbours, `E = |grad u|`. The field of the *grown* path is not part of
+  it: the percolation model has no growth, so the defects do not feed back
+  on the field. That omission is the main difference from the DBM model.
+- **Draw (standard, modelling choice for the use).** Sequential sampling
+  without replacement with probability proportional to weight, by one
+  uniform variate of `(seed, sample, draw)` descending a binary sum tree
+  (`percolation::WeightedOrder`); no new random-number stream
+  (`docs/architecture.md`). A cell with weight 0 is never drawn.
+
+### 7.2 A second path after a first one
+
+A first DBM path grows from `O` until it touches `T` or `C`. The question is
+whether a later growth from the same grown set reaches the other one.
+
+- **No new growth routine.** The second run is `dbm::run_with` on a spec whose
+  origin conductor is the original origin cells plus the first path's cells
+  (`DbmRecord::grown`), stopping on contact with the other conductor only
+  (`StopSet::Only`). Confirmed by a small run
+  (`tests/landing_percolation_second_path.rs`): the landed conductor is
+  touched at step 0 and does not stop the run, and no second-path cell is a
+  first-path cell.
+- **The rule for the first path's conductivity (modelling choice).** The
+  first path is an *ideal* conductor at `V_O` (the origin's potential). Its
+  contact with the conductor it landed on is **not** a short: that conductor
+  keeps its own potential. A short would put the origin net and the landed
+  conductor at one potential, and with `V_O != V_C` no bias would be left to
+  grow in. The result is therefore the limit of a first path far more
+  conductive than the dielectric.
+- **Finite first path: not expressible.** `Channel::Finite` applies to cells
+  grown by the run; `dbm::run_with` takes no pre-grown set, so a resistive
+  first path would need a new input to the growth loop. It is not added here
+  (the loop is designed once). The report states the result for the ideal
+  rule only; no claim is made for a resistive first path.
+- **Second seed.** The second run uses `derived_seed(seed)` (`mix64` of
+  `seed` xor a constant), because streams carry no purpose field
+  (`crate::rng`, "Keying").
+- **Same event or a pulse.** The model has no time axis, so "a later growth
+  from the same event" and "a growth in a later pulse" are the same
+  construction: a fresh growth with independent draws from the grown set. No
+  difference between the two is modelled.
+
+### 7.3 What the results mean
+
+Observed probabilities are outputs of the lattice models on assumed
+geometries (`docs/data-provenance.md`). No published value is compared with
+them; nothing here is a prediction for a device.
+
 ## Open questions
 
 - Whether the lattice solve needs a multigrid or a Krylov method at the lattice

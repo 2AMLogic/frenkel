@@ -545,7 +545,33 @@ including bit-identity with the CLI at 1, 2 and 8 threads. Rejected:
 re-implementing parsing in the binding; `pythonize` and numpy (new
 dependencies; numpy is a separate decision).
 
+### `frenkel.sweep` (#370)
+
+`frenkel.sweep(spec=None, out_dir=..., threads=None, from_manifest=None)`
+exposes the sweep driver (#364) and returns `(table, manifest)`: the table
+as `{column: list}` (the content of `results.json`, column-major) and the
+manifest as a `dict`. Give exactly one of `spec` (the sweep file as a `dict`
+or TOML `str`; its `base` is read relative to the current directory) and
+`from_manifest` (a path, replayed into `out_dir`). Resume is the driver's:
+runs whose outputs verify are skipped. Anything the CLI exits non-zero on
+(usage errors, an invalid spec, an `out_dir` holding a different sweep,
+failed runs, a replay that differs) is a `RuntimeError` with the CLI's
+message; after failed runs the table and manifest are still in `out_dir`.
+Progress lines are not streamed.
+
+Decision: the binding calls `sweep::plan_from_text` (the body of
+`plan_from_file`, which now delegates to it) and the shared
+`sweep::failure_message` / `sweep::mismatch_message`, so the planner and the
+error texts exist once. Rejected: parsing the sweep file again in
+`frenkel-py`; a temporary sweep file for the `str` form (it would make the
+`base` path depend on a temp directory). Floats round-trip bit for bit
+through `serde_json`'s default parser for the grids tested natively
+(`tests/binding.rs` compares against the CLI's `results.json` and the
+in-memory summaries); the `float_roundtrip` feature was not needed.
+
 Manual check (`maturin` is not provisioned in CI here): in `crates/frenkel-py`,
 `maturin develop`, then
 `python -c "import frenkel; print(frenkel.run(open('../../examples/weibull.toml').read())['summary'])"`
 and compare with `frenkel-cli run ../../examples/weibull.toml`.
+For `sweep`: `maturin develop`, call `frenkel.sweep` on a 2x2 spec and
+compare the table with `results.json` from `frenkel-cli sweep`.
