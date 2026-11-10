@@ -52,7 +52,7 @@ use crate::dbm_landing::{
     base_geometry, first_contact, landing_spec, mirrored_geometry, LandingError, LandingGeometry,
     Outcome, COUNTER, THIRD,
 };
-use crate::dbm_stats::{Proportion, StatsError, Z_95};
+use crate::dbm_stats::{Proportion, StatsError};
 use crate::parameter::{unit, Parameter, Source};
 use crate::rng::{mix64, run_samples};
 use crate::stats::summary::mean_and_standard_error;
@@ -332,10 +332,7 @@ pub fn report_block(name: &str) -> Result<Option<String>, SecondPathError> {
 }
 
 fn wilson(p: Proportion) -> String {
-    match (p.estimate(), p.wilson(Z_95)) {
-        (Some(e), Some(i)) => format!("{e:.3} [{:.3}, {:.3}]", i.lower, i.upper),
-        _ => "n/a".to_string(),
-    }
+    p.wilson_cell(3, " ").unwrap_or_else(|| "n/a".to_string())
 }
 
 fn steps(s: &Second) -> String {
