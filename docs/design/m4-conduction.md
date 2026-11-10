@@ -652,3 +652,35 @@ form for trapped charge). That relation has one owner.
 
 Check: the field relation is derived only in the M3 note (the owner); this
 note refers to it and does not restate the derivation.
+
+## 12. External network of the stress (#346)
+
+A stressed film often shares its supply node with other conducting elements.
+`frenkel::network` adds the smallest model of that: a ladder of nodes fed
+through the source resistance of `SeriesCircuit` (reused, not redefined),
+joined by line segments of resistance `r_seg`, each node carrying one shunt
+(a linear conductance, an ohmic or QPC broken spot from §3, or any intact-film
+leakage law). The delivered voltage at the sample node is the constant drive
+of the integrator.
+
+- **Solve.** Linear lumped (`r_seg = 0`): the closed-form divider. Nonlinear
+  lumped: one scalar `bisect_rel` on `[0, V_src]`. With line resistance: Newton
+  on the node-voltage vector, one tridiagonal solve per step. The Thomas solve
+  lives in `numerics::linear` (the only linear algebra added). Non-convergence
+  is an error.
+- **Largest N.** The segment resistance is fixed, so adding a spot extends the
+  line and the delivered fraction falls monotonically (Rayleigh monotonicity,
+  [textbook]). Doubling then integer bisection finds the largest `N`; a target
+  still met at the caller's bound is refused, not capped.
+- **Checks.** The lumped divider; the discrete ladder's cosh recurrence
+  (≤ 1e-10); the continuous cable solution, approached at second order
+  (observed order in (1.8, 2.2), cell-centred nodes with a half-cell source
+  resistance); `N_max = floor((1/f - 1)/(R_s g))` in the lumped case.
+  Citation mark: the cable equation is [textbook]; no paper was read.
+- **Not included.** The `[circuit]` CLI section and summary fields (shared
+  with the series-element request, M6); the spot-resistance distribution as a
+  function of compliance; transient or capacitive line behaviour; feedback of
+  the sample's own leakage growth during stress. The sample is evaluated at its
+  pre-breakdown state.
+- **Spot resistances** come from a caller list, drawn with the crate's seeded
+  streams; no new random stream is introduced.
