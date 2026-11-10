@@ -275,6 +275,45 @@ stack solver with two sheet charges. A driven third plate gives
 conductor's bias by the field ratio raised to the law's exponent. The map is
 bit-identical on 1, 2 and 8 threads.
 
+### Floating-conductor report, closed forms and a resistive tie (issue #354)
+
+The field-map half of the floating-conductor request was already covered by
+#57 above; no upstream `geode-fem` gap exists, so none is recorded. #354 adds
+three things on top of it, with no second solver:
+
+- `MultiElectrodeMap::floating_reports` returns, per floating conductor, its
+  potential, its row of `C` to each driven conductor and the peak
+  cell-averaged `|E|` in each surrounding gap. A gap is the set of dielectric
+  cells that share a lattice face with the conductor on one side (cells are
+  grouped by the face they touch; `GapField` documents the adjacency).
+- `ResistiveTie` with `MultiElectrodeMap::tie_response`: a floating conductor
+  tied to `V_t` through `R`, with `C_g` to ground. From charge conservation,
+  `C_tot dV/dt = (V_t - V)/R - sum_j C_Fj dV_j/dt` with
+  `C_tot = C_FF + C_g` (Maxwell `C_Fj <= 0`, so the drive couples in as
+  `+|C_Fj| dV_j/dt`; the issue's sign is for the positive coupling
+  capacitance). A piecewise-linear drive integrates exactly, and a step
+  gives `V(t) = V_t + k dV e^(-t/tau)`, `tau = R C_tot`,
+  `k = -C_Fj / C_tot`. No field is re-solved in time: the geometry is fixed
+  and the dielectrics are linear. The RC network is **[textbook]**
+  (derived in the `ResistiveTie` documentation; section number
+  **[unchecked]**). Limit: exactly one floating conductor (several would need
+  the Schur complement of the others), and one time-dependent drive.
+- Closed-form checks of `C` (`tests/floating_capacitance.rs`).
+
+**Measured limit of the staircase cylinder.** Parallel-plate entries match
+`eps0 eps_r A / d` to `1e-8` and `C` is symmetric to `1e-9` (exactly 1-D, so
+only rounding and the `6.8e-10` `eps0` offset remain). A coaxial pair on the
+square lattice (axis along `z`, one layer, natural ends, radii `3k` and `6k`
+cells of size `a0 / k`, relative permittivity 3.9) is compared to
+`2 pi eps0 eps_r L / ln(b / a)` with the area-equivalent radii of the
+staircase (`pi r^2 = N cells x a0^2`). The error at `k = 1, 2, 4` is
+`0.229, 0.106, 0.0505`: first order, each doubling of the resolution halves
+it. A staircase cylinder therefore reaches about 5% at `k = 4`
+(`b / a = 2`, 12 cells across the gap) and no better at this size; the test
+asserts the measured values (with a small margin) and the halving. The
+choice of effective radius is itself an order-one-cell ambiguity, which is
+why a tighter tolerance is not claimed.
+
 ## Gap list
 
 Each gap is an issue on `rjwalters/geode-fem`. No workaround code for any of

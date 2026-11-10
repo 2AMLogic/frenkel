@@ -60,9 +60,9 @@ pub enum StackError {
 
 /// Constant drive for one layer, optionally ending at `end`.
 #[derive(Debug, Clone, Copy)]
-struct LayerStress {
-    drive: Drive,
-    end: f64,
+pub(crate) struct LayerStress {
+    pub(crate) drive: Drive,
+    pub(crate) end: f64,
 }
 
 impl Stress for LayerStress {
