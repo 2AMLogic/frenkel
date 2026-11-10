@@ -30,7 +30,7 @@
 //!
 //! With `dl = ln(F/L)` and `du = ln(U/F)` the log half-widths of the sampling
 //! interval `[L, U]`, and `dp = 1.96 sd_par` that of the parameter part
-//! ([`Z95`] times the standard deviation of `ln F` from
+//! ([`Z_95`] times the standard deviation of `ln F` from
 //! [`crate::stats::uncertainty::propagate`]), the combined interval is
 //!
 //! ```text
@@ -51,6 +51,7 @@
 
 use std::fmt::Write as _;
 
+use crate::dbm_stats::Z_95;
 use crate::parameter::{Parameter, ParameterError, Source};
 use crate::rng::{run_samples, standard_normal, stream, uniform};
 use crate::stats::low_tail::{low_tail_from_fit, IntervalBasis, LowTail, Query};
@@ -62,10 +63,6 @@ use crate::stats::weibull::{fit, Interval, Likelihood, WeibullError, WeibullFit}
 /// Anchor quantile `p_a`. Assumed convention: the lowest decile of the
 /// fitted distribution, which holds `0.1 n` failures.
 pub const DEFAULT_ANCHOR_QUANTILE: f64 = 0.1;
-
-/// Standard normal quantile of a two-sided 95 % interval, `Φ⁻¹(0.975)`
-/// \[textbook\].
-pub const Z95: f64 = 1.959_963_984_540_054;
 
 /// Name of the extension-slope input in a [`Propagation`].
 pub const INPUT_SLOPE: &str = "extension-slope";
@@ -244,7 +241,7 @@ pub fn low_tail_with_uncertainty(
 
     let [l, u] = [base.interval.lower, base.interval.upper];
     let sampling_variance = (l > 0.0 && u > 0.0 && u >= l)
-        .then(|| ((u / l).ln() / (2.0 * Z95)).powi(2))
+        .then(|| ((u / l).ln() / (2.0 * Z_95)).powi(2))
         .filter(|v| v.is_finite());
     let prop = propagate(
         &[s_in, rho_in, t_in],
@@ -264,7 +261,7 @@ pub fn low_tail_with_uncertainty(
     let (a_lo, a_hi) = alternatives.map_or((0.0, 0.0), |r| {
         (log_dist(f, r.low.0), log_dist(r.high.0, f))
     });
-    let dp = Z95 * prop.parameter_sd();
+    let dp = Z_95 * prop.parameter_sd();
 
     let parameter_interval = Interval {
         lower: if dp + a_lo > 0.0 {
@@ -306,7 +303,7 @@ pub fn low_tail_with_uncertainty(
             } else {
                 0.0
             };
-            (r.name, Z95 * r.variance.sqrt() + alt)
+            (r.name, Z_95 * r.variance.sqrt() + alt)
         })
         .filter(|(_, c)| *c > 0.0)
         .fold(None::<(&'static str, f64)>, |best, cur| match best {
