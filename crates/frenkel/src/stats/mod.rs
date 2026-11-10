@@ -11,11 +11,15 @@
 //! - [`low_tail`]: analytic low-percentile failure probability from a Weibull
 //!   fit with area scaling, a profile-likelihood interval, a support flag and
 //!   regime warnings (M1, M11).
+//! - [`projection`]: lifetime projection to a use condition with intervals and the
+//!   spread across rate laws the data cannot reject (M11); report
+//!   `docs/reports/m11-projection.md`.
 //! - [`weibull_coverage`]: coverage study of those bounds on synthetic Type I
 //!   and Type II censored samples (M11); report `docs/reports/m11-coverage.md`.
 
 pub mod low_tail;
 pub mod model_selection;
+pub mod projection;
 pub mod summary;
 pub mod weibull;
 pub mod weibull_coverage;
