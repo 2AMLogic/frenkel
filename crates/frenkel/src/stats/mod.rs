@@ -17,6 +17,9 @@
 //! - [`projection`]: lifetime projection to a use condition with intervals and the
 //!   spread across rate laws the data cannot reject (M11); report
 //!   `docs/reports/m11-projection.md`.
+//! - [`projection_uncertainty`]: declared uncertainty of the temperature factor
+//!   and the target fraction in a lifetime projection, beside the fit interval
+//!   (M11, #405).
 //! - [`uncertainty`]: first-order propagation of declared parameter uncertainty
 //!   into a derived output, split from sampling uncertainty (M11); note
 //!   `docs/design/m11-parameter-uncertainty.md`.
@@ -27,6 +30,7 @@ pub mod low_tail;
 pub mod mixture;
 pub mod model_selection;
 pub mod projection;
+pub mod projection_uncertainty;
 pub mod summary;
 pub mod uncertainty;
 pub mod weibull;
