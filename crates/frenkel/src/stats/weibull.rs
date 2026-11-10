@@ -518,6 +518,50 @@ pub fn fit(samples: &[f64], censored: &[bool]) -> Result<WeibullFit, WeibullErro
     })
 }
 
+/// The censored Weibull log-likelihood of one sample, for callers that
+/// need the likelihood surface itself (for example the joint `(β, η)` region
+/// of [`crate::stats::low_tail`]). Same likelihood as [`fit`], so
+/// `log_likelihood(β̂, η̂)` equals [`WeibullFit::log_likelihood`].
+pub struct Likelihood {
+    data: Data,
+}
+
+impl Likelihood {
+    /// Prepares the likelihood of a sample that may be right-censored.
+    ///
+    /// # Errors
+    ///
+    /// As [`fit`], except that a degenerate sample is accepted: only
+    /// [`WeibullError::LengthMismatch`], [`WeibullError::TooFewSamples`],
+    /// [`WeibullError::InvalidSample`] and [`WeibullError::AllCensored`].
+    pub fn new(samples: &[f64], censored: &[bool]) -> Result<Self, WeibullError> {
+        validate(samples, censored, 2)?;
+        let data = Data::new(samples, censored);
+        if data.r == 0.0 {
+            return Err(WeibullError::AllCensored);
+        }
+        Ok(Self { data })
+    }
+
+    /// `ℓ(β, ln η)`, in the density form of [`WeibullFit::log_likelihood`].
+    #[must_use]
+    pub fn log_likelihood(&self, beta: f64, ln_eta: f64) -> f64 {
+        self.data.loglik(beta, ln_eta)
+    }
+
+    /// `ln η̂(β)`, the maximiser of `ℓ(β, ·)` at fixed `β` (closed form).
+    #[must_use]
+    pub fn ln_eta_given_beta(&self, beta: f64) -> f64 {
+        self.data.ln_eta_given_beta(beta)
+    }
+
+    /// Profile log-likelihood of `β`, `max_η ℓ(β, η)`.
+    #[must_use]
+    pub fn profile_log_likelihood_beta(&self, beta: f64) -> f64 {
+        self.data.profile_loglik_beta(beta)
+    }
+}
+
 /// Profile log-likelihood of `ln η`: `max_β ℓ(β, ln η)`. The `β` score at
 /// fixed `η` is strictly decreasing, so its root is the maximiser; it is
 /// bracketed outward from `t_start = ln β̂`.
