@@ -367,7 +367,85 @@ The method stays opt-in. Making it the default for case (b) changes the
 bits of every existing result on that path and needs its own written
 decision (note section 7).
 
-### Reproducing (#243)
+### Percolation slope: the sparse prefetch landed in the library (issue #334)
+
+Issue #334 ports the #317 `sparse low pfn4` variant into `src/`
+(`frenkel::percolation`, "Detector paths") through the pinned `branches`
+dependency (safe prefetch, `#![forbid(unsafe_code)]` kept), selected by cell
+count. Only the detector half is landed: the swap-table defect order of the
+second pass is **not** (see the question at the end). `m10_percolation_sweep
+-- landed LATERAL LAYERS SAMPLES` times the two paths that `run_sample`
+chooses between, each as a whole sample (order, detector, breakdown path),
+alternating which runs first, and asserts that their results are identical.
+
+**Host.** Intel Xeon (x86_64, 16 vCPUs), Linux, a shared worker: the 1, 5 and
+15 min load averages were 7.0 / 6.7 / 7.2 at the start of pass 1 and 6.7 /
+6.9 / 7.2 at the start of pass 2 for the first batch, and 11.0 / 8.5 / 7.8
+and 12.1 / 8.9 / 7.9 for the second. Not the M3 Ultra of the second pass
+above, so absolute times and the crossover are for this host. `rustc 1.99.0`,
+release build, `RAYON_NUM_THREADS=1`, `nice`, `Face` rule, seed 1, one
+process per size, two passes back to back. Wall clock, no hardware counters.
+Frenkel base `735c852` plus this change. Cells are `pass 1 / pass 2`, whole
+samples, in microseconds per defect.
+
+| Lattice | Cells | Samples | Defects | Library | Prefetch | Prefetch / Library |
+|---|---|---|---|---|---|---|
+| 100 x 100 x 10 | 1.00e5 | 10 | 215 573 | 0.3465 / 0.2988 | 0.4395 / 0.3546 | 1.268 / 1.187 |
+| 316 x 316 x 10 | 9.99e5 | 5 | 902 592 | 0.4102 / 0.3501 | 0.4493 / 0.3835 | 1.095 / 1.095 |
+| 400 x 400 x 10 | 1.60e6 | 8 | 2 204 930 | 0.3711 / 0.4085 | 0.4123 / 0.4451 | 1.111 / 1.090 |
+| 560 x 560 x 10 | 3.14e6 | 6 | 3 089 434 | 0.5375 / 0.4639 | 0.4496 / 0.4498 | 0.837 / 0.970 |
+| 750 x 750 x 10 | 5.63e6 | 4 | 3 793 057 | 0.5315 / 0.5837 | 0.4815 / 0.5580 | 0.906 / 0.956 |
+| 866 x 866 x 10 | 7.50e6 | 4 | 4 857 168 | 0.5655 / 0.5986 | 0.5158 / 0.5419 | 0.912 / 0.905 |
+| 1000 x 1000 x 10 | 1.00e7 | 3 | 4 731 980 | 0.6073 / 0.5901 | 0.5483 / 0.5066 | 0.903 / 0.859 |
+| 1000 x 1000 x 20 | 2.00e7 | 3 | 14 528 026 | 1.0179 / 0.8946 | 0.7591 / 0.6993 | 0.746 / 0.782 |
+| 1000 x 1000 x 30 | 3.00e7 | 2 | 16 001 001 | 1.0279 / 1.0333 | 0.7391 / 0.6966 | 0.719 / 0.674 |
+| 1000 x 1000 x 47 | 4.70e7 | 2 | 26 603 933 | 1.0997 / 1.0494 | 0.7658 / 0.7574 | 0.696 / 0.722 |
+
+(The defect totals at 1e5, 1e6, 1e7 and 4.7e7 cells equal those of the
+sections above.)
+
+**Crossover.** The prefetch path is 9 to 27 % slower up to 1.6e6 cells, ahead
+at 3.1e6 cells in both passes (0.837 and 0.970, the second inside the noise),
+and 4 to 16 % faster from 5.6e6 cells up. `PREFETCH_MIN_CELLS` is
+**4 000 000**: above the last size where it lost, inside the range where the
+first pass already won. Below it `run_sample` runs exactly the code it ran
+before, so no size is slower than the current library. This is one
+loaded host with two passes (pass-to-pass scatter at 1e5 cells is 16 %); the
+constant is a measured default, deterministic in the lattice, and a different
+cache hierarchy (the M3 Ultra measured a crossover between 1e7 and 4.7e7
+cells for the bench variant, without the order and path in the sum) may want
+another value. It is not a tested threshold.
+
+**Slope, 1e5 to 4.7e7 cells** (`1 + ln(cost ratio) / ln 617.05`, whole
+samples):
+
+| Quantity | Pass 1 | Pass 2 |
+|---|---|---|
+| library path at every size | 1.180 | 1.196 |
+| landed (library below 4e6 cells, prefetch above) | **1.123** | **1.145** |
+| prefetch path at every size (not landed) | 1.086 | 1.118 |
+
+The landed slope is outside 1.00 +/- 0.05, **so roadmap clause (a) stays
+open**, and its text is not edited. It is not comparable with the 1.08 of the
+second pass above: that figure was the cheapest pair on a different host, a
+replay without the breakdown path, and it needed the prefetched swap-table
+order, which is not landed.
+
+**Codegen.** `objdump -d` of the release example on x86_64 shows `prefetcht0`
+(16 in the binary; three inside `run_sample_on`, the defect's bucket and its
+neighbours' buckets in the look-ahead). No aarch64 host was available in this
+session, so `prfm pldl1keep` is **not** verified here: on aarch64 the
+expected instruction is that of `branches` 0.5.1's `asm!` path (read in the
+dependency review in `CONTRIBUTING.md`), but a no-op fallback would silently
+remove the speedup, so check it on an aarch64 host:
+`objdump -d target/release/examples/m10_percolation_sweep | grep -c prfm`.
+
+**Question for the operator.** The 1.08 of the second pass also needed the
+open-addressing swap-table defect order (`2k` slots up front, 256 MiB at 4.7e7
+cells; a growable table was not measured). It is not landed. Land it as well
+(the memory trade), or stop at the detector slope above?
+
+## Reproducing (#243)
 
 ```text
 CARGO_TARGET_DIR=... cargo build --release -p frenkel --example m10_integrator_cost
@@ -1000,6 +1078,7 @@ for s in "100 10 20" "316 10 10" "1000 10 5" "1000 20 3" "1000 47 3"; do
   target/release/examples/m10_percolation_sweep sweep $s; done
 target/release/examples/m10_percolation_sweep variants 1000 47 2    # issue #317, column names on stderr; likewise 100 10 10, 316 10 5, 1000 10 3
 target/release/examples/m10_percolation_sweep sparse 1000 47 2      # issue #317 second pass; likewise 100 10 10, 316 10 5, 1000 10 3
+target/release/examples/m10_percolation_sweep landed 1000 47 2     # issue #334; likewise 100 10 10, 316 10 5, 1000 10 3, 1000 20 3, 560 10 6, 750 10 4
 target/release/examples/m10_percolation_sweep breakdown 1000 47 2   # issue #260; likewise 100 10 10, 316 10 5, 1000 10 3
 target/release/examples/m10_percolation_sweep threshold 2000 32 64 128 256 512 1024
 target/release/examples/m10_integrator_cost timechange 1000 47 1   # likewise nrm, hazards

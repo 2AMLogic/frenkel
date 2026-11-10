@@ -120,6 +120,19 @@ These take effect as the code arrives (milestone M0 in `docs/roadmap.md`):
   (file-level copyleft, unmodified, no file enters this tree). It expires
   when geode-fem#1365 lands and the pin moves; the decision is in
   `docs/design/m3-fields.md`.
+- **`branches` 0.5.1 (MIT, no dependencies, one maintainer), pinned `=0.5.1`,
+  for the CPU prefetch instruction only.** It keeps the library
+  `#![forbid(unsafe_code)]`. Reviewed against the crates.io source: its
+  `prefetch_read_data::<T, LOCALITY>(addr)` is a safe, `#[inline(always)]`
+  function; on stable it uses `core::arch::asm!` with `options(nostack,
+  readonly, preserves_flags)` for `prefetcht0` (x86_64) and `prfm pldl1keep`
+  (aarch64), which never fault, so the safe signature is sound for any
+  address; other targets compile to a no-op, which never changes a result.
+  Its `build.rs` only runs `rustc -vV` to set version cfgs. The nightly
+  `core::intrinsics` path is not reached (stable toolchain pin). Only
+  `frenkel::mem::prefetch_read` calls it, on a reference; `clippy.toml` bans
+  its branch hints, `assume` and `prefetch_write_data`. Any version bump means
+  re-reading the assembly. Decision: operator ruling of 2026-11-08 on #334.
 - **Reproducibility is a feature.** Every random draw comes from a
   counter-based stream keyed on (seed, index), so a run gives the same bits on
   1 thread or 64.

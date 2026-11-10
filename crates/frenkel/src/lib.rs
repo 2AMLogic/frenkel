@@ -21,6 +21,7 @@ pub mod integrator_validation;
 pub mod kinetics;
 pub mod lattice;
 pub mod materials;
+mod mem;
 pub mod numerics;
 pub mod parameter;
 pub mod percolation;

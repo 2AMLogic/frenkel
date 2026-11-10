@@ -39,6 +39,33 @@
 //! the first defect breaks down. The union-find is sparse (a map from cell to
 //! node), like the shuffle.
 //!
+//! # Detector paths
+//!
+//! [`run_sample`] picks one of two detectors by the lattice's cell count
+//! alone ([`detector_path`], [`PREFETCH_MIN_CELLS`] = 4e6), so the choice is a
+//! function of the inputs and never of timing or the host. Both give
+//! bit-identical results (tested), because the prefetch path is the same
+//! algorithm: the same node ids, union by size and path halving, and the same
+//! [`Detector::breakdown_path`] search.
+//!
+//! - [`DetectorPath::Library`] is [`Detector`]: a `HashMap` node map.
+//! - [`DetectorPath::Prefetch`] keeps the same sparse memory contract (its
+//!   map grows with the defects drawn, never with the lattice) on open
+//!   addressing with the low bits of the cell index as the bucket, so the
+//!   bucket address is known. The defect order is drawn [`LOOKAHEAD`] = 4
+//!   defects early, and the buckets of that defect and of its neighbours are
+//!   prefetched (`crate::mem::prefetch_read`, a hint that cannot change a
+//!   result). It is bench experiment `pfn4` of `docs/reports/m10-baseline.md`
+//!   (issue #317), ported by issue #334; the open-addressing map alone is no
+//!   faster than the library's, only the prefetch it enables is.
+//!
+//! The crossover was measured with `m10_percolation_sweep -- landed` (release,
+//! one thread, whole samples, two passes; `docs/reports/m10-baseline.md`):
+//! the prefetch path is slower up to 1.6e6 cells and faster from 3.1e6 cells
+//! up on the measuring host, so the gate is set at 4e6. The crossover depends
+//! on the host's caches; the constant is a measured default, not a physical
+//! quantity.
+//!
 //! # Breakdown path
 //!
 //! After breakdown, [`Detector::breakdown_path`] returns one shortest chain of
@@ -349,39 +376,52 @@ impl Detector {
         if !self.broken {
             return None;
         }
-        let mut sources: Vec<u32> = self
-            .cells
-            .iter()
-            .copied()
-            .filter(|&c| self.lattice.touches_top(c))
-            .collect();
-        sources.sort_unstable();
-        let mut prev: CellMap<Option<u32>> = CellMap::default();
-        let mut queue = VecDeque::new();
-        for s in sources {
-            prev.insert(s, None);
-            queue.push_back(s);
-        }
-        while let Some(c) = queue.pop_front() {
-            if self.lattice.touches_bottom(c) {
-                let mut path = vec![c];
-                let mut at = c;
-                while let Some(p) = prev[&at] {
-                    path.push(p);
-                    at = p;
-                }
-                path.reverse();
-                return Some(path);
-            }
-            for nb in self.lattice.neighbours(c, self.rule) {
-                if self.is_defective(nb) && !prev.contains_key(&nb) {
-                    prev.insert(nb, Some(c));
-                    queue.push_back(nb);
-                }
-            }
-        }
-        unreachable!("union-find reports breakdown but no spanning path was found")
+        Some(shortest_path(&self.lattice, self.rule, &self.cells, |c| {
+            self.is_defective(c)
+        }))
     }
+}
+
+/// The breadth-first shortest path of [`Detector::breakdown_path`], over the
+/// defective `cells` (with `is_defective` their membership test). Shared by
+/// both detector paths, so the path is the same function of the defect set.
+fn shortest_path(
+    lattice: &Lattice,
+    rule: NeighbourRule,
+    cells: &[u32],
+    is_defective: impl Fn(u32) -> bool,
+) -> Vec<u32> {
+    let mut sources: Vec<u32> = cells
+        .iter()
+        .copied()
+        .filter(|&c| lattice.touches_top(c))
+        .collect();
+    sources.sort_unstable();
+    let mut prev: CellMap<Option<u32>> = CellMap::default();
+    let mut queue = VecDeque::new();
+    for s in sources {
+        prev.insert(s, None);
+        queue.push_back(s);
+    }
+    while let Some(c) = queue.pop_front() {
+        if lattice.touches_bottom(c) {
+            let mut path = vec![c];
+            let mut at = c;
+            while let Some(p) = prev[&at] {
+                path.push(p);
+                at = p;
+            }
+            path.reverse();
+            return path;
+        }
+        for nb in lattice.neighbours(c, rule) {
+            if is_defective(nb) && !prev.contains_key(&nb) {
+                prev.insert(nb, Some(c));
+                queue.push_back(nb);
+            }
+        }
+    }
+    unreachable!("union-find reports breakdown but no spanning path was found")
 }
 
 /// The breakdown of one Monte Carlo sample.
@@ -399,29 +439,284 @@ pub struct SampleResult {
     pub path: Vec<u32>,
 }
 
-/// Runs sample `sample` of the run `seed`: draws defects in [`DefectOrder`]
-/// until breakdown. Every lattice breaks down at the latest when all cells
-/// are defective.
+/// Which detector [`run_sample`] uses. Both give bit-identical results; they
+/// differ only in speed and constant memory. See the module documentation,
+/// "Detector paths".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetectorPath {
+    /// [`Detector`]: a `HashMap` node map, no look-ahead.
+    Library,
+    /// A sparse open-addressing node map whose buckets are prefetched
+    /// [`LOOKAHEAD`] defects ahead along the defect order.
+    Prefetch,
+}
+
+/// The smallest lattice, in cells, on which [`run_sample`] uses
+/// [`DetectorPath::Prefetch`]. A function of the lattice alone, so a result
+/// never depends on timing or the host. Measured on one host, see "Detector
+/// paths" in the module documentation: the prefetch path was 9 to 27 % slower
+/// at 1e5 to 1.6e6 cells and 3 to 16 % faster from 3.1e6 cells up.
+pub const PREFETCH_MIN_CELLS: u32 = 4_000_000;
+
+/// How many defects ahead the prefetch path prefetches (`pf4` in
+/// `docs/reports/m10-baseline.md`; 4, 16 and 64 differ by about the
+/// pass-to-pass scatter).
+pub const LOOKAHEAD: usize = 4;
+
+/// The path [`run_sample`] takes on `lattice`: [`DetectorPath::Prefetch`] from
+/// [`PREFETCH_MIN_CELLS`] cells up, else [`DetectorPath::Library`]. The gate is
+/// on the cell count, which is an input, not on the defect count at
+/// breakdown, which is an outcome.
+#[must_use]
+pub fn detector_path(lattice: &Lattice) -> DetectorPath {
+    if lattice.cell_count() >= PREFETCH_MIN_CELLS {
+        DetectorPath::Prefetch
+    } else {
+        DetectorPath::Library
+    }
+}
+
+/// Sparse cell -> node-id map on open addressing with linear probing, so that
+/// the bucket of a key is known and can be prefetched (the `hashbrown`-based
+/// map of [`Detector`] hides it). The bucket is the low bits of the cell index
+/// (`cell mod capacity`): defects are a uniformly random subset of the cells,
+/// so the buckets stay evenly loaded, and the `x` neighbours of a cell fall in
+/// adjacent buckets. Starts at 16 buckets and doubles, rehashing, whenever an
+/// insert would take the load factor above 1/2, so its size follows the
+/// defects drawn, not the lattice. `u32::MAX` marks an empty bucket (a cell
+/// index is below `u32::MAX - 1`). Only lookups and inserts of absent keys.
+#[derive(Debug, Clone)]
+struct NodeTable {
+    /// `[cell, node id]`, interleaved so a probe touches one cache line.
+    e: Vec<[u32; 2]>,
+    mask: usize,
+    len: usize,
+}
+
+impl NodeTable {
+    const EMPTY: u32 = u32::MAX;
+
+    fn new() -> Self {
+        Self::with_capacity(16)
+    }
+
+    fn with_capacity(cap: usize) -> Self {
+        Self {
+            e: vec![[Self::EMPTY, 0]; cap],
+            mask: cap - 1,
+            len: 0,
+        }
+    }
+
+    #[inline(always)]
+    const fn home(&self, key: u32) -> usize {
+        key as usize & self.mask
+    }
+
+    #[inline(always)]
+    fn prefetch(&self, key: u32) {
+        crate::mem::prefetch_read(&self.e[self.home(key)]);
+    }
+
+    #[inline(always)]
+    fn get(&self, key: u32) -> Option<u32> {
+        let mut i = self.home(key);
+        loop {
+            let [k, v] = self.e[i];
+            if k == key {
+                return Some(v);
+            }
+            if k == Self::EMPTY {
+                return None;
+            }
+            i = (i + 1) & self.mask;
+        }
+    }
+
+    /// Inserts a key that is not present.
+    fn insert_new(&mut self, key: u32, val: u32) {
+        if 2 * (self.len + 1) > self.e.len() {
+            let mut bigger = Self::with_capacity(2 * self.e.len());
+            for &[k, v] in &self.e {
+                if k != Self::EMPTY {
+                    bigger.insert_new(k, v);
+                }
+            }
+            *self = bigger;
+        }
+        let mut i = self.home(key);
+        while self.e[i][0] != Self::EMPTY {
+            i = (i + 1) & self.mask;
+        }
+        self.e[i] = [key, val];
+        self.len += 1;
+    }
+}
+
+/// [`Detector`]'s algorithm on a [`NodeTable`], with `parent` and `size`
+/// interleaved, for [`DetectorPath::Prefetch`]. Node ids, union by size (ties
+/// to the first root) and path halving are the same, so it breaks down at the
+/// same defect, and its path is computed by the same [`shortest_path`].
+struct PrefetchDetector {
+    lattice: Lattice,
+    rule: NeighbourRule,
+    node: NodeTable,
+    /// `[parent, size]` per node (nodes 0 and 1 are the electrodes).
+    e: Vec<[u32; 2]>,
+    cells: Vec<u32>,
+}
+
+impl PrefetchDetector {
+    fn new(lattice: Lattice, rule: NeighbourRule) -> Self {
+        Self {
+            lattice,
+            rule,
+            node: NodeTable::new(),
+            e: vec![[TOP, 1], [BOTTOM, 1]],
+            cells: Vec::new(),
+        }
+    }
+
+    fn find(&mut self, mut x: u32) -> u32 {
+        // Path halving.
+        while self.e[x as usize][0] != x {
+            let grandparent = self.e[self.e[x as usize][0] as usize][0];
+            self.e[x as usize][0] = grandparent;
+            x = grandparent;
+        }
+        x
+    }
+
+    fn union(&mut self, a: u32, b: u32) {
+        let (ra, rb) = (self.find(a), self.find(b));
+        if ra == rb {
+            return;
+        }
+        let (big, small) = if self.e[ra as usize][1] >= self.e[rb as usize][1] {
+            (ra, rb)
+        } else {
+            (rb, ra)
+        };
+        self.e[small as usize][0] = big;
+        self.e[big as usize][1] += self.e[small as usize][1];
+    }
+
+    /// Prefetches the buckets that adding `cell` will probe.
+    fn prefetch_for(&self, cell: u32) {
+        self.node.prefetch(cell);
+        for nb in self.lattice.neighbours(cell, self.rule) {
+            self.node.prefetch(nb);
+        }
+    }
+
+    /// [`Detector::add`] for a cell not yet defective (a [`DefectOrder`]
+    /// never repeats a cell); returns whether the lattice has broken down.
+    fn add_new(&mut self, cell: u32) -> bool {
+        let id = u32::try_from(self.e.len()).expect("node count fits u32");
+        self.e.push([id, 1]);
+        self.node.insert_new(cell, id);
+        self.cells.push(cell);
+        if self.lattice.touches_top(cell) {
+            self.union(id, TOP);
+        }
+        if self.lattice.touches_bottom(cell) {
+            self.union(id, BOTTOM);
+        }
+        let lattice = self.lattice;
+        for nb in lattice.neighbours(cell, self.rule) {
+            if let Some(other) = self.node.get(nb) {
+                self.union(id, other);
+            }
+        }
+        self.find(TOP) == self.find(BOTTOM)
+    }
+}
+
+/// Runs sample `sample` of the run `seed` on the path chosen by
+/// [`detector_path`]: draws defects in [`DefectOrder`] until breakdown. Every
+/// lattice breaks down at the latest when all cells are defective.
 #[must_use]
 pub fn run_sample(lattice: &Lattice, rule: NeighbourRule, seed: u64, sample: u32) -> SampleResult {
+    run_sample_on(lattice, rule, seed, sample, detector_path(lattice))
+}
+
+/// [`run_sample`] on a chosen [`DetectorPath`]. The result is bit-identical on
+/// either path (tested in `crates/frenkel/tests/percolation_determinism.rs`);
+/// this exists to test and to time each path.
+#[must_use]
+pub fn run_sample_on(
+    lattice: &Lattice,
+    rule: NeighbourRule,
+    seed: u64,
+    sample: u32,
+    path: DetectorPath,
+) -> SampleResult {
+    let order = DefectOrder::new(seed, sample, lattice.cell_count());
+    let (defects, last_defect, path) = match path {
+        DetectorPath::Library => run_library(lattice, rule, order),
+        DetectorPath::Prefetch => run_prefetch(lattice, rule, order),
+    };
+    SampleResult {
+        sample,
+        defects,
+        n_bd: f64::from(defects) / lattice.volume(),
+        last_defect,
+        path,
+    }
+}
+
+fn run_library(lattice: &Lattice, rule: NeighbourRule, order: DefectOrder) -> (u32, u32, Vec<u32>) {
     let mut detector = Detector::new(*lattice, rule);
     let mut last_defect = None;
-    for cell in DefectOrder::new(seed, sample, lattice.cell_count()) {
+    for cell in order {
         last_defect = Some(cell);
         if detector.add(cell) {
             break;
         }
     }
-    let defects = detector.defect_count();
-    SampleResult {
-        sample,
-        defects,
-        n_bd: f64::from(defects) / lattice.volume(),
-        last_defect: last_defect.expect("a lattice has at least one cell"),
-        path: detector
+    (
+        detector.defect_count(),
+        last_defect.expect("a lattice has at least one cell"),
+        detector
             .breakdown_path()
             .expect("a fully defective lattice is broken down"),
+    )
+}
+
+/// The look-ahead only draws the order earlier: [`DefectOrder`] is a pure
+/// function of `(seed, sample, i)`, so pulling [`LOOKAHEAD`] draws early (and
+/// dropping the unused ones at breakdown) changes no value.
+fn run_prefetch(
+    lattice: &Lattice,
+    rule: NeighbourRule,
+    mut order: DefectOrder,
+) -> (u32, u32, Vec<u32>) {
+    let mut detector = PrefetchDetector::new(*lattice, rule);
+    // Cells i ..= i + LOOKAHEAD of the order, the current one first.
+    let mut window: VecDeque<u32> = order.by_ref().take(LOOKAHEAD).collect();
+    let mut last_defect = None;
+    loop {
+        if let Some(next) = order.next() {
+            detector.prefetch_for(next);
+            window.push_back(next);
+        }
+        let Some(cell) = window.pop_front() else {
+            break;
+        };
+        last_defect = Some(cell);
+        if detector.add_new(cell) {
+            break;
+        }
     }
+    let defects = u32::try_from(detector.cells.len()).expect("defect count fits u32");
+    let path = shortest_path(&detector.lattice, detector.rule, &detector.cells, |c| {
+        detector.node.get(c).is_some()
+    });
+    (
+        defects,
+        last_defect.expect("a lattice has at least one cell"),
+        path,
+    )
 }
 
 /// Why [`run`] refused a run.
@@ -469,7 +764,7 @@ pub fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::DefectOrder;
+    use super::{DefectOrder, NodeTable};
 
     #[test]
     fn swap_storage_stays_sparse() {
@@ -478,5 +773,21 @@ mod tests {
             order.next().unwrap();
         }
         assert!(order.swaps.len() <= 1000);
+    }
+
+    #[test]
+    fn node_table_stays_sparse_and_finds_keys() {
+        // Keys spread over the whole u32 range, as on a lattice at the cell
+        // cap: the table is sized by the keys inserted, never by their range.
+        let key = |i: u32| i.wrapping_mul(2_654_435_761) % (u32::MAX - 1);
+        let mut t = NodeTable::new();
+        for i in 0..1000 {
+            t.insert_new(key(i), i);
+        }
+        assert!(t.e.len() <= 4096);
+        for i in 0..1000 {
+            assert_eq!(t.get(key(i)), Some(i));
+        }
+        assert_eq!(t.get(key(1000)), None);
     }
 }

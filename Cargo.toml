@@ -29,6 +29,11 @@ publish = false
 # `lindhard::constants` (through `frenkel::constants`) are used.
 lindhard = { git = "https://github.com/2AMLogic/lindhard", rev = "c0eb1da7d6a1f3dfb376c8f761cddd2c91b5ae05" }
 rayon = "1.12.0"
+# Safe wrapper of the CPU prefetch instruction, so the library keeps
+# `#![forbid(unsafe_code)]`. Exact pin: one maintainer, and a bump means
+# re-reading its inline assembly (CONTRIBUTING.md, "Everything else"). Only
+# `frenkel::mem::prefetch_read` calls it; `clippy.toml` bans the rest.
+branches = { version = "=0.5.1", default-features = false, features = ["prefetch"] }
 # Sibling engine, taken by pinned commit (CONTRIBUTING.md, Tier A table, tag
 # v0.9.0; docs/design/m3-fields.md, "Decision"). Change the pin only together
 # with that table row. Only the `assembly::electrostatic` module is used

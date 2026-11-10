@@ -148,6 +148,18 @@ M5 import from it and define no constants of their own; `fields::EPS0` is an
 `f64` alias of `constants::VACUUM_PERMITTIVITY`. The decision and the
 reasons not to keep a second table are in `docs/design/m0-constants.md`.
 
+## Prefetch hints: `branches`, confined to `frenkel::mem`
+
+The library is `#![forbid(unsafe_code)]`, and stable Rust has no safe
+prefetch. `frenkel::mem::prefetch_read(&T)` wraps the safe
+`branches::prefetch_read_data` (pinned `=0.5.1`, reviewed in
+`CONTRIBUTING.md`, "Everything else") and is its only caller, enforced by
+`clippy.toml`. A prefetch is a hint that cannot fault or change a value, so
+it does not touch determinism. Its one user is the large-lattice percolation
+detector (`frenkel::percolation`, "Detector paths"). Rejected: lifting
+`forbid(unsafe_code)` for one module; a demand load as a stand-in (measured
+slower than nothing, `docs/reports/m10-baseline.md`).
+
 ## Parallelism model
 
 - **Unit of parallel work: the Monte Carlo sample.** Samples are independent.

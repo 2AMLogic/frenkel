@@ -47,6 +47,16 @@
 //! cargo run --release --example m10_percolation_sweep -- sparse LATERAL LAYERS SAMPLES [D1,D2,D3]
 //! ```
 //!
+//! `landed` (issue #334) times the two detector paths that
+//! `frenkel::percolation::run_sample` chooses between, each as a whole sample
+//! (order, detector and breakdown path), on one lattice, and asserts that the
+//! results are identical. It is how the crossover `PREFETCH_MIN_CELLS` was
+//! measured.
+//!
+//! ```text
+//! cargo run --release --example m10_percolation_sweep -- landed LATERAL LAYERS SAMPLES
+//! ```
+//!
 //! `threshold` does not use the library: `Lattice` has no 2-D spanning case.
 //! It adds sites to an `L x L` square lattice in random order (Newman and
 //! Ziff, Phys. Rev. Lett. 85, 4104 (2000), arXiv:cond-mat/0005264), joins
@@ -64,7 +74,7 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use frenkel::lattice::{Lattice, NeighbourRule};
-use frenkel::percolation::{run_sample, DefectOrder, Detector};
+use frenkel::percolation::{run_sample, run_sample_on, DefectOrder, Detector, DetectorPath};
 use frenkel::rng::{self, ParticleRng};
 use frenkel::stats::summary::mean_and_standard_error;
 use frenkel::testing::lattice_with;
@@ -996,6 +1006,48 @@ fn sparse(args: &[String]) {
     );
 }
 
+/// `landed` (issue #334): whole-sample cost of `DetectorPath::Library` and
+/// `DetectorPath::Prefetch` in microseconds per defect, asserting identical
+/// results. The two paths alternate within a sample (library first on even
+/// samples, prefetch first on odd) so that neither always runs on a cold or a
+/// warm allocator. Prints one row on stdout.
+fn landed(args: &[String]) {
+    let lateral: u32 = args[0].parse().expect("lateral");
+    let layers: u32 = args[1].parse().expect("layers");
+    let samples: u32 = args[2].parse().expect("samples");
+    let rule = NeighbourRule::Face;
+    let l = lattice(lateral, layers).expect("lattice");
+    let (mut lib, mut pf) = (0.0f64, 0.0f64);
+    let mut defects = 0u64;
+    for s in 0..samples {
+        let time = |path| {
+            let t = Instant::now();
+            let r = run_sample_on(&l, rule, 1, s, path);
+            (t.elapsed().as_secs_f64(), r)
+        };
+        let ((tl, a), (tp, b)) = if s % 2 == 0 {
+            let x = time(DetectorPath::Library);
+            (x, time(DetectorPath::Prefetch))
+        } else {
+            let y = time(DetectorPath::Prefetch);
+            (time(DetectorPath::Library), y)
+        };
+        assert_eq!(a, b, "the two paths must give identical results");
+        lib += tl;
+        pf += tp;
+        defects += u64::from(a.defects);
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let per = |x: f64| x / defects as f64 * 1e6;
+    println!(
+        "| {lateral} x {lateral} x {layers} | {} | {samples} | {defects} | {:.4} | {:.4} | {:.3} |",
+        l.cell_count(),
+        per(lib),
+        per(pf),
+        pf / lib
+    );
+}
+
 /// `variants` (issue #317): bench-local alternatives for the detector's
 /// layout and the defect order, replayed over the library's own order. Each
 /// must break down at the same defect as the library and each order variant
@@ -1287,7 +1339,8 @@ fn main() {
         Some("breakdown") if args.len() >= 4 => breakdown(&args[1..]),
         Some("variants") if args.len() >= 4 => variants(&args[1..]),
         Some("sparse") if args.len() >= 4 => sparse(&args[1..]),
+        Some("landed") if args.len() >= 4 => landed(&args[1..]),
         Some("threshold") if args.len() >= 2 => threshold(&args[1..]),
-        _ => eprintln!("usage: sweep LATERAL LAYERS SAMPLES [rule] | breakdown LATERAL LAYERS SAMPLES | variants LATERAL LAYERS SAMPLES [D1,D2,D3] | sparse LATERAL LAYERS SAMPLES [D1,D2,D3] | threshold RUNS [L ...]"),
+        _ => eprintln!("usage: sweep LATERAL LAYERS SAMPLES [rule] | breakdown LATERAL LAYERS SAMPLES | variants LATERAL LAYERS SAMPLES [D1,D2,D3] | sparse LATERAL LAYERS SAMPLES [D1,D2,D3] | landed LATERAL LAYERS SAMPLES | threshold RUNS [L ...]"),
     }
 }
