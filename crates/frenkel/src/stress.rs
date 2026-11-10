@@ -97,6 +97,7 @@
 //! random numbers, so sharing one across sample threads cannot change a
 //! result (`crates/frenkel/tests/stress_modes.rs` checks 1, 2 and 8 threads).
 
+pub mod capacitive;
 pub mod schedule;
 
 use std::fmt;

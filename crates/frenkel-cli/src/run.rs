@@ -19,6 +19,7 @@ use frenkel::lattice::Lattice;
 use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation;
 use frenkel::stack::{self, Stack, StackError, StackLayer};
+use frenkel::stats::low_tail::{self, IntervalBasis};
 use frenkel::stats::weibull::{self, WeibullFit};
 use frenkel::stress::schedule::{Schedule, ScheduledStress, Segment, Terminal};
 use frenkel::stress::{ConstantVoltage, PulsedStress, VoltageRamp};
@@ -30,8 +31,9 @@ use crate::input::{
     RateLawSection, StackMcSection, StackSection, StressMode, StressSection,
 };
 use crate::output::{
-    Bounds, CircuitSummary, Column, IntegratorSummary, InterfaceField, PercolationSummary, Report,
-    ReportedParameter, SampleTable, StackMcSummary, StackSummary, Summary, WeibullSummary,
+    Bounds, CircuitSummary, Column, IntegratorSummary, InterfaceField, LowTailSummary,
+    PercolationSummary, Report, ReportedParameter, SampleTable, StackMcSummary, StackSummary,
+    Summary, WarningSummary, WeibullSummary,
 };
 
 /// A user number as a library parameter. The library `Source` has no user
@@ -727,6 +729,7 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
     let mut parameters = Vec::new();
     let mut percolation_summary = None;
     let mut weibull_summary_out = None;
+    let mut low_tail_summary_out = None;
     let mut columns: Vec<(Cow<'static, str>, Column)> = Vec::new();
     let mut n_bd: Vec<f64> = Vec::new();
     let mut integrator_summary = None;
@@ -801,6 +804,36 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
                 let fit = weibull::fit(samples, &censored)
                     .map_err(|e| CliError::Run(format!("[weibull]: {e}")))?;
                 weibull_summary_out = Some(weibull_summary(&fit, quantity, "user"));
+                if let Some(l) = &input.low_tail {
+                    let query = low_tail::Query {
+                        time: l.time,
+                        area_ratio: l.area_ratio.unwrap_or(1.0),
+                        t_ox: l.thickness,
+                        layers: l.layers.map(|n| n as usize),
+                    };
+                    let lt = low_tail::low_tail(samples, &censored, &query, IntervalBasis::Profile)
+                        .map_err(|e| CliError::Run(format!("[low_tail]: {e}")))?;
+                    low_tail_summary_out = Some(LowTailSummary {
+                        time: query.time,
+                        area_ratio: query.area_ratio,
+                        probability: lt.probability,
+                        interval_95: Bounds {
+                            lower: lt.interval.lower,
+                            upper: lt.interval.upper,
+                        },
+                        method: lt.method.to_owned(),
+                        effective_samples: lt.effective_samples,
+                        extrapolated: lt.extrapolated,
+                        warnings: lt
+                            .warnings
+                            .iter()
+                            .map(|w| WarningSummary {
+                                code: w.code().to_owned(),
+                                message: w.message().to_owned(),
+                            })
+                            .collect(),
+                    });
+                }
                 #[allow(clippy::cast_possible_truncation)]
                 let index = (0..samples.len() as u32).collect();
                 columns.push(("sample".into(), Column::Index(index)));
@@ -844,6 +877,7 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
             percolation: percolation_summary,
             integrator: integrator_summary,
             weibull: weibull_summary_out,
+            low_tail: low_tail_summary_out,
             stack: stack_summary,
             stack_mc: stack_mc_summary,
             circuit: circuit_summary,
