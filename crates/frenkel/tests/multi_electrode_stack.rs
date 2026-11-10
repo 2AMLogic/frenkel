@@ -426,10 +426,22 @@ fn the_n_conductor_map_is_bit_identical_across_thread_counts() {
     let out = assert_f64_bits_identical_across_threads(|| {
         let map = multi_electrode_map(&spec).unwrap();
         let rates = map.rates(&law, 300.0).unwrap();
+        // The per-floating report (#354) is part of the invariant.
+        let report: Vec<f64> = map
+            .floating_reports()
+            .iter()
+            .flat_map(|r| {
+                std::iter::once(r.potential)
+                    .chain(r.capacitance_to_driven.iter().map(|&(_, c)| c))
+                    .chain(r.gaps.iter().map(|g| g.peak_field))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
         map.potentials()
             .iter()
             .chain(map.charges())
             .copied()
+            .chain(report)
             .chain(
                 map.as_slice()
                     .iter()
