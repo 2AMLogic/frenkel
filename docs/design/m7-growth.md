@@ -408,6 +408,67 @@ Records per run, as in #59: which conductors the path connects, its
 resistance, and the step at which each contact formed. Stopping: contact with
 any conductor, or a step, charge or energy limit.
 
+## 6. Landing on a third conductor: the estimate (issue #355)
+
+The question: a path grows from the origin conductor `O` (potential `V_O`)
+between a counter electrode `C` (`V_C`) and a third conductor `T` (`V_3`).
+Which one does it touch first? The outcome of a run is its **first contact**:
+`T` alone, `C` alone, or both in the same step. Runs stop on the first
+contact (`StopSet::AllButOrigin`), so the touched set of the record is the
+first-contact set. DBM carries no time axis, so no time to contact is
+defined; the cost reported is the step count and the terminal charge
+(section 4, "Terminal charge and energy").
+
+**Estimate (derived here, before the check that uses it is coded).** Take
+the base model of section 4, `p_i = E_i^eta / sum_j E_j^eta`. Idealise the
+first stage of growth as a competition between two channels leaving `O`,
+one towards `T`, one towards `C`. Let `d_k` be the distance from `O` to
+conductor `k` (the nearest pair of cells, in cells) and `Delta V_k =
+|V_O - V_k|`. For a uniform gap the field is exactly `Delta V_k / d_k`, and a
+tip that has not yet grown sees, to leading order, that value in the
+direction of `k`. With the field ratio
+
+`r = (Delta V_3 / d_3) / (Delta V_C / d_C)`
+
+a step goes towards `T` with probability `r^eta / (1 + r^eta)`. Taking that
+as the probability that the path ends on `T`:
+
+`P_3 ~ r^eta / (1 + r^eta)`.
+
+What follows from the formula, without data:
+
+- `r = 1` gives 1/2. In a mirrored geometry with `V_3 = V_C` this is exact
+  by symmetry (`P_3 = P_C`), and it is tested as such.
+- `r > 1` (the third conductor nearer than the counter electrode along the
+  field lines, or at a higher bias) gives `P_3 > 1/2`; `r -> 0` gives
+  `P_3 -> 0`, so a distant third conductor leaves the two-electrode
+  outcome.
+- A larger `eta` sharpens the dependence: `eta -> infinity` is a step at
+  `r = 1`.
+- `eta = 0` (Eden-like, field independent) is **outside** the formula: the
+  weights no longer depend on the field, so the estimate does not apply and
+  is reported as not applicable.
+
+What it neglects, so it is an estimate and **not** a prediction whose
+agreement is claimed: the finite extent and orientation of the conductors,
+the bending of a path that must go sideways to reach `T`, and the feedback
+of growth (a channel that advances raises its own tip field and suppresses
+the other, which moves the observed probability away from 1/2). No closed
+form for the contact probability of the non-linear stochastic process was
+obtained, and no source read for this project gives one. The report
+therefore prints the estimate beside the observed probability and its
+Wilson interval, and says whether the estimate lies inside the interval; a
+disagreement is a result, not a defect to tune away. The estimate cites no source, so it carries no citation mark; the base-model form it starts from stays **[unchecked]** (section 4).
+
+**Permittivity.** `DbmSpec` carries no permittivity per region: the lattice
+stencil is uniform (coefficient 1 for every dielectric cell) and the single
+`DbmOptions::permittivity` only scales the terminal charges, not the growth.
+A sweep over film and surrounding permittivities is therefore not
+expressible on `main`; the report shows that the outcomes do not depend on
+the one permittivity and that the charges scale with it, and says that a
+contrast between film and surroundings needs a per-region coefficient in the
+stencil (not designed here).
+
 ## Open questions
 
 - Whether the lattice solve needs a multigrid or a Krylov method at the lattice
