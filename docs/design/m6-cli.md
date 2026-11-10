@@ -31,14 +31,31 @@ A number is a bare value or `{ value = ..., uncertainty = ... }`.
 | `[weibull].samples` | array of positive numbers | Your data, in the unit of `quantity`. |
 | `[weibull].censored` | array of booleans, same length | `true`: stopped before breakdown. Default none. |
 | `[weibull].quantity` | `t_BD` (s, default), `Q_BD` (C/m^2), `N_BD` (m^-3) | What `samples` are. |
-| `[low_tail].time` | number, s, > 0 | Time at which the failure probability is wanted. |
+| `[low_tail].method` | `weibull-analytic` (default), `multilevel-splitting` | The route (#352, #353). |
+| `[low_tail].time` | number, s, > 0 | `weibull-analytic`, required: time at which the failure probability is wanted. |
 | `[low_tail].area_ratio` | number, > 0, default 1 | `A2/A1`, the device area over the area of the fitted samples (weakest-link scaling). |
 | `[low_tail].thickness` | number, m, > 0, optional | Oxide thickness; only selects the regime warnings. |
 | `[low_tail].layers` | integer, >= 1, optional | Stack layer count; only selects the regime warnings. |
+| `[low_tail].seed` | integer, 0 to 2^63-1 | `multilevel-splitting`, required: random seed. |
+| `[low_tail].defects` | integer, 1 to the cell count | `multilevel-splitting`, required: `k`; the probability is of breakdown within the first `k` defects. |
+| `[low_tail].roots` | integer, >= 2, default 40 | `multilevel-splitting`: independent replicates; the interval comes from their spread. |
+| `[low_tail].particles` | integer, >= 1, default 1000 | `multilevel-splitting`: trajectories per level per replicate. |
+| `[low_tail].levels` | array of integers, optional | `multilevel-splitting`: extent thresholds of the intermediate levels, strictly increasing in `2 .. nz`. Default every extent `2 .. nz`. Empty: one level, which is brute force. |
 
 `[low_tail]` (#352) extrapolates the fit of your own data, so it needs
 `[weibull]` with `samples` and `quantity = "t_BD"` (the default); anything else
 is refused. Method: `docs/weibull-statistics.md`, section 7.
+
+`[low_tail]` with `method = "multilevel-splitting"` (#353) estimates, by
+`frenkel::percolation::splitting`, the probability that the `[lattice]` has
+broken down within its first `defects` defects, at probabilities far below what
+`[percolation]` can sample (validated to 1e-7, `docs/validation/splitting.md`).
+It needs `[lattice]` and takes no `[weibull]`; `time`, `area_ratio`,
+`thickness` and `layers` do not apply to it, and the splitting keys do not
+apply to `weibull-analytic`. It works in defects, not time: the mapping from
+time or stress to `k` is the caller's (through the rate law). It can be
+combined with `[percolation]` (one `[lattice]` serves both). Example:
+`examples/low_tail_splitting.toml`.
 
 `[lattice]` goes together with `[percolation]` or `[integrator]`. A
 `[weibull]` without `samples` fits the `N_BD` of the percolation run; with
@@ -317,18 +334,19 @@ typed is not a calibration the library can vouch for. `out_of_range` lists
 each quantity the library found outside the law's validated range in any
 sample, once, as the library's message.
 
-`summary.json` has a `low_tail` block when `[low_tail]` ran (#352), the one
-shape every low-percentile route reports:
+`summary.json` has a `low_tail` block when `[low_tail]` ran (#352, #353), the
+one shape every low-percentile route reports:
 
 | Key | Meaning |
 |---|---|
-| `time`, `area_ratio` | The question, as run (`area_ratio` 1 when omitted). |
-| `probability` | Failure probability `F(time, A2)`, in `[0, 1]`. |
-| `interval_95` | `{lower, upper}`: the 95 % profile-likelihood interval on `probability`. |
-| `method` | `weibull-analytic` for this route. |
-| `effective_samples` | Samples behind the estimate: the fit's `n` (censored included). |
-| `extrapolated` | `true` when `probability < 1/n`: the value rests on the Weibull form alone. |
-| `warnings` | Array of `{code, message}`; empty when none apply. Codes: `thin-oxide`, `thick-oxide`, `multilayer-stack`, `beta-below-measured`, `beta-above-measured`. |
+| `time`, `area_ratio` | `weibull-analytic` only: the question, as run (`area_ratio` 1 when omitted). Absent for splitting. |
+| `defects`, `roots`, `particles` | `multilevel-splitting` only: `k` and the effort, as run. Absent for the analytic route. |
+| `probability` | Failure probability, in `[0, 1]`: `F(time, A2)`, or `P(N_BD <= defects)`. |
+| `interval_95` | `{lower, upper}`: the 95 % profile-likelihood interval (analytic), or the normal interval of the mean of the replicates (splitting). When no replicate reaches breakdown it is `[0, 1]`: no information. |
+| `method` | `weibull-analytic` or `multilevel-splitting`. |
+| `effective_samples` | Analytic: the fit's `n` (censored included). Splitting: `p (1 - p) / se^2`, the size of the plain binomial sample with the same standard error. |
+| `extrapolated` | Analytic: `true` when `probability < 1/n`, the value rests on the Weibull form alone. Splitting: `true` when some level of some replicate kept fewer than 5 survivors, the target lies beyond the support of the levels. |
+| `warnings` | Array of `{code, message}`; empty when none apply. Codes: `thin-oxide`, `thick-oxide`, `multilayer-stack`, `beta-below-measured`, `beta-above-measured`, `sparse-levels` (splitting). |
 
 `summary.json` carries no per-sample values, so no `t_BD`: a sample that
 never breaks down shows there only as the gap between `broken_down` and
