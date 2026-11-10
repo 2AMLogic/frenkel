@@ -44,12 +44,13 @@ pub(crate) struct Cathode {
 impl Cathode {
     /// The cathode of `profile`, or `None` when the applied voltage is zero.
     ///
-    /// The sign of `V` is that of the potential-energy rise `Σ (u_end -
-    /// u_start)` from `z = 0` to `z = L`, which is `qV`
-    /// ([`PotentialProfile::applied_voltage`] divides the same sum by `q`).
+    /// The sign of `V` is that of the potential-energy rise from `z = 0` to
+    /// `z = L` caused by the applied voltage, which is `qV`
+    /// ([`PotentialProfile::bias_energy`]). The built-in field of unequal
+    /// electrodes is not part of it, so `V = 0` has no cathode.
     pub(crate) fn of(profile: &PotentialProfile) -> Option<Self> {
         let segs = profile.segments();
-        let rise: f64 = segs.iter().map(|s| s.u_end - s.u_start).sum();
+        let rise = profile.bias_energy();
         if rise == 0.0 {
             return None;
         }

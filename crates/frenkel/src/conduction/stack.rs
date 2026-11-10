@@ -197,7 +197,8 @@ use crate::conduction::qpc::{
     ohmic_current, BranchThreshold, QpcError, QuantumPointContact, SpotBranch,
 };
 use crate::conduction::{
-    check_temperature, ColumnDefect, Conduction, ConductionError, ConductionLayer, PotentialProfile,
+    check_temperature, ColumnDefect, Conduction, ConductionError, ConductionLayer,
+    ElectrodeOffsets, PotentialProfile,
 };
 use crate::fields::{solve_stack_uncharged, FieldError, Layer};
 use crate::lattice::{Lattice, INTEGER_TOLERANCE};
@@ -575,6 +576,7 @@ pub struct StackIv {
     temperature: f64,
     circuit: SeriesCircuit,
     spot_model: Option<SpotModel>,
+    electrodes: Option<ElectrodeOffsets>,
 }
 
 impl fmt::Debug for StackIv {
@@ -586,6 +588,7 @@ impl fmt::Debug for StackIv {
             .field("temperature", &self.temperature)
             .field("circuit", &self.circuit)
             .field("spot_model", &self.spot_model)
+            .field("electrodes", &self.electrodes)
             .finish()
     }
 }
@@ -635,6 +638,7 @@ impl StackIv {
             temperature,
             circuit,
             spot_model: None,
+            electrodes: None,
         })
     }
 
@@ -643,6 +647,17 @@ impl StackIv {
     pub fn with_spot_model(self, spot_model: SpotModel) -> Self {
         Self {
             spot_model: Some(spot_model),
+            ..self
+        }
+    }
+
+    /// The same stack with electrodes of different barrier shifts
+    /// ([`ElectrodeOffsets`]); without this call both electrodes are the
+    /// reference metal and results are unchanged.
+    #[must_use]
+    pub fn with_electrodes(self, electrodes: ElectrodeOffsets) -> Self {
+        Self {
+            electrodes: Some(electrodes),
             ..self
         }
     }
@@ -744,7 +759,10 @@ impl StackIv {
             0.0
         } else {
             let sol = solve_stack_uncharged(&self.geometry, v_c)?;
-            let profile = PotentialProfile::new(&self.layers, &sol)?;
+            let profile = match &self.electrodes {
+                Some(e) => PotentialProfile::with_electrodes(&self.layers, &sol, e)?,
+                None => PotentialProfile::new(&self.layers, &sol)?,
+            };
             let j_clean = if prep.clean > 0 {
                 self.column_density(&profile, &[])?
             } else {
