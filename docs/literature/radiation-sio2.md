@@ -58,3 +58,26 @@ oxides, which was never read, and are not used.
 Outputs against dose that *are* in the tree, on the model's own runs and not as
 a comparison with measurement: the mean time to breakdown, the Weibull slope
 and the 1 % time to breakdown (`crates/frenkel/tests/radiation.rs`).
+
+## Search for a data set, 2026-11-10 (issue #399, remaining items)
+
+Bounded: arXiv API queries on radiation-induced leakage, total ionizing dose
+with oxide breakdown, and X-ray gate-oxide leakage against dose, plus one NASA
+NTRS query on thin-oxide radiation-induced leakage. Result: the only relevant
+hit was Zebrev et al. (arXiv:1704.07265), already read; the others were
+particle-sensor, SiC and silicon-on-insulator papers, or conference
+abstracts with no downloadable full text. No source was found whose leakage or
+breakdown against dose could be read as numbers, so **no data set was taken**.
+
+Consequences, stated rather than worked around:
+
+- The validation case against a published SiO2 data set is **not met**.
+  Larcher et al. 1999, Paccagnella et al. and the plotted data behind refs.
+  [18], [21] and [23] of Zebrev et al. stay unopened; nothing is cited or
+  digitized from them.
+- Leakage against dose through `conduction/silc.rs` is **not added**. The
+  issue asks for the stack and bias to come from the sourced data set, so
+  without one they would be guessed.
+- The anneal fraction and the interface-trap yield have no read number and
+  stay caller inputs, as before.
+
