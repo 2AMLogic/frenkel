@@ -639,6 +639,11 @@ single number when the candidates differ by more than a factor of 2
 the interval covers the true life in 95 ± 2 % of 1000 replicates on every cell
 with at least 30 failures. The duty-cycled profile (#341) is a follow-up.
 
+A two-mode (intrinsic plus extrinsic) Weibull mixture fit with profile bounds and
+per-mode area scaling is in (#367, `stats::mixture`, `docs/weibull-statistics.md`
+section 8); its coverage is measured and poor for weakly separated modes at
+`n` = 100. Fitting measured data is not done.
+
 Calibration (c) is **open**; its first
 slice (#261, [`design/m11-calibration.md`](design/m11-calibration.md)) shows the method on synthetic
 data: under a time-constant stress `λ_ref` is a pure time scale, so the
