@@ -14,6 +14,9 @@
 //! - [`low_tail`]: analytic low-percentile failure probability from a Weibull
 //!   fit with area scaling, a profile-likelihood interval, a support flag and
 //!   regime warnings (M1, M11).
+//! - [`low_tail_uncertainty`]: parameter uncertainty of the low-tail result
+//!   (extension slope), reported apart from the sampling interval and combined
+//!   with it (M11); report `docs/reports/m11-parameter-uncertainty.md`.
 //! - [`projection`]: lifetime projection to a use condition with intervals and the
 //!   spread across rate laws the data cannot reject (M11); report
 //!   `docs/reports/m11-projection.md`.
@@ -24,6 +27,7 @@
 //!   and Type II censored samples (M11); report `docs/reports/m11-coverage.md`.
 
 pub mod low_tail;
+pub mod low_tail_uncertainty;
 pub mod mixture;
 pub mod model_selection;
 pub mod projection;
