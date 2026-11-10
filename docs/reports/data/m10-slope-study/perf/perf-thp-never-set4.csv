@@ -1,0 +1,30 @@
+# started on Tue Nov 10 03:11:06 2026
+
+0,,mem_load_retired.l3_miss,115174639,100.00,,
+0,,longest_lat_cache.miss,115174639,100.00,,
+0,,longest_lat_cache.reference,115174639,100.00,,
+<not supported>,,LLC-loads,0,100.00,,
+# started on Tue Nov 10 03:11:06 2026
+
+0,,mem_load_retired.l3_miss,562322644,100.00,,
+0,,longest_lat_cache.miss,562322644,100.00,,
+0,,longest_lat_cache.reference,562322644,100.00,,
+<not supported>,,LLC-loads,0,100.00,,
+# started on Tue Nov 10 03:11:06 2026
+
+0,,mem_load_retired.l3_miss,4634395111,100.00,,
+0,,longest_lat_cache.miss,4634395111,100.00,,
+0,,longest_lat_cache.reference,4634395111,100.00,,
+<not supported>,,LLC-loads,0,100.00,,
+# started on Tue Nov 10 03:11:11 2026
+
+0,,mem_load_retired.l3_miss,9447088025,100.00,,
+0,,longest_lat_cache.miss,9447088025,100.00,,
+0,,longest_lat_cache.reference,9447088025,100.00,,
+<not supported>,,LLC-loads,0,100.00,,
+# started on Tue Nov 10 03:11:20 2026
+
+0,,mem_load_retired.l3_miss,44961712120,100.00,,
+0,,longest_lat_cache.miss,44961712120,100.00,,
+0,,longest_lat_cache.reference,44961712120,100.00,,
+<not supported>,,LLC-loads,0,100.00,,
