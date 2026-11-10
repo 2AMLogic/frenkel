@@ -20,7 +20,7 @@ mod common;
 
 use common::{lattice_with, p};
 use frenkel::integrator::{run, ConstantStress, Path, Problem, Stress};
-use frenkel::integrator_validation::{thermochemical, FieldFeedback};
+use frenkel::integrator_validation::{thermochemical, FieldFeedback, FieldRamp};
 use frenkel::kinetics::power_law::PowerLaw;
 use frenkel::kinetics::{Drive, GenerationRate};
 use frenkel::lattice::NeighbourRule;
@@ -158,25 +158,19 @@ fn per_cell_hazard_path_is_bit_identical_on_1_2_and_8_threads() {
 }
 
 /// `E = 6e8 V/m (1 + t / 0.1 s)`, `J = 1 A/m^2`: a ramp.
-struct FieldRamp;
-
-impl Stress for FieldRamp {
-    fn drive(&self, t: f64, _: u32) -> Drive {
-        Drive::new(400.0)
-            .with_field(6.0e8 * (1.0 + t / 0.1))
-            .with_current_density(1.0)
-    }
-    fn is_piecewise_constant(&self) -> bool {
-        false
-    }
-}
+const FIELD_RAMP: FieldRamp = FieldRamp {
+    temperature: 400.0,
+    e0: 6.0e8,
+    slope: 6.0e9,
+    j: Some(1.0),
+};
 
 #[test]
 fn per_cell_time_change_path_is_bit_identical_on_1_2_and_8_threads() {
     let law = thermochemical();
     for seed in SEEDS {
         let v = assert_f64_bits_identical_across_threads(|| {
-            workload_n(&law, &FieldRamp, Path::PerCellTimeChange, seed, 32)
+            workload_n(&law, &FIELD_RAMP, Path::PerCellTimeChange, seed, 32)
         });
         assert!(v.iter().all(|x| x.is_finite()));
     }

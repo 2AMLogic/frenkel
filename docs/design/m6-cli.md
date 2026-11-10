@@ -46,6 +46,34 @@ A number is a bare value or `{ value = ..., uncertainty = ... }`.
 `[weibull]` with `samples` and `quantity = "t_BD"` (the default); anything else
 is refused. Method: `docs/weibull-statistics.md`, section 7.
 
+### `[uncertainty]` (#406)
+
+Optional, and only for `[low_tail]` with `method = "weibull-analytic"`. It
+declares the uncertainty of the inputs of the extrapolation, which
+`frenkel::stats::low_tail_uncertainty` propagates. It is additive under
+`schema_version = 1`: no meaning, unit or default of an existing key changes,
+so no version bump. **One table, one subtable per named input** was chosen
+over per-parameter keys in `[low_tail]`: the declarations stay apart from the
+question asked, and a later section (a projection, a rating) can add its own
+subtables. Rejected: `sigma` and `relative_sigma` keys inside `[low_tail]`.
+The projection and rating results of the library (`projection_uncertainty`,
+`rating_uncertainty`) have no CLI section yet, so they have no input table;
+`[uncertainty.tau]` and the like are refused as unknown keys.
+
+| Key | Type / unit | Meaning |
+|---|---|---|
+| `[uncertainty].anchor_quantile` | number in (0, 1), default 0.1 | Anchor quantile of the extension (assumed convention). |
+| `[uncertainty.extension-slope].sigma` | number >= 0, absolute, dimensionless | 1-sigma of the Weibull slope used to extend to the target area and time. `0` declares it exact. |
+| `[uncertainty.extension-slope].alternatives` | array of `{ value, source }`, not empty | Alternative sourced slopes. `value` > 0 and finite; `source` is a citation key, required and not empty (`CONTRIBUTING.md`, "Data"). |
+| `[uncertainty.area-ratio].relative_sigma` | number >= 0, **relative** (a fraction of `low_tail.area_ratio`) | 1-sigma of the area ratio. |
+| `[uncertainty.time].relative_sigma` | number >= 0, **relative** (a fraction of `low_tail.time`) | 1-sigma of the time. |
+
+A subtable needs at least one of its keys. A refusal names the key, for
+example `uncertainty.extension-slope.sigma`. The inputs are taken as
+independent. An `[uncertainty]` with no analytic `[low_tail]` is ignored and
+warned about on stderr, not refused. Example:
+`examples/low_tail_uncertainty.toml`.
+
 `[low_tail]` with `method = "multilevel-splitting"` (#353) estimates, by
 `frenkel::percolation::splitting`, the probability that the `[lattice]` has
 broken down within its first `defects` defects, at probabilities far below what
@@ -374,6 +402,7 @@ one shape every low-percentile route reports:
 | `effective_samples` | Analytic: the fit's `n` (censored included). Splitting: `p (1 - p) / se^2`, the size of the plain binomial sample with the same standard error. |
 | `extrapolated` | Analytic: `true` when `probability < 1/n`, the value rests on the Weibull form alone. Splitting: `true` when some level of some replicate kept fewer than 5 survivors, the target lies beyond the support of the levels. |
 | `warnings` | Array of `{code, message}`; empty when none apply. Codes: `thin-oxide`, `thick-oxide`, `multilayer-stack`, `beta-below-measured`, `beta-above-measured`, `sparse-levels` (splitting). |
+| `uncertainty` | `weibull-analytic` only (#406, additive). Always present with `treated_exact` (the inputs counted as exact: none declared, or declared zero) and `statement` (the same as a sentence). With `[uncertainty]` declared it adds `independence`, `anchor_quantile`, `sampling_interval_95` (equal to `interval_95`), `parameter_interval_95` (the declared parameter uncertainty alone), `combined_interval_95`, `dominant_input`, `alternatives` (`low` and `high`, each `{probability, value, source}`, when slope alternatives are declared), `inputs` (one row per input: `name`, `status` of `declared`, `exact` or `assumed-no-uncertainty`, `scale`, `sensitivity`, `variance`, `curvature_ratio`) and `first_order_adequate`. Without `[uncertainty]` every other field of `low_tail` is as before. |
 
 `summary.json` carries no per-sample values, so no `t_BD`: a sample that
 never breaks down shows there only as the gap between `broken_down` and
