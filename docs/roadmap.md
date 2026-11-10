@@ -155,7 +155,11 @@ per-cell field weights drive generation
 on a stepped map the fraction of first defects in the enhanced region,
 0.8093 with 95 % interval [0.7968, 0.8211], contains the predicted 0.8190
 for `n` = 6 and rejects `n` = 3 and 9, bit-identical on 1, 2 and 8
-threads. Open: trapped-charge feedback is not built; it waits on geode-fem reusing a
+threads. A 3-D crossed-strip geometry (two strips over a thin film, sharp to
+rounded edges, fully and partly stressed) is mapped through
+`fieldmap::crossed_strips` on the same `multi_electrode_map`
+(#347, [`reports/m3-crossed-strips.md`](reports/m3-crossed-strips.md)).
+Open: trapped-charge feedback is not built; it waits on geode-fem reusing a
 factorization (upstream gap #3 in [`design/m3-fields.md`](design/m3-fields.md)).
 The design question, scaling and cost are in
 [`design/m9-trapped-charge.md`](design/m9-trapped-charge.md) (#285).
