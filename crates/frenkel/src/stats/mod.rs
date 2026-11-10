@@ -5,12 +5,16 @@
 //!   sample with profile-likelihood confidence bounds, Weibull-plot positions
 //!   and CSV output, and weakest-link area scaling. Method and sources:
 //!   `docs/weibull-statistics.md`.
+//! - [`mixture`]: two-mode (intrinsic plus extrinsic) Weibull mixture fit with
+//!   profile-likelihood bounds and per-mode area scaling (M11); see
+//!   `docs/weibull-statistics.md` section 7.
 //! - [`model_selection`]: stress-dependent censored Weibull fit and AIC/BIC
 //!   selection among the four M2 rate laws on synthetic data (M11, clause
 //!   b); report `docs/reports/m11-model-selection.md`.
 //! - [`weibull_coverage`]: coverage study of those bounds on synthetic Type I
 //!   and Type II censored samples (M11); report `docs/reports/m11-coverage.md`.
 
+pub mod mixture;
 pub mod model_selection;
 pub mod summary;
 pub mod weibull;

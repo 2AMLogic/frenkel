@@ -590,6 +590,11 @@ with the constant current exponent of `comparison.rs`, so they are one class
 and are tied by construction. Schwarz 1978 is [read]; it does not cover censored data, so
 the study's `n` (all observations) is an assumption beyond it.
 
+A two-mode (intrinsic plus extrinsic) Weibull mixture fit with profile bounds and
+per-mode area scaling is in (#367, `stats::mixture`, `docs/weibull-statistics.md`
+section 7); its coverage is measured and poor for weakly separated modes at
+`n` = 100. Fitting measured data is not done.
+
 Calibration (c) is **open**; its first
 slice (#261, [`design/m11-calibration.md`](design/m11-calibration.md)) shows the method on synthetic
 data: under a time-constant stress `λ_ref` is a pure time scale, so the
