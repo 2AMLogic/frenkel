@@ -627,3 +627,7 @@ clamp solve of its own.
 4. Whether the heat source sits in the film or at the spot ends, and the value
    of `f2` (section 3).
 5. Whether option A is accurate enough once `a` approaches `t_ox`.
+
+The lateral reach of the heating of one spot, computed with the field solver
+of this note, is in
+[`reports/m5-lateral-heating-reach.md`](../reports/m5-lateral-heating-reach.md).
