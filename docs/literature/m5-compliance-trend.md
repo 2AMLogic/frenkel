@@ -353,3 +353,36 @@ value:
 Outcome: no read source fixes any of the four circuit inputs, and none gives a
 magnitude for the energy dependence. The code slices state their results as
 model predictions with the directions above.
+
+## Ensemble statistics and the done-when check (issue #351)
+
+`frenkel::compliance::summarise` reduces seeded runs to quantiles of
+`R_spot,final` (5/50/95 %, linear interpolation, Hyndman and Fan 1996 type 7)
+and the fractions stable soft / progressive / hard; `read_out` gives M4's
+operating point of the final spot at a low and a high bias from the existing
+`SpotModel` (QPC and ohmic branches; no new conduction model). `[circuit]`
+exposes them as `ensemble_samples`, `ensemble_seed`, `read_voltage_low` and
+`read_voltage_high` (`examples/circuit.toml`).
+
+- **Source of the spread: none read.** The search above found no width or shape
+  of the final-resistance distribution. The ensemble varies only what the
+  model itself varies between seeded runs: the M1 breakdown path of
+  percolation sample `i`, on which member `i` grows its spot. In the example
+  the film has no pre-breakdown defects and the spot replaces whatever
+  columns the path crosses, so the quantiles are equal (spread zero), both
+  for a compliance drive and for a series resistor. The statistics and the
+  seeding are tested; a non-zero spread needs an input that makes members
+  differ (defects, a varying parameter), which no source here constrains.
+- **Done-when of #344 against this note.**
+  - *Direction of the final resistance against compliance:* holds (lower limit,
+    higher resistance), tested in `crates/frenkel/tests/compliance.rs`,
+    `m5_published_trends.rs` and `crates/frenkel-cli/tests/circuit.rs`.
+  - *Magnitude for a stated-thickness gate oxide:* **not checkable.** No read
+    source gives one (Gaps above). The example's 1.4e5 ohm at 10 µA is an
+    output of `assumed` inputs and is not compared with any value.
+  - *Location of the soft/hard transition:* **not checkable.** Stathis2002
+    gives only "about 10 kΩ" for a local hard spot. The model's boundary is the
+    caller's `i_fail`, `hard_fraction` and `t_obs`.
+  - *Remaining `assumed` inputs:* every `[circuit]` number (film, growth law,
+    `R_th`, `f2`, contact, cut-off, `g_initial`, `dt`, `t_obs`, `stop_eps`,
+    `i_fail`, `hard_fraction`, validity limits, read biases) and the spread.
