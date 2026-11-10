@@ -642,6 +642,11 @@ single number when the candidates differ by more than a factor of 2
 the interval covers the true life in 95 ± 2 % of 1000 replicates on every cell
 with at least 30 failures. The duty-cycled profile (#341) is a follow-up.
 
+**Status (issue #403): parameter-uncertainty primitive in.** `stats::uncertainty` propagates
+declared input uncertainties to a derived output (first order, log space, independent inputs) and
+reports parameter apart from sampling variance ([`design/m11-parameter-uncertainty.md`](design/m11-parameter-uncertainty.md)).
+Wiring into low-tail, projection and rating is open.
+
 A two-mode (intrinsic plus extrinsic) Weibull mixture fit with profile bounds and
 per-mode area scaling is in (#367, `stats::mixture`, `docs/weibull-statistics.md`
 section 8); its coverage is measured and poor for weakly separated modes at

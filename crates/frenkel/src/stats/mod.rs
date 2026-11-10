@@ -17,6 +17,9 @@
 //! - [`projection`]: lifetime projection to a use condition with intervals and the
 //!   spread across rate laws the data cannot reject (M11); report
 //!   `docs/reports/m11-projection.md`.
+//! - [`uncertainty`]: first-order propagation of declared parameter uncertainty
+//!   into a derived output, split from sampling uncertainty (M11); note
+//!   `docs/design/m11-parameter-uncertainty.md`.
 //! - [`weibull_coverage`]: coverage study of those bounds on synthetic Type I
 //!   and Type II censored samples (M11); report `docs/reports/m11-coverage.md`.
 
@@ -25,5 +28,6 @@ pub mod mixture;
 pub mod model_selection;
 pub mod projection;
 pub mod summary;
+pub mod uncertainty;
 pub mod weibull;
 pub mod weibull_coverage;
