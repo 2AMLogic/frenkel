@@ -214,7 +214,9 @@ each trend (Palumbo 2014, [read]). Open: the magnitude for gate oxide
 (`docs/literature/m5-compliance-trend.md`: "resolved for the direction and
 still open for the magnitude; the #348 search found no read-able gate-oxide
 source for magnitude or spread, and the full-text requests are on #289); no test sets growth rate against
-compliance current; most inputs are `assumed`.
+compliance current; most inputs are `assumed`. Ensemble quantiles, regime
+fractions and the broken-spot I–V read-out are in (#351); the example's spread
+is zero and the done-when check is written up in the same note.
 
 ## M6 — Interfaces, validation and release
 

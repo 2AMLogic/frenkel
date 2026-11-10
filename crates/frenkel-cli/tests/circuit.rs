@@ -78,6 +78,7 @@ fn circuit_is_identical_on_1_2_and_8_threads() {
         run_text(&text).unwrap().summary_json()
     });
     assert!(json.contains("\"final_spot_resistance\""));
+    assert!(json.contains("\"ensemble\""));
 }
 
 #[test]
@@ -130,4 +131,45 @@ fn circuit_needs_a_lattice_and_excludes_stack_mc() {
     );
     // [stack_mc] refuses the [lattice] that [circuit] needs, so either message is right.
     assert!(invalid(&text).contains("[stack_mc] cannot be combined with"));
+}
+
+#[test]
+fn ensemble_reports_ordered_quantiles_and_regime_fractions() {
+    let c = &summary(&example())["circuit"];
+    let e = &c["ensemble"];
+    assert_eq!(e["runs"], 8);
+    let q: Vec<f64> = e["quantiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|q| q["resistance"].as_f64().unwrap())
+        .collect();
+    assert_eq!(q.len(), 3);
+    assert!(q[0] <= q[1] && q[1] <= q[2], "{q:?}");
+    let sum: f64 = [
+        "fraction_stable_soft",
+        "fraction_progressive",
+        "fraction_hard",
+    ]
+    .iter()
+    .map(|k| e[k].as_f64().unwrap())
+    .sum();
+    assert!((sum - 1.0).abs() < 1e-12);
+    let r = &e["read_out"];
+    assert!(r["low"]["voltage"].as_f64().unwrap() < r["high"]["voltage"].as_f64().unwrap());
+    assert!(
+        r["high"]["total_current"].as_f64().unwrap() > r["low"]["total_current"].as_f64().unwrap()
+    );
+}
+
+#[test]
+fn ensemble_keys_are_checked() {
+    let one = with("ensemble_samples", "0");
+    assert!(invalid(&one).contains("ensemble_samples must be at least 1"));
+    let lone: String = example()
+        .lines()
+        .filter(|l| !l.starts_with("ensemble_seed"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(invalid(&lone).contains("go together"));
 }
