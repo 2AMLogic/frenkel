@@ -31,6 +31,14 @@ A number is a bare value or `{ value = ..., uncertainty = ... }`.
 | `[weibull].samples` | array of positive numbers | Your data, in the unit of `quantity`. |
 | `[weibull].censored` | array of booleans, same length | `true`: stopped before breakdown. Default none. |
 | `[weibull].quantity` | `t_BD` (s, default), `Q_BD` (C/m^2), `N_BD` (m^-3) | What `samples` are. |
+| `[low_tail].time` | number, s, > 0 | Time at which the failure probability is wanted. |
+| `[low_tail].area_ratio` | number, > 0, default 1 | `A2/A1`, the device area over the area of the fitted samples (weakest-link scaling). |
+| `[low_tail].thickness` | number, m, > 0, optional | Oxide thickness; only selects the regime warnings. |
+| `[low_tail].layers` | integer, >= 1, optional | Stack layer count; only selects the regime warnings. |
+
+`[low_tail]` (#352) extrapolates the fit of your own data, so it needs
+`[weibull]` with `samples` and `quantity = "t_BD"` (the default); anything else
+is refused. Method: `docs/weibull-statistics.md`, section 7.
 
 `[lattice]` goes together with `[percolation]` or `[integrator]`. A
 `[weibull]` without `samples` fits the `N_BD` of the percolation run; with
@@ -328,6 +336,19 @@ library (next section), so it is reported `false` too: a value the user
 typed is not a calibration the library can vouch for. `out_of_range` lists
 each quantity the library found outside the law's validated range in any
 sample, once, as the library's message.
+
+`summary.json` has a `low_tail` block when `[low_tail]` ran (#352), the one
+shape every low-percentile route reports:
+
+| Key | Meaning |
+|---|---|
+| `time`, `area_ratio` | The question, as run (`area_ratio` 1 when omitted). |
+| `probability` | Failure probability `F(time, A2)`, in `[0, 1]`. |
+| `interval_95` | `{lower, upper}`: the 95 % profile-likelihood interval on `probability`. |
+| `method` | `weibull-analytic` for this route. |
+| `effective_samples` | Samples behind the estimate: the fit's `n` (censored included). |
+| `extrapolated` | `true` when `probability < 1/n`: the value rests on the Weibull form alone. |
+| `warnings` | Array of `{code, message}`; empty when none apply. Codes: `thin-oxide`, `thick-oxide`, `multilayer-stack`, `beta-below-measured`, `beta-above-measured`. |
 
 `summary.json` carries no per-sample values, so no `t_BD`: a sample that
 never breaks down shows there only as the gap between `broken_down` and
