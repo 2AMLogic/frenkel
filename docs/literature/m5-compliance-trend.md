@@ -181,11 +181,77 @@ against the limit (design note, section 2.2).
   Ielmini2016 in direction but were not read in full and are not used
   ([unchecked]).
 
+## Search for magnitude and spread (issue #348, 2026-11-10)
+
+Wanted: for a gate oxide of stated thickness, the final post-breakdown
+resistance against limiting current or series resistance; its spread; its
+dependence on pulse width and thickness; and where soft turns to hard.
+
+**Result: none obtainable with the access available.** Every candidate named
+in the issue is closed or was not reachable, so none is `[read]`:
+
+| Key | What was reached | Mark |
+|---|---|---|
+| Linder2000 | IBM publication-list abstract only | [secondhand] (via Stathis2002); abstract seen, nothing taken |
+| Linder2001 | IBM publication-list abstract only | [secondhand] (via Stathis2002); abstract seen, nothing taken |
+| Alam2000 | Publisher listing and index entries; no full text found | [secondhand] (via Stathis2002); [abstract] only |
+| Lombardo2005 | no open copy found (as above) | [abstract] |
+| Palumbo2012 | no open copy found (as above) | [secondhand] (via Aguirre2019) |
+| Stathis IBM research reports rc23569 and rc23844 | the host refused the connection | [unchecked] |
+| A PhD thesis on percolation Monte Carlo of breakdown (core.ac.uk/download/144143146.pdf) | HTTP 403 | [unchecked] |
+| Stathis, J. Appl. Phys. 86, 5757 (1999), percolation on a finite lattice | search snippet only | [unchecked] |
+
+Qualitative statements that appeared in search snippets and abstracts only
+(none is used as a number, and each stays `[abstract]`/`[unchecked]` until a
+full text is read): the weaker the drive of a limiting transistor, the softer
+the breakdown (Linder2001 abstract); the soft/hard distinction is said to come
+from the statistical spread of percolation conductance rather than from
+different traps (Alam2000, index entry); the critical defect density in a
+percolation lattice falls sharply below about 5 nm oxide (Stathis, 1999,
+snippet). No resistance value against a limit, no spread width and no
+pulse-width dependence was seen in any text that was read.
+
+Requests for #289 (full texts that would settle the magnitude), in order of
+value:
+
+1. Linder2000 (VLSI Symp. 2000, 214–215): the measurement behind the
+   current-limit statement; the only direct candidate for resistance against
+   limit.
+2. Linder2001 (VLSI Symp. 2001, 93–94): transistor-limited stress, i.e. a
+   series element.
+3. Alam2000 (IEDM 2000, 529–532): the spread of percolation resistance.
+4. Lombardo2005 (J. Appl. Phys. 98, 121301): review, with the soft/hard
+   boundary and references to the above.
+5. Palumbo2012 (IEEE EDL 33, 1057): filament against compliance in
+   HfO2.
+
+## Model inputs: what the sources fix and what stays assumed
+
+- **Fixed (direction only):** the sign of the dependence of final resistance
+  on the limit (lower limit, higher resistance) for gate oxides
+  (Stathis2002), and for resistive-switching cells the form `R = V_C / I_C`
+  with `V_C` about 0.5 V (Ielmini2016, another device).
+- **Assumed, no source read:** the gate-oxide magnitude of `R_spot,final` at
+  any limit; its spread and distribution shape; any thickness or pulse-width
+  dependence; the soft-to-hard boundary (Stathis2002 gives only "about 10 kΩ"
+  for a local hard spot, not a threshold); the stop-criterion inputs `eps` and
+  `t_obs`.
+- **Sizing for the follow-on code issue (#351):** it can add a comparison of
+  direction and of the clamp-versus-`V_C / I_C` form only. A magnitude or
+  spread check cannot be written until one of the requests above is filled;
+  until then those inputs carry `assumed` and the test must not assert a
+  value.
+
 ## Gaps
 
 - **No gate-oxide magnitude.** The one gate-oxide statement read
   (Stathis2002) is qualitative, and its primary measurements (Linder2000,
   Linder2001) are closed. Design note open question 1 stays open for numbers.
+  Issue #348 repeated the search and could not reach a text; what is needed
+  is the requests listed above, filed on #289.
+- **No spread, thickness or pulse-width data.** Nothing read gives the width
+  or shape of the final-resistance distribution (Alam2000 is the candidate), or
+  how it moves with thickness or pulse width.
 - **Device mismatch.** The only numeric form, `R = V_C / I_C`, is for
   resistive-switching cells with an ion reservoir, at currents of tens to
   hundreds of µA. Its use for a gate oxide rests on Aguirre2019's argument of
