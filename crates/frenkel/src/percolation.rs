@@ -102,6 +102,8 @@
 //! The cost per sample grows with `k`, the defects drawn before breakdown.
 //! These are reported figures on a shared host, not tested thresholds.
 
+pub mod splitting;
+
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::hash::{BuildHasherDefault, Hasher};

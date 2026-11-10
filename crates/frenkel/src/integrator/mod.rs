@@ -548,6 +548,48 @@ impl Stress for ConstantStress {
     }
 }
 
+impl ConstantStress {
+    /// This drive, held constant until `end` seconds and then stopped
+    /// (`f64::INFINITY` for no end). Samples that outlive `end` are
+    /// censored there ([`Stress::end_time`]).
+    ///
+    /// ```
+    /// use frenkel::integrator::{ConstantStress, Stress};
+    /// use frenkel::kinetics::Drive;
+    ///
+    /// let s = ConstantStress(Drive::new(300.0).with_field(1.0e9)).until(1.0e-6);
+    /// assert_eq!(s.end_time(), 1.0e-6);
+    /// assert_eq!(s.drive(5.0, 3).field, Some(1.0e9));
+    /// assert!(s.is_piecewise_constant());
+    /// ```
+    #[must_use]
+    pub const fn until(self, end: f64) -> ConstantUntil {
+        ConstantUntil { stress: self, end }
+    }
+}
+
+/// A [`ConstantStress`] that ends at a finite time; build it with
+/// [`ConstantStress::until`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ConstantUntil {
+    stress: ConstantStress,
+    end: f64,
+}
+
+impl Stress for ConstantUntil {
+    fn drive(&self, t: f64, defects: u32) -> Drive {
+        self.stress.drive(t, defects)
+    }
+
+    fn is_piecewise_constant(&self) -> bool {
+        true
+    }
+
+    fn end_time(&self) -> f64 {
+        self.end
+    }
+}
+
 /// Why a sample stopped before breakdown and before the end of the stress:
 /// a state-dependent stress could not supply a drive
 /// ([`Stress::try_drive_at`]), or, on [`Path::BinnedHazards`] only, one of
@@ -3245,20 +3287,8 @@ mod tests {
 
     #[test]
     fn end_time_censors() {
-        struct Short(ConstantStress);
-        impl Stress for Short {
-            fn drive(&self, t: f64, n: u32) -> Drive {
-                self.0.drive(t, n)
-            }
-            fn is_piecewise_constant(&self) -> bool {
-                true
-            }
-            fn end_time(&self) -> f64 {
-                1.0e-6
-            }
-        }
         let l = lattice(4, 4);
-        let s = Short(stress());
+        let s = stress().until(1.0e-6);
         for separable in [true, false] {
             let law = Flat::new(1.0, separable);
             let p = Problem::new(l, NeighbourRule::Face, &law, &s).unwrap();

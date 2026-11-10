@@ -69,6 +69,10 @@ pub const CHI2_2_95: f64 = 5.991_464_547_107_979;
 /// `method` of a [`LowTail`] from this route.
 pub const METHOD_WEIBULL_ANALYTIC: &str = "weibull-analytic";
 
+/// `method` of a [`LowTail`] from
+/// [`crate::percolation::splitting::estimate`].
+pub const METHOD_MULTILEVEL_SPLITTING: &str = "multilevel-splitting";
+
 /// Largest `|ln β - ln β̂|` scanned when the region is unbounded in `β`.
 const UNBOUNDED_SPAN: f64 = 20.0;
 /// Largest distance in `ln η` searched for the edge of the region at fixed `β`.
@@ -130,6 +134,10 @@ pub enum RegimeWarning {
     /// `β̂ > 10` ([`BETA_CEILING`]): above every measured series
     /// (Degraeve1995 replotted, \[secondhand\]).
     BetaAboveMeasured,
+    /// Some level of the multilevel-splitting estimator kept too few
+    /// survivors: the target lies beyond what its levels support
+    /// ([`crate::percolation::splitting::MIN_SURVIVORS`]).
+    SparseLevels,
 }
 
 impl RegimeWarning {
@@ -142,6 +150,7 @@ impl RegimeWarning {
             Self::MultilayerStack => "multilayer-stack",
             Self::BetaBelowMeasured => "beta-below-measured",
             Self::BetaAboveMeasured => "beta-above-measured",
+            Self::SparseLevels => "sparse-levels",
         }
     }
 
@@ -169,6 +178,10 @@ impl RegimeWarning {
             Self::BetaAboveMeasured => {
                 "fitted beta above 10: above every measured series (Degraeve1995 replot, \
                  secondhand)"
+            }
+            Self::SparseLevels => {
+                "a splitting level kept too few survivors: the target probability lies beyond \
+                 the support of the levels and the interval understates the error"
             }
         }
     }
@@ -243,7 +256,7 @@ pub struct LowTail {
     pub probability: f64,
     /// 95 % interval on it.
     pub interval: Interval,
-    /// Route: [`METHOD_WEIBULL_ANALYTIC`] here.
+    /// Route: [`METHOD_WEIBULL_ANALYTIC`] or [`METHOD_MULTILEVEL_SPLITTING`].
     pub method: &'static str,
     /// Number of independent samples behind the estimate: the fit's `n` for
     /// the analytic route.

@@ -1,0 +1,17 @@
+# M11: probability that an 8 x 8 x 4 lattice has broken down within its first
+# 4 defects, by multilevel splitting. With the face rule only a straight column
+# of 4 cells breaks it down, so the exact value is 64 / C(256, 4) = 3.66e-7.
+# Geometry is illustrative: a0 is the library's `assumed` default (1 nm).
+schema_version = 1
+
+[lattice]
+area = 6.4e-17        # m^2   (sqrt(A)/a0 = 8 cells)
+thickness = 4.0e-9    # m     (t_ox/a0 = 4 layers)
+neighbour_rule = "face"
+
+[low_tail]
+method = "multilevel-splitting"
+seed = 11
+defects = 4           # k: breakdown within the first k defects
+roots = 40            # independent replicates (the interval comes from these)
+particles = 20000     # trajectories per level per replicate
