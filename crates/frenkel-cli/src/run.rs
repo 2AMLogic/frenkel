@@ -40,8 +40,8 @@ use frenkel::validation::SWEEP_A0;
 use crate::error::CliError;
 use crate::input::{
     CircuitSection, InitialDefectsSection, Input, IntegratorSection, LatticeSection, LawName,
-    LowTailMethod, Number, Quantity, RateLawSection, SegmentInput, StackMcSection, StackSection,
-    StressMode, StressSection,
+    LowTailMethod, Number, Quantity, RadiationSection, RateLawSection, SegmentInput,
+    StackMcSection, StackSection, StressMode, StressSection,
 };
 use crate::output::{
     AlternativeBound, AlternativesSummary, Bounds, CircuitSummary, ClosedLoopSummary, Column,
@@ -340,6 +340,7 @@ fn run_integrator(
     s: &StressSection,
     i: &IntegratorSection,
     initial: Option<&InitialDefectsSection>,
+    radiation: Option<&RadiationSection>,
 ) -> Result<IntegratorOutput, CliError> {
     let t_ox = lattice.thickness().value();
     let (law, mut reported) = build_law(r, t_ox)?;
@@ -347,11 +348,25 @@ fn run_integrator(
     reported.extend(stress_reported);
     let mut problem = Problem::new(lattice, rule.to_library(), law.as_ref(), stress.as_ref())
         .map_err(|e| CliError::Run(format!("[integrator]: {e}")))?;
-    let initial_defects = initial.map(InitialDefectsSection::to_library).transpose()?;
+    let initial_defects = match (initial, radiation) {
+        (Some(d), _) => Some(d.to_library()?),
+        (None, Some(r)) => Some(r.to_library()?),
+        (None, None) => None,
+    };
     if let Some(d) = &initial_defects {
         problem = problem
             .with_initial_defects(d)
             .map_err(|e| CliError::Run(format!("[initial_defects]: {e}")))?;
+    }
+    if let Some(r) = radiation {
+        reported.push(ReportedParameter {
+            name: "radiation.yield_per_gy".into(),
+            value: r.yield_per_gy.value,
+            unit: "1/m^3/Gy".into(),
+            uncertainty: r.yield_per_gy.uncertainty,
+            source: Origin::User,
+            reference: None,
+        });
     }
     if let Some(n) = initial.and_then(|d| d.density) {
         reported.push(ReportedParameter {
@@ -1463,8 +1478,15 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
             closed_loop_summary = Some(summary);
             columns = cols;
         } else {
-            let (summary, reported, cols) =
-                run_integrator(lattice, rule, r, s, i, input.initial_defects.as_ref())?;
+            let (summary, reported, cols) = run_integrator(
+                lattice,
+                rule,
+                r,
+                s,
+                i,
+                input.initial_defects.as_ref(),
+                input.radiation.as_ref(),
+            )?;
             parameters.extend(reported);
             integrator_summary = Some(summary);
             columns = cols;
