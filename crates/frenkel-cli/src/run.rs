@@ -3,7 +3,12 @@
 use std::borrow::Cow;
 use std::path::Path;
 
+use frenkel::compliance::{final_spot, StackCircuit, StopCriterion};
+use frenkel::conduction::qpc::{BranchThreshold, QuantumPointContact, SpotBranch};
+use frenkel::conduction::stack::{Drive, SeriesCircuit, SpotModel, StackIv};
+use frenkel::conduction::ConductionLayer;
 use frenkel::fields::{self, Layer};
+use frenkel::growth::{classify, GrowthLaw, Regime, RegimeCriteria, SpotHeating, ValidityLimits};
 use frenkel::integrator::{self, Path as IntegrationPath, Problem, Stress};
 use frenkel::kinetics::hydrogen_release::HydrogenRelease;
 use frenkel::kinetics::one_over_e::OneOverE;
@@ -21,11 +26,11 @@ use frenkel::validation::SWEEP_A0;
 
 use crate::error::CliError;
 use crate::input::{
-    Input, IntegratorSection, LatticeSection, LawName, Number, Quantity, RateLawSection,
-    StackMcSection, StackSection, StressMode, StressSection,
+    CircuitSection, Input, IntegratorSection, LatticeSection, LawName, Number, Quantity,
+    RateLawSection, StackMcSection, StackSection, StressMode, StressSection,
 };
 use crate::output::{
-    Bounds, Column, IntegratorSummary, InterfaceField, PercolationSummary, Report,
+    Bounds, CircuitSummary, Column, IntegratorSummary, InterfaceField, PercolationSummary, Report,
     ReportedParameter, SampleTable, StackMcSummary, StackSummary, Summary, WeibullSummary,
 };
 
@@ -346,6 +351,159 @@ fn run_integrator(
     Ok((summary, reported, columns))
 }
 
+/// Runs `[circuit]`: grows a spot in column (0, 0) of the lattice through the
+/// source resistance or current limit, and reports it at the stop.
+///
+/// The film has no pre-breakdown channel and no defects other than the
+/// spot's own column, so the resistance is the spot's alone.
+fn run_circuit(
+    c: &CircuitSection,
+    lattice: Lattice,
+) -> Result<(CircuitSummary, Vec<ReportedParameter>), CliError> {
+    let mut reported = Vec::new();
+    let mut get = |key: &str| -> Result<f64, CliError> {
+        let (_, unit, _, n) = c
+            .entries()
+            .into_iter()
+            .find(|e| e.0 == key)
+            .expect("a key of the section");
+        let n = n.expect("checked by Input::parse");
+        reported_user(&mut reported, &format!("circuit.{key}"), n, unit).map(|p| p.value())
+    };
+    let voltage = get("voltage")?;
+    let temperature = get("temperature")?;
+    let eps_r = get("eps_r")?;
+    let barrier = get("barrier_offset")?;
+    let mass = get("mass_ratio")?;
+    let (d0, e_a, f1) = (get("D0")?, get("E_a")?, get("f1")?);
+    let (r_th, f2) = (get("r_th")?, get("f2")?);
+    let (modes, phi, alpha, cutoff) = (
+        get("qpc_modes")?,
+        get("qpc_phi")?,
+        get("qpc_alpha")?,
+        get("branch_cutoff")?,
+    );
+    let (g0, dt) = (get("g_initial")?, get("dt")?);
+    let (t_obs, stop_eps) = (get("t_obs")?, get("stop_eps")?);
+    let (i_fail, hard_fraction) = (get("i_fail")?, get("hard_fraction")?);
+    let (t_warn, i_runaway, max_radius) = (get("t_warn")?, get("i_runaway")?, get("max_radius")?);
+    let r_s = if c.series_resistance.is_some() {
+        get("series_resistance")?
+    } else {
+        0.0
+    };
+    let compliance = if c.compliance_current.is_some() {
+        Some(get("compliance_current")?)
+    } else {
+        None
+    };
+    let steps = usize::try_from(c.steps.expect("checked by Input::parse"))
+        .map_err(|_| CliError::Invalid("circuit.steps is too large".into()))?;
+
+    let assumed = |v: f64, u: &'static str| Parameter::assumed(v, u);
+    let invalid =
+        |what: &str, e: &dyn std::fmt::Display| CliError::Invalid(format!("[circuit] {what}: {e}"));
+    let t_ox = lattice.thickness().value();
+    let film = ConductionLayer::from_ev(
+        Layer::new(t_ox, eps_r),
+        barrier,
+        Source::Assumed,
+        mass,
+        Source::Assumed,
+    )
+    .map_err(|e| invalid("film", &e))?;
+    let circuit = SeriesCircuit::new(assumed(r_s, "ohm"), assumed(0.0, "S"))
+        .map_err(|e| invalid("series_resistance", &e))?;
+    let qpc = QuantumPointContact::new(
+        assumed(modes, "1"),
+        assumed(phi, "J"),
+        assumed(alpha, "1/J"),
+    )
+    .map_err(|e| invalid("qpc", &e))?;
+    let threshold =
+        BranchThreshold::new(assumed(cutoff, "1")).map_err(|e| invalid("branch_cutoff", &e))?;
+    let stack = StackIv::new(vec![film], lattice, Vec::new(), temperature, circuit)
+        .map_err(|e| invalid("stack", &e))?
+        .with_spot_model(SpotModel::new(qpc, threshold));
+    let (_, _, nz) = lattice.dims();
+    let path: Vec<u32> = (0..nz)
+        .map(|k| {
+            lattice
+                .index(0, 0, k)
+                .expect("column (0, 0) is in the lattice")
+        })
+        .collect();
+    let drive = match compliance {
+        Some(i_target) => Drive::Current {
+            i_target,
+            v_max: voltage,
+        },
+        None => Drive::Voltage(voltage),
+    };
+    let sc = StackCircuit::new(&stack, &[], &path, drive);
+    let law = GrowthLaw::new(
+        assumed(d0, "m^2/s"),
+        assumed(e_a, "J"),
+        assumed(f1, "1"),
+        t_ox,
+    )
+    .map_err(|e| invalid("growth law", &e))?;
+    let heating = SpotHeating::new(temperature, r_th, assumed(f2, "1"))
+        .map_err(|e| invalid("heating", &e))?;
+    let limits = ValidityLimits::new(t_warn, i_runaway, max_radius)
+        .map_err(|e| invalid("validity limits", &e))?;
+    let run = |e: frenkel::growth::GrowthError| CliError::Run(format!("[circuit]: {e}"));
+    let traj = law
+        .simulate(&heating, |g| sc.state(g), g0, dt, steps, &limits)
+        .map_err(run)?;
+    let criteria = RegimeCriteria {
+        i_fail,
+        t_obs,
+        hard_fraction,
+        stall_eps: stop_eps,
+    };
+    let class = classify(&traj, &criteria).map_err(|e| {
+        CliError::Run(format!(
+            "[circuit]: {e} (the run must last at least t_obs = {t_obs} s: raise steps or dt)"
+        ))
+    })?;
+    let stop = StopCriterion::new(t_obs, stop_eps).map_err(|e| invalid("stop", &e))?;
+    let spot = final_spot(&traj, &stop, &sc).map_err(run)?;
+    let regime = match class.regime {
+        Regime::StableSoft => "stable_soft",
+        Regime::Progressive => "progressive",
+        Regime::Hard => "hard",
+    };
+    let summary = CircuitSummary {
+        drive: if compliance.is_some() {
+            "compliance"
+        } else {
+            "voltage"
+        }
+        .to_owned(),
+        series_resistance: r_s,
+        compliance_current: compliance,
+        regime: regime.to_owned(),
+        t_fail: class.t_fail,
+        stopped: spot.is_some(),
+        t_stop: spot.map(|f| f.t_stop),
+        final_spot_conductance: spot.map(|f| f.g_bd),
+        final_spot_resistance: spot.map(|f| f.r_spot),
+        final_spot_current: spot.map(|f| f.point.i_spot),
+        final_spot_voltage: spot.map(|f| f.point.v_c),
+        branch: spot.and_then(|f| f.branch()).map(|b| {
+            match b {
+                SpotBranch::Qpc => "qpc",
+                SpotBranch::Ohmic => "ohmic",
+            }
+            .to_owned()
+        }),
+        steps: steps as u64,
+        out_of_range: traj.samples.iter().any(|s| s.flags.any()),
+    };
+    Ok((summary, reported))
+}
+
 /// Solves `[stack]`: its summary and its parameters.
 fn run_stack(s: &StackSection) -> Result<(StackSummary, Vec<ReportedParameter>), CliError> {
     let mut reported = Vec::new();
@@ -574,6 +732,7 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
     let mut integrator_summary = None;
     let mut stack_summary = None;
     let mut stack_mc_summary = None;
+    let mut circuit_summary = None;
 
     if let (Some(l), Some(r), Some(s), Some(i)) = (
         &input.lattice,
@@ -658,6 +817,19 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
         columns = cols;
     }
 
+    if let (Some(l), Some(c)) = (&input.lattice, &input.circuit) {
+        if c.is_active() {
+            let (lattice, mut lattice_reported) = build_lattice(l)?;
+            // The lattice is reported once, by the section that samples it.
+            if input.percolation.is_none() && input.integrator.is_none() {
+                parameters.append(&mut lattice_reported);
+            }
+            let (summary, reported) = run_circuit(c, lattice)?;
+            parameters.extend(reported);
+            circuit_summary = Some(summary);
+        }
+    }
+
     if let Some(st) = &input.stack {
         let (summary, reported) = run_stack(st)?;
         parameters.extend(reported);
@@ -674,6 +846,7 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
             weibull: weibull_summary_out,
             stack: stack_summary,
             stack_mc: stack_mc_summary,
+            circuit: circuit_summary,
         },
         samples: SampleTable { columns },
     })
