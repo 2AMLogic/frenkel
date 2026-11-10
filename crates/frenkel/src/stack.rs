@@ -71,6 +71,9 @@ pub struct Stack<'a> {
     law: &'a dyn GenerationRate,
     fields: Vec<f64>,
     stresses: Vec<ConstantUntil>,
+    /// The nominal drive of each layer, kept so a sample can rescale its field.
+    drives: Vec<Drive>,
+    end_time: f64,
 }
 
 impl<'a> Stack<'a> {
@@ -95,17 +98,18 @@ impl<'a> Stack<'a> {
             .map(|l| Layer::new(l.lattice.thickness().value(), l.eps_r))
             .collect();
         let sol = fields::solve_stack_uncharged(&fl, voltage).map_err(StackError::Field)?;
-        let stresses = layers
+        let drives: Vec<Drive> = layers
             .iter()
             .zip(&sol.field)
             .map(|(l, &e)| {
-                ConstantStress(
-                    Drive::new(temperature)
-                        .with_field(e)
-                        .with_voltage(e * l.lattice.thickness().value()),
-                )
-                .until(end_time)
+                Drive::new(temperature)
+                    .with_field(e)
+                    .with_voltage(e * l.lattice.thickness().value())
             })
+            .collect();
+        let stresses = drives
+            .iter()
+            .map(|&d| ConstantStress(d).until(end_time))
             .collect();
         Ok(Self {
             layers: layers.to_vec(),
@@ -113,6 +117,8 @@ impl<'a> Stack<'a> {
             law,
             fields: sol.field,
             stresses,
+            drives,
+            end_time,
         })
     }
 
@@ -353,13 +359,7 @@ impl<'a> StackPopulation<'a> {
         let mut stresses = Vec::with_capacity(n);
         let mut cell_fields = Vec::with_capacity(n);
         let mut realised = Vec::with_capacity(n);
-        for (i, (layer, nominal)) in self
-            .stack
-            .layers
-            .iter()
-            .zip(&self.stack.stresses)
-            .enumerate()
-        {
+        for (i, (layer, nominal)) in self.stack.layers.iter().zip(&self.stack.drives).enumerate() {
             let (lattice, cells, ratio) = sample_lattice(
                 &layer.lattice,
                 self.spec.area_spread,
@@ -367,15 +367,16 @@ impl<'a> StackPopulation<'a> {
                 draw.area_target,
             )
             .map_err(Population)?;
-            let mut stress = *nominal;
+            let mut drive = *nominal;
             if scale != 1.0 {
                 // scale > 0: validated spreads and tau < 1.
-                stress.drive.field = stress.drive.field.map(|e| e / scale);
+                drive.field = drive.field.map(|e| e / scale);
             }
+            let stress = ConstantStress(drive).until(self.stack.end_time);
             cell_fields.push(local.then(|| {
                 population::cell_fields(
                     &lattice,
-                    stress.drive.field.expect("a stack layer has a field"),
+                    drive.field.expect("a stack layer has a field"),
                     draw.edge_enhancement,
                     self.spec.roughness,
                     domain_seed(layer_seed(seed, i), DOMAIN_ROUGHNESS),
