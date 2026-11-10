@@ -111,16 +111,28 @@ big)
     { echo "thp=$m"; RAYON_NUM_THREADS=1 timeout 1500 "$BIN" sweep 1000 100 2 face; echo "rc=$?"; uptime; } >> "$out/big-thp-$m.txt" 2>&1
   done
   ;;
+arch)
+  # aarch64 evidence that needs no Graviton: does the prefetch lower to `prfm`?
+  # Library only (no link step, so no aarch64 linker is needed); disassembled
+  # with llvm-objdump, which reads aarch64 on an x86 host.
+  objdump -d "$BIN" | grep -c 'prefetcht0' > "$out/prefetcht0_count_x86_binary.txt"
+  rustup target add aarch64-unknown-linux-gnu > "$out/aarch64-target.log" 2>&1
+  rustup component add llvm-tools >> "$out/aarch64-target.log" 2>&1
+  cargo build --release -p frenkel --lib --target aarch64-unknown-linux-gnu > "$out/aarch64-build.log" 2>&1 \
+    || log "aarch64 lib build failed (see aarch64-build.log)"
+  LLVM_OBJDUMP="$(find "$HOME/.rustup" -name llvm-objdump -type f | head -1)"
+  : > "$out/aarch64-prfm.txt"
+  for r in target/aarch64-unknown-linux-gnu/release/deps/libfrenkel-*.rlib; do
+    echo "$r prfm=$("$LLVM_OBJDUMP" -d "$r" 2>/dev/null | grep -c 'prfm')" >> "$out/aarch64-prfm.txt"
+  done
+  # the same library on x86_64, for the like-for-like count
+  : > "$out/x86-prefetcht0-lib.txt"
+  for r in target/release/deps/libfrenkel-*.rlib; do
+    echo "$r prefetcht0=$(objdump -d "$r" 2>/dev/null | grep -c 'prefetcht0')" >> "$out/x86-prefetcht0-lib.txt"
+  done
+  ;;
 *) log "unknown stage $stage"; exit 2 ;;
 esac
 
-# aarch64 evidence that needs no Graviton: does the prefetch lower to `prfm`?
-if [ "$stage" = timing ]; then
-  rustup target add aarch64-unknown-linux-gnu > "$out/aarch64-target.log" 2>&1 \
-    && cargo rustc --release -p frenkel --example m10_percolation_sweep --target aarch64-unknown-linux-gnu -- --emit asm \
-         > "$out/aarch64-asm.log" 2>&1 \
-    && { cat target/aarch64-unknown-linux-gnu/release/examples/m10_percolation_sweep*.s 2>/dev/null | grep -c prfm > "$out/prfm_count_aarch64_asm.txt"; } \
-    || log "aarch64 asm emission failed (see aarch64-*.log)"
-fi
 log "done"
 exit 0
