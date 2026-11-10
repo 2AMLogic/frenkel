@@ -175,7 +175,7 @@ pub struct EnsembleSummary {
     pub read_out: Option<ReadOut>,
 }
 
-/// One quantile of the final spot resistance.
+/// One quantile of a resistance: the final spot's, or the closed loop's read.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Quantile {
     /// Probability level, in [0, 1].
@@ -326,6 +326,54 @@ pub struct IntegratorSummary {
     pub schedule: Option<ScheduleSummary>,
 }
 
+/// Summary of a `closed_loop` stress (`frenkel::stress::closed_loop`,
+/// `docs/design/m9-closed-loop.md`), added to `schema_version = 1` as an
+/// optional key (#414).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ClosedLoopSummary {
+    /// The input name of the law (`rate_law.law`).
+    pub law: String,
+    /// Seed.
+    pub seed: u64,
+    /// Index of the first sample.
+    pub first_sample: u32,
+    /// Number of samples.
+    pub samples: u64,
+    /// Cap on the number of pulses (`stress.cap`).
+    pub cap: u64,
+    /// Read bias (V).
+    pub read_voltage: f64,
+    /// Detection threshold on the read current (A).
+    pub threshold: f64,
+    /// `end_of_pulse` or `after_crossing`.
+    pub termination: String,
+    /// Samples detected within the cap.
+    pub detected: u64,
+    /// Fraction of samples undetected at the cap.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub undetected_fraction: Option<f64>,
+    /// The interval on the fraction: `wilson_95`.
+    pub interval: String,
+    /// Lower end of the interval.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub undetected_lower: Option<f64>,
+    /// Upper end of the interval.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub undetected_upper: Option<f64>,
+    /// Pulses to detection of every detected sample, ascending.
+    pub pulses_to_detection: Vec<u64>,
+    /// Type 7 quantiles of the read resistance (ohm) at the end of stress
+    /// over the detected samples.
+    pub resistance_quantiles: Vec<Quantile>,
+    /// Stress time (s) of a sample that used the full cap (the first such
+    /// sample's); absent if none did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub full_cap_stress_time: Option<f64>,
+    /// Mean over samples of the energy (J) delivered by the pulses through
+    /// the `[circuit]` series resistance.
+    pub mean_delivered_energy: f64,
+}
+
 /// Failure by segment for a `schedule` stress
 /// (`frenkel::stress::schedule::failure_by_segment`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -451,6 +499,9 @@ pub struct Summary {
     /// Present when `[circuit]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub circuit: Option<CircuitSummary>,
+    /// Present for `stress.mode = "closed_loop"` (#414).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub closed_loop: Option<ClosedLoopSummary>,
 }
 
 /// One column of `samples.csv`.
