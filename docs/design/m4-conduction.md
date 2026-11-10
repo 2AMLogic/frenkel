@@ -91,7 +91,8 @@ where the `m0 / m_ox` placement comes from: `m_ox` enters the exponent, `m0`
 the supply. A numerical integral of that limit is within 3% of the closed form
 at `B/F ≈ 29` (the residual is the linearisation, which vanishes as `B/F`
 grows). The form omits image-force lowering and the temperature correction,
-and the papers' own treatment of them was not read. A fit of measured
+and the papers' own treatment of them was not read. (Image-force lowering
+of the tunnelling barrier is now an option, section 2.2a.) A fit of measured
 slopes therefore gives an `m_ox` that depends on whether those corrections
 are applied; the implementing issue must say which it uses.
 
@@ -295,6 +296,45 @@ as an open question (section 9).
 No source was readable for the two-rate form in #15. The net-current form
 was checked in #131 against Campera, Iannaccone and Crupi (above, [read]),
 whose Eq. 8 it matches for a spinless level.
+
+### 2.2a Image-force lowering of the tunnelling barrier (#442)
+
+An option on the profile handed to the WKB integrand, off by default (a
+profile without it is bit-identical to before). `PotentialProfile::with_image_force`
+adds Simmons' insulator-between-two-electrodes form [unchecked: paper not
+available]
+
+```text
+V_i(x) = −1.15 λ s² / (x (s − x)),    λ = e² ln 2 / (16 π ε_0 ε_opt s)
+```
+
+as a piecewise-linear refinement (Chebyshev-spaced nodes, so the WKB integral
+and trap-assisted tunnelling share it unchanged), and
+`ImageForce::barrier_heights` returns the barrier maximum seen from each
+electrode, `max U − E_F`, from the stationary point of each layer.
+
+**Discrepancy with the issue text.** The issue gives `λ` with `8π`. The exact
+image series for a charge between two grounded planes [re-derived]
+(`V = −(e²/16πε)[1/x + 2 Σ x²/(n s (n²s² − x²))]`, equal to
+`−e² ln 2/(4π ε s)` at `x = s/2`) shows `8π` would over-state the midpoint
+lowering by a factor 2.3, while `16π` puts the 1.15 form within 15 % of the
+series for `0.1 s ≤ x ≤ 0.9 s` (tested). `16π` is used; Simmons' paper must
+be read to confirm it.
+
+Modelling choices not from the paper: one optical permittivity for the whole
+stack and `s = L`; the lowered `U` is not allowed below the Fermi level of the
+nearer electrode (the divergence at the electrodes is cut there), so a layer
+thinner than the lowering collapses its barrier to the Fermi level and no
+further. At a **fixed** `x` the form does not vanish as `s → ∞` (it tends to
+the single-plane value); the midpoint lowering `−4.6 λ` does, as `1/s`.
+
+Brewer et al., Appl. Phys. Lett. 85, 4133 (2004), Fig. 3: **not compared.**
+Only the Caltech record page could be opened (bibliographic data and abstract,
+[abstract]); the PDF link returned 404 and no figure value, and no optical
+permittivity, was available. The model's own 15 nm SiO2 sweep (3.0 eV offset,
+`ε_opt` 2.5; the offset is illustrative) is printed by the test:
+2.969, 2.868, 2.817, 2.744, 2.689 eV at 0, 0.5, 1, 2, 3 V. See
+`docs/literature/image-force-barrier.md`.
 
 ## 3. Post-breakdown conduction
 
@@ -605,7 +645,17 @@ here.
    exact transfer-matrix result is needed for the DT channel (section 2.2).
    The verification plan measures it. **Closed in #360 for a 3 nm one-mass
    barrier:** WKB is within a factor 3.94 of the exact Airy transmission
-   (prefactor only). Thinner and multilayer stacks are not measured.
+   (prefactor only). **Multilayer, measured in #442** (`tests/conduction_barrier.rs`,
+   transfer matrix with BenDaniel–Duke matching, energies where the WKB
+   exponent is 4 to 14, 1 V): a monotone three-layer stack (barriers 3.0,
+   2.0, 1.0 eV, 1 nm each, masses 0.5, 0.4, 0.3) is within a factor 5.2
+   (`max |ln(T_wkb/T_exact)|` = 1.64, 174 energies). A **double barrier**
+   (3.0, 1.5, 3.0 eV) has a resonance in its well that WKB without
+   reflection cannot see: the error reaches a factor 3.4e3 (8.1 in `ln`).
+   So the DT channel is a prefactor-level model on stacks without a well and
+   is not to be trusted at a resonance; a transfer-matrix DT channel would be
+   needed there. Stacks thinner than 3 nm in total, and above-barrier
+   energies, are still not measured.
 6. Sign and direction conventions for negative bias (section 1): fixed at the
    stack-I–V level (#18).
    **Resolved in #18:** the terminal current is positive for `V > 0` and

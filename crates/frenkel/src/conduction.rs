@@ -87,11 +87,13 @@ use std::fmt;
 
 pub mod direct_tunnelling;
 pub mod fowler_nordheim;
+pub mod image_force;
 mod injection;
 pub mod poole_frenkel;
 
 pub use direct_tunnelling::{DirectTunnelling, DtQuadrature};
 pub use fowler_nordheim::{FnCoefficients, FowlerNordheim};
+pub use image_force::{BarrierHeights, ImageForce};
 pub use poole_frenkel::{Lowering, PooleFrenkel};
 
 use crate::constants;
@@ -406,6 +408,10 @@ pub struct PotentialProfile {
     /// `n + 1` layer boundaries, from `0` to the total thickness.
     boundaries: Vec<f64>,
     segments: Vec<Segment>,
+    /// `q V`: the sum of the segment rises of the profile as built from the
+    /// stack solution, kept so that a refined or lowered copy
+    /// ([`Self::with_image_force`]) still reports the applied bias.
+    rise: f64,
 }
 
 impl PotentialProfile {
@@ -508,9 +514,11 @@ impl PotentialProfile {
         if !finite {
             return Err(ConductionError::NonFiniteProfile);
         }
+        let rise = segments.iter().map(|s| s.u_end - s.u_start).sum();
         Ok(Self {
             boundaries,
             segments,
+            rise,
         })
     }
 
@@ -548,7 +556,10 @@ impl PotentialProfile {
         }
         // Number of interior boundaries at or below z.
         let interior = &self.boundaries[1..self.boundaries.len() - 1];
-        Ok(interior.partition_point(|&b| b <= z))
+        let piece = interior.partition_point(|&b| b <= z);
+        // One piece per layer, except in a profile refined by
+        // `with_image_force`, whose pieces name their layer.
+        Ok(self.segments[piece].layer)
     }
 
     /// `U(z)`, in J, with the interface rule of [`Self::layer_index`].
@@ -557,8 +568,8 @@ impl PotentialProfile {
     ///
     /// [`ConductionError::OutsideStack`] when `z` is outside `[0, L]`.
     pub fn value(&self, z: f64) -> Result<f64, ConductionError> {
-        let i = self.layer_index(z)?;
-        Ok(self.segments[i].value(z))
+        self.layer_index(z)?;
+        Ok(self.segments[self.piece_index(z)].value(z))
     }
 
     /// The effective mass at `z`, in kg, with the interface rule of
@@ -568,8 +579,8 @@ impl PotentialProfile {
     ///
     /// [`ConductionError::OutsideStack`] when `z` is outside `[0, L]`.
     pub fn effective_mass(&self, z: f64) -> Result<f64, ConductionError> {
-        let i = self.layer_index(z)?;
-        Ok(self.segments[i].effective_mass)
+        self.layer_index(z)?;
+        Ok(self.segments[self.piece_index(z)].effective_mass)
     }
 
     /// The applied voltage `V = φ(0) − φ(L)`, in V, recovered from the
@@ -577,8 +588,14 @@ impl PotentialProfile {
     /// `z = L` (the offsets cancel within each segment).
     #[must_use]
     pub fn applied_voltage(&self) -> f64 {
-        let rise: f64 = self.segments.iter().map(|s| s.u_end - s.u_start).sum();
-        rise / constants::ELEMENTARY_CHARGE.value()
+        self.rise / constants::ELEMENTARY_CHARGE.value()
+    }
+
+    /// Index into [`Self::segments`] of the piece containing `z` (same
+    /// interface rule as [`Self::layer_index`]; `z` already range-checked).
+    fn piece_index(&self, z: f64) -> usize {
+        let interior = &self.boundaries[1..self.boundaries.len() - 1];
+        interior.partition_point(|&b| b <= z)
     }
 }
 

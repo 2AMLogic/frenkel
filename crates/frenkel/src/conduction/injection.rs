@@ -49,7 +49,7 @@ impl Cathode {
     /// ([`PotentialProfile::applied_voltage`] divides the same sum by `q`).
     pub(crate) fn of(profile: &PotentialProfile) -> Option<Self> {
         let segs = profile.segments();
-        let rise: f64 = segs.iter().map(|s| s.u_end - s.u_start).sum();
+        let rise = profile.rise;
         if rise == 0.0 {
             return None;
         }
