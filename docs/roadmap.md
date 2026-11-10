@@ -590,6 +590,14 @@ with the constant current exponent of `comparison.rs`, so they are one class
 and are tied by construction. Schwarz 1978 is [read]; it does not cover censored data, so
 the study's `n` (all observations) is an assumption beyond it.
 
+**Status (issue #362): lifetime projection in.** `stats::projection` projects a
+fitted law to a use voltage with a 95 % interval, the maximum use voltage for a
+target life, and the same under each law the data cannot reject, refusing a
+single number when the candidates differ by more than a factor of 2
+([`reports/m11-projection.md`](reports/m11-projection.md)). On synthetic data
+the interval covers the true life in 95 ± 2 % of 1000 replicates on every cell
+with at least 30 failures. The duty-cycled profile (#341) is a follow-up.
+
 Calibration (c) is **open**; its first
 slice (#261, [`design/m11-calibration.md`](design/m11-calibration.md)) shows the method on synthetic
 data: under a time-constant stress `λ_ref` is a pure time scale, so the
