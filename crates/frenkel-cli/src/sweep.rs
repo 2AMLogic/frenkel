@@ -203,7 +203,19 @@ fn expand(base: &toml::Table, axes: &[AxisSpec]) -> Result<Plan, CliError> {
 /// axis path, or duplicate grid points.
 pub fn plan_from_file(path: &Path) -> Result<Plan, CliError> {
     let text = std::fs::read_to_string(path).map_err(|e| io_err(path, &e))?;
-    let spec: SweepFile = toml::from_str(&text)
+    plan_from_text(&text, path.parent().unwrap_or_else(|| Path::new("")))
+}
+
+/// Parses sweep-file `text`, reads its base input (the `base` key, relative
+/// to `base_dir`) and expands the grid. [`plan_from_file`] is this with the
+/// file's directory as `base_dir`.
+///
+/// # Errors
+///
+/// A malformed or unsupported sweep file, a base input that cannot be read
+/// or parsed, a bad axis path, or duplicate grid points.
+pub fn plan_from_text(text: &str, base_dir: &Path) -> Result<Plan, CliError> {
+    let spec: SweepFile = toml::from_str(text)
         .map_err(|e| CliError::Invalid(format!("sweep file: {}", e.to_string().trim_end())))?;
     if spec.schema_version != SWEEP_SCHEMA_VERSION {
         return Err(CliError::SchemaVersion(format!(
@@ -211,10 +223,7 @@ pub fn plan_from_file(path: &Path) -> Result<Plan, CliError> {
             spec.schema_version
         )));
     }
-    let base_path = path
-        .parent()
-        .unwrap_or_else(|| Path::new(""))
-        .join(&spec.base);
+    let base_path = base_dir.join(&spec.base);
     let base_text = std::fs::read_to_string(&base_path).map_err(|e| io_err(&base_path, &e))?;
     let base: toml::Table = toml::from_str(&base_text).map_err(|e| {
         CliError::Parse(format!(
@@ -712,4 +721,38 @@ pub fn replay(
         }
     }
     Ok(ReplayOutcome { sweep, mismatches })
+}
+
+/// The error text of a sweep with failed runs (`None` when none failed).
+/// Shared by the CLI and the Python binding.
+#[must_use]
+pub fn failure_message(plan: &Plan, outcome: &SweepOutcome) -> Option<String> {
+    if outcome.failed.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "{} of {} run(s) failed: {}",
+        outcome.failed.len(),
+        plan.runs.len(),
+        outcome
+            .failed
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    ))
+}
+
+/// The error text of a replay that differs from its manifest (`None` when it
+/// reproduces every recorded output). Shared by the CLI and the Python
+/// binding.
+#[must_use]
+pub fn mismatch_message(outcome: &ReplayOutcome) -> Option<String> {
+    if outcome.mismatches.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "replay: {} difference(s) from the manifest",
+        outcome.mismatches.len()
+    ))
 }
