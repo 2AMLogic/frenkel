@@ -91,6 +91,7 @@
 //! ```
 
 pub mod coupling;
+pub mod damage;
 pub mod field;
 
 use crate::parameter::{unit, Parameter, Source, UnitMismatch};
