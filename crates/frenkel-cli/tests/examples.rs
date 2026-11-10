@@ -1192,3 +1192,162 @@ fn initial_defects_section_is_checked() {
     let alone = "schema_version = 1\n[initial_defects]\ndensity = 1.0e24\n";
     assert!(run_text(alone).is_err());
 }
+
+// ---- #341: schedule repeats, per-segment temperature, failure by segment ----
+
+/// The `integrator.schedule.segments` rows of a summary as
+/// `(failed, samples)`.
+fn schedule_rows(json: &serde_json::Value) -> Vec<(u64, u64)> {
+    json["integrator"]["schedule"]["segments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["failed"].as_u64().unwrap(),
+                s["samples"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn schedule_examples_report_both_orders_side_by_side() {
+    let a = summary(&example("schedule.toml"));
+    let b = summary(&example("schedule_reversed.toml"));
+    let (ra, rb) = (schedule_rows(&a), schedule_rows(&b));
+    // Three pulses are six segments, plus the dwell, in either order.
+    assert_eq!((ra.len(), rb.len()), (7, 7));
+    // Same seed, no recovery: the same samples have failed at the end.
+    assert_eq!(ra[6], rb[6]);
+    assert!(ra[6].0 > 0 && ra[6].0 < ra[6].1, "informative end: {ra:?}");
+    // Not at the boundaries: the dwell first has failed far fewer by its end
+    // than the pulses first have by theirs.
+    assert!(ra[0].0 < rb[0].0 || ra[5].0 != rb[5].0);
+    assert_ne!(ra, rb);
+    // Fractions are non-decreasing and carry an interval that contains them.
+    for json in [&a, &b] {
+        let segs = json["integrator"]["schedule"]["segments"]
+            .as_array()
+            .unwrap();
+        let mut last = 0.0;
+        for s in segs {
+            let f = s["fraction"].as_f64().unwrap();
+            assert!(f >= last);
+            last = f;
+            assert!(s["lower"].as_f64().unwrap() <= f && f <= s["upper"].as_f64().unwrap());
+        }
+        assert_eq!(json["integrator"]["schedule"]["interval"], "wilson_95");
+        assert!(
+            json["integrator"]["schedule"]["censored_at"]
+                .as_f64()
+                .unwrap()
+                > 40.0
+        );
+        // The segment 6 end is the end of the schedule: censored there.
+        assert!(segs[6]["end"].as_f64().unwrap() > 40.0);
+    }
+    // Per-sample failing segment: empty only for a censored sample.
+    let report = run_text(&example("schedule.toml")).unwrap();
+    let csv = report.samples_csv();
+    let (seg, cens) = (column(&csv, "segment"), column(&csv, "censored"));
+    for (s, c) in seg.iter().zip(&cens) {
+        assert_eq!(s.is_empty(), c == "true");
+        if let Ok(k) = s.parse::<usize>() {
+            assert!(k < 7);
+        }
+    }
+    // Segments reported per source key: the group is reported once.
+    assert_eq!(param(&a, "stress.segments[1].temperature")["unit"], "K");
+    assert_eq!(param(&a, "stress.segments[0].repeat")["value"], 3.0);
+}
+
+#[test]
+fn schedule_examples_are_identical_on_1_2_and_8_threads() {
+    for name in ["schedule.toml", "schedule_reversed.toml"] {
+        let text = example(name);
+        assert_identical_across_threads(&DEFAULT_THREAD_COUNTS, || {
+            let r = run_text(&text).unwrap();
+            (r.summary_json(), r.samples_csv())
+        });
+    }
+}
+
+#[test]
+fn schedule_repeat_equals_the_segments_written_out() {
+    let sched =
+        |segs: &str| format!("mode = \"schedule\"\ntemperature = 398.15\nsegments = [{segs}]");
+    let law = "law = \"power_law\"";
+    let pulse = "{ duration = 1.0e-3, start = 4.5 }, { duration = 1.0e-3, start = 0.0 }";
+    let grouped = sched(&format!(
+        "{{ repeat = 2, segments = [{pulse}] }}, {{ duration = 1.0, start = 3.5 }}"
+    ));
+    let written = sched(&format!(
+        "{pulse}, {pulse}, {{ duration = 1.0, start = 3.5 }}"
+    ));
+    let a = run_text(&with_law_and_stress(law, &grouped)).unwrap();
+    let b = run_text(&with_law_and_stress(law, &written)).unwrap();
+    assert_eq!(a.samples_csv(), b.samples_csv());
+    // A repeated single segment.
+    let single = sched("{ repeat = 3, duration = 1.0e-3, start = 4.5 }");
+    let single3 = sched(
+        "{ duration = 1.0e-3, start = 4.5 }, { duration = 1.0e-3, start = 4.5 }, \
+                         { duration = 1.0e-3, start = 4.5 }",
+    );
+    let a = run_text(&with_law_and_stress(law, &single)).unwrap();
+    let b = run_text(&with_law_and_stress(law, &single3)).unwrap();
+    assert_eq!(a.samples_csv(), b.samples_csv());
+}
+
+#[test]
+fn schedule_refusals_are_clear() {
+    let law = "law = \"power_law\"";
+    let sched = |segs: &str| {
+        with_law_and_stress(
+            law,
+            &format!("mode = \"schedule\"\ntemperature = 398.15\nsegments = [{segs}]"),
+        )
+    };
+    let seg = "{ duration = 1.0e-3, start = 3.0 }";
+    for repeat in ["0", "-1", "1.5", "nan"] {
+        let e = err(&sched(&format!(
+            "{{ repeat = {repeat}, duration = 1.0e-3, start = 3.0 }}"
+        )));
+        assert!(e.contains("segments[0].repeat"), "{repeat}: {e}");
+    }
+    // Over the expanded-segment cap.
+    let e = err(&sched(&format!(
+        "{{ repeat = 1000000, segments = [{seg}] }}"
+    )));
+    assert!(e.contains("more than") && e.contains("segments"), "{e}");
+    // An open-ended segment cannot be repeated.
+    let e = err(&sched("{ repeat = 2, start = 3.0 }"));
+    assert!(e.contains("stress.segments"), "{e}");
+    // A bad per-segment temperature.
+    let e = err(&sched(
+        "{ duration = 1.0e-3, start = 3.0, temperature = -5.0 }, { start = 3.0 }",
+    ));
+    assert!(e.contains("temperature must be finite and positive"), "{e}");
+    // A group takes no segment keys, and needs entries.
+    let e = err(&sched(&format!("{{ start = 3.0, segments = [{seg}] }}")));
+    assert!(e.contains("does not apply to a group"), "{e}");
+    let e = err(&sched("{ segments = [] }"));
+    assert!(e.contains("at least one segment"), "{e}");
+    // A segment still needs `start`; only the last may omit its duration,
+    // and the last of a nested group counts only if its group is last.
+    let e = err(&sched("{ duration = 1.0 }"));
+    assert!(e.contains("start"), "{e}");
+    let e = err(&sched(&format!(
+        "{{ segments = [{seg}, {{ start = 3.0 }}] }}, {seg}"
+    )));
+    assert!(e.contains("duration"), "{e}");
+    // The frequency term and recovery do not compose with a schedule.
+    for key in ["frequency", "recovery", "period"] {
+        let text = with_law_and_stress(
+            law,
+            &format!("mode = \"schedule\"\ntemperature = 398.15\n{key} = 1.0\nsegments = [{seg}]"),
+        );
+        let e = err(&text);
+        assert!(e.contains(key), "{key}: {e}");
+    }
+}
