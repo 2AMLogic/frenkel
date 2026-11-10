@@ -214,7 +214,9 @@ each trend (Palumbo 2014, [read]). Open: the magnitude for gate oxide
 (`docs/literature/m5-compliance-trend.md`: "resolved for the direction and
 still open for the magnitude; the #348 search found no read-able gate-oxide
 source for magnitude or spread, and the full-text requests are on #289); no test sets growth rate against
-compliance current; most inputs are `assumed`.
+compliance current; most inputs are `assumed`. Ensemble quantiles, regime
+fractions and the broken-spot I–V read-out are in (#351); the example's spread
+is zero and the done-when check is written up in the same note.
 
 ## M6 — Interfaces, validation and release
 
@@ -387,6 +389,8 @@ the product-of-survivals check of clause (a) passes for independent cells.
 Design decisions are in [`docs/design/m8-stacks.md`](design/m8-stacks.md).
 Material parameter sets (clause b) were open at that point; see issue #283
 below. CLI exposure remains open.
+
+**Status (issue #363): population variation built.** `population` draws per-sample thickness, area, edge enhancement and roughness and an extrinsic sub-population, and reports failure fraction against time by mode (`docs/design/m1-m8-population.md`); stacks are open (#390), mixture fits and per-mode area scaling (#367).
 
 **Status (issue #283): clause (b) built.** `materials` holds the HfO2, Al2O3 and
 SiN sets as every reported value with its table, figure or page, from Robertson
