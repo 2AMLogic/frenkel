@@ -7,6 +7,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::dbm_landing` (#355, M7): three-conductor landing statistics for DBM growth (first contact on the third conductor, the counter electrode or both, landing columns, steps and terminal charge), sweeps over the offsets, `V3` and `eta`, the leading-order estimate of `docs/design/m7-growth.md` section 6, and `docs/reports/m7-three-conductor-landing.md`. New `dbm_stats::run_ensemble_with`. The floating case stays with #354.
 - `frenkel::percolation` (#334, M10): on lattices of `PREFETCH_MIN_CELLS` (4e6) cells or more, `run_sample` uses a sparse open-addressing node map with a 4-defect look-ahead prefetch (`DetectorPath::Prefetch`, through the new pinned `branches` dependency and `frenkel::mem`); results are bit-identical to `DetectorPath::Library`, which smaller lattices keep. New `detector_path`, `run_sample_on`.
 - `crates/frenkel-py` (#281, M6): Python bindings, `frenkel.run(input,
   threads=None)`, over `frenkel-cli`'s input and run modules (pyo3, maturin).

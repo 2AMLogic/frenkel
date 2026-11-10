@@ -320,6 +320,19 @@ criterion. The dimension criterion is restated but not shown to hold, so M7
 stays open until #196 resolves it. The floating third conductor stays
 unavailable, as recorded above.
 
+**Status (issue #355): three-conductor landing.** The three-conductor clause
+now has landing statistics on the DBM model with a third conductor at a fixed
+potential: first contact, landing columns, steps and terminal charge, swept
+over `dx`, `dy`, `V3` and `eta` ([`reports/m7-three-conductor-landing.md`](reports/m7-three-conductor-landing.md)).
+A distant third conductor recovers the two-electrode outcome, a nearer one
+wins more than half the runs, and the mirrored case splits evenly. The
+dependence on `eta` is clear in the cost and not in the landing probability at
+the geometries swept, and the leading-order estimate of the design note
+(section 6) does not agree with the observed probabilities (right direction,
+too flat). A film/surrounding permittivity contrast is not expressible (one
+stencil). The floating third conductor still waits on #354 (split off as
+#365); the percolation model is #368. M7 itself stays open (#196).
+
 ## M8 — Gate stacks and materials
 
 Breakdown of a stack, not a single film.
