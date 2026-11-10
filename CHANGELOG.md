@@ -7,6 +7,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::population` (#363, M1/M8): per-sample variation of thickness, area, edge enhancement and within-sample roughness, and an extrinsic sub-population (effective thinning), drawn from streams keyed on derived seeds so the defect sequence is untouched; `Population::run` and `failure_fractions` (intrinsic, extrinsic, combined). Zero variation is `integrator::run` bit for bit. Mixture fits and per-mode area scaling are #367.
 - `frenkel::percolation` (#334, M10): on lattices of `PREFETCH_MIN_CELLS` (4e6) cells or more, `run_sample` uses a sparse open-addressing node map with a 4-defect look-ahead prefetch (`DetectorPath::Prefetch`, through the new pinned `branches` dependency and `frenkel::mem`); results are bit-identical to `DetectorPath::Library`, which smaller lattices keep. New `detector_path`, `run_sample_on`.
 - `crates/frenkel-py` (#281, M6): Python bindings, `frenkel.run(input,
   threads=None)`, over `frenkel-cli`'s input and run modules (pyo3, maturin).
