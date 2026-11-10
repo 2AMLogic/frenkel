@@ -124,7 +124,7 @@ impl fmt::Display for SplittingError {
 impl std::error::Error for SplittingError {}
 
 /// The seed of the particle `child` of `level` of replicate `root`: a
-/// bijection-mixed chain of the run seed, [`TAG`] and the indices. Pure in its
+/// bijection-mixed chain of the run seed, `TAG` and the indices. Pure in its
 /// arguments. See "Keying" in the module documentation.
 #[must_use]
 pub const fn particle_seed(seed: u64, root: u32, level: u32, child: u32) -> u64 {
