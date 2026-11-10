@@ -1,0 +1,30 @@
+# started on Tue Nov 10 03:13:50 2026
+
+0,,cycle_activity.stalls_l3_miss,119798290,100.00,,
+540499,,cycle_activity.stalls_l2_miss,119798290,100.00,,
+2447358,,mem_load_retired.l1_miss,119798290,100.00,,
+5724,,mem_load_retired.l2_miss,119798290,100.00,,
+# started on Tue Nov 10 03:13:50 2026
+
+0,,cycle_activity.stalls_l3_miss,551938283,100.00,,
+120631148,,cycle_activity.stalls_l2_miss,551938283,100.00,,
+17922436,,mem_load_retired.l1_miss,551938283,100.00,,
+2275362,,mem_load_retired.l2_miss,551938283,100.00,,
+# started on Tue Nov 10 03:13:51 2026
+
+0,,cycle_activity.stalls_l3_miss,4280676665,100.00,,
+1485519801,,cycle_activity.stalls_l2_miss,4280676665,100.00,,
+42692432,,mem_load_retired.l1_miss,4280676665,100.00,,
+26165632,,mem_load_retired.l2_miss,4280676665,100.00,,
+# started on Tue Nov 10 03:13:55 2026
+
+0,,cycle_activity.stalls_l3_miss,8097941491,100.00,,
+5727840642,,cycle_activity.stalls_l2_miss,8097941491,100.00,,
+75931486,,mem_load_retired.l1_miss,8097941491,100.00,,
+57703034,,mem_load_retired.l2_miss,8097941491,100.00,,
+# started on Tue Nov 10 03:14:03 2026
+
+0,,cycle_activity.stalls_l3_miss,38620821290,100.00,,
+45197940481,,cycle_activity.stalls_l2_miss,38620821290,100.00,,
+309344356,,mem_load_retired.l1_miss,38620821290,100.00,,
+265435266,,mem_load_retired.l2_miss,38620821290,100.00,,
