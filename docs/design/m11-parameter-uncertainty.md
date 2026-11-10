@@ -154,3 +154,58 @@ a relative tolerance of 1e-12, with `V1` and `V2` as log-scale inputs and
 is a `Parameter` in `power_law.rs` already (`N_REF`); no change to that file
 was needed. `N_REF` states no uncertainty, so it is reported as
 `assumed-no-uncertainty` until a sourced value gives one.
+
+## 6. Application to the low-tail result: what the uncertain input is
+
+Issue #404. `stats::low_tail` reports `F(t, ρ)` with a profile-likelihood
+interval, the sampling uncertainty of the fit. The question: what is the
+uncertain input for a *fitted* sample? A published `β(t_ox)` line is not an
+independent measurement of the fit's `β`, since the fit has its own slope, so
+declaring the fit's `β` as an input with a literature `σ` would count the same
+slope twice.
+
+Two readings were weighed.
+
+1. **Thickness scaling.** Take `β` at another thickness through a `β(t_ox)`
+   relation. It needs a model that does not exist in the tree (`Query.t_ox`
+   only selects warnings), and the literature note shows the sources disagree
+   on it by up to about 0.5 in `β`. Building it would be a modelling project of
+   its own and is out of scope.
+2. **Anchor and extension slope.** The data fix the scale where they are dense,
+   at the fitted `p_a` quantile `(t_a, H_a = −ln(1−p_a))`. The cumulative
+   hazard is then carried to the query by a slope `b`:
+
+   ```text
+   H(t, ρ) = ρ H_a (t/t_a)^b
+   ```
+
+   At `b = β̂` this is the fitted Weibull exactly (**derived**: `ln H_a −
+   β̂ ln t_a = −β̂ ln η̂`), so the point estimate is unchanged. The declared
+   input is `b`: a `σ_b` for the departure of the tail slope from the fitted
+   one, or alternative sourced slopes (the published lines at a stated
+   thickness).
+
+**Decision: reading 2.** Reasons: it needs no new model; the fit's sampling
+error in `β̂` stays in the profile interval while the declared part covers only
+what the data cannot, the slope below the anchor, so the two are independent
+and add (section 1); and a published line enters as an alternative value, which
+section 2 already propagates without assigning it a distribution.
+
+`ln F` is not linear in `b` (`F = 1 − e^{−H}`), but for `F ≪ 1` it is, with
+sensitivity `ln(t/t_a)`, and the curvature check of section 3 reports where
+that fails. The sensitivity is zero at `t = t_a`: the anchor is exactly known,
+so the parameter part vanishes there (**tested**: an alternative equal to the
+fit adds nothing).
+
+**Combination** (**derived**, the asymmetric sampling interval `[L, U]` kept):
+with `dl = ln(F/L)`, `du = ln(U/F)` and `dp = 1.96 sd_par`, the combined
+interval is `[F exp(−√(dl²+dp²)), F exp(√(du²+dp²))]`. For Gaussian parts this
+is the 95 % interval of the sum. A range of alternatives widens each side by the
+extra log distance to the smallest and largest `F` over them, linearly, since a
+range has no weights.
+
+**Not claimed.** The anchor quantile (0.1, assumed) changes the meaning of
+`σ_b`, which is the slope uncertainty between anchor and query; a declaration
+is only as good as its source. Coverage is measured in
+`docs/reports/m11-parameter-uncertainty.md` against a known declared
+distribution, not against nature.
