@@ -143,6 +143,72 @@ pub struct CircuitSummary {
     pub steps: u64,
     /// True if a validity flag was set on any sample.
     pub out_of_range: bool,
+    /// The ensemble statistics, present when `circuit.ensemble_samples` is
+    /// given.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ensemble: Option<EnsembleSummary>,
+}
+
+/// Ensemble of seeded `[circuit]` spots (`frenkel::compliance::summarise`).
+///
+/// Member `i` grows its spot on the breakdown path of percolation sample `i`
+/// of `seed`; that path is the only thing that differs between members, and
+/// no measured spread is reproduced (`docs/literature/m5-compliance-trend.md`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct EnsembleSummary {
+    /// Seed of the percolation run that gives the paths.
+    pub seed: u64,
+    /// Members.
+    pub runs: u64,
+    /// Members whose growth stopped (they enter the quantiles).
+    pub stopped: u64,
+    /// Quantiles of the final spot resistance over the stopped members.
+    pub quantiles: Vec<Quantile>,
+    /// Fraction of members that are stable soft.
+    pub fraction_stable_soft: f64,
+    /// Fraction that are progressive.
+    pub fraction_progressive: f64,
+    /// Fraction that are hard.
+    pub fraction_hard: f64,
+    /// I-V read-out of the median member's final spot, if asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_out: Option<ReadOut>,
+}
+
+/// One quantile of the final spot resistance.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Quantile {
+    /// Probability level, in [0, 1].
+    pub p: f64,
+    /// Final spot resistance at that level (ohm).
+    pub resistance: f64,
+}
+
+/// Low-bias (read) and high-bias (re-stress) points of a final spot.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ReadOut {
+    /// Index of the ensemble member the spot is taken from (the median).
+    pub member: u64,
+    /// The read bias.
+    pub low: ReadOutPoint,
+    /// The re-stress bias.
+    pub high: ReadOutPoint,
+}
+
+/// M4's operating point of the final spot at one terminal voltage.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ReadOutPoint {
+    /// Terminal voltage (V).
+    pub voltage: f64,
+    /// Terminal current (A).
+    pub total_current: f64,
+    /// Spot current (A).
+    pub spot_current: f64,
+    /// Voltage across the spot (V).
+    pub spot_voltage: f64,
+    /// `qpc` or `ohmic`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
 }
 
 /// A confidence interval.
