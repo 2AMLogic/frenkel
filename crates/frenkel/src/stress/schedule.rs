@@ -77,9 +77,33 @@
 //! consumed hazard shared by every vacant cell, so a boundary changes only
 //! the rate. The defect set (every cell with `E_i ≤ Γ(t)`), and with it the
 //! broken region, which in M2 is the percolation path that ends the sample,
-//! is the same just before and just after a boundary. Temperature is state
-//! that M2 holds at its setpoint: it is the same in every segment. Updating
-//! it from Joule heating is M5 (#21, #60).
+//! is the same just before and just after a boundary. Temperature is not
+//! state in M2: it is an input of each segment ("Temperature per segment"
+//! below), and updating it from Joule heating is M5 (#21, #60).
+//!
+//! # Temperature per segment
+//!
+//! A segment may carry its own temperature ([`Segment::with_temperature`]);
+//! without one it takes the setpoint given to [`ScheduledStress::new`]. The
+//! drive of the segment, and its closed-form `γ_k`, are evaluated at that
+//! temperature, and `Γ` stays additive across a temperature step: what is
+//! carried across the boundary is the accumulated `Γ`, not the elapsed time.
+//! For a separable law the hazard of a cell is `λ(t) = g(drive(t))` and
+//! `Γ(t) = ∫ g`, so the defect set `{E_i ≤ Γ(t)}` depends on the history only
+//! through `Γ`, and `Γ` is a sum over segments whatever each `g` is. See
+//! `docs/design/m9-schedule.md` for the argument under each M2 law.
+//!
+//! # Repeats
+//!
+//! [`repeat`] writes a body of segments several times in a row; the copies
+//! are ordinary segments, so every check of [`Schedule::new`] applies to
+//! each, and the expanded count is capped at [`MAX_SEGMENTS`].
+//!
+//! # Failure by segment
+//!
+//! [`failure_by_segment`] reads the fraction of samples that have failed by
+//! the end of every segment, with a Wilson interval, from the samples'
+//! `t_BD`.
 //!
 //! # What M2 can run
 //!
@@ -125,6 +149,7 @@
 use std::fmt;
 
 use super::{check_common, check_current_density, VoltageRamp};
+use crate::dbm_stats::{Interval, Proportion, Z_95};
 use crate::integrator::{SampleResult, Stress};
 use crate::kinetics::power_law::PowerLaw;
 use crate::kinetics::thermochemical_e::ThermochemicalE;
@@ -174,6 +199,7 @@ pub struct Segment {
     duration: f64,
     terminals: Vec<Terminal>,
     compliance: Option<f64>,
+    temperature: Option<f64>,
 }
 
 impl Segment {
@@ -186,7 +212,23 @@ impl Segment {
             duration,
             terminals: terminals.into(),
             compliance: None,
+            temperature: None,
         }
+    }
+
+    /// Sets the temperature (K) of this segment, in place of the setpoint
+    /// given to [`ScheduledStress::new`] (module documentation, "Temperature
+    /// per segment").
+    #[must_use]
+    pub const fn with_temperature(mut self, temperature: f64) -> Self {
+        self.temperature = Some(temperature);
+        self
+    }
+
+    /// The segment's own temperature, K, if set.
+    #[must_use]
+    pub const fn temperature(&self) -> Option<f64> {
+        self.temperature
     }
 
     /// Sets the current compliance (A). Carried and validated, not enforced
@@ -269,6 +311,16 @@ pub enum ScheduleError {
         /// The segment.
         segment: usize,
     },
+    /// A segment's own temperature is not finite and positive.
+    Temperature {
+        /// The segment.
+        segment: usize,
+    },
+    /// A repeat count is zero.
+    RepeatZero,
+    /// The schedule, or a repeated group, would hold more than
+    /// [`MAX_SEGMENTS`] segments once expanded.
+    TooManySegments,
     /// M2: a floating conductor needs the field solve of #57.
     Floating {
         /// The segment.
@@ -339,6 +391,16 @@ impl fmt::Display for ScheduleError {
                 f,
                 "segment {segment}: compliance must be finite and positive"
             ),
+            Self::Temperature { segment } => write!(
+                f,
+                "segment {segment}: temperature must be finite and positive"
+            ),
+            Self::RepeatZero => f.write_str("a repeat count must be at least 1"),
+            Self::TooManySegments => write!(
+                f,
+                "the schedule would hold more than {MAX_SEGMENTS} segments once repeats are \
+                 expanded"
+            ),
             Self::Floating { segment, conductor } => write!(
                 f,
                 "segment {segment}, conductor {conductor}: a floating conductor needs the \
@@ -369,6 +431,36 @@ impl From<InvalidParameter> for ScheduleError {
     fn from(p: InvalidParameter) -> Self {
         Self::Parameter(p)
     }
+}
+
+/// The most segments a [`Schedule`] may hold, and the most a [`repeat`] may
+/// expand to: the counterpart of
+/// [`MAX_PULSE_EDGES`](super::MAX_PULSE_EDGES) for pulses.
+pub const MAX_SEGMENTS: usize = 100_000;
+
+/// `body` written `count` times in a row: the expansion of a repeated
+/// segment or group, before [`Schedule::new`] checks every copy as an
+/// ordinary segment.
+///
+/// # Errors
+///
+/// [`ScheduleError::RepeatZero`] for `count = 0`;
+/// [`ScheduleError::TooManySegments`] if the result would exceed
+/// [`MAX_SEGMENTS`].
+pub fn repeat(body: &[Segment], count: u64) -> Result<Vec<Segment>, ScheduleError> {
+    if count == 0 {
+        return Err(ScheduleError::RepeatZero);
+    }
+    let total = usize::try_from(count)
+        .ok()
+        .and_then(|c| c.checked_mul(body.len()))
+        .filter(|&n| n <= MAX_SEGMENTS)
+        .ok_or(ScheduleError::TooManySegments)?;
+    let mut out = Vec::with_capacity(total);
+    for _ in 0..count {
+        out.extend_from_slice(body);
+    }
+    Ok(out)
 }
 
 /// The segment containing `t`, from the cumulative end times `ends`.
@@ -410,13 +502,18 @@ impl Schedule {
     /// [`ScheduleError::NoConductors`], [`ScheduleError::ConductorCount`],
     /// [`ScheduleError::Duration`], [`ScheduleError::Potential`],
     /// [`ScheduleError::OpenEndedRamp`], [`ScheduleError::Compliance`],
-    /// [`ScheduleError::EndTime`].
+    /// [`ScheduleError::Temperature`], [`ScheduleError::EndTime`];
+    /// [`ScheduleError::TooManySegments`] before any of them for more than
+    /// [`MAX_SEGMENTS`] segments.
     pub fn new(segments: Vec<Segment>) -> Result<Self, ScheduleError> {
         let expected = segments
             .first()
             .ok_or(ScheduleError::Empty)?
             .terminals
             .len();
+        if segments.len() > MAX_SEGMENTS {
+            return Err(ScheduleError::TooManySegments);
+        }
         let last = segments.len() - 1;
         let mut ends = Vec::with_capacity(segments.len());
         let mut start = 0.0_f64;
@@ -458,6 +555,11 @@ impl Schedule {
             if let Some(c) = s.compliance {
                 if !(c.is_finite() && c > 0.0) {
                     return Err(ScheduleError::Compliance { segment });
+                }
+            }
+            if let Some(t) = s.temperature {
+                if !(t.is_finite() && t > 0.0) {
+                    return Err(ScheduleError::Temperature { segment });
                 }
             }
             let end = start + s.duration;
@@ -532,6 +634,74 @@ impl Schedule {
     pub fn segment_at(&self, t: f64) -> usize {
         segment_at(&self.ends, t)
     }
+}
+
+/// The fraction of samples that have failed by the end of one segment.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SegmentFailure {
+    /// The segment, 0-based.
+    pub segment: usize,
+    /// The end of the segment, s: `+∞` for an open-ended last segment.
+    pub end: f64,
+    /// Samples whose `t_BD` falls in this segment or an earlier one.
+    pub failed: u64,
+    /// All samples.
+    pub samples: u64,
+    /// `failed / samples`; `None` with no samples.
+    pub fraction: Option<f64>,
+    /// The 95 % Wilson score interval of the fraction
+    /// ([`Proportion::wilson`] at [`Z_95`]); `None` with no samples.
+    pub interval: Option<Interval>,
+}
+
+/// The failure fraction at the end of every segment of `schedule`, from the
+/// breakdown times `t_bd` (`None` for a sample that did not break down), and
+/// the segment in which each sample failed.
+///
+/// A sample counts as failed by the end `t_k` of segment `k` if the segment
+/// containing its `t_BD` is `k` or earlier, that is, if `t_BD < t_k`: a
+/// boundary time belongs to the segment that starts there
+/// ([`Schedule::segment_at`]), and the count agrees with the reported
+/// segment. The last entry, at the end of the schedule, counts every sample
+/// that broke down; a sample that did not is censored there (its entry in
+/// the second return value is `None`).
+#[must_use]
+pub fn failure_by_segment(
+    schedule: &Schedule,
+    t_bd: &[Option<f64>],
+) -> (Vec<SegmentFailure>, Vec<Option<usize>>) {
+    let samples = t_bd.len() as u64;
+    let failing: Vec<Option<usize>> = t_bd
+        .iter()
+        .map(|t| t.map(|t| schedule.segment_at(t)))
+        .collect();
+    let mut per_segment = vec![0_u64; schedule.segments.len()];
+    for k in failing.iter().flatten() {
+        per_segment[*k] += 1;
+    }
+    let mut failed = 0_u64;
+    let rows = schedule
+        .ends
+        .iter()
+        .zip(per_segment)
+        .enumerate()
+        .map(|(segment, (&end, n))| {
+            failed += n;
+            let p = Proportion {
+                successes: failed,
+                trials: samples,
+            };
+            SegmentFailure {
+                segment,
+                end,
+                failed,
+                samples,
+                fraction: p.estimate(),
+                interval: p.wilson(Z_95),
+            }
+        })
+        .collect();
+    (rows, failing)
 }
 
 /// The M2 bias `V = φ₀ − φ₁` of segment `segment`, as #30's ramp of the
@@ -685,7 +855,7 @@ impl ScheduledStress {
                 v0: m_start,
                 ramp_rate,
                 oxide_thickness,
-                temperature,
+                temperature: s.temperature.unwrap_or(temperature),
                 current_density: None,
             };
             pieces.push(Piece {

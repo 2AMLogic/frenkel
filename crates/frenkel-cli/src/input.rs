@@ -370,20 +370,32 @@ impl StressMode {
     }
 }
 
-/// One segment of a `schedule` stress: conductor 0 against conductor 1 held
-/// at 0 V, the two-conductor stack M2 runs.
+/// One entry of a `schedule` stress: either a segment (conductor 0 against
+/// conductor 1 held at 0 V, the two-conductor stack M2 runs) or a group of
+/// entries (`segments`) that is written `repeat` times. `repeat` also
+/// applies to a single segment. The keys `temperature`, `repeat` and
+/// `segments` were added to `schema_version = 1` as optional keys (#341): an
+/// input without them reads as before.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SegmentInput {
     /// Duration (s). Required except on the last segment, which without it
     /// runs until breakdown.
     pub duration: Option<Number>,
-    /// Bias at the start of the segment (V).
-    pub start: Number,
+    /// Bias at the start of the segment (V). Required for a segment, not
+    /// allowed on a group.
+    pub start: Option<Number>,
     /// Bias at the end of the segment (V): linear across the segment.
     pub end: Option<Number>,
     /// Rate of change of the bias (V/s), in place of `end`.
     pub rate: Option<Number>,
+    /// Temperature of the segment (K), in place of `stress.temperature`.
+    pub temperature: Option<Number>,
+    /// How many times the segment, or the group, is written in a row: a
+    /// positive integer, default 1.
+    pub repeat: Option<Number>,
+    /// A group: the entries that `repeat` writes, in order. Nests.
+    pub segments: Option<Vec<SegmentInput>>,
 }
 
 /// `[stress]`: the stress profile (M2). Which keys apply depends on `mode`
@@ -1133,10 +1145,58 @@ fn validate_segments(segments: &[SegmentInput]) -> Result<(), CliError> {
             "`stress.segments` needs at least one segment".into(),
         ));
     }
-    let last = segments.len() - 1;
-    for (i, seg) in segments.iter().enumerate() {
-        let key = |k: &str| format!("stress.segments[{i}].{k}");
-        if seg.duration.is_none() && i != last {
+    validate_entries("stress.segments", segments, true)
+}
+
+/// `last` is true when the final entry of `entries` is the last segment of
+/// the whole schedule.
+fn validate_entries(path: &str, entries: &[SegmentInput], last: bool) -> Result<(), CliError> {
+    let final_index = entries.len() - 1;
+    for (i, seg) in entries.iter().enumerate() {
+        let here = format!("{path}[{i}]");
+        let key = |k: &str| format!("{here}.{k}");
+        let is_last = last && i == final_index;
+        if let Some(r) = seg.repeat {
+            check_number(&key("repeat"), r)?;
+            if !(r.value >= 1.0 && r.value.fract() == 0.0 && r.value <= 9.0e15) {
+                return Err(CliError::Invalid(format!(
+                    "`{}` must be a positive integer",
+                    key("repeat")
+                )));
+            }
+        }
+        if let Some(group) = &seg.segments {
+            if let Some(k) = [
+                ("duration", seg.duration),
+                ("start", seg.start),
+                ("end", seg.end),
+                ("rate", seg.rate),
+                ("temperature", seg.temperature),
+            ]
+            .iter()
+            .find_map(|(k, n)| n.is_some().then_some(*k))
+            {
+                return Err(CliError::Invalid(format!(
+                    "`{}` does not apply to a group (an entry with `segments`)",
+                    key(k)
+                )));
+            }
+            if group.is_empty() {
+                return Err(CliError::Invalid(format!(
+                    "`{}` needs at least one segment",
+                    key("segments")
+                )));
+            }
+            validate_entries(&key("segments"), group, is_last)?;
+            continue;
+        }
+        if seg.start.is_none() {
+            return Err(CliError::Invalid(format!(
+                "`{}` is required for a segment",
+                key("start")
+            )));
+        }
+        if seg.duration.is_none() && !is_last {
             return Err(CliError::Invalid(format!(
                 "`{}` is required: only the last segment may omit it and run until breakdown",
                 key("duration")
@@ -1151,9 +1211,10 @@ fn validate_segments(segments: &[SegmentInput]) -> Result<(), CliError> {
         }
         for (k, n) in [
             ("duration", seg.duration),
-            ("start", Some(seg.start)),
+            ("start", seg.start),
             ("end", seg.end),
             ("rate", seg.rate),
+            ("temperature", seg.temperature),
         ] {
             if let Some(n) = n {
                 check_number(&key(k), n)?;
