@@ -19,6 +19,7 @@ pub mod fieldmap;
 pub mod fields;
 pub mod gap;
 pub mod growth;
+pub mod initial_defects;
 pub mod integrator;
 pub mod integrator_validation;
 pub mod kinetics;

@@ -20,7 +20,7 @@ each milestone says which.
 | Milestone | Status | What is open |
 |-----------|--------|--------------|
 | M0 Foundations | **done** | — |
-| M1 Percolation core | partly | Suñé 2001 is [unchecked], so the named comparison cannot be claimed |
+| M1 Percolation core | partly | Suñé 2001 is [unchecked], so the named comparison cannot be claimed; a starting defect population is in (#398, time-change and next-reaction paths only) |
 | M2 Kinetics and TDDB | partly | 1/E law has a sourced field coefficient for `Q_BD` only (Chen 1986, [read]), no `t_BD` `G`; `λ_ref` is assumed for every law (calibration is M11) |
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (waits on geode-fem) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
