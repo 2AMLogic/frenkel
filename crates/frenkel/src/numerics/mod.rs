@@ -17,7 +17,8 @@
 //!   with an absolute or a relative stop.
 //! - [`ode`]: [`rk4_step`] and [`integrate_rk4`], a fixed-step Runge–Kutta
 //!   stepper for small systems.
-//! - [`linear`]: [`line_fit`], the unweighted least-squares line.
+//! - [`linear`]: [`line_fit`], the unweighted least-squares line, and
+//!   [`solve_tridiagonal`], the Thomas solve.
 //! - [`stencil`]: the cell-lattice solver of `m u - div(c grad u) = s`, the
 //!   single owner of that operator (`docs/design/m7-growth.md` section 2,
 //!   "One owner"; `docs/design/m5-thermal.md` section 3).
@@ -28,7 +29,7 @@ pub mod quadrature;
 pub mod roots;
 pub mod stencil;
 
-pub use linear::{line_fit, LineFit};
+pub use linear::{line_fit, solve_tridiagonal, LineFit};
 pub use ode::{integrate_rk4, rk4_step, OdeError};
 pub use quadrature::{GaussLegendre, QuadratureError};
 pub use roots::{bisect, bisect_rel, expand_bracket, saturate_inf, RootError};
