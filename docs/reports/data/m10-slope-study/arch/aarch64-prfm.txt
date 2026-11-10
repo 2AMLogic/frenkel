@@ -1,0 +1,1 @@
+target/aarch64-unknown-linux-gnu/release/deps/libfrenkel-268ae177baaba40a.rlib prfm=2

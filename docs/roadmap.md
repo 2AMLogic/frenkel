@@ -208,7 +208,8 @@ current follow the published trends, with every parameter's source stated.
 **Status: partly.** `crates/frenkel/tests/m5_published_trends.rs` holds the direction of
 each trend (Palumbo 2014, [read]). Open: the magnitude for gate oxide
 (`docs/literature/m5-compliance-trend.md`: "resolved for the direction and
-still open for the magnitude"); no test sets growth rate against
+still open for the magnitude; the #348 search found no read-able gate-oxide
+source for magnitude or spread, and the full-text requests are on #289); no test sets growth rate against
 compliance current; most inputs are `assumed`.
 
 ## M6 — Interfaces, validation and release
