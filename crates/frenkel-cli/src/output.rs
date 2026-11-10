@@ -162,6 +162,47 @@ pub struct IntegratorSummary {
     /// Every quantity found outside the law's validated range in any
     /// sample, once each, in the order found (sample order).
     pub out_of_range: Vec<String>,
+    /// Present for `stress.mode = "schedule"`: the failure fraction at each
+    /// segment boundary (added to `schema_version = 1` as an optional key,
+    /// #341).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<ScheduleSummary>,
+}
+
+/// Failure by segment for a `schedule` stress
+/// (`frenkel::stress::schedule::failure_by_segment`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ScheduleSummary {
+    /// The interval on every fraction: `wilson_95`, the 95 % Wilson score
+    /// interval.
+    pub interval: String,
+    /// The end of the schedule (s), at which a sample without breakdown is
+    /// censored; absent for an open-ended last segment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub censored_at: Option<f64>,
+    /// One entry per segment, in order; the last is the end of the
+    /// schedule.
+    pub segments: Vec<SegmentFailureSummary>,
+}
+
+/// The samples failed by the end of one segment.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SegmentFailureSummary {
+    /// The segment, 0-based, counted after repeats are expanded.
+    pub segment: usize,
+    /// The end of the segment (s); absent for an open-ended last segment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end: Option<f64>,
+    /// Samples whose `t_BD` is in this segment or an earlier one.
+    pub failed: u64,
+    /// All samples.
+    pub samples: u64,
+    /// `failed / samples`.
+    pub fraction: Option<f64>,
+    /// Lower end of the interval.
+    pub lower: Option<f64>,
+    /// Upper end of the interval.
+    pub upper: Option<f64>,
 }
 
 /// Field on both sides of one interface (V/m).

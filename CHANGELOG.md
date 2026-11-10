@@ -7,6 +7,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `stress::schedule` (#341, M9): `repeat` and `MAX_SEGMENTS`, a per-segment temperature (`Segment::with_temperature`), and `failure_by_segment` (failure fraction with a 95 % Wilson interval at the end of every segment, and the failing segment of each sample). CLI: optional `temperature`, `repeat` and group keys on `stress.segments` and `integrator.schedule` / a `segment` column in the output, additive under `schema_version = 1`. New `examples/schedule.toml` and `examples/schedule_reversed.toml`; design note `docs/design/m9-schedule.md`.
 - `frenkel::percolation` (#334, M10): on lattices of `PREFETCH_MIN_CELLS` (4e6) cells or more, `run_sample` uses a sparse open-addressing node map with a 4-defect look-ahead prefetch (`DetectorPath::Prefetch`, through the new pinned `branches` dependency and `frenkel::mem`); results are bit-identical to `DetectorPath::Library`, which smaller lattices keep. New `detector_path`, `run_sample_on`.
 - `crates/frenkel-py` (#281, M6): Python bindings, `frenkel.run(input,
   threads=None)`, over `frenkel-cli`'s input and run modules (pyo3, maturin).

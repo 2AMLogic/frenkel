@@ -15,18 +15,21 @@ use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation;
 use frenkel::stack::{self, Stack, StackError, StackLayer};
 use frenkel::stats::weibull::{self, WeibullFit};
-use frenkel::stress::schedule::{Schedule, ScheduledStress, Segment, Terminal};
+use frenkel::stress::schedule::{
+    failure_by_segment, repeat, Schedule, ScheduledStress, Segment, Terminal,
+};
 use frenkel::stress::{ConstantVoltage, PulsedStress, VoltageRamp};
 use frenkel::validation::SWEEP_A0;
 
 use crate::error::CliError;
 use crate::input::{
     Input, IntegratorSection, LatticeSection, LawName, Number, Quantity, RateLawSection,
-    StackMcSection, StackSection, StressMode, StressSection,
+    SegmentInput, StackMcSection, StackSection, StressMode, StressSection,
 };
 use crate::output::{
     Bounds, Column, IntegratorSummary, InterfaceField, PercolationSummary, Report,
-    ReportedParameter, SampleTable, StackMcSummary, StackSummary, Summary, WeibullSummary,
+    ReportedParameter, SampleTable, ScheduleSummary, SegmentFailureSummary, StackMcSummary,
+    StackSummary, Summary, WeibullSummary,
 };
 
 /// A user number as a library parameter. The library `Source` has no user
@@ -164,12 +167,70 @@ fn stress_refused(e: InvalidParameter) -> CliError {
     CliError::Invalid(format!("{}: {}", stress_key(e.name), e.reason))
 }
 
+/// A stress, its reported parameters and, for a schedule, the schedule.
+type BuiltStress = (Box<dyn Stress>, Vec<ReportedParameter>, Option<Schedule>);
+
+/// A user number as a value in `unit`, reported as `user`.
+type UserNumber<'a> = dyn FnMut(&str, Number, &'static str) -> Result<f64, CliError> + 'a;
+
+/// The entries of `stress.segments` as library segments: a segment (or a
+/// group) written `repeat` times is expanded in place. `path` names the
+/// array in messages.
+fn flatten_segments(
+    path: &str,
+    entries: &[SegmentInput],
+    user: &mut UserNumber<'_>,
+) -> Result<Vec<Segment>, CliError> {
+    let invalid = |e| CliError::Invalid(format!("stress.segments: {e}"));
+    let mut out = Vec::new();
+    for (i, seg) in entries.iter().enumerate() {
+        let here = format!("{path}[{i}]");
+        let key = |k: &str| format!("{here}.{k}");
+        // `Input::parse` checked that `repeat` is a positive integer.
+        let count = match seg.repeat {
+            Some(n) => {
+                user(&key("repeat"), n, "1")?;
+                n.value as u64
+            }
+            None => 1,
+        };
+        let body = if let Some(group) = &seg.segments {
+            flatten_segments(&key("segments"), group, user)?
+        } else {
+            let duration = match seg.duration {
+                Some(n) => user(&key("duration"), n, "s")?,
+                None => f64::INFINITY,
+            };
+            let start = user(
+                &key("start"),
+                seg.start.expect("checked by Input::parse"),
+                "V",
+            )?;
+            let terminal = match (seg.end, seg.rate) {
+                (Some(e), _) => Terminal::Driven {
+                    start,
+                    end: user(&key("end"), e, "V")?,
+                },
+                (None, Some(r)) => Terminal::Ramping {
+                    start,
+                    rate: user(&key("rate"), r, "V/s")?,
+                },
+                (None, None) => Terminal::held(start),
+            };
+            let mut segment = Segment::new(duration, [terminal, Terminal::held(0.0)]);
+            if let Some(t) = seg.temperature {
+                segment = segment.with_temperature(user(&key("temperature"), t, "K")?);
+            }
+            vec![segment]
+        };
+        out.extend(repeat(&body, count).map_err(invalid)?);
+    }
+    Ok(out)
+}
+
 /// The stress of `[stress]` across an oxide of thickness `t_ox` (m), and
 /// its parameters (all `user`).
-fn build_stress(
-    s: &StressSection,
-    t_ox: f64,
-) -> Result<(Box<dyn Stress>, Vec<ReportedParameter>), CliError> {
+fn build_stress(s: &StressSection, t_ox: f64) -> Result<BuiltStress, CliError> {
     let mut reported = Vec::new();
     let mut user = |key: &str, n: Number, unit: &'static str| -> Result<f64, CliError> {
         reported_user(&mut reported, key, n, unit).map(|p| p.value())
@@ -180,6 +241,7 @@ fn build_stress(
         .current_density
         .map(|n| user("stress.current_density", n, "A/m^2"))
         .transpose()?;
+    let mut kept = None;
     let boxed: Box<dyn Stress> = match s.mode_name() {
         StressMode::ConstantVoltage => {
             let v = user("stress.voltage", s.voltage.expect(given), "V")?;
@@ -199,32 +261,13 @@ fn build_stress(
             })
         }
         StressMode::Schedule => {
-            let segments = s.segments.as_deref().expect(given);
-            let mut built = Vec::with_capacity(segments.len());
-            for (i, seg) in segments.iter().enumerate() {
-                let key = |k: &str| format!("stress.segments[{i}].{k}");
-                let duration = match seg.duration {
-                    Some(n) => user(&key("duration"), n, "s")?,
-                    None => f64::INFINITY,
-                };
-                let start = user(&key("start"), seg.start, "V")?;
-                let terminal = match (seg.end, seg.rate) {
-                    (Some(e), _) => Terminal::Driven {
-                        start,
-                        end: user(&key("end"), e, "V")?,
-                    },
-                    (None, Some(r)) => Terminal::Ramping {
-                        start,
-                        rate: user(&key("rate"), r, "V/s")?,
-                    },
-                    (None, None) => Terminal::held(start),
-                };
-                built.push(Segment::new(duration, [terminal, Terminal::held(0.0)]));
-            }
+            let entries = s.segments.as_deref().expect(given);
+            let built = flatten_segments("stress.segments", entries, &mut user)?;
             let schedule_error = |e| CliError::Invalid(format!("stress.segments: {e}"));
             let schedule = Schedule::new(built).map_err(schedule_error)?;
             let stress =
                 ScheduledStress::new(&schedule, t_ox, temperature).map_err(schedule_error)?;
+            kept = Some(schedule);
             Box::new(match j {
                 Some(j) => stress
                     .try_with_current_density(j)
@@ -244,7 +287,7 @@ fn build_stress(
             )
         }
     };
-    Ok((boxed, reported))
+    Ok((boxed, reported, kept))
 }
 
 const fn path_name(path: IntegrationPath) -> &'static str {
@@ -275,7 +318,7 @@ fn run_integrator(
 ) -> Result<IntegratorOutput, CliError> {
     let t_ox = lattice.thickness().value();
     let (law, mut reported) = build_law(r, t_ox)?;
-    let (stress, stress_reported) = build_stress(s, t_ox)?;
+    let (stress, stress_reported, schedule) = build_stress(s, t_ox)?;
     reported.extend(stress_reported);
     let problem = Problem::new(lattice, rule.to_library(), law.as_ref(), stress.as_ref())
         .map_err(|e| CliError::Run(format!("[integrator]: {e}")))?;
@@ -329,6 +372,27 @@ fn run_integrator(
         "censored".into(),
         Column::Flag(results.iter().map(|r| r.t_bd.is_none()).collect()),
     ));
+    let schedule_summary = schedule.map(|sched| {
+        let t_bd: Vec<Option<f64>> = results.iter().map(|r| r.t_bd).collect();
+        let (rows, failing) = failure_by_segment(&sched, &t_bd);
+        columns.push(("segment".into(), Column::OptionalIndex(failing)));
+        ScheduleSummary {
+            interval: "wilson_95".to_owned(),
+            censored_at: end.is_finite().then_some(end),
+            segments: rows
+                .iter()
+                .map(|r| SegmentFailureSummary {
+                    segment: r.segment,
+                    end: r.end.is_finite().then_some(r.end),
+                    failed: r.failed,
+                    samples: r.samples,
+                    fraction: r.fraction,
+                    lower: r.interval.map(|i| i.lower),
+                    upper: r.interval.map(|i| i.upper),
+                })
+                .collect(),
+        }
+    });
     let (nx, ny, nz) = lattice.dims();
     let summary = IntegratorSummary {
         law: r.law_name().name().to_owned(),
@@ -342,6 +406,7 @@ fn run_integrator(
         broken_down: results.iter().filter(|r| r.t_bd.is_some()).count() as u64,
         time_calibrated: results.iter().all(|r| r.time_calibrated),
         out_of_range: out_of_range.iter().map(ToString::to_string).collect(),
+        schedule: schedule_summary,
     };
     Ok((summary, reported, columns))
 }

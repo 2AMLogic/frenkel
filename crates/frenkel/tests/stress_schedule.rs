@@ -893,3 +893,308 @@ fn schedules_without_a_left_limit_peak_report_as_before() {
         assert_eq!(r, [7.0]);
     }
 }
+
+// ---------------------------------------------------------------------
+// #341: repeats, per-segment temperature, failure by segment, order.
+// ---------------------------------------------------------------------
+
+use frenkel::dbm_stats::{Proportion, Z_95};
+use frenkel::stress::schedule::{failure_by_segment, repeat, ScheduleError, MAX_SEGMENTS};
+use frenkel::stress::PulsedStress;
+
+/// The `t_BD` of every sample, `None` if censored.
+fn t_bds(rs: &[SampleResult]) -> Vec<Option<f64>> {
+    rs.iter().map(|r| r.t_bd).collect()
+}
+
+/// A power of two at most `x`.
+fn pow2_floor(x: f64) -> f64 {
+    2.0_f64.powi(x.log2().floor() as i32)
+}
+
+#[test]
+fn repeat_expands_to_ordinary_segments_and_is_capped() {
+    let body = [held(2.0, 1.0), held(1.0, 2.0)];
+    let r = repeat(&body, 3).unwrap();
+    assert_eq!(r.len(), 6);
+    assert_eq!(&r[2..4], &body);
+    let s = Schedule::new(r).unwrap();
+    assert_eq!(s.segment_ends(), &[1.0, 3.0, 4.0, 6.0, 7.0, 9.0]);
+    assert_eq!(repeat(&body, 0), Err(ScheduleError::RepeatZero));
+    assert_eq!(
+        repeat(&body, (MAX_SEGMENTS / 2) as u64 + 1),
+        Err(ScheduleError::TooManySegments)
+    );
+    assert_eq!(repeat(&body, u64::MAX), Err(ScheduleError::TooManySegments));
+    assert_eq!(
+        repeat(&body, (MAX_SEGMENTS / 2) as u64).unwrap().len(),
+        MAX_SEGMENTS
+    );
+    // The cap also holds for a schedule built directly.
+    let many = vec![held(1.0, 1.0); MAX_SEGMENTS + 1];
+    assert_eq!(Schedule::new(many), Err(ScheduleError::TooManySegments));
+    // An open-ended segment cannot be repeated: it would not be the last.
+    let open = [held(1.0, f64::INFINITY)];
+    assert_eq!(
+        Schedule::new(repeat(&open, 2).unwrap()),
+        Err(ScheduleError::Duration { segment: 0 })
+    );
+}
+
+#[test]
+fn a_segment_temperature_is_validated_and_used_for_that_segment() {
+    for t in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(
+            Schedule::new(vec![held(1.0, 1.0), held(1.0, 1.0).with_temperature(t)]),
+            Err(ScheduleError::Temperature { segment: 1 })
+        );
+    }
+    let s = Schedule::new(vec![held(3.0, 1.0), held(3.0, 1.0).with_temperature(450.0)]).unwrap();
+    let st = stress(&s, 400.0);
+    assert_eq!(st.drive(0.5, 0).temperature, 400.0);
+    assert_eq!(st.drive(1.5, 0).temperature, 450.0);
+    assert_eq!(st.drive_before(1.0, 0).temperature, 400.0);
+    // Γ stays additive across the temperature step: the second segment's
+    // contribution is the one-segment schedule's at its own temperature.
+    let pl = power_law();
+    let g = st.power_law_cumulative(&pl);
+    let hot = stress(&Schedule::constant_voltage(3.0, 1.0).unwrap(), 450.0);
+    let cold = stress(&Schedule::constant_voltage(3.0, 1.0).unwrap(), 400.0);
+    let (gh, gc) = (
+        hot.power_law_cumulative(&pl),
+        cold.power_law_cumulative(&pl),
+    );
+    assert!(rel(g(2.0), gc(1.0) + gh(1.0)) <= 1e-14);
+    assert!(gh(1.0) > gc(1.0));
+}
+
+/// Order independence for a law with no recovery: the hazard depends on
+/// time only through `Γ`, which is a sum over segments, so the failure
+/// fraction at the end of two segments does not depend on their order.
+/// Estimated with common random numbers the broken-down set is the same
+/// sample for sample (up to rounding at the end); with independent seeds the
+/// two fractions agree within their combined statistical error.
+#[test]
+fn failure_fraction_after_two_segments_does_not_depend_on_their_order() {
+    const N: u64 = 256;
+    let l = lattice(6);
+    let face = NeighbourRule::Face;
+    let pl = power_law();
+
+    let cv = ConstantVoltage::new(4.0, T_OX, T_HOT);
+    let b = median_t_bd(&run(&Problem::new(l, face, &pl, &cv).unwrap(), 3, 0, SAMPLES).unwrap());
+    // Segment A: 4 V for 0.5 b. Segment B: 3 V, long enough that its Γ is
+    // 0.5 of the median Γ at 4 V; the schedule ends at the median Γ.
+    let unit = |v: f64| {
+        stress(&Schedule::constant_voltage(v, 1.0).unwrap(), T_HOT).power_law_cumulative(&pl)(1.0)
+    };
+    let d_b = 0.5 * b * unit(4.0) / unit(3.0);
+    let (a, bb) = (held(4.0, 0.5 * b), held(3.0, d_b));
+    let fraction = |first: &Segment, second: &Segment, seed: u64| {
+        let s = stress(
+            &Schedule::new(vec![first.clone(), second.clone()]).unwrap(),
+            T_HOT,
+        );
+        let g = s.power_law_cumulative(&pl);
+        let p = Problem::new(l, face, &pl, &s).unwrap().with_cumulative(&g);
+        let rs = run(&p, seed, 0, N).unwrap();
+        rs.iter().filter(|r| r.t_bd.is_some()).count() as u64
+    };
+    // Same random numbers: the same samples fail (one may differ at the
+    // rounding of the very end).
+    let (ab, ba) = (fraction(&a, &bb, 9), fraction(&bb, &a, 9));
+    assert!(ab.abs_diff(ba) <= 1, "same seed: {ab} vs {ba}");
+    assert!(ab > N / 10 && ab < N - N / 10, "informative fraction: {ab}");
+    // Independent random numbers: within 4 standard errors of a difference.
+    let (ab, ba) = (fraction(&a, &bb, 21), fraction(&bb, &a, 22));
+    let p = (ab + ba) as f64 / (2.0 * N as f64);
+    let se = (2.0 * p * (1.0 - p) / N as f64).sqrt();
+    assert!(
+        (ab as f64 - ba as f64).abs() / N as f64 <= 4.0 * se,
+        "independent seeds: {ab} vs {ba}"
+    );
+}
+
+#[test]
+fn failure_by_segment_counts_to_the_segment_the_time_belongs_to() {
+    let s = Schedule::new(vec![held(1.0, 1.0), held(1.0, 1.0), held(1.0, 2.0)]).unwrap();
+    // 1.0 is a boundary: it belongs to segment 1, so it is not failed by the
+    // end of segment 0.
+    let t = [Some(0.5), Some(1.0), Some(1.5), Some(3.9), None];
+    let (rows, seg) = failure_by_segment(&s, &t);
+    assert_eq!(seg, vec![Some(0), Some(1), Some(1), Some(2), None]);
+    let failed: Vec<u64> = rows.iter().map(|r| r.failed).collect();
+    assert_eq!(failed, vec![1, 3, 4]);
+    assert_eq!(
+        rows.iter().map(|r| r.end).collect::<Vec<_>>(),
+        vec![1.0, 2.0, 4.0]
+    );
+    assert!(rows.iter().all(|r| r.samples == 5));
+    let w = Proportion {
+        successes: 4,
+        trials: 5,
+    }
+    .wilson(Z_95)
+    .unwrap();
+    assert_eq!(rows[2].interval, Some(w));
+    assert_eq!(rows[2].fraction, Some(0.8));
+    // No samples: no fraction, no interval.
+    let (rows, seg) = failure_by_segment(&s, &[]);
+    assert!(seg.is_empty());
+    assert!(rows
+        .iter()
+        .all(|r| r.fraction.is_none() && r.interval.is_none()));
+    // An open-ended last segment has no censoring: every sample breaks down.
+    let open = Schedule::new(vec![held(1.0, 1.0), held(1.0, f64::INFINITY)]).unwrap();
+    let (rows, _) = failure_by_segment(&open, &[Some(0.5), Some(7.0)]);
+    assert_eq!(rows[1].end, f64::INFINITY);
+    assert_eq!(rows[1].failed, 2);
+}
+
+/// A schedule that restates a `PulsedStress` (dyadic period and duty, so
+/// the edges `k P + D P` and `(k + 1) P` of the pulse and the running
+/// sum of the schedule's durations are the same doubles) reproduces it bit
+/// for bit, on the integrator's quadrature path.
+#[test]
+fn a_schedule_restating_a_pulsed_stress_reproduces_it_bit_for_bit() {
+    let l = lattice(6);
+    let face = NeighbourRule::Face;
+    let pl = power_law();
+    let cv = ConstantVoltage::new(4.0, T_OX, T_HOT);
+    let b = median_t_bd(&run(&Problem::new(l, face, &pl, &cv).unwrap(), 3, 0, SAMPLES).unwrap());
+    let period = pow2_floor(b / 6.0);
+    let periods = 16_usize;
+    let horizon = period * periods as f64;
+    let pulsed = PulsedStress::new(period, 0.5, 4.0, 1.0, T_OX, T_HOT, horizon).unwrap();
+    let body = [held(4.0, 0.5 * period), held(1.0, 0.5 * period)];
+    let sched = stress(
+        &Schedule::new(repeat(&body, periods as u64).unwrap()).unwrap(),
+        T_HOT,
+    );
+    assert_eq!(sched.breakpoints(), pulsed.breakpoints());
+    assert_eq!(sched.end_time(), pulsed.end_time());
+    for seed in [1, 2, 3] {
+        let a = run(&Problem::new(l, face, &pl, &pulsed).unwrap(), seed, 0, 128).unwrap();
+        let s = run(&Problem::new(l, face, &pl, &sched).unwrap(), seed, 0, 128).unwrap();
+        assert!(a.iter().any(|r| r.t_bd.is_some()), "informative run");
+        assert_eq!(
+            bits(&flatten(&a, None)),
+            bits(&flatten(&s, None)),
+            "seed {seed}"
+        );
+        assert_eq!(
+            a.iter().map(|r| r.t_bd.is_some()).collect::<Vec<_>>(),
+            s.iter().map(|r| r.t_bd.is_some()).collect::<Vec<_>>()
+        );
+    }
+}
+
+/// With the closed forms the two stresses sum `Γ` in a different order
+/// (`PulsedStress::cumulative` forms `g_on (n D P + …) + g_off (…)`, the
+/// schedule accumulates segment by segment), so bit identity is not
+/// expected; the measured difference is bounded here (assumed bound).
+#[test]
+fn closed_form_schedule_matches_the_pulsed_closed_form_to_rounding() {
+    const CLOSED_PULSED: f64 = 1.0e-11;
+    let l = lattice(6);
+    let face = NeighbourRule::Face;
+    let pl = power_law();
+    let cv = ConstantVoltage::new(4.0, T_OX, T_HOT);
+    let b = median_t_bd(&run(&Problem::new(l, face, &pl, &cv).unwrap(), 3, 0, SAMPLES).unwrap());
+    let period = 0.1234567 * b;
+    let periods = 40_usize;
+    let pulsed =
+        PulsedStress::new(period, 0.3, 4.0, 1.0, T_OX, T_HOT, period * periods as f64).unwrap();
+    let body = [held(4.0, 0.3 * period), held(1.0, 0.7 * period)];
+    let sched = stress(
+        &Schedule::new(repeat(&body, periods as u64).unwrap()).unwrap(),
+        T_HOT,
+    );
+    let (gp, gs) = (pulsed.cumulative(&pl), sched.power_law_cumulative(&pl));
+    let a = run(
+        &Problem::new(l, face, &pl, &pulsed)
+            .unwrap()
+            .with_cumulative(&gp),
+        4,
+        0,
+        64,
+    )
+    .unwrap();
+    let s = run(
+        &Problem::new(l, face, &pl, &sched)
+            .unwrap()
+            .with_cumulative(&gs),
+        4,
+        0,
+        64,
+    )
+    .unwrap();
+    let mut compared = 0;
+    for (x, y) in a.iter().zip(&s) {
+        // Edges differ in the last bits, so a sample within rounding of the
+        // end could flip; compare those that broke down in both.
+        if let (Some(tx), Some(ty)) = (x.t_bd, y.t_bd) {
+            assert!(rel(tx, ty) <= CLOSED_PULSED, "{tx} vs {ty}");
+            compared += 1;
+        }
+    }
+    assert!(compared > 32, "only {compared} compared");
+}
+
+#[test]
+fn schedules_with_repeats_and_temperatures_are_bit_identical_on_1_2_and_8_threads() {
+    const N: u64 = 256;
+    let l = lattice(6);
+    let pl = power_law();
+    let body = [
+        held(4.0, 0.02),
+        held(2.0, 0.5).with_temperature(T_HOT + 20.0),
+    ];
+    let mut segs = repeat(&body, 4).unwrap();
+    segs.push(held(3.0, LONG).with_temperature(T_HOT));
+    let s = stress(&Schedule::new(segs).unwrap(), T_HOT);
+    let g = s.power_law_cumulative(&pl);
+    let p = Problem::new(l, NeighbourRule::Face, &pl, &s)
+        .unwrap()
+        .with_cumulative(&g);
+    assert_f64_bits_identical_across_threads(|| flatten(&run(&p, 5, 0, N).unwrap(), None));
+    // The failure report is a function of the samples alone.
+    assert_f64_bits_identical_across_threads(|| {
+        let rs = run(&p, 5, 0, N).unwrap();
+        let (rows, _) = failure_by_segment(
+            &Schedule::new(repeat(&body, 4).unwrap()).unwrap(),
+            &t_bds(&rs),
+        );
+        rows.iter()
+            .flat_map(|r| [r.fraction.unwrap_or(f64::NAN), r.interval.unwrap().lower])
+            .collect::<Vec<_>>()
+    });
+}
+
+/// The equivalent-time conversion between two voltages at one temperature
+/// (`docs/design/m9-schedule.md`, section 4): a dwell `d_b` at `V_b` does
+/// the damage of `d_a = d_b (V_b / V_a)^n` at `V_a` under the power law
+/// (Wu et al. 2002, Eq. (4), `n = 44`), and
+/// `d_a = d_b exp(γ (E_b − E_a))` under the E model (McPherson and Mogul
+/// 1998, Eqs. (25) and (27), `γ = p_eff / kT`), because `Γ = g d` in a
+/// constant segment and `g` is the law's rate.
+#[test]
+fn equivalent_time_conversions_match_the_closed_form_gamma() {
+    let pl = power_law();
+    let (va, vb, db) = (4.0_f64, 3.0_f64, 2.0_f64);
+    let n = frenkel::kinetics::power_law::N_REF.value();
+    let gamma_at = |v: f64, d: f64| {
+        stress(&Schedule::constant_voltage(v, d).unwrap(), T_HOT).power_law_cumulative(&pl)(d)
+    };
+    let da = db * (vb / va).powf(n);
+    assert!(rel(gamma_at(va, da), gamma_at(vb, db)) <= 1e-12);
+
+    let em = e_model();
+    let (va, vb) = (1.0_f64, 0.5_f64);
+    let gamma = em.gamma(T_E);
+    let da = db * (gamma * (vb - va) / T_OX).exp();
+    let gamma_e = |v: f64, d: f64| {
+        stress(&Schedule::constant_voltage(v, d).unwrap(), T_E).thermochemical_e_cumulative(&em)(d)
+    };
+    assert!(rel(gamma_e(va, da), gamma_e(vb, db)) <= 1e-12);
+}

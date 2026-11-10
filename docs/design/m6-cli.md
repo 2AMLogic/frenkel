@@ -76,7 +76,7 @@ The keys of each stress mode, besides `temperature` and `current_density`:
 |---|---|---|
 | `constant_voltage` | `voltage` (V) | `stress::ConstantVoltage` |
 | `voltage_ramp` | `v0` (V), `ramp_rate` (V/s) | `stress::VoltageRamp` |
-| `schedule` | `segments`, an array of `{ duration, start, end }` or `{ duration, start, rate }` | `stress::schedule::ScheduledStress` |
+| `schedule` | `segments`, an array of `{ duration, start, end }` or `{ duration, start, rate }`, each with optional `temperature` (K) and `repeat` (positive integer), or a group `{ repeat, segments = [...] }` (#341, additive under `schema_version = 1`) | `stress::schedule::ScheduledStress` |
 | `pulsed` | `period` (s), `duty` (1, in (0, 1]), `v_on` (V), `v_off` (V), `horizon` (s), all required | `stress::PulsedStress::new` (#213) |
 
 A schedule segment drives conductor 0 against conductor 1 held at 0 V, the
@@ -87,7 +87,7 @@ every segment but the last, which without it runs until breakdown (the
 library's open-ended segment). Writing "open-ended" as an absent key, not
 `inf`, keeps every input value finite; the one non-finite output is the
 `t_BD = inf` of a sample that never breaks down (Output, below). Current compliance is not an input
-key: the library carries it inert in M2.
+key: the library carries it inert in M2. A segment's `temperature` replaces `stress.temperature` for that segment; `repeat` writes a segment, or a group of segments, several times in a row. A schedule reports the failure fraction at each segment boundary and the failing segment of each sample (`docs/design/m9-schedule.md`); the frequency term and recovery do not apply to a schedule.
 
 A key that belongs to another law or mode is refused, and so is a missing
 one, with the key path in the message (`` `stress.ramp_rate` is required when

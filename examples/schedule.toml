@@ -1,0 +1,41 @@
+# M9: a piecewise-constant stress schedule (frenkel::stress::schedule): a
+# train of pulses at a high voltage, then a long dwell at a lower one. The
+# pulse train is a group written `repeat` times; the dwell has its own
+# `temperature`. The defect state is carried across segments, so the fraction
+# failed is reported at the end of every segment (`integrator.schedule` in
+# summary.json, with a 95 % Wilson interval) and the segment each sample
+# failed in is the `segment` column of samples.csv. The values are
+# illustrative, not measurements, and the law's lambda_ref is the library's
+# `assumed` default, so absolute t_BD is uncalibrated. A sample with no
+# breakdown by the end of the last segment is censored there.
+#
+# `schedule_reversed.toml` is the same two stresses in the other order. For a
+# law with no recovery the fraction failed at the end of the schedule does not
+# depend on the order (docs/design/m9-schedule.md, section 2); the fractions
+# at the segment boundaries do.
+schema_version = 1
+
+[lattice]
+area = 6.4e-17        # m^2   (sqrt(A)/a0 = 8 cells; a0 is the 1 nm default)
+thickness = 3.0e-9    # m     (t_ox/a0 = 3 layers; also the law's t_ox)
+neighbour_rule = "face"
+
+[rate_law]
+law = "power_law"
+
+[stress]
+mode = "schedule"
+temperature = 398.15  # K, for every segment that does not give its own
+segments = [
+  # 3 pulses: 4.5 V for 1 ms, then 0 V for 1 ms
+  { repeat = 3, segments = [
+      { duration = 1.0e-3, start = 4.5 },
+      { duration = 1.0e-3, start = 0.0 },
+  ] },
+  # the dwell, at a lower voltage and a higher temperature
+  { duration = 40.0, start = 3.5, temperature = 408.15 },
+]
+
+[integrator]
+seed = 1
+samples = 256
