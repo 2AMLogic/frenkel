@@ -382,6 +382,15 @@ the entries: conduction-band offset to Si 1.3 to 2.0 eV (HfO2) and 1.6 to
 for HfO2 or Al2O3, so none is stored. Values are not yet wired into any
 model.
 
+**Status (issue #373): gap geometries built.** `gap` adds lateral and vertical
+gaps (spacing, length or overlap area) as `n` independent tiles of the existing
+lattice, with the weakest-link length scaling `eta ∝ L^(-1/β)` and a Gaussian
+spacing distribution (`assumed`; no read paper fixes it). Doubling the length of
+a one-cell gap halves `eta` exactly; for thicker gaps `S_n = S_1^n` holds within
+statistical error. A spacing spread of 1 cell on a 4-cell mean cuts `t_63` to
+0.42 of the uniform value and the slope from 3.5 to 0.9 under the test law.
+Design and derivation: [`docs/design/m8-gaps.md`](design/m8-gaps.md).
+
 **Status (issue #240): clause (c) shown, qualitatively.** Lowering the
 relative permittivity of a one-cell layer in the interlayer's place, through
 `Stack::new`, raises its field share, so it is weaker: over a factor of 160 in
@@ -601,6 +610,14 @@ three parameters. Hydrogen release and the power law have one `η(V)` curve
 with the constant current exponent of `comparison.rs`, so they are one class
 and are tied by construction. Schwarz 1978 is [read]; it does not cover censored data, so
 the study's `n` (all observations) is an assumption beyond it.
+
+**Status (issue #362): lifetime projection in.** `stats::projection` projects a
+fitted law to a use voltage with a 95 % interval, the maximum use voltage for a
+target life, and the same under each law the data cannot reject, refusing a
+single number when the candidates differ by more than a factor of 2
+([`reports/m11-projection.md`](reports/m11-projection.md)). On synthetic data
+the interval covers the true life in 95 ± 2 % of 1000 replicates on every cell
+with at least 30 failures. The duty-cycled profile (#341) is a follow-up.
 
 A two-mode (intrinsic plus extrinsic) Weibull mixture fit with profile bounds and
 per-mode area scaling is in (#367, `stats::mixture`, `docs/weibull-statistics.md`

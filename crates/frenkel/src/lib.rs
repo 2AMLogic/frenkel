@@ -15,6 +15,7 @@ pub mod dbm_validation;
 pub mod edge_validation;
 pub mod fieldmap;
 pub mod fields;
+pub mod gap;
 pub mod growth;
 pub mod integrator;
 pub mod integrator_validation;
