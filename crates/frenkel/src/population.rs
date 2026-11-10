@@ -47,12 +47,11 @@ use crate::integrator::{self, IntegratorError, Problem, SampleResult, Stress};
 use crate::kinetics::{Drive, GenerationRate};
 use crate::lattice::{Lattice, LatticeError, NeighbourRule};
 use crate::parameter::{Parameter, Source};
-use crate::rng::{mix64, run_samples, stream, uniform, ParticleRng, TooManySamples};
+use crate::rng::{
+    mix64, run_samples, standard_normal, stream, uniform, ParticleRng, TooManySamples,
+};
 
-/// Largest `|z|` a standard-normal draw by Box–Muller from two 53-bit
-/// uniforms can take: `√(−2 ln 2⁻⁵³) = 8.58…`, rounded up. A spread `σ` with
-/// `σ · Z_MAX ≥ 1` could make `1 − σ|z|` non-positive and is refused.
-pub const Z_MAX: f64 = 8.6;
+pub use crate::rng::Z_MAX;
 
 /// Offset of the seed domains from the layer indices of
 /// [`crate::stack::layer_seed`] (`"POPU"` in ASCII).
@@ -72,15 +71,6 @@ const K_EXTRINSIC: u32 = 3;
 #[must_use]
 pub const fn domain_seed(seed: u64, domain: u64) -> u64 {
     seed ^ mix64(DOMAIN_BASE + domain)
-}
-
-/// Standard normal `z = √(−2 ln u₁) cos(2π u₂)` from two uniforms of `rng`
-/// (Box and Muller 1958, **\[textbook\]**), with `u₁ = 1 − uniform` in
-/// `(0, 1]` so the logarithm is finite. `|z| ≤` [`Z_MAX`].
-fn normal(rng: &mut ParticleRng) -> f64 {
-    let u1 = 1.0 - uniform(rng);
-    let u2 = uniform(rng);
-    (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
 }
 
 /// The stated distributions of a population. All dimensionless, all
@@ -251,11 +241,13 @@ impl PopulationSpec {
             }
         };
         let thickness_ratio = one(K_THICKNESS, self.thickness_spread, |sd, r| {
-            sd.mul_add(normal(r), 1.0)
+            sd.mul_add(standard_normal(r), 1.0)
         });
-        let area_target = one(K_AREA, self.area_spread, |sd, r| sd.mul_add(normal(r), 1.0));
+        let area_target = one(K_AREA, self.area_spread, |sd, r| {
+            sd.mul_add(standard_normal(r), 1.0)
+        });
         let edge_enhancement = one(K_EDGE, self.edge_spread, |sd, r| {
-            sd.mul_add(normal(r).abs(), 1.0)
+            sd.mul_add(standard_normal(r).abs(), 1.0)
         });
         let extrinsic = self.extrinsic_fraction > 0.0
             && uniform(&mut stream(s, sample, K_EXTRINSIC)) < self.extrinsic_fraction;
@@ -464,7 +456,8 @@ impl<'a> Population<'a> {
                 let edge = x == 0 || y == 0 || x + 1 == nx || y + 1 == ny;
                 let mut f = if edge { draw.edge_enhancement } else { 1.0 };
                 if self.spec.roughness > 0.0 {
-                    let rho = self.spec.roughness * normal(&mut stream(rs, draw.sample, c)).abs();
+                    let rho = self.spec.roughness
+                        * standard_normal(&mut stream(rs, draw.sample, c)).abs();
                     f /= 1.0 - rho;
                 }
                 f

@@ -49,7 +49,7 @@ use crate::integrator::{self, IntegratorError, Problem, SampleResult};
 use crate::kinetics::{Drive, GenerationRate};
 use crate::lattice::{Lattice, LatticeError, NeighbourRule, INTEGER_TOLERANCE};
 use crate::parameter::{Parameter, Source};
-use crate::rng::{mix64, run_samples, stream, uniform, TooManySamples};
+use crate::rng::{mix64, run_samples, standard_normal, stream, TooManySamples};
 use crate::stack::{layer_seed, LayerStress};
 
 /// Spacings above the mean are drawn up to this many standard deviations.
@@ -395,12 +395,9 @@ const fn spacing_seed(seed: u64) -> u64 {
 }
 
 /// A standard normal draw for tile `tile` of sample `sample`: Box-Muller from
-/// two uniforms of its own stream \[textbook\].
+/// two uniforms of its own stream ([`standard_normal`]).
 fn normal(seed: u64, sample: u32, tile: u32) -> f64 {
-    let mut rng = stream(spacing_seed(seed), sample, tile);
-    let u1 = 1.0 - uniform(&mut rng); // in (0, 1]
-    let u2 = uniform(&mut rng);
-    (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
+    standard_normal(&mut stream(spacing_seed(seed), sample, tile))
 }
 
 /// Runs sample `sample` of the run `seed` on prepared `problems`
