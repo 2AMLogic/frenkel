@@ -2,9 +2,11 @@
 //! `Report` -> plain value tree conversion. The input is parsed and run by
 //! `frenkel-cli` (`run_text_threads`); nothing here re-implements it.
 
+use std::path::Path;
+
 use frenkel_cli::output::{Column, Report};
 use frenkel_cli::run::run_text_threads;
-use frenkel_cli::CliError;
+use frenkel_cli::{sweep as cli_sweep, CliError};
 
 /// A plain value tree, the common ground between Rust and Python objects.
 #[derive(Debug, Clone, PartialEq)]
@@ -141,4 +143,90 @@ pub fn report_to_output(report: &Report) -> RunOutput {
 /// Any [`CliError`] from parsing or running.
 pub fn run(text: &str, threads: Option<usize>) -> Result<RunOutput, CliError> {
     Ok(report_to_output(&run_text_threads(text, threads)?))
+}
+
+/// The result of a sweep as plain values.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SweepOutput {
+    /// Column name to cells, in the order of `results.json`.
+    pub table: Vec<(String, Vec<Value>)>,
+    /// Same content as `manifest.json`.
+    pub manifest: Value,
+}
+
+fn read_json(path: &Path) -> Result<serde_json::Value, CliError> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| CliError::Invalid(format!("{}: {e}", path.display())))?;
+    serde_json::from_str(&text).map_err(|e| CliError::Invalid(format!("{}: {e}", path.display())))
+}
+
+/// Column-major table from the `results.json` the sweep driver wrote.
+fn table_from_results(j: &serde_json::Value) -> Result<Vec<(String, Vec<Value>)>, CliError> {
+    let bad = || CliError::Invalid("results.json: unexpected layout".to_owned());
+    let columns = j["columns"].as_array().ok_or_else(bad)?;
+    let rows = j["rows"].as_array().ok_or_else(bad)?;
+    columns
+        .iter()
+        .map(|c| {
+            let name = c.as_str().ok_or_else(bad)?;
+            let cells = rows.iter().map(|r| from_json(&r[name])).collect();
+            Ok((name.to_owned(), cells))
+        })
+        .collect()
+}
+
+/// Runs a sweep like `frenkel-cli sweep`, or replays a manifest like
+/// `frenkel-cli sweep --from-manifest`, into `out_dir`, and returns the
+/// collected table and the manifest.
+///
+/// Exactly one of `spec` (sweep-file TOML text, whose `base` is read
+/// relative to the current directory) and `from_manifest` is given. Resume
+/// is the driver's: runs whose outputs verify are skipped.
+///
+/// # Errors
+///
+/// The CLI's error for the same input, with the CLI's message: usage errors,
+/// an invalid spec, an `out_dir` holding a different sweep, failed runs
+/// (the table and manifest are still written to `out_dir`), or a replay
+/// that differs from the manifest.
+pub fn sweep(
+    spec: Option<&str>,
+    from_manifest: Option<&Path>,
+    out_dir: &Path,
+    threads: Option<usize>,
+) -> Result<SweepOutput, CliError> {
+    if threads == Some(0) {
+        return Err(CliError::Usage(
+            "threads must be a positive integer".to_owned(),
+        ));
+    }
+    let mut progress = |_: &str| {};
+    match (spec, from_manifest) {
+        (Some(_), Some(_)) => Err(CliError::Usage(
+            "give a sweep file or from_manifest, not both".to_owned(),
+        )),
+        (None, None) => Err(CliError::Usage("missing sweep file".to_owned())),
+        (Some(text), None) => {
+            let plan = cli_sweep::plan_from_text(text, Path::new(""))?;
+            let (_, outcome) = cli_sweep::execute(&plan, out_dir, threads, &mut progress)?;
+            if let Some(m) = cli_sweep::failure_message(&plan, &outcome) {
+                return Err(CliError::Run(m));
+            }
+            collect(out_dir)
+        }
+        (None, Some(m)) => {
+            let r = cli_sweep::replay(m, out_dir, threads, &mut progress)?;
+            if let Some(msg) = cli_sweep::mismatch_message(&r) {
+                return Err(CliError::Run(msg));
+            }
+            collect(out_dir)
+        }
+    }
+}
+
+fn collect(out_dir: &Path) -> Result<SweepOutput, CliError> {
+    Ok(SweepOutput {
+        table: table_from_results(&read_json(&out_dir.join("results.json"))?)?,
+        manifest: from_json(&read_json(&out_dir.join("manifest.json"))?),
+    })
 }

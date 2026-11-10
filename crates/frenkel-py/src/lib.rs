@@ -1,9 +1,16 @@
-//! Python bindings for frenkel: `frenkel.run(input, threads=None)`.
+//! Python bindings for frenkel: `frenkel.run(input, threads=None)` and
+//! `frenkel.sweep(spec=None, out_dir=..., threads=None, from_manifest=None)`.
 //!
 //! `input` is the versioned input schema of `frenkel-cli`, as a `dict` or a
 //! TOML `str`. The result is `{"summary": dict, "samples": {column: list}}`.
 //! Parsing and running are `frenkel-cli`'s (`run_text_threads`); the
 //! conversion logic is in the pyo3-free [`core`] module.
+//!
+//! `sweep` takes the sweep file as a `dict` or TOML `str` (its `base` is read
+//! relative to the current directory), or `from_manifest=` a path to replay,
+//! and returns `(table, manifest)`: the table as `{column: list}`, the manifest
+//! as a `dict`. Planning, resume, replay and the error texts are
+//! `frenkel-cli`'s (`sweep`).
 //!
 //! # Unsafe code
 //!
@@ -14,6 +21,8 @@
 #![deny(unsafe_code)]
 
 pub mod core;
+
+use std::path::PathBuf;
 
 use pyo3::exceptions::{PyRuntimeError, PyTypeError};
 use pyo3::prelude::*;
@@ -106,8 +115,45 @@ fn run<'py>(
     Ok(d)
 }
 
+/// Runs, resumes or replays a sweep; see the crate docs.
+#[pyfunction]
+#[pyo3(signature = (spec=None, out_dir=None, threads=None, from_manifest=None))]
+fn sweep<'py>(
+    py: Python<'py>,
+    spec: Option<&Bound<'py, PyAny>>,
+    out_dir: Option<PathBuf>,
+    threads: Option<usize>,
+    from_manifest: Option<PathBuf>,
+) -> PyResult<Bound<'py, PyTuple>> {
+    let err = |e: frenkel_cli::CliError| PyRuntimeError::new_err(e.to_string());
+    let out_dir = out_dir.ok_or_else(|| {
+        PyRuntimeError::new_err(
+            frenkel_cli::CliError::Usage("sweep needs out_dir".to_owned()).to_string(),
+        )
+    })?;
+    let text = match spec {
+        None => None,
+        Some(s) => Some(if let Ok(t) = s.extract::<String>() {
+            t
+        } else {
+            core::value_to_toml(&from_py(s)?).map_err(err)?
+        }),
+    };
+    let out = py
+        .detach(|| core::sweep(text.as_deref(), from_manifest.as_deref(), &out_dir, threads))
+        .map_err(err)?;
+    let table = Value::Map(
+        out.table
+            .into_iter()
+            .map(|(k, v)| (k, Value::List(v)))
+            .collect(),
+    );
+    PyTuple::new(py, [to_py(py, &table)?, to_py(py, &out.manifest)?])
+}
+
 #[pymodule(name = "frenkel")]
 fn frenkel_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(run, m)?)?;
+    m.add_function(wrap_pyfunction!(sweep, m)?)?;
     Ok(())
 }

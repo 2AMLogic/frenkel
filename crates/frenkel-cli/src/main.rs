@@ -119,35 +119,18 @@ fn sweep_command(args: &[String]) -> Result<(), CliError> {
         (Some(f), None) => {
             let plan = sweep::plan_from_file(&f)?;
             let (_, outcome) = sweep::execute(&plan, &out, threads, &mut progress)?;
-            if outcome.failed.is_empty() {
-                Ok(())
-            } else {
-                Err(CliError::Run(format!(
-                    "{} of {} run(s) failed: {}",
-                    outcome.failed.len(),
-                    plan.runs.len(),
-                    outcome
-                        .failed
-                        .iter()
-                        .map(|(id, _)| id.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                )))
-            }
+            sweep::failure_message(&plan, &outcome).map_or(Ok(()), |m| Err(CliError::Run(m)))
         }
         (None, Some(m)) => {
             let r = sweep::replay(&m, &out, threads, &mut progress)?;
             for line in &r.mismatches {
                 eprintln!("mismatch: {line}");
             }
-            if r.mismatches.is_empty() {
+            if let Some(m) = sweep::mismatch_message(&r) {
+                Err(CliError::Run(m))
+            } else {
                 eprintln!("replay reproduces every recorded output hash");
                 Ok(())
-            } else {
-                Err(CliError::Run(format!(
-                    "replay: {} difference(s) from the manifest",
-                    r.mismatches.len()
-                )))
             }
         }
     }
