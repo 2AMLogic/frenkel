@@ -87,11 +87,13 @@ use std::fmt;
 
 pub mod direct_tunnelling;
 pub mod fowler_nordheim;
+pub mod graded;
 mod injection;
 pub mod poole_frenkel;
 
 pub use direct_tunnelling::{DirectTunnelling, DtQuadrature};
 pub use fowler_nordheim::{FnCoefficients, FowlerNordheim};
+pub use graded::{GradedLayer, Grading};
 pub use poole_frenkel::{Lowering, PooleFrenkel};
 
 use crate::constants;
