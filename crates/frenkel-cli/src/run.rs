@@ -527,11 +527,6 @@ where
     })
 }
 
-/// Runs `[circuit]`: grows a spot in column (0, 0) of the lattice through the
-/// source resistance or current limit, and reports it at the stop.
-///
-/// The film has no pre-breakdown channel and no defects other than the
-/// spot's own column, so the resistance is the spot's alone.
 /// The conduction model of a `[circuit]`: its film, series resistor and
 /// spot contact, as the numbers the section gives. Built once for the spot
 /// growth of `[circuit]` and for the read current of a `closed_loop` stress,
@@ -583,6 +578,11 @@ impl ReadStack {
     }
 }
 
+/// Runs `[circuit]`: grows a spot in column (0, 0) of the lattice through the
+/// source resistance or current limit, and reports it at the stop.
+///
+/// The film has no pre-breakdown channel and no defects other than the
+/// spot's own column, so the resistance is the spot's alone.
 fn run_circuit(
     c: &CircuitSection,
     lattice: Lattice,
