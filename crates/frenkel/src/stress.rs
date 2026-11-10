@@ -98,6 +98,7 @@
 //! result (`crates/frenkel/tests/stress_modes.rs` checks 1, 2 and 8 threads).
 
 pub mod capacitive;
+pub mod closed_loop;
 pub mod schedule;
 
 use std::fmt;
