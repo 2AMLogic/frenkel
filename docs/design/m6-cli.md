@@ -80,7 +80,7 @@ is `[lattice].thickness`: there is one oxide, so it is given once.
 | `[integrator].seed` | integer, 0 to 2^63-1 | Random seed. |
 | `[integrator].samples` | integer, at least 1 | Number of samples. |
 | `[integrator].first_sample` | integer, default 0 | Index of the first sample. |
-| `[stress].mode` | `constant_voltage`, `voltage_ramp`, `schedule`, `pulsed`; required | The stress. |
+| `[stress].mode` | `constant_voltage`, `voltage_ramp`, `schedule`, `pulsed`, `closed_loop`; required | The stress. |
 | `[stress].temperature` | number, K, required | Stress temperature. |
 | `[stress].current_density` | number, A/m^2, optional | Static current density at every `t`. Needed by `hydrogen_release`; gives the `Q_BD` column. |
 
@@ -103,6 +103,33 @@ The keys of each stress mode, besides `temperature` and `current_density`:
 | `voltage_ramp` | `v0` (V), `ramp_rate` (V/s) | `stress::VoltageRamp` |
 | `schedule` | `segments`, an array of `{ duration, start, end }` or `{ duration, start, rate }`, each with optional `temperature` (K) and `repeat` (positive integer), or a group `{ repeat, segments = [...] }` (#341, additive under `schema_version = 1`) | `stress::schedule::ScheduledStress` |
 | `pulsed` | `period` (s), `duty` (1, in (0, 1]), `v_on` (V), `v_off` (V), `horizon` (s), all required | `stress::PulsedStress::new` (#213) |
+| `closed_loop` | `on` (s, > 0), `off` (s, >= 0), `v_first` (V, > 0), `v_max` (V, > 0), `v_read` (V, > 0), `threshold` (A, > 0), `cap` (integer, 1 to 2^32-1), all required; `v_step` (V, default 0); `termination` (`end_of_pulse`, the default, or `after_crossing`) with `delay` (s, >= 0), required with `after_crossing` and refused otherwise (#414, additive under `schema_version = 1`) | `stress::closed_loop::run_closed_loop` (#361) |
+
+A `closed_loop` stress maps its keys one for one onto `LoopConfig`
+(`docs/design/m9-closed-loop.md`) and emits its own schedule, so it takes no
+`segments` and no `current_density`. It needs `[integrator]`, `[rate_law]`,
+`[lattice]` and an active `[circuit]` (with `series_resistance` or
+`compliance_current`). The read current is that of the `[circuit]` stack
+(`StackIv::at_stack_voltage` at `v_read`) for the defects present, and once
+they percolate, with the breakdown spot on `Detector::breakdown_path` at
+conductance `circuit.g_initial`; the delivered energy is the stack's terminal
+current at each pulse voltage through `circuit.series_resistance`
+(`StackIv::solve`). The stack and its contact are built by one function for
+`[circuit]` and the loop, so they cannot differ. As `[circuit]` sets no
+conduction mechanism for the film, the read current is zero until the spot
+forms: the threshold detects the breakdown, and `ThresholdBelowBackground`
+cannot occur from an input. The report adds `closed_loop` to `summary.json`
+(pulses to detection of every detected sample, the fraction undetected at the
+cap with its 95 % Wilson interval, read-resistance quantiles over the detected
+samples, the stress time of a full-cap sample, the mean delivered energy) and
+`samples.csv` holds `sample, defects, N_BD, t_BD, censored` as for an
+integrator run, then `pulses, stress_time, read_resistance,
+delivered_energy`. A `threshold` above any reachable current detects nothing,
+and the first five columns are then those of the open-loop schedule
+`repeat([on, off], cap)` (tested). Each `LoopError` is a `CliError::Invalid`
+naming `stress.<key>`, except a failed read (`CliError::Run`). The growth keys
+of `[circuit]` are required by its own validation and the spot growth is run
+and reported beside the loop. Output is the same on any thread count.
 
 A schedule segment drives conductor 0 against conductor 1 held at 0 V, the
 two-conductor stack M2 runs. `start` is the bias (V) at the segment start;
