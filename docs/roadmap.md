@@ -382,6 +382,15 @@ the entries: conduction-band offset to Si 1.3 to 2.0 eV (HfO2) and 1.6 to
 for HfO2 or Al2O3, so none is stored. Values are not yet wired into any
 model.
 
+**Status (issue #373): gap geometries built.** `gap` adds lateral and vertical
+gaps (spacing, length or overlap area) as `n` independent tiles of the existing
+lattice, with the weakest-link length scaling `eta ∝ L^(-1/β)` and a Gaussian
+spacing distribution (`assumed`; no read paper fixes it). Doubling the length of
+a one-cell gap halves `eta` exactly; for thicker gaps `S_n = S_1^n` holds within
+statistical error. A spacing spread of 1 cell on a 4-cell mean cuts `t_63` to
+0.42 of the uniform value and the slope from 3.5 to 0.9 under the test law.
+Design and derivation: [`docs/design/m8-gaps.md`](design/m8-gaps.md).
+
 **Status (issue #240): clause (c) shown, qualitatively.** Lowering the
 relative permittivity of a one-cell layer in the interlayer's place, through
 `Stack::new`, raises its field share, so it is weaker: over a factor of 160 in
