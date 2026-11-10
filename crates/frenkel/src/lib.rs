@@ -28,6 +28,7 @@ pub mod network;
 pub mod numerics;
 pub mod parameter;
 pub mod percolation;
+pub mod population;
 pub mod pulsed_validation;
 pub mod rating;
 pub mod recovery;
