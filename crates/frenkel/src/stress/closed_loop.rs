@@ -201,7 +201,9 @@ pub struct LoopOutcome {
     /// `None` by rounding of the cut; [`LoopOutcome::events`] is
     /// authoritative.
     pub result: SampleResult,
-    /// The defect events up to the end of the last pulse (and breakdown).
+    /// The defect events up to the end of the last emitted pulse (and
+    /// breakdown): every event has `time <= end_of_stress`, including when
+    /// the detecting pulse is cut.
     pub events: Vec<Event>,
     /// Total on-time of the emitted pulses, s.
     pub stress_time: f64,
@@ -279,7 +281,7 @@ pub fn run_closed_loop(
             segments.push(held(0.0, cfg.off));
         }
         let schedule = Schedule::new(segments.clone())?;
-        let (result, events) = run(&schedule);
+        let (result, mut events) = run(&schedule);
         pulses.push(PulseRecord {
             voltage,
             start,
@@ -351,6 +353,9 @@ pub fn run_closed_loop(
                 cut[idx] = held(voltage, t_end - start);
                 final_schedule = Schedule::new(cut)?;
                 final_result = run(&final_schedule).0;
+                // Events are time-sorted; drop those after the cut (the
+                // crossing event at `t_end` when `delay = 0` is kept).
+                events.truncate(events.partition_point(|e| e.time <= t_end));
             }
         }
         let (defects, spot_path) = state_at(&events, end_of_stress, lattice, rule);
