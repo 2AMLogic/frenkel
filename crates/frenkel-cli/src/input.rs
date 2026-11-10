@@ -178,6 +178,22 @@ pub struct WeibullSection {
     pub quantity: Option<Quantity>,
 }
 
+/// `[low_tail]`: failure probability of a small device at a stated time and
+/// area, from the `[weibull]` fit of the user's `t_BD` samples (M1, M11).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LowTailSection {
+    /// Time `t > 0` (s) at which the probability is wanted.
+    pub time: f64,
+    /// `A2/A1`: the device area over the area of the fitted samples.
+    /// Default 1.
+    pub area_ratio: Option<f64>,
+    /// Oxide thickness (m); only selects the regime warnings.
+    pub thickness: Option<f64>,
+    /// Number of layers of the stack; only selects the regime warnings.
+    pub layers: Option<u32>,
+}
+
 /// A rate law of `frenkel::kinetics` (M2), as named by `rate_law.law`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LawName {
@@ -498,6 +514,8 @@ pub struct Input {
     pub percolation: Option<PercolationSection>,
     /// `[weibull]`.
     pub weibull: Option<WeibullSection>,
+    /// `[low_tail]`.
+    pub low_tail: Option<LowTailSection>,
     /// `[rate_law]`.
     pub rate_law: Option<RateLawSection>,
     /// `[stress]`.
@@ -721,6 +739,40 @@ impl Input {
                     )));
                 }
             }
+        }
+        if let Some(l) = &self.low_tail {
+            self.validate_low_tail(l)?;
+        }
+        Ok(())
+    }
+
+    fn validate_low_tail(&self, l: &LowTailSection) -> Result<(), CliError> {
+        let Some(w) = self.weibull.as_ref().filter(|w| w.samples.is_some()) else {
+            return Err(CliError::Invalid(
+                "[low_tail] needs [weibull] with `samples`: it extrapolates the fit of your data"
+                    .into(),
+            ));
+        };
+        if w.quantity.is_some_and(|q| q != Quantity::TBd) {
+            return Err(CliError::Invalid(
+                "[low_tail] needs weibull.quantity = \"t_BD\": `time` is a time".into(),
+            ));
+        }
+        for (key, v) in [
+            ("time", Some(l.time)),
+            ("area_ratio", l.area_ratio),
+            ("thickness", l.thickness),
+        ] {
+            if let Some(v) = v.filter(|v| !v.is_finite() || *v <= 0.0) {
+                return Err(CliError::Invalid(format!(
+                    "low_tail.{key} must be positive and finite, got {v}"
+                )));
+            }
+        }
+        if l.layers == Some(0) {
+            return Err(CliError::Invalid(
+                "low_tail.layers must be at least 1".into(),
+            ));
         }
         Ok(())
     }

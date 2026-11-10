@@ -1,0 +1,16 @@
+# M1/M11: failure probability of a small device at a stated time and area,
+# from the Weibull fit of your own t_BD data (weakest-link area scaling).
+# `[low_tail]` needs `[weibull]` with `samples` and quantity t_BD.
+# The numbers below are made up for illustration; they are not measurements.
+schema_version = 1
+
+[weibull]
+quantity = "t_BD"
+samples  = [12.0, 15.5, 18.2, 21.0, 24.4, 30.1, 36.8, 50.0]
+censored = [false, false, false, false, false, false, false, true]
+
+[low_tail]
+time       = 0.5      # s
+area_ratio = 0.01     # A2/A1: the device is 1/100 of the fitted area
+thickness  = 1.5e-9   # m, optional: selects the regime warnings
+layers     = 1        # optional: selects the regime warnings
