@@ -387,7 +387,9 @@ Design decisions are in [`docs/design/m8-stacks.md`](design/m8-stacks.md).
 Material parameter sets (clause b) were open at that point; see issue #283
 below. CLI exposure remains open.
 
-**Status (issue #363): population variation built.** `population` draws per-sample thickness, area, edge enhancement and roughness and an extrinsic sub-population, and reports failure fraction against time by mode (`docs/design/m1-m8-population.md`); stacks are open (#390), mixture fits and per-mode area scaling (#367).
+**Status (issue #363): population variation built.** `population` draws per-sample thickness, area, edge enhancement and roughness and an extrinsic sub-population, and reports failure fraction against time by mode (`docs/design/m1-m8-population.md`); stacks are #390 (below), mixture fits and per-mode area scaling (#367).
+
+**Status (issue #390): stack populations built.** `stack::StackPopulation` runs the `population` draws through the layered weakest link, with per-layer area rounding and failure fractions by mode (`docs/design/m8-stacks.md` section 9).
 
 **Status (issue #283): clause (b) built.** `materials` holds the HfO2, Al2O3 and
 SiN sets as every reported value with its table, figure or page, from Robertson

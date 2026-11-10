@@ -76,9 +76,10 @@ to `1e-9` relative.
 
 ## 5. Limits
 
-- One layer. A stack takes the same draws (`PopulationSpec::draw` is a pure
-  function of `(seed, sample)`) but the stack runner is not built here; it is
-  filed as #390.
+- One layer here. A stack takes the same draws
+  (`PopulationSpec::draw` is a pure function of `(seed, sample)`) in
+  `stack::StackPopulation` (#390; `docs/design/m8-stacks.md` section 9), which
+  shares this module's lattice-rounding and per-cell field code.
 - Roughness, edge enhancement and extrinsic thinning only raise fields, so a
   sample never fails later than its smooth, intrinsic twin (tested).
 - A law that is not a separable power law in field runs the per-cell-hazards
