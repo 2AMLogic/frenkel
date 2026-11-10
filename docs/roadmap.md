@@ -188,6 +188,13 @@ direct tunnelling, Poole–Frenkel and the quantum point contact are mostly
 formula's own shape, not a curve from a read paper. Open questions 2, 3
 and 5 of [`design/m4-conduction.md`](design/m4-conduction.md) §9 remain.
 
+External network of the stress (#346): `frenkel::network` solves a driven
+line with leaking and broken-down shunts and returns the voltage delivered to
+the sample, and the largest number of shunts for a target delivered fraction
+(`crates/frenkel/tests/network_closed_form.rs`,
+`crates/frenkel/examples/m4_network_breakdown_time.rs`). The `[circuit]` CLI
+section is not part of it (M6).
+
 ## M5 — Electro-thermal damage
 
 What the breakdown spot does next.
