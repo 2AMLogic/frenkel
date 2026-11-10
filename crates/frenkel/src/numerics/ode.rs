@@ -18,6 +18,25 @@
 
 use core::fmt;
 
+/// Byte budget for the trajectory [`integrate_rk4`] stores: 256 MiB.
+///
+/// The trajectory is `steps + 1` states of `N` `f64`s, so a step size that is
+/// too small for the span (`steps = t_end / h`) would otherwise allocate
+/// without bound. A request whose trajectory exceeds this budget is refused
+/// with [`OdeError::StepBudgetExceeded`] before anything is allocated. The
+/// largest legitimate callers use about 1e5 steps of a six-variable state,
+/// under 5 MB.
+pub const MAX_STATE_BYTES: usize = 256 * 1024 * 1024;
+
+/// Bytes needed to store `steps + 1` states of `N` `f64`s, or `None` on
+/// overflow.
+fn trajectory_bytes<const N: usize>(steps: usize) -> Option<usize> {
+    steps
+        .checked_add(1)?
+        .checked_mul(N)?
+        .checked_mul(core::mem::size_of::<f64>())
+}
+
 /// Error returned by the steppers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OdeError {
@@ -27,6 +46,9 @@ pub enum OdeError {
     NonFiniteInput,
     /// The right-hand side or the stepped state became NaN or infinite.
     NonFinite,
+    /// The requested step count would need more than [`MAX_STATE_BYTES`] to
+    /// hold the trajectory.
+    StepBudgetExceeded,
 }
 
 impl fmt::Display for OdeError {
@@ -35,6 +57,11 @@ impl fmt::Display for OdeError {
             Self::InvalidStep => f.write_str("step size must be positive and finite"),
             Self::NonFiniteInput => f.write_str("start time or initial state is not finite"),
             Self::NonFinite => f.write_str("non-finite derivative or state during stepping"),
+            Self::StepBudgetExceeded => write!(
+                f,
+                "step count needs more than {MAX_STATE_BYTES} bytes of trajectory storage; \
+                 use a larger step or a shorter span"
+            ),
         }
     }
 }
@@ -100,7 +127,9 @@ where
 ///
 /// # Errors
 ///
-/// As [`rk4_step`].
+/// As [`rk4_step`], and [`OdeError::StepBudgetExceeded`] if the `steps + 1`
+/// states would need more than [`MAX_STATE_BYTES`] (checked before any
+/// allocation).
 pub fn integrate_rk4<const N: usize, F>(
     mut f: F,
     t0: f64,
@@ -111,6 +140,10 @@ pub fn integrate_rk4<const N: usize, F>(
 where
     F: FnMut(f64, &[f64; N]) -> [f64; N],
 {
+    match trajectory_bytes::<N>(steps) {
+        Some(b) if b <= MAX_STATE_BYTES => {}
+        _ => return Err(OdeError::StepBudgetExceeded),
+    }
     let mut out = Vec::with_capacity(steps + 1);
     out.push(y0);
     let mut y = y0;
@@ -186,6 +219,30 @@ mod tests {
         assert_eq!(
             integrate_rk4(|_, y| [1e300 * y[0] * y[0]], 0.0, [1.0], 1.0, 3),
             Err(OdeError::NonFinite)
+        );
+    }
+
+    #[test]
+    fn absurd_step_counts_are_refused_before_allocating() {
+        for steps in [usize::MAX, usize::MAX - 1, usize::MAX / 8] {
+            assert_eq!(
+                integrate_rk4(|_, y: &[f64; 6]| *y, 0.0, [1.0; 6], 1e-9, steps),
+                Err(OdeError::StepBudgetExceeded)
+            );
+        }
+        // Exactly one state over the budget, and the largest that fits.
+        let n = 6;
+        let fit = MAX_STATE_BYTES / (n * 8) - 1;
+        assert!(trajectory_bytes::<6>(fit).unwrap() <= MAX_STATE_BYTES);
+        assert!(trajectory_bytes::<6>(fit + 1).unwrap() > MAX_STATE_BYTES);
+        assert_eq!(
+            integrate_rk4(|_, y: &[f64; 6]| *y, 0.0, [1.0; 6], 1e-9, fit + 1),
+            Err(OdeError::StepBudgetExceeded)
+        );
+        // steps = 0 is fine.
+        assert_eq!(
+            integrate_rk4(|_, y: &[f64; 1]| *y, 0.0, [1.0], 0.1, 0).unwrap(),
+            vec![[1.0]]
         );
     }
 

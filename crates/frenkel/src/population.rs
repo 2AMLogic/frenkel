@@ -57,7 +57,7 @@ pub use crate::rng::Z_MAX;
 /// [`crate::stack::layer_seed`] (`"POPU"` in ASCII).
 const DOMAIN_BASE: u64 = 0x504f_5055;
 const DOMAIN_SAMPLE: u64 = 0;
-const DOMAIN_ROUGHNESS: u64 = 1;
+pub(crate) const DOMAIN_ROUGHNESS: u64 = 1;
 
 /// Stream indices (the `cell` argument) of the per-sample draws.
 const K_THICKNESS: u32 = 0;
@@ -353,31 +353,15 @@ impl<'a> Population<'a> {
     /// The lattice of sample `draw`: the base lattice, or one with the
     /// rounded lateral size. Fills `lateral_cells` and `area_ratio`.
     fn lattice_for(&self, draw: &mut SampleDraw) -> Result<Lattice, PopulationError> {
-        let (n0, _, _) = self.lattice.dims();
-        if self.spec.area_spread == 0.0 {
-            draw.lateral_cells = Some(n0);
-            draw.area_ratio = 1.0;
-            return Ok(self.lattice);
-        }
-        let n = (f64::from(n0) * draw.area_target.sqrt()).round();
-        if n < 1.0 {
-            return Err(PopulationError::BelowOneCell {
-                sample: draw.sample,
-            });
-        }
-        // 1 <= n <= n0 * sqrt(1 + Z_MAX * sigma) < 2^32 for any lattice
-        // that fits u32 cells.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let n = n as u32;
-        draw.lateral_cells = Some(n);
-        draw.area_ratio = (f64::from(n) / f64::from(n0)).powi(2);
-        if n == n0 {
-            return Ok(self.lattice);
-        }
-        let side = f64::from(n) * self.lattice.a0().value();
-        let area = Parameter::new(side * side, "m^2", self.lattice.area().source(), None);
-        Lattice::from_parameters(self.lattice.a0(), area, self.lattice.thickness())
-            .map_err(PopulationError::Lattice)
+        let (lattice, cells, ratio) = sample_lattice(
+            &self.lattice,
+            self.spec.area_spread,
+            draw.sample,
+            draw.area_target,
+        )?;
+        draw.lateral_cells = Some(cells);
+        draw.area_ratio = ratio;
+        Ok(lattice)
     }
 
     /// Runs sample `sample` of the run `seed`.
@@ -402,7 +386,17 @@ impl<'a> Population<'a> {
         }
         let stress = ConstantStress(drive).until(self.end_time);
         let local = self.spec.roughness > 0.0 || draw.edge_enhancement != 1.0;
-        let fields = local.then(|| self.cell_fields(&lattice, &draw, drive.field, seed));
+        let fields = local.then(|| {
+            let e = drive.field.expect("checked in Population::new");
+            cell_fields(
+                &lattice,
+                e,
+                draw.edge_enhancement,
+                self.spec.roughness,
+                domain_seed(seed, DOMAIN_ROUGHNESS),
+                draw.sample,
+            )
+        });
         let mut problem = Problem::new(lattice, self.rule, self.law, &stress)
             .map_err(PopulationError::Integrator)?;
         if let Some(f) = fields.as_deref() {
@@ -412,40 +406,6 @@ impl<'a> Population<'a> {
         }
         let result = integrator::run_sample(&problem, seed, sample);
         Ok(PopulationSample { draw, result })
-    }
-
-    /// The field of every cell: the sample field times `β` on the
-    /// lateral-boundary columns, divided by `1 − ρ_c` per column.
-    fn cell_fields(
-        &self,
-        lattice: &Lattice,
-        draw: &SampleDraw,
-        field: Option<f64>,
-        seed: u64,
-    ) -> Vec<Option<f64>> {
-        let e = field.expect("checked in Population::new");
-        let (nx, ny, nz) = lattice.dims();
-        let rs = domain_seed(seed, DOMAIN_ROUGHNESS);
-        let mut out = Vec::with_capacity(lattice.cell_count() as usize);
-        // Columns first, in cell order z-major: build one column's factor
-        // per (x, y), then repeat over layers by index order of Lattice.
-        let col: Vec<f64> = (0..nx * ny)
-            .map(|c| {
-                let (x, y) = (c % nx, c / nx);
-                let edge = x == 0 || y == 0 || x + 1 == nx || y + 1 == ny;
-                let mut f = if edge { draw.edge_enhancement } else { 1.0 };
-                if self.spec.roughness > 0.0 {
-                    let rho = self.spec.roughness
-                        * standard_normal(&mut stream(rs, draw.sample, c)).abs();
-                    f /= 1.0 - rho;
-                }
-                f
-            })
-            .collect();
-        for _ in 0..nz {
-            out.extend(col.iter().map(|&f| Some(e * f)));
-        }
-        out
     }
 
     /// Runs samples `first .. first + count` in parallel; results are in
@@ -466,6 +426,81 @@ impl<'a> Population<'a> {
             .into_iter()
             .collect()
     }
+}
+
+/// The lattice a sample of target area ratio `area_target` runs on, from the
+/// base lattice `base`: `base` itself if `area_spread` is 0 or the rounded
+/// lateral size equals it, else a lattice of `n = round(n_0 sqrt(a))` columns
+/// per side. Returns the lattice, `n`, and the realised area ratio
+/// `(n / n_0)^2`. Shared by [`Population`] and
+/// [`crate::stack::StackPopulation`] (each layer rounds separately).
+///
+/// # Errors
+///
+/// [`PopulationError::BelowOneCell`] (naming `sample`) if `n < 1`, or
+/// [`PopulationError::Lattice`].
+pub(crate) fn sample_lattice(
+    base: &Lattice,
+    area_spread: f64,
+    sample: u32,
+    area_target: f64,
+) -> Result<(Lattice, u32, f64), PopulationError> {
+    let (n0, _, _) = base.dims();
+    if area_spread == 0.0 {
+        return Ok((*base, n0, 1.0));
+    }
+    let n = (f64::from(n0) * area_target.sqrt()).round();
+    if n < 1.0 {
+        return Err(PopulationError::BelowOneCell { sample });
+    }
+    // 1 <= n <= n0 * sqrt(1 + Z_MAX * sigma) < 2^32 for any lattice
+    // that fits u32 cells.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let n = n as u32;
+    let ratio = (f64::from(n) / f64::from(n0)).powi(2);
+    if n == n0 {
+        return Ok((*base, n, ratio));
+    }
+    let side = f64::from(n) * base.a0().value();
+    let area = Parameter::new(side * side, "m^2", base.area().source(), None);
+    let lattice = Lattice::from_parameters(base.a0(), area, base.thickness())
+        .map_err(PopulationError::Lattice)?;
+    Ok((lattice, n, ratio))
+}
+
+/// The field of every cell of `lattice`: the sample field `e` times the edge
+/// enhancement `beta` on the lateral-boundary columns, divided by `1 - rho_c`
+/// per column with `rho_c = roughness |z|` drawn from the streams of
+/// `rough_seed` (keyed `(rough_seed, sample, column)`). Shared by
+/// [`Population`] and [`crate::stack::StackPopulation`].
+pub(crate) fn cell_fields(
+    lattice: &Lattice,
+    e: f64,
+    beta: f64,
+    roughness: f64,
+    rough_seed: u64,
+    sample: u32,
+) -> Vec<Option<f64>> {
+    let (nx, ny, nz) = lattice.dims();
+    let mut out = Vec::with_capacity(lattice.cell_count() as usize);
+    // Columns first, in cell order z-major: build one column's factor
+    // per (x, y), then repeat over layers by index order of Lattice.
+    let col: Vec<f64> = (0..nx * ny)
+        .map(|c| {
+            let (x, y) = (c % nx, c / nx);
+            let edge = x == 0 || y == 0 || x + 1 == nx || y + 1 == ny;
+            let mut f = if edge { beta } else { 1.0 };
+            if roughness > 0.0 {
+                let rho = roughness * standard_normal(&mut stream(rough_seed, sample, c)).abs();
+                f /= 1.0 - rho;
+            }
+            f
+        })
+        .collect();
+    for _ in 0..nz {
+        out.extend(col.iter().map(|&f| Some(e * f)));
+    }
+    out
 }
 
 /// Population failure fraction against time, by mode.
@@ -493,18 +528,29 @@ pub struct FailureFractions {
 /// (right-censored) never counts as failed.
 #[must_use]
 pub fn failure_fractions(samples: &[PopulationSample], times: &[f64]) -> FailureFractions {
-    let count = |pick: &dyn Fn(&PopulationSample) -> bool, t: f64| {
+    failure_fractions_by(samples, times, |s| s.draw.extrinsic, |s| s.result.t_bd)
+}
+
+/// [`failure_fractions`] over any sample type, through a view of it: whether
+/// the sample is extrinsic and its breakdown time (`None` if censored).
+/// [`crate::stack::StackPopulationSample`] takes the same statistics here.
+#[must_use]
+pub fn failure_fractions_by<T>(
+    samples: &[T],
+    times: &[f64],
+    extrinsic: impl Fn(&T) -> bool,
+    t_bd: impl Fn(&T) -> Option<f64>,
+) -> FailureFractions {
+    let count = |pick: &dyn Fn(&T) -> bool, t: f64| {
         samples
             .iter()
-            .filter(|s| pick(s) && s.result.t_bd.is_some_and(|b| b <= t))
+            .filter(|s| pick(s) && t_bd(s).is_some_and(|b| b <= t))
             .count()
     };
-    let total =
-        |pick: &dyn Fn(&PopulationSample) -> bool| samples.iter().filter(|s| pick(s)).count();
-    let is_int = |s: &PopulationSample| !s.draw.extrinsic;
-    let is_ext = |s: &PopulationSample| s.draw.extrinsic;
-    let all = |_: &PopulationSample| true;
-    let series = |pick: &dyn Fn(&PopulationSample) -> bool| {
+    let total = |pick: &dyn Fn(&T) -> bool| samples.iter().filter(|s| pick(s)).count();
+    let is_int = |s: &T| !extrinsic(s);
+    let all = |_: &T| true;
+    let series = |pick: &dyn Fn(&T) -> bool| {
         let n = total(pick);
         #[allow(clippy::cast_precision_loss)]
         times
@@ -516,8 +562,8 @@ pub fn failure_fractions(samples: &[PopulationSample], times: &[f64]) -> Failure
         times: times.to_vec(),
         intrinsic_count: total(&is_int),
         intrinsic: series(&is_int),
-        extrinsic_count: total(&is_ext),
-        extrinsic: series(&is_ext),
+        extrinsic_count: total(&extrinsic),
+        extrinsic: series(&extrinsic),
         combined: series(&all),
     }
 }

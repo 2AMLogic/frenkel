@@ -76,6 +76,28 @@
 //! defect set. No spanning path existed before the last defect, so every
 //! spanning path, and in particular the returned one, contains it.
 //!
+//! # Weighted order
+//!
+//! [`WeightedOrder`] draws the cells without replacement with probability
+//! proportional to a per-cell weight (sequential weighted sampling: each draw
+//! picks among the remaining cells in proportion to weight). Draw `i` uses the
+//! one uniform variate of `(seed, sample, i)` and walks a binary sum tree
+//! from the root, so a draw costs `O(log N)` and the order is a pure function
+//! of the weights and the key. Memory is `O(N)`, unlike the sparse
+//! [`DefectOrder`]. Sequential weighted sampling is a modelling choice here:
+//! the cells' defect rates stand in the ratio of their weights, and a cell
+//! that is drawn cannot be drawn again. It is not taken from a paper.
+//!
+//! # Conductors
+//!
+//! [`Detector::with_conductors`] replaces the two electrode nodes by `K`
+//! conductor nodes. A conductor is a set of lattice cells that are metal, so
+//! they are never defective; a defective cell touches conductor `k` when a
+//! neighbour of it under the [`NeighbourRule`] is a cell of `k`. Two
+//! conductors are connected when a chain of defective cells, contiguous under
+//! the rule, touches both. The definition and its limits are in
+//! `docs/design/m7-growth.md`, section 7.
+//!
 //! # Parallelism and determinism
 //!
 //! [`run`] maps samples in parallel. Sample `s` draws only from the streams
@@ -217,6 +239,107 @@ impl Iterator for DefectOrder {
     }
 }
 
+/// The cells of a lattice in a random order without replacement in which each
+/// draw picks a remaining cell with probability proportional to its weight,
+/// for one `(seed, sample)`. Cells of weight 0 are never drawn, so the
+/// iterator ends when the remaining weight is 0. See the module
+/// documentation, "Weighted order".
+///
+/// Draw `i` consumes the stream `(seed, sample, i)` and nothing else, as
+/// [`DefectOrder`] does, so the same `# Keying` rule applies: a
+/// `WeightedOrder` and a `DefectOrder` must not share a `(seed, sample)`.
+/// With equal positive weights every remaining cell is equally likely, as in
+/// [`DefectOrder`], but the draws map to cells differently, so the two
+/// orders are not the same sequence.
+///
+/// ```
+/// use frenkel::percolation::WeightedOrder;
+///
+/// let weights = [1.0, 0.0, 3.0, 2.0];
+/// let mut order: Vec<u32> = WeightedOrder::new(7, 0, &weights).collect();
+/// order.sort_unstable();
+/// assert_eq!(order, vec![0, 2, 3]); // the zero-weight cell is never drawn
+/// ```
+#[derive(Debug, Clone)]
+pub struct WeightedOrder {
+    seed: u64,
+    sample: u32,
+    i: u32,
+    /// Leaves `cap .. 2 cap` hold the weights; node `k` holds the sum of its
+    /// children `2k` and `2k + 1`, recomputed (never decremented) on every
+    /// removal, so the tree carries no rounding drift.
+    tree: Vec<f64>,
+    cap: usize,
+}
+
+impl WeightedOrder {
+    /// The order over the cells `0 .. weights.len()`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a weight is negative or not finite, or if there are more
+    /// than `u32::MAX` weights.
+    #[must_use]
+    pub fn new(seed: u64, sample: u32, weights: &[f64]) -> Self {
+        assert!(u32::try_from(weights.len()).is_ok(), "too many cells");
+        assert!(
+            weights.iter().all(|w| w.is_finite() && *w >= 0.0),
+            "weights must be finite and non-negative"
+        );
+        let cap = weights.len().next_power_of_two().max(1);
+        let mut tree = vec![0.0; 2 * cap];
+        tree[cap..cap + weights.len()].copy_from_slice(weights);
+        for k in (1..cap).rev() {
+            tree[k] = tree[2 * k] + tree[2 * k + 1];
+        }
+        Self {
+            seed,
+            sample,
+            i: 0,
+            tree,
+            cap,
+        }
+    }
+
+    /// The weight not yet drawn.
+    #[must_use]
+    pub fn remaining_weight(&self) -> f64 {
+        self.tree[1]
+    }
+}
+
+impl Iterator for WeightedOrder {
+    type Item = u32;
+
+    fn next(&mut self) -> Option<u32> {
+        let total = self.tree[1];
+        if total <= 0.0 {
+            return None;
+        }
+        let u = uniform(&mut stream(self.seed, self.sample, self.i));
+        self.i += 1;
+        let mut target = u * total;
+        let mut node = 1;
+        while node < self.cap {
+            let (l, r) = (self.tree[2 * node], self.tree[2 * node + 1]);
+            if r <= 0.0 || (l > 0.0 && target < l) {
+                node *= 2;
+            } else {
+                target -= l;
+                node = 2 * node + 1;
+            }
+        }
+        self.tree[node] = 0.0;
+        let mut k = node / 2;
+        while k >= 1 {
+            self.tree[k] = self.tree[2 * k] + self.tree[2 * k + 1];
+            k /= 2;
+        }
+        // The leaf index is below cap + weights.len() <= cap + u32::MAX.
+        Some(u32::try_from(node - self.cap).expect("cell index fits u32"))
+    }
+}
+
 /// Union-find node of the top electrode.
 const TOP: u32 = 0;
 /// Union-find node of the bottom electrode.
@@ -252,6 +375,11 @@ pub struct Detector {
     /// Defective cells in the order they were added.
     cells: Vec<u32>,
     broken: bool,
+    /// Conductor cell -> conductor index; empty unless built by
+    /// [`Detector::with_conductors`].
+    conductor_of: CellMap<u32>,
+    /// Number of conductor nodes (ids `2 .. 2 + conductor_count`).
+    conductor_count: u32,
 }
 
 impl Detector {
@@ -266,7 +394,55 @@ impl Detector {
             size: vec![1, 1],
             cells: Vec::new(),
             broken: false,
+            conductor_of: CellMap::default(),
+            conductor_count: 0,
         }
+    }
+
+    /// An empty detector in **conductor mode**: `conductors[k]` is a set of
+    /// lattice cells that are metal, not oxide (never defective), and a
+    /// defective cell touches conductor `k` when a neighbour of it under the
+    /// rule is a cell of `k`. The top and bottom electrode nodes are not used,
+    /// so [`Detector::is_broken_down`] stays false; ask
+    /// [`Detector::conductors_connected`] instead. See the module
+    /// documentation, "Conductors".
+    ///
+    /// # Panics
+    ///
+    /// Panics if a conductor cell is outside the lattice or in two
+    /// conductors.
+    #[must_use]
+    pub fn with_conductors(lattice: Lattice, rule: NeighbourRule, conductors: &[Vec<u32>]) -> Self {
+        let mut d = Self::new(lattice, rule);
+        d.conductor_count = u32::try_from(conductors.len()).expect("conductor count fits u32");
+        for (k, cells) in conductors.iter().enumerate() {
+            let id = u32::try_from(d.parent.len()).expect("node count fits u32");
+            d.parent.push(id);
+            d.size.push(1);
+            let k = u32::try_from(k).expect("conductor count fits u32");
+            for &c in cells {
+                assert!(
+                    c < lattice.cell_count(),
+                    "conductor cell {c} outside lattice"
+                );
+                assert!(
+                    d.conductor_of.insert(c, k).is_none(),
+                    "cell {c} is in two conductors"
+                );
+            }
+        }
+        d
+    }
+
+    /// True if conductors `a` and `b` (indices into the slice given to
+    /// [`Detector::with_conductors`]) are joined by a chain of defective cells.
+    ///
+    /// # Panics
+    ///
+    /// Panics if an index is not a conductor.
+    pub fn conductors_connected(&mut self, a: u32, b: u32) -> bool {
+        assert!(a < self.conductor_count && b < self.conductor_count);
+        self.find(2 + a) == self.find(2 + b)
     }
 
     /// The lattice.
@@ -345,26 +521,36 @@ impl Detector {
         if self.node.contains_key(&cell) {
             return self.broken;
         }
-        // Node ids are defects + 2 (TOP and BOTTOM take 0 and 1). The lattice
+        assert!(
+            !self.conductor_of.contains_key(&cell),
+            "cell {cell} is a conductor cell, not oxide"
+        );
+        // Node ids are defects + 2 + conductors (TOP and BOTTOM take 0 and 1). The lattice
         // caps cells at u32::MAX - 1, so the largest id, u32::MAX, fits u32.
         let id = u32::try_from(self.parent.len()).expect("node count fits u32");
         self.parent.push(id);
         self.size.push(1);
         self.node.insert(cell, id);
         self.cells.push(cell);
-        if self.lattice.touches_top(cell) {
-            self.union(id, TOP);
-        }
-        if self.lattice.touches_bottom(cell) {
-            self.union(id, BOTTOM);
+        let conductor_mode = self.conductor_count > 0;
+        if !conductor_mode {
+            if self.lattice.touches_top(cell) {
+                self.union(id, TOP);
+            }
+            if self.lattice.touches_bottom(cell) {
+                self.union(id, BOTTOM);
+            }
         }
         let lattice = self.lattice;
         for nb in lattice.neighbours(cell, self.rule) {
             if let Some(&other) = self.node.get(&nb) {
                 self.union(id, other);
             }
+            if let Some(&k) = self.conductor_of.get(&nb) {
+                self.union(id, 2 + k);
+            }
         }
-        if !self.broken {
+        if !self.broken && !conductor_mode {
             self.broken = self.find(TOP) == self.find(BOTTOM);
         }
         self.broken

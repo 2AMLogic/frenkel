@@ -64,7 +64,7 @@ Grid 21 x 13 x 1, origin 1 V at the centre, counter electrode 0 V (top row), thi
 | -1.00 | 337 | 0.8425 | [0.8036, 0.8749] | 63 | 0.1575 | [0.1251, 0.1964] | 0 |
 | floating | - | - | - | - | - | - | - |
 
-Floating third conductor: unavailable: `dbm::run` solves with `numerics::stencil`, which has no zero-net-charge constraint for a floating conductor; #57 added that constraint to the field-map solve, not to the lattice stencil.
+Floating third conductor: run in the three-conductor landing sweep, not here: see `docs/reports/m7-three-conductor-landing.md` (issue #365).
 
 Monotone check on P(third): adjacent rises in standard errors of the difference 9.61, 10.01, 5.04, 5.57; first to last 46.26; criterion (no adjacent fall beyond -2, first to last above 3) holds.
 <!-- m7-sweep:end -->
@@ -76,12 +76,11 @@ origin's potential, so the grown path puts no potential difference across
 the cells next to it. They are never reached in 400 runs; the Wilson upper
 bound is 0.0095.
 
-**Floating third conductor: unavailable.** `dbm::run` solves the field with
-`numerics::stencil`, which has no zero-net-charge constraint. #57 delivered
-the floating constraint on the field-map solve (`geode-fem`), not on the
-lattice stencil. Building a second solver here would break "a block is
-designed once". Adding the constraint to `numerics::stencil` is separate
-work.
+**Floating third conductor: run in the landing sweep.** #57 delivered the
+floating constraint on the field-map solve (`geode-fem`); issue #365 added
+the zero-net-charge constraint to `numerics::stencil` itself
+(`solve_floating`), so no second solver exists. The floating case is in
+`docs/reports/m7-three-conductor-landing.md`.
 
 ## 3. Fractal dimension at `eta = 1` in 2-D
 

@@ -250,6 +250,19 @@ fn invalid_inputs_are_typed_errors() {
 }
 
 #[test]
+fn absurd_step_count_is_refused_not_allocated() {
+    let s = src(1.0, 0.0, None);
+    assert!(matches!(
+        s.discharge(load(1.0), 1e-12, usize::MAX),
+        Err(CapacitiveError::Ode(_))
+    ));
+    assert!(matches!(
+        s.discharge(load(1.0), 1e-12, 800_000_000),
+        Err(CapacitiveError::Ode(_))
+    ));
+}
+
+#[test]
 fn is_deterministic() {
     let s = src(1.0, L, recharge(2.0, 50.0));
     let a = run(&s, load(2.0), 1e-5);

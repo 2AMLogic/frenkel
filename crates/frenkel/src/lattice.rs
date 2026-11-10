@@ -45,7 +45,7 @@
 
 use std::fmt;
 
-use crate::parameter::Parameter;
+use crate::parameter::{Parameter, Source};
 
 /// Relative tolerance within which `sqrt(A)/a0` and `t_ox/a0` must be
 /// integers.
@@ -260,6 +260,61 @@ impl Lattice {
             nx: lateral,
             ny: lateral,
             nz: layers,
+            a0,
+            area,
+            thickness,
+        })
+    }
+
+    /// Builds a lattice of `nx x ny x nz` cells of edge `a0` (m), not
+    /// necessarily square laterally. The area and thickness parameters are
+    /// `nx ny a0^2` and `nz a0`, assumed (derived from the counts).
+    ///
+    /// ```
+    /// use frenkel::lattice::Lattice;
+    /// use frenkel::parameter::{Parameter, Source};
+    ///
+    /// let a0 = Parameter::new(1.0e-9, "m", Source::Assumed, None);
+    /// let lattice = Lattice::from_cells(61, 9, 1, a0).unwrap();
+    /// assert_eq!(lattice.dims(), (61, 9, 1));
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`LatticeError::NonPositive`] for `a0 <= 0`,
+    /// [`LatticeError::BelowOneCell`] for a zero count and
+    /// [`LatticeError::TooManyCells`] above `u32::MAX - 1` cells.
+    pub fn from_cells(nx: u32, ny: u32, nz: u32, a0: Parameter) -> Result<Self, LatticeError> {
+        if a0.value() <= 0.0 {
+            return Err(LatticeError::NonPositive(Quantity::CellSize));
+        }
+        for (n, q) in [
+            (nx, Quantity::Area),
+            (ny, Quantity::Area),
+            (nz, Quantity::Thickness),
+        ] {
+            if n == 0 {
+                return Err(LatticeError::BelowOneCell {
+                    quantity: q,
+                    ratio: 0.0,
+                });
+            }
+        }
+        if u64::from(nx) * u64::from(ny) * u64::from(nz) > MAX_CELLS {
+            return Err(LatticeError::TooManyCells);
+        }
+        let a = a0.value();
+        let area = Parameter::new(
+            f64::from(nx) * f64::from(ny) * a * a,
+            "m^2",
+            Source::Assumed,
+            None,
+        );
+        let thickness = Parameter::new(f64::from(nz) * a, "m", Source::Assumed, None);
+        Ok(Self {
+            nx,
+            ny,
+            nz,
             a0,
             area,
             thickness,
