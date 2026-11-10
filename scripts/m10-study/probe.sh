@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Capability probe for the M10 slope study (issue #317). Runs on a dedicated
-# batch instance and records what the instance can do, so the full driver is
+# instance and records what the instance can do, so the full driver is
 # only written against facts. Writes study-out/probe.txt. Never fails on a
 # missing capability: a missing one is the answer.
 set -u

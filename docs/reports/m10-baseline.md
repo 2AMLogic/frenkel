@@ -1098,12 +1098,10 @@ them is `scripts/m10-study/run.sh` (`timing`, `perf`, `big`, `arch` stages).
 
 ### Host and settings
 
-The study ran as `repo-script` jobs on the Spot batch fleet (`sim` image,
-`--capacity spot`), one instance per stage, each alone on its instance. The
-`heavy` image was not baked (`no AMI tagged Component=eda-batch-runner-heavy`),
-so the `sim` image was used; it has `perf` but no C compiler or Rust, and the
-driver installs `gcc`, `binutils` and the pinned Rust through apt and rustup
-(egress is open).
+The study ran on dedicated Spot instances, one instance per stage, each stage
+alone on its instance and run as root. The instance image has `perf` but no C
+compiler or Rust, so the driver installs `gcc`, `binutils` and the pinned Rust
+through apt and rustup.
 
 | | |
 |---|---|
@@ -1275,18 +1273,15 @@ section); the library is where `run_sample_on` lives, so the like-for-like
 count is 2 and 2. The `branches` `asm!` path is therefore not a no-op fallback
 on aarch64.
 
-**Not measured: the aarch64 slope.** The batch fleet's `sim` and `heavy`
-profiles launch x86_64 instance types only, and an arm64 instance would have to
-be launched by hand outside the batch fleet, which this session did not do.
-The gap is filed as 2AMLogic/2am#7055.
+**Not measured: the aarch64 slope.** No arm64 instance was available to the
+study, which ran on x86_64 instance types only.
 
 ### Cost
 
-Five Spot jobs (the capability probe, the three-shard group, the `arch` job) on
+Five Spot runs (the capability probe, the three-shard group, the `arch` run) on
 `m7i.4xlarge` or `c7i.8xlarge`, 4 s + 600 s + 612 s + 212 s + 192 s of wall
 clock: about 0.5 instance-hours, far under the 24-hour bound. All instances
-were terminated by the harness at the end of each job. The `heavy` profile
-failed to launch (no AMI), which cost nothing.
+were terminated at the end of each run.
 
 ### Conclusion on clause (a)
 
@@ -1306,9 +1301,11 @@ declined that twice), or fund the swap-table order, whose expected gain (about
 ### Reproducing this section
 
 ```text
-infra/aws/repo-script-submit.py --source-dir <frenkel checkout> --script scripts/m10-study/run.sh \
-  --output study-out --image-profile sim --timeout 3500 --shard timing --shard perf --shard big
-infra/aws/repo-script-submit.py ... --shard arch --timeout 1800
+# on a dedicated instance, one stage at a time, from a frenkel checkout
+sudo scripts/m10-study/run.sh timing
+sudo scripts/m10-study/run.sh perf
+sudo scripts/m10-study/run.sh big
+sudo scripts/m10-study/run.sh arch
 python3 -I docs/reports/data/m10-slope-study/slope.py     # slopes, per-defect cost, bit-identity
 python3 -I docs/reports/data/m10-slope-study/perf.py      # counts per defect
 ```

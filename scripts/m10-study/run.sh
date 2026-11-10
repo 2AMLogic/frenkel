@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# M10 percolation-slope measurement study (issue #317). Runs as a `repo-script`
-# batch shard on a dedicated Spot instance, as root; never on a shared worker.
+# M10 percolation-slope measurement study (issue #317). Run it as root on a
+# dedicated instance, one stage at a time; never on a shared host.
 #
 #   run.sh timing   slope passes: THP never / always, 3 passes, plus one as-found
 #   run.sh perf     perf stat per size, THP never and always
@@ -30,7 +30,7 @@ THP=/sys/kernel/mm/transparent_hugepage/enabled
 } > "$out/machine.txt" 2>&1
 echo 0 > /proc/sys/kernel/perf_event_paranoid 2>>"$out/driver.log" || log "could not set perf_event_paranoid"
 
-# ---- toolchain: the image has no C compiler or Rust, egress is open ----------
+# ---- toolchain: the instance has no C compiler or Rust, network access is needed ----------
 export DEBIAN_FRONTEND=noninteractive
 ( apt-get update -qq && apt-get install -y -qq gcc binutils ) > "$out/apt.log" 2>&1 \
   || log "apt gcc/binutils install failed (see apt.log)"
