@@ -7,7 +7,8 @@
 //!
 //! Blocks: `dx`, `dy`, `v3` and `eta` (probabilities and costs of the
 //! sweeps), `mirrored` (the symmetric check) and `histogram` (landing
-//! columns of the base geometry). Each is printed between the marker
+//! columns of the base geometry) and `floating` (the third conductor floating,
+//! issue #365). Each is printed between the marker
 //! comments the report embeds it in, and
 //! `crates/frenkel/tests/dbm_landing.rs` fails (`#[ignore]`d for its cost,
 //! about 10 minutes on 2 threads in a release build) if an embedded block

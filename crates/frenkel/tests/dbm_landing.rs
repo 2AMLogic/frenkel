@@ -106,6 +106,7 @@ fn a_same_step_contact_is_reported_as_both() {
         v_origin: 1.0,
         v_counter: 0.0,
         v3: 0.0,
+        third_charge: None,
         eta: 1.0,
         max_steps: 100,
     };
