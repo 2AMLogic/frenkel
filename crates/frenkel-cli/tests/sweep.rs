@@ -1,0 +1,409 @@
+//! The sweep driver: expansion, bit-identity with `run`, the manifest,
+//! resume, replay and the collected table.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use frenkel_cli::run::{run_text_threads, write_report};
+use frenkel_cli::sweep::{self, Manifest};
+
+const BASE: &str = "schema_version = 1\n\
+[lattice]\narea = 6.4e-17\nthickness = 4.0e-9\nneighbour_rule = \"face\"\n\
+[percolation]\nseed = 1\nsamples = 8\n\
+[weibull]\n";
+
+fn tmp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("frenkel-sweep-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(&d).unwrap();
+    d
+}
+
+/// Writes `base.toml` and `sweep.toml` (with `axes` appended) into a fresh
+/// directory; returns it.
+fn setup(name: &str, base: &str, axes: &str) -> PathBuf {
+    let d = tmp(name);
+    fs::write(d.join("base.toml"), base).unwrap();
+    fs::write(
+        d.join("sweep.toml"),
+        format!("schema_version = 1\nbase = \"base.toml\"\n{axes}"),
+    )
+    .unwrap();
+    d
+}
+
+const GRID: &str = "[[axis]]\nkey = \"percolation.seed\"\nvalues = [1, 2]\n\
+[[axis]]\nkey = \"lattice.thickness\"\nvalues = [4.0e-9, 5.0e-9]\n";
+
+fn go(plan: &sweep::Plan, out: &Path, threads: Option<usize>) -> sweep::SweepOutcome {
+    sweep::execute(plan, out, threads, &mut |_| {}).unwrap().1
+}
+
+fn manifest(out: &Path) -> Manifest {
+    sweep::read_manifest(&out.join("manifest.json")).unwrap()
+}
+
+#[test]
+fn grid_is_cartesian_last_axis_fastest_with_content_ids() {
+    let d = setup("grid", BASE, GRID);
+    let plan = sweep::plan_from_file(&d.join("sweep.toml")).unwrap();
+    assert_eq!(plan.runs.len(), 4);
+    let pairs: Vec<(i64, f64)> = plan
+        .runs
+        .iter()
+        .map(|r| {
+            (
+                r.axes["percolation.seed"].as_i64().unwrap(),
+                r.axes["lattice.thickness"].as_f64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(pairs, [(1, 4e-9), (1, 5e-9), (2, 4e-9), (2, 5e-9)]);
+    assert!(plan.runs.iter().all(|r| r.id.len() == 12));
+    // Reordering the axes keeps each point's id.
+    let swapped = "[[axis]]\nkey = \"lattice.thickness\"\nvalues = [4.0e-9, 5.0e-9]\n\
+[[axis]]\nkey = \"percolation.seed\"\nvalues = [1, 2]\n";
+    let d2 = setup("grid2", BASE, swapped);
+    let plan2 = sweep::plan_from_file(&d2.join("sweep.toml")).unwrap();
+    let mut a: Vec<_> = plan.runs.iter().map(|r| r.id.clone()).collect();
+    let mut b: Vec<_> = plan2.runs.iter().map(|r| r.id.clone()).collect();
+    a.sort();
+    b.sort();
+    assert_eq!(a, b);
+}
+
+#[test]
+fn bad_axes_are_refused_naming_the_key() {
+    // Path through a scalar.
+    let d = setup(
+        "scalar",
+        BASE,
+        "[[axis]]\nkey = \"percolation.seed.x\"\nvalues = [1]\n",
+    );
+    let e = sweep::plan_from_file(&d.join("sweep.toml")).unwrap_err();
+    assert!(e.to_string().contains("percolation.seed.x"), "{e}");
+    // Duplicate grid points.
+    let d = setup(
+        "dup",
+        BASE,
+        "[[axis]]\nkey = \"percolation.seed\"\nvalues = [3, 3]\n",
+    );
+    let e = sweep::plan_from_file(&d.join("sweep.toml")).unwrap_err();
+    assert!(e.to_string().contains("percolation.seed"), "{e}");
+    // Same key twice, and an empty axis.
+    let d = setup(
+        "twice",
+        BASE,
+        "[[axis]]\nkey = \"percolation.seed\"\nvalues = [1]\n[[axis]]\nkey = \"percolation.seed\"\nvalues = [2]\n",
+    );
+    assert!(sweep::plan_from_file(&d.join("sweep.toml")).is_err());
+    let d = setup(
+        "empty",
+        BASE,
+        "[[axis]]\nkey = \"percolation.seed\"\nvalues = []\n",
+    );
+    assert!(sweep::plan_from_file(&d.join("sweep.toml")).is_err());
+}
+
+#[test]
+fn axis_on_an_absent_key_creates_it() {
+    let d = setup(
+        "absent",
+        BASE,
+        "[[axis]]\nkey = \"percolation.first_sample\"\nvalues = [0, 8]\n",
+    );
+    let plan = sweep::plan_from_file(&d.join("sweep.toml")).unwrap();
+    assert!(plan.runs[1].input.contains("first_sample = 8"));
+}
+
+#[test]
+fn single_point_grid_runs() {
+    let d = setup("single", BASE, "");
+    let plan = sweep::plan_from_file(&d.join("sweep.toml")).unwrap();
+    assert_eq!(plan.runs.len(), 1);
+    let out = d.join("out");
+    assert!(go(&plan, &out, None).failed.is_empty());
+    assert_eq!(manifest(&out).runs.len(), 1);
+}
+
+#[test]
+fn sweep_outputs_equal_run_and_do_not_depend_on_threads() {
+    let d = setup("alone", BASE, GRID);
+    let plan = sweep::plan_from_file(&d.join("sweep.toml")).unwrap();
+    let (o1, o4) = (d.join("t1"), d.join("t4"));
+    go(&plan, &o1, Some(1));
+    go(&plan, &o4, Some(4));
+    for r in &plan.runs {
+        let alone = d.join(format!("alone-{}", r.id));
+        write_report(&run_text_threads(&r.input, None).unwrap(), &alone).unwrap();
+        for f in ["summary.json", "samples.csv"] {
+            let want = fs::read(alone.join(f)).unwrap();
+            for o in [&o1, &o4] {
+                let got = fs::read(o.join("runs").join(&r.id).join(f)).unwrap();
+                assert_eq!(got, want, "{} {f}", r.id);
+            }
+        }
+    }
+    let (m1, m4) = (manifest(&o1), manifest(&o4));
+    for (a, b) in m1.runs.iter().zip(&m4.runs) {
+        assert_eq!(a.output_hashes, b.output_hashes);
+    }
+}
+
+#[test]
+fn manifest_carries_the_listed_fields_and_timings_stay_out_of_outputs() {
+    let d = setup("fields", BASE, GRID);
+    let plan = sweep::plan_from_file(&d.join("sweep.toml")).unwrap();
+    let out = d.join("out");
+    go(&plan, &out, Some(2));
+    let raw: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(out.join("manifest.json")).unwrap()).unwrap();
+    assert_eq!(raw["manifest_version"], 1);
+    assert_eq!(raw["engine"]["version"], frenkel::version());
+    assert!(raw["engine"]["commit"]
+        .as_str()
+        .is_some_and(|c| !c.is_empty()));
+    assert_eq!(raw["threads"], 2);
+    assert_eq!(raw["sweep_hash"].as_str().unwrap().len(), 64);
+    let run = &raw["runs"][0];
+    for k in [
+        "id",
+        "index",
+        "axes",
+        "input_hash",
+        "input",
+        "seeds",
+        "output_hashes",
+        "wall_s",
+        "cpu_s",
+    ] {
+        assert!(run.get(k).is_some(), "missing {k}");
+    }
+    assert_eq!(run["seeds"]["percolation"]["samples"], 8);
+    assert!(run["output_hashes"]["summary.json"].is_string());
+    assert!(run["output_hashes"]["samples.csv"].is_string());
+    for r in &plan.runs {
+        for f in ["summary.json", "samples.csv"] {
+            let t = fs::read_to_string(out.join("runs").join(&r.id).join(f)).unwrap();
+            assert!(!t.contains("wall_s") && !t.contains("cpu_s") && !t.contains("threads"));
+        }
+    }
+    // Without --threads the manifest says null.
+    let out2 = d.join("out2");
+    go(&plan, &out2, None);
+    assert!(manifest(&out2).threads.is_none());
+}
+
+/// Simulates a kill after `k` runs: the manifest is written after every run,
+/// so that state is the manifest of the first `k` runs and their directories.
+fn kill_after(out: &Path, k: usize) -> Vec<String> {
+    let mut m = manifest(out);
+    let dropped: Vec<String> = m.runs.drain(k..).map(|e| e.id).collect();
+    fs::write(
+        out.join("manifest.json"),
+        serde_json::to_string_pretty(&m).unwrap(),
+    )
+    .unwrap();
+    for id in &dropped {
+        fs::remove_dir_all(out.join("runs").join(id)).unwrap();
+    }
+    dropped
+}
+
+#[test]
+fn interrupted_sweep_resumes_without_recomputing() {
+    let d = setup("resume", BASE, GRID);
+    let plan = sweep::plan_from_file(&d.join("sweep.toml")).unwrap();
+    let whole = d.join("whole");
+    go(&plan, &whole, None);
+    let part = d.join("part");
+    go(&plan, &part, None);
+    let dropped = kill_after(&part, 2);
+    let kept_walls: Vec<f64> = manifest(&part).runs.iter().map(|e| e.wall_s).collect();
+    let out = go(&plan, &part, None);
+    assert_eq!(out.skipped.len(), 2);
+    assert_eq!(out.computed, dropped);
+    let (a, b) = (manifest(&part), manifest(&whole));
+    assert_eq!(
+        a.runs.iter().map(|e| e.wall_s).take(2).collect::<Vec<_>>(),
+        kept_walls
+    );
+    for (x, y) in a.runs.iter().zip(&b.runs) {
+        assert_eq!(x.id, y.id);
+        assert_eq!(x.output_hashes, y.output_hashes);
+    }
+    for f in ["results.csv", "results.json"] {
+        assert_eq!(
+            fs::read(part.join(f)).unwrap(),
+            fs::read(whole.join(f)).unwrap()
+        );
+    }
+    // A second invocation computes nothing.
+    assert!(go(&plan, &part, None).computed.is_empty());
+}
+
+#[test]
+fn corrupted_output_is_recomputed_and_other_sweep_is_refused() {
+    let d = setup("corrupt", BASE, GRID);
+    let plan = sweep::plan_from_file(&d.join("sweep.toml")).unwrap();
+    let out = d.join("out");
+    go(&plan, &out, None);
+    let before = manifest(&out);
+    let victim = &plan.runs[1].id;
+    fs::write(out.join("runs").join(victim).join("samples.csv"), "torn").unwrap();
+    let o = go(&plan, &out, None);
+    assert_eq!(o.computed, std::slice::from_ref(victim));
+    assert_eq!(
+        manifest(&out).runs[1].output_hashes,
+        before.runs[1].output_hashes
+    );
+
+    let d2 = setup(
+        "other",
+        BASE,
+        "[[axis]]\nkey = \"percolation.seed\"\nvalues = [7]\n",
+    );
+    let other = sweep::plan_from_file(&d2.join("sweep.toml")).unwrap();
+    let e = sweep::execute(&other, &out, None, &mut |_| {}).unwrap_err();
+    let msg = e.to_string();
+    assert!(
+        msg.contains(&plan.sweep_hash) && msg.contains(&other.sweep_hash),
+        "{msg}"
+    );
+}
+
+#[test]
+fn replay_reproduces_hashes_and_reports_a_mismatch() {
+    let d = setup("replay", BASE, GRID);
+    let plan = sweep::plan_from_file(&d.join("sweep.toml")).unwrap();
+    let out = d.join("out");
+    go(&plan, &out, Some(2));
+    let r = sweep::replay(
+        &out.join("manifest.json"),
+        &d.join("re"),
+        Some(1),
+        &mut |_| {},
+    )
+    .unwrap();
+    assert!(r.mismatches.is_empty(), "{:?}", r.mismatches);
+    assert_eq!(r.sweep.computed.len(), 4);
+    // An existing manifest is not replayed over.
+    assert!(sweep::replay(&out.join("manifest.json"), &d.join("re"), None, &mut |_| {}).is_err());
+
+    // Corrupt one recorded hash.
+    let mut m = manifest(&out);
+    let id = m.runs[2].id.clone();
+    m.runs[2]
+        .output_hashes
+        .insert("summary.json".to_owned(), "0".repeat(64));
+    let bad = d.join("bad.json");
+    fs::write(&bad, serde_json::to_string(&m).unwrap()).unwrap();
+    let r = sweep::replay(&bad, &d.join("re2"), None, &mut |_| {}).unwrap();
+    assert_eq!(r.mismatches.len(), 1);
+    assert!(r.mismatches[0].contains(&id));
+}
+
+#[test]
+fn results_table_round_trips() {
+    let d = setup("table", BASE, GRID);
+    let plan = sweep::plan_from_file(&d.join("sweep.toml")).unwrap();
+    let out = d.join("out");
+    go(&plan, &out, None);
+    let csv = fs::read_to_string(out.join("results.csv")).unwrap();
+    let json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(out.join("results.json")).unwrap()).unwrap();
+    let mut lines = csv.lines();
+    let header: Vec<&str> = lines.next().unwrap().split(',').collect();
+    assert_eq!(
+        &header[..4],
+        ["id", "index", "percolation.seed", "lattice.thickness"]
+    );
+    let cols: Vec<&str> = json["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c.as_str().unwrap())
+        .collect();
+    assert_eq!(cols, header);
+    let col = |n: &str| header.iter().position(|h| *h == n).unwrap();
+    let rows: Vec<Vec<&str>> = lines.map(|l| l.split(',').collect()).collect();
+    assert_eq!(rows.len(), 4);
+    for (i, row) in rows.iter().enumerate() {
+        let id = &plan.runs[i].id;
+        assert_eq!(row[col("id")], id);
+        let summary: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(out.join("runs").join(id).join("summary.json")).unwrap(),
+        )
+        .unwrap();
+        for (name, v) in [
+            (
+                "percolation.mean_n_bd",
+                &summary["percolation"]["mean_n_bd"],
+            ),
+            (
+                "percolation.mean_defects",
+                &summary["percolation"]["mean_defects"],
+            ),
+            ("weibull.beta", &summary["weibull"]["beta"]),
+            ("weibull.eta", &summary["weibull"]["eta"]),
+        ] {
+            let from_csv: f64 = row[col(name)].parse().unwrap();
+            assert_eq!(from_csv.to_bits(), v.as_f64().unwrap().to_bits(), "{name}");
+            let from_json = json["rows"][i][name].as_f64().unwrap();
+            assert_eq!(from_json.to_bits(), v.as_f64().unwrap().to_bits(), "{name}");
+        }
+        let t: f64 = row[col("lattice.thickness")].parse().unwrap();
+        assert_eq!(
+            t.to_bits(),
+            plan.runs[i].axes["lattice.thickness"]
+                .as_f64()
+                .unwrap()
+                .to_bits()
+        );
+    }
+}
+
+#[test]
+fn stack_only_input_has_no_samples_file_and_failed_runs_are_recorded() {
+    let stack = "schema_version = 1\n[stack]\nvoltage = 1.5\n\
+layers = [{ thickness = 1.0e-9, eps_r = 3.9 }, { thickness = 2.0e-9, eps_r = 22.0 }]\n";
+    let d = setup(
+        "stack",
+        stack,
+        "[[axis]]\nkey = \"stack.voltage\"\nvalues = [1.0, 2.0]\n",
+    );
+    let plan = sweep::plan_from_file(&d.join("sweep.toml")).unwrap();
+    let out = d.join("out");
+    assert!(go(&plan, &out, None).failed.is_empty());
+    let m = manifest(&out);
+    assert!(m
+        .runs
+        .iter()
+        .all(|e| !e.output_hashes.contains_key("samples.csv")));
+    assert!(!out
+        .join("runs")
+        .join(&m.runs[0].id)
+        .join("samples.csv")
+        .exists());
+
+    // A zero sample count is refused by the run; the sweep continues.
+    let d = setup(
+        "fail",
+        BASE,
+        "[[axis]]\nkey = \"percolation.samples\"\nvalues = [0, 4]\n",
+    );
+    let plan = sweep::plan_from_file(&d.join("sweep.toml")).unwrap();
+    let out = d.join("out");
+    let o = go(&plan, &out, None);
+    assert_eq!(o.failed.len(), 1);
+    assert_eq!(o.failed[0].0, plan.runs[0].id);
+    let m = manifest(&out);
+    assert_eq!(m.runs.len(), 2);
+    assert_eq!(m.runs[0].status, "failed");
+    assert!(m.runs[0].error.as_deref().is_some_and(|e| !e.is_empty()));
+    assert_eq!(m.runs[1].status, "ok");
+    // The failed run is retried on the next invocation and fails again.
+    let o = go(&plan, &out, None);
+    assert_eq!(o.skipped, std::slice::from_ref(&plan.runs[1].id));
+    assert_eq!(o.failed.len(), 1);
+}

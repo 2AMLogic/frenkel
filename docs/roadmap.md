@@ -25,7 +25,7 @@ each milestone says which.
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (waits on geode-fem) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
 | M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
-| M6 Interfaces and release | partly | CLI v1 in (#211, #216), with the M8/M9 sections (#241); Python bindings in (#281; wheels not yet); the validation report carries the M8–M11 rows; release workflow open (#318) |
+| M6 Interfaces and release | partly | CLI v1 in (#211, #216), with the M8/M9 sections (#241); sweep driver with manifests, resume and replay (#364); Python bindings in (#281; wheels not yet); the validation report carries the M8–M11 rows; release workflow open (#318) |
 | M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
 | M8 Stacks and materials | **done** | Clauses (a) (#212), (b) (#283) and (c) (#240, qualitative) hold |
 | M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); clause (c) open by operator ruling until Rosenbaum 1993 and Nafría 1996 are read (#289); recovery alone shortens lifetime and bipolar is shorter under McPherson 2023 Eq. (11) as printed (#259); stress schedules gain repeats, per-segment temperature and failure by segment (#341, `docs/design/m9-schedule.md`) |
@@ -226,6 +226,9 @@ frenkel as a tool others can run.
   First slice (#211): `frenkel-cli run` with the versioned input schema,
   the JSON/CSV writers and the M1 sections (`docs/design/m6-cli.md`). The
   M2 and M3 sections follow in #216.
+- A sweep driver in the CLI (#364: `frenkel-cli sweep`): a grid of runs with
+  a manifest of inputs, seeds, hashes and timings, resume, replay and a
+  collected table; the Python half is #370.
 - Python bindings (#281: `crates/frenkel-py`, `frenkel.run`; wheels and
   publishing follow).
 - A validation suite against published measured data, each dataset with a
@@ -640,6 +643,11 @@ with at least 30 failures. The duty-cycled profile (#341) is a follow-up.
 declared input uncertainties to a derived output (first order, log space, independent inputs) and
 reports parameter apart from sampling variance ([`design/m11-parameter-uncertainty.md`](design/m11-parameter-uncertainty.md)).
 Wiring into low-tail, projection and rating is open.
+
+A two-mode (intrinsic plus extrinsic) Weibull mixture fit with profile bounds and
+per-mode area scaling is in (#367, `stats::mixture`, `docs/weibull-statistics.md`
+section 8); its coverage is measured and poor for weakly separated modes at
+`n` = 100. Fitting measured data is not done.
 
 Calibration (c) is **open**; its first
 slice (#261, [`design/m11-calibration.md`](design/m11-calibration.md)) shows the method on synthetic

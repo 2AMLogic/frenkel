@@ -57,13 +57,13 @@ pub const CAPACITANCE_UNIT: &str = "F";
 pub const INDUCTANCE_UNIT: &str = "H";
 
 /// Index of each quantity in the integrator's state vector.
-const V: usize = 0; // capacitor voltage
-const I: usize = 1; // loop current (ignored when L = 0 or the load is open)
-const E_LOAD: usize = 2; // energy delivered to the load
-const E_SERIES: usize = 3; // energy dissipated in R
-const E_SUPPLY: usize = 4; // energy drawn from the recharge supply
-const E_CHARGE: usize = 5; // energy dissipated in R_charge
-const N: usize = 6;
+pub(crate) const V: usize = 0; // capacitor voltage
+pub(crate) const I: usize = 1; // loop current (ignored when L = 0 or the load is open)
+pub(crate) const E_LOAD: usize = 2; // energy delivered to the load
+pub(crate) const E_SERIES: usize = 3; // energy dissipated in R
+pub(crate) const E_SUPPLY: usize = 4; // energy drawn from the recharge supply
+pub(crate) const E_CHARGE: usize = 5; // energy dissipated in R_charge
+pub(crate) const N: usize = 6;
 
 /// Why a [`CapacitiveSource`] or its discharge was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -278,7 +278,7 @@ impl CapacitiveSource {
 
     /// The loop current for state `y`: algebraic `v / R_t` when `L = 0`, the
     /// state `i` otherwise, and zero for an open load.
-    fn current(&self, rt: Option<f64>, y: &[f64; N]) -> f64 {
+    pub(crate) fn current(&self, rt: Option<f64>, y: &[f64; N]) -> f64 {
         match rt {
             None => 0.0,
             Some(rt) if self.l.value() == 0.0 => y[V] / rt,

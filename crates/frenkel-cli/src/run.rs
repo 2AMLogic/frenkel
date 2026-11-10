@@ -20,7 +20,7 @@ use frenkel::kinetics::thermochemical_e::ThermochemicalE;
 use frenkel::kinetics::{GenerationRate, InvalidParameter, OutOfRange};
 use frenkel::lattice::Lattice;
 use frenkel::parameter::{Parameter, Source};
-use frenkel::percolation;
+use frenkel::percolation::{self, splitting};
 use frenkel::stack::{self, Stack, StackError, StackLayer};
 use frenkel::stats::low_tail::{self, IntervalBasis};
 use frenkel::stats::weibull::{self, WeibullFit};
@@ -32,8 +32,9 @@ use frenkel::validation::SWEEP_A0;
 
 use crate::error::CliError;
 use crate::input::{
-    CircuitSection, Input, IntegratorSection, LatticeSection, LawName, Number, Quantity,
-    RateLawSection, SegmentInput, StackMcSection, StackSection, StressMode, StressSection,
+    CircuitSection, Input, IntegratorSection, LatticeSection, LawName, LowTailMethod, Number,
+    Quantity, RateLawSection, SegmentInput, StackMcSection, StackSection, StressMode,
+    StressSection,
 };
 use crate::output::{
     Bounds, CircuitSummary, Column, EnsembleSummary, IntegratorSummary, InterfaceField,
@@ -888,6 +889,60 @@ fn run_stack_mc(r: &RateLawSection, m: &StackMcSection) -> Result<StackMcOutput,
     Ok((summary, reported, columns))
 }
 
+/// The route-independent part of a [`LowTailSummary`]; the caller fills the
+/// keys of its route.
+fn low_tail_summary(lt: &low_tail::LowTail) -> LowTailSummary {
+    LowTailSummary {
+        time: None,
+        area_ratio: None,
+        defects: None,
+        roots: None,
+        particles: None,
+        probability: lt.probability,
+        interval_95: Bounds {
+            lower: lt.interval.lower,
+            upper: lt.interval.upper,
+        },
+        method: lt.method.to_owned(),
+        effective_samples: lt.effective_samples,
+        extrapolated: lt.extrapolated,
+        warnings: lt
+            .warnings
+            .iter()
+            .map(|w| WarningSummary {
+                code: w.code().to_owned(),
+                message: w.message().to_owned(),
+            })
+            .collect(),
+    }
+}
+
+/// `[low_tail]` with `method = "multilevel-splitting"` on the `[lattice]`.
+fn run_splitting(
+    lattice: &Lattice,
+    rule: crate::input::NeighbourRule,
+    l: &crate::input::LowTailSection,
+) -> Result<LowTailSummary, CliError> {
+    let config = splitting::SplittingConfig {
+        defects: l.defects.expect("validated: splitting has defects"),
+        roots: l.roots.unwrap_or(40),
+        particles: l.particles.unwrap_or(1000),
+        levels: l
+            .levels
+            .clone()
+            .unwrap_or_else(|| splitting::SplittingConfig::default_levels(lattice)),
+    };
+    let seed = l.seed.expect("validated: splitting has a seed");
+    let lt = splitting::estimate(lattice, rule.to_library(), seed, &config)
+        .map_err(|e| CliError::Run(format!("[low_tail]: {e}")))?;
+    Ok(LowTailSummary {
+        defects: Some(config.defects),
+        roots: Some(config.roots),
+        particles: Some(config.particles),
+        ..low_tail_summary(&lt)
+    })
+}
+
 fn weibull_summary(fit: &WeibullFit, quantity: Quantity, data_source: &str) -> WeibullSummary {
     WeibullSummary {
         quantity: quantity.name().to_owned(),
@@ -978,6 +1033,23 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
         columns.push(("N_BD".into(), Column::Float(n_bd.clone())));
     }
 
+    if let (Some(l), Some(lt)) = (
+        &input.lattice,
+        input
+            .low_tail
+            .as_ref()
+            .filter(|l| l.method() == LowTailMethod::MultilevelSplitting),
+    ) {
+        let (lattice, reported) = build_lattice(l)?;
+        if input.percolation.is_none() && input.integrator.is_none() && input.circuit.is_none() {
+            parameters.extend(reported);
+        }
+        let rule = l
+            .neighbour_rule
+            .unwrap_or(crate::input::NeighbourRule::Face);
+        low_tail_summary_out = Some(run_splitting(&lattice, rule, lt)?);
+    }
+
     if let Some(w) = &input.weibull {
         match &w.samples {
             None => {
@@ -994,9 +1066,13 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
                 let fit = weibull::fit(samples, &censored)
                     .map_err(|e| CliError::Run(format!("[weibull]: {e}")))?;
                 weibull_summary_out = Some(weibull_summary(&fit, quantity, "user"));
-                if let Some(l) = &input.low_tail {
+                if let Some(l) = input
+                    .low_tail
+                    .as_ref()
+                    .filter(|l| l.method() == LowTailMethod::WeibullAnalytic)
+                {
                     let query = low_tail::Query {
-                        time: l.time,
+                        time: l.time.expect("validated: weibull-analytic has a time"),
                         area_ratio: l.area_ratio.unwrap_or(1.0),
                         t_ox: l.thickness,
                         layers: l.layers.map(|n| n as usize),
@@ -1004,24 +1080,12 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
                     let lt = low_tail::low_tail(samples, &censored, &query, IntervalBasis::Profile)
                         .map_err(|e| CliError::Run(format!("[low_tail]: {e}")))?;
                     low_tail_summary_out = Some(LowTailSummary {
-                        time: query.time,
-                        area_ratio: query.area_ratio,
-                        probability: lt.probability,
-                        interval_95: Bounds {
-                            lower: lt.interval.lower,
-                            upper: lt.interval.upper,
-                        },
-                        method: lt.method.to_owned(),
-                        effective_samples: lt.effective_samples,
-                        extrapolated: lt.extrapolated,
-                        warnings: lt
-                            .warnings
-                            .iter()
-                            .map(|w| WarningSummary {
-                                code: w.code().to_owned(),
-                                message: w.message().to_owned(),
-                            })
-                            .collect(),
+                        time: Some(query.time),
+                        area_ratio: Some(query.area_ratio),
+                        defects: None,
+                        roots: None,
+                        particles: None,
+                        ..low_tail_summary(&lt)
                     });
                 }
                 #[allow(clippy::cast_possible_truncation)]

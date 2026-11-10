@@ -257,22 +257,36 @@ pub struct WarningSummary {
 /// Summary of the low-percentile failure probability of `[low_tail]`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LowTailSummary {
-    /// Time (s) the probability is at.
-    pub time: f64,
-    /// `A2/A1`.
-    pub area_ratio: f64,
-    /// Failure probability at `time` on that area.
+    /// Time (s) the probability is at (`weibull-analytic` only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<f64>,
+    /// `A2/A1` (`weibull-analytic` only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub area_ratio: Option<f64>,
+    /// `k`: the probability is of breakdown within this many defects
+    /// (`multilevel-splitting` only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub defects: Option<u32>,
+    /// Independent replicates (`multilevel-splitting` only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub roots: Option<u32>,
+    /// Trajectories per level per replicate (`multilevel-splitting` only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub particles: Option<u32>,
+    /// Failure probability at `time` on that area, or within `defects`.
     pub probability: f64,
     /// 95 % interval on `probability`.
     pub interval_95: Bounds,
-    /// Route: `weibull-analytic`.
+    /// Route: `weibull-analytic` or `multilevel-splitting`.
     pub method: String,
-    /// Samples behind the estimate (the fit's `n`).
+    /// Independent samples behind the estimate: the fit's `n`, or the size of
+    /// the plain binomial sample with the same standard error.
     pub effective_samples: f64,
-    /// `true` when `probability` is below `1/n`: it rests on the Weibull
-    /// form alone.
+    /// `true` when `probability` is below `1/n` (`weibull-analytic`: it rests
+    /// on the Weibull form alone) or when a splitting level kept too few
+    /// survivors (the target lies beyond the support of the levels).
     pub extrapolated: bool,
-    /// Regime warnings; empty when none apply.
+    /// Warnings; empty when none apply.
     pub warnings: Vec<WarningSummary>,
 }
 
