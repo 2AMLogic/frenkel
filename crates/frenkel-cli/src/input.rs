@@ -233,6 +233,58 @@ impl LowTailSection {
     }
 }
 
+/// One sourced alternative value of `[uncertainty.extension-slope]`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AlternativeEntry {
+    /// The value, in the unit of the input.
+    pub value: Option<f64>,
+    /// Citation key of where the value comes from (`CONTRIBUTING.md`,
+    /// "Data"). Required and not empty.
+    pub source: Option<String>,
+}
+
+/// `[uncertainty.extension-slope]`: the Weibull slope used to extend the fit
+/// to the target area and time, stated as an absolute 1-sigma (same unit as
+/// the slope, which is dimensionless) and/or sourced alternatives.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SlopeUncertainty {
+    /// Absolute standard uncertainty, `>= 0`; `0` declares the input exact.
+    pub sigma: Option<f64>,
+    /// Alternative sourced slopes; at least one when the key is present.
+    pub alternatives: Option<Vec<AlternativeEntry>>,
+}
+
+/// `[uncertainty.area-ratio]` and `[uncertainty.time]`: a relative 1-sigma
+/// (a fraction of the stated value).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RelativeUncertainty {
+    /// Relative standard uncertainty, `>= 0`; `0` declares the input exact.
+    pub relative_sigma: Option<f64>,
+}
+
+/// `[uncertainty]` (#406): declared uncertainty of the inputs of
+/// `[low_tail]` (`weibull-analytic`), propagated by
+/// `frenkel::stats::low_tail_uncertainty`. Additive under
+/// `schema_version = 1`. Every input not declared is reported as
+/// assumed-without-uncertainty. The inputs are taken as independent.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UncertaintySection {
+    /// Anchor quantile in `(0, 1)` of the extension. Default 0.1.
+    pub anchor_quantile: Option<f64>,
+    /// The extension slope (absolute sigma, or alternatives).
+    #[serde(rename = "extension-slope")]
+    pub extension_slope: Option<SlopeUncertainty>,
+    /// The area ratio (relative sigma).
+    #[serde(rename = "area-ratio")]
+    pub area_ratio: Option<RelativeUncertainty>,
+    /// The time (relative sigma).
+    pub time: Option<RelativeUncertainty>,
+}
+
 /// A rate law of `frenkel::kinetics` (M2), as named by `rate_law.law`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LawName {
@@ -368,15 +420,19 @@ pub enum StressMode {
     Schedule,
     /// `frenkel::stress::PulsedStress`.
     Pulsed,
+    /// `frenkel::stress::closed_loop`: pulse, read the low-bias current,
+    /// then stop, repeat or step the voltage (#414).
+    ClosedLoop,
 }
 
 impl StressMode {
     /// Every mode, in the order the error message lists them.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::ConstantVoltage,
         Self::VoltageRamp,
         Self::Schedule,
         Self::Pulsed,
+        Self::ClosedLoop,
     ];
 
     /// The name used in the input and the summary.
@@ -387,6 +443,7 @@ impl StressMode {
             Self::VoltageRamp => "voltage_ramp",
             Self::Schedule => "schedule",
             Self::Pulsed => "pulsed",
+            Self::ClosedLoop => "closed_loop",
         }
     }
 
@@ -404,6 +461,18 @@ impl StressMode {
                 ("v_on", true),
                 ("v_off", true),
                 ("horizon", true),
+            ],
+            Self::ClosedLoop => &[
+                ("on", true),
+                ("off", true),
+                ("v_first", true),
+                ("v_step", false),
+                ("v_max", true),
+                ("v_read", true),
+                ("threshold", true),
+                ("cap", true),
+                ("termination", false),
+                ("delay", false),
             ],
         }
     }
@@ -467,6 +536,31 @@ pub struct StressSection {
     /// End of the stress (s), `pulsed`: samples without breakdown by then
     /// are censored at it.
     pub horizon: Option<Number>,
+    /// On-time of a pulse (s, > 0), `closed_loop`.
+    pub on: Option<Number>,
+    /// Rest at 0 V after each pulse (s, >= 0), `closed_loop`.
+    pub off: Option<Number>,
+    /// Voltage of the first pulse (V, > 0), `closed_loop`.
+    pub v_first: Option<Number>,
+    /// Additive step of the pulse voltage after a pulse that did not detect
+    /// (V), `closed_loop`. Default 0: constant pulses.
+    pub v_step: Option<Number>,
+    /// Ceiling on a pulse voltage (V, > 0), `closed_loop`. A step past it is
+    /// an error, not a clamp.
+    pub v_max: Option<Number>,
+    /// Read bias across the stack (V, > 0), `closed_loop`.
+    pub v_read: Option<Number>,
+    /// Detection threshold on the read current (A, > 0), `closed_loop`.
+    pub threshold: Option<Number>,
+    /// Cap on the number of pulses (a positive integer), `closed_loop`.
+    pub cap: Option<u64>,
+    /// In-pulse termination, `closed_loop`: `end_of_pulse` (default; the
+    /// read after the pulse detects the crossing) or `after_crossing` (the
+    /// pulse is cut `delay` after the current crosses the threshold).
+    pub termination: Option<String>,
+    /// Delay after the crossing (s, >= 0), `closed_loop` with
+    /// `termination = "after_crossing"`.
+    pub delay: Option<Number>,
 }
 
 impl StressSection {
@@ -741,6 +835,8 @@ pub struct Input {
     pub weibull: Option<WeibullSection>,
     /// `[low_tail]`.
     pub low_tail: Option<LowTailSection>,
+    /// `[uncertainty]`: declared uncertainty of the `[low_tail]` inputs.
+    pub uncertainty: Option<UncertaintySection>,
     /// `[rate_law]`.
     pub rate_law: Option<RateLawSection>,
     /// `[stress]`.
@@ -985,6 +1081,73 @@ impl Input {
         if let Some(l) = &self.low_tail {
             self.validate_low_tail(l)?;
         }
+        if let Some(u) = &self.uncertainty {
+            self.validate_uncertainty(u)?;
+        }
+        Ok(())
+    }
+
+    fn validate_uncertainty(&self, u: &UncertaintySection) -> Result<(), CliError> {
+        if let Some(q) = u.anchor_quantile.filter(|q| !(*q > 0.0 && *q < 1.0)) {
+            return Err(CliError::Invalid(format!(
+                "uncertainty.anchor_quantile must be in (0, 1), got {q}"
+            )));
+        }
+        for (key, r) in [("area-ratio", &u.area_ratio), ("time", &u.time)] {
+            let Some(r) = r else { continue };
+            let Some(v) = r.relative_sigma else {
+                return Err(CliError::Invalid(format!(
+                    "uncertainty.{key} needs relative_sigma"
+                )));
+            };
+            if !v.is_finite() || v < 0.0 {
+                return Err(CliError::Invalid(format!(
+                    "uncertainty.{key}.relative_sigma must be finite and >= 0, got {v}"
+                )));
+            }
+        }
+        if let Some(s) = &u.extension_slope {
+            if s.sigma.is_none() && s.alternatives.is_none() {
+                return Err(CliError::Invalid(
+                    "uncertainty.extension-slope needs sigma and/or alternatives".into(),
+                ));
+            }
+            if let Some(v) = s.sigma.filter(|v| !v.is_finite() || *v < 0.0) {
+                return Err(CliError::Invalid(format!(
+                    "uncertainty.extension-slope.sigma must be finite and >= 0, got {v}"
+                )));
+            }
+            if let Some(alts) = &s.alternatives {
+                if alts.is_empty() {
+                    return Err(CliError::Invalid(
+                        "uncertainty.extension-slope.alternatives is empty: give at least one \
+                         { value, source }"
+                            .into(),
+                    ));
+                }
+                for (i, a) in alts.iter().enumerate() {
+                    match a.value {
+                        Some(v) if v.is_finite() && v > 0.0 => {}
+                        Some(v) => {
+                            return Err(CliError::Invalid(format!(
+                                "uncertainty.extension-slope.alternatives[{i}].value must be \
+                                 positive and finite, got {v}"
+                            )))
+                        }
+                        None => {
+                            return Err(CliError::Invalid(format!(
+                                "uncertainty.extension-slope.alternatives[{i}] needs value"
+                            )))
+                        }
+                    }
+                    if a.source.as_deref().is_none_or(|t| t.trim().is_empty()) {
+                        return Err(CliError::Invalid(format!(
+                            "uncertainty.extension-slope.alternatives[{i}] needs a non-empty source"
+                        )));
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -1131,10 +1294,20 @@ impl Input {
                 ("v_on", s.v_on),
                 ("v_off", s.v_off),
                 ("horizon", s.horizon),
+                ("on", s.on),
+                ("off", s.off),
+                ("v_first", s.v_first),
+                ("v_step", s.v_step),
+                ("v_max", s.v_max),
+                ("v_read", s.v_read),
+                ("threshold", s.threshold),
+                ("delay", s.delay),
             ];
             let mut present: Vec<(&str, bool)> =
                 scalars.iter().map(|(k, n)| (*k, n.is_some())).collect();
             present.push(("segments", s.segments.is_some()));
+            present.push(("cap", s.cap.is_some()));
+            present.push(("termination", s.termination.is_some()));
             if s.temperature.is_none() {
                 return Err(CliError::Invalid("`stress.temperature` is required".into()));
             }
@@ -1146,6 +1319,14 @@ impl Input {
                 mode.keys(),
                 &["temperature", "current_density"],
             )?;
+            // The loop emits its own segments, which set no current density.
+            if mode == StressMode::ClosedLoop && s.current_density.is_some() {
+                return Err(CliError::Invalid(
+                    "`stress.current_density` does not apply when \
+                     `stress.mode = \"closed_loop\"`"
+                        .into(),
+                ));
+            }
             // `PulsedStress` sets no current density, so there is no `Q_BD`.
             if mode == StressMode::Pulsed && s.current_density.is_some() {
                 return Err(CliError::Invalid(
@@ -1161,12 +1342,67 @@ impl Input {
             if let Some(segments) = &s.segments {
                 validate_segments(segments)?;
             }
+            if mode == StressMode::ClosedLoop {
+                self.validate_closed_loop(s)?;
+            }
         }
         Ok(())
     }
 }
 
+/// The values of `termination`.
+const TERMINATIONS: [&str; 2] = ["end_of_pulse", "after_crossing"];
+
 impl Input {
+    /// `stress.mode = "closed_loop"`: the termination rule and its delay,
+    /// the cap, and the sections the read current is built from.
+    fn validate_closed_loop(&self, s: &StressSection) -> Result<(), CliError> {
+        let termination = s.termination.as_deref().unwrap_or(TERMINATIONS[0]);
+        if !TERMINATIONS.contains(&termination) {
+            return Err(CliError::Invalid(format!(
+                "unknown `stress.termination` \"{termination}\"; supported: {}",
+                TERMINATIONS.join(", ")
+            )));
+        }
+        match (termination == "after_crossing", s.delay.is_some()) {
+            (true, false) => {
+                return Err(CliError::Invalid(
+                    "`stress.delay` is required when `stress.termination = \"after_crossing\"`"
+                        .into(),
+                ))
+            }
+            (false, true) => {
+                return Err(CliError::Invalid(
+                    "`stress.delay` does not apply when `stress.termination = \"end_of_pulse\"`"
+                        .into(),
+                ))
+            }
+            _ => {}
+        }
+        // The loop's pulse count: `cap` pulses are integrated one prefix at a
+        // time (`docs/design/m9-closed-loop.md`, section 7), and the sample
+        // table holds the pulse count as a `u32`.
+        match s.cap {
+            Some(0) => return Err(CliError::Invalid("`stress.cap` must be at least 1".into())),
+            Some(c) if u32::try_from(c).is_err() => {
+                return Err(CliError::Invalid(format!(
+                    "`stress.cap` {c} is too large (at most {})",
+                    u32::MAX
+                )))
+            }
+            _ => {}
+        }
+        // The read current is that of the `[circuit]` stack and spot.
+        if !self.circuit.as_ref().is_some_and(CircuitSection::is_active) {
+            return Err(CliError::Invalid(
+                "`stress.mode = \"closed_loop\"` reads the current of the [circuit] stack \
+                 and spot: give [circuit] with `series_resistance` or `compliance_current`"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// `[circuit]`: the keys, and the signs and ranges the library would
     /// refuse with a less specific message.
     fn validate_circuit(c: &CircuitSection) -> Result<(), CliError> {

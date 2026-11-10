@@ -108,12 +108,9 @@ sample that used the full cap.
 
 ## 7. What is not here
 
-- **The CLI.** The issue asks for additive optional keys under
-  `schema_version = 1`. The engine side is complete and the keys map onto
-  `LoopConfig` one for one, but the CLI needs the stack, circuit and spot model
-  sections of `frenkel-cli` wired to `ReadCurrent`, which is a separate change
-  to `input.rs`, `run.rs` and `output.rs`. It is filed as #414 and not
-  folded into this change.
+- **The CLI** is `stress.mode = "closed_loop"` (#414, `docs/design/m6-cli.md`):
+  the keys map onto `LoopConfig` one for one and `ReadCurrent` is the stack of
+  the `[circuit]` section.
 - Cost: each pulse re-runs the integrator on the prefix, so a sample costs
   `O(N²)` pulse-segments. Fine for the caps of interest (tens); a controller
   that resumes the integrator would remove it and would need integrator state

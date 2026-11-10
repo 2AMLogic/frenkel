@@ -175,7 +175,7 @@ pub struct EnsembleSummary {
     pub read_out: Option<ReadOut>,
 }
 
-/// One quantile of the final spot resistance.
+/// One quantile of a resistance: the final spot's, or the closed loop's read.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Quantile {
     /// Probability level, in [0, 1].
@@ -288,6 +288,86 @@ pub struct LowTailSummary {
     pub extrapolated: bool,
     /// Warnings; empty when none apply.
     pub warnings: Vec<WarningSummary>,
+    /// What is declared about the inputs and what was treated as exact
+    /// (`weibull-analytic` only; additive under `schema_version = 1`, #406).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uncertainty: Option<UncertaintySummary>,
+}
+
+/// One input of the extrapolation in an [`UncertaintySummary`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct UncertainInputSummary {
+    /// `extension-slope`, `area-ratio` or `time`.
+    pub name: String,
+    /// `declared`, `exact` or `assumed-no-uncertainty`.
+    pub status: String,
+    /// `linear` or `log`: the scale of `sensitivity`.
+    pub scale: String,
+    /// `d ln F / d x` (linear) or `d ln F / d ln x` (log).
+    pub sensitivity: f64,
+    /// Contribution to `Var(ln F)`.
+    pub variance: f64,
+    /// Ratio that tests the first-order propagation (adequate when <= 0.2).
+    pub curvature_ratio: f64,
+}
+
+/// The slope alternative that gives the smallest or largest `F`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AlternativeBound {
+    /// `F` with that slope.
+    pub probability: f64,
+    /// The slope.
+    pub value: f64,
+    /// Its citation key.
+    pub source: String,
+}
+
+/// Range of `F` over the declared slope alternatives.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AlternativesSummary {
+    /// Smallest `F`.
+    pub low: AlternativeBound,
+    /// Largest `F`.
+    pub high: AlternativeBound,
+}
+
+/// The uncertainty block of a [`LowTailSummary`] (#406). With nothing
+/// declared it holds only `treated_exact` and `statement`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct UncertaintySummary {
+    /// Inputs counted as exact: no uncertainty declared, or declared zero.
+    pub treated_exact: Vec<String>,
+    /// The same, as one sentence.
+    pub statement: String,
+    /// The inputs are taken as independent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub independence: Option<String>,
+    /// Anchor quantile of the extension.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor_quantile: Option<f64>,
+    /// 95 % interval from the sampling of the fit alone (equals
+    /// `low_tail.interval_95`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sampling_interval_95: Option<Bounds>,
+    /// 95 % interval from the declared parameter uncertainty alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parameter_interval_95: Option<Bounds>,
+    /// Sampling and parameter parts combined.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub combined_interval_95: Option<Bounds>,
+    /// The input contributing most to the parameter interval.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dominant_input: Option<String>,
+    /// Range of `F` over the declared slope alternatives.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alternatives: Option<AlternativesSummary>,
+    /// Sensitivity rows, one per input.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<UncertainInputSummary>,
+    /// `false` when a curvature ratio exceeds 0.2: the first-order interval
+    /// is then unreliable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_order_adequate: Option<bool>,
 }
 
 /// Summary of the integrator run.
@@ -324,6 +404,54 @@ pub struct IntegratorSummary {
     /// #341).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub schedule: Option<ScheduleSummary>,
+}
+
+/// Summary of a `closed_loop` stress (`frenkel::stress::closed_loop`,
+/// `docs/design/m9-closed-loop.md`), added to `schema_version = 1` as an
+/// optional key (#414).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ClosedLoopSummary {
+    /// The input name of the law (`rate_law.law`).
+    pub law: String,
+    /// Seed.
+    pub seed: u64,
+    /// Index of the first sample.
+    pub first_sample: u32,
+    /// Number of samples.
+    pub samples: u64,
+    /// Cap on the number of pulses (`stress.cap`).
+    pub cap: u64,
+    /// Read bias (V).
+    pub read_voltage: f64,
+    /// Detection threshold on the read current (A).
+    pub threshold: f64,
+    /// `end_of_pulse` or `after_crossing`.
+    pub termination: String,
+    /// Samples detected within the cap.
+    pub detected: u64,
+    /// Fraction of samples undetected at the cap.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub undetected_fraction: Option<f64>,
+    /// The interval on the fraction: `wilson_95`.
+    pub interval: String,
+    /// Lower end of the interval.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub undetected_lower: Option<f64>,
+    /// Upper end of the interval.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub undetected_upper: Option<f64>,
+    /// Pulses to detection of every detected sample, ascending.
+    pub pulses_to_detection: Vec<u64>,
+    /// Type 7 quantiles of the read resistance (ohm) at the end of stress
+    /// over the detected samples.
+    pub resistance_quantiles: Vec<Quantile>,
+    /// Stress time (s) of a sample that used the full cap (the first such
+    /// sample's); absent if none did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub full_cap_stress_time: Option<f64>,
+    /// Mean over samples of the energy (J) delivered by the pulses through
+    /// the `[circuit]` series resistance.
+    pub mean_delivered_energy: f64,
 }
 
 /// Failure by segment for a `schedule` stress
@@ -451,6 +579,9 @@ pub struct Summary {
     /// Present when `[circuit]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub circuit: Option<CircuitSummary>,
+    /// Present for `stress.mode = "closed_loop"` (#414).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub closed_loop: Option<ClosedLoopSummary>,
 }
 
 /// One column of `samples.csv`.

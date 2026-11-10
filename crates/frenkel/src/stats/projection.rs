@@ -70,8 +70,7 @@ use crate::rng::run_samples;
 use crate::stats::model_selection::{self, Cell, FitError, StressFit};
 use crate::stats::weibull::{scale_cdf_to_area, weibull_plot, Interval, WeibullError};
 
-/// Two-sided 95 % standard normal quantile, `Φ⁻¹(0.975)` \[textbook\].
-pub const Z_95: f64 = 1.959_963_984_540_054;
+pub use crate::dbm_stats::Z_95;
 /// A law is a candidate when its AIC is within this of the best. A
 /// convention, not a derived value (**\[unchecked\]**); Akaike 1974 is
 /// **\[abstract\]**. Assumed.

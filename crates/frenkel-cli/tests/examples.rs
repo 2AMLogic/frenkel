@@ -256,6 +256,118 @@ fn low_tail_input_errors() {
 }
 
 #[test]
+fn low_tail_without_declarations_only_gains_the_exact_statement() {
+    use frenkel::stats::low_tail::{low_tail, IntervalBasis, Query};
+    let report = run_text(&example("low_tail.toml")).unwrap();
+    let s = report.summary.low_tail.as_ref().unwrap();
+    let u = s.uncertainty.as_ref().unwrap();
+    assert_eq!(u.treated_exact, ["extension-slope", "area-ratio", "time"]);
+    assert!(u.parameter_interval_95.is_none() && u.combined_interval_95.is_none());
+    // Every existing field is the library's, bit for bit.
+    let x = [12.0, 15.5, 18.2, 21.0, 24.4, 30.1, 36.8, 50.0];
+    let c = [false, false, false, false, false, false, false, true];
+    let q = Query {
+        time: 0.5,
+        area_ratio: 0.01,
+        t_ox: Some(1.5e-9),
+        layers: Some(1),
+    };
+    let lt = low_tail(&x, &c, &q, IntervalBasis::Profile).unwrap();
+    assert_eq!(s.probability.to_bits(), lt.probability.to_bits());
+    // The JSON: the block holds only the two statement keys.
+    let json: serde_json::Value = serde_json::from_str(&report.summary_json()).unwrap();
+    let keys: Vec<&String> = json["low_tail"]["uncertainty"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .collect();
+    assert_eq!(keys, ["statement", "treated_exact"]);
+}
+
+#[test]
+fn low_tail_uncertainty_example_has_three_intervals_and_a_dominant_input() {
+    let plain = run_text(&example("low_tail.toml")).unwrap();
+    let report = run_text(&example("low_tail_uncertainty.toml")).unwrap();
+    let s = report.summary.low_tail.as_ref().unwrap();
+    let u = s.uncertainty.as_ref().unwrap();
+    let sampling = u.sampling_interval_95.unwrap();
+    let param = u.parameter_interval_95.unwrap();
+    let comb = u.combined_interval_95.unwrap();
+    assert_eq!(sampling.lower.to_bits(), s.interval_95.lower.to_bits());
+    assert_eq!(sampling.upper.to_bits(), s.interval_95.upper.to_bits());
+    assert!(param.upper > param.lower);
+    assert!(comb.lower <= sampling.lower && comb.upper >= sampling.upper);
+    assert_eq!(u.dominant_input.as_deref(), Some("extension-slope"));
+    let alt = u.alternatives.as_ref().unwrap();
+    assert!(alt.low.probability <= alt.high.probability);
+    assert_eq!(u.inputs.len(), 3);
+    assert_eq!(u.treated_exact, ["time"]);
+    assert!(plain.summary.low_tail.is_some());
+}
+
+#[test]
+fn uncertainty_declarations_are_refused_naming_the_key() {
+    let base = "schema_version = 1\n[weibull]\nsamples=[1.0,2.0,3.0,4.0]\n\
+                [low_tail]\ntime=1.0\n";
+    for (decl, key) in [
+        ("[uncertainty]\nbogus=1\n", "bogus"),
+        (
+            "[uncertainty.extension-slope]\nsigma=-0.1\n",
+            "extension-slope.sigma",
+        ),
+        (
+            "[uncertainty.extension-slope]\nsigma=nan\n",
+            "extension-slope.sigma",
+        ),
+        ("[uncertainty.extension-slope]\n", "extension-slope"),
+        (
+            "[uncertainty.extension-slope]\nalternatives=[]\n",
+            "extension-slope.alternatives",
+        ),
+        (
+            "[uncertainty.extension-slope]\nalternatives=[{value=1.0}]\n",
+            "alternatives[0] needs a non-empty source",
+        ),
+        (
+            "[uncertainty.extension-slope]\nalternatives=[{value=1.0, source=\" \"}]\n",
+            "alternatives[0] needs a non-empty source",
+        ),
+        (
+            "[uncertainty.area-ratio]\nrelative_sigma=-1.0\n",
+            "area-ratio.relative_sigma",
+        ),
+        (
+            "[uncertainty.time]\n",
+            "uncertainty.time needs relative_sigma",
+        ),
+        (
+            "[uncertainty]\nanchor_quantile=1.5\n",
+            "uncertainty.anchor_quantile",
+        ),
+        ("[uncertainty.tau]\nsigma=1.0\n", "tau"),
+    ] {
+        let e = err(&format!("{base}{decl}"));
+        assert!(e.contains(key), "{decl:?}: {e}");
+    }
+}
+
+#[test]
+fn zero_sigma_is_exact_and_an_unused_declaration_does_not_fail() {
+    let base = "schema_version = 1\n[weibull]\nsamples=[12.0,15.5,18.2,21.0,24.4,30.1]\n\
+                [low_tail]\ntime=0.5\narea_ratio=0.5\n";
+    let r = run_text(&format!("{base}[uncertainty.extension-slope]\nsigma=0.0\n")).unwrap();
+    let u = r.summary.low_tail.unwrap().uncertainty.unwrap();
+    assert!(u.treated_exact.contains(&"extension-slope".to_owned()));
+    // [uncertainty] with no analytic [low_tail]: warned about, not refused.
+    let r = run_text(
+        "schema_version = 1\n[weibull]\nsamples=[1.0,2.0,3.0]\n\
+         [uncertainty.time]\nrelative_sigma=0.1\n",
+    )
+    .unwrap();
+    assert!(r.summary.low_tail.is_none());
+}
+
+#[test]
 fn output_is_identical_on_1_2_and_8_threads() {
     let text = example("percolation.toml");
     let outputs: Vec<(String, String)> = DEFAULT_THREAD_COUNTS
@@ -1440,4 +1552,237 @@ fn schedule_refusals_are_clear() {
         let e = err(&text);
         assert!(e.contains(key), "{key}: {e}");
     }
+}
+
+// ---- stress.mode = "closed_loop" (#414) --------------------------------
+
+/// `closed_loop.toml` with `key = value` replaced in the first table that
+/// holds `key` at the start of a line, or with `extra` added to `[stress]`.
+fn loop_with(key: &str, value: &str) -> String {
+    let prefix = format!("{key} = ");
+    let text = example("closed_loop.toml");
+    let mut found = false;
+    let out = text
+        .lines()
+        .map(|l| {
+            if !found && l.starts_with(&prefix) {
+                found = true;
+                format!("{key} = {value}")
+            } else {
+                l.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(found, "no `{key}` in closed_loop.toml");
+    out
+}
+
+/// The `[stress]` key added after `mode`.
+fn loop_adding(line: &str) -> String {
+    example("closed_loop.toml").replace(
+        "mode = \"closed_loop\"\n",
+        &format!("mode = \"closed_loop\"\n{line}\n"),
+    )
+}
+
+#[test]
+fn closed_loop_example_reports_every_summary_field() {
+    let j = summary(&example("closed_loop.toml"));
+    let c = &j["closed_loop"];
+    assert_eq!(c["samples"], 24);
+    assert_eq!(c["cap"], 12);
+    assert_eq!(c["interval"], "wilson_95");
+    assert_eq!(c["termination"], "end_of_pulse");
+    // Pulses to detection: one per detected sample, ascending.
+    let pulses: Vec<u64> = c["pulses_to_detection"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p.as_u64().unwrap())
+        .collect();
+    assert_eq!(pulses.len() as u64, c["detected"].as_u64().unwrap());
+    assert!(pulses.windows(2).all(|w| w[0] <= w[1]));
+    assert!(pulses.iter().all(|&k| (1..=12).contains(&k)));
+    // The fraction undetected with its Wilson interval.
+    let f = c["undetected_fraction"].as_f64().unwrap();
+    let (lo, hi) = (
+        c["undetected_lower"].as_f64().unwrap(),
+        c["undetected_upper"].as_f64().unwrap(),
+    );
+    assert!(lo <= f && f <= hi, "{lo} {f} {hi}");
+    // Read-resistance quantiles, and the delivered energy.
+    assert_eq!(c["resistance_quantiles"].as_array().unwrap().len(), 3);
+    assert!(c["mean_delivered_energy"].as_f64().unwrap() > 0.0);
+    // No sample used the full cap here, so there is no such stress time.
+    assert!(c.get("full_cap_stress_time").is_none());
+    // The section is a loop run, not an integrator run, and the circuit
+    // section is reported beside it.
+    assert!(j.get("integrator").is_none());
+    assert!(j["circuit"]["final_spot_resistance"].as_f64().unwrap() > 0.0);
+    // The loop's values are the user's.
+    let params = j["parameters"].as_array().unwrap();
+    for key in [
+        "stress.on",
+        "stress.v_first",
+        "stress.threshold",
+        "stress.v_read",
+    ] {
+        assert!(
+            params
+                .iter()
+                .any(|p| p["name"] == key && p["source"] == "user"),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn inputs_without_loop_keys_report_without_a_loop() {
+    for name in ["schedule.toml", "pulsed.toml", "circuit.toml"] {
+        let j = summary(&example(name));
+        assert!(j.get("closed_loop").is_none(), "{name}");
+    }
+}
+
+#[test]
+fn an_unreachable_threshold_reproduces_the_open_loop_schedule() {
+    let closed = run_text(&loop_with("threshold", "1.0e6")).unwrap();
+    let j: serde_json::Value = serde_json::from_str(&closed.summary_json()).unwrap();
+    let c = &j["closed_loop"];
+    assert_eq!(c["detected"], 0);
+    assert_eq!(c["undetected_fraction"].as_f64().unwrap(), 1.0);
+    // 12 pulses of 0.1 s on, 0.1 s off.
+    assert!((c["full_cap_stress_time"].as_f64().unwrap() - 1.2).abs() < 1e-12);
+
+    let open = example("closed_loop.toml")
+        .replace("mode = \"closed_loop\"", "mode = \"schedule\"")
+        .lines()
+        .filter(|l| {
+            ![
+                "on = ",
+                "off = ",
+                "v_first = ",
+                "v_step = ",
+                "v_max = ",
+                "v_read = ",
+                "threshold = ",
+                "cap = ",
+                "termination = ",
+            ]
+            .iter()
+            .any(|p| l.starts_with(p))
+        })
+        .map(str::to_owned)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace(
+            "temperature = 413.15  # K",
+            "temperature = 413.15  # K\nsegments = [{ repeat = 12, segments = [\
+             { duration = 0.1, start = 4.0 }, { duration = 0.1, start = 0.0 }] }]",
+        );
+    let open = run_text(&open).unwrap();
+    // The first five columns (sample, defects, N_BD, t_BD, censored) are
+    // those of the open-loop schedule report, bit for bit.
+    let take = |csv: String| -> Vec<String> {
+        csv.lines()
+            .map(|l| l.split(',').take(5).collect::<Vec<_>>().join(","))
+            .collect()
+    };
+    let a = take(closed.samples_csv());
+    let b = take(open.samples_csv());
+    assert_eq!(a.len(), 25);
+    assert_eq!(a, b);
+}
+
+#[test]
+fn closed_loop_is_identical_on_1_2_and_8_threads() {
+    // Detected, undetected and a stepped voltage all in one ensemble.
+    for text in [
+        example("closed_loop.toml"),
+        loop_with("threshold", "1.0e6"),
+        loop_with("v_step", "0.1"),
+        loop_with("termination", "\"after_crossing\"")
+            .replace("[integrator]", "delay = 0.0\n\n[integrator]"),
+    ] {
+        let out = assert_identical_across_threads(&DEFAULT_THREAD_COUNTS, || {
+            let r = run_text(&text).unwrap();
+            (r.summary_json(), r.samples_csv())
+        });
+        assert!(out.0.contains("\"closed_loop\""));
+    }
+}
+
+#[test]
+fn a_cut_pulse_stops_sooner_and_delivers_less() {
+    let end = summary(&example("closed_loop.toml"));
+    let cut = summary(
+        &loop_with("termination", "\"after_crossing\"")
+            .replace("[integrator]", "delay = 0.0\n\n[integrator]"),
+    );
+    let (e, c) = (&end["closed_loop"], &cut["closed_loop"]);
+    assert_eq!(c["termination"], "after_crossing");
+    // Same samples, same pulses to detection; the cut spares the rest of the
+    // detecting pulse at the post-breakdown current.
+    assert_eq!(e["pulses_to_detection"], c["pulses_to_detection"]);
+    assert!(
+        c["mean_delivered_energy"].as_f64().unwrap() < e["mean_delivered_energy"].as_f64().unwrap()
+    );
+}
+
+#[test]
+fn closed_loop_refusals_name_the_key() {
+    // A missing required key, and a key of another mode.
+    let text = example("closed_loop.toml")
+        .lines()
+        .filter(|l| !l.starts_with("v_read = "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let e = err(&text);
+    assert!(e.contains("stress.v_read") && e.contains("required"), "{e}");
+    let e = err(&loop_adding("duty = 0.5"));
+    assert!(
+        e.contains("stress.duty") && e.contains("closed_loop"),
+        "{e}"
+    );
+    let e = err(&loop_adding("current_density = 1.0"));
+    assert!(e.contains("stress.current_density"), "{e}");
+    // The termination rule and its delay go together.
+    let e = err(&loop_with("termination", "\"after_crossing\""));
+    assert!(e.contains("stress.delay") && e.contains("required"), "{e}");
+    let e = err(&loop_adding("delay = 0.01"));
+    assert!(e.contains("stress.delay"), "{e}");
+    let e = err(&loop_with("termination", "\"sometime\""));
+    assert!(e.contains("stress.termination"), "{e}");
+    // The cap: zero, and one the sample table cannot hold.
+    let e = err(&loop_with("cap", "0"));
+    assert!(e.contains("stress.cap"), "{e}");
+    let e = err(&loop_with("cap", "5000000000"));
+    assert!(e.contains("stress.cap"), "{e}");
+    // Out-of-range values come back from the library named by their key.
+    for (key, value) in [
+        ("on", "0.0"),
+        ("off", "-0.1"),
+        ("v_first", "0.0"),
+        ("v_read", "0.0"),
+        ("threshold", "0.0"),
+    ] {
+        let e = err(&loop_with(key, value));
+        assert!(e.contains(&format!("stress.{key}")), "{key}: {e}");
+    }
+    let e = err(&loop_with("v_max", "3.0"));
+    assert!(e.contains("stress.v_max"), "{e}");
+    // A step past the ceiling is an error, not a clamp.
+    let e = err(&loop_with("v_step", "3.0"));
+    assert!(e.contains("stress.v_max") && e.contains("pulse"), "{e}");
+    let e = err(&loop_with("v_step", "-4.0"));
+    assert!(e.contains("stress.v_max"), "{e}");
+    // The read current needs the [circuit] stack.
+    let text = example("closed_loop.toml")
+        .split("# The conduction model")
+        .next()
+        .unwrap()
+        .to_owned();
+    let e = err(&text);
+    assert!(e.contains("[circuit]"), "{e}");
 }

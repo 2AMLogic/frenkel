@@ -46,6 +46,34 @@ A number is a bare value or `{ value = ..., uncertainty = ... }`.
 `[weibull]` with `samples` and `quantity = "t_BD"` (the default); anything else
 is refused. Method: `docs/weibull-statistics.md`, section 7.
 
+### `[uncertainty]` (#406)
+
+Optional, and only for `[low_tail]` with `method = "weibull-analytic"`. It
+declares the uncertainty of the inputs of the extrapolation, which
+`frenkel::stats::low_tail_uncertainty` propagates. It is additive under
+`schema_version = 1`: no meaning, unit or default of an existing key changes,
+so no version bump. **One table, one subtable per named input** was chosen
+over per-parameter keys in `[low_tail]`: the declarations stay apart from the
+question asked, and a later section (a projection, a rating) can add its own
+subtables. Rejected: `sigma` and `relative_sigma` keys inside `[low_tail]`.
+The projection and rating results of the library (`projection_uncertainty`,
+`rating_uncertainty`) have no CLI section yet, so they have no input table;
+`[uncertainty.tau]` and the like are refused as unknown keys.
+
+| Key | Type / unit | Meaning |
+|---|---|---|
+| `[uncertainty].anchor_quantile` | number in (0, 1), default 0.1 | Anchor quantile of the extension (assumed convention). |
+| `[uncertainty.extension-slope].sigma` | number >= 0, absolute, dimensionless | 1-sigma of the Weibull slope used to extend to the target area and time. `0` declares it exact. |
+| `[uncertainty.extension-slope].alternatives` | array of `{ value, source }`, not empty | Alternative sourced slopes. `value` > 0 and finite; `source` is a citation key, required and not empty (`CONTRIBUTING.md`, "Data"). |
+| `[uncertainty.area-ratio].relative_sigma` | number >= 0, **relative** (a fraction of `low_tail.area_ratio`) | 1-sigma of the area ratio. |
+| `[uncertainty.time].relative_sigma` | number >= 0, **relative** (a fraction of `low_tail.time`) | 1-sigma of the time. |
+
+A subtable needs at least one of its keys. A refusal names the key, for
+example `uncertainty.extension-slope.sigma`. The inputs are taken as
+independent. An `[uncertainty]` with no analytic `[low_tail]` is ignored and
+warned about on stderr, not refused. Example:
+`examples/low_tail_uncertainty.toml`.
+
 `[low_tail]` with `method = "multilevel-splitting"` (#353) estimates, by
 `frenkel::percolation::splitting`, the probability that the `[lattice]` has
 broken down within its first `defects` defects, at probabilities far below what
@@ -80,7 +108,7 @@ is `[lattice].thickness`: there is one oxide, so it is given once.
 | `[integrator].seed` | integer, 0 to 2^63-1 | Random seed. |
 | `[integrator].samples` | integer, at least 1 | Number of samples. |
 | `[integrator].first_sample` | integer, default 0 | Index of the first sample. |
-| `[stress].mode` | `constant_voltage`, `voltage_ramp`, `schedule`, `pulsed`; required | The stress. |
+| `[stress].mode` | `constant_voltage`, `voltage_ramp`, `schedule`, `pulsed`, `closed_loop`; required | The stress. |
 | `[stress].temperature` | number, K, required | Stress temperature. |
 | `[stress].current_density` | number, A/m^2, optional | Static current density at every `t`. Needed by `hydrogen_release`; gives the `Q_BD` column. |
 
@@ -123,6 +151,33 @@ The keys of each stress mode, besides `temperature` and `current_density`:
 | `voltage_ramp` | `v0` (V), `ramp_rate` (V/s) | `stress::VoltageRamp` |
 | `schedule` | `segments`, an array of `{ duration, start, end }` or `{ duration, start, rate }`, each with optional `temperature` (K) and `repeat` (positive integer), or a group `{ repeat, segments = [...] }` (#341, additive under `schema_version = 1`) | `stress::schedule::ScheduledStress` |
 | `pulsed` | `period` (s), `duty` (1, in (0, 1]), `v_on` (V), `v_off` (V), `horizon` (s), all required | `stress::PulsedStress::new` (#213) |
+| `closed_loop` | `on` (s, > 0), `off` (s, >= 0), `v_first` (V, > 0), `v_max` (V, > 0), `v_read` (V, > 0), `threshold` (A, > 0), `cap` (integer, 1 to 2^32-1), all required; `v_step` (V, default 0); `termination` (`end_of_pulse`, the default, or `after_crossing`) with `delay` (s, >= 0), required with `after_crossing` and refused otherwise (#414, additive under `schema_version = 1`) | `stress::closed_loop::run_closed_loop` (#361) |
+
+A `closed_loop` stress maps its keys one for one onto `LoopConfig`
+(`docs/design/m9-closed-loop.md`) and emits its own schedule, so it takes no
+`segments` and no `current_density`. It needs `[integrator]`, `[rate_law]`,
+`[lattice]` and an active `[circuit]` (with `series_resistance` or
+`compliance_current`). The read current is that of the `[circuit]` stack
+(`StackIv::at_stack_voltage` at `v_read`) for the defects present, and once
+they percolate, with the breakdown spot on `Detector::breakdown_path` at
+conductance `circuit.g_initial`; the delivered energy is the stack's terminal
+current at each pulse voltage through `circuit.series_resistance`
+(`StackIv::solve`). The stack and its contact are built by one function for
+`[circuit]` and the loop, so they cannot differ. As `[circuit]` sets no
+conduction mechanism for the film, the read current is zero until the spot
+forms: the threshold detects the breakdown, and `ThresholdBelowBackground`
+cannot occur from an input. The report adds `closed_loop` to `summary.json`
+(pulses to detection of every detected sample, the fraction undetected at the
+cap with its 95 % Wilson interval, read-resistance quantiles over the detected
+samples, the stress time of a full-cap sample, the mean delivered energy) and
+`samples.csv` holds `sample, defects, N_BD, t_BD, censored` as for an
+integrator run, then `pulses, stress_time, read_resistance,
+delivered_energy`. A `threshold` above any reachable current detects nothing,
+and the first five columns are then those of the open-loop schedule
+`repeat([on, off], cap)` (tested). Each `LoopError` is a `CliError::Invalid`
+naming `stress.<key>`, except a failed read (`CliError::Run`). The growth keys
+of `[circuit]` are required by its own validation and the spot growth is run
+and reported beside the loop. Output is the same on any thread count.
 
 A schedule segment drives conductor 0 against conductor 1 held at 0 V, the
 two-conductor stack M2 runs. `start` is the bias (V) at the segment start;
@@ -367,6 +422,7 @@ one shape every low-percentile route reports:
 | `effective_samples` | Analytic: the fit's `n` (censored included). Splitting: `p (1 - p) / se^2`, the size of the plain binomial sample with the same standard error. |
 | `extrapolated` | Analytic: `true` when `probability < 1/n`, the value rests on the Weibull form alone. Splitting: `true` when some level of some replicate kept fewer than 5 survivors, the target lies beyond the support of the levels. |
 | `warnings` | Array of `{code, message}`; empty when none apply. Codes: `thin-oxide`, `thick-oxide`, `multilayer-stack`, `beta-below-measured`, `beta-above-measured`, `sparse-levels` (splitting). |
+| `uncertainty` | `weibull-analytic` only (#406, additive). Always present with `treated_exact` (the inputs counted as exact: none declared, or declared zero) and `statement` (the same as a sentence). With `[uncertainty]` declared it adds `independence`, `anchor_quantile`, `sampling_interval_95` (equal to `interval_95`), `parameter_interval_95` (the declared parameter uncertainty alone), `combined_interval_95`, `dominant_input`, `alternatives` (`low` and `high`, each `{probability, value, source}`, when slope alternatives are declared), `inputs` (one row per input: `name`, `status` of `declared`, `exact` or `assumed-no-uncertainty`, `scale`, `sensitivity`, `variance`, `curvature_ratio`) and `first_order_adequate`. Without `[uncertainty]` every other field of `low_tail` is as before. |
 
 `summary.json` carries no per-sample values, so no `t_BD`: a sample that
 never breaks down shows there only as the gap between `broken_down` and
