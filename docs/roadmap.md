@@ -636,6 +636,11 @@ single number when the candidates differ by more than a factor of 2
 the interval covers the true life in 95 ± 2 % of 1000 replicates on every cell
 with at least 30 failures. The duty-cycled profile (#341) is a follow-up.
 
+**Status (issue #403): parameter-uncertainty primitive in.** `stats::uncertainty` propagates
+declared input uncertainties to a derived output (first order, log space, independent inputs) and
+reports parameter apart from sampling variance ([`design/m11-parameter-uncertainty.md`](design/m11-parameter-uncertainty.md)).
+Wiring into low-tail, projection and rating is open.
+
 Calibration (c) is **open**; its first
 slice (#261, [`design/m11-calibration.md`](design/m11-calibration.md)) shows the method on synthetic
 data: under a time-constant stress `λ_ref` is a pure time scale, so the
