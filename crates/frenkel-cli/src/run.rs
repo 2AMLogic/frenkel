@@ -45,10 +45,10 @@ use crate::input::{
 };
 use crate::output::{
     AlternativeBound, AlternativesSummary, Bounds, CircuitSummary, ClosedLoopSummary, Column,
-    EnsembleSummary, IntegratorSummary, InterfaceField, LowTailSummary, Origin,
-    PercolationSummary, Quantile, ReadOut, ReadOutPoint, Report, ReportedParameter, SampleTable,
-    ScheduleSummary, SegmentFailureSummary, StackMcSummary, StackSummary, Summary,
-    UncertainInputSummary, UncertaintySummary, WarningSummary, WeibullSummary,
+    EnsembleSummary, IntegratorSummary, InterfaceField, LowTailSummary, Origin, PercolationSummary,
+    Quantile, ReadOut, ReadOutPoint, Report, ReportedParameter, SampleTable, ScheduleSummary,
+    SegmentFailureSummary, StackMcSummary, StackSummary, Summary, UncertainInputSummary,
+    UncertaintySummary, WarningSummary, WeibullSummary,
 };
 
 /// A user number as a library parameter. The library `Source` has no user
