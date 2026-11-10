@@ -32,7 +32,7 @@
 //! as its own state, so the energy balance in [`Discharge::energy_residual`]
 //! is a check on the integration and not true by construction.
 //!
-//! The derivative [`CapacitiveSource::state_derivative`] is `pub(crate)`
+//! The derivative `CapacitiveSource::state_derivative` is `pub(crate)`
 //! so a coupled solver can step the source one step at a time.
 //!
 //! # Determinism
@@ -43,7 +43,7 @@
 //! # Provenance
 //!
 //! Every field is a [`Parameter`]. A value used for illustration is
-//! [`Source::Assumed`]; no magnitude here is a claim about data.
+//! [`crate::parameter::Source::Assumed`]; no magnitude here is a claim about data.
 
 use std::fmt;
 
