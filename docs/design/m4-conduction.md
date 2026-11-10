@@ -44,6 +44,24 @@ upgrades the mark; until then a parameter is not "literature".
   unchanged swaps the cathode and anode for `V > 0`. This is the convention of
   the `conduction.rs` module doc, "Coordinate and sign convention"; there is
   no third one.
+- **Unequal electrodes (#441).** By default both electrodes are the same metal
+  and the layer barrier offsets `ΔE_i` are quoted for it. `ElectrodeOffsets`
+  gives each electrode a barrier shift `w_0` (at `z = 0`) and `w_L` (at
+  `z = L`), the metal work function measured from that reference, so the
+  barrier at the `z = 0` interface is `ΔE_0 + w_0` and at `z = L` it is
+  `ΔE_{n-1} + w_L`, each from the Fermi level of its own electrode. The Fermi
+  levels stay at `0` and `−qV`. The flat-band voltage `V_fb = (w_0 − w_L)/q`
+  is the built-in drop: it is shared out over the layers by the same
+  uncharged stack solve as the applied voltage (linear in the voltage) and
+  added to the profile, so the potential energy rises by `qV + (w_L − w_0)`
+  from `z = 0` to `z = L`. The cathode is still chosen by the sign of the
+  applied `V` alone, so `V = 0` still has no cathode and every current is
+  exactly `0.0`, built-in field or not. This is the textbook MIS band
+  diagram (Sze and Ng, *Physics of Semiconductor Devices*, 3rd ed., chapter
+  4) **[textbook]**. With no `ElectrodeOffsets` the code path is the one
+  without them and results are unchanged; the shift values themselves are
+  `assumed` until a sourced work function is added (`docs/data-provenance.md`).
+  Image-force lowering and graded layers are #440, not this.
 - One **column** is the stack along `z` over one lateral cell of area `a0²`
   (cell size `a0` from M1). Conduction is computed per column and columns are
   independent in parallel (no lateral current in M4). This is the same grid as

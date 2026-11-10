@@ -9,6 +9,7 @@
 //!   layer, the barrier (electron-affinity) offset and the effective mass.
 //! - [`PotentialProfile`]: the electron potential energy `U(z)` along one
 //!   column, exactly piecewise linear, built from a [`StackSolution`].
+//! - [`ElectrodeOffsets`]: optional barrier shifts of the two electrodes.
 //! - [`ColumnDefect`]: the position of one defect in a column.
 //! - [`Conduction`]: the calling convention of a mechanism, current density
 //!   from `(profile, defects, temperature)`.
@@ -49,6 +50,13 @@
 //! applied voltage: the Fermi level of the electrode at `z = 0` sits at
 //! `−qV`. In layer `i` the slope is `dU/dz = q E_i`, with `E_i` from
 //! [`StackSolution::field`].
+//!
+//! Unequal electrodes: [`ElectrodeOffsets`] gives each electrode a barrier
+//! shift (its work function from a common reference), taken by
+//! [`PotentialProfile::with_electrodes`]. The Fermi levels stay at `0` and
+//! `−qV`, the barrier of each interface changes by its electrode's shift, and
+//! the flat-band voltage adds a built-in field to every layer. Without
+//! offsets [`PotentialProfile::new`] is unchanged.
 //!
 //! Design note section 1: a positive field means electrons are injected from
 //! the cathode (the electrode at lower potential) towards the anode. For
@@ -97,7 +105,7 @@ pub use graded::{GradedLayer, Grading};
 pub use poole_frenkel::{Lowering, PooleFrenkel};
 
 use crate::constants;
-use crate::fields::{Layer, StackSolution};
+use crate::fields::{solve_stack_uncharged, FieldError, Layer, StackSolution};
 use crate::parameter::{unit, Parameter, Source, UnitMismatch};
 
 /// Why a conduction type could not be built or a current not evaluated.
@@ -169,6 +177,9 @@ pub enum ConductionError {
         /// The rejected value.
         value: f64,
     },
+    /// The built-in field of the electrode offsets could not be solved for
+    /// the stack ([`PotentialProfile::with_electrodes`]).
+    Field(FieldError),
 }
 
 impl fmt::Display for ConductionError {
@@ -210,6 +221,7 @@ impl fmt::Display for ConductionError {
             Self::InvalidParameter { name, value } => {
                 write!(f, "parameter {name} = {value} is out of range")
             }
+            Self::Field(e) => write!(f, "built-in field of the electrodes: {e}"),
         }
     }
 }
@@ -356,6 +368,87 @@ impl ConductionLayer {
     }
 }
 
+/// The barrier shift of each electrode, for a stack whose two electrodes are
+/// not the same metal (design note `docs/design/m4-conduction.md`, section 1).
+///
+/// `at_origin` belongs to the electrode at `z = 0` and `at_far_end` to the one
+/// at `z = L`. Each is the amount, in J, by which the barrier between that
+/// electrode and its adjoining layer exceeds the layer's
+/// [`ConductionLayer::affinity_offset`], so that the barrier height of the
+/// `z = 0` interface is `ΔE_0 + at_origin` and that of the `z = L` interface
+/// is `ΔE_{n-1} + at_far_end`. In the textbook MIS band diagram this is the
+/// metal work function `Φ_M` measured from a common reference (the work
+/// function of the metal the layer offsets were quoted for), so a value may be
+/// negative. \[textbook\]: S. M. Sze and K. K. Ng, *Physics of Semiconductor
+/// Devices*, 3rd ed. (Wiley, 2007), chapter 4.
+///
+/// Unequal shifts mean the two electrodes sit at different Fermi levels in
+/// vacuum, which at equal terminal potential leaves the flat-band voltage
+/// `V_fb = (at_origin - at_far_end) / q` across the stack. The built-in field
+/// that follows enters the [`PotentialProfile`] (see
+/// [`PotentialProfile::with_electrodes`]); equal shifts only raise every
+/// barrier by the same amount.
+///
+/// Both are [`Parameter`]s, so each carries a source; a value nobody has
+/// sourced is [`Source::Assumed`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ElectrodeOffsets {
+    at_origin: Parameter,
+    at_far_end: Parameter,
+}
+
+impl ElectrodeOffsets {
+    /// Builds the offsets from SI parameters, both with the unit `"J"`.
+    ///
+    /// # Errors
+    ///
+    /// [`ConductionError::WrongUnit`] for a wrong unit label.
+    pub fn new(at_origin: Parameter, at_far_end: Parameter) -> Result<Self, ConductionError> {
+        at_origin.expect_unit("electrode_offset_origin", unit::ENERGY)?;
+        at_far_end.expect_unit("electrode_offset_far_end", unit::ENERGY)?;
+        Ok(Self {
+            at_origin,
+            at_far_end,
+        })
+    }
+
+    /// Builds the offsets from values in eV, converted with `1 eV = q J`
+    /// ([`constants::ELEMENTARY_CHARGE`]). No uncertainty is stated.
+    ///
+    /// # Errors
+    ///
+    /// [`ConductionError::InvalidAffinityOffset`] for a non-finite value (the
+    /// value in the error is in J).
+    pub fn from_ev(
+        at_origin_ev: f64,
+        origin_source: Source,
+        at_far_end_ev: f64,
+        far_end_source: Source,
+    ) -> Result<Self, ConductionError> {
+        let q = constants::ELEMENTARY_CHARGE.value();
+        let make = |ev: f64, source| {
+            Parameter::try_new(ev * q, unit::ENERGY, source, None)
+                .map_err(|_| ConductionError::InvalidAffinityOffset(ev * q))
+        };
+        Self::new(
+            make(at_origin_ev, origin_source)?,
+            make(at_far_end_ev, far_end_source)?,
+        )
+    }
+
+    /// The shift of the electrode at `z = 0`, in J.
+    #[must_use]
+    pub const fn at_origin(&self) -> Parameter {
+        self.at_origin
+    }
+
+    /// The shift of the electrode at `z = L`, in J.
+    #[must_use]
+    pub const fn at_far_end(&self) -> Parameter {
+        self.at_far_end
+    }
+}
+
 /// One linear piece of a [`PotentialProfile`]: a whole layer.
 ///
 /// `U` is linear on `[z_start, z_end]`, so an integral of any function of
@@ -408,6 +501,9 @@ pub struct PotentialProfile {
     /// `n + 1` layer boundaries, from `0` to the total thickness.
     boundaries: Vec<f64>,
     segments: Vec<Segment>,
+    /// `qV`, the rise of `U` from `z = 0` to `z = L` caused by the applied
+    /// voltage alone, in J (excludes any built-in field of the electrodes).
+    bias_energy: f64,
 }
 
 impl PotentialProfile {
@@ -433,6 +529,42 @@ impl PotentialProfile {
     pub fn new(
         layers: &[ConductionLayer],
         solution: &StackSolution,
+    ) -> Result<Self, ConductionError> {
+        Self::build(layers, solution, None)
+    }
+
+    /// Like [`Self::new`], for electrodes with different barrier shifts.
+    ///
+    /// `solution` is still the stack solved under the applied voltage `V`
+    /// alone. The flat-band voltage `V_fb = (at_origin - at_far_end) / q` of
+    /// [`ElectrodeOffsets`] is divided over the layers by the same uncharged
+    /// stack solve ([`solve_stack_uncharged`], linear in the voltage) and its
+    /// field is added to each layer's. Then every `U` is raised by
+    /// `at_far_end`, so the barrier at the `z = L` interface is `ΔE + at_far_end`
+    /// and that at the `z = 0` interface `ΔE + at_origin`, each measured from
+    /// the Fermi level of its own electrode. The Fermi levels do not move: they
+    /// stay at `0` and `-qV`, so [`Self::applied_voltage`] is still `V`, and
+    /// at `V = 0` no mechanism has a cathode and every one returns exactly
+    /// `0.0` (no net current at equilibrium) even though the built-in field is
+    /// not zero.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::new`], and [`ConductionError::Field`] when the layers
+    /// are not a stack [`solve_stack_uncharged`] accepts (a permittivity that
+    /// is not finite and positive).
+    pub fn with_electrodes(
+        layers: &[ConductionLayer],
+        solution: &StackSolution,
+        electrodes: &ElectrodeOffsets,
+    ) -> Result<Self, ConductionError> {
+        Self::build(layers, solution, Some(electrodes))
+    }
+
+    fn build(
+        layers: &[ConductionLayer],
+        solution: &StackSolution,
+        electrodes: Option<&ElectrodeOffsets>,
     ) -> Result<Self, ConductionError> {
         if layers.is_empty() {
             return Err(ConductionError::EmptyStack);
@@ -487,17 +619,61 @@ impl PotentialProfile {
             u_pot[i] = u_pot[i + 1] - q * solution.field[i] * layers[i].layer.thickness;
         }
 
-        let segments: Vec<Segment> = layers
+        // The rise caused by the applied voltage alone: the sum of the
+        // per-layer rises of `offset + u_pot`, before any electrode offset.
+        let bias_energy: f64 = layers
             .iter()
             .enumerate()
             .map(|(i, l)| {
                 let offset = l.affinity_offset.value();
+                (offset + u_pot[i + 1]) - (offset + u_pot[i])
+            })
+            .sum();
+
+        // Electrode offsets (module docs): `w_far` raises every barrier, and
+        // the built-in potential energy `u_bi` (`U_bi(L) = 0`, a rise of
+        // `w_far - w_origin` over the stack) tilts the profile, so that
+        // `U(0) - (-qV) = ΔE_0 + w_origin` and `U(L) = ΔE_{n-1} + w_far`. The
+        // shift joins the layer offset first, so equal electrodes leave the
+        // `z = 0` / `z = L` mirror symmetry of the arithmetic intact.
+        let mut w_far = 0.0;
+        let mut u_bi: Option<Vec<f64>> = None;
+        if let Some(e) = electrodes {
+            let w_origin = e.at_origin.value();
+            w_far = e.at_far_end.value();
+            let rise_bi = w_far - w_origin;
+            if rise_bi != 0.0 {
+                let geo: Vec<Layer> = layers.iter().map(ConductionLayer::layer).collect();
+                let bi =
+                    solve_stack_uncharged(&geo, rise_bi / q).map_err(ConductionError::Field)?;
+                let mut u = vec![0.0; n + 1];
+                for i in (0..n).rev() {
+                    u[i] = u[i + 1] - q * bi.field[i] * layers[i].layer.thickness;
+                }
+                u_bi = Some(u);
+            }
+        }
+
+        let segments: Vec<Segment> = layers
+            .iter()
+            .enumerate()
+            .map(|(i, l)| {
+                let offset = if electrodes.is_some() {
+                    l.affinity_offset.value() + w_far
+                } else {
+                    l.affinity_offset.value()
+                };
+                let (mut u_start, mut u_end) = (offset + u_pot[i], offset + u_pot[i + 1]);
+                if let Some(u) = &u_bi {
+                    u_start += u[i];
+                    u_end += u[i + 1];
+                }
                 Segment {
                     layer: i,
                     z_start: boundaries[i],
                     z_end: boundaries[i + 1],
-                    u_start: offset + u_pot[i],
-                    u_end: offset + u_pot[i + 1],
+                    u_start,
+                    u_end,
                     effective_mass: l.effective_mass.value(),
                 }
             })
@@ -513,6 +689,7 @@ impl PotentialProfile {
         Ok(Self {
             boundaries,
             segments,
+            bias_energy,
         })
     }
 
@@ -576,11 +753,18 @@ impl PotentialProfile {
 
     /// The applied voltage `V = φ(0) − φ(L)`, in V, recovered from the
     /// profile: the potential part of `U` rises by `qV` from `z = 0` to
-    /// `z = L` (the offsets cancel within each segment).
+    /// `z = L` (the offsets cancel within each segment). The built-in field of
+    /// [`ElectrodeOffsets`] is not counted: this is the terminal voltage.
     #[must_use]
     pub fn applied_voltage(&self) -> f64 {
-        let rise: f64 = self.segments.iter().map(|s| s.u_end - s.u_start).sum();
-        rise / constants::ELEMENTARY_CHARGE.value()
+        self.bias_energy / constants::ELEMENTARY_CHARGE.value()
+    }
+
+    /// `qV`, the rise of `U` caused by the applied voltage alone, in J. Its
+    /// sign picks the cathode (`injection`); the built-in field of
+    /// [`ElectrodeOffsets`] is not part of it.
+    pub(crate) fn bias_energy(&self) -> f64 {
+        self.bias_energy
     }
 }
 
