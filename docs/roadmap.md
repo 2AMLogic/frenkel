@@ -188,6 +188,13 @@ direct tunnelling, Poole–Frenkel and the quantum point contact are mostly
 formula's own shape, not a curve from a read paper. Open questions 2, 3
 and 5 of [`design/m4-conduction.md`](design/m4-conduction.md) §9 remain.
 
+External network of the stress (#346): `frenkel::network` solves a driven
+line with leaking and broken-down shunts and returns the voltage delivered to
+the sample, and the largest number of shunts for a target delivered fraction
+(`crates/frenkel/tests/network_closed_form.rs`,
+`crates/frenkel/examples/m4_network_breakdown_time.rs`). The `[circuit]` CLI
+section is not part of it (M6).
+
 ## M5 — Electro-thermal damage
 
 What the breakdown spot does next.
@@ -376,6 +383,15 @@ the entries: conduction-band offset to Si 1.3 to 2.0 eV (HfO2) and 1.6 to
 5.3 eV; trap depth 0.8 to 3.5 eV (HfO2). No source read gives an electron mass
 for HfO2 or Al2O3, so none is stored. Values are not yet wired into any
 model.
+
+**Status (issue #373): gap geometries built.** `gap` adds lateral and vertical
+gaps (spacing, length or overlap area) as `n` independent tiles of the existing
+lattice, with the weakest-link length scaling `eta ∝ L^(-1/β)` and a Gaussian
+spacing distribution (`assumed`; no read paper fixes it). Doubling the length of
+a one-cell gap halves `eta` exactly; for thicker gaps `S_n = S_1^n` holds within
+statistical error. A spacing spread of 1 cell on a 4-cell mean cuts `t_63` to
+0.42 of the uniform value and the slope from 3.5 to 0.9 under the test law.
+Design and derivation: [`docs/design/m8-gaps.md`](design/m8-gaps.md).
 
 **Status (issue #240): clause (c) shown, qualitatively.** Lowering the
 relative permittivity of a one-cell layer in the interlayer's place, through
@@ -596,6 +612,14 @@ three parameters. Hydrogen release and the power law have one `η(V)` curve
 with the constant current exponent of `comparison.rs`, so they are one class
 and are tied by construction. Schwarz 1978 is [read]; it does not cover censored data, so
 the study's `n` (all observations) is an assumption beyond it.
+
+**Status (issue #362): lifetime projection in.** `stats::projection` projects a
+fitted law to a use voltage with a 95 % interval, the maximum use voltage for a
+target life, and the same under each law the data cannot reject, refusing a
+single number when the candidates differ by more than a factor of 2
+([`reports/m11-projection.md`](reports/m11-projection.md)). On synthetic data
+the interval covers the true life in 95 ± 2 % of 1000 replicates on every cell
+with at least 30 failures. The duty-cycled profile (#341) is a follow-up.
 
 Calibration (c) is **open**; its first
 slice (#261, [`design/m11-calibration.md`](design/m11-calibration.md)) shows the method on synthetic
