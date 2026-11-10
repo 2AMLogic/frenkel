@@ -7,6 +7,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel::gap` (#373, M8): lateral-gap and vertical-gap geometries (spacing, length or overlap area) as independent tiles of the existing lattice, weakest-link length scaling, and a Gaussian spacing distribution for line-edge roughness (`assumed`); invalid geometry is refused with `GapError`. Bit-identical on any thread count. Design: `docs/design/m8-gaps.md`.
 - `frenkel::percolation` (#334, M10): on lattices of `PREFETCH_MIN_CELLS` (4e6) cells or more, `run_sample` uses a sparse open-addressing node map with a 4-defect look-ahead prefetch (`DetectorPath::Prefetch`, through the new pinned `branches` dependency and `frenkel::mem`); results are bit-identical to `DetectorPath::Library`, which smaller lattices keep. New `detector_path`, `run_sample_on`.
 - `crates/frenkel-py` (#281, M6): Python bindings, `frenkel.run(input,
   threads=None)`, over `frenkel-cli`'s input and run modules (pyo3, maturin).
