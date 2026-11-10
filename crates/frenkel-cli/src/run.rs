@@ -100,19 +100,30 @@ fn build_law(
     r: &RateLawSection,
     t_ox: f64,
 ) -> Result<(Box<dyn GenerationRate>, Vec<ReportedParameter>), CliError> {
+    build_law_in("rate_law", r, t_ox)
+}
+
+/// [`build_law`] for the rate-law table at `section` (`rate_law`, or the
+/// `rate_law` of a `[stack_mc]` layer), which names the parameters and the
+/// messages.
+fn build_law_in(
+    section: &str,
+    r: &RateLawSection,
+    t_ox: f64,
+) -> Result<(Box<dyn GenerationRate>, Vec<ReportedParameter>), CliError> {
     let law = r.law_name();
     let mut reported = Vec::new();
     let mut user = |key: &str| -> Result<Option<Parameter>, CliError> {
         r.get(key)
-            .map(|(unit, n)| reported_user(&mut reported, &format!("rate_law.{key}"), n, unit))
+            .map(|(unit, n)| reported_user(&mut reported, &format!("{section}.{key}"), n, unit))
             .transpose()
     };
     let refused = |e: InvalidParameter| {
         if law.keys().iter().any(|(k, _)| *k == e.name) {
-            CliError::Invalid(format!("rate_law.{}: {}", e.name, e.reason))
+            CliError::Invalid(format!("{section}.{}: {}", e.name, e.reason))
         } else {
             CliError::Invalid(format!(
-                "[rate_law] {}: {} {}",
+                "[{section}] {}: {} {}",
                 law.name(),
                 e.name,
                 e.reason
@@ -156,7 +167,7 @@ fn build_law(
     for p in boxed.parameters() {
         if r.get(p.name).is_none() {
             reported.push(ReportedParameter::library(
-                &format!("rate_law.{}", p.name),
+                &format!("{section}.{}", p.name),
                 &p.parameter,
             ));
         }
@@ -1104,6 +1115,9 @@ fn stack_error(e: &StackError) -> CliError {
             format!("[stack_mc].layers[{layer}]: {error}")
         }
         StackError::TooManySamples(t) => format!("[stack_mc]: {t:?}"),
+        StackError::LawCount { laws, layers } => {
+            format!("[stack_mc]: {laws} rate laws for {layers} layers")
+        }
     })
 }
 
@@ -1130,8 +1144,21 @@ fn run_stack_mc(r: &RateLawSection, m: &StackMcSection) -> Result<StackMcOutput,
         None => f64::INFINITY,
     };
     let mut layers = Vec::with_capacity(m.layers.len());
+    // A layer's own law, if it has one; the others use the top-level `law`.
+    let mut own_laws: Vec<Option<Box<dyn GenerationRate>>> = Vec::with_capacity(m.layers.len());
+    let mut law_names = Vec::with_capacity(m.layers.len());
     for (i, l) in m.layers.iter().enumerate() {
         let key = |k: &str| format!("stack_mc.layers[{i}].{k}");
+        if let Some(own) = &l.rate_law {
+            let (built, own_reported) =
+                build_law_in(&format!("stack_mc.layers[{i}].rate_law"), own, f64::NAN)?;
+            reported.extend(own_reported);
+            own_laws.push(Some(built));
+            law_names.push(own.law_name().name().to_owned());
+        } else {
+            own_laws.push(None);
+            law_names.push(r.law_name().name().to_owned());
+        }
         let a0 = match l.a0 {
             Some(n) => reported_user(&mut reported, &key("a0"), n, "m")?,
             None => {
@@ -1152,10 +1179,14 @@ fn run_stack_mc(r: &RateLawSection, m: &StackMcSection) -> Result<StackMcOutput,
     let rule = m
         .neighbour_rule
         .unwrap_or(crate::input::NeighbourRule::Face);
+    let laws: Vec<&dyn GenerationRate> = own_laws
+        .iter()
+        .map(|o| o.as_deref().unwrap_or(law.as_ref()))
+        .collect();
     let stack = Stack::new(
         &layers,
         rule.to_library(),
-        law.as_ref(),
+        &laws,
         voltage,
         temperature,
         end_time,
@@ -1171,10 +1202,7 @@ fn run_stack_mc(r: &RateLawSection, m: &StackMcSection) -> Result<StackMcOutput,
     let results = stack::run(&stack, m.seed, first, m.samples).map_err(|e| stack_error(&e))?;
 
     let n_layers = layers.len();
-    let mut counts = vec![0_u64; n_layers];
-    for l in results.iter().filter_map(|r| r.layer) {
-        counts[l] += 1;
-    }
+    let fractions = stack::layer_fractions(n_layers, results.iter().map(|r| r.layer));
     let mut out_of_range: Vec<OutOfRange> = Vec::new();
     for o in results
         .iter()
@@ -1228,7 +1256,16 @@ fn run_stack_mc(r: &RateLawSection, m: &StackMcSection) -> Result<StackMcOutput,
             })
             .collect(),
         broken_down: results.iter().filter(|r| r.t_bd.is_some()).count() as u64,
-        failing_layer_counts: counts,
+        failing_layer_counts: fractions.counts,
+        failing_layer_fractions: fractions.of_samples,
+        // The summary holds finite numbers only: 0 when nothing broke down
+        // (`broken_down` says so).
+        failing_layer_fractions_of_broken_down: fractions
+            .of_broken_down
+            .iter()
+            .map(|f| f.unwrap_or(0.0))
+            .collect(),
+        layer_laws: law_names,
         time_calibrated: results
             .iter()
             .flat_map(|r| &r.layer_results)

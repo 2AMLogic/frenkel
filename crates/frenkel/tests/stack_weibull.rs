@@ -73,7 +73,7 @@ fn bilayer_run() -> Bilayer {
     let stack = Stack::new(
         &layers,
         NeighbourRule::Face,
-        &law,
+        &[&law, &law],
         VOLTAGE,
         TEMPERATURE,
         f64::INFINITY,
@@ -176,7 +176,7 @@ fn equal_layers_keep_the_slope_and_scale_eta_by_the_product_rule() {
     let stack = Stack::new(
         &[one, one],
         NeighbourRule::Face,
-        &law,
+        &[&law, &law],
         VOLTAGE,
         TEMPERATURE,
         f64::INFINITY,
@@ -211,7 +211,7 @@ fn a_layer_that_does_not_break_down_censors_correctly() {
     let stack = Stack::new(
         &layers,
         NeighbourRule::Face,
-        &law,
+        &[&law, &law],
         VOLTAGE,
         TEMPERATURE,
         end,
@@ -257,7 +257,7 @@ fn a_one_layer_stack_is_the_plain_integrator_run() {
     let stack = Stack::new(
         &layers,
         NeighbourRule::Face,
-        &law,
+        &[&law],
         VOLTAGE,
         TEMPERATURE,
         f64::INFINITY,

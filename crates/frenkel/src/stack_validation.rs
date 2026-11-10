@@ -190,7 +190,7 @@ pub fn bilayer_result() -> Result<BilayerResult, StackCheckError> {
     let stack = Stack::new(
         &layers,
         NeighbourRule::Face,
-        &law,
+        &[&law, &law],
         VOLTAGE,
         TEMPERATURE,
         f64::INFINITY,
@@ -285,7 +285,7 @@ fn sweep_stack(law: &TestLaw, eps_0: f64, thick_cells: u32) -> Result<Stack<'_>,
     Stack::new(
         &layers,
         NeighbourRule::Face,
-        law,
+        &[law, law],
         VOLTAGE,
         TEMPERATURE,
         f64::INFINITY,
@@ -401,7 +401,7 @@ pub fn determinism_differences() -> Result<usize, StackCheckError> {
     let stack = Stack::new(
         &layers,
         NeighbourRule::Face,
-        &law,
+        &[&law, &law],
         VOLTAGE,
         TEMPERATURE,
         f64::INFINITY,

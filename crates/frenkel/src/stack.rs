@@ -62,13 +62,21 @@ pub enum StackError {
     },
     /// The sample indices go past `u32::MAX`.
     TooManySamples(TooManySamples),
+    /// The number of rate laws is not the number of layers.
+    LawCount {
+        /// Laws given.
+        laws: usize,
+        /// Layers in the stack.
+        layers: usize,
+    },
 }
 
 /// A layered stack at a constant voltage and temperature.
 pub struct Stack<'a> {
     layers: Vec<StackLayer>,
     rule: NeighbourRule,
-    law: &'a dyn GenerationRate,
+    /// One rate law per layer, in layer order.
+    laws: Vec<&'a dyn GenerationRate>,
     fields: Vec<f64>,
     stresses: Vec<ConstantUntil>,
     /// The nominal drive of each layer, kept so a sample can rescale its field.
@@ -84,15 +92,23 @@ impl<'a> Stack<'a> {
     ///
     /// # Errors
     ///
-    /// [`StackError::Field`] for a stack the field solver refuses.
+    /// [`StackError::Field`] for a stack the field solver refuses;
+    /// [`StackError::LawCount`] if `laws` (one rate law per layer, in layer
+    /// order) is not as long as `layers`.
     pub fn new(
         layers: &[StackLayer],
         rule: NeighbourRule,
-        law: &'a dyn GenerationRate,
+        laws: &[&'a dyn GenerationRate],
         voltage: f64,
         temperature: f64,
         end_time: f64,
     ) -> Result<Self, StackError> {
+        if laws.len() != layers.len() {
+            return Err(StackError::LawCount {
+                laws: laws.len(),
+                layers: layers.len(),
+            });
+        }
         let fl: Vec<Layer> = layers
             .iter()
             .map(|l| Layer::new(l.lattice.thickness().value(), l.eps_r))
@@ -114,7 +130,7 @@ impl<'a> Stack<'a> {
         Ok(Self {
             layers: layers.to_vec(),
             rule,
-            law,
+            laws: laws.to_vec(),
             fields: sol.field,
             stresses,
             drives,
@@ -126,6 +142,12 @@ impl<'a> Stack<'a> {
     #[must_use]
     pub fn layer_fields(&self) -> &[f64] {
         &self.fields
+    }
+
+    /// The rate law of each layer, in layer order.
+    #[must_use]
+    pub fn laws(&self) -> &[&'a dyn GenerationRate] {
+        &self.laws
     }
 
     /// The layers.
@@ -143,9 +165,10 @@ impl<'a> Stack<'a> {
         self.layers
             .iter()
             .zip(&self.stresses)
+            .zip(&self.laws)
             .enumerate()
-            .map(|(layer, (l, s))| {
-                Problem::new(l.lattice, self.rule, self.law, s)
+            .map(|(layer, ((l, s), &law))| {
+                Problem::new(l.lattice, self.rule, law, s)
                     .map_err(|error| StackError::Integrator { layer, error })
             })
             .collect()
@@ -310,13 +333,13 @@ impl<'a> StackPopulation<'a> {
         spec: PopulationSpec,
         layers: &[StackLayer],
         rule: NeighbourRule,
-        law: &'a dyn GenerationRate,
+        laws: &[&'a dyn GenerationRate],
         voltage: f64,
         temperature: f64,
         end_time: f64,
     ) -> Result<Self, StackPopulationError> {
         spec.validate().map_err(StackPopulationError::Population)?;
-        let stack = Stack::new(layers, rule, law, voltage, temperature, end_time)
+        let stack = Stack::new(layers, rule, laws, voltage, temperature, end_time)
             .map_err(StackPopulationError::Stack)?;
         Ok(Self { spec, stack })
     }
@@ -394,12 +417,16 @@ impl<'a> StackPopulation<'a> {
         draw.area_ratio = realised[0].area_ratio;
 
         let mut results = Vec::with_capacity(n);
-        for (layer, ((lattice, stress), fields)) in
-            lattices.iter().zip(&stresses).zip(&cell_fields).enumerate()
+        for (layer, (((lattice, stress), fields), &law)) in lattices
+            .iter()
+            .zip(&stresses)
+            .zip(&cell_fields)
+            .zip(&self.stack.laws)
+            .enumerate()
         {
             let integrator = |error| StackErr(StackError::Integrator { layer, error });
-            let mut problem = Problem::new(*lattice, self.stack.rule, self.stack.law, stress)
-                .map_err(integrator)?;
+            let mut problem =
+                Problem::new(*lattice, self.stack.rule, law, stress).map_err(integrator)?;
             if let Some(f) = fields.as_deref() {
                 problem = problem.with_fields(f).map_err(integrator)?;
             }
@@ -433,6 +460,58 @@ impl<'a> StackPopulation<'a> {
             .map_err(|e| StackPopulationError::Stack(StackError::TooManySamples(e)))?
             .into_iter()
             .collect()
+    }
+}
+
+/// How often each layer broke down first, over a set of stack samples.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayerFractions {
+    /// Samples in which layer `i` broke down first (lowest index on a tie).
+    pub counts: Vec<u64>,
+    /// `counts[i] / samples`: censored samples are in the denominator.
+    pub of_samples: Vec<f64>,
+    /// `counts[i] / broken_down`, or `None` for every layer when no sample
+    /// broke down (the fraction is undefined, not zero).
+    pub of_broken_down: Vec<Option<f64>>,
+}
+
+/// The fraction of samples in which each of `layers` layers broke down first.
+/// `first` yields [`StackSample::layer`] of every sample (`None`: censored).
+/// Works on [`run`] and [`StackPopulation::run`] results alike.
+///
+/// # Panics
+///
+/// If a yielded layer index is not below `layers`.
+#[must_use]
+pub fn layer_fractions(
+    layers: usize,
+    first: impl IntoIterator<Item = Option<usize>>,
+) -> LayerFractions {
+    let mut counts = vec![0_u64; layers];
+    let mut samples = 0_u64;
+    for f in first {
+        samples += 1;
+        if let Some(l) = f {
+            counts[l] += 1;
+        }
+    }
+    let broken: u64 = counts.iter().sum();
+    LayerFractions {
+        of_samples: counts
+            .iter()
+            .map(|&c| {
+                if samples == 0 {
+                    0.0
+                } else {
+                    c as f64 / samples as f64
+                }
+            })
+            .collect(),
+        of_broken_down: counts
+            .iter()
+            .map(|&c| (broken > 0).then(|| c as f64 / broken as f64))
+            .collect(),
+        counts,
     }
 }
 
@@ -480,7 +559,7 @@ mod tests {
             full_spec(),
             &layers,
             NeighbourRule::default(),
-            &law,
+            &[&law],
             4.0,
             300.0,
             f64::INFINITY,
@@ -522,13 +601,13 @@ mod tests {
             PopulationSpec::none(),
             &layers,
             rule,
-            &law,
+            &[&law, &law],
             5.0,
             300.0,
             f64::INFINITY,
         )
         .unwrap();
-        let plain = Stack::new(&layers, rule, &law, 5.0, 300.0, f64::INFINITY).unwrap();
+        let plain = Stack::new(&layers, rule, &[&law, &law], 5.0, 300.0, f64::INFINITY).unwrap();
         let want = run(&plain, 3, 0, 48).unwrap();
         let got = sp.run(3, 0, 48).unwrap();
         for (g, w) in got.iter().zip(&want) {
@@ -553,7 +632,7 @@ mod tests {
             spec,
             &layers,
             NeighbourRule::default(),
-            &law,
+            &[&law, &law],
             5.0,
             300.0,
             f64::INFINITY,
@@ -589,7 +668,7 @@ mod tests {
             full_spec(),
             &layers,
             NeighbourRule::default(),
-            &law,
+            &[&law, &law],
             5.0,
             300.0,
             f64::INFINITY,
@@ -629,7 +708,7 @@ mod tests {
             spec,
             &layers,
             NeighbourRule::default(),
-            &law,
+            &[&law, &law],
             5.0,
             300.0,
             f64::INFINITY,
@@ -667,7 +746,7 @@ mod tests {
             spec,
             &layers,
             NeighbourRule::default(),
-            &law,
+            &[&law, &law],
             5.0,
             300.0,
             f64::INFINITY,
@@ -681,6 +760,20 @@ mod tests {
         assert_eq!(ff.extrinsic, vec![Some(0.0), Some(1.0)]);
         assert_eq!(ff.intrinsic_count + ff.extrinsic_count, s.len());
         assert!(ff.extrinsic_count > 0 && ff.intrinsic_count > 0);
+    }
+
+    #[test]
+    fn layer_fractions_count_censored_samples_in_the_denominator_only() {
+        let f = layer_fractions(3, [Some(0), Some(2), None, Some(2)]);
+        assert_eq!(f.counts, vec![1, 0, 2]);
+        assert_eq!(f.of_samples, vec![0.25, 0.0, 0.5]);
+        assert_eq!(
+            f.of_broken_down,
+            vec![Some(1.0 / 3.0), Some(0.0), Some(2.0 / 3.0)]
+        );
+        let none = layer_fractions(2, [None, None]);
+        assert_eq!(none.of_samples, vec![0.0, 0.0]);
+        assert_eq!(none.of_broken_down, vec![None, None]);
     }
 
     #[test]

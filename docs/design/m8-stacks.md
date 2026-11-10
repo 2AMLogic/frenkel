@@ -1,6 +1,6 @@
 # M8 design note: multilayer stacks, first slice
 
-Status: written for issue #212; section 6 added for issue #240. Roadmap: `docs/roadmap.md`, milestone M8.
+Status: written for issue #212; section 6 added for issue #240; section 10 for issue #438. Roadmap: `docs/roadmap.md`, milestone M8.
 
 M3 solves the field in each layer of a 1-D stack (`fields::solve_stack`).
 M1 and M2 simulate one lattice with one cell size and one rate law. This
@@ -113,8 +113,9 @@ keying every consumer relies on.
 
 ## 6. Weakening the interlayer (clause c)
 
-**Knob.** `Stack::new` takes one rate law for all layers, so the knob it has
-is the field share. Layer 0 is a one-cell **thin layer** in the interlayer's
+**Knob.** In #240 `Stack::new` took one rate law for all layers, so the knob
+it had was the field share (since #438 each layer has its own law, section
+10; this section still uses one law for both). Layer 0 is a one-cell **thin layer** in the interlayer's
 place, layer 1 a four-cell **thick layer** with `eps_r` 8, both `6 x 6`
 columns under the stub `(E / 1 GV/m)^4`. The sweep lowers the thin layer's
 relative permittivity `eps_0` through `Stack::new`. For the uncharged stack
@@ -184,8 +185,8 @@ denominator):
 - `stack_determinism.rs`: the sweep's bilayer at `eps_0` = 32, 16 and 9 is
   bit-identical on 1, 2 and 8 threads, with and without an end time.
 
-A per-layer rate prefactor is not a knob of `Stack` (it would need a per-layer
-law) and is not used.
+A per-layer rate prefactor was not a knob of `Stack` here (it needed a
+per-layer law, which section 10 adds) and is not used by this sweep.
 
 **Source: Bersuker et al. (2008), [abstract].** Only the abstract was seen:
 the SiO2 interfacial layer controls the overall degradation and breakdown of
@@ -239,8 +240,58 @@ no physics and no constant.
   threads agree bit for bit. `failure_fractions` takes the same statistics
   over the stack `t_BD` through `population::failure_fractions_by`.
 
+## 10. A rate law per layer (#438)
+
+`Stack::new` and `StackPopulation::new` take `laws: &[&dyn GenerationRate]`,
+one per layer in layer order; a count other than the layer count is
+`StackError::LawCount`. Nothing else changes: `Problem::new` already takes a
+law, the seed scheme is the same, and a slice of one law repeated is
+bit-identical to the former single law (the existing tests pass with only
+the constructor call changed).
+
+In `[stack_mc]` a layer may carry a `rate_law` table with the keys and checks
+of the top-level `[rate_law]` (`power_law` is refused there for the reason
+it is refused at the top level). A layer without one inherits the top-level
+`[rate_law]`. Parameters of a layer's own law are reported as
+`stack_mc.layers[i].rate_law.<key>`, with the source of the top-level ones.
+`summary.json` gains `failing_layer_fractions` (`count / samples`),
+`failing_layer_fractions_of_broken_down` (`count / broken_down`, 0 for every
+layer when nothing broke down) and `layer_laws`.
+`stack::layer_fractions` gives the same for library results of `run` and
+`StackPopulation::run`.
+
+**Checked** (`crates/frenkel/tests/stack_layer_laws.rs`):
+
+- Separate law objects with equal parameters equal the shared law bit for
+  bit; two identical one-cell layers with their own laws are exponential with
+  `eta = 1 / (2 N g)` (the product rule of section 3).
+- A layer whose rate prefactor is 0 never fails: every sample fails in the
+  other layer, exponential with that layer's `1 / (N g)`.
+- Two one-cell layers with prefactors `p_0`, `p_1`: the fraction failing
+  first in layer 0 is `p_0 g(E_0) / (p_0 g(E_0) + p_1 g(E_1))` (competing
+  exponentials, [textbook]), within 4 standard errors, and rises with `p_0`.
+
+**What is not a published reproduction.** The bilayer sweep
+(`bilayer_interlayer_sweep_matches_the_analytic_field_division`) is a
+**consistency check** with explicit per-layer laws: SiO2 (permittivity 3.9)
+of 1 to 4 cells under one high-k cell (21), the layer fields against the
+analytic division `E_1 = V / [d1 + d2 (eps1/eps2)]`, the one-cell case
+against competing exponentials, and the fraction failing first in the SiO2
+layer falling with its thickness and crossing 1/2 (0.81, 0.32, 0.14, 0.08 measured). The high-k prefactor is
+`assumed`. A bounded search for a published result is recorded in
+`docs/literature/sio2-high-k-bilayer.md`: Padovani and La Torraca 2023 is
+[read] for the Gauss-law division and the degradation index (arithmetic
+checked in a test); its simulated first-failing layers come from a closed
+simulator and are not reference data, and no published sweep against
+interlayer thickness was found. The Casperson thesis
+(doi:10.7907/D90P-6821) text stays unavailable (#289). The published
+comparison stays open under the record of section 6.
+
 ## 8. Out of scope
 
-Material parameter sets (HfO2, Al2O3, SiN), interface-trap physics and
+Rate-law parameters taken from `materials.rs` (it holds no reference rate,
+acceleration or activation energy; deriving them from `TrapDepth` is a
+modelling claim needing its own paper), interface-trap physics and
 cross-interface clustering, trapped-charge feedback on the stack field,
-conduction and I-V of the stack (M4), and CLI exposure (#211).
+and conduction and I-V of the stack (M4). Per-layer laws are in scope since
+#438; CLI exposure is `[stack_mc]` (#211).

@@ -541,6 +541,16 @@ pub struct StackMcSummary {
     /// How many samples each layer broke down first in, in layer order.
     /// Sums to `broken_down`.
     pub failing_layer_counts: Vec<u64>,
+    /// `failing_layer_counts[i] / samples`, in layer order. Censored
+    /// samples are in the denominator, so it sums to `broken_down /
+    /// samples`.
+    pub failing_layer_fractions: Vec<f64>,
+    /// `failing_layer_counts[i] / broken_down`, in layer order. Sums to 1,
+    /// or is 0 for every layer when `broken_down` is 0.
+    pub failing_layer_fractions_of_broken_down: Vec<f64>,
+    /// The input name of the rate law each layer used: its own
+    /// `rate_law.law`, else the top-level one.
+    pub layer_laws: Vec<String>,
     /// False when the law's `lambda_ref` is `assumed` (see
     /// [`IntegratorSummary::time_calibrated`]).
     pub time_calibrated: bool,
