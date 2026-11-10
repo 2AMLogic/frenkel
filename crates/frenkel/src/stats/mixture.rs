@@ -60,7 +60,7 @@
 //! [`scale_modes_to_area`]: each mode follows the weakest-link rule of
 //! `docs/weibull-statistics.md` section 5, and the extrinsic weight follows
 //! the Poisson argument for defects, `p' = 1 - (1-p)^r` for `r = A2/A1`
-//! (see section 7 of the note). The weight rule is an **assumed model**
+//! (see section 8 of the note). The weight rule is an **assumed model**
 //! (derived there under the sample-mixture reading, not traced to a paper);
 //! the competing-risks form `1-F = (1-F_i)(1-F_e)` is a different model and is
 //! not offered.
@@ -273,7 +273,7 @@ impl ScaledModes {
 /// `r = A2/A1`: each mode by [`Weibull::scaled_to_area`], the extrinsic
 /// weight by `p' = 1 - (1-p)^r`, the curve rebuilt from the scaled modes.
 ///
-/// The weight rule is assumed (module docs, note section 7). Each mode's
+/// The weight rule is assumed (module docs, note section 8). Each mode's
 /// scaling is the textbook weakest-link rule, and `r = 1` is the identity.
 ///
 /// # Errors
