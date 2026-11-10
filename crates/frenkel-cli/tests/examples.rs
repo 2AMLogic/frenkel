@@ -256,6 +256,118 @@ fn low_tail_input_errors() {
 }
 
 #[test]
+fn low_tail_without_declarations_only_gains_the_exact_statement() {
+    use frenkel::stats::low_tail::{low_tail, IntervalBasis, Query};
+    let report = run_text(&example("low_tail.toml")).unwrap();
+    let s = report.summary.low_tail.as_ref().unwrap();
+    let u = s.uncertainty.as_ref().unwrap();
+    assert_eq!(u.treated_exact, ["extension-slope", "area-ratio", "time"]);
+    assert!(u.parameter_interval_95.is_none() && u.combined_interval_95.is_none());
+    // Every existing field is the library's, bit for bit.
+    let x = [12.0, 15.5, 18.2, 21.0, 24.4, 30.1, 36.8, 50.0];
+    let c = [false, false, false, false, false, false, false, true];
+    let q = Query {
+        time: 0.5,
+        area_ratio: 0.01,
+        t_ox: Some(1.5e-9),
+        layers: Some(1),
+    };
+    let lt = low_tail(&x, &c, &q, IntervalBasis::Profile).unwrap();
+    assert_eq!(s.probability.to_bits(), lt.probability.to_bits());
+    // The JSON: the block holds only the two statement keys.
+    let json: serde_json::Value = serde_json::from_str(&report.summary_json()).unwrap();
+    let keys: Vec<&String> = json["low_tail"]["uncertainty"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .collect();
+    assert_eq!(keys, ["statement", "treated_exact"]);
+}
+
+#[test]
+fn low_tail_uncertainty_example_has_three_intervals_and_a_dominant_input() {
+    let plain = run_text(&example("low_tail.toml")).unwrap();
+    let report = run_text(&example("low_tail_uncertainty.toml")).unwrap();
+    let s = report.summary.low_tail.as_ref().unwrap();
+    let u = s.uncertainty.as_ref().unwrap();
+    let sampling = u.sampling_interval_95.unwrap();
+    let param = u.parameter_interval_95.unwrap();
+    let comb = u.combined_interval_95.unwrap();
+    assert_eq!(sampling.lower.to_bits(), s.interval_95.lower.to_bits());
+    assert_eq!(sampling.upper.to_bits(), s.interval_95.upper.to_bits());
+    assert!(param.upper > param.lower);
+    assert!(comb.lower <= sampling.lower && comb.upper >= sampling.upper);
+    assert_eq!(u.dominant_input.as_deref(), Some("extension-slope"));
+    let alt = u.alternatives.as_ref().unwrap();
+    assert!(alt.low.probability <= alt.high.probability);
+    assert_eq!(u.inputs.len(), 3);
+    assert_eq!(u.treated_exact, ["time"]);
+    assert!(plain.summary.low_tail.is_some());
+}
+
+#[test]
+fn uncertainty_declarations_are_refused_naming_the_key() {
+    let base = "schema_version = 1\n[weibull]\nsamples=[1.0,2.0,3.0,4.0]\n\
+                [low_tail]\ntime=1.0\n";
+    for (decl, key) in [
+        ("[uncertainty]\nbogus=1\n", "bogus"),
+        (
+            "[uncertainty.extension-slope]\nsigma=-0.1\n",
+            "extension-slope.sigma",
+        ),
+        (
+            "[uncertainty.extension-slope]\nsigma=nan\n",
+            "extension-slope.sigma",
+        ),
+        ("[uncertainty.extension-slope]\n", "extension-slope"),
+        (
+            "[uncertainty.extension-slope]\nalternatives=[]\n",
+            "extension-slope.alternatives",
+        ),
+        (
+            "[uncertainty.extension-slope]\nalternatives=[{value=1.0}]\n",
+            "alternatives[0] needs a non-empty source",
+        ),
+        (
+            "[uncertainty.extension-slope]\nalternatives=[{value=1.0, source=\" \"}]\n",
+            "alternatives[0] needs a non-empty source",
+        ),
+        (
+            "[uncertainty.area-ratio]\nrelative_sigma=-1.0\n",
+            "area-ratio.relative_sigma",
+        ),
+        (
+            "[uncertainty.time]\n",
+            "uncertainty.time needs relative_sigma",
+        ),
+        (
+            "[uncertainty]\nanchor_quantile=1.5\n",
+            "uncertainty.anchor_quantile",
+        ),
+        ("[uncertainty.tau]\nsigma=1.0\n", "tau"),
+    ] {
+        let e = err(&format!("{base}{decl}"));
+        assert!(e.contains(key), "{decl:?}: {e}");
+    }
+}
+
+#[test]
+fn zero_sigma_is_exact_and_an_unused_declaration_does_not_fail() {
+    let base = "schema_version = 1\n[weibull]\nsamples=[12.0,15.5,18.2,21.0,24.4,30.1]\n\
+                [low_tail]\ntime=0.5\narea_ratio=0.5\n";
+    let r = run_text(&format!("{base}[uncertainty.extension-slope]\nsigma=0.0\n")).unwrap();
+    let u = r.summary.low_tail.unwrap().uncertainty.unwrap();
+    assert!(u.treated_exact.contains(&"extension-slope".to_owned()));
+    // [uncertainty] with no analytic [low_tail]: warned about, not refused.
+    let r = run_text(
+        "schema_version = 1\n[weibull]\nsamples=[1.0,2.0,3.0]\n\
+         [uncertainty.time]\nrelative_sigma=0.1\n",
+    )
+    .unwrap();
+    assert!(r.summary.low_tail.is_none());
+}
+
+#[test]
 fn output_is_identical_on_1_2_and_8_threads() {
     let text = example("percolation.toml");
     let outputs: Vec<(String, String)> = DEFAULT_THREAD_COUNTS

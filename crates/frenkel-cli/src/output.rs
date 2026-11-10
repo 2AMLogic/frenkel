@@ -288,6 +288,86 @@ pub struct LowTailSummary {
     pub extrapolated: bool,
     /// Warnings; empty when none apply.
     pub warnings: Vec<WarningSummary>,
+    /// What is declared about the inputs and what was treated as exact
+    /// (`weibull-analytic` only; additive under `schema_version = 1`, #406).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uncertainty: Option<UncertaintySummary>,
+}
+
+/// One input of the extrapolation in an [`UncertaintySummary`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct UncertainInputSummary {
+    /// `extension-slope`, `area-ratio` or `time`.
+    pub name: String,
+    /// `declared`, `exact` or `assumed-no-uncertainty`.
+    pub status: String,
+    /// `linear` or `log`: the scale of `sensitivity`.
+    pub scale: String,
+    /// `d ln F / d x` (linear) or `d ln F / d ln x` (log).
+    pub sensitivity: f64,
+    /// Contribution to `Var(ln F)`.
+    pub variance: f64,
+    /// Ratio that tests the first-order propagation (adequate when <= 0.2).
+    pub curvature_ratio: f64,
+}
+
+/// The slope alternative that gives the smallest or largest `F`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AlternativeBound {
+    /// `F` with that slope.
+    pub probability: f64,
+    /// The slope.
+    pub value: f64,
+    /// Its citation key.
+    pub source: String,
+}
+
+/// Range of `F` over the declared slope alternatives.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AlternativesSummary {
+    /// Smallest `F`.
+    pub low: AlternativeBound,
+    /// Largest `F`.
+    pub high: AlternativeBound,
+}
+
+/// The uncertainty block of a [`LowTailSummary`] (#406). With nothing
+/// declared it holds only `treated_exact` and `statement`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct UncertaintySummary {
+    /// Inputs counted as exact: no uncertainty declared, or declared zero.
+    pub treated_exact: Vec<String>,
+    /// The same, as one sentence.
+    pub statement: String,
+    /// The inputs are taken as independent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub independence: Option<String>,
+    /// Anchor quantile of the extension.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub anchor_quantile: Option<f64>,
+    /// 95 % interval from the sampling of the fit alone (equals
+    /// `low_tail.interval_95`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sampling_interval_95: Option<Bounds>,
+    /// 95 % interval from the declared parameter uncertainty alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parameter_interval_95: Option<Bounds>,
+    /// Sampling and parameter parts combined.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub combined_interval_95: Option<Bounds>,
+    /// The input contributing most to the parameter interval.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dominant_input: Option<String>,
+    /// Range of `F` over the declared slope alternatives.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alternatives: Option<AlternativesSummary>,
+    /// Sensitivity rows, one per input.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<UncertainInputSummary>,
+    /// `false` when a curvature ratio exceeds 0.2: the first-order interval
+    /// is then unreliable.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_order_adequate: Option<bool>,
 }
 
 /// Summary of the integrator run.
