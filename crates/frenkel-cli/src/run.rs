@@ -24,6 +24,8 @@ use frenkel::percolation::{self, splitting};
 use frenkel::rng::run_samples;
 use frenkel::stack::{self, Stack, StackError, StackLayer};
 use frenkel::stats::low_tail::{self, IntervalBasis};
+use frenkel::stats::low_tail_uncertainty::{self as lt_unc, Declarations};
+use frenkel::stats::uncertainty::{Alternative, Scale};
 use frenkel::stats::weibull::{self, WeibullFit};
 use frenkel::stress::closed_loop::{
     delivered_energy, run_closed_loop, summarise as summarise_loop, LoopConfig, LoopError,
@@ -42,10 +44,11 @@ use crate::input::{
     StressSection,
 };
 use crate::output::{
-    Bounds, CircuitSummary, ClosedLoopSummary, Column, EnsembleSummary, IntegratorSummary,
-    InterfaceField, LowTailSummary, PercolationSummary, Quantile, ReadOut, ReadOutPoint, Report,
-    ReportedParameter, SampleTable, ScheduleSummary, SegmentFailureSummary, StackMcSummary,
-    StackSummary, Summary, WarningSummary, WeibullSummary,
+    AlternativeBound, AlternativesSummary, Bounds, CircuitSummary, ClosedLoopSummary, Column,
+    EnsembleSummary, IntegratorSummary, InterfaceField, LowTailSummary, PercolationSummary,
+    Quantile, ReadOut, ReadOutPoint, Report, ReportedParameter, SampleTable, ScheduleSummary,
+    SegmentFailureSummary, StackMcSummary, StackSummary, Summary, UncertainInputSummary,
+    UncertaintySummary, WarningSummary, WeibullSummary,
 };
 
 /// A user number as a library parameter. The library `Source` has no user
@@ -1228,6 +1231,123 @@ fn low_tail_summary(lt: &low_tail::LowTail) -> LowTailSummary {
                 message: w.message().to_owned(),
             })
             .collect(),
+        uncertainty: None,
+    }
+}
+
+/// The library declarations of `[uncertainty]`. A citation key must be
+/// `'static` in the library; the CLI runs once and exits, so the few keys of
+/// one input file are leaked.
+fn declarations(u: &crate::input::UncertaintySection) -> Declarations {
+    let slope = u.extension_slope.as_ref();
+    Declarations {
+        slope_sigma: slope.and_then(|s| s.sigma),
+        slope_alternatives: slope
+            .and_then(|s| s.alternatives.as_ref())
+            .map(|alts| {
+                alts.iter()
+                    .map(|a| Alternative {
+                        value: a.value.expect("validated: alternative has a value"),
+                        citation: Box::leak(
+                            a.source
+                                .clone()
+                                .expect("validated: alternative has a source")
+                                .into_boxed_str(),
+                        ),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        area_ratio_relative: u.area_ratio.as_ref().and_then(|r| r.relative_sigma),
+        time_relative: u.time.as_ref().and_then(|r| r.relative_sigma),
+        anchor_quantile: u.anchor_quantile,
+    }
+}
+
+/// A refusal of the uncertainty propagation, as a message that names the
+/// input. The library's invalid-declaration errors carry the input name.
+fn extension_error(e: lt_unc::ExtensionError) -> CliError {
+    use lt_unc::ExtensionError as E;
+    match e {
+        E::LowTail(e) => CliError::Run(format!("[low_tail]: {e}")),
+        E::Uncertainty(e) => CliError::Run(format!("[uncertainty]: {e}")),
+        E::Parameter(e) => CliError::Run(format!("[uncertainty]: {e}")),
+        E::InvalidAnchor => {
+            CliError::Invalid("uncertainty.anchor_quantile must be in (0, 1)".into())
+        }
+    }
+}
+
+fn bounds(i: frenkel::stats::weibull::Interval) -> Bounds {
+    Bounds {
+        lower: i.lower,
+        upper: i.upper,
+    }
+}
+
+/// The block of a `[low_tail]` run that declares nothing: every input is
+/// counted as exact, and the report says so.
+fn assumed_exact_summary() -> UncertaintySummary {
+    let names = [
+        lt_unc::INPUT_SLOPE,
+        lt_unc::INPUT_AREA_RATIO,
+        lt_unc::INPUT_TIME,
+    ];
+    UncertaintySummary {
+        statement: format!(
+            "treated as exact, no uncertainty declared or declared zero: {}",
+            names.join(", ")
+        ),
+        treated_exact: names.iter().map(ToString::to_string).collect(),
+        independence: None,
+        anchor_quantile: None,
+        sampling_interval_95: None,
+        parameter_interval_95: None,
+        combined_interval_95: None,
+        dominant_input: None,
+        alternatives: None,
+        inputs: Vec::new(),
+        first_order_adequate: None,
+    }
+}
+
+fn uncertainty_summary(u: &lt_unc::LowTailUncertainty) -> UncertaintySummary {
+    let bound = |(p, a): (f64, Alternative)| AlternativeBound {
+        probability: p,
+        value: a.value,
+        source: a.citation.to_owned(),
+    };
+    UncertaintySummary {
+        treated_exact: u.treated_exact.iter().map(ToString::to_string).collect(),
+        statement: u.exactness_statement(),
+        independence: Some(frenkel::stats::uncertainty::INDEPENDENCE.to_owned()),
+        anchor_quantile: Some(u.anchor_quantile),
+        sampling_interval_95: Some(bounds(u.sampling_interval())),
+        parameter_interval_95: Some(bounds(u.parameter_interval)),
+        combined_interval_95: Some(bounds(u.combined_interval)),
+        dominant_input: u.dominant.map(ToOwned::to_owned),
+        alternatives: u.alternatives.map(|r| AlternativesSummary {
+            low: bound(r.low),
+            high: bound(r.high),
+        }),
+        inputs: u
+            .propagation
+            .inputs
+            .iter()
+            .map(|r| UncertainInputSummary {
+                name: r.name.to_owned(),
+                status: r.status.label().to_owned(),
+                scale: match r.scale {
+                    Scale::Log => "log",
+                    Scale::Linear => "linear",
+                }
+                .to_owned(),
+                sensitivity: r.sensitivity,
+                variance: r.variance,
+                curvature_ratio: r.curvature_ratio,
+            })
+            .collect(),
+        first_order_adequate: Some(u.propagation.first_order_adequate()),
     }
 }
 
@@ -1285,6 +1405,17 @@ fn weibull_summary(fit: &WeibullFit, quantity: Quantity, data_source: &str) -> W
 /// [`CliError::Run`] if the library refuses the lattice, the run or the fit;
 /// [`CliError::Invalid`] if a user value is not a valid parameter.
 pub fn execute(input: &Input) -> Result<Report, CliError> {
+    if input.uncertainty.is_some()
+        && !input
+            .low_tail
+            .as_ref()
+            .is_some_and(|l| l.method() == LowTailMethod::WeibullAnalytic)
+    {
+        eprintln!(
+            "warning: [uncertainty] declares inputs of [low_tail] with \
+             method = \"weibull-analytic\"; the run has none, so it is ignored"
+        );
+    }
     let mut parameters = Vec::new();
     let mut percolation_summary = None;
     let mut weibull_summary_out = None;
@@ -1400,14 +1531,38 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
                         t_ox: l.thickness,
                         layers: l.layers.map(|n| n as usize),
                     };
-                    let lt = low_tail::low_tail(samples, &censored, &query, IntervalBasis::Profile)
-                        .map_err(|e| CliError::Run(format!("[low_tail]: {e}")))?;
+                    let decl = input.uncertainty.as_ref().map(declarations);
+                    let (lt, uncertainty) = match decl {
+                        Some(decl) => {
+                            let u = lt_unc::low_tail_uncertainty(
+                                samples,
+                                &censored,
+                                &query,
+                                IntervalBasis::Profile,
+                                &decl,
+                            )
+                            .map_err(extension_error)?;
+                            let summary = uncertainty_summary(&u);
+                            (u.base, summary)
+                        }
+                        None => {
+                            let lt = low_tail::low_tail(
+                                samples,
+                                &censored,
+                                &query,
+                                IntervalBasis::Profile,
+                            )
+                            .map_err(|e| CliError::Run(format!("[low_tail]: {e}")))?;
+                            (lt, assumed_exact_summary())
+                        }
+                    };
                     low_tail_summary_out = Some(LowTailSummary {
                         time: Some(query.time),
                         area_ratio: Some(query.area_ratio),
                         defects: None,
                         roots: None,
                         particles: None,
+                        uncertainty: Some(uncertainty),
                         ..low_tail_summary(&lt)
                     });
                 }
