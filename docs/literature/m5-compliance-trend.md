@@ -33,6 +33,16 @@ reference trend has a row in `docs/data-provenance.md`
   resistance against compliance current for a gate oxide. Open question 1 of
   the design note is therefore **resolved for the direction and still open
   for the magnitude**.
+- **Stored energy (#366): direction found, no magnitude.** Tomita1999 ([read],
+  open full text) attributes the three gate-oxide breakdown modes to the
+  Joule heating of the transient current that discharges the capacitance
+  after the conductance jump, and its conclusion names "the capacitance
+  charging energy" as the trigger (pp. 163–164). Satake2000 is reported to
+  find that post-breakdown resistance follows the energy dissipated at hard
+  breakdown, but only its abstract was seen ([abstract]). No source read gives
+  a number linking capacitance, charge or series inductance to final
+  resistance. The magnitude is **not obtainable from open sources**; a code
+  slice that uses stored energy labels its result "model prediction".
 - **The M5 model agrees in direction.** With the stop criterion of
   `frenkel::compliance`, lower compliance gives a higher final resistance under
   both a clamp and a series resistor (tested). It does not follow `R ∝ 1/I_C`
@@ -48,6 +58,8 @@ reference trend has a row in `docs/data-provenance.md`
 | Aguirre2019 | F. L. Aguirre, A. Rodriguez-Fernandez, S. M. Pazos, J. Suñé, E. Miranda and F. Palumbo, "Study on the connection between the set transient in RRAMs and the progressive breakdown of thin oxides," *IEEE Trans. Electron Devices* 66(8), 3349–3355 (2019), doi:10.1109/TED.2019.2922555 | [read], full text (accepted version) | `ddd.uab.cat/record/215344` |
 | Palumbo2014 | F. Palumbo, S. Lombardo and M. Eizenberg, *J. Appl. Phys.* 115, 224101 (2014), doi:10.1063/1.4882116 | [read] in `docs/design/m5-thermal.md` section 0; not re-read here | as in the design note |
 | Miranda2011 | E. Miranda, D. Jiménez and J. Suñé, *Appl. Phys. Lett.* 98, 253504 (2011) | [read] in `docs/design/m5-thermal.md` section 0; not re-read here | as in the design note |
+| Tomita1999 | T. Tomita, H. Utsunomiya, T. Sakura, Y. Kamakura and K. Taniguchi, "A new soft breakdown model for thin thermal SiO2 films under constant current stress," *IEEE Trans. Electron Devices* 46(1), 159–164 (1999) | [read], full text (6 pages; figures not inspected beyond captions; reference list not checked entry by entry) | Open author copy, Osaka University repository, `ir.library.osaka-u.ac.jp/repo/ouka/all/3066/00737455.pdf` |
+| Satake2000 | H. Satake and A. Toriumi, "SiO2 dielectric breakdown mechanism studied by the post-breakdown resistance statistics," *Semicond. Sci. Technol.* 15(5), 471–477 (2000), doi:10.1088/0268-1242/15/5/306 | [abstract] only (as relayed by index records, not by the publisher page): resistance follows the energy dissipated at hard breakdown, independent of stress current density, thickness and polarity | not read (closed; no open copy found 2026-11-10) |
 | Linder2000 | B. P. Linder, J. H. Stathis, R. A. Wachnik, E. Wu, S. A. Cohen, A. Ray and A. Vayshenker, "Gate oxide breakdown under current limited constant voltage stress," *Symp. VLSI Technology, Dig. Tech. Papers* 2000, 214–215, doi:10.1109/VLSIT.2000.852830 | [secondhand] via Stathis2002 (its ref. 180) | not read (closed; no repository copy found) |
 | Linder2001 | B. P. Linder, D. J. Frank, J. H. Stathis and S. A. Cohen, "Transistor-limited constant voltage stress of gate dielectrics," *Symp. VLSI Technology, Dig. Tech. Papers* 2001, 93–94 | [secondhand] via Stathis2002 (its ref. 182) | not read |
 | Palumbo2012 | F. Palumbo, E. Miranda, G. Ghibaudo and V. Jousseaume, "Formation and characterization of filamentary current paths in HfO2-based resistive switching structures," *IEEE Electron Device Lett.* 33(7), 1057–1059 (2012), doi:10.1109/LED.2012.2194689 | [secondhand] via Aguirre2019 (its ref. 7, cited for the compliance dependence of the filament in gate-oxide breakdown) | not read (closed; no repository copy found) |
@@ -129,6 +141,32 @@ reports a runaway above 1 to 10 µA. Miranda2011 sets the saturation current by
 the series element, `I_inf = G_S V`. Neither gives the final resistance
 against the limit (design note, section 2.2).
 
+### Tomita1999 (gate oxides; qualitative, on the stored energy)
+
+Constant-current stress of n-poly/p-Si capacitors with 4.8 to 5.8 nm thermal
+oxides. Section III-D and the conclusion (pp. 163–164):
+
+- "Under constant current stress, voltage dropping and partial discharging of
+  the capacitor occurs after a discrete conductance change in the oxide.
+  Consequently, transient excess current flows within the time constant
+  through the highly conductive leakage spot." The breakdown mode "is
+  determined by the transient current density".
+- Low stress current gives digital-mode soft breakdown ("if the energy
+  dissipation in the oxide layer is relatively small"), moderate current gives
+  analog mode, and "hard breakdown dominates ... in the high current stress
+  limit". When the transient current is large enough to damage the lattice,
+  conduction "significantly changes after the breakdown event".
+- The model assumes threshold temperatures (melting, then boiling) at the
+  spot, "triggered by a dissipation of the capacitance charging energy after
+  dielectric breakdown". It gives no energy, capacitance or resistance
+  number for any threshold.
+
+This is the published **direction** for stored energy: more energy dissipated
+in the spot after the jump, a harder breakdown. No capacitance value was
+found in the text, and the stress current density, not the stored energy, is
+the variable the paper controls. The paper attributes the harder modes to heating, it
+does not measure a final resistance against energy.
+
 ## Comparison with the model
 
 `frenkel::compliance` stops growth at the first sample with
@@ -181,11 +219,100 @@ against the limit (design note, section 2.2).
   Ielmini2016 in direction but were not read in full and are not used
   ([unchecked]).
 
+### Search for the stored-energy dependence (#366, 2026-11-10)
+
+Web searches for gate-oxide hardness or post-breakdown resistance against
+stored energy, capacitance, discharged charge or series inductance. Result:
+
+- Read: Tomita1999 (above). Re-read: Stathis2002 pp. 278–279 (already above).
+- Abstract only: Satake2000 (above); Toriumi and Satake's related conference
+  paper on the soft/hard boundary was not located in a form with text.
+  IBM records of "Dependence of post breakdown conduction on gate oxide
+  thickness" (abstract fragment: about 0.7 nm thinner oxide, an order of
+  magnitude more post-breakdown conduction at equal injected charge) are
+  [abstract]; no number is used.
+- Linder2000, Linder2001 and Lombardo2005: searched again, only bibliographic
+  records and abstracts; they stay [secondhand] and [abstract]. They are
+  requested on #289 (below).
+- Not usable: a North Carolina State University repository item whose search
+  snippet says the time to hard breakdown scaled with the square root of
+  oxide thickness and not with the energy stored on the gate capacitance. The
+  host returned a bot-check page, so the document was not seen
+  ([unchecked]); nothing is taken from it. Two further IBM and NIST records
+  on soft-to-hard evolution were seen as abstracts only.
+- Series inductance: no source beyond Stathis2002's one sentence was found.
+
+## Search for magnitude and spread (issue #348, 2026-11-10)
+
+Wanted: for a gate oxide of stated thickness, the final post-breakdown
+resistance against limiting current or series resistance; its spread; its
+dependence on pulse width and thickness; and where soft turns to hard.
+
+**Result: none obtainable with the access available.** Every candidate named
+in the issue is closed or was not reachable, so none is `[read]`:
+
+| Key | What was reached | Mark |
+|---|---|---|
+| Linder2000 | IBM publication-list abstract only | [secondhand] (via Stathis2002); abstract seen, nothing taken |
+| Linder2001 | IBM publication-list abstract only | [secondhand] (via Stathis2002); abstract seen, nothing taken |
+| Alam2000 | Publisher listing and index entries; no full text found | [secondhand] (via Stathis2002); [abstract] only |
+| Lombardo2005 | no open copy found (as above) | [abstract] |
+| Palumbo2012 | no open copy found (as above) | [secondhand] (via Aguirre2019) |
+| Stathis IBM research reports rc23569 and rc23844 | the host refused the connection | [unchecked] |
+| A PhD thesis on percolation Monte Carlo of breakdown (core.ac.uk/download/144143146.pdf) | HTTP 403 | [unchecked] |
+| Stathis, J. Appl. Phys. 86, 5757 (1999), percolation on a finite lattice | search snippet only | [unchecked] |
+
+Qualitative statements that appeared in search snippets and abstracts only
+(none is used as a number, and each stays `[abstract]`/`[unchecked]` until a
+full text is read): the weaker the drive of a limiting transistor, the softer
+the breakdown (Linder2001 abstract); the soft/hard distinction is said to come
+from the statistical spread of percolation conductance rather than from
+different traps (Alam2000, index entry); the critical defect density in a
+percolation lattice falls sharply below about 5 nm oxide (Stathis, 1999,
+snippet). No resistance value against a limit, no spread width and no
+pulse-width dependence was seen in any text that was read.
+
+Requests for #289 (full texts that would settle the magnitude), in order of
+value:
+
+1. Linder2000 (VLSI Symp. 2000, 214–215): the measurement behind the
+   current-limit statement; the only direct candidate for resistance against
+   limit.
+2. Linder2001 (VLSI Symp. 2001, 93–94): transistor-limited stress, i.e. a
+   series element.
+3. Alam2000 (IEDM 2000, 529–532): the spread of percolation resistance.
+4. Lombardo2005 (J. Appl. Phys. 98, 121301): review, with the soft/hard
+   boundary and references to the above.
+5. Palumbo2012 (IEEE EDL 33, 1057): filament against compliance in
+   HfO2.
+
+## Model inputs: what the sources fix and what stays assumed
+
+- **Fixed (direction only):** the sign of the dependence of final resistance
+  on the limit (lower limit, higher resistance) for gate oxides
+  (Stathis2002), and for resistive-switching cells the form `R = V_C / I_C`
+  with `V_C` about 0.5 V (Ielmini2016, another device).
+- **Assumed, no source read:** the gate-oxide magnitude of `R_spot,final` at
+  any limit; its spread and distribution shape; any thickness or pulse-width
+  dependence; the soft-to-hard boundary (Stathis2002 gives only "about 10 kΩ"
+  for a local hard spot, not a threshold); the stop-criterion inputs `eps` and
+  `t_obs`.
+- **Sizing for the follow-on code issue (#351):** it can add a comparison of
+  direction and of the clamp-versus-`V_C / I_C` form only. A magnitude or
+  spread check cannot be written until one of the requests above is filled;
+  until then those inputs carry `assumed` and the test must not assert a
+  value.
+
 ## Gaps
 
 - **No gate-oxide magnitude.** The one gate-oxide statement read
   (Stathis2002) is qualitative, and its primary measurements (Linder2000,
   Linder2001) are closed. Design note open question 1 stays open for numbers.
+  Issue #348 repeated the search and could not reach a text; what is needed
+  is the requests listed above, filed on #289.
+- **No spread, thickness or pulse-width data.** Nothing read gives the width
+  or shape of the final-resistance distribution (Alam2000 is the candidate), or
+  how it moves with thickness or pulse width.
 - **Device mismatch.** The only numeric form, `R = V_C / I_C`, is for
   resistive-switching cells with an ion reservoir, at currents of tens to
   hundreds of µA. Its use for a gate oxide rests on Aguirre2019's argument of
@@ -200,3 +327,29 @@ against the limit (design note, section 2.2).
   energy deposited during the breakdown transient. M5's stop is a growth-rate
   threshold on a quasi-static circuit, so the final resistance depends on the
   caller's `eps` and `t_obs` (note section 7), which no source constrains.
+- **No magnitude for stored energy.** Tomita1999 and Satake2000 (abstract)
+  give the direction, that more energy dissipated at the breakdown gives a
+  harder, lower-resistance spot. No source read fixes the number, so a model
+  result of final resistance against stored energy or capacitance is a
+  "model prediction", not a reproduction of data (#357, #371).
+- **Series inductance and drive time constant.** Only Stathis2002's one
+  sentence (a series inductance softens breakdown); Tomita1999 mentions "the
+  time constant" without a value. Nothing is quantified.
+- **Requests on #289.** Linder2000, Linder2001, Lombardo2005 and Satake2000
+  (full text), each to confirm or fix the energy dependence; the requests are
+  also named in the #289 list.
+
+## Model inputs: fixed by sources and assumed (#366)
+
+| Input | Fixed by a read source? | Status |
+|---|---|---|
+| Capacitance `C` on the electrode | No. Tomita1999 names the capacitance charging energy but reports no value | `assumed` |
+| Series resistance `R_s` | No source value for a gate oxide (Stathis2002: a complementary transistor's saturation current limits the current, no number) | `assumed` |
+| Series inductance `L` | No (Stathis2002: qualitative) | `assumed` |
+| Supply resistance / drive time constant | No (Tomita1999: "the time constant", no value) | `assumed` |
+| Compliance current `I_C` | Form `R = V_C / I_C`, `V_C` about 0.5 V, for resistive-switching cells only (Ielmini2016); magnitude for gate oxides is #348 | `assumed` for gate oxides |
+| Final resistance against stored energy | Direction only (Tomita1999; Satake2000 [abstract]) | "model prediction" |
+
+Outcome: no read source fixes any of the four circuit inputs, and none gives a
+magnitude for the energy dependence. The code slices state their results as
+model predictions with the directions above.

@@ -1087,3 +1087,225 @@ target/release/examples/m10_memory_accounting hazards 1000 47      # likewise ti
 
 `timeout 100` was used on the per-cell runs; a run that hit it is marked not
 measured above.
+
+## Percolation slope: measurement on a dedicated instance (issue #317)
+
+Operator ruling of 2026-11-09: measure the clause (a) slope on a quiet host
+with hardware counters before any more tuning. This section is that study.
+**No file under `crates/*/src` changed.** The raw outputs and the analysis
+scripts are in `docs/reports/data/m10-slope-study/`; the driver that produced
+them is `scripts/m10-study/run.sh` (`timing`, `perf`, `big`, `arch` stages).
+
+### Host and settings
+
+The study ran on dedicated Spot instances, one instance per stage, each stage
+alone on its instance and run as root. The instance image has `perf` but no C
+compiler or Rust, so the driver installs `gcc`, `binutils` and the pinned Rust
+through apt and rustup.
+
+| | |
+|---|---|
+| Instance type | `m7i.4xlarge` (the `timing`, `perf` and `big` stages; `arch` landed on a `c7i.8xlarge`, which does not matter for a disassembly count) |
+| CPU | Intel Xeon Platinum 8488C (Sapphire Rapids), 16 vCPUs = 8 cores x 2 threads, KVM guest |
+| Caches | L1d 384 KiB and L2 16 MiB (both totals over 8 cores), **L3 105 MiB** (one instance) |
+| DRAM | 61.8 GiB (`MemTotal` 64 771 520 kB) |
+| Kernel | Linux 7.0.0-1014-aws |
+| THP, as found | `madvise` (defrag `madvise`); set to `never` or `always` by the driver as root |
+| `perf_event_paranoid` | 4 as found; set to 0 by the driver as root (writable) |
+| Toolchain | `rustc 1.99.0 (b940084d7 2026-09-28)`, release build, `-j8` |
+| Code | `main` at `5738f8c` (the landed sparse prefetch of #335), plus only the study scripts |
+| Load | 1 / 5 / 15 min load averages 0.1 / 0.0 / 0.0 at the start, 1.7 to 2.4 at the end of a pass (the one process, plus `perf` and the build) |
+
+Protocol as in the sections above: `RAYON_NUM_THREADS=1`, `Face` rule, seed 1,
+one process per lattice size, `percolation::run_sample` through
+`m10_percolation_sweep sweep`. Sample counts are larger than the baseline's:
+20, 10, 8, 4 and 6 for 1e5, 1e6, 1e7, 2e7 and 4.7e7 cells. Three passes per
+THP setting, the two settings interleaved within each pass; one further pass
+with the as-found `madvise`.
+
+### Slope with an error bar
+
+Slope of the wall clock per sample against the defects at breakdown
+(`ln(t_4.7e7 / t_1e5) / ln(defects_4.7e7 / defects_1e5)`, which is the
+`1 + ln(cost ratio) / ln 617` of the #334 section, since 617 is the ratio of
+the defect counts), and, as a second measure, `1 + ln(cost per defect ratio) /
+ln(cells ratio)` against cells, ratio 470. A five-point least-squares fit of
+`ln t` on `ln defects` is the third column.
+
+| THP | Pass | Endpoints, against defects | Endpoints, against cells | Fit, 5 sizes |
+|---|---|---|---|---|
+| never | 1 / 2 / 3 | 1.123 / 1.121 / 1.121 | 1.128 / 1.126 / 1.126 | 1.123 / 1.122 / 1.121 |
+| **never, mean** | | **1.122 +/- 0.001** (sd, n = 3) | 1.127 +/- 0.001 | 1.122 +/- 0.001 |
+| always | 1 / 2 / 3 | 1.098 / 1.098 / 1.099 | 1.102 / 1.102 / 1.103 | 1.096 / 1.096 / 1.096 |
+| **always, mean** | | **1.098 +/- 0.000** | 1.102 +/- 0.000 | 1.096 +/- 0.000 |
+| madvise (as found) | 1 | 1.121 | 1.126 | 1.121 |
+
+The pass-to-pass scatter is 0.001 to 0.002, against the 0.07 gap between the
+slope and the edge of the band (1.05): the earlier 0.02 scatter and the
+unexplained 0.04 difference between two baselines were host contention, not
+the code. The slope on a quiet host (1.122) is the same as on the loaded
+worker (1.123 / 1.145 in the #334 section), so contention did not inflate
+the figure. The as-found `madvise` setting gives the same slope as `never`
+because the program does not call `madvise`: `thp_fault_alloc` stayed at its
+earlier count over that pass. The absolute cost is lower than on the worker,
+0.25 us per defect at 1e5 cells and 0.55 us at 4.7e7 (the worker: 0.30 to 0.35
+and 1.0 to 1.1).
+
+Microseconds per defect, mean of three passes:
+
+| Cells | Defects per sample | THP never | THP always | Peak MiB (never / always) |
+|---|---|---|---|---|
+| 1.0e5 | 2.19e4 | 0.2514 | 0.2514 | 4 / 4 |
+| 1.0e6 | 1.88e5 | 0.2876 | 0.2877 | 12 / 12 |
+| 1.0e7 | 1.54e6 | 0.3681 | 0.3355 | 103 / 103 |
+| 2.0e7 | 4.85e6 | 0.4584 | 0.4029 | 325 / 329 |
+| 4.7e7 | 1.32e7 | 0.5485 | 0.4718 | 624 / 625 |
+
+### Huge pages
+
+THP `always` against `never`, same code, same sweep: **the slope falls from
+1.122 to 1.098** (0.024), and the cost per defect at 4.7e7 cells by 14 %.
+Below 1e6 cells there is no difference (the arrays are too small to get a
+huge page). Peak memory is unchanged (4.7e7 cells: 624 against 625 MiB).
+`thp_fault_alloc` rose by 3 893 in the first `always` pass and not at all
+under `never` or `madvise`, so the setting did take effect.
+
+**Bit-identical.** The defect fractions at breakdown (the 5-digit column of
+the sweep row) are equal between `never`, `always` and `madvise` in every
+pass and across all 7 passes, for all 5 sizes. That column is a mean over
+samples at five digits, not a per-event comparison; the setting changes
+only page sizes and the code path is the same, so equal results are expected,
+and the determinism tests are not touched because no code changed.
+
+The effect is an operating-system setting. It cannot be selected from the
+library (`madvise` would need `unsafe` or a dependency, as the prefetch did),
+and the consumer's host sets it. THP `always` alone does not bring the
+slope inside 1.00 +/- 0.05: 1.098 is 0.048 above the upper edge of 1.05.
+
+### Attribution, from `perf stat`
+
+Counters are per defect, summed over the samples of one size (defects =
+`cells x fraction x samples`), one `perf stat` run per event set so nothing
+is multiplexed. The lattice build is inside the counts. `perf` could count
+cycles, instructions and the events below on this KVM guest; the generic
+`cache-references` / `cache-misses`, `LLC-*`, `longest_lat_cache.*`,
+`mem_load_retired.l3_miss` and `cycle_activity.stalls_l3_miss` returned 0 or
+were refused, so **L3 misses were not measured**, and the DRAM-bound share is
+inferred (below). `cycle_activity.stalls_mem_any` is not defined on this
+PMU.
+
+THP `never`, counts per defect:
+
+| Event | 1e5 | 1e6 | 1e7 | 2e7 | 4.7e7 |
+|---|---|---|---|---|---|
+| cycles | 957 | 1085 | 1385 | 1727 | 2058 |
+| instructions | 2246 | 2213 | 2723 | 2781 | 2683 |
+| `dTLB-load-misses` (walks completed) | 0.008 | 0.024 | 4.12 | 6.67 | 8.02 |
+| `dtlb_load_misses.walk_active` (cycles) | 0.46 | 1.68 | 145 | 274 | 433 |
+| `cycle_activity.stalls_l2_miss` (cycles) | 1.3 | 67 | 147 | 396 | 738 |
+| `mem_load_retired.l1_miss` | 5.55 | 9.55 | 3.59 | 4.17 | 4.19 |
+| `mem_load_retired.l2_miss` | 0.016 | 1.23 | 2.22 | 3.11 | 3.48 |
+
+THP `always`:
+
+| Event | 1e5 | 1e6 | 1e7 | 2e7 | 4.7e7 |
+|---|---|---|---|---|---|
+| cycles | 958 | 1079 | 1277 | 1529 | 1783 |
+| `dTLB-load-misses` | 0.007 | 0.018 | 0.068 | 0.373 | 0.706 |
+| `dtlb_load_misses.walk_active` (cycles) | 0.44 | 1.20 | 4.9 | 18 | 45 |
+| `cycle_activity.stalls_l2_miss` (cycles) | 1.2 | 64 | 121 | 296 | 571 |
+
+(The `mem_load_retired.l1_miss` counts fall from 1e6 to 1e7 cells because the
+cell arrays leave L1/L2 and the work moves to the prefetcher, whose loads are
+not retired loads; read them as a shape, not as a miss rate.)
+
+Of the 1 101 cycles per defect added between 1e5 and 4.7e7 cells (THP
+`never`):
+
+- **TLB walks: 433 cycles (39 %)** of page-walk activity at 4.7e7 cells, from
+  0.46 at 1e5 cells; 8 walks per defect against 0.008. THP `always` removes
+  almost all of it (45 cycles left), and total cycles fall by 275, less than
+  the 388 walk cycles removed because a walk overlaps a data-cache stall.
+- **Cycles stalled with an L2 miss outstanding: 737 cycles (67 %)**, from
+  1.3. This overlaps the TLB share (a walk's own loads miss L2). After THP
+  `always` it is 570, and that is the part which stays: **about 570 of the
+  825 cycles that remain** (69 %) are cycles stalled on L2 misses, i.e. on L3
+  or DRAM. Whether those are L3 hits or DRAM was not resolved, because the L3
+  counters are not exposed on this guest. The working set (624 MiB peak) is
+  6 times the 105 MiB L3, so most are DRAM, but that is an inference.
+- **Union-find `find` chains and other work: the instruction count rises only
+  from 2246 to 2683 per defect (+20 %).** At the 1e5 cell rate (2.3
+  instructions per cycle) the extra 437 instructions are at most about 190
+  cycles, i.e. under a fifth of the growth. The rest of the growth is
+  waiting, not computing: instructions per cycle fall from 2.35 to 1.30 (THP
+  `never`), 1.45 with `always`. The counters cannot separate a `find` that
+  walks a longer chain from a first touch of the same size, because both end
+  in a load that misses; the 21x rise of the `find` cost between 1e5 and 4.7e7
+  cells seen with timing in the #260 section is therefore most likely a rise in
+  the miss latency paid on each chain step rather than in the number of steps
+  (an inference from the instruction count; chain length was not measured).
+
+What the study could not resolve: the L3-versus-DRAM split of the L2-stall
+share; the share of it that belongs to the union-find chain rather than the
+node map or the defect order (that needs a per-part `perf` on the #260
+`breakdown` replay, which was not run); and whether the prefetch distance,
+tuned on other hosts, is right for a Sapphire Rapids guest.
+
+### One size above 4.7e7 cells
+
+`1000 x 1000 x 100` = 1e8 cells (under the `u32::MAX - 1` cap), 2 samples
+each, 3.05e7 defects per sample: 21.87 s per sample under `never` (0.718 us
+per defect), 18.61 s under `always` (0.611 us per defect); peak 1 257 / 1 261
+MiB; same defect fraction (0.30452) in both. The local slope between 4.7e7 and
+1e8 cells is **1.32 (`never`) and 1.31 (`always`)**, not lower than the
+1.12 over the whole range. **The inference that the cost per defect flattens
+once the run is DRAM-bound is not supported**: it keeps rising, and faster. Two
+samples, one pass, so this is an indication, not a slope with an error bar.
+
+### aarch64
+
+`prfm` is emitted. The `arch` stage cross-compiled the library
+(`cargo build --release -p frenkel --lib --target aarch64-unknown-linux-gnu`)
+and disassembled it with `llvm-objdump`: **2 `prfm`** instructions in
+`libfrenkel`, against **2 `prefetcht0`** in the same library on x86_64. The
+x86_64 binary of the example has 16 `prefetcht0` (the figure of the #334
+section); the library is where `run_sample_on` lives, so the like-for-like
+count is 2 and 2. The `branches` `asm!` path is therefore not a no-op fallback
+on aarch64.
+
+**Not measured: the aarch64 slope.** No arm64 instance was available to the
+study, which ran on x86_64 instance types only.
+
+### Cost
+
+Five Spot runs (the capability probe, the three-shard group, the `arch` run) on
+`m7i.4xlarge` or `c7i.8xlarge`, 4 s + 600 s + 612 s + 212 s + 192 s of wall
+clock: about 0.5 instance-hours, far under the 24-hour bound. All instances
+were terminated at the end of each run.
+
+### Conclusion on clause (a)
+
+On a quiet dedicated host the slope is **1.122 +/- 0.001**, outside
+1.00 +/- 0.05 by 0.072, and **THP `always` lowers it to 1.098**, still 0.048
+outside. The growth in cost per defect is waiting on memory: about 39 % of it
+is page walks (removable by huge pages, an OS setting) and most of the rest is
+L2-miss stalls on L3 or DRAM; extra instructions explain under a fifth. The
+cost per defect does not flatten at 1e8 cells. **The clause stays open and its
+text is not edited**; it goes back to the operator with these numbers. No
+detector change is proposed on this evidence. The open choices are the
+operator's: keep the band and treat the remaining 0.048 as a memory-latency
+floor of this algorithm on this hardware, restate the clause (the operator has
+declined that twice), or fund the swap-table order, whose expected gain (about
+0.03) is smaller than what remains.
+
+### Reproducing this section
+
+```text
+# on a dedicated instance, one stage at a time, from a frenkel checkout
+sudo scripts/m10-study/run.sh timing
+sudo scripts/m10-study/run.sh perf
+sudo scripts/m10-study/run.sh big
+sudo scripts/m10-study/run.sh arch
+python3 -I docs/reports/data/m10-slope-study/slope.py     # slopes, per-defect cost, bit-identity
+python3 -I docs/reports/data/m10-slope-study/perf.py      # counts per defect
+```
