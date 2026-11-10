@@ -17,8 +17,9 @@ use frenkel::kinetics::{Drive, GenerationRate};
 use frenkel::lattice::NeighbourRule;
 use frenkel::parameter::{Parameter, Source};
 use frenkel::radiation::{
-    initial_defects, FieldYield, LayerDose, RadiationError, Yield, YIELD_UNIT,
+    initial_defects, sio2_e0, FieldYield, LayerDose, RadiationError, Yield, YIELD_UNIT,
 };
+use frenkel::stats::weibull::fit;
 use frenkel::testing::assert_f64_bits_identical_across_threads;
 
 const A3: f64 = common::A0 * common::A0 * common::A0;
@@ -177,4 +178,56 @@ fn bad_input_is_refused_with_a_typed_error_not_defaulted() {
         initial_defects(KIND, &l, 0.0),
         Err(RadiationError::FieldOutsideTable { .. })
     ));
+}
+
+/// Outputs against dose with the SiO2 preset (read pair density, Zebrev et
+/// al. 2017 hole-survival form; trapping efficiency `assumed`): the Weibull
+/// slope and the low-percentile time to breakdown of the run's time-to-
+/// breakdown sample, at zero and at two doses.
+#[test]
+fn sio2_preset_dose_sweep_shifts_time_to_breakdown_and_reports_slope_and_low_percentile() {
+    let lattice = common::lattice(8, 6);
+    let law = OneOverE::new(1.0, 1.0e9, 5.0e9);
+    let stress = ConstantStress(
+        Drive::new(300.0)
+            .with_field(1.0e9)
+            .with_current_density(1.0),
+    );
+    let lambda = law.rate(&stress.0);
+    let gamma = move |t: f64| lambda * t;
+    let base = Problem::new(lattice, NeighbourRule::Face, &law, &stress)
+        .unwrap()
+        .with_cumulative(&gamma);
+    let f_ot = Parameter::new(0.04, "1", Source::Assumed, None);
+    let y = Yield::sio2(&f_ot).unwrap();
+    let study = |dose: f64| {
+        let l: Vec<LayerDose> = (0..6)
+            .map(|_| LayerDose {
+                dose_gy: dose,
+                field: sio2_e0(),
+                yield_: Some(y.clone()),
+            })
+            .collect();
+        let input = initial_defects(KIND, &l, 0.0).unwrap();
+        let p = base.with_initial_defects(&input).unwrap();
+        let r = run(&p, 5, 0, 600).unwrap();
+        let t: Vec<f64> = r.iter().filter_map(|s| s.t_bd).collect();
+        assert_eq!(t.len(), r.len());
+        let f = fit(&t, &vec![false; t.len()]).unwrap();
+        (f.beta, f.distribution().quantile(0.01))
+    };
+    let (b0, q0) = study(0.0);
+    let (b1, q1) = study(1.0e6);
+    let (b2, q2) = study(4.0e6);
+    println!("dose 0, 1e6, 4e6 Gy: beta {b0:.3} {b1:.3} {b2:.3}; t(1%) {q0:.4e} {q1:.4e} {q2:.4e}");
+    assert!(q0 > q1 && q1 > q2, "the low percentile falls with dose");
+    assert!([b0, b1, b2].iter().all(|b| b.is_finite() && *b > 0.0));
+}
+
+#[test]
+fn sio2_preset_zero_dose_is_bit_identical_to_no_input() {
+    let f_ot = Parameter::new(0.04, "1", Source::Assumed, None);
+    let y = Yield::sio2(&f_ot).unwrap();
+    let l = layers(6, 0.0, Some(&y));
+    assert!(initial_defects(KIND, &l, 0.3).unwrap().is_empty());
 }

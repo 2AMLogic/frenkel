@@ -20,20 +20,41 @@
 //! fraction that removes part of the generated population. The density is
 //! linear in the dose, which is the form the radiation-induced leakage
 //! literature reports for the trap density (see
-//! `docs/literature/radiation-sio2.md`, where it is marked unread).
+//! `docs/literature/radiation-sio2.md`; Eq. 12 of Zebrev et al. 2017 is linear in dose before its dose-rate tunnel-anneal term).
 //!
-//! # No built-in yields
+//! # SiO2 preset and what is still the caller's
 //!
-//! **This module carries no SiO2 yield.** No source for the yield, its field
-//! dependence, its thickness dependence or the anneal fraction could be read
-//! when it was written (`docs/literature/radiation-sio2.md`), so there is no
-//! preset to default to. The caller supplies each yield as a
-//! [`crate::parameter::Parameter`], whose [`crate::parameter::Source`] says
-//! whether it is cited or `assumed`. A layer with a non-zero dose and no yield
-//! is refused with [`RadiationError::NoYield`] instead of being defaulted. No
-//! thickness dependence is applied: the density is per volume, so a thicker
-//! layer receives the same density at the same dose. A thickness dependence
-//! waits on a read source.
+//! [`Yield::sio2`] is a preset built from two read sources
+//! (`docs/literature/radiation-sio2.md`):
+//!
+//! * the pair generation density per unit dose, 8.1e12 pairs cm^-3 rad(SiO2)^-1
+//!   (Oldham and McLean 2003, from a pair creation energy of 17 +- 1 eV),
+//!   converted to SI as [`SIO2_PAIRS_PER_GY`];
+//! * the field dependence of the surviving hole fraction, the saturating form
+//!   `eta(E) = eta0 + (E/E0)/(1 + E/E0) (1 - eta0)` of Zebrev et al. 2017
+//!   (their Eq. 13), which rises with the field. Its constants (`eta0` = 0.05,
+//!   `E0` = 0.15 MV/cm) are that paper's **fit** to 400 to 500 nm isolation
+//!   oxides and are carried as such ([`sio2_eta0`], [`sio2_e0`]).
+//!
+//! The hole-trapping efficiency `F_ot` (the fraction of surviving holes that
+//! end up in deep traps) is a fit to each device in the same paper (0.02 to
+//! 0.09), so it has no preset: the caller passes it as a [`Parameter`] and
+//! its source says whether it is cited or `assumed`.
+//!
+//! **Thickness.** The trapped sheet density of the same paper (its Eq. 12) is
+//! proportional to the oxide thickness, which is the volume density used here
+//! times the thickness. The density is therefore thickness independent, and no
+//! thickness factor is applied.
+//!
+//! **Anneal.** The anneal fraction stays a caller input in `[0, 1]`. Oldham
+//! and McLean describe trapped-hole annealing as linear in log time with a
+//! complex dependence on time, temperature and field, and as partly
+//! compensation rather than removal, so they give no single fraction; none is
+//! built in.
+//!
+//! A material without a read yield has no preset. A layer with a non-zero
+//! dose and no yield is refused with [`RadiationError::NoYield`] instead of
+//! being defaulted.
 //!
 //! # Zero dose
 //!
@@ -51,10 +72,30 @@
 use std::fmt;
 
 use crate::initial_defects::{DefectKind, InitialDefects};
-use crate::parameter::Parameter;
+use crate::parameter::{Parameter, Source};
 
 /// The unit of a yield: generated traps per cubic metre per gray.
 pub const YIELD_UNIT: &str = "m^-3 Gy^-1";
+
+/// Electron-hole pairs generated per cubic metre per gray in SiO2:
+/// 8.1e12 pairs cm^-3 rad(SiO2)^-1 (Oldham and McLean, IEEE Trans. Nucl. Sci.
+/// 50(3), 483, 2003, from a pair creation energy of 17 +- 1 eV), with
+/// 1 Gy = 100 rad and 1 cm^-3 = 1e6 m^-3.
+pub const SIO2_PAIRS_PER_GY: f64 = 8.1e12 * 100.0 * 1.0e6;
+
+/// `eta0` of the SiO2 hole-survival fit, 0.05 (Zebrev et al., 2017, Eq. 13; a
+/// fit to 400 to 500 nm isolation oxides, not a measured constant).
+#[must_use]
+pub const fn sio2_eta0() -> f64 {
+    0.05
+}
+
+/// `E0` of the SiO2 hole-survival fit, 0.15 MV/cm = 1.5e7 V/m (same source and
+/// caveat as [`sio2_eta0`]).
+#[must_use]
+pub const fn sio2_e0() -> f64 {
+    1.5e7
+}
 
 /// A relative field dependence of the yield: a table of
 /// `(field in V/m, relative yield)` points, linearly interpolated.
@@ -63,7 +104,17 @@ pub const YIELD_UNIT: &str = "m^-3 Gy^-1";
 /// outside the table is refused, not extrapolated.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FieldYield {
-    points: Vec<(f64, f64)>,
+    shape: FieldShape,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum FieldShape {
+    Table(Vec<(f64, f64)>),
+    /// `eta0 + (E/E0)/(1 + E/E0) (1 - eta0)`.
+    Saturating {
+        eta0: f64,
+        e0: f64,
+    },
 }
 
 impl FieldYield {
@@ -81,7 +132,26 @@ impl FieldYield {
                 .all(|&(e, f)| e.is_finite() && f.is_finite() && f >= 0.0)
             && points.windows(2).all(|w| w[0].0 < w[1].0);
         if ok {
-            Ok(Self { points })
+            Ok(Self {
+                shape: FieldShape::Table(points),
+            })
+        } else {
+            Err(RadiationError::BadFieldTable)
+        }
+    }
+
+    /// The saturating hole-survival form of Zebrev et al. 2017, Eq. 13:
+    /// `eta0 + (E/E0)/(1 + E/E0) (1 - eta0)` (V/m).
+    ///
+    /// # Errors
+    ///
+    /// [`RadiationError::BadFieldTable`] unless `eta0` is in `[0, 1]` and
+    /// `e0` is finite and positive.
+    pub fn saturating(eta0: f64, e0: f64) -> Result<Self, RadiationError> {
+        if (0.0..=1.0).contains(&eta0) && e0.is_finite() && e0 > 0.0 {
+            Ok(Self {
+                shape: FieldShape::Saturating { eta0, e0 },
+            })
         } else {
             Err(RadiationError::BadFieldTable)
         }
@@ -92,17 +162,31 @@ impl FieldYield {
     /// # Errors
     ///
     /// [`RadiationError::FieldOutsideTable`] if `field` is not finite or lies
-    /// outside the table.
+    /// outside the table (a table only; the saturating form accepts any finite
+    /// non-negative field).
     pub fn at(&self, field: f64) -> Result<f64, RadiationError> {
-        let (lo, hi) = (self.points[0].0, self.points[self.points.len() - 1].0);
+        let points = match &self.shape {
+            FieldShape::Table(p) => p,
+            FieldShape::Saturating { eta0, e0 } => {
+                if !(field.is_finite() && field >= 0.0) {
+                    return Err(RadiationError::FieldOutsideTable {
+                        field,
+                        lo: 0.0,
+                        hi: f64::INFINITY,
+                    });
+                }
+                let x = field / e0;
+                return Ok(eta0 + x / (1.0 + x) * (1.0 - eta0));
+            }
+        };
+        let (lo, hi) = (points[0].0, points[points.len() - 1].0);
         if !(field.is_finite() && field >= lo && field <= hi) {
             return Err(RadiationError::FieldOutsideTable { field, lo, hi });
         }
-        let i = self
-            .points
+        let i = points
             .partition_point(|p| p.0 <= field)
-            .clamp(1, self.points.len() - 1);
-        let ((e0, f0), (e1, f1)) = (self.points[i - 1], self.points[i]);
+            .clamp(1, points.len() - 1);
+        let ((e0, f0), (e1, f1)) = (points[i - 1], points[i]);
         Ok(f0 + (f1 - f0) * (field - e0) / (e1 - e0))
     }
 }
@@ -130,6 +214,35 @@ impl Yield {
             per_gy,
             field: None,
         })
+    }
+
+    /// The SiO2 preset: the read pair generation density
+    /// ([`SIO2_PAIRS_PER_GY`]) times the caller's hole-trapping efficiency
+    /// `trapping` (a dimensionless [`Parameter`] in `[0, 1]`, unit `"1"`), with
+    /// the hole-survival field dependence of Zebrev et al. 2017 (Eq. 13). The
+    /// yield is `assumed` when `trapping` is, and formula-derived otherwise.
+    ///
+    /// # Errors
+    ///
+    /// [`RadiationError::BadYield`] if `trapping` is not in `[0, 1]` or its
+    /// unit is not `"1"`.
+    pub fn sio2(trapping: &Parameter) -> Result<Self, RadiationError> {
+        let f = trapping.value();
+        if trapping.unit() != "1" || !(0.0..=1.0).contains(&f) {
+            return Err(RadiationError::BadYield);
+        }
+        let field = FieldYield::saturating(sio2_eta0(), sio2_e0())?;
+        // A cited trapping efficiency gives a formula-derived yield; an
+        // assumed one keeps the yield assumed.
+        let source = match trapping.source() {
+            Source::Assumed => Source::Assumed,
+            _ => Source::Formula(
+                "docs/literature/radiation-sio2.md: pair generation density times trapping \
+                 efficiency (Zebrev et al. 2017, Eq. 12)",
+            ),
+        };
+        let per_gy = Parameter::new(SIO2_PAIRS_PER_GY * f, YIELD_UNIT, source, None);
+        Ok(Self::new(per_gy)?.with_field(field))
     }
 
     /// Adds a field dependence.
@@ -283,7 +396,6 @@ pub fn initial_defects(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parameter::Source;
 
     fn y(v: f64) -> Yield {
         Yield::new(Parameter::new(v, YIELD_UNIT, Source::Assumed, None)).unwrap()
@@ -295,6 +407,30 @@ mod tests {
         assert_eq!(density(10.0, 0.0, &y, 0.0).unwrap(), 2.0e21);
         assert_eq!(density(10.0, 0.0, &y, 0.25).unwrap(), 1.5e21);
         assert_eq!(density(10.0, 0.0, &y, 1.0).unwrap(), 0.0);
+    }
+
+    #[test]
+    fn sio2_preset_follows_the_read_pair_density_and_rises_with_field() {
+        let f_ot = Parameter::new(0.04, "1", Source::Assumed, None);
+        let y = Yield::sio2(&f_ot).unwrap();
+        // 8.1e12 cm^-3 rad^-1 = 8.1e20 m^-3 Gy^-1 pairs.
+        assert!((SIO2_PAIRS_PER_GY / 8.1e20 - 1.0).abs() < 1e-12);
+        assert_eq!(y.per_gy().source(), Source::Assumed);
+        let lo = density(1.0, 1.0e6, &y, 0.0).unwrap();
+        let hi = density(1.0, 1.0e8, &y, 0.0).unwrap();
+        assert!(hi > lo);
+        // At E = E0 the hole fraction is eta0 + (1 - eta0) / 2.
+        let at_e0 = density(1.0, sio2_e0(), &y, 0.0).unwrap();
+        let want = SIO2_PAIRS_PER_GY * 0.04 * (0.05 + 0.95 / 2.0);
+        assert!((at_e0 / want - 1.0).abs() < 1e-12);
+        // Zero field leaves eta0; a negative field is refused.
+        let zero = density(1.0, 0.0, &y, 0.0).unwrap();
+        assert!((zero / (SIO2_PAIRS_PER_GY * 0.04 * 0.05) - 1.0).abs() < 1e-12);
+        assert!(density(1.0, -1.0, &y, 0.0).is_err());
+        assert_eq!(
+            Yield::sio2(&Parameter::new(1.5, "1", Source::Assumed, None)),
+            Err(RadiationError::BadYield)
+        );
     }
 
     #[test]
