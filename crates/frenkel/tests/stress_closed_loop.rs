@@ -309,7 +309,16 @@ fn stopping_at_the_crossing_spares_the_rest_of_the_pulse() {
         // A delay longer than the rest of the pulse leaves the pulse whole.
         assert_eq!(delayed.pulses, full.pulses);
         assert_eq!(delayed.schedule, full.schedule);
+        // An uncut run keeps its events whole; a cut run keeps only those
+        // up to the end of stress, crossing event included at `delay = 0`.
+        assert_eq!(delayed.events, full.events);
+        assert!(stopped
+            .events
+            .iter()
+            .all(|e| e.time <= stopped.end_of_stress));
         let t_cross = full.crossing_time.unwrap();
+        assert_eq!(stopped.crossing_time, Some(t_cross));
+        assert_eq!(stopped.events.last().map(|e| e.time), Some(t_cross));
         let last = *full.pulses.last().unwrap();
         let spared = last.on_end - t_cross;
         // The threshold is crossed by the breakdown itself here.
