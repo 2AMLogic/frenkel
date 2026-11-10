@@ -810,6 +810,26 @@ impl StackIv {
         self.point(&prep, v_c)
     }
 
+    /// The read-bias resistance `R_read = V_read / |I_tot(V_read)|` of
+    /// `state`, in ohm, with `V_read` the voltage across the stack and the
+    /// spot ([`Self::at_stack_voltage`]; no series resistance is applied).
+    ///
+    /// The same quantity for an intact, a stressed (defects, no spot) and a
+    /// broken-down (defects and spot) state, so the three compare directly.
+    /// An intact film with no mechanism carrying current gives `+inf`.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::InvalidVoltage`] for a `v_read` that is not finite and
+    /// nonzero; otherwise as [`Self::at_stack_voltage`].
+    pub fn read_resistance(&self, state: &StackState<'_>, v_read: f64) -> Result<f64, StackError> {
+        if !v_read.is_finite() || v_read == 0.0 {
+            return Err(StackError::InvalidVoltage(v_read));
+        }
+        let i = self.at_stack_voltage(state, v_read)?.i_total;
+        Ok(v_read.abs() / i.abs())
+    }
+
     /// Bisection on `f` built from [`Self::point`]. A model error inside `f`
     /// is stored (first one wins), `NaN` is handed to the root finder, and
     /// the stored error is returned instead of the generic

@@ -587,12 +587,14 @@ here.
    low-bias dip was measured: the jump at `V = 0` is gone, a dip at higher
    bias survives and is documented (section 2.4).
 2. Double counting between PF and TAT in a defect-containing column (section 4).
+   **Restated in #360:** not measured; needs a read source that separates the
+   two channels in one film (`docs/validation/conduction-leakage.md`).
 3. The QPC logistic-transmission form and the `sinh` form: **settled in
    #37**. They do not coincide; `sinh` is the deep-tunnelling limit of the
    logistic form (section 3.1), so #16 implements the logistic form and tests
    the `sinh` limit. Still open: whether the paper gives a better criterion for
    the QPC/ohmic cut-off than a conductance threshold (section 3.2). Decided in
-   #16.
+   #16. **Restated in #360:** no such paper has been read.
 4. Interface from M1: how to read the defect set at an arbitrary time
    (section 5). Needs agreement when #5 lands.
    **Resolved in #18:** the defect set at a time is a prefix of the insertion
@@ -601,7 +603,9 @@ here.
    item 1).
 5. Whether WKB is accurate enough for the thinnest stacks of interest, or the
    exact transfer-matrix result is needed for the DT channel (section 2.2).
-   The verification plan measures it.
+   The verification plan measures it. **Closed in #360 for a 3 nm one-mass
+   barrier:** WKB is within a factor 3.94 of the exact Airy transmission
+   (prefactor only). Thinner and multilayer stacks are not measured.
 6. Sign and direction conventions for negative bias (section 1): fixed at the
    stack-I–V level (#18).
    **Resolved in #18:** the terminal current is positive for `V > 0` and
