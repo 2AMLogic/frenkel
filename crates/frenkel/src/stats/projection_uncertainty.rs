@@ -1,11 +1,11 @@
 //! Declared parameter uncertainty in a lifetime projection (M11, issue #405,
 //! part of #402).
 //!
-//! [`projection`] gives a delta-method interval of the **fit** (sampling
+//! [`super::projection`] gives a delta-method interval of the **fit** (sampling
 //! uncertainty) and treats the temperature factor `τ` and the target fraction
 //! `F` as exact. This module leaves that output untouched and adds, beside it,
 //! the effect of a declared uncertainty on `τ` and on `F` (through
-//! `c = -ln(1 - F) / ρ`), using the propagation primitive of [`uncertainty`]
+//! `c = -ln(1 - F) / ρ`), using the propagation primitive of [`super::uncertainty`]
 //! (one row type, designed once: `docs/design/m11-parameter-uncertainty.md`).
 //!
 //! # The function propagated
@@ -16,7 +16,7 @@
 //! t_F = τ · exp(a_u) · c^(1/β),      c = -ln(1 - F) / ρ
 //! ```
 //!
-//! (the module documentation of [`projection`] derives it). `ln t_F` is
+//! (the module documentation of [`super::projection`] derives it). `ln t_F` is
 //! linear in `ln τ` (sensitivity exactly 1), so a standard uncertainty `σ_τ`
 //! on `τ` gives a standard deviation `σ_τ / τ` of `ln t_F`. The sensitivity to
 //! `F` is `∂ln t_F/∂F = 1 / (β (1 - F) ln(1/(1 - F)))` (**derived**), checked
@@ -25,11 +25,11 @@
 //! # Three intervals, and what is not merged
 //!
 //! The sampling variance is the fit interval's, recovered from its width,
-//! `((ln upper - ln lower) / 2 z)²` with [`projection::Z_95`]. The parameter
+//! `((ln upper - ln lower) / 2 z)²` with [`super::projection::Z_95`]. The parameter
 //! interval uses the parameter variance alone, and the combined interval
 //! their sum (independent: [`INDEPENDENCE`]). Each is `t_F exp(±z sd)` with
 //! the same `z`. The spread across rate laws (the statement of
-//! [`projection::Statement`]) is **not** parameter uncertainty: it is carried
+//! [`super::projection::Statement`]) is **not** parameter uncertainty: it is carried
 //! through unchanged and rendered as its own line.
 //!
 //! When nothing is declared the parameter interval is `None`, the combined
@@ -113,7 +113,7 @@ pub struct LawUncertainty {
     pub law: Law,
     /// The projected life (the fit's own value).
     pub life: f64,
-    /// The 95 % interval of the fit (sampling), as in [`projection`].
+    /// The 95 % interval of the fit (sampling), as in [`super::projection`].
     pub fit_interval: Interval,
     /// The 95 % interval from the declared parameters alone; `None` when no
     /// input has a positive uncertainty.

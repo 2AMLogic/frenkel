@@ -1,7 +1,7 @@
 //! Declared parameter uncertainty in a voltage rating (M11, issue #405, part
 //! of #402).
 //!
-//! [`rating::rate`] finds the largest bias for a budget given a [`Reference`]
+//! [`crate::rating::rate`] finds the largest bias for a budget given a [`Reference`]
 //! whose fraction is an input without stated uncertainty. This module leaves
 //! that output untouched and adds, beside each found rating, the effect of a
 //! declared uncertainty on the reference fraction `F_ref` and, for the power
@@ -12,14 +12,14 @@
 //!
 //! # The functions propagated
 //!
-//! - **`F_ref`, every law**: `V(F_ref)` is the peak bias [`rating::rate`]
+//! - **`F_ref`, every law**: `V(F_ref)` is the peak bias [`crate::rating::rate`]
 //!   returns with the reference fraction replaced. It is differentiated by
 //!   the primitive's central difference, so it needs no per-law derivation;
-//!   the bisection tolerance ([`rating::LN_SCALE_TOL`]) bounds the noise.
+//!   the bisection tolerance ([`crate::rating::LN_SCALE_TOL`]) bounds the noise.
 //! - **`n`, power law, constant held budget**: the law is `λ = λ_ref (V/V_ref)^n`
 //!   and damage adds linearly, so a held bias `V` for `t` reaches the failure
 //!   damage when `(V/V_ref)^n λ(V_ref) t = λ(V_ref) t_ref Q`, with
-//!   `Q = ` [`rating::failure_damage_ratio`] (**derived**):
+//!   `Q = ` [`crate::rating::failure_damage_ratio`] (**derived**):
 //!
 //!   ```text
 //!   ln V = ln V_ref + (ln t_ref + ln Q - ln t) / n
@@ -28,7 +28,7 @@
 //!   so `∂ln V/∂n = -ln(V/V_ref) / n`, and the parameter standard deviation of
 //!   `ln V` from `σ_n` alone is `σ_n |ln(V/V_ref)| / n`. For this law the
 //!   function above, with both `F_ref` and `n`, is evaluated in closed form
-//!   (its nominal value is checked against [`rating::rate`]).
+//!   (its nominal value is checked against [`crate::rating::rate`]).
 //!
 //! The other laws' acceleration parameters are fixed inside the anchored laws
 //! ([`crate::comparison::AnchoredLaws`]) and are not inputs here. A declared
