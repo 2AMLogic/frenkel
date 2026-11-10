@@ -31,14 +31,31 @@ A number is a bare value or `{ value = ..., uncertainty = ... }`.
 | `[weibull].samples` | array of positive numbers | Your data, in the unit of `quantity`. |
 | `[weibull].censored` | array of booleans, same length | `true`: stopped before breakdown. Default none. |
 | `[weibull].quantity` | `t_BD` (s, default), `Q_BD` (C/m^2), `N_BD` (m^-3) | What `samples` are. |
-| `[low_tail].time` | number, s, > 0 | Time at which the failure probability is wanted. |
+| `[low_tail].method` | `weibull-analytic` (default), `multilevel-splitting` | The route (#352, #353). |
+| `[low_tail].time` | number, s, > 0 | `weibull-analytic`, required: time at which the failure probability is wanted. |
 | `[low_tail].area_ratio` | number, > 0, default 1 | `A2/A1`, the device area over the area of the fitted samples (weakest-link scaling). |
 | `[low_tail].thickness` | number, m, > 0, optional | Oxide thickness; only selects the regime warnings. |
 | `[low_tail].layers` | integer, >= 1, optional | Stack layer count; only selects the regime warnings. |
+| `[low_tail].seed` | integer, 0 to 2^63-1 | `multilevel-splitting`, required: random seed. |
+| `[low_tail].defects` | integer, 1 to the cell count | `multilevel-splitting`, required: `k`; the probability is of breakdown within the first `k` defects. |
+| `[low_tail].roots` | integer, >= 2, default 40 | `multilevel-splitting`: independent replicates; the interval comes from their spread. |
+| `[low_tail].particles` | integer, >= 1, default 1000 | `multilevel-splitting`: trajectories per level per replicate. |
+| `[low_tail].levels` | array of integers, optional | `multilevel-splitting`: extent thresholds of the intermediate levels, strictly increasing in `2 .. nz`. Default every extent `2 .. nz`. Empty: one level, which is brute force. |
 
 `[low_tail]` (#352) extrapolates the fit of your own data, so it needs
 `[weibull]` with `samples` and `quantity = "t_BD"` (the default); anything else
 is refused. Method: `docs/weibull-statistics.md`, section 7.
+
+`[low_tail]` with `method = "multilevel-splitting"` (#353) estimates, by
+`frenkel::percolation::splitting`, the probability that the `[lattice]` has
+broken down within its first `defects` defects, at probabilities far below what
+`[percolation]` can sample (validated to 1e-7, `docs/validation/splitting.md`).
+It needs `[lattice]` and takes no `[weibull]`; `time`, `area_ratio`,
+`thickness` and `layers` do not apply to it, and the splitting keys do not
+apply to `weibull-analytic`. It works in defects, not time: the mapping from
+time or stress to `k` is the caller's (through the rate law). It can be
+combined with `[percolation]` (one `[lattice]` serves both). Example:
+`examples/low_tail_splitting.toml`.
 
 `[lattice]` goes together with `[percolation]` or `[integrator]`. A
 `[weibull]` without `samples` fits the `N_BD` of the percolation run; with
@@ -317,18 +334,19 @@ typed is not a calibration the library can vouch for. `out_of_range` lists
 each quantity the library found outside the law's validated range in any
 sample, once, as the library's message.
 
-`summary.json` has a `low_tail` block when `[low_tail]` ran (#352), the one
-shape every low-percentile route reports:
+`summary.json` has a `low_tail` block when `[low_tail]` ran (#352, #353), the
+one shape every low-percentile route reports:
 
 | Key | Meaning |
 |---|---|
-| `time`, `area_ratio` | The question, as run (`area_ratio` 1 when omitted). |
-| `probability` | Failure probability `F(time, A2)`, in `[0, 1]`. |
-| `interval_95` | `{lower, upper}`: the 95 % profile-likelihood interval on `probability`. |
-| `method` | `weibull-analytic` for this route. |
-| `effective_samples` | Samples behind the estimate: the fit's `n` (censored included). |
-| `extrapolated` | `true` when `probability < 1/n`: the value rests on the Weibull form alone. |
-| `warnings` | Array of `{code, message}`; empty when none apply. Codes: `thin-oxide`, `thick-oxide`, `multilayer-stack`, `beta-below-measured`, `beta-above-measured`. |
+| `time`, `area_ratio` | `weibull-analytic` only: the question, as run (`area_ratio` 1 when omitted). Absent for splitting. |
+| `defects`, `roots`, `particles` | `multilevel-splitting` only: `k` and the effort, as run. Absent for the analytic route. |
+| `probability` | Failure probability, in `[0, 1]`: `F(time, A2)`, or `P(N_BD <= defects)`. |
+| `interval_95` | `{lower, upper}`: the 95 % profile-likelihood interval (analytic), or the normal interval of the mean of the replicates (splitting). When no replicate reaches breakdown it is `[0, 1]`: no information. |
+| `method` | `weibull-analytic` or `multilevel-splitting`. |
+| `effective_samples` | Analytic: the fit's `n` (censored included). Splitting: `p (1 - p) / se^2`, the size of the plain binomial sample with the same standard error. |
+| `extrapolated` | Analytic: `true` when `probability < 1/n`, the value rests on the Weibull form alone. Splitting: `true` when some level of some replicate kept fewer than 5 survivors, the target lies beyond the support of the levels. |
+| `warnings` | Array of `{code, message}`; empty when none apply. Codes: `thin-oxide`, `thick-oxide`, `multilayer-stack`, `beta-below-measured`, `beta-above-measured`, `sparse-levels` (splitting). |
 
 `summary.json` carries no per-sample values, so no `t_BD`: a sample that
 never breaks down shows there only as the gap between `broken_down` and
@@ -423,6 +441,73 @@ identical on 1, 2 and 8 threads (`frenkel::testing::on_threads`, and
 `assert_identical_across_threads` for the integrator) and equal to the
 library's `N_BD`, `t_BD` and `Q_BD` bit for bit. The Weibull fit draws no random numbers; its
 `beta` and `eta` are checked equal to `stats::weibull::fit` by `f64::to_bits`.
+
+## Sweep (#364)
+
+`frenkel-cli sweep <sweep.toml> -o DIR [--threads N]` runs a grid of inputs and
+records what produced each result. `frenkel-cli sweep --from-manifest
+DIR/manifest.json -o NEW_DIR [--threads N]` replays a finished sweep.
+
+- **Sweep file.** `schema_version = 1`, `base = "input.toml"` (relative to the
+  sweep file) and axes as `[[axis]] key = "stress.voltage"; values = [...]`.
+  `key` is a dotted path into the base input; the value replaces the one
+  there, or creates it if absent. A path that crosses a non-table is refused,
+  naming the key. The grid is the Cartesian product in declared axis order,
+  last axis fastest; a seed is just an axis (`percolation.seed`). With no
+  axis the grid is the base alone. Rejected: zip or derived axes and a second
+  input format (new optional keys can add them later).
+- **Run id.** The first 12 hex digits of the SHA-256 of the resolved input
+  text (the base with the axis values applied, written by `toml`, whose key
+  order is deterministic here). Content-addressed, so it is stable when axes
+  are reordered or values added; the manifest also records the grid `index`.
+  Two grid points with the same input are refused. Rejected: the grid index
+  as the id (it changes when the grid does).
+- **Execution.** Runs go one after another, each through
+  `run_text_threads(resolved_text, threads)`, the path of `run`, so a run is
+  bit-identical alone or in a sweep and on any thread count. Rejected:
+  running grid points concurrently (a second level of parallelism; the
+  per-run result does not depend on it).
+- **Outputs.** `DIR/runs/<id>/summary.json` and `samples.csv` (absent for a
+  run with no per-sample rows), written by `write_report`.
+- **Manifest.** `DIR/manifest.json`, `manifest_version = 1`: `engine`
+  (`version`, and `commit` embedded by `build.rs` from `git rev-parse HEAD`,
+  else `FRENKEL_COMMIT`, else `unknown`), `sweep_hash` (SHA-256 of the base and
+  the axes), `threads` (as passed, else `null`), `axis_keys`, and per run `id`,
+  `index`, `axes`, `input_hash`, the resolved `input` inline, `seeds` (`seed`,
+  `first_sample`, `samples` of `percolation`, `integrator` and `stack_mc`),
+  `status` (`ok` or `failed`, with `error`), `output_hashes` (SHA-256 of each
+  output file), `wall_s` and `cpu_s`. Timings and `threads` appear only here,
+  never in a run's outputs, so the output hashes do not depend on the thread
+  count or the machine. `cpu_s` is the process CPU time (user plus system,
+  all threads) around the run, read from `/proc/self/stat`: the crate forbids
+  `unsafe`, so there is no syscall wrapper, and off Linux it is `null`.
+  Rejected: a CPU-time crate (one more dependency for a diagnostic number).
+- **Resume.** The manifest is written atomically (temporary file and rename)
+  after every run. Rerunning into an existing `DIR` with a different
+  `sweep_hash` is refused, naming both hashes. Otherwise a run is skipped only
+  when its entry is `ok`, its `input_hash` matches and the files on disk hash
+  to the recorded `output_hashes`; anything else, a failed run included, is
+  recomputed. Rejected: trusting that the files exist (a torn write passes).
+- **Failures.** A run the CLI refuses or that errors is recorded as `failed`
+  with the message, the sweep goes on, and the command exits non-zero at the
+  end.
+- **Replay.** `--from-manifest` runs every recorded `input` into a new
+  directory (one that already holds a manifest is refused, since a resume
+  would skip the very runs being checked), compares each output hash and
+  status with the manifest, prints each difference and exits non-zero if any.
+  A replay at a different engine commit is allowed: a difference is then the
+  finding.
+- **Collected table.** `DIR/results.csv` and `results.json`: columns `id`,
+  `index`, the axis keys, then every scalar leaf (number, bool, string) of
+  each run's `summary.json` under its dotted path, keys sorted within a
+  summary; arrays are not flattened. Columns are the union over runs in
+  first-seen order. An absent cell is empty in CSV and `null` in JSON, and a
+  failed run has only its id, index and axes. A summary leaf with the name of
+  an axis column is skipped (the axis column wins). Floats are
+  shortest-round-trip, as in "Output" above (`{:e}` in the CSV). The files
+  are rewritten after every run from the run directories, so a resumed sweep
+  gives the same table as an uninterrupted one. Rejected: appending rows (a
+  resume would duplicate or reorder them).
 
 ## Python bindings (#281)
 

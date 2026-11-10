@@ -12,7 +12,10 @@ publish.workspace = true
 frenkel = { path = "../frenkel" }
 rayon.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# float_roundtrip: the sweep table reads summary.json back and must keep
+# every bit of each float.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sha2.workspace = true
 toml.workspace = true
 
 [dev-dependencies]

@@ -492,6 +492,45 @@ Two ways the limiting current enters, which must not be confused:
    resistance and a slower, smaller growth. This is the trend the model
    predicts; verifying it against a published trend is #33.
 
+### Capacitive discharge through a growing spot (#371)
+
+With a capacitance `C` on the electrode (series `R`, `L`, charged to `V0`),
+the spot is the loop's load, `R_spot = 1 / G_BD`, and the loop is the
+textbook series RLC of `frenkel::stress::capacitive` with `R_t = R + 1 /
+G_BD` [textbook]. `ln G_BD` and the capacitor state (`v`, `i`, and the
+energy accumulators) are advanced together in one RK4 step, so `R_t` follows
+`G_BD` inside every stage; the growth law is section 4's, with `V_spot = i /
+G_BD` and `T_spot` from the lumped heating at `|V_spot|` and `|i|`. There is
+no second growth law (`compliance::discharge`). Wrapping
+`growth::simulate_with` was not used: its `circuit(G_BD)` closure is
+stateless, so the capacitor state would sit outside the RK4 stages.
+
+*Which limit governs.* Growth changes `G_BD` on `1 / alpha`. The current
+limit is the series resistance `R` (ceiling `V0 / R`); it acts once the spot
+resistance has fallen to about `R`, after which `C` discharges with `tau_C =
+R C`. If `R C alpha < 1` the capacitor is drained first and the stored energy
+sets where growth stops; if `R C alpha > 1` the capacitor is an ideal source
+over the growth time and the series resistance governs
+(`compliance::governing_limit`, with `alpha` at the start of the run). The
+threshold 1 is an order-of-magnitude statement of this argument, not a fitted
+value, and the argument is this model's own.
+
+*Assumed, and what is not claimed.*
+
+- The spot is ohmic for the whole run (M4's QPC branch is not consulted) and
+  there is no parallel leakage; `R_spot,final = 1 / G_BD` at the stop of
+  section 4.
+- The growth law is evaluated at `|V_spot|`, so a ringing loop keeps growing
+  the spot in both polarities.
+- `C`, `R`, `L` and `V0` are `assumed` (`docs/literature/m5-compliance-trend.md`,
+  "Model inputs: fixed by sources and assumed (#366)"). No source read gives a
+  magnitude for the final resistance against the stored energy, so every
+  result is labelled "model prediction" (`compliance::MODEL_PREDICTION`); only
+  the direction (more stored energy, harder breakdown) is published (Tomita
+  1999).
+- RK4 is explicit: the step must resolve `L / R_t` at the start (high spot
+  resistance) and `R_t C` at the end; a bad step shows in the energy residual.
+
 ## 5. Coupling to M4 and M3
 
 Written as required inputs and outputs. M4's types (#11, #13) are not fixed, so
@@ -597,6 +636,7 @@ measurements, never from simulator output.
 | Thermal conductivity effect | At matched thickness and voltage, the film with `kappa` about 1 W/m K grows faster than the one with about 30 W/m K, and two films of similar `kappa` and thickness give nearly the same rate (Palumbo et al. 2014, Fig. 4 trend; no digitised numbers from the figure) | `thermal.rs`: `spherical_model_reproduces_palumbo_eq6`, `lower_kappa_runs_hotter`; through the chain to `alpha`: `tests/m5_published_trends.rs` `lower_film_conductivity_grows_faster_and_equal_conductivity_grows_equally` |
 | Compliance | Saturation current equals `G_S V` as `G_BD` grows without limit; with the stop criterion, a lower compliance current gives a higher `R_spot,final`. This second trend is the model's own; #33 found a published direction and no gate-oxide magnitude (`docs/literature/m5-compliance-trend.md`) | `tests/compliance.rs`: `series_resistor_final_resistance_matches_ohms_law`, `current_clamp_final_resistance_is_v_spot_over_i_c`, the two trend tests; `tests/m5_published_trends.rs`: `clamped_trajectory_carries_the_clamp_current_at_every_sample`, `lower_compliance_gives_higher_final_resistance_as_published` (direction found in `docs/literature/m5-compliance-trend.md`) |
 | Regime | Residual time grows as stress voltage falls, and a single rule covers all regimes (Suñé and Wu 2005). Progressive growth only below the runaway current and melting temperature, flagged otherwise (Palumbo et al. 2014) | `growth.rs`: `residual_time_to_failure_grows_as_stress_voltage_falls`, `classifier_separates_the_three_regimes`, `low_voltage_stays_soft_with_the_same_rule`; through M4's circuit: `tests/m5_published_trends.rs` `residual_time_rises_as_voltage_falls_through_the_m4_circuit`, `sweep_is_bit_identical_on_1_2_and_8_threads` |
+| Capacitive discharge through the spot | A spot at fixed resistance reproduces the series RC / RLC closed forms; delivered plus series energy equals the stored-energy change; a large `C` behind a tight series limit follows Eq. M's ideal source, a small `C` is drained before the spot grows (`R C alpha` against 1); `C -> 0` gives no growth, `C -> infinity` the ideal source. No published magnitude, so these are checks of the model, not of data | `tests/compliance_capacitive.rs`: `fixed_spot_reproduces_the_rc_closed_form`, `fixed_spot_reproduces_the_underdamped_rlc_closed_form`, `delivered_energy_equals_the_stored_energy_change`, `the_current_limit_governs_a_large_capacitance_behind_a_tight_limit`, `the_stored_energy_governs_a_small_capacitance_behind_a_loose_limit`, `each_limit_governs_in_its_own_regime_both_ways_round`, `vanishing_capacitance_recovers_no_growth`, `growing_capacitance_converges_to_the_ideal_source`, `a_capacitance_sweep_is_bit_identical_on_1_2_and_8_threads` |
 | Low-power limit | No growth when `P` is zero | `growth.rs`: `no_power_no_growth`; `tests/compliance.rs`: `lower_clamp_current_gives_higher_final_resistance` (2 uA, stop at index 0) |
 | Validity | The model flags `a` approaching `t_ox`, `T_spot` approaching melting, and `I_BD` above the runaway level | `growth.rs`: `flags_fire_at_the_caller_set_limits`; `thermal.rs`: `thin_filament_flag` |
 

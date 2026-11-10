@@ -151,6 +151,96 @@ fn low_tail_example_matches_the_library() {
 }
 
 #[test]
+fn low_tail_splitting_example_matches_the_library() {
+    use frenkel::percolation::splitting::{estimate, SplittingConfig};
+    // Fewer particles than the committed example, for test time; the keys
+    // are the same.
+    let text = example("low_tail_splitting.toml").replace("20000", "500");
+    let report = run_text(&text).unwrap();
+    let a0 = Parameter::new(1.0e-9, "m", Source::Assumed, None);
+    let area = Parameter::new(6.4e-17, "m^2", Source::Assumed, None);
+    let t_ox = Parameter::new(4.0e-9, "m", Source::Assumed, None);
+    let lattice = Lattice::from_parameters(a0, area, t_ox).unwrap();
+    let config = SplittingConfig {
+        defects: 4,
+        roots: 40,
+        particles: 500,
+        levels: SplittingConfig::default_levels(&lattice),
+    };
+    let lt = estimate(&lattice, NeighbourRule::Face, 11, &config).unwrap();
+    let s = report.summary.low_tail.as_ref().unwrap();
+    assert_eq!(s.probability.to_bits(), lt.probability.to_bits());
+    assert_eq!(s.interval_95.lower.to_bits(), lt.interval.lower.to_bits());
+    assert_eq!(s.interval_95.upper.to_bits(), lt.interval.upper.to_bits());
+    assert_eq!(
+        s.effective_samples.to_bits(),
+        lt.effective_samples.to_bits()
+    );
+    assert_eq!(s.method, "multilevel-splitting");
+    assert_eq!(
+        (s.defects, s.roots, s.particles),
+        (Some(4), Some(40), Some(500))
+    );
+    assert!(s.time.is_none() && s.area_ratio.is_none());
+
+    let dir = tmp("low-tail-splitting");
+    write_report(&report, &dir).unwrap();
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("summary.json")).unwrap()).unwrap();
+    let l = &json["low_tail"];
+    for key in [
+        "probability",
+        "interval_95",
+        "method",
+        "effective_samples",
+        "extrapolated",
+        "warnings",
+        "defects",
+        "roots",
+        "particles",
+    ] {
+        assert!(!l[key].is_null(), "summary.json low_tail.{key}");
+    }
+    assert!(l["time"].is_null() && l["area_ratio"].is_null());
+    let _ = std::fs::remove_dir_all(dir);
+
+    // Bit-identical on 1, 2 and 8 threads, through the CLI front end.
+    let bits = assert_identical_across_threads(&DEFAULT_THREAD_COUNTS, || {
+        let r = run_text(&text).unwrap();
+        let s = r.summary.low_tail.unwrap();
+        (s.probability.to_bits(), s.interval_95.upper.to_bits())
+    });
+    assert_eq!(bits.0, lt.probability.to_bits());
+}
+
+#[test]
+fn low_tail_splitting_input_errors() {
+    let base = example("low_tail_splitting.toml");
+    let e = err(&base.replace("defects = 4 ", "#"));
+    assert!(e.contains("low_tail.defects"), "{e}");
+    let e = err(&base.replace(
+        "seed = 11",
+        "time = 1.0
+seed = 11",
+    ));
+    assert!(e.contains("low_tail.time"), "{e}");
+    let e = err(&base.replace("roots = 40 ", "roots = 1 #"));
+    assert!(e.contains("roots"), "{e}");
+    let e = err(&base.replace("particles = 20000 ", "levels = [3, 2] #"));
+    assert!(e.contains("levels"), "{e}");
+    // The splitting keys do not apply to the analytic route.
+    let e = err(
+        "schema_version = 1\n[weibull]\nsamples=[1.0,2.0,3.0]\n[low_tail]\ntime=1.0\ndefects=3\n",
+    );
+    assert!(e.contains("low_tail.defects"), "{e}");
+    // No [lattice]: the section cannot run.
+    let e = err(
+        "schema_version = 1\n[low_tail]\nmethod = \"multilevel-splitting\"\nseed=1\ndefects=3\n",
+    );
+    assert!(e.contains("go together") || e.contains("[lattice]"), "{e}");
+}
+
+#[test]
 fn low_tail_input_errors() {
     let base = "schema_version = 1\n[weibull]\nsamples=[1.0,2.0,3.0]\n";
     let e = err("schema_version = 1\n[weibull]\nsamples=[1.0,2.0]\n[low_tail]\ntime=-1.0\n");

@@ -178,13 +178,30 @@ pub struct WeibullSection {
     pub quantity: Option<Quantity>,
 }
 
-/// `[low_tail]`: failure probability of a small device at a stated time and
-/// area, from the `[weibull]` fit of the user's `t_BD` samples (M1, M11).
+/// The route of `[low_tail]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum LowTailMethod {
+    /// Weibull fit of the user's `t_BD` samples, extrapolated (#352).
+    #[serde(rename = "weibull-analytic")]
+    WeibullAnalytic,
+    /// Multilevel splitting on the percolation lattice (#353).
+    #[serde(rename = "multilevel-splitting")]
+    MultilevelSplitting,
+}
+
+/// `[low_tail]`: failure probability of a small device. With the default
+/// `method = "weibull-analytic"`, at a stated time and area from the
+/// `[weibull]` fit of the user's `t_BD` samples (M1, M11). With
+/// `method = "multilevel-splitting"`, the probability of breakdown within `k`
+/// defects on the `[lattice]`, by `frenkel::percolation::splitting`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LowTailSection {
-    /// Time `t > 0` (s) at which the probability is wanted.
-    pub time: f64,
+    /// Route. Default `weibull-analytic`.
+    pub method: Option<LowTailMethod>,
+    /// Time `t > 0` (s) at which the probability is wanted
+    /// (`weibull-analytic`: required).
+    pub time: Option<f64>,
     /// `A2/A1`: the device area over the area of the fitted samples.
     /// Default 1.
     pub area_ratio: Option<f64>,
@@ -192,6 +209,28 @@ pub struct LowTailSection {
     pub thickness: Option<f64>,
     /// Number of layers of the stack; only selects the regime warnings.
     pub layers: Option<u32>,
+    /// `multilevel-splitting`: random seed (a TOML integer, so at most
+    /// `2^63 - 1`). Required there.
+    pub seed: Option<u64>,
+    /// `multilevel-splitting`: `k`, the event is breakdown within the first
+    /// `k` defects. Required there.
+    pub defects: Option<u32>,
+    /// `multilevel-splitting`: independent replicates, at least 2. Default 40.
+    pub roots: Option<u32>,
+    /// `multilevel-splitting`: trajectories per level per replicate.
+    /// Default 1000.
+    pub particles: Option<u32>,
+    /// `multilevel-splitting`: extent thresholds of the intermediate levels,
+    /// strictly increasing in `2 .. nz`. Default: every extent `2 .. nz`.
+    pub levels: Option<Vec<u32>>,
+}
+
+impl LowTailSection {
+    /// The route, defaulted.
+    #[must_use]
+    pub fn method(&self) -> LowTailMethod {
+        self.method.unwrap_or(LowTailMethod::WeibullAnalytic)
+    }
 }
 
 /// A rate law of `frenkel::kinetics` (M2), as named by `rate_law.law`.
@@ -778,10 +817,11 @@ impl Input {
             && self.stack.is_none()
             && self.stack_mc.is_none()
             && self.circuit.is_none()
+            && self.low_tail.is_none()
         {
             return Err(CliError::Invalid(
                 "nothing to run: give [percolation], [integrator], [stack_mc], [weibull], \
-                 [circuit] and/or [stack]"
+                 [circuit], [stack] and/or [low_tail]"
                     .into(),
             ));
         }
@@ -792,8 +832,13 @@ impl Input {
                     .into(),
             ));
         }
-        let uses_lattice =
-            self.percolation.is_some() || self.integrator.is_some() || self.circuit.is_some();
+        let uses_lattice = self.percolation.is_some()
+            || self.integrator.is_some()
+            || self.circuit.is_some()
+            || self
+                .low_tail
+                .as_ref()
+                .is_some_and(|l| l.method() == LowTailMethod::MultilevelSplitting);
         if uses_lattice != self.lattice.is_some() {
             return Err(CliError::Invalid(
                 "[lattice] and [percolation] (or [integrator] or [circuit]) go together: \
@@ -886,6 +931,58 @@ impl Input {
     }
 
     fn validate_low_tail(&self, l: &LowTailSection) -> Result<(), CliError> {
+        match l.method() {
+            LowTailMethod::WeibullAnalytic => Self::validate_low_tail_analytic(self, l),
+            LowTailMethod::MultilevelSplitting => Self::validate_low_tail_splitting(self, l),
+        }
+    }
+
+    fn validate_low_tail_splitting(&self, l: &LowTailSection) -> Result<(), CliError> {
+        for (key, present) in [
+            ("time", l.time.is_some()),
+            ("area_ratio", l.area_ratio.is_some()),
+            ("thickness", l.thickness.is_some()),
+            ("layers", l.layers.is_some()),
+        ] {
+            if present {
+                return Err(CliError::Invalid(format!(
+                    "low_tail.{key} applies to method = \"weibull-analytic\" only: \
+                     multilevel-splitting works in defects on the [lattice]"
+                )));
+            }
+        }
+        if l.seed.is_none() || l.defects.is_none() {
+            return Err(CliError::Invalid(
+                "method = \"multilevel-splitting\" needs low_tail.seed and low_tail.defects".into(),
+            ));
+        }
+        if self.lattice.is_none() {
+            return Err(CliError::Invalid(
+                "method = \"multilevel-splitting\" needs [lattice]".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_low_tail_analytic(&self, l: &LowTailSection) -> Result<(), CliError> {
+        for (key, present) in [
+            ("seed", l.seed.is_some()),
+            ("defects", l.defects.is_some()),
+            ("roots", l.roots.is_some()),
+            ("particles", l.particles.is_some()),
+            ("levels", l.levels.is_some()),
+        ] {
+            if present {
+                return Err(CliError::Invalid(format!(
+                    "low_tail.{key} applies to method = \"multilevel-splitting\" only"
+                )));
+            }
+        }
+        let Some(time) = l.time else {
+            return Err(CliError::Invalid(
+                "method = \"weibull-analytic\" needs low_tail.time".into(),
+            ));
+        };
         let Some(w) = self.weibull.as_ref().filter(|w| w.samples.is_some()) else {
             return Err(CliError::Invalid(
                 "[low_tail] needs [weibull] with `samples`: it extrapolates the fit of your data"
@@ -898,7 +995,7 @@ impl Input {
             ));
         }
         for (key, v) in [
-            ("time", Some(l.time)),
+            ("time", Some(time)),
             ("area_ratio", l.area_ratio),
             ("thickness", l.thickness),
         ] {

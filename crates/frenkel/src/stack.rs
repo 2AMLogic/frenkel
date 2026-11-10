@@ -27,7 +27,9 @@
 //! layer of one with a layer of the other; the layers of one run cannot.
 
 use crate::fields::{self, FieldError, Layer};
-use crate::integrator::{self, IntegratorError, Problem, SampleResult, Stress};
+use crate::integrator::{
+    self, ConstantStress, ConstantUntil, IntegratorError, Problem, SampleResult,
+};
 use crate::kinetics::{Drive, GenerationRate};
 use crate::lattice::{Lattice, NeighbourRule};
 use crate::population::{
@@ -62,32 +64,13 @@ pub enum StackError {
     TooManySamples(TooManySamples),
 }
 
-/// Constant drive for one layer, optionally ending at `end`.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct LayerStress {
-    pub(crate) drive: Drive,
-    pub(crate) end: f64,
-}
-
-impl Stress for LayerStress {
-    fn drive(&self, _t: f64, _defects: u32) -> Drive {
-        self.drive
-    }
-    fn is_piecewise_constant(&self) -> bool {
-        true
-    }
-    fn end_time(&self) -> f64 {
-        self.end
-    }
-}
-
 /// A layered stack at a constant voltage and temperature.
 pub struct Stack<'a> {
     layers: Vec<StackLayer>,
     rule: NeighbourRule,
     law: &'a dyn GenerationRate,
     fields: Vec<f64>,
-    stresses: Vec<LayerStress>,
+    stresses: Vec<ConstantUntil>,
 }
 
 impl<'a> Stack<'a> {
@@ -115,11 +98,13 @@ impl<'a> Stack<'a> {
         let stresses = layers
             .iter()
             .zip(&sol.field)
-            .map(|(l, &e)| LayerStress {
-                drive: Drive::new(temperature)
-                    .with_field(e)
-                    .with_voltage(e * l.lattice.thickness().value()),
-                end: end_time,
+            .map(|(l, &e)| {
+                ConstantStress(
+                    Drive::new(temperature)
+                        .with_field(e)
+                        .with_voltage(e * l.lattice.thickness().value()),
+                )
+                .until(end_time)
             })
             .collect();
         Ok(Self {

@@ -45,12 +45,14 @@
 use std::fmt;
 
 use crate::fields::{self, FieldError, Layer};
-use crate::integrator::{self, IntegratorError, Problem, SampleResult};
+use crate::integrator::{
+    self, ConstantStress, ConstantUntil, IntegratorError, Problem, SampleResult,
+};
 use crate::kinetics::{Drive, GenerationRate};
 use crate::lattice::{Lattice, LatticeError, NeighbourRule, INTEGER_TOLERANCE};
 use crate::parameter::{Parameter, Source};
 use crate::rng::{mix64, run_samples, stream, uniform, TooManySamples};
-use crate::stack::{layer_seed, LayerStress};
+use crate::stack::layer_seed;
 
 /// Spacings above the mean are drawn up to this many standard deviations.
 pub const MAX_SIGMAS: f64 = 6.0;
@@ -294,7 +296,7 @@ pub struct Gap<'a> {
     law: &'a dyn GenerationRate,
     /// Per spacing class `1 ..= max_cells` (index `cells - 1`): lattice,
     /// field and stress.
-    classes: Vec<(Lattice, f64, LayerStress)>,
+    classes: Vec<(Lattice, f64, ConstantUntil)>,
 }
 
 impl<'a> Gap<'a> {
@@ -326,12 +328,12 @@ impl<'a> Gap<'a> {
                         .field[0]
                 }
             };
-            let stress = LayerStress {
-                drive: Drive::new(temperature)
+            let stress = ConstantStress(
+                Drive::new(temperature)
                     .with_field(field)
                     .with_voltage(field * s),
-                end: end_time,
-            };
+            )
+            .until(end_time);
             classes.push((lattice, field, stress));
         }
         Ok(Self {

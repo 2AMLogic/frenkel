@@ -43,7 +43,7 @@
 //! thread count. With every spread `0` and `f_ext = 0` no field map is set
 //! and the run is [`crate::integrator::run`] itself, bit for bit.
 
-use crate::integrator::{self, IntegratorError, Problem, SampleResult, Stress};
+use crate::integrator::{self, ConstantStress, IntegratorError, Problem, SampleResult};
 use crate::kinetics::{Drive, GenerationRate};
 use crate::lattice::{Lattice, LatticeError, NeighbourRule};
 use crate::parameter::{Parameter, Source};
@@ -300,24 +300,6 @@ pub struct PopulationSample {
     pub result: SampleResult,
 }
 
-/// Constant drive, ending at `end`.
-struct Constant {
-    drive: Drive,
-    end: f64,
-}
-
-impl Stress for Constant {
-    fn drive(&self, _t: f64, _defects: u32) -> Drive {
-        self.drive
-    }
-    fn is_piecewise_constant(&self) -> bool {
-        true
-    }
-    fn end_time(&self) -> f64 {
-        self.end
-    }
-}
-
 /// A population on one lattice under a constant drive.
 ///
 /// `drive` carries the nominal field `E_0` (V/m) and, for a voltage-driven
@@ -410,10 +392,7 @@ impl<'a> Population<'a> {
             // scale > 0: validated spreads and tau < 1.
             drive.field = drive.field.map(|e| e / scale);
         }
-        let stress = Constant {
-            drive,
-            end: self.end_time,
-        };
+        let stress = ConstantStress(drive).until(self.end_time);
         let local = self.spec.roughness > 0.0 || draw.edge_enhancement != 1.0;
         let fields = local.then(|| {
             let e = drive.field.expect("checked in Population::new");

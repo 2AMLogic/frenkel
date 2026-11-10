@@ -386,3 +386,25 @@ exposes them as `ensemble_samples`, `ensemble_seed`, `read_voltage_low` and
   - *Remaining `assumed` inputs:* every `[circuit]` number (film, growth law,
     `R_th`, `f2`, contact, cut-off, `g_initial`, `dt`, `t_obs`, `stop_eps`,
     `i_fail`, `hard_fraction`, validity limits, read biases) and the spread.
+
+## Capacitive discharge through the spot: result and `assumed` inputs (#371)
+
+`frenkel::compliance::discharge` steps the capacitive source of #369 and the
+growth law together (`docs/design/m5-thermal.md`, section 4, "Capacitive
+discharge through a growing spot"). Its result for the final resistance against
+the stored energy is a **model prediction**, not a reproduction of data: the
+sources above give the direction only (Tomita1999 [read]; Satake2000
+[abstract]). In the model, with the series limit fixed, the final conductance
+rises with `C` from "no growth, resistance near the start" (a small `C` is
+drained first) to the ideal-source result (a large `C` holds its charge), the
+direction of the sources; no magnitude is compared.
+
+The inputs of the model and of its tests, all `assumed` (none is fixed by a
+read source; see "Model inputs: fixed by sources and assumed (#366)"):
+
+- capacitance `C`, series resistance `R`, series inductance `L` and charge
+  voltage `V0`;
+- the growth-law, heating and stop inputs of the compliance tests;
+- the spot is ohmic and the growth law uses `|V_spot|` (modelling choices);
+- the threshold 1 of the `R C alpha` comparison that names the governing
+  limit (an order-of-magnitude argument of the model).
