@@ -108,9 +108,16 @@ three seeds). For other periods the edges differ in the last bits (a product
 against a running sum), and with the closed forms the two sum `Γ` in a
 different order (`PulsedStress::cumulative` forms `g_on(n D P + …) + g_off(…)`,
 the schedule adds segment by segment). The difference is bounded, not zero: `t_BD` agrees to a relative
-1e-11 (`closed_form_schedule_matches_the_pulsed_closed_form_to_rounding`; the
-bound is assumed, with a margin over the rounding of the two sums, and the
-actual difference was not recorded).
+1e-15 (`closed_form_schedule_matches_the_pulsed_closed_form_to_rounding`).
+Measured, as #341 asked: the test was temporarily changed to print the relative
+difference of every sample that broke down in both runs and run once (fixed
+seed, `L = 6`, period `0.1234567 b`, 40 periods, duty 0.3, 64 samples); the edit
+was reverted. Of the 43 samples compared, 41 agree exactly and the largest
+relative difference is 3.6089e-16, about 1.6 `f64::EPSILON`, i.e. the rounding
+of the two summation orders. Other seeds and periods were not measured, so the
+asserted 1e-15 is the measured maximum with a margin of about 2.8, not a proven
+worst case; it replaces an earlier assumed 1e-11, which would have admitted a
+summation-order regression five orders of magnitude larger than the rounding.
 
 ## 6. Refusals
 

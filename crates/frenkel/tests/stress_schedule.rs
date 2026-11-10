@@ -1092,10 +1092,13 @@ fn a_schedule_restating_a_pulsed_stress_reproduces_it_bit_for_bit() {
 /// With the closed forms the two stresses sum `Γ` in a different order
 /// (`PulsedStress::cumulative` forms `g_on (n D P + …) + g_off (…)`, the
 /// schedule accumulates segment by segment), so bit identity is not
-/// expected; the measured difference is bounded here (assumed bound).
+/// expected; the measured difference is bounded here. Measured (design note
+/// §5): over the 43 samples that broke down in both runs, 41 agree exactly and
+/// the largest relative difference is 3.6089e-16, about 1.6 `f64::EPSILON`;
+/// the bound is 1e-15, a margin of about 2.8 over that.
 #[test]
 fn closed_form_schedule_matches_the_pulsed_closed_form_to_rounding() {
-    const CLOSED_PULSED: f64 = 1.0e-11;
+    const CLOSED_PULSED: f64 = 1.0e-15;
     let l = lattice(6);
     let face = NeighbourRule::Face;
     let pl = power_law();
