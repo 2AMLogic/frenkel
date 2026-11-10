@@ -1,0 +1,9 @@
+[2026-11-10T03:07:33Z] timing pass 1 thp=never
+[2026-11-10T03:08:31Z] timing pass 1 thp=always
+[2026-11-10T03:09:21Z] timing pass 2 thp=never
+[2026-11-10T03:10:18Z] timing pass 2 thp=always
+[2026-11-10T03:11:08Z] timing pass 3 thp=never
+[2026-11-10T03:12:06Z] timing pass 3 thp=always
+[2026-11-10T03:12:56Z] timing as-found (madvise)
+[2026-11-10T03:15:07Z] aarch64 asm emission failed (see aarch64-*.log)
+[2026-11-10T03:15:07Z] done
