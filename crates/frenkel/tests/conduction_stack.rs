@@ -20,7 +20,7 @@ use frenkel::conduction::stack::{
 };
 use frenkel::conduction::{
     ColumnDefect, Conduction, ConductionError, ConductionLayer, DirectTunnelling, DtQuadrature,
-    Lowering, PooleFrenkel, PotentialProfile, TrapAssistedTunnelling,
+    ElectrodeOffsets, Lowering, PooleFrenkel, PotentialProfile, TrapAssistedTunnelling,
 };
 use frenkel::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE};
 use frenkel::fields::{solve_stack_uncharged, Layer};
@@ -974,4 +974,119 @@ fn bridge_matches_the_documented_convention() {
     let top = lat.index(0, 0, 0).unwrap();
     assert!(lat.touches_top(top));
     assert_eq!(cell_column_defect(&lat, top).unwrap().1.z, 0.5 * A0);
+}
+
+// ---- Electrode offsets (#441) ------------------------------------------
+// All offsets below are illustrative (`Source::Assumed`), not material data.
+
+fn offsets(origin_ev: f64, far_ev: f64) -> ElectrodeOffsets {
+    ElectrodeOffsets::from_ev(origin_ev, Source::Assumed, far_ev, Source::Assumed).unwrap()
+}
+
+fn electrode_profile(layers: &[ConductionLayer], v: f64, e: &ElectrodeOffsets) -> PotentialProfile {
+    let geo: Vec<Layer> = layers.iter().map(ConductionLayer::layer).collect();
+    let sol = solve_stack_uncharged(&geo, v).unwrap();
+    PotentialProfile::with_electrodes(layers, &sol, e).unwrap()
+}
+
+fn dt_only() -> Vec<Box<dyn Conduction>> {
+    vec![Box::new(dt())]
+}
+
+#[test]
+fn zero_electrode_offsets_reproduce_the_default_profile() {
+    for layers in [single(4), asymmetric()] {
+        for v in [-2.0, 0.0, 1.5] {
+            assert_eq!(
+                electrode_profile(&layers, v, &offsets(0.0, 0.0)),
+                profile(&layers, v)
+            );
+        }
+    }
+    let lat = lattice(4, 4);
+    let plain = stack(single(4), lat, dt_only(), 0.0, 0.0);
+    let zero = stack(single(4), lat, dt_only(), 0.0, 0.0).with_electrodes(offsets(0.0, 0.0));
+    for v in [-2.0, 1.0] {
+        let a = volt(&plain, &none(&[]), v).i_total;
+        let b = volt(&zero, &none(&[]), v).i_total;
+        assert_eq!(a.to_bits(), b.to_bits());
+    }
+}
+
+#[test]
+fn electrode_offsets_set_the_interface_barriers_and_keep_the_fermi_levels() {
+    // Barrier 3 eV; electrode at z = 0 shifted by 0.2 eV, at z = L by 0.7 eV.
+    let e = offsets(0.2, 0.7);
+    let (v, t) = (1.0, 4e-9);
+    let pro = electrode_profile(&single(4), v, &e);
+    let seg = pro.segments()[0];
+    // Barrier at each interface, from the Fermi level of its own electrode.
+    assert!(rel(seg.u_end, 3.7 * Q) <= 1e-12);
+    assert!(rel(seg.u_start + v * Q, 3.2 * Q) <= 1e-12);
+    // The terminal voltage is unchanged by the built-in field.
+    assert!(rel(pro.applied_voltage(), v) <= 1e-12);
+    // The built-in field tilts U by (w_far - w_origin) on top of qV.
+    let rise = seg.u_end - seg.u_start;
+    assert!(rel(rise, v * Q + 0.5 * Q) <= 1e-12);
+    assert!(rel(seg.slope(), rise / t) <= 1e-12);
+}
+
+#[test]
+fn equal_electrodes_give_the_same_current_at_plus_and_minus_v() {
+    let lat = lattice(4, 4);
+    let s = stack(single(4), lat, dt_only(), 0.0, 0.0).with_electrodes(offsets(0.4, 0.4));
+    for v in [0.8, 2.0] {
+        let pos = volt(&s, &none(&[]), v).i_total;
+        let neg = volt(&s, &none(&[]), -v).i_total;
+        assert!(pos > 0.0);
+        // Same bound as `polarity_symmetric_and_asymmetric`: the mirrored
+        // arithmetic of the two cathodes agrees to a few ulp, not bit for bit,
+        // with or without electrode offsets.
+        assert!(rel(neg, -pos) <= 1e-12, "{neg:e} vs {:e}", -pos);
+    }
+}
+
+#[test]
+fn unequal_electrodes_make_the_current_depend_on_polarity() {
+    let lat = lattice(4, 4);
+    // Same single layer; the z = L electrode has the higher barrier. The
+    // built-in field then points the way a V > 0 field does (the potential
+    // energy rises from z = 0 to z = L), so at V > 0 it adds to the applied
+    // field and at V < 0 it opposes it. The larger net field at V > 0 wins
+    // over the higher cathode barrier there (3.8 eV against 3.0 eV).
+    let high_far = stack(single(4), lat, dt_only(), 0.0, 0.0).with_electrodes(offsets(0.0, 0.8));
+    for v in [1.0, 2.0] {
+        let pos = volt(&high_far, &none(&[]), v).i_total;
+        let neg = volt(&high_far, &none(&[]), -v).i_total;
+        assert!(pos > 0.0 && neg < 0.0);
+        assert!(pos > -neg, "{pos:e} vs {neg:e}");
+    }
+    // Swapping the electrodes swaps the polarity (mirror of the single layer).
+    let high_origin = stack(single(4), lat, dt_only(), 0.0, 0.0).with_electrodes(offsets(0.8, 0.0));
+    for v in [1.0, 2.0] {
+        let a = volt(&high_far, &none(&[]), v).i_total;
+        let b = volt(&high_origin, &none(&[]), -v).i_total;
+        assert!(rel(a, -b) <= 1e-12, "{a:e} vs {b:e}");
+    }
+}
+
+#[test]
+fn zero_bias_returns_exactly_zero_with_a_built_in_field() {
+    let lat = lattice(4, 4);
+    let s = stack(single(4), lat, dt_only(), 0.0, 0.0).with_electrodes(offsets(0.0, 0.8));
+    let z = volt(&s, &none(&[]), 0.0);
+    assert_eq!((z.i_total, z.i_columns), (0.0, 0.0));
+    // And at the mechanism level: no cathode at V = 0, so exactly 0.0.
+    let pro = electrode_profile(&single(4), 0.0, &offsets(0.0, 0.8));
+    assert_eq!(dt().current_density(&pro, &[], T).unwrap(), 0.0);
+}
+
+#[test]
+fn electrode_offsets_reject_a_wrong_unit() {
+    let ok = p(Q, "J");
+    let bad = p(1.0, "kg");
+    assert!(matches!(
+        ElectrodeOffsets::new(ok, bad),
+        Err(ConductionError::WrongUnit(_))
+    ));
 }
