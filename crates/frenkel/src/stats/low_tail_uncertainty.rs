@@ -656,7 +656,7 @@ pub fn worked_case() -> Result<WorkedCase, String> {
     let stack = Stack::new(
         &layers,
         NeighbourRule::Face,
-        &law,
+        &[&law, &law],
         VOLTAGE,
         TEMPERATURE,
         f64::INFINITY,

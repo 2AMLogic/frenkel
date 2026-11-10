@@ -1168,7 +1168,15 @@ fn stack_mc_example_on_the_library() -> Vec<stack::StackSample> {
     };
     let layers = [layer(2.0e-9, 5.0), layer(3.0e-9, 3.9)];
     let law = OneOverE::try_new(1.0e-3, 5.0e8, 3.0e9).unwrap();
-    let s = Stack::new(&layers, NeighbourRule::Face, &law, 2.0, 398.15, 1.0e6).unwrap();
+    let s = Stack::new(
+        &layers,
+        NeighbourRule::Face,
+        &[&law, &law],
+        2.0,
+        398.15,
+        1.0e6,
+    )
+    .unwrap();
     stack::run(&s, 1, 0, 64).unwrap()
 }
 
@@ -1256,6 +1264,116 @@ fn stack_mc_censored_samples_have_no_layer() {
         "{csv}"
     );
     assert!(column(&csv, "layer").iter().all(String::is_empty), "{csv}");
+}
+
+/// Two layers where layer 1 has its own rate law, 1000 times slower than
+/// the top-level one that layer 0 inherits.
+const OWN_LAW_LAYERS: &str = "{ area = 6.4e-17, thickness = 2.0e-9, eps_r = 5.0 }, \
+     { area = 6.4e-17, thickness = 3.0e-9, eps_r = 3.9, rate_law = { law = \"one_over_e\", \
+     lambda_ref = 1.0e-6, E_ref = 5.0e8, G = 3.0e9 } }";
+
+#[test]
+fn stack_mc_layer_with_its_own_law_matches_the_library_per_layer_laws() {
+    let head = "voltage = 2.0\ntemperature = 398.15";
+    let text = stack_mc_text(head, OWN_LAW_LAYERS);
+    let csv = run_text(&text).unwrap().samples_csv();
+    let layer = |t: f64, eps_r: f64| StackLayer {
+        lattice: Lattice::from_parameters(
+            Parameter::new(1.0e-9, "m", Source::Assumed, None),
+            Parameter::new(6.4e-17, "m^2", Source::Assumed, None),
+            Parameter::new(t, "m", Source::Assumed, None),
+        )
+        .unwrap(),
+        eps_r,
+    };
+    let layers = [layer(2.0e-9, 5.0), layer(3.0e-9, 3.9)];
+    let top = OneOverE::try_new(1.0e-3, 5.0e8, 3.0e9).unwrap();
+    let own = OneOverE::try_new(1.0e-6, 5.0e8, 3.0e9).unwrap();
+    let s = Stack::new(
+        &layers,
+        NeighbourRule::Face,
+        &[&top, &own],
+        2.0,
+        398.15,
+        f64::INFINITY,
+    )
+    .unwrap();
+    let lib = stack::run(&s, 1, 0, 4).unwrap();
+    let t_bd: Vec<u64> = lib.iter().map(|r| r.t_bd.unwrap().to_bits()).collect();
+    assert_eq!(bits(&column(&csv, "t_BD")), t_bd);
+    // The slow layer 1 essentially never fails first.
+    assert!(column(&csv, "layer").iter().all(|l| l == "0"));
+
+    let json = summary(&text);
+    assert_eq!(
+        json["stack_mc"]["failing_layer_counts"],
+        serde_json::json!([4, 0])
+    );
+    assert_eq!(
+        json["stack_mc"]["failing_layer_fractions"],
+        serde_json::json!([1.0, 0.0])
+    );
+    assert_eq!(
+        json["stack_mc"]["failing_layer_fractions_of_broken_down"],
+        serde_json::json!([1.0, 0.0])
+    );
+    assert_eq!(
+        json["stack_mc"]["layer_laws"],
+        serde_json::json!(["one_over_e", "one_over_e"])
+    );
+    let p = param(&json, "stack_mc.layers[1].rate_law.lambda_ref");
+    assert_eq!(p["source"], "user");
+    // The top-level law is still reported, for the layer that inherits it.
+    assert_eq!(param(&json, "rate_law.lambda_ref")["source"], "user");
+    assert_summary_has_no_non_finite_number(&json, "summary");
+
+    // Identical across threads, with a per-layer law.
+    assert_identical_across_threads(&DEFAULT_THREAD_COUNTS, || {
+        let r = run_text(&text).unwrap();
+        (r.summary_json(), r.samples_csv())
+    });
+}
+
+#[test]
+fn stack_mc_fractions_of_a_run_with_no_breakdown_are_zero() {
+    let text = stack_mc_text(
+        "voltage = 0.5\ntemperature = 300.0\nend_time = 1.0e-3",
+        TWO_LAYERS,
+    );
+    let json = summary(&text);
+    assert_eq!(
+        json["stack_mc"]["failing_layer_fractions"],
+        serde_json::json!([0.0, 0.0])
+    );
+    assert_eq!(
+        json["stack_mc"]["failing_layer_fractions_of_broken_down"],
+        serde_json::json!([0.0, 0.0])
+    );
+}
+
+#[test]
+fn stack_mc_layer_law_errors_name_the_layer_key() {
+    let head = "voltage = 2.0\ntemperature = 300.0";
+    let layers = |law: &str| {
+        format!("{{ area = 6.4e-17, thickness = 2.0e-9, eps_r = 5.0, rate_law = {{ {law} }} }}")
+    };
+    let e = err(&stack_mc_text(head, &layers("law = \"power_law\"")));
+    assert!(
+        e.contains("stack_mc.layers[0].rate_law.law") && e.contains("power_law"),
+        "{e}"
+    );
+    let e = err(&stack_mc_text(
+        head,
+        &layers("law = \"one_over_e\", lambda_ref = 1.0e-3"),
+    ));
+    assert!(e.contains("stack_mc.layers[0].rate_law.E_ref"), "{e}");
+    let e = err(&stack_mc_text(
+        head,
+        &layers("law = \"hydrogen_release\", G = 1.0e9"),
+    ));
+    assert!(e.contains("stack_mc.layers[0].rate_law.G"), "{e}");
+    let e = err(&stack_mc_text(head, &layers("lambda_ref = 1.0e-3")));
+    assert!(e.contains("stack_mc.layers[0].rate_law.law"), "{e}");
 }
 
 #[test]
