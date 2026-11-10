@@ -352,6 +352,73 @@ identical on 1, 2 and 8 threads (`frenkel::testing::on_threads`, and
 library's `N_BD`, `t_BD` and `Q_BD` bit for bit. The Weibull fit draws no random numbers; its
 `beta` and `eta` are checked equal to `stats::weibull::fit` by `f64::to_bits`.
 
+## Sweep (#364)
+
+`frenkel-cli sweep <sweep.toml> -o DIR [--threads N]` runs a grid of inputs and
+records what produced each result. `frenkel-cli sweep --from-manifest
+DIR/manifest.json -o NEW_DIR [--threads N]` replays a finished sweep.
+
+- **Sweep file.** `schema_version = 1`, `base = "input.toml"` (relative to the
+  sweep file) and axes as `[[axis]] key = "stress.voltage"; values = [...]`.
+  `key` is a dotted path into the base input; the value replaces the one
+  there, or creates it if absent. A path that crosses a non-table is refused,
+  naming the key. The grid is the Cartesian product in declared axis order,
+  last axis fastest; a seed is just an axis (`percolation.seed`). With no
+  axis the grid is the base alone. Rejected: zip or derived axes and a second
+  input format (new optional keys can add them later).
+- **Run id.** The first 12 hex digits of the SHA-256 of the resolved input
+  text (the base with the axis values applied, written by `toml`, whose key
+  order is deterministic here). Content-addressed, so it is stable when axes
+  are reordered or values added; the manifest also records the grid `index`.
+  Two grid points with the same input are refused. Rejected: the grid index
+  as the id (it changes when the grid does).
+- **Execution.** Runs go one after another, each through
+  `run_text_threads(resolved_text, threads)`, the path of `run`, so a run is
+  bit-identical alone or in a sweep and on any thread count. Rejected:
+  running grid points concurrently (a second level of parallelism; the
+  per-run result does not depend on it).
+- **Outputs.** `DIR/runs/<id>/summary.json` and `samples.csv` (absent for a
+  run with no per-sample rows), written by `write_report`.
+- **Manifest.** `DIR/manifest.json`, `manifest_version = 1`: `engine`
+  (`version`, and `commit` embedded by `build.rs` from `git rev-parse HEAD`,
+  else `FRENKEL_COMMIT`, else `unknown`), `sweep_hash` (SHA-256 of the base and
+  the axes), `threads` (as passed, else `null`), `axis_keys`, and per run `id`,
+  `index`, `axes`, `input_hash`, the resolved `input` inline, `seeds` (`seed`,
+  `first_sample`, `samples` of `percolation`, `integrator` and `stack_mc`),
+  `status` (`ok` or `failed`, with `error`), `output_hashes` (SHA-256 of each
+  output file), `wall_s` and `cpu_s`. Timings and `threads` appear only here,
+  never in a run's outputs, so the output hashes do not depend on the thread
+  count or the machine. `cpu_s` is the process CPU time (user plus system,
+  all threads) around the run, read from `/proc/self/stat`: the crate forbids
+  `unsafe`, so there is no syscall wrapper, and off Linux it is `null`.
+  Rejected: a CPU-time crate (one more dependency for a diagnostic number).
+- **Resume.** The manifest is written atomically (temporary file and rename)
+  after every run. Rerunning into an existing `DIR` with a different
+  `sweep_hash` is refused, naming both hashes. Otherwise a run is skipped only
+  when its entry is `ok`, its `input_hash` matches and the files on disk hash
+  to the recorded `output_hashes`; anything else, a failed run included, is
+  recomputed. Rejected: trusting that the files exist (a torn write passes).
+- **Failures.** A run the CLI refuses or that errors is recorded as `failed`
+  with the message, the sweep goes on, and the command exits non-zero at the
+  end.
+- **Replay.** `--from-manifest` runs every recorded `input` into a new
+  directory (one that already holds a manifest is refused, since a resume
+  would skip the very runs being checked), compares each output hash and
+  status with the manifest, prints each difference and exits non-zero if any.
+  A replay at a different engine commit is allowed: a difference is then the
+  finding.
+- **Collected table.** `DIR/results.csv` and `results.json`: columns `id`,
+  `index`, the axis keys, then every scalar leaf (number, bool, string) of
+  each run's `summary.json` under its dotted path, keys sorted within a
+  summary; arrays are not flattened. Columns are the union over runs in
+  first-seen order. An absent cell is empty in CSV and `null` in JSON, and a
+  failed run has only its id, index and axes. A summary leaf with the name of
+  an axis column is skipped (the axis column wins). Floats are
+  shortest-round-trip, as in "Output" above (`{:e}` in the CSV). The files
+  are rewritten after every run from the run directories, so a resumed sweep
+  gives the same table as an uninterrupted one. Rejected: appending rows (a
+  resume would duplicate or reorder them).
+
 ## Python bindings (#281)
 
 `crates/frenkel-py` (pyo3, packaged by maturin) exposes

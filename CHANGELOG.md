@@ -7,6 +7,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel-cli sweep` (#364, M6): a base input plus named axes expanded to a grid of runs with content-addressed ids; `manifest.json` (engine version and commit, resolved inputs, seeds, output hashes, wall and CPU time), resume that skips only runs whose outputs verify, `--from-manifest` replay, and `results.csv`/`results.json`. Runs go through the same path as `run`, so their outputs are bit-identical alone or in a sweep. New `frenkel_cli::sweep`, `build.rs` and the `sha2` dependency.
 - `frenkel::percolation` (#334, M10): on lattices of `PREFETCH_MIN_CELLS` (4e6) cells or more, `run_sample` uses a sparse open-addressing node map with a 4-defect look-ahead prefetch (`DetectorPath::Prefetch`, through the new pinned `branches` dependency and `frenkel::mem`); results are bit-identical to `DetectorPath::Library`, which smaller lattices keep. New `detector_path`, `run_sample_on`.
 - `crates/frenkel-py` (#281, M6): Python bindings, `frenkel.run(input,
   threads=None)`, over `frenkel-cli`'s input and run modules (pyo3, maturin).
