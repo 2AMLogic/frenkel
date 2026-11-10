@@ -1395,6 +1395,46 @@ fn initial_defects_section_is_checked() {
     assert!(run_text(alone).is_err());
 }
 
+#[test]
+fn radiation_section_zero_dose_is_bit_identical_and_a_dose_shifts_the_run() {
+    let plain = run_text(&example("integrator.toml")).unwrap().samples_csv();
+    // Zero dose, with or without an anneal: no radiation input.
+    for section in [
+        "[radiation]\ndose_gy = [0.0, 0.0, 0.0]\nyield_per_gy = 1.0e21",
+        "[radiation]\ndose_gy = [0.0, 0.0, 0.0]\nyield_per_gy = 1.0e21\nanneal_fraction = 0.5",
+        // A full anneal removes everything generated.
+        "[radiation]\ndose_gy = [5.0, 5.0, 5.0]\nyield_per_gy = 1.0e21\nanneal_fraction = 1.0",
+    ] {
+        let csv = run_text(&integrator_with(section)).unwrap().samples_csv();
+        assert_eq!(csv, plain, "{section}");
+    }
+    // 1e-3 per cell per Gy at 10 Gy (a0 = 1 nm; assumed, illustrative).
+    let dosed = run_text(&integrator_with(
+        "[radiation]\ndose_gy = [10.0, 10.0, 10.0]\nyield_per_gy = 1.0e24",
+    ))
+    .unwrap();
+    assert_ne!(dosed.samples_csv(), plain);
+    assert!(dosed.summary_json().contains("radiation.yield_per_gy"));
+}
+
+#[test]
+fn radiation_section_is_checked() {
+    for section in [
+        "[radiation]\ndose_gy = [1.0, 1.0, 1.0]",
+        "[radiation]\ndose_gy = [-1.0, 0.0, 0.0]\nyield_per_gy = 1.0e21",
+        "[radiation]\ndose_gy = [1.0]\nyield_per_gy = 1.0e21",
+        "[radiation]\ndose_gy = [1.0, 1.0, 1.0]\nyield_per_gy = -1.0",
+        "[radiation]\ndose_gy = [1.0, 1.0, 1.0]\nyield_per_gy = 1.0e21\nanneal_fraction = 1.5",
+        "[radiation]\nkind = \"charged\"\ndose_gy = [1.0, 1.0, 1.0]\nyield_per_gy = 1.0e21",
+        // Two starting populations at once.
+        "[radiation]\ndose_gy = [1.0, 1.0, 1.0]\nyield_per_gy = 1.0e21\n[initial_defects]\ndensity = 1.0e24",
+    ] {
+        assert!(run_text(&integrator_with(section)).is_err(), "{section}");
+    }
+    let alone = "schema_version = 1\n[radiation]\ndose_gy = [1.0]\nyield_per_gy = 1.0e21\n";
+    assert!(run_text(alone).is_err());
+}
+
 // ---- #341: schedule repeats, per-segment temperature, failure by segment ----
 
 /// The `integrator.schedule.segments` rows of a summary as

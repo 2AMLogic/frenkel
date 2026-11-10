@@ -643,6 +643,64 @@ impl InitialDefectsSection {
     }
 }
 
+/// `[radiation]`: an absorbed dose per layer turned into the starting defect
+/// population of `[integrator]` (`frenkel::radiation`). There is no built-in
+/// yield: `yield_per_gy` is required and is reported as a user value.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RadiationSection {
+    /// `neutral_trap` (default) or `trapped_charge`.
+    pub kind: Option<String>,
+    /// Absorbed dose per lattice layer, Gy, layer 0 at the top electrode.
+    pub dose_gy: Vec<f64>,
+    /// Generated traps per cubic metre per gray, m^-3 Gy^-1.
+    pub yield_per_gy: Number,
+    /// Fraction of the generated population removed by an anneal, in [0, 1].
+    /// Default 0.
+    pub anneal_fraction: Option<f64>,
+}
+
+impl RadiationSection {
+    /// The library input, or the reason the section is not one.
+    ///
+    /// # Errors
+    ///
+    /// [`CliError::Invalid`] for an unknown `kind` or a refused dose, yield or
+    /// anneal fraction.
+    pub fn to_library(&self) -> Result<frenkel::initial_defects::InitialDefects, CliError> {
+        use frenkel::initial_defects::DefectKind;
+        use frenkel::radiation::{initial_defects, LayerDose, Yield, YIELD_UNIT};
+        let kind = match self.kind.as_deref() {
+            None | Some("neutral_trap") => DefectKind::NeutralTrap,
+            Some("trapped_charge") => DefectKind::TrappedCharge,
+            Some(other) => {
+                return Err(CliError::Invalid(format!(
+                    "radiation.kind `{other}` is not one of neutral_trap, trapped_charge"
+                )))
+            }
+        };
+        check_number("radiation.yield_per_gy", self.yield_per_gy)?;
+        let y = Yield::new(frenkel::parameter::Parameter::new(
+            self.yield_per_gy.value,
+            YIELD_UNIT,
+            frenkel::parameter::Source::Assumed,
+            self.yield_per_gy.uncertainty,
+        ))
+        .map_err(|e| CliError::Invalid(format!("radiation.yield_per_gy: {e}")))?;
+        let layers: Vec<LayerDose> = self
+            .dose_gy
+            .iter()
+            .map(|&dose_gy| LayerDose {
+                dose_gy,
+                field: 0.0,
+                yield_: Some(y.clone()),
+            })
+            .collect();
+        initial_defects(kind, &layers, self.anneal_fraction.unwrap_or(0.0))
+            .map_err(|e| CliError::Invalid(format!("[radiation]: {e}")))
+    }
+}
+
 /// One layer of `[stack]`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -845,6 +903,8 @@ pub struct Input {
     pub integrator: Option<IntegratorSection>,
     /// `[initial_defects]`, with `[integrator]`.
     pub initial_defects: Option<InitialDefectsSection>,
+    /// `[radiation]`, with `[integrator]`; not together with `[initial_defects]`.
+    pub radiation: Option<RadiationSection>,
     /// `[stack]`.
     pub stack: Option<StackSection>,
     /// `[stack_mc]`.
@@ -1262,6 +1322,20 @@ impl Input {
                 ));
             }
             d.to_library()?;
+        }
+        if let Some(r) = &self.radiation {
+            if self.integrator.is_none() || self.stack_mc.is_some() {
+                return Err(CliError::Invalid(
+                    "[radiation] goes with [integrator] (not [stack_mc])".into(),
+                ));
+            }
+            if self.initial_defects.is_some() {
+                return Err(CliError::Invalid(
+                    "[radiation] and [initial_defects] are both starting populations; give one"
+                        .into(),
+                ));
+            }
+            r.to_library()?;
         }
         if let Some(i) = &self.integrator {
             if i.samples == 0 {

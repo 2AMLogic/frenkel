@@ -33,6 +33,7 @@ pub mod percolation;
 pub mod percolation_landing;
 pub mod population;
 pub mod pulsed_validation;
+pub mod radiation;
 pub mod rating;
 pub mod rating_uncertainty;
 pub mod recovery;
