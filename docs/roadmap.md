@@ -621,7 +621,7 @@ with at least 30 failures. The duty-cycled profile (#341) is a follow-up.
 
 A two-mode (intrinsic plus extrinsic) Weibull mixture fit with profile bounds and
 per-mode area scaling is in (#367, `stats::mixture`, `docs/weibull-statistics.md`
-section 7); its coverage is measured and poor for weakly separated modes at
+section 8); its coverage is measured and poor for weakly separated modes at
 `n` = 100. Fitting measured data is not done.
 
 Calibration (c) is **open**; its first

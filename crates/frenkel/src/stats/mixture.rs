@@ -1,7 +1,7 @@
 //! Two-mode (intrinsic plus extrinsic) Weibull mixture: censored
 //! maximum-likelihood fit with profile-likelihood bounds, and per-mode area
 //! scaling (milestone M11). Method, derivations and the measured coverage:
-//! `docs/weibull-statistics.md` section 7. Citation marks follow
+//! `docs/weibull-statistics.md` section 8. Citation marks follow
 //! `CONTRIBUTING.md` ("Citation marks").
 //!
 //! # Model

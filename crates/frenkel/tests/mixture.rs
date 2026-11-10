@@ -176,7 +176,7 @@ fn cells() -> Vec<Cell> {
 
 /// The full sweep (about four minutes on two cores). Run with
 /// `cargo test -p frenkel --test mixture coverage_sweep_full -- --ignored --nocapture`;
-/// its output is the table in `docs/weibull-statistics.md` section 7.
+/// its output is the table in `docs/weibull-statistics.md` section 8.
 #[test]
 #[ignore = "minutes of CPU; regenerates the coverage table of the doc note"]
 fn coverage_sweep_full() {
