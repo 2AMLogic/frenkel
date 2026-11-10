@@ -1,0 +1,15 @@
+Linux ip-172-31-26-151 7.0.0-1014-aws #14~24.04.1-Ubuntu SMP PREEMPT Fri Sep 18 21:24:59 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+CPU(s):                                  16
+Model name:                              Intel(R) Xeon(R) Platinum 8488C
+BIOS Model name:                         Intel(R) Xeon(R) Platinum 8488C  CPU @ 2.4GHz
+Thread(s) per core:                      2
+Hypervisor vendor:                       KVM
+L1d cache:                               384 KiB (8 instances)
+L2 cache:                                16 MiB (8 instances)
+L3 cache:                                105 MiB (1 instance)
+NUMA node(s):                            1
+MemTotal:       64771512 kB
+perf_event_paranoid(as found)=4
+thp(as found)=always [madvise] never
+thp defrag=always defer defer+madvise [madvise] never
+instance-type=m7i.4xlarge 03:05:36 up 0 min,  0 user,  load average: 0.23, 0.05, 0.02
