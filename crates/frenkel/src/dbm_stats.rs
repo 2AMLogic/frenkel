@@ -134,7 +134,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use crate::dbm::{self, DbmError, DbmRecord, DbmSpec};
+use crate::dbm::{self, DbmError, DbmOptions, DbmRecord, DbmSpec};
 use crate::numerics::line_fit;
 use crate::numerics::stencil::Grid;
 use crate::rng::{self, TooManySamples};
@@ -245,7 +245,24 @@ pub fn run_ensemble(
     first: u32,
     count: u64,
 ) -> Result<Vec<DbmRecord>, StatsError> {
-    let results = rng::run_samples(first, count, |s| (s, dbm::run(spec, seed, s)))?;
+    run_ensemble_with(spec, &DbmOptions::default(), seed, first, count)
+}
+
+/// As [`run_ensemble`], with the slice-2 `options` (channel, budgets and
+/// permittivity) of [`dbm::run_with`]. With the default options it is
+/// [`run_ensemble`], bit for bit.
+///
+/// # Errors
+///
+/// As [`run_ensemble`].
+pub fn run_ensemble_with(
+    spec: &DbmSpec,
+    options: &DbmOptions,
+    seed: u64,
+    first: u32,
+    count: u64,
+) -> Result<Vec<DbmRecord>, StatsError> {
+    let results = rng::run_samples(first, count, |s| (s, dbm::run_with(spec, options, seed, s)))?;
     results
         .into_iter()
         .map(|(sample, r)| r.map_err(|error| StatsError::Run { sample, error }))
