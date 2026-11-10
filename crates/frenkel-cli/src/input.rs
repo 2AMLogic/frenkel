@@ -368,15 +368,19 @@ pub enum StressMode {
     Schedule,
     /// `frenkel::stress::PulsedStress`.
     Pulsed,
+    /// `frenkel::stress::closed_loop`: pulse, read the low-bias current,
+    /// then stop, repeat or step the voltage (#414).
+    ClosedLoop,
 }
 
 impl StressMode {
     /// Every mode, in the order the error message lists them.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::ConstantVoltage,
         Self::VoltageRamp,
         Self::Schedule,
         Self::Pulsed,
+        Self::ClosedLoop,
     ];
 
     /// The name used in the input and the summary.
@@ -387,6 +391,7 @@ impl StressMode {
             Self::VoltageRamp => "voltage_ramp",
             Self::Schedule => "schedule",
             Self::Pulsed => "pulsed",
+            Self::ClosedLoop => "closed_loop",
         }
     }
 
@@ -404,6 +409,18 @@ impl StressMode {
                 ("v_on", true),
                 ("v_off", true),
                 ("horizon", true),
+            ],
+            Self::ClosedLoop => &[
+                ("on", true),
+                ("off", true),
+                ("v_first", true),
+                ("v_step", false),
+                ("v_max", true),
+                ("v_read", true),
+                ("threshold", true),
+                ("cap", true),
+                ("termination", false),
+                ("delay", false),
             ],
         }
     }
@@ -467,6 +484,31 @@ pub struct StressSection {
     /// End of the stress (s), `pulsed`: samples without breakdown by then
     /// are censored at it.
     pub horizon: Option<Number>,
+    /// On-time of a pulse (s, > 0), `closed_loop`.
+    pub on: Option<Number>,
+    /// Rest at 0 V after each pulse (s, >= 0), `closed_loop`.
+    pub off: Option<Number>,
+    /// Voltage of the first pulse (V, > 0), `closed_loop`.
+    pub v_first: Option<Number>,
+    /// Additive step of the pulse voltage after a pulse that did not detect
+    /// (V), `closed_loop`. Default 0: constant pulses.
+    pub v_step: Option<Number>,
+    /// Ceiling on a pulse voltage (V, > 0), `closed_loop`. A step past it is
+    /// an error, not a clamp.
+    pub v_max: Option<Number>,
+    /// Read bias across the stack (V, > 0), `closed_loop`.
+    pub v_read: Option<Number>,
+    /// Detection threshold on the read current (A, > 0), `closed_loop`.
+    pub threshold: Option<Number>,
+    /// Cap on the number of pulses (a positive integer), `closed_loop`.
+    pub cap: Option<u64>,
+    /// In-pulse termination, `closed_loop`: `end_of_pulse` (default; the
+    /// read after the pulse detects the crossing) or `after_crossing` (the
+    /// pulse is cut `delay` after the current crosses the threshold).
+    pub termination: Option<String>,
+    /// Delay after the crossing (s, >= 0), `closed_loop` with
+    /// `termination = "after_crossing"`.
+    pub delay: Option<Number>,
 }
 
 impl StressSection {
@@ -1065,10 +1107,20 @@ impl Input {
                 ("v_on", s.v_on),
                 ("v_off", s.v_off),
                 ("horizon", s.horizon),
+                ("on", s.on),
+                ("off", s.off),
+                ("v_first", s.v_first),
+                ("v_step", s.v_step),
+                ("v_max", s.v_max),
+                ("v_read", s.v_read),
+                ("threshold", s.threshold),
+                ("delay", s.delay),
             ];
             let mut present: Vec<(&str, bool)> =
                 scalars.iter().map(|(k, n)| (*k, n.is_some())).collect();
             present.push(("segments", s.segments.is_some()));
+            present.push(("cap", s.cap.is_some()));
+            present.push(("termination", s.termination.is_some()));
             if s.temperature.is_none() {
                 return Err(CliError::Invalid("`stress.temperature` is required".into()));
             }
@@ -1080,6 +1132,14 @@ impl Input {
                 mode.keys(),
                 &["temperature", "current_density"],
             )?;
+            // The loop emits its own segments, which set no current density.
+            if mode == StressMode::ClosedLoop && s.current_density.is_some() {
+                return Err(CliError::Invalid(
+                    "`stress.current_density` does not apply when \
+                     `stress.mode = \"closed_loop\"`"
+                        .into(),
+                ));
+            }
             // `PulsedStress` sets no current density, so there is no `Q_BD`.
             if mode == StressMode::Pulsed && s.current_density.is_some() {
                 return Err(CliError::Invalid(
@@ -1095,12 +1155,67 @@ impl Input {
             if let Some(segments) = &s.segments {
                 validate_segments(segments)?;
             }
+            if mode == StressMode::ClosedLoop {
+                self.validate_closed_loop(s)?;
+            }
         }
         Ok(())
     }
 }
 
+/// The values of `termination`.
+const TERMINATIONS: [&str; 2] = ["end_of_pulse", "after_crossing"];
+
 impl Input {
+    /// `stress.mode = "closed_loop"`: the termination rule and its delay,
+    /// the cap, and the sections the read current is built from.
+    fn validate_closed_loop(&self, s: &StressSection) -> Result<(), CliError> {
+        let termination = s.termination.as_deref().unwrap_or(TERMINATIONS[0]);
+        if !TERMINATIONS.contains(&termination) {
+            return Err(CliError::Invalid(format!(
+                "unknown `stress.termination` \"{termination}\"; supported: {}",
+                TERMINATIONS.join(", ")
+            )));
+        }
+        match (termination == "after_crossing", s.delay.is_some()) {
+            (true, false) => {
+                return Err(CliError::Invalid(
+                    "`stress.delay` is required when `stress.termination = \"after_crossing\"`"
+                        .into(),
+                ))
+            }
+            (false, true) => {
+                return Err(CliError::Invalid(
+                    "`stress.delay` does not apply when `stress.termination = \"end_of_pulse\"`"
+                        .into(),
+                ))
+            }
+            _ => {}
+        }
+        // The loop's pulse count: `cap` pulses are integrated one prefix at a
+        // time (`docs/design/m9-closed-loop.md`, section 7), and the sample
+        // table holds the pulse count as a `u32`.
+        match s.cap {
+            Some(0) => return Err(CliError::Invalid("`stress.cap` must be at least 1".into())),
+            Some(c) if u32::try_from(c).is_err() => {
+                return Err(CliError::Invalid(format!(
+                    "`stress.cap` {c} is too large (at most {})",
+                    u32::MAX
+                )))
+            }
+            _ => {}
+        }
+        // The read current is that of the `[circuit]` stack and spot.
+        if !self.circuit.as_ref().is_some_and(CircuitSection::is_active) {
+            return Err(CliError::Invalid(
+                "`stress.mode = \"closed_loop\"` reads the current of the [circuit] stack \
+                 and spot: give [circuit] with `series_resistance` or `compliance_current`"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// `[circuit]`: the keys, and the signs and ranges the library would
     /// refuse with a less specific message.
     fn validate_circuit(c: &CircuitSection) -> Result<(), CliError> {

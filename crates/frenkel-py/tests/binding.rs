@@ -147,3 +147,200 @@ fn errors_map_to_cli_messages() {
     )]))
     .is_err());
 }
+
+// --- sweep (#370) ---
+
+mod sweep_tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
+    use frenkel_cli::run::run_text_threads;
+    use frenkel_cli::sweep;
+    use frenkel_py::core::{self, Value};
+
+    const BASE: &str = "schema_version = 1\n\
+[lattice]\narea = 6.4e-17\nthickness = 4.0e-9\nneighbour_rule = \"face\"\n\
+[percolation]\nseed = 1\nsamples = 8\n\
+[weibull]\n";
+
+    const GRID: &str = "[[axis]]\nkey = \"percolation.seed\"\nvalues = [1, 2]\n\
+[[axis]]\nkey = \"lattice.thickness\"\nvalues = [4.0e-9, 5.0e-9]\n";
+
+    fn tmp(name: &str) -> PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("frenkel-py-sweep-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Writes the base input and returns (dir, sweep text, sweep file path).
+    /// `base` is absolute so the text does not depend on the current directory.
+    fn setup(name: &str, axes: &str) -> (PathBuf, String, PathBuf) {
+        let d = tmp(name);
+        fs::write(d.join("base.toml"), BASE).unwrap();
+        let text = format!(
+            "schema_version = 1\nbase = {:?}\n{axes}",
+            d.join("base.toml").to_str().unwrap()
+        );
+        let file = d.join("sweep.toml");
+        fs::write(&file, &text).unwrap();
+        (d, text, file)
+    }
+
+    fn bits_equal(a: &Value, b: &Value) -> bool {
+        match (a, b) {
+            (Value::Float(x), Value::Float(y)) => x.to_bits() == y.to_bits(),
+            (Value::List(x), Value::List(y)) => {
+                x.len() == y.len() && x.iter().zip(y).all(|(p, q)| bits_equal(p, q))
+            }
+            (Value::Map(x), Value::Map(y)) => {
+                x.len() == y.len()
+                    && x.iter()
+                        .zip(y)
+                        .all(|(p, q)| p.0 == q.0 && bits_equal(&p.1, &q.1))
+            }
+            _ => a == b,
+        }
+    }
+
+    fn results_table(out: &Path) -> Vec<(String, Vec<Value>)> {
+        let j: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(out.join("results.json")).unwrap()).unwrap();
+        let cols = j["columns"].as_array().unwrap();
+        let rows = j["rows"].as_array().unwrap();
+        cols.iter()
+            .map(|c| {
+                let name = c.as_str().unwrap();
+                let cells = rows
+                    .iter()
+                    .map(|r| match &r[name] {
+                        serde_json::Value::Null => Value::Null,
+                        serde_json::Value::Bool(b) => Value::Bool(*b),
+                        serde_json::Value::String(s) => Value::Str(s.clone()),
+                        serde_json::Value::Number(n) => n
+                            .as_i64()
+                            .map_or_else(|| Value::Float(n.as_f64().unwrap()), Value::Int),
+                        other => panic!("unexpected cell {other}"),
+                    })
+                    .collect();
+                (name.to_owned(), cells)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn resumed_sweep_table_is_bit_identical_to_the_cli_results() {
+        let (d, text, file) = setup("resume", GRID);
+        // The CLI sweep.
+        let plan = sweep::plan_from_file(&file).unwrap();
+        let cli_out = d.join("cli");
+        sweep::execute(&plan, &cli_out, Some(2), &mut |_| {}).unwrap();
+        // The binding: stop after the first run, then resume.
+        let py_out = d.join("py");
+        let mut partial = plan.clone();
+        partial.runs.truncate(1);
+        sweep::execute(&partial, &py_out, Some(2), &mut |_| {}).unwrap();
+        let got = core::sweep(Some(&text), None, &py_out, Some(2)).unwrap();
+
+        let want = results_table(&cli_out);
+        assert_eq!(got.table.len(), want.len());
+        for ((gk, gv), (wk, wv)) in got.table.iter().zip(&want) {
+            assert_eq!(gk, wk);
+            assert!(
+                bits_equal(&Value::List(gv.clone()), &Value::List(wv.clone())),
+                "{gk}"
+            );
+        }
+        // Also against the in-memory summaries of each run.
+        let id_col = &got.table.iter().find(|(k, _)| k == "id").unwrap().1;
+        for (i, run) in plan.runs.iter().enumerate() {
+            assert_eq!(id_col[i], Value::Str(run.id.clone()));
+            let report = run_text_threads(&run.input, Some(2)).unwrap();
+            let j = serde_json::to_value(&report.summary).unwrap();
+            for (k, cells) in &got.table {
+                if let Value::Float(f) = cells[i] {
+                    if plan.axis_keys.contains(k) {
+                        continue;
+                    }
+                    let leaf = k.split('.').fold(&j, |v, p| &v[p]);
+                    assert_eq!(leaf.as_f64().unwrap().to_bits(), f.to_bits(), "{k}");
+                }
+            }
+        }
+        // The manifest lists every run, and the first run was skipped.
+        let Value::Map(m) = &got.manifest else {
+            panic!("manifest is a map")
+        };
+        let Some((_, Value::List(runs))) = m.iter().find(|(k, _)| k == "runs") else {
+            panic!("manifest has runs")
+        };
+        assert_eq!(runs.len(), 4);
+    }
+
+    #[test]
+    fn replay_from_manifest_reproduces_and_refuses_an_existing_dir() {
+        let (d, text, _) = setup("replay", GRID);
+        let first = d.join("first");
+        let a = core::sweep(Some(&text), None, &first, Some(1)).unwrap();
+        let second = d.join("second");
+        let b = core::sweep(None, Some(&first.join("manifest.json")), &second, Some(2)).unwrap();
+        assert!(bits_equal(
+            &Value::List(
+                a.table
+                    .iter()
+                    .map(|(_, v)| Value::List(v.clone()))
+                    .collect()
+            ),
+            &Value::List(
+                b.table
+                    .iter()
+                    .map(|(_, v)| Value::List(v.clone()))
+                    .collect()
+            ),
+        ));
+        let e = core::sweep(None, Some(&first.join("manifest.json")), &second, None).unwrap_err();
+        assert!(
+            e.to_string()
+                .contains("replay needs a new output directory"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn errors_carry_the_cli_messages() {
+        let (d, text, _) = setup("errors", GRID);
+        let out = d.join("out");
+        let e = core::sweep(Some("schema_version = 1\n"), None, &out, None).unwrap_err();
+        assert!(e.to_string().starts_with("sweep file:"), "{e}");
+        let e = core::sweep(Some(&text), Some(&d.join("m.json")), &out, None).unwrap_err();
+        assert!(e.to_string().contains("not both"), "{e}");
+        let e = core::sweep(None, None, &out, None).unwrap_err();
+        assert!(e.to_string().contains("missing sweep file"), "{e}");
+        let e = core::sweep(Some(&text), None, &out, Some(0)).unwrap_err();
+        assert!(e.to_string().contains("threads must be"), "{e}");
+
+        // An out dir holding a different sweep is refused.
+        core::sweep(Some(&text), None, &out, Some(1)).unwrap();
+        let other = text.replace("[1, 2]", "[3, 4]");
+        let e = core::sweep(Some(&other), None, &out, Some(1)).unwrap_err();
+        assert!(
+            e.to_string().contains("belongs to a different sweep"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn a_failing_run_gives_the_cli_failure_text() {
+        // samples = 0 is invalid input for the run, so that grid point fails.
+        let axes = "[[axis]]\nkey = \"percolation.samples\"\nvalues = [8, 0]\n";
+        let (d, text, file) = setup("failing", axes);
+        let plan = sweep::plan_from_file(&file).unwrap();
+        let cli_out = d.join("cli");
+        let (_, outcome) = sweep::execute(&plan, &cli_out, Some(1), &mut |_| {}).unwrap();
+        let want = sweep::failure_message(&plan, &outcome).expect("one run fails");
+        let e = core::sweep(Some(&text), None, &d.join("py"), Some(1)).unwrap_err();
+        assert_eq!(e.to_string(), want);
+        assert!(want.starts_with("1 of 2 run(s) failed: "), "{want}");
+    }
+}

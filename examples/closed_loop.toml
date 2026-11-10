@@ -1,0 +1,80 @@
+# M9: closed-loop pulsed stress (frenkel::stress::closed_loop, issue #414):
+# pulse, read the current at a low bias, then stop, repeat or step the
+# voltage. A sample is detected after the first pulse whose read current is at
+# or above `threshold`; a sample not detected within `cap` pulses is
+# undetected at the cap. The summary reports the pulses to detection, the
+# fraction undetected with its 95 % Wilson interval, quantiles of the read
+# resistance at the end of stress, the stress time of a sample that used the
+# full cap, and the mean energy delivered through the series resistance.
+#
+# The read current is the current of the [circuit] stack with the defects
+# present and, once they percolate, the breakdown spot at `g_initial`: the
+# film itself carries no current in this model (no conduction mechanism is set
+# in [circuit]), so the read jumps from zero to the spot current at breakdown
+# and any threshold between the two detects that breakdown. The values are
+# illustrative (`assumed`), not measurements, and the law's lambda_ref is the
+# library's `assumed` default, so the absolute number of pulses is
+# uncalibrated.
+#
+# Manual check: set `threshold` above any reachable current (say 1.0e6). No
+# sample is detected, and t_BD, defects and censored in samples.csv are those
+# of the open-loop schedule `repeat([on, off], cap)` (a `schedule` stress of
+# the same pulses, see schedule.toml).
+schema_version = 1
+
+[lattice]
+a0 = 1.0e-9           # m
+area = 1.6e-17        # m^2, 4 x 4 columns
+thickness = 2.0e-9    # m, 2 cells
+neighbour_rule = "face"
+
+[rate_law]
+law = "power_law"
+
+[stress]
+mode = "closed_loop"
+temperature = 413.15  # K
+on = 0.1              # s, on-time of a pulse
+off = 0.1             # s, rest at 0 V after each pulse
+v_first = 4.0         # V, first pulse
+v_step = 0.0          # V, added after a pulse that did not detect (0: constant)
+v_max = 6.0           # V, a step past this is an error, not a clamp
+v_read = 1.0          # V, read bias across the stack
+threshold = 5.0e-7    # A, detection threshold on the read current
+cap = 12              # pulses
+termination = "end_of_pulse"   # or "after_crossing" with `delay` (s)
+
+[integrator]
+seed = 9
+samples = 24
+
+# The conduction model the read and the delivered energy come from. The growth
+# keys (D0 ... steps) belong to the [circuit] section, which also runs and is
+# reported in `circuit`; the loop uses the film, the series resistance, the
+# contact and branch cut-off, and `g_initial` as the spot conductance.
+[circuit]
+series_resistance = 1.0e3     # ohm
+voltage = 4.0                 # V
+temperature = 300.0           # K
+eps_r = 3.9
+barrier_offset = 3.0          # eV
+mass_ratio = 0.5
+D0 = 3.310465701425233e-15    # m^2/s, so D(1000 K) = 1e-17 m^2/s at E_a
+E_a = 8.01088317e-20          # J, 0.5 eV
+f1 = 1.0
+r_th = 2.0e7                  # K/W, spot thermal resistance
+f2 = 0.5                      # heat fraction
+qpc_modes = 1.0
+qpc_phi = 1.602176634e-20     # J, 0.1 eV
+qpc_alpha = 1.2483018148921526e20   # 1/J, 20 per eV
+branch_cutoff = 1.0e-4        # in units of the conductance quantum
+g_initial = 1.0e-6            # S
+dt = 5.0e-4                   # s
+steps = 20000                 # 10 s
+t_obs = 1.0                   # s
+stop_eps = 5.0e-2
+i_fail = 1.0e-5               # A
+hard_fraction = 0.1
+t_warn = 1500.0               # K
+i_runaway = 1.0e-3            # A
+max_radius = 1.0e-9           # m

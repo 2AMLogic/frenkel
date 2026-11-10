@@ -12,6 +12,17 @@
 //! spec is an ordinary [`DbmSpec`] and the runs are
 //! [`dbm_stats::run_ensemble_with`].
 //!
+//! # Floating third conductor (issue #365)
+//!
+//! With [`LandingGeometry::third_charge`] set, `T` is not held at `V3` but
+//! floats: at every growth step its potential is the one that gives it the
+//! net charge `Q3` (`dbm::Floating`, solved by
+//! `numerics::stencil::solve_floating`), so it moves as the path grows. The
+//! sweep, outcomes and statistics are those of the fixed case, unchanged; the
+//! leading-order estimate does not apply (no fixed `V3`) and is `None`. The
+//! charge `Q3` is in the units of the other charges here, so the sweep
+//! reports it as `Q3 / (eps h (V_O - V_C))`.
+//!
 //! # Outcome, landing position and cost
 //!
 //! - **Outcome.** The first contact: `T` alone, `C` alone, both in the same
@@ -50,7 +61,7 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Write as _};
 
-use crate::dbm::{Conductor, DbmOptions, DbmRecord, DbmSpec, StopSet};
+use crate::dbm::{Conductor, DbmOptions, DbmRecord, DbmSpec, Floating, StopSet};
 use crate::dbm_stats::{self, contact_statistics, touched, Proportion, StatsError, Z_95};
 use crate::numerics::stencil::{Grid, Settings};
 use crate::parameter::{unit, Parameter, Source};
@@ -93,8 +104,13 @@ pub struct LandingGeometry {
     pub v_origin: f64,
     /// The counter electrode's potential (V).
     pub v_counter: f64,
-    /// The third conductor's potential (V).
+    /// The third conductor's potential (V). Not read when `third_charge`
+    /// is set.
     pub v3: f64,
+    /// `Some(Q3)` leaves the third conductor floating with net charge `Q3`
+    /// (C; zero for an isolated conductor) instead of fixed at `v3` (issue
+    /// #365, module documentation, "Floating third conductor").
+    pub third_charge: Option<f64>,
     /// The growth exponent `eta >= 0`.
     pub eta: f64,
     /// The step limit.
@@ -247,7 +263,7 @@ pub fn field_ratio(g: &LandingGeometry) -> Result<f64, LandingError> {
 /// apply: `eta = 0` (field-independent growth) or an invalid geometry.
 #[must_use]
 pub fn estimate_third(g: &LandingGeometry) -> Option<f64> {
-    if g.eta == 0.0 {
+    if g.eta == 0.0 || g.third_charge.is_some() {
         return None;
     }
     let r = field_ratio(g).ok()?;
@@ -380,6 +396,10 @@ pub fn run_landing(
     let spec = landing_spec(g)?;
     let options = DbmOptions {
         permittivity: Some(param(PERMITTIVITY, unit::PERMITTIVITY)),
+        floating: g.third_charge.map(|q| Floating {
+            conductor: THIRD as usize,
+            charge: param(q, unit::CHARGE),
+        }),
         ..DbmOptions::default()
     };
     let records = dbm_stats::run_ensemble_with(&spec, &options, seed, 0, runs)?;
@@ -458,6 +478,7 @@ pub fn base_geometry() -> LandingGeometry {
         v_origin: 1.0,
         v_counter: 0.0,
         v3: 0.0,
+        third_charge: None,
         eta: 1.0,
         max_steps: 300,
     }
@@ -551,9 +572,42 @@ pub fn mirrored_geometry(eta: f64) -> LandingGeometry {
         v_origin: 1.0,
         v_counter: 0.0,
         v3: 0.0,
+        third_charge: None,
         eta,
         max_steps: 300,
     }
+}
+
+/// The floating third conductor (issue #365): the lateral offset `dx` at
+/// zero net charge, then the net charge `Q3` at the base offset, in units of
+/// `eps h (V_O - V_C)`.
+#[must_use]
+pub fn sweep_floating() -> Vec<SweepPoint> {
+    let base = base_geometry();
+    let unit = PERMITTIVITY * CELL_EDGE * (base.v_origin - base.v_counter);
+    let mut points: Vec<SweepPoint> = [4, 6, 8, 12, 20, 28]
+        .into_iter()
+        .map(|dx| {
+            (
+                format!("floating, Q3 = 0, dx = {dx}"),
+                LandingGeometry {
+                    dx,
+                    third_charge: Some(0.0),
+                    ..base
+                },
+            )
+        })
+        .collect();
+    points.extend([-2.0, -1.0, 1.0, 2.0].map(|q| {
+        (
+            format!("floating, Q3 = {q}, dx = 6"),
+            LandingGeometry {
+                third_charge: Some(q * unit),
+                ..base
+            },
+        )
+    }));
+    points
 }
 
 /// Runs every point of a sweep; point `i` uses seed `seed + i`.
@@ -577,7 +631,7 @@ pub fn run_sweep(
 pub const REPORT_RUNS: u64 = 200;
 
 /// The blocks of `docs/reports/m7-three-conductor-landing.md`, in order.
-pub const REPORT_BLOCKS: [&str; 6] = ["dx", "dy", "v3", "eta", "mirrored", "histogram"];
+pub const REPORT_BLOCKS: [&str; 7] = ["dx", "dy", "v3", "eta", "mirrored", "histogram", "floating"];
 
 /// The Markdown body of report block `name` (one of [`REPORT_BLOCKS`]):
 /// seeds `355_100 ..` are fixed per block, [`REPORT_RUNS`] runs per point.
@@ -600,6 +654,7 @@ pub fn report_block(name: &str) -> Result<Option<String>, LandingError> {
         "dy" => sweep(sweep_dy(), 355_200),
         "v3" => sweep(sweep_v3(), 355_300),
         "eta" => sweep(sweep_eta(), 355_400),
+        "floating" => sweep(sweep_floating(), 365_100),
         "mirrored" => {
             let rows = run_sweep(
                 &[0.5, 1.0, 2.0].map(|eta| (format!("eta = {eta}"), mirrored_geometry(eta))),
@@ -636,7 +691,11 @@ pub fn render_probabilities(rows: &[(String, LandingResult)]) -> String {
          |---|---|---|---|---|---|---|---|---|\n",
     );
     for (label, r) in rows {
-        let ratio = field_ratio(&r.geometry).map_or("n/a".to_string(), |x| format!("{x:.2}"));
+        // The ratio uses the fixed V3, which a floating conductor does not have.
+        let ratio = field_ratio(&r.geometry)
+            .ok()
+            .filter(|_| r.geometry.third_charge.is_none())
+            .map_or("n/a".to_string(), |x| format!("{x:.2}"));
         let est = r.estimate.map_or("n/a".to_string(), |x| format!("{x:.3}"));
         let inside = r
             .estimate_in_interval()
