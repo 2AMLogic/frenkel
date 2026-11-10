@@ -1,0 +1,30 @@
+# started on Tue Nov 10 03:12:58 2026
+
+151803203,,dTLB-loads,115286865,100.00,,
+3268,,dTLB-load-misses,115286865,100.00,,
+3268,,dtlb_load_misses.walk_completed,115286865,100.00,,
+193863,,dtlb_load_misses.walk_active,115286865,100.00,,
+# started on Tue Nov 10 03:12:58 2026
+
+634316349,,dTLB-loads,554583584,100.00,,
+33098,,dTLB-load-misses,554583584,100.00,,
+33098,,dtlb_load_misses.walk_completed,554583584,100.00,,
+2262632,,dtlb_load_misses.walk_active,554583584,100.00,,
+# started on Tue Nov 10 03:12:58 2026
+
+5233197649,,dTLB-loads,4269536766,100.00,,
+834977,,dTLB-load-misses,4269536766,100.00,,
+834977,,dtlb_load_misses.walk_completed,4269536766,100.00,,
+60097585,,dtlb_load_misses.walk_active,4269536766,100.00,,
+# started on Tue Nov 10 03:13:03 2026
+
+8345931365,,dTLB-loads,8318746372,100.00,,
+7227316,,dTLB-load-misses,8318746372,100.00,,
+7227316,,dtlb_load_misses.walk_completed,8318746372,100.00,,
+350507556,,dtlb_load_misses.walk_active,8318746372,100.00,,
+# started on Tue Nov 10 03:13:11 2026
+
+32935743505,,dTLB-loads,39047898129,100.00,,
+55949761,,dTLB-load-misses,39047898129,100.00,,
+55949761,,dtlb_load_misses.walk_completed,39047898129,100.00,,
+3557163188,,dtlb_load_misses.walk_active,39047898129,100.00,,

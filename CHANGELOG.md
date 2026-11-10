@@ -7,6 +7,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `fieldmap::multi_electrode` (#354, M3): `MultiElectrodeMap::floating_reports` (per floating conductor: potential, capacitance-matrix row, peak field in each surrounding gap) and `ResistiveTie` with `tie_response` (a floating conductor tied to a fixed potential through `R`, with a capacitance to ground: potential against time for a piecewise-linear drive). Closed-form checks of `C` for parallel plates and coaxial cylinders; the staircase-cylinder limit (about 5% at inner radius 12 cells, first order) is in `docs/design/m3-fields.md`.
 - `frenkel::percolation` (#334, M10): on lattices of `PREFETCH_MIN_CELLS` (4e6) cells or more, `run_sample` uses a sparse open-addressing node map with a 4-defect look-ahead prefetch (`DetectorPath::Prefetch`, through the new pinned `branches` dependency and `frenkel::mem`); results are bit-identical to `DetectorPath::Library`, which smaller lattices keep. New `detector_path`, `run_sample_on`.
 - `crates/frenkel-py` (#281, M6): Python bindings, `frenkel.run(input,
   threads=None)`, over `frenkel-cli`'s input and run modules (pyo3, maturin).

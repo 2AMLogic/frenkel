@@ -1,0 +1,8 @@
+vmstat-before: thp_fault_alloc 7772 thp_fault_fallback 0 thp_fault_fallback_charge 0 thp_collapse_alloc 22 thp_collapse_alloc_failed 0 
+| 100 x 100 x 10 | 100000 | Face | 20 | 0.0055 | 0.0046 | 0.0063 | 0.21880 | 4 |
+| 316 x 316 x 10 | 998560 | Face | 10 | 0.0540 | 0.0449 | 0.0621 | 0.18818 | 12 |
+| 1000 x 1000 x 10 | 10000000 | Face | 8 | 0.5572 | 0.4885 | 0.6049 | 0.15352 | 103 |
+| 1000 x 1000 x 20 | 20000000 | Face | 4 | 2.2195 | 2.1750 | 2.2729 | 0.24224 | 325 |
+| 1000 x 1000 x 47 | 47000000 | Face | 6 | 7.2006 | 6.7566 | 7.5126 | 0.28087 | 624 |
+vmstat-after: thp_fault_alloc 7772 thp_fault_fallback 0 thp_fault_fallback_charge 0 thp_collapse_alloc 22 thp_collapse_alloc_failed 0 
+ 03:12:06 up 7 min,  0 user,  load average: 1.02, 1.10, 0.61
