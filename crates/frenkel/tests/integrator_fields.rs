@@ -693,20 +693,8 @@ fn conductor_cells_never_fire_and_are_not_defects() {
     assert!(total_defects > 0);
     // A stress that stops early: the defects counted at the end are
     // dielectric cells whose key was reached, never a conductor.
-    struct Until(ConstantStress, f64);
-    impl Stress for Until {
-        fn drive(&self, t: f64, n: u32) -> Drive {
-            self.0.drive(t, n)
-        }
-        fn is_piecewise_constant(&self) -> bool {
-            true
-        }
-        fn end_time(&self) -> f64 {
-            self.1
-        }
-    }
     let t_typ = typical_t_bd(&p);
-    let early = Until(c, 0.2 * t_typ);
+    let early = c.until(0.2 * t_typ);
     let p = Problem::new(lat, NeighbourRule::Face, &stub, &early)
         .unwrap()
         .with_fields(fields)
