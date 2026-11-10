@@ -81,3 +81,31 @@ Consequences, stated rather than worked around:
 - The anneal fraction and the interface-trap yield have no read number and
   stay caller inputs, as before.
 
+
+## Third search for a data set, 2026-11-10 (issue #399)
+
+Sources the first two passes did not try: university repository records
+(Modena IRIS, Padova), OSTI, CERN-related open theses and the CORE mirror.
+Queries: RILC in thin gate oxides with Larcher, Paccagnella; OSTI records on
+radiation-induced leakage in ultra-thin SiO2; CERN CDS records on RILC in thin
+oxide MOS capacitors. OSTI, CORE, HAL, Semantic Scholar and Unpaywall were each
+tried only through these queries or one fetch; Zebrev et al. refs. [18], [21],
+[23] were not located as open full texts.
+
+Result, by what was actually opened:
+
+- OSTI 644176 (Scarpa et al., IEEE Trans. Nucl. Sci. 44(6), 1997; 4.4 nm oxide,
+  Co-60): [abstract] record opened. No full text, no numbers on leakage against
+  dose.
+- Larcher et al., IEEE Trans. Nucl. Sci. 46(6), 1999; Ceschia et al. 1998;
+  Scarpa et al. 1999: [abstract] only, through repository records. They say RILC
+  grows about linearly with dose and is largest at zero field; no values.
+- CORE download 44175158: HTTP 403, not read.
+- Borghello PhD thesis (Univ. of Udine): exceeds the fetch size limit, not
+  read; its subject is 130 nm CMOS, where field-oxide leakage dominates.
+
+No source with leakage or breakdown against dose as readable numbers was
+found, so **no data set was taken** and nothing was digitized. The leakage
+against dose item and the data-set validation case stay **not met**; the stack
+and bias that item needs would otherwise be guessed. A further search of this
+kind would not change the answer.
