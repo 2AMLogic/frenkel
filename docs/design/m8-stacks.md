@@ -208,6 +208,37 @@ compared with the paper.
   not read (section 6). Direction only, no equation or number.
 - SplitMix64 finalizer (section 5): **[unchecked]**.
 
+## 9. Populations of stacks (#390)
+
+`stack::StackPopulation` runs the per-sample draws of
+`population::PopulationSpec::draw` (the one draw; see
+`docs/design/m1-m8-population.md`) through the layered weakest link. It adds
+no physics and no constant.
+
+- **Thickness.** The draw scales every layer by `s = r (1 - tau)` (`tau`
+  only for an extrinsic sample) at the constant stack voltage. Because the
+  scale is common to all layers the divider `t_i/eps_i : t_j/eps_j` does not
+  change, and `fields::solve_stack_uncharged` on the scaled thicknesses gives
+  `E_i / s` with `E_i` the nominal layer fields. The runner computes `E_i / s`
+  rather than a second solve: a one-layer population is then bit-identical to
+  `Population::run` (which divides the nominal field by `s`), and a solve's
+  different rounding would break that. A test checks the two agree to `1e-12`.
+  Each layer keeps its nominal voltage drop.
+- **Area, edge, roughness.** The same `sample_lattice` and `cell_fields`
+  code as the one-layer runner; the one drawn area ratio applies to every
+  layer. A layer rounds to its own whole number of lateral cells
+  (`n = round(n_0 sqrt(a))`), so the realised area ratios differ between
+  layers. They are reported per layer (`StackPopulationSample::realised`), not
+  traced. `StackPopulationSample::draw` carries layer 0's realisation. A layer
+  of one lateral cell stays one cell for any admissible spread; a drawn area
+  that rounds to no cell is `BelowOneCell`.
+- **Roughness stream.** Layer `i` uses the roughness domain of
+  `layer_seed(seed, i)`; layer 0 has the one-layer stream.
+- **Checked.** One layer equals `Population::run` bit for bit with every
+  spread and `f_ext` non-zero; zero variation equals `stack::run`; 1, 2 and 8
+  threads agree bit for bit. `failure_fractions` takes the same statistics
+  over the stack `t_BD` through `population::failure_fractions_by`.
+
 ## 8. Out of scope
 
 Material parameter sets (HfO2, Al2O3, SiN), interface-trap physics and
