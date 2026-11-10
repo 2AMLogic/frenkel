@@ -1088,3 +1088,48 @@ fn stack_mc_errors_name_the_key_path() {
     let e = err(&stack_mc_text(&format!("{head}\nvolts = 1.0"), TWO_LAYERS));
     assert!(e.contains("volts"), "{e}");
 }
+
+/// `examples/integrator.toml` with an `[initial_defects]` section appended.
+fn integrator_with(section: &str) -> String {
+    format!("{}\n{section}\n", example("integrator.toml"))
+}
+
+#[test]
+fn initial_defects_section_empty_is_bit_identical_and_a_density_shifts_the_run() {
+    let plain = run_text(&example("integrator.toml")).unwrap().samples_csv();
+    for section in [
+        "[initial_defects]\ncells = []",
+        "[initial_defects]\ndensity = 0.0",
+        "[initial_defects]\nlayer_density = [0.0, 0.0, 0.0]",
+    ] {
+        let csv = run_text(&integrator_with(section)).unwrap().samples_csv();
+        assert_eq!(csv, plain, "{section}");
+    }
+    // 1e-3 defects per cell (a0 = 1 nm; assumed, illustrative).
+    let seeded = run_text(&integrator_with(
+        "[initial_defects]\nkind = \"trapped_charge\"\ndensity = 1.0e24",
+    ))
+    .unwrap();
+    assert_ne!(seeded.samples_csv(), plain);
+    let json = seeded.summary_json();
+    assert!(json.contains("initial_defects.density"), "{json}");
+}
+
+#[test]
+fn initial_defects_section_is_checked() {
+    for section in [
+        "[initial_defects]",
+        "[initial_defects]\ndensity = 1.0e24\ncells = [1]",
+        "[initial_defects]\nkind = \"charged\"\ndensity = 1.0e24",
+        "[initial_defects]\ndensity = -1.0",
+        "[initial_defects]\ndensity = 1.0e28",
+        "[initial_defects]\nlayer_density = [0.0]",
+        "[initial_defects]\ncells = [0, 0]",
+        "[initial_defects]\ncells = [99999]",
+    ] {
+        assert!(run_text(&integrator_with(section)).is_err(), "{section}");
+    }
+    // It goes with [integrator].
+    let alone = "schema_version = 1\n[initial_defects]\ndensity = 1.0e24\n";
+    assert!(run_text(alone).is_err());
+}

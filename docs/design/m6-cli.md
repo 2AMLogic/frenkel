@@ -59,6 +59,26 @@ is `[lattice].thickness`: there is one oxide, so it is given once.
 | `[stress].temperature` | number, K, required | Stress temperature. |
 | `[stress].current_density` | number, A/m^2, optional | Static current density at every `t`. Needed by `hydrogen_release`; gives the `Q_BD` column. |
 
+`[initial_defects]` (#398) is optional and goes with `[integrator]` (not
+`[stack_mc]`). It starts every sample from a defect population
+(`frenkel::initial_defects`). Give exactly one of:
+
+| Key | Type / unit | Meaning |
+|---|---|---|
+| `[initial_defects].density` | number, m^-3 | The same density in every cell; each cell is defective with probability `density a0^3`, at most 1. |
+| `[initial_defects].layer_density` | array of numbers, m^-3, one per layer | A depth profile, layer 0 at the top electrode. |
+| `[initial_defects].cells` | array of integers | Defective cells, as lattice indices (no repeats). |
+| `[initial_defects].kind` | `neutral_trap` (default), `trapped_charge` | The defect kind; carried, with no effect on the run in this version. |
+
+Seeded cells count toward the connected-path test and never generate again,
+so the `defects` column is seeded plus generated cells. A sample whose seeded
+cells already connect the electrodes has `t_BD = 0`. A zero density, an
+all-zero profile or an empty `cells` array gives the same CSV as no section.
+Only the time-change and next-reaction integration paths start from seeded
+cells; a per-cell temperature or field map is refused with this section.
+The density is reported in `summary.json` as `initial_defects.density`, source
+`user`.
+
 The keys of each law are the parameter names the library law reports
 (`GenerationRate::parameters`), so a key in the input and a name in
 `parameters` agree:

@@ -267,6 +267,24 @@ impl Detector {
         }
     }
 
+    /// A detector that starts from the defective `cells` (a starting
+    /// population, [`crate::initial_defects`]): the same as [`Detector::new`]
+    /// followed by [`Detector::add`] for each cell in order, so with no cells
+    /// it is [`Detector::new`]. Check [`Detector::is_broken_down`]: seeded
+    /// cells may already connect the electrodes.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a cell is not a cell of the lattice.
+    #[must_use]
+    pub fn seeded(lattice: Lattice, rule: NeighbourRule, cells: &[u32]) -> Self {
+        let mut d = Self::new(lattice, rule);
+        for &c in cells {
+            d.add(c);
+        }
+        d
+    }
+
     /// The lattice.
     #[must_use]
     pub const fn lattice(&self) -> &Lattice {

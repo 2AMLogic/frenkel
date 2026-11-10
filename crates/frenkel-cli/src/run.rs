@@ -26,12 +26,12 @@ use frenkel::validation::SWEEP_A0;
 
 use crate::error::CliError;
 use crate::input::{
-    CircuitSection, Input, IntegratorSection, LatticeSection, LawName, Number, Quantity,
-    RateLawSection, StackMcSection, StackSection, StressMode, StressSection,
+    CircuitSection, InitialDefectsSection, Input, IntegratorSection, LatticeSection, LawName,
+    Number, Quantity, RateLawSection, StackMcSection, StackSection, StressMode, StressSection,
 };
 use crate::output::{
-    Bounds, CircuitSummary, Column, IntegratorSummary, InterfaceField, PercolationSummary, Report,
-    ReportedParameter, SampleTable, StackMcSummary, StackSummary, Summary, WeibullSummary,
+    Bounds, CircuitSummary, Column, IntegratorSummary, InterfaceField, Origin, PercolationSummary,
+    Report, ReportedParameter, SampleTable, StackMcSummary, StackSummary, Summary, WeibullSummary,
 };
 
 /// A user number as a library parameter. The library `Source` has no user
@@ -277,13 +277,30 @@ fn run_integrator(
     r: &RateLawSection,
     s: &StressSection,
     i: &IntegratorSection,
+    initial: Option<&InitialDefectsSection>,
 ) -> Result<IntegratorOutput, CliError> {
     let t_ox = lattice.thickness().value();
     let (law, mut reported) = build_law(r, t_ox)?;
     let (stress, stress_reported) = build_stress(s, t_ox)?;
     reported.extend(stress_reported);
-    let problem = Problem::new(lattice, rule.to_library(), law.as_ref(), stress.as_ref())
+    let mut problem = Problem::new(lattice, rule.to_library(), law.as_ref(), stress.as_ref())
         .map_err(|e| CliError::Run(format!("[integrator]: {e}")))?;
+    let initial_defects = initial.map(InitialDefectsSection::to_library).transpose()?;
+    if let Some(d) = &initial_defects {
+        problem = problem
+            .with_initial_defects(d)
+            .map_err(|e| CliError::Run(format!("[initial_defects]: {e}")))?;
+    }
+    if let Some(n) = initial.and_then(|d| d.density) {
+        reported.push(ReportedParameter {
+            name: "initial_defects.density".into(),
+            value: n.value,
+            unit: "1/m^3".into(),
+            uncertainty: n.uncertainty,
+            source: Origin::User,
+            reference: None,
+        });
+    }
     let first = i.first_sample.unwrap_or(0);
     let results = integrator::run(&problem, i.seed, first, i.samples)
         .map_err(|e| CliError::Run(format!("[integrator]: {e}")))?;
@@ -745,7 +762,8 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
         let rule = l
             .neighbour_rule
             .unwrap_or(crate::input::NeighbourRule::Face);
-        let (summary, reported, cols) = run_integrator(lattice, rule, r, s, i)?;
+        let (summary, reported, cols) =
+            run_integrator(lattice, rule, r, s, i, input.initial_defects.as_ref())?;
         parameters.extend(reported);
         integrator_summary = Some(summary);
         columns = cols;

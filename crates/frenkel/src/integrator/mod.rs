@@ -326,6 +326,7 @@ mod binned;
 use binned::binned_hazards;
 use std::fmt;
 
+use crate::initial_defects::{InitialDefects, InitialDefectsError};
 use crate::kinetics::{
     Drive, FieldScaling, GenerationRate, MissingDrive, OutOfRange, TemperatureScaling, Validity,
 };
@@ -804,6 +805,13 @@ pub enum IntegratorError {
     /// [`Problem::with_binned_selection`] refused the problem, or a later
     /// builder call made it a case the binned selection does not cover.
     BinnedSelection(BinnedRefusal),
+    /// The initial-defect input of [`Problem::with_initial_defects`] was
+    /// refused ([`InitialDefects::validate`]).
+    InitialDefects(InitialDefectsError),
+    /// A non-empty initial-defect input on a path that does not start from
+    /// seeded cells: only [`Path::TimeChange`] and [`Path::NextReaction`] do.
+    /// Refused whichever of the builder calls that picks the path comes last.
+    InitialDefectsPath(Path),
 }
 
 impl fmt::Display for IntegratorError {
@@ -895,6 +903,12 @@ impl fmt::Display for IntegratorError {
                 )
             }
             Self::BinnedSelection(r) => write!(f, "binned selection refused: {r}"),
+            Self::InitialDefects(e) => write!(f, "initial defects refused: {e}"),
+            Self::InitialDefectsPath(p) => write!(
+                f,
+                "initial defects are not supported on the {p:?} path (only TimeChange and \
+                 NextReaction start from seeded cells)"
+            ),
         }
     }
 }
@@ -1084,6 +1098,9 @@ pub struct Problem<'a> {
     /// The opt-in of [`Problem::with_binned_selection`]; checked again by
     /// every later builder call.
     binned: bool,
+    /// The starting defect population of
+    /// [`Problem::with_initial_defects`], validated against the lattice.
+    initial: Option<&'a InitialDefects>,
 }
 
 impl fmt::Debug for Problem<'_> {
@@ -1099,6 +1116,7 @@ impl fmt::Debug for Problem<'_> {
             .field("refresh_tolerance", &self.refresh_tolerance)
             .field("power_threshold", &self.feedback.map(|f| f.epsilon))
             .field("binned", &self.binned)
+            .field("initial_defects", &self.initial)
             .finish()
     }
 }
@@ -1142,7 +1160,47 @@ impl<'a> Problem<'a> {
             refresh_tolerance: 0.0,
             feedback: None,
             binned: false,
+            initial: None,
         })
+    }
+
+    /// Starts every sample from the defect population `initial`
+    /// ([`crate::initial_defects`]): the resolved cells are added to the
+    /// detector before the first event, count toward the connected-path
+    /// test, and never generate again. A sample whose seeded cells already
+    /// connect the electrodes breaks down at `t = 0`. The `defects` of a
+    /// [`SampleResult`] then counts seeded plus generated cells; the events
+    /// of [`run_sample_with_events`] are the generated ones only. An empty
+    /// input (zero density, empty map) changes nothing, bit for bit.
+    ///
+    /// # Errors
+    ///
+    /// [`IntegratorError::InitialDefects`] if the input is not valid for the
+    /// lattice, [`IntegratorError::InitialDefectsPath`] if the problem runs
+    /// on a path other than [`Path::TimeChange`] or [`Path::NextReaction`]
+    /// (a later builder call that moves it there is refused the same way).
+    pub fn with_initial_defects(
+        mut self,
+        initial: &'a InitialDefects,
+    ) -> Result<Self, IntegratorError> {
+        initial
+            .validate(&self.lattice)
+            .map_err(IntegratorError::InitialDefects)?;
+        self.initial = Some(initial);
+        self.check_initial_path()
+    }
+
+    /// Refuses a non-empty initial population on a path that cannot start
+    /// from seeded cells.
+    fn check_initial_path(self) -> Result<Self, IntegratorError> {
+        match self.initial {
+            Some(i)
+                if !i.is_empty() && !matches!(self.path, Path::TimeChange | Path::NextReaction) =>
+            {
+                Err(IntegratorError::InitialDefectsPath(self.path))
+            }
+            _ => Ok(self),
+        }
     }
 
     /// Gives every cell its own static temperature, K, one entry per lattice
@@ -1548,7 +1606,7 @@ impl<'a> Problem<'a> {
     /// it covers and sets [`Path::BinnedHazards`]; a no-op otherwise.
     fn recheck_binned(mut self) -> Result<Self, IntegratorError> {
         if !self.binned {
-            return Ok(self);
+            return self.check_initial_path();
         }
         let refuse = |r| Err(IntegratorError::BinnedSelection(r));
         if !self.thermal.is_some_and(|t| t.min != t.max) {
@@ -1580,7 +1638,7 @@ impl<'a> Problem<'a> {
             }
         }
         self.path = Path::BinnedHazards;
-        Ok(self)
+        self.check_initial_path()
     }
 
     /// The temperature (K) at which the shared clock `g(t)` is evaluated:
@@ -1905,18 +1963,29 @@ fn integrate_sample<V: Fn(u32) -> f64>(
         refresh_tolerance,
         feedback,
         binned: _,
+        initial,
     } = *problem;
     let clock = |d: Drive| problem.clock(d);
     // Keys of the shared clock: `E_i`, or `E_i / h_i` with weights, each
     // `h_i` computed inside its key by [`Problem::weight`].
+    // The starting population of this sample, ascending (empty without one).
+    let seeded: Vec<u32> = initial.map_or_else(Vec::new, |i| {
+        i.resolve(&lattice, seed, sample)
+            .expect("validated by Problem::with_initial_defects")
+    });
     let order = || {
-        if problem.is_weighted() {
+        let mut o = if problem.is_weighted() {
             sorted_variates(lattice.cell_count(), |c| {
                 key(variates(c), problem.weight(c))
             })
         } else {
             sorted_variates(lattice.cell_count(), &variates)
+        };
+        // A seeded cell is already defective and never generates again.
+        if !seeded.is_empty() {
+            o.retain(|&(_, c)| seeded.binary_search(&c).is_err());
         }
+        o
     };
     let mut report = Report::new(
         law.validity(),
@@ -1924,7 +1993,8 @@ fn integrate_sample<V: Fn(u32) -> f64>(
         thermal.map(|th| (th.min, th.max)),
         fields.and_then(|f| f.ratios),
     );
-    let mut detector = Detector::new(lattice, rule);
+    let mut detector = Detector::seeded(lattice, rule, &seeded);
+    let n_seeded = u32::try_from(seeded.len()).expect("seeded cells fit u32");
     let breakpoints = stress.breakpoints();
     let end = stress.end_time();
     let has_current = stress.drive_at(0.0, &[]).current_density.is_some();
@@ -1939,6 +2009,19 @@ fn integrate_sample<V: Fn(u32) -> f64>(
         time_calibrated: time_calibrated(law),
         stress_failure: None,
     };
+
+    if detector.is_broken_down() {
+        // The starting population already connects the electrodes: no time
+        // elapses, so no drive is checked and no charge has flowed.
+        result.t_bd = Some(0.0);
+        if has_current {
+            result.q_bd = Some(0.0);
+        }
+        result.defects = n_seeded;
+        result.last_defect = seeded.last().copied();
+        result.out_of_range = report.found;
+        return result;
+    }
 
     match path {
         Path::TimeChange => {
@@ -1970,7 +2053,7 @@ fn integrate_sample<V: Fn(u32) -> f64>(
                 }
                 None => 0,
             };
-            result.defects = u32::try_from(defects).expect("defect count fits u32");
+            result.defects = u32::try_from(defects).expect("defect count fits u32") + n_seeded;
             // Validity at each breakpoint passed, at both limits, and at
             // the stop time. The left limit is the end of the segment that
             // finishes at `b` (#141); it is checked only when it differs
@@ -2022,7 +2105,7 @@ fn integrate_sample<V: Fn(u32) -> f64>(
             // [`Stress::drive_at`] reads. Event order is the `(E_i, i)`
             // order, so it does not depend on the thread count.
             let state_dependent = stress.is_state_dependent();
-            let mut cells: Vec<u32> = Vec::new();
+            let mut cells: Vec<u32> = seeded.clone();
             let mut next_bp = breakpoints.iter().copied().filter(|&b| b > 0.0).peekable();
             let mut drive = match stress.try_drive_at(t, &cells) {
                 Ok(d) => d,
@@ -2117,7 +2200,7 @@ fn integrate_sample<V: Fn(u32) -> f64>(
                     }
                 }
             }
-            result.defects = n;
+            result.defects = n + n_seeded;
         }
         Path::PerCellHazards => {
             per_cell_hazards(

@@ -426,6 +426,62 @@ pub struct IntegratorSection {
     pub first_sample: Option<u32>,
 }
 
+/// `[initial_defects]`: the starting defect population of `[integrator]`
+/// (`frenkel::initial_defects`). Exactly one of `density`, `layer_density`
+/// and `cells`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InitialDefectsSection {
+    /// `neutral_trap` (default) or `trapped_charge`.
+    pub kind: Option<String>,
+    /// A uniform density, m^-3.
+    pub density: Option<Number>,
+    /// One density per lattice layer, m^-3, layer 0 at the top electrode.
+    pub layer_density: Option<Vec<f64>>,
+    /// Defective cells, as lattice indices.
+    pub cells: Option<Vec<u32>>,
+}
+
+impl InitialDefectsSection {
+    /// The library input, or the reason the section is not one.
+    ///
+    /// # Errors
+    ///
+    /// [`CliError::Invalid`] for an unknown `kind` or not exactly one of
+    /// `density`, `layer_density` and `cells`.
+    pub fn to_library(&self) -> Result<frenkel::initial_defects::InitialDefects, CliError> {
+        use frenkel::initial_defects::{DefectKind, InitialDefects};
+        let kind = match self.kind.as_deref() {
+            None | Some("neutral_trap") => DefectKind::NeutralTrap,
+            Some("trapped_charge") => DefectKind::TrappedCharge,
+            Some(other) => {
+                return Err(CliError::Invalid(format!(
+                    "initial_defects.kind `{other}` is not one of neutral_trap, trapped_charge"
+                )))
+            }
+        };
+        match (&self.density, &self.layer_density, &self.cells) {
+            (Some(d), None, None) => {
+                check_number("initial_defects.density", *d)?;
+                Ok(InitialDefects::uniform(kind, d.value))
+            }
+            (None, Some(v), None) => {
+                if let Some(x) = v.iter().find(|x| !x.is_finite()) {
+                    return Err(CliError::Invalid(format!(
+                        "initial_defects.layer_density has the non-finite value {x}"
+                    )));
+                }
+                Ok(InitialDefects::by_layer(kind, v.clone()))
+            }
+            (None, None, Some(c)) => Ok(InitialDefects::cells(kind, c.clone())),
+            _ => Err(CliError::Invalid(
+                "[initial_defects] needs exactly one of `density`, `layer_density` and `cells`"
+                    .into(),
+            )),
+        }
+    }
+}
+
 /// One layer of `[stack]`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -613,6 +669,8 @@ pub struct Input {
     pub stress: Option<StressSection>,
     /// `[integrator]`.
     pub integrator: Option<IntegratorSection>,
+    /// `[initial_defects]`, with `[integrator]`.
+    pub initial_defects: Option<InitialDefectsSection>,
     /// `[stack]`.
     pub stack: Option<StackSection>,
     /// `[stack_mc]`.
@@ -863,6 +921,14 @@ impl Input {
                     )));
                 }
             }
+        }
+        if let Some(d) = &self.initial_defects {
+            if self.integrator.is_none() || self.stack_mc.is_some() {
+                return Err(CliError::Invalid(
+                    "[initial_defects] goes with [integrator] (not [stack_mc])".into(),
+                ));
+            }
+            d.to_library()?;
         }
         if let Some(i) = &self.integrator {
             if i.samples == 0 {
