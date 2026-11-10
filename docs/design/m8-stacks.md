@@ -271,14 +271,21 @@ layer when nothing broke down) and `layer_laws`.
   first in layer 0 is `p_0 g(E_0) / (p_0 g(E_0) + p_1 g(E_1))` (competing
   exponentials, [textbook]), within 4 standard errors, and rises with `p_0`.
 
-**What is not a published reproduction.** The bilayer sign check is a
-consistency check of the layer fields with explicit per-layer laws against
-the analytic division `E_1 = V / [d1 + d3 + d2 (eps1/eps2)]`, which
-`stack_interlayer.rs` (section 6) and the test above build on. The Casperson
-thesis (doi:10.7907/D90P-6821) text was not available (the notes are the
-subject of the open #289) and no other published SiO2/high-k bilayer result
-was read for this change, so no published number is reproduced. The
-published comparison stays open under the record of section 6.
+**What is not a published reproduction.** The bilayer sweep
+(`bilayer_interlayer_sweep_matches_the_analytic_field_division`) is a
+**consistency check** with explicit per-layer laws: SiO2 (permittivity 3.9)
+of 1 to 4 cells under one high-k cell (21), the layer fields against the
+analytic division `E_1 = V / [d1 + d2 (eps1/eps2)]`, the one-cell case
+against competing exponentials, and the fraction failing first in the SiO2
+layer falling with its thickness and crossing 1/2 (0.81, 0.32, 0.14, 0.08 measured). The high-k prefactor is
+`assumed`. A bounded search for a published result is recorded in
+`docs/literature/sio2-high-k-bilayer.md`: Padovani and La Torraca 2023 is
+[read] for the Gauss-law division and the degradation index (arithmetic
+checked in a test); its simulated first-failing layers come from a closed
+simulator and are not reference data, and no published sweep against
+interlayer thickness was found. The Casperson thesis
+(doi:10.7907/D90P-6821) text stays unavailable (#289). The published
+comparison stays open under the record of section 6.
 
 ## 8. Out of scope
 

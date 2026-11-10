@@ -149,3 +149,68 @@ fn a_law_count_other_than_the_layer_count_is_refused() {
         ));
     }
 }
+
+/// Relative permittivities of the interfacial SiO2 layer (stoichiometric) and
+/// of the high-k layer, as in stack #1 of Padovani and La Torraca 2023
+/// (doi:10.1016/j.mee.2023.112080, Table 4) [read]. Only these two numbers
+/// and the field division come from the paper; the rate laws are stubs.
+const EPS_SIO2: f64 = 3.9;
+const EPS_HIGH_K: f64 = 21.0;
+/// Rate prefactor of the high-k stub law, 1/s at 1 GV/m, chosen so that the
+/// first layer to fail changes along the sweep (assumed, not a measurement).
+const HIGH_K_PREFACTOR: f64 = 200.0;
+
+#[test]
+fn bilayer_interlayer_sweep_matches_the_analytic_field_division() {
+    // Consistency check, not a published reproduction: the paper's own
+    // simulations come from a closed simulator and are not reference data
+    // here (`docs/literature/sio2-high-k-bilayer.md`).
+    // E_1 = V / [d1 + d2 eps1/eps2] for the SiO2 layer; E_2 = E_1 eps1/eps2.
+    let d = common::A0;
+    let (sio2, hk) = (law(1.0), law(HIGH_K_PREFACTOR));
+    let mut previous = 2.0;
+    let mut first = Vec::new();
+    for n_sio2 in 1..=4_u32 {
+        let layers = [
+            StackLayer {
+                lattice: lattice(SIDE, n_sio2),
+                eps_r: EPS_SIO2,
+            },
+            one_cell(EPS_HIGH_K),
+        ];
+        let st = stack(&layers, &[&sio2, &hk]);
+        let e0 = VOLTAGE / (f64::from(n_sio2) * d + d * EPS_SIO2 / EPS_HIGH_K);
+        let e1 = e0 * EPS_SIO2 / EPS_HIGH_K;
+        let f = st.layer_fields();
+        assert!((f[0] - e0).abs() < 1e-6 * e0, "{n_sio2}: {} vs {e0}", f[0]);
+        assert!((f[1] - e1).abs() < 1e-6 * e1, "{n_sio2}: {} vs {e1}", f[1]);
+        let samples = run(&st, STACK_SEED, 0, SAMPLES).unwrap();
+        let n = SAMPLES as f64;
+        let frac = samples.iter().filter(|s| s.layer == Some(0)).count() as f64 / n;
+        if n_sio2 == 1 {
+            // Both layers one cell thick: competing exponentials, exact.
+            let (r0, r1) = (rate_of(e0), HIGH_K_PREFACTOR * rate_of(e1));
+            let want = r0 / (r0 + r1);
+            let se = (want * (1.0 - want) / n).sqrt();
+            assert!((frac - want).abs() < 4.0 * se, "{frac} vs {want}");
+        }
+        // A thicker SiO2 layer lowers both fields and needs more defects in
+        // a column, so it fails first no more often.
+        assert!(frac <= previous, "n_sio2 {n_sio2}: {frac} > {previous}");
+        previous = frac;
+        first.push(frac);
+    }
+    // The first layer to fail changes along the sweep.
+    assert!(first[0] > 0.5, "{first:?}");
+    assert!(first[3] < 0.5, "{first:?}");
+}
+
+#[test]
+fn the_published_degradation_index_arithmetic_is_reproduced() {
+    // DI = (F_BD,IL / F_BD,HK) (kappa_IL / kappa_HK), Padovani and La Torraca
+    // 2023, eq. (6), Table 4 [read]: 0.7 for stack #1, 1.07 for stack #2.
+    let di = |kappa_il: f64| (15.0 / 4.0) * kappa_il / 21.0;
+    assert!((di(3.9) - 0.7).abs() < 0.01);
+    assert!((di(6.0) - 1.07).abs() < 0.01);
+    assert!(di(3.9) < 1.0 && di(6.0) > 1.0);
+}
