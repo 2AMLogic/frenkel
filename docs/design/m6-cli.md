@@ -45,8 +45,8 @@ is refused. Method: `docs/weibull-statistics.md`, section 7.
 `samples` it fits your data and cannot be combined with `[percolation]` or
 `[integrator]` (the CSV has one table, one row per sample, so it cannot hold
 both). For the same reason `[percolation]` and `[integrator]` cannot be
-combined. A run needs at least one of `[percolation]`, `[integrator]`,
-`[weibull]` and `[stack]`. A thread count is not an input key: `--threads N`
+combined. `[lattice]` also goes with `[circuit]`. A run needs at least one of
+`[percolation]`, `[integrator]`, `[weibull]`, `[circuit]` and `[stack]`. A thread count is not an input key: `--threads N`
 sets only the rayon pool size and cannot change results.
 
 ### `[rate_law]`, `[stress]` and `[integrator]` (M2, #216)
@@ -194,6 +194,57 @@ The stack is solved by `frenkel::fields::solve_stack`. It is independent of
 the other sections and may run alone or beside them. It is not yet the field
 of `[integrator]`: the integrator's uniform field is `V / t_ox` of
 `[stress]`. Joining the two is a later schema addition.
+
+### `[circuit]` (M5, #350)
+
+The stress delivered through a source resistance or a current limit
+(compliance). The section grows one spot in the `[lattice]` film, in column
+(0, 0), with `frenkel::growth::GrowthLaw::simulate` through M4's circuit
+(`compliance::StackCircuit`), stops it at `alpha t_obs < stop_eps`, and
+reports `compliance::final_spot` and `growth::classify`. The film has no
+pre-breakdown channel and no other defect, so the resistance is the spot's
+alone. It needs `[lattice]` and cannot be combined with `[stack_mc]`. It adds
+a section and no `schema_version` meaning change.
+
+Every key is a number you state, a source or `assumed`: the library has no
+default for any of them, and each is reported as `user` in `parameters`. The
+section shares its name with the shunt network of #346, which adds its own
+keys and takes none of these.
+
+| Key | Unit | Meaning |
+|---|---|---|
+| `series_resistance` | ohm, > 0, optional | `R_s` of `SeriesCircuit`. Absent: none. |
+| `compliance_current` | A, > 0, optional | Drive is `Drive::Current` at this value, with `voltage` as the bound on `V_c`. Absent: `Drive::Voltage(voltage)`. |
+| `voltage` | V | The drive, or the bound with a compliance. |
+| `temperature`, `eps_r`, `barrier_offset` (eV), `mass_ratio` | K, 1, eV, 1 | The film (`ConductionLayer::from_ev`; the thickness is `[lattice].thickness`). |
+| `D0`, `E_a`, `f1` | m^2/s, J, 1 | `GrowthLaw`. |
+| `r_th`, `f2` | K/W, 1 | `SpotHeating` (ambient is `temperature`). |
+| `qpc_modes`, `qpc_phi`, `qpc_alpha`, `branch_cutoff` | 1, J, 1/J, 1 | `QuantumPointContact` and `BranchThreshold`. |
+| `g_initial`, `dt`, `steps` | S, s, integer | Growth stepping, `steps` at least 1. |
+| `t_obs`, `stop_eps` | s, 1 | `StopCriterion` and the regime window. |
+| `i_fail`, `hard_fraction` | A, (0, 1) | `RegimeCriteria`. |
+| `t_warn`, `i_runaway`, `max_radius` | K, A, m | `ValidityLimits`; a set flag shows as `out_of_range`. |
+
+With neither `series_resistance` nor `compliance_current` the source is ideal:
+the section does nothing and the output is unchanged. Otherwise every other
+key is required, and a zero or negative `series_resistance` or
+`compliance_current` is refused. The run must last at least `t_obs`
+(`steps * dt`).
+
+`summary.json` has a `circuit` block: `drive` (`voltage` or `compliance`),
+`series_resistance`, `compliance_current`, `regime` (`stable_soft`,
+`progressive`, `hard`), `t_fail` (when `I_BD` reaches `I_fail` inside
+`t_obs`), `stopped`, and, if growth stopped within the steps,
+`t_stop`, `final_spot_conductance`, `final_spot_resistance`
+(`V_spot / I_BD`), `final_spot_current`, `final_spot_voltage`, `branch`
+(`qpc` or `ohmic`), plus `steps` and `out_of_range`. A field that does not
+apply is absent, not `null`. If growth has not stopped, `stopped` is
+`false` and no resistance is reported. No magnitude is claimed: the
+direction (a lower compliance gives a higher final resistance) is the
+model's own and is tested; the magnitude waits on a read source
+(`docs/literature/m5-compliance-trend.md`). `examples/circuit.toml` runs it.
+Out of scope: resistance quantiles over many runs, I-V of the broken spot,
+shunt networks (#346), continued stress (#345).
 
 ### Versioning policy
 

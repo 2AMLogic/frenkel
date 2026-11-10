@@ -155,7 +155,11 @@ per-cell field weights drive generation
 on a stepped map the fraction of first defects in the enhanced region,
 0.8093 with 95 % interval [0.7968, 0.8211], contains the predicted 0.8190
 for `n` = 6 and rejects `n` = 3 and 9, bit-identical on 1, 2 and 8
-threads. Open: trapped-charge feedback is not built; it waits on geode-fem reusing a
+threads. A 3-D crossed-strip geometry (two strips over a thin film, sharp to
+rounded edges, fully and partly stressed) is mapped through
+`fieldmap::crossed_strips` on the same `multi_electrode_map`
+(#347, [`reports/m3-crossed-strips.md`](reports/m3-crossed-strips.md)).
+Open: trapped-charge feedback is not built; it waits on geode-fem reusing a
 factorization (upstream gap #3 in [`design/m3-fields.md`](design/m3-fields.md)).
 The design question, scaling and cost are in
 [`design/m9-trapped-charge.md`](design/m9-trapped-charge.md) (#285).
@@ -201,7 +205,8 @@ current follow the published trends, with every parameter's source stated.
 **Status: partly.** `crates/frenkel/tests/m5_published_trends.rs` holds the direction of
 each trend (Palumbo 2014, [read]). Open: the magnitude for gate oxide
 (`docs/literature/m5-compliance-trend.md`: "resolved for the direction and
-still open for the magnitude"); no test sets growth rate against
+still open for the magnitude; the #348 search found no read-able gate-oxide
+source for magnitude or spread, and the full-text requests are on #289); no test sets growth rate against
 compliance current; most inputs are `assumed`.
 
 ## M6 — Interfaces, validation and release
