@@ -99,6 +99,52 @@ pub struct PercolationSummary {
     pub mean_n_bd: f64,
 }
 
+/// Summary of the `[circuit]` run: the spot at the stop of its growth.
+///
+/// `final_spot_resistance` is `V_spot / I_BD` at the stop
+/// (`frenkel::compliance::final_spot`); the fields that describe the stop are
+/// absent when growth has not stopped within the steps (the run is then
+/// `stopped = false`, and no resistance is invented).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CircuitSummary {
+    /// `voltage` (through `series_resistance`) or `compliance`.
+    pub drive: String,
+    /// Series resistance (ohm); 0 if none.
+    pub series_resistance: f64,
+    /// Compliance current (A), if the drive is a current limit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compliance_current: Option<f64>,
+    /// `stable_soft`, `progressive` or `hard`.
+    pub regime: String,
+    /// Time for `I_BD` to reach `I_fail` inside `t_obs` (s), if it does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub t_fail: Option<f64>,
+    /// True if growth stopped within the steps.
+    pub stopped: bool,
+    /// Time of the stop (s).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub t_stop: Option<f64>,
+    /// Spot conductance at the stop (S).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub final_spot_conductance: Option<f64>,
+    /// Final spot resistance `V_spot / I_BD` (ohm).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub final_spot_resistance: Option<f64>,
+    /// Spot current at the stop (A).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub final_spot_current: Option<f64>,
+    /// Voltage across the spot at the stop (V).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub final_spot_voltage: Option<f64>,
+    /// `qpc` or `ohmic`: the conduction branch at the stop.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// Growth steps taken.
+    pub steps: u64,
+    /// True if a validity flag was set on any sample.
+    pub out_of_range: bool,
+}
+
 /// A confidence interval.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Bounds {
@@ -131,6 +177,37 @@ pub struct WeibullSummary {
     pub eta_bounds_95: Bounds,
     /// Log-likelihood at the maximum.
     pub log_likelihood: f64,
+}
+
+/// One regime warning of a [`LowTailSummary`].
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WarningSummary {
+    /// Stable code, e.g. `thin-oxide`.
+    pub code: String,
+    /// Human-readable message with its source.
+    pub message: String,
+}
+
+/// Summary of the low-percentile failure probability of `[low_tail]`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LowTailSummary {
+    /// Time (s) the probability is at.
+    pub time: f64,
+    /// `A2/A1`.
+    pub area_ratio: f64,
+    /// Failure probability at `time` on that area.
+    pub probability: f64,
+    /// 95 % interval on `probability`.
+    pub interval_95: Bounds,
+    /// Route: `weibull-analytic`.
+    pub method: String,
+    /// Samples behind the estimate (the fit's `n`).
+    pub effective_samples: f64,
+    /// `true` when `probability` is below `1/n`: it rests on the Weibull
+    /// form alone.
+    pub extrapolated: bool,
+    /// Regime warnings; empty when none apply.
+    pub warnings: Vec<WarningSummary>,
 }
 
 /// Summary of the integrator run.
@@ -241,12 +318,18 @@ pub struct Summary {
     /// Present when `[weibull]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weibull: Option<WeibullSummary>,
+    /// Present when `[low_tail]` ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub low_tail: Option<LowTailSummary>,
     /// Present when `[stack]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stack: Option<StackSummary>,
     /// Present when `[stack_mc]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stack_mc: Option<StackMcSummary>,
+    /// Present when `[circuit]` ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub circuit: Option<CircuitSummary>,
 }
 
 /// One column of `samples.csv`.

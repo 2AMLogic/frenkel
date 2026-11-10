@@ -262,6 +262,23 @@ done-when states.
    1.2–1.3, and its 1.18 nm point is 0.9 ± 0.4. SiON stays above 1 down to
    1.0 nm EOT (Nicollian).
 
+## Regimes that bend the low-tail extrapolation
+
+Consumer: `frenkel::stats::low_tail::regime_warnings` (#352, clause 3 of
+#342). Each row is a regime in which this note's series bend away from a
+single smooth `β(t_ox)` trend, so extrapolating one fitted Weibull to a low
+percentile is least reliable. The thresholds are the code's constants and are
+read off the rows above. Nothing here comes from Wu, Stathis and Han 2000 or
+Wu and Suñé 2005 (`[unchecked]`, #289).
+
+| Code | Condition | Why it bends | Source in this note |
+|---|---|---|---|
+| `thin-oxide` | `t_ox < 2 nm` | β approaches 1 and the sources disagree on how fast: Wu's 1.18 nm point is 0.9 ± 0.4, SiON stays above 1 | Wu2002 Fig. 2; Stathis2002 p. 276; "Consensus and spread" item 4 |
+| `thick-oxide` | `t_ox > 10.8 nm` | beyond every measured series (largest point 10.80 nm, Degraeve1995 replotted); thick-oxide β reported from below 2 to above 10 | Degraeve1995 [secondhand]; Cheung2022; "Gaps" |
+| `multilayer-stack` | 2 or more layers | thickness is an equivalent thickness; the dependence "is not unique because both the physical thickness and nitrogen profiles are modified" | Nicollian2007 Fig. 4.53 text |
+| `beta-below-measured` | `β̂ < 1` | below every series; breakdown trigger and mixed populations move β by a factor of about 2.5 | Wu2002 Fig. 2; OConnor2005 §4.4 |
+| `beta-above-measured` | `β̂ > 10` | above every series (largest digitized 10.00 at 10.80 nm) | Degraeve1995 [secondhand] |
+
 ## Gaps
 
 - **Primary SiO2 tables.** No source read here tabulates β against t_ox.

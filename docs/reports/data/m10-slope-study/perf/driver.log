@@ -1,0 +1,21 @@
+[2026-11-10T03:08:07Z] perf thp=never set1 cycles,instructions,cache-references,cache-misses
+[2026-11-10T03:09:06Z] perf thp=never set2 dTLB-loads,dTLB-load-misses,dtlb_load_misses.walk_completed,dtlb_load_misses.walk_active
+[2026-11-10T03:10:06Z] perf thp=never set3 cycle_activity.stalls_l3_miss,cycle_activity.stalls_l2_miss,mem_load_retired.l1_miss,mem_load_retired.l2_miss
+[2026-11-10T03:11:06Z] perf thp=never set4 mem_load_retired.l3_miss,longest_lat_cache.miss,longest_lat_cache.reference,LLC-loads
+[2026-11-10T03:12:05Z] perf thp=never set5 LLC-load-misses
+[2026-11-10T03:12:05Z] sweep 100 10 20 failed in perf-thp-never-set5
+[2026-11-10T03:12:05Z] sweep 316 10 10 failed in perf-thp-never-set5
+[2026-11-10T03:12:06Z] sweep 1000 10 8 failed in perf-thp-never-set5
+[2026-11-10T03:12:06Z] sweep 1000 20 4 failed in perf-thp-never-set5
+[2026-11-10T03:12:06Z] sweep 1000 47 6 failed in perf-thp-never-set5
+[2026-11-10T03:12:06Z] perf thp=always set1 cycles,instructions,cache-references,cache-misses
+[2026-11-10T03:12:58Z] perf thp=always set2 dTLB-loads,dTLB-load-misses,dtlb_load_misses.walk_completed,dtlb_load_misses.walk_active
+[2026-11-10T03:13:50Z] perf thp=always set3 cycle_activity.stalls_l3_miss,cycle_activity.stalls_l2_miss,mem_load_retired.l1_miss,mem_load_retired.l2_miss
+[2026-11-10T03:14:42Z] perf thp=always set4 mem_load_retired.l3_miss,longest_lat_cache.miss,longest_lat_cache.reference,LLC-loads
+[2026-11-10T03:15:34Z] perf thp=always set5 LLC-load-misses
+[2026-11-10T03:15:34Z] sweep 100 10 20 failed in perf-thp-always-set5
+[2026-11-10T03:15:34Z] sweep 316 10 10 failed in perf-thp-always-set5
+[2026-11-10T03:15:34Z] sweep 1000 10 8 failed in perf-thp-always-set5
+[2026-11-10T03:15:34Z] sweep 1000 20 4 failed in perf-thp-always-set5
+[2026-11-10T03:15:34Z] sweep 1000 47 6 failed in perf-thp-always-set5
+[2026-11-10T03:15:34Z] done
