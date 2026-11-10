@@ -3,7 +3,10 @@
 use std::borrow::Cow;
 use std::path::Path;
 
-use frenkel::compliance::{final_spot, StackCircuit, StopCriterion};
+use frenkel::compliance::{
+    final_spot, read_out, summarise, EnsembleMember, FinalSpot, StackCircuit, StopCriterion,
+    DEFAULT_QUANTILES,
+};
 use frenkel::conduction::qpc::{BranchThreshold, QuantumPointContact, SpotBranch};
 use frenkel::conduction::stack::{Drive, SeriesCircuit, SpotModel, StackIv};
 use frenkel::conduction::ConductionLayer;
@@ -31,9 +34,10 @@ use crate::input::{
     Number, Quantity, RateLawSection, StackMcSection, StackSection, StressMode, StressSection,
 };
 use crate::output::{
-    Bounds, CircuitSummary, Column, IntegratorSummary, InterfaceField, LowTailSummary, Origin,
-    PercolationSummary, Report, ReportedParameter, SampleTable, StackMcSummary, StackSummary,
-    Summary, WarningSummary, WeibullSummary,
+    Bounds, CircuitSummary, Column, EnsembleSummary, IntegratorSummary, InterfaceField,
+    LowTailSummary, Origin, PercolationSummary, Quantile, ReadOut, ReadOutPoint, Report,
+    ReportedParameter, SampleTable, StackMcSummary, StackSummary, Summary, WarningSummary,
+    WeibullSummary,
 };
 
 /// A user number as a library parameter. The library `Source` has no user
@@ -370,6 +374,101 @@ fn run_integrator(
     Ok((summary, reported, columns))
 }
 
+/// A grown spot: its regime class, its final spot and whether a validity flag was set.
+type Grown = (frenkel::growth::Classification, Option<FinalSpot>, bool);
+
+/// A user number with a name under `circuit.`, reported as a user parameter.
+fn get_opt(
+    n: Option<Number>,
+    key: &str,
+    reported: &mut Vec<ReportedParameter>,
+) -> Result<f64, CliError> {
+    let n = n.expect("checked by the caller");
+    let unit = if key.starts_with("read_voltage") {
+        "V"
+    } else {
+        "1"
+    };
+    reported_user(reported, &format!("circuit.{key}"), n, unit).map(|p| p.value())
+}
+
+/// Runs `count` seeded spots of `[circuit]`, one per sample of the M1
+/// percolation run `seed`: sample `i` grows the spot on that sample's
+/// breakdown path. The only thing that differs between members is that path
+/// (`frenkel::compliance`, "Ensembles"). Members are returned in sample
+/// order by `frenkel::rng::run_samples` and reduced sequentially, so the
+/// summary is identical on any thread count.
+fn run_ensemble<G>(
+    lattice: &Lattice,
+    rule: crate::input::NeighbourRule,
+    seed: u64,
+    count: u64,
+    grow: &G,
+    stack: &StackIv,
+    read_voltages: Option<[f64; 2]>,
+) -> Result<EnsembleSummary, CliError>
+where
+    G: Fn(&[u32]) -> Result<Grown, CliError> + Sync,
+{
+    let results = frenkel::rng::run_samples(0, count, |i| {
+        let sample = percolation::run_sample(lattice, rule.to_library(), seed, i);
+        grow(&sample.path).map(|(class, spot, _)| (sample.path, class, spot))
+    })
+    .map_err(|e| CliError::Invalid(format!("circuit.ensemble_samples: {e}")))?;
+    let mut paths = Vec::with_capacity(results.len());
+    let mut members = Vec::with_capacity(results.len());
+    for r in results {
+        let (path, class, spot) = r?;
+        paths.push(path);
+        members.push(EnsembleMember {
+            regime: class.regime,
+            spot,
+        });
+    }
+    let s = summarise(&members, &DEFAULT_QUANTILES)
+        .map_err(|e| CliError::Run(format!("[circuit] ensemble: {e}")))?;
+    let read = match (read_voltages, s.median_member) {
+        (Some(v), Some(i)) => {
+            let spot = members[i].spot.expect("the median member stopped");
+            let pts = read_out(stack, &[], &paths[i], spot.g_bd, &v)
+                .map_err(|e| CliError::Run(format!("[circuit] read-out: {e}")))?;
+            let point = |bias: f64, p: &frenkel::conduction::stack::IvPoint| ReadOutPoint {
+                voltage: bias,
+                total_current: p.i_total,
+                spot_current: p.i_spot,
+                spot_voltage: p.v_c,
+                branch: p.branch.map(|b| {
+                    match b {
+                        SpotBranch::Qpc => "qpc",
+                        SpotBranch::Ohmic => "ohmic",
+                    }
+                    .to_owned()
+                }),
+            };
+            Some(ReadOut {
+                member: i as u64,
+                low: point(v[0], &pts[0]),
+                high: point(v[1], &pts[1]),
+            })
+        }
+        _ => None,
+    };
+    Ok(EnsembleSummary {
+        seed,
+        runs: s.runs as u64,
+        stopped: s.stopped as u64,
+        quantiles: s
+            .resistance_quantiles
+            .iter()
+            .map(|&(p, r)| Quantile { p, resistance: r })
+            .collect(),
+        fraction_stable_soft: s.fraction_soft,
+        fraction_progressive: s.fraction_progressive,
+        fraction_hard: s.fraction_hard,
+        read_out: read,
+    })
+}
+
 /// Runs `[circuit]`: grows a spot in column (0, 0) of the lattice through the
 /// source resistance or current limit, and reports it at the stop.
 ///
@@ -378,6 +477,7 @@ fn run_integrator(
 fn run_circuit(
     c: &CircuitSection,
     lattice: Lattice,
+    rule: crate::input::NeighbourRule,
 ) -> Result<(CircuitSummary, Vec<ReportedParameter>), CliError> {
     let mut reported = Vec::new();
     let mut get = |key: &str| -> Result<f64, CliError> {
@@ -418,6 +518,13 @@ fn run_circuit(
     };
     let steps = usize::try_from(c.steps.expect("checked by Input::parse"))
         .map_err(|_| CliError::Invalid("circuit.steps is too large".into()))?;
+    let read_voltages = match (c.read_voltage_low, c.read_voltage_high) {
+        (Some(_), Some(_)) => Some([
+            get_opt(c.read_voltage_low, "read_voltage_low", &mut reported)?,
+            get_opt(c.read_voltage_high, "read_voltage_high", &mut reported)?,
+        ]),
+        _ => None,
+    };
 
     let assumed = |v: f64, u: &'static str| Parameter::assumed(v, u);
     let invalid =
@@ -459,7 +566,6 @@ fn run_circuit(
         },
         None => Drive::Voltage(voltage),
     };
-    let sc = StackCircuit::new(&stack, &[], &path, drive);
     let law = GrowthLaw::new(
         assumed(d0, "m^2/s"),
         assumed(e_a, "J"),
@@ -472,22 +578,41 @@ fn run_circuit(
     let limits = ValidityLimits::new(t_warn, i_runaway, max_radius)
         .map_err(|e| invalid("validity limits", &e))?;
     let run = |e: frenkel::growth::GrowthError| CliError::Run(format!("[circuit]: {e}"));
-    let traj = law
-        .simulate(&heating, |g| sc.state(g), g0, dt, steps, &limits)
-        .map_err(run)?;
     let criteria = RegimeCriteria {
         i_fail,
         t_obs,
         hard_fraction,
         stall_eps: stop_eps,
     };
-    let class = classify(&traj, &criteria).map_err(|e| {
-        CliError::Run(format!(
-            "[circuit]: {e} (the run must last at least t_obs = {t_obs} s: raise steps or dt)"
-        ))
-    })?;
     let stop = StopCriterion::new(t_obs, stop_eps).map_err(|e| invalid("stop", &e))?;
-    let spot = final_spot(&traj, &stop, &sc).map_err(run)?;
+    // One spot, grown on `path` through the circuit: its class and final spot.
+    let grow = |path: &[u32]| -> Result<Grown, CliError> {
+        let sc = StackCircuit::new(&stack, &[], path, drive);
+        let traj = law
+            .simulate(&heating, |g| sc.state(g), g0, dt, steps, &limits)
+            .map_err(run)?;
+        let class = classify(&traj, &criteria).map_err(|e| {
+            CliError::Run(format!(
+                "[circuit]: {e} (the run must last at least t_obs = {t_obs} s: raise steps or dt)"
+            ))
+        })?;
+        let spot = final_spot(&traj, &stop, &sc).map_err(run)?;
+        let flagged = traj.samples.iter().any(|s| s.flags.any());
+        Ok((class, spot, flagged))
+    };
+    let (class, spot, out_of_range) = grow(&path)?;
+    let ensemble = match (c.ensemble_samples, c.ensemble_seed) {
+        (Some(count), Some(seed)) => Some(run_ensemble(
+            &lattice,
+            rule,
+            seed,
+            count,
+            &grow,
+            &stack,
+            read_voltages,
+        )?),
+        _ => None,
+    };
     let regime = match class.regime {
         Regime::StableSoft => "stable_soft",
         Regime::Progressive => "progressive",
@@ -518,7 +643,8 @@ fn run_circuit(
             .to_owned()
         }),
         steps: steps as u64,
-        out_of_range: traj.samples.iter().any(|s| s.flags.any()),
+        out_of_range,
+        ensemble,
     };
     Ok((summary, reported))
 }
@@ -875,7 +1001,10 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
             if input.percolation.is_none() && input.integrator.is_none() {
                 parameters.append(&mut lattice_reported);
             }
-            let (summary, reported) = run_circuit(c, lattice)?;
+            let rule = l
+                .neighbour_rule
+                .unwrap_or(crate::input::NeighbourRule::Face);
+            let (summary, reported) = run_circuit(c, lattice, rule)?;
             parameters.extend(reported);
             circuit_summary = Some(summary);
         }

@@ -609,6 +609,15 @@ pub struct CircuitSection {
     pub dt: Option<Number>,
     /// Number of growth steps, at least one.
     pub steps: Option<u64>,
+    /// Ensemble: number of seeded spots (at least one). Absent: one spot.
+    pub ensemble_samples: Option<u64>,
+    /// Ensemble: seed of the percolation run whose breakdown paths the
+    /// members grow on. Required with `ensemble_samples`.
+    pub ensemble_seed: Option<u64>,
+    /// Read bias (V, > 0) of the final spot's I-V; with `read_voltage_high`.
+    pub read_voltage_low: Option<Number>,
+    /// Re-stress bias (V, > 0) of the final spot's I-V.
+    pub read_voltage_high: Option<Number>,
     /// Observation window `t_obs` (s), for the stop and the regime.
     pub t_obs: Option<Number>,
     /// Growth stops when `alpha t_obs` is below this (dimensionless).
@@ -1072,7 +1081,38 @@ impl Input {
         if c.steps == Some(0) {
             return Err(CliError::Invalid("circuit.steps must be at least 1".into()));
         }
+        if c.ensemble_samples.is_some() != c.ensemble_seed.is_some() {
+            return Err(CliError::Invalid(
+                "`circuit.ensemble_samples` and `circuit.ensemble_seed` go together".into(),
+            ));
+        }
+        if c.ensemble_samples == Some(0) {
+            return Err(CliError::Invalid(
+                "circuit.ensemble_samples must be at least 1".into(),
+            ));
+        }
+        if c.read_voltage_low.is_some() != c.read_voltage_high.is_some() {
+            return Err(CliError::Invalid(
+                "`circuit.read_voltage_low` and `circuit.read_voltage_high` go together".into(),
+            ));
+        }
+        if c.read_voltage_low.is_some() && c.ensemble_samples.is_none() {
+            return Err(CliError::Invalid(
+                "the read-out needs `circuit.ensemble_samples` (it is taken from the median member)"
+                    .into(),
+            ));
+        }
         for (key, n) in [
+            ("read_voltage_low", c.read_voltage_low),
+            ("read_voltage_high", c.read_voltage_high),
+        ] {
+            if let Some(n) = n {
+                check_number(&format!("circuit.{key}"), n)?;
+            }
+        }
+        for (key, n) in [
+            ("read_voltage_low", c.read_voltage_low),
+            ("read_voltage_high", c.read_voltage_high),
             ("series_resistance", c.series_resistance),
             ("compliance_current", c.compliance_current),
         ] {

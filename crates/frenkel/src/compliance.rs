@@ -92,10 +92,31 @@
 //! introduces no physical constant; `t_obs` and `eps` are caller inputs (note
 //! section 7).
 //!
+//! # Ensembles: quantiles, regime fractions, read-out (issue #351)
+//!
+//! [`summarise`] reduces an ensemble of seeded runs ([`EnsembleMember`]) to
+//! quantiles of `R_spot,final` ([`quantile`], Hyndman and Fan type 7) and the
+//! fractions of the three regimes of [`crate::growth::classify`].
+//! [`read_out`] gives M4's operating point of a final spot at a low (read)
+//! and a high (re-stress) bias, from the existing
+//! [`SpotModel`](crate::conduction::stack::SpotModel) on either branch.
+//!
+//! **Source of the spread.** No source read gives a width or a shape for the
+//! distribution of the final resistance (`docs/literature/m5-compliance-trend.md`,
+//! "Search for magnitude and spread"; Alam2000 is the unread candidate). The
+//! spread of an ensemble is therefore only what the model itself varies from
+//! run to run: the caller's choice of what differs between members (for the
+//! CLI, the M1 breakdown path of each seeded percolation sample, so the
+//! number of columns the spot replaces). It is not calibrated to any
+//! measured distribution.
+//!
 //! # Determinism
 //!
-//! No random numbers. [`StackIv::solve`] is bit-identical on any thread
-//! count, and everything here is sequential, so equal inputs give equal bits.
+//! This module draws no random numbers. [`StackIv::solve`] is bit-identical
+//! on any thread count, and everything here is sequential, so equal inputs
+//! give equal bits. An ensemble is thread-count independent when its members
+//! come from [`crate::rng::run_samples`] (a per-run seed from the run index)
+//! and are reduced in index order, as [`summarise`] does.
 
 use core::fmt;
 
@@ -338,4 +359,172 @@ pub fn final_spot(
         point,
         r_spot,
     }))
+}
+
+// ---------------------------------------------------------------------------
+// Ensemble statistics (issue #351)
+// ---------------------------------------------------------------------------
+
+/// The outcome of one member of an ensemble of seeded spot runs: its regime
+/// ([`crate::growth::classify`]) and, if growth stopped within the run, its
+/// final spot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EnsembleMember {
+    /// The regime of the run.
+    pub regime: crate::growth::Regime,
+    /// The final spot, `None` if growth had not stopped within the run.
+    pub spot: Option<FinalSpot>,
+}
+
+/// The quantile levels of [`summarise`]'s default report: 5, 50 and 95 %.
+pub const DEFAULT_QUANTILES: [f64; 3] = [0.05, 0.5, 0.95];
+
+/// The quantile of probability `p` of `sorted` (ascending, finite), by
+/// linear interpolation between order statistics: the sample quantile of
+/// type 7 in R. J. Hyndman and Y. Fan, Am. Stat. 50, 361 (1996), Eq. 1
+/// (`h = (n − 1) p`, `Q = x_⌊h⌋ + (h − ⌊h⌋)(x_⌊h⌋+1 − x_⌊h⌋)`).
+///
+/// Returns `None` for an empty slice or `p` outside `[0, 1]`.
+#[must_use]
+pub fn quantile(sorted: &[f64], p: f64) -> Option<f64> {
+    if sorted.is_empty() || !(0.0..=1.0).contains(&p) {
+        return None;
+    }
+    let h = (sorted.len() - 1) as f64 * p;
+    let lo = h.floor();
+    // `h` is in [0, n − 1], so the casts are exact.
+    let i = lo as usize;
+    let frac = h - lo;
+    let hi = sorted[(i + 1).min(sorted.len() - 1)];
+    Some(frac.mul_add(hi - sorted[i], sorted[i]))
+}
+
+/// The statistics of an ensemble of final-spot resistances.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnsembleSummary {
+    /// Members in the ensemble.
+    pub runs: usize,
+    /// Members whose growth stopped (they have a final resistance).
+    pub stopped: usize,
+    /// `(p, R_spot,final quantile)` for each requested level, over the
+    /// stopped members; empty if none stopped.
+    pub resistance_quantiles: Vec<(f64, f64)>,
+    /// Fraction of all members in [`crate::growth::Regime::StableSoft`].
+    pub fraction_soft: f64,
+    /// Fraction in [`crate::growth::Regime::Progressive`].
+    pub fraction_progressive: f64,
+    /// Fraction in [`crate::growth::Regime::Hard`].
+    pub fraction_hard: f64,
+    /// Index of the member whose resistance is the median of the stopped
+    /// members (the lower middle one for an even count; ties by index), the
+    /// one whose spot a read-out I–V is taken from. `None` if none stopped.
+    pub median_member: Option<usize>,
+}
+
+/// Reduces `members` (in index order) to an [`EnsembleSummary`] with
+/// quantiles at `levels`.
+///
+/// Everything here is sequential and sorts by `(resistance, index)`, so the
+/// result depends on the members and their order only: with members produced
+/// by [`crate::rng::run_samples`] (per-run seeds derived from the run index,
+/// results returned in index order) it is bit-identical on any thread count.
+///
+/// # Errors
+///
+/// [`GrowthError::TrajectoryTooShort`] for an empty ensemble;
+/// [`GrowthError::NotFinite`] (`"quantile level"`) for a level outside
+/// `[0, 1]`.
+pub fn summarise(
+    members: &[EnsembleMember],
+    levels: &[f64],
+) -> Result<EnsembleSummary, GrowthError> {
+    use crate::growth::Regime;
+
+    if members.is_empty() {
+        return Err(GrowthError::TrajectoryTooShort);
+    }
+    if levels.iter().any(|p| !(0.0..=1.0).contains(p)) {
+        return Err(GrowthError::NotFinite("quantile level"));
+    }
+    let n = members.len();
+    let count = |r: Regime| members.iter().filter(|m| m.regime == r).count() as f64 / n as f64;
+    let mut ranked: Vec<(f64, usize)> = members
+        .iter()
+        .enumerate()
+        .filter_map(|(i, m)| m.spot.map(|s| (s.r_spot, i)))
+        .collect();
+    ranked.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let sorted: Vec<f64> = ranked.iter().map(|r| r.0).collect();
+    let resistance_quantiles = levels
+        .iter()
+        .filter_map(|&p| quantile(&sorted, p).map(|q| (p, q)))
+        .collect();
+    Ok(EnsembleSummary {
+        runs: n,
+        stopped: ranked.len(),
+        resistance_quantiles,
+        fraction_soft: count(Regime::StableSoft),
+        fraction_progressive: count(Regime::Progressive),
+        fraction_hard: count(Regime::Hard),
+        median_member: ranked.get(ranked.len().saturating_sub(1) / 2).map(|r| r.1),
+    })
+}
+
+/// M4's operating point of the final spot at each bias in `voltages`: the
+/// spot of conductance `g_bd` on `path`, driven at each terminal voltage.
+///
+/// This is the read-out of a broken spot: a low bias for the read and a high
+/// bias for a re-stress. It calls [`StackIv::solve`] and so uses M4's
+/// [`SpotModel`](crate::conduction::stack::SpotModel) on whichever branch
+/// (QPC or ohmic) it selects at `g_bd`; no conduction is modelled here.
+///
+/// # Errors
+///
+/// Whatever [`StackIv::solve`] returns, unchanged.
+pub fn read_out(
+    stack: &StackIv,
+    defects: &[u32],
+    path: &[u32],
+    g_bd: f64,
+    voltages: &[f64],
+) -> Result<Vec<IvPoint>, StackError> {
+    voltages
+        .iter()
+        .map(|&v| StackCircuit::new(stack, defects, path, Drive::Voltage(v)).point(g_bd))
+        .collect()
+}
+
+#[cfg(test)]
+mod ensemble_tests {
+    use super::{quantile, summarise, EnsembleMember};
+    use crate::growth::Regime;
+
+    #[test]
+    fn quantile_interpolates_type_7() {
+        let x = [1.0, 2.0, 3.0, 4.0, 5.0];
+        assert_eq!(quantile(&x, 0.0), Some(1.0));
+        assert_eq!(quantile(&x, 0.5), Some(3.0));
+        assert_eq!(quantile(&x, 1.0), Some(5.0));
+        assert!((quantile(&x, 0.25).unwrap() - 2.0).abs() < 1e-15);
+        assert!((quantile(&x, 0.1).unwrap() - 1.4).abs() < 1e-12);
+        assert_eq!(quantile(&[], 0.5), None);
+        assert_eq!(quantile(&x, 1.5), None);
+    }
+
+    #[test]
+    fn regime_fractions_sum_to_one_without_spots() {
+        let m = |regime| EnsembleMember { regime, spot: None };
+        let s = summarise(
+            &[m(Regime::Hard), m(Regime::StableSoft), m(Regime::Hard)],
+            &[0.5],
+        )
+        .unwrap();
+        assert_eq!(s.stopped, 0);
+        assert!(s.resistance_quantiles.is_empty());
+        assert!(s.median_member.is_none());
+        let sum = s.fraction_soft + s.fraction_progressive + s.fraction_hard;
+        assert!((sum - 1.0).abs() < 1e-15);
+        assert!(summarise(&[], &[0.5]).is_err());
+        assert!(summarise(&[m(Regime::Hard)], &[1.5]).is_err());
+    }
 }

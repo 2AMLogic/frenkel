@@ -40,3 +40,12 @@ hard_fraction = 0.1
 t_warn = 1500.0               # K
 i_runaway = 1.0e-3            # A
 max_radius = 1.0e-9           # m
+
+# Optional ensemble (issue #351): 8 spots, member i grown on the breakdown
+# path of percolation sample i of this seed. Only that path differs between
+# members; no measured spread is reproduced. The I-V of the median member's
+# final spot is read at a low and a high terminal voltage.
+ensemble_samples = 8
+ensemble_seed = 7
+read_voltage_low = 0.1        # V
+read_voltage_high = 2.0       # V
