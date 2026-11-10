@@ -31,14 +31,22 @@ A number is a bare value or `{ value = ..., uncertainty = ... }`.
 | `[weibull].samples` | array of positive numbers | Your data, in the unit of `quantity`. |
 | `[weibull].censored` | array of booleans, same length | `true`: stopped before breakdown. Default none. |
 | `[weibull].quantity` | `t_BD` (s, default), `Q_BD` (C/m^2), `N_BD` (m^-3) | What `samples` are. |
+| `[low_tail].time` | number, s, > 0 | Time at which the failure probability is wanted. |
+| `[low_tail].area_ratio` | number, > 0, default 1 | `A2/A1`, the device area over the area of the fitted samples (weakest-link scaling). |
+| `[low_tail].thickness` | number, m, > 0, optional | Oxide thickness; only selects the regime warnings. |
+| `[low_tail].layers` | integer, >= 1, optional | Stack layer count; only selects the regime warnings. |
+
+`[low_tail]` (#352) extrapolates the fit of your own data, so it needs
+`[weibull]` with `samples` and `quantity = "t_BD"` (the default); anything else
+is refused. Method: `docs/weibull-statistics.md`, section 7.
 
 `[lattice]` goes together with `[percolation]` or `[integrator]`. A
 `[weibull]` without `samples` fits the `N_BD` of the percolation run; with
 `samples` it fits your data and cannot be combined with `[percolation]` or
 `[integrator]` (the CSV has one table, one row per sample, so it cannot hold
 both). For the same reason `[percolation]` and `[integrator]` cannot be
-combined. A run needs at least one of `[percolation]`, `[integrator]`,
-`[weibull]` and `[stack]`. A thread count is not an input key: `--threads N`
+combined. `[lattice]` also goes with `[circuit]`. A run needs at least one of
+`[percolation]`, `[integrator]`, `[weibull]`, `[circuit]` and `[stack]`. A thread count is not an input key: `--threads N`
 sets only the rayon pool size and cannot change results.
 
 ### `[rate_law]`, `[stress]` and `[integrator]` (M2, #216)
@@ -187,6 +195,57 @@ the other sections and may run alone or beside them. It is not yet the field
 of `[integrator]`: the integrator's uniform field is `V / t_ox` of
 `[stress]`. Joining the two is a later schema addition.
 
+### `[circuit]` (M5, #350)
+
+The stress delivered through a source resistance or a current limit
+(compliance). The section grows one spot in the `[lattice]` film, in column
+(0, 0), with `frenkel::growth::GrowthLaw::simulate` through M4's circuit
+(`compliance::StackCircuit`), stops it at `alpha t_obs < stop_eps`, and
+reports `compliance::final_spot` and `growth::classify`. The film has no
+pre-breakdown channel and no other defect, so the resistance is the spot's
+alone. It needs `[lattice]` and cannot be combined with `[stack_mc]`. It adds
+a section and no `schema_version` meaning change.
+
+Every key is a number you state, a source or `assumed`: the library has no
+default for any of them, and each is reported as `user` in `parameters`. The
+section shares its name with the shunt network of #346, which adds its own
+keys and takes none of these.
+
+| Key | Unit | Meaning |
+|---|---|---|
+| `series_resistance` | ohm, > 0, optional | `R_s` of `SeriesCircuit`. Absent: none. |
+| `compliance_current` | A, > 0, optional | Drive is `Drive::Current` at this value, with `voltage` as the bound on `V_c`. Absent: `Drive::Voltage(voltage)`. |
+| `voltage` | V | The drive, or the bound with a compliance. |
+| `temperature`, `eps_r`, `barrier_offset` (eV), `mass_ratio` | K, 1, eV, 1 | The film (`ConductionLayer::from_ev`; the thickness is `[lattice].thickness`). |
+| `D0`, `E_a`, `f1` | m^2/s, J, 1 | `GrowthLaw`. |
+| `r_th`, `f2` | K/W, 1 | `SpotHeating` (ambient is `temperature`). |
+| `qpc_modes`, `qpc_phi`, `qpc_alpha`, `branch_cutoff` | 1, J, 1/J, 1 | `QuantumPointContact` and `BranchThreshold`. |
+| `g_initial`, `dt`, `steps` | S, s, integer | Growth stepping, `steps` at least 1. |
+| `t_obs`, `stop_eps` | s, 1 | `StopCriterion` and the regime window. |
+| `i_fail`, `hard_fraction` | A, (0, 1) | `RegimeCriteria`. |
+| `t_warn`, `i_runaway`, `max_radius` | K, A, m | `ValidityLimits`; a set flag shows as `out_of_range`. |
+
+With neither `series_resistance` nor `compliance_current` the source is ideal:
+the section does nothing and the output is unchanged. Otherwise every other
+key is required, and a zero or negative `series_resistance` or
+`compliance_current` is refused. The run must last at least `t_obs`
+(`steps * dt`).
+
+`summary.json` has a `circuit` block: `drive` (`voltage` or `compliance`),
+`series_resistance`, `compliance_current`, `regime` (`stable_soft`,
+`progressive`, `hard`), `t_fail` (when `I_BD` reaches `I_fail` inside
+`t_obs`), `stopped`, and, if growth stopped within the steps,
+`t_stop`, `final_spot_conductance`, `final_spot_resistance`
+(`V_spot / I_BD`), `final_spot_current`, `final_spot_voltage`, `branch`
+(`qpc` or `ohmic`), plus `steps` and `out_of_range`. A field that does not
+apply is absent, not `null`. If growth has not stopped, `stopped` is
+`false` and no resistance is reported. No magnitude is claimed: the
+direction (a lower compliance gives a higher final resistance) is the
+model's own and is tested; the magnitude waits on a read source
+(`docs/literature/m5-compliance-trend.md`). `examples/circuit.toml` runs it.
+Out of scope: resistance quantiles over many runs, I-V of the broken spot,
+shunt networks (#346), continued stress (#345).
+
 ### Versioning policy
 
 New optional keys and sections may be added without a bump (#241 adds
@@ -257,6 +316,19 @@ library (next section), so it is reported `false` too: a value the user
 typed is not a calibration the library can vouch for. `out_of_range` lists
 each quantity the library found outside the law's validated range in any
 sample, once, as the library's message.
+
+`summary.json` has a `low_tail` block when `[low_tail]` ran (#352), the one
+shape every low-percentile route reports:
+
+| Key | Meaning |
+|---|---|
+| `time`, `area_ratio` | The question, as run (`area_ratio` 1 when omitted). |
+| `probability` | Failure probability `F(time, A2)`, in `[0, 1]`. |
+| `interval_95` | `{lower, upper}`: the 95 % profile-likelihood interval on `probability`. |
+| `method` | `weibull-analytic` for this route. |
+| `effective_samples` | Samples behind the estimate: the fit's `n` (censored included). |
+| `extrapolated` | `true` when `probability < 1/n`: the value rests on the Weibull form alone. |
+| `warnings` | Array of `{code, message}`; empty when none apply. Codes: `thin-oxide`, `thick-oxide`, `multilayer-stack`, `beta-below-measured`, `beta-above-measured`. |
 
 `summary.json` carries no per-sample values, so no `t_BD`: a sample that
 never breaks down shows there only as the gap between `broken_down` and

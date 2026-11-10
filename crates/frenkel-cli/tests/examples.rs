@@ -107,6 +107,65 @@ fn weibull_example_matches_the_library_fit() {
 }
 
 #[test]
+fn low_tail_example_matches_the_library() {
+    use frenkel::stats::low_tail::{low_tail, IntervalBasis, Query};
+    let report = run_text(&example("low_tail.toml")).unwrap();
+    let x = [12.0, 15.5, 18.2, 21.0, 24.4, 30.1, 36.8, 50.0];
+    let c = [false, false, false, false, false, false, false, true];
+    let query = Query {
+        time: 0.5,
+        area_ratio: 0.01,
+        t_ox: Some(1.5e-9),
+        layers: Some(1),
+    };
+    let lt = low_tail(&x, &c, &query, IntervalBasis::Profile).unwrap();
+    let s = report.summary.low_tail.as_ref().unwrap();
+    assert_eq!(s.probability.to_bits(), lt.probability.to_bits());
+    assert_eq!(s.interval_95.lower.to_bits(), lt.interval.lower.to_bits());
+    assert_eq!(s.interval_95.upper.to_bits(), lt.interval.upper.to_bits());
+    assert_eq!(s.method, "weibull-analytic");
+    assert_eq!(s.effective_samples, 8.0);
+    assert!(s.extrapolated, "F = {} is below 1/8", s.probability);
+    let codes: Vec<&str> = s.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert_eq!(codes, ["thin-oxide"]);
+
+    let dir = tmp("low-tail");
+    write_report(&report, &dir).unwrap();
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("summary.json")).unwrap()).unwrap();
+    let l = &json["low_tail"];
+    for key in [
+        "time",
+        "area_ratio",
+        "probability",
+        "interval_95",
+        "method",
+        "effective_samples",
+        "extrapolated",
+        "warnings",
+    ] {
+        assert!(!l[key].is_null(), "summary.json low_tail.{key}");
+    }
+    assert_eq!(l["warnings"][0]["code"], "thin-oxide");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn low_tail_input_errors() {
+    let base = "schema_version = 1\n[weibull]\nsamples=[1.0,2.0,3.0]\n";
+    let e = err("schema_version = 1\n[weibull]\nsamples=[1.0,2.0]\n[low_tail]\ntime=-1.0\n");
+    assert!(e.contains("low_tail.time"), "{e}");
+    let e = err(&format!("{base}[low_tail]\ntime=1.0\narea_ratio=0.0\n"));
+    assert!(e.contains("low_tail.area_ratio"), "{e}");
+    let e = err(&format!("{base}[low_tail]\ntime=1.0\nlayers=0\n"));
+    assert!(e.contains("low_tail.layers"), "{e}");
+    let e = err(
+        "schema_version = 1\n[weibull]\nquantity=\"Q_BD\"\nsamples=[1.0,2.0,3.0]\n[low_tail]\ntime=1.0\n"
+    );
+    assert!(e.contains("t_BD"), "{e}");
+}
+
+#[test]
 fn output_is_identical_on_1_2_and_8_threads() {
     let text = example("percolation.toml");
     let outputs: Vec<(String, String)> = DEFAULT_THREAD_COUNTS

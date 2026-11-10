@@ -164,3 +164,59 @@ The 1000-replicate study over Type I and Type II censoring, several censored
 fractions and `n = 10, 30, 100`, with the 95 ± 2 % verdict per cell, is in
 [`reports/m11-coverage.md`](reports/m11-coverage.md); it finds the bounds
 anti-conservative at `n = 10` and under heavy Type II censoring.
+
+## 7. Low-percentile failure probability (`stats::low_tail`, #352)
+
+A fitted `(β, η)` on area `A1` and the weakest-link law of section 5 give the
+failure probability at time `t` of a device of area `A2 = ρ A1`:
+
+```text
+F(t, A2) = 1 - exp(-ρ (t/η)^β)     computed as  -expm1(-exp(ln ρ + β (ln t - ln η)))
+```
+
+so `F ~ 1e-9` keeps full precision. The test checks it against the series of
+`-expm1(-h)` for `h = 1e-9` to `1e-12` relative, and against
+`scale_cdf_to_area` of the `ρ = 1` value to the same tolerance.
+
+**Interval.** The 95 % interval is the profile-likelihood interval of `F`:
+the range of `F` over the likelihood region
+`{(β, η): 2(ℓ̂ - ℓ(β, η)) <= χ²₁(0.95)}` [unchecked, Wilks' theorem as in
+section 3\]. Since `F` is one scalar, the one-degree-of-freedom threshold is
+the right one, and the extremes of `F` over the region are exactly the ends of
+that profile interval. The extremes lie on the boundary: at each `β` the `η`
+range of the region is found by bracketing and bisection (`ℓ` is concave in
+`ln η`), `F` is monotone decreasing in `η`, and the one-variable extremum
+over `β` is scanned on a grid over the `β` range of the region and refined by
+golden section. The curated issue proposed the two-degree-of-freedom region
+`χ²₂(0.95)` for the `(β, η)` pair; projected onto `F` it is the simultaneous
+region and over-covers, so it is kept only as `IntervalBasis::JointRegion`
+(a conservative alternative, tested to contain the profile interval). The
+rectangle `beta_bounds × eta_bounds` was rejected (it ignores the `β`-`η`
+correlation) and so was a delta method on `ln F` (poor at `1e-9` with the plot
+correlation). Where the region is unbounded in `β` the scan extends out to
+`|ln β - ln β̂| = 20`, beyond which `F` is `0` or `1` to machine precision.
+
+**Coverage.** `crates/frenkel/tests/low_tail.rs` draws the complete-sample
+cells of the coverage study (`weibull_coverage::cells` and `draw`, 1000
+replicates, no second harness) and counts how often the interval contains the
+true `F = 0.01`. Measured at the commit of #352: `n = 10, 30, 100` give
+0.937, 0.942, 0.945 for `β = 2` and 0.939, 0.949, 0.943 for `β = 5`, against a
+nominal standard error of 0.0069. All lie in the study's `[0.93, 0.97]` band
+(about two nominal standard errors from 0.95); the slight under-coverage at
+small `n` matches section 6. Censored cells were not run for `F`.
+
+**Support flag.** `extrapolated` is `true` when the point estimate is below
+`1/n`, `n` being the number of samples of the fit (censored included): no
+sample is expected to have failed that low, so the value rests on the Weibull
+form alone. `1/n` is at least the smallest Benard position `0.7/(n + 0.4)`,
+so the flag is the more cautious of the two rules.
+
+**Regime warnings.** `regime_warnings(t_ox, layers, β)` flags inputs in the
+regimes of `docs/literature/weibull-thickness.md`, section "Regimes that bend
+the low-tail extrapolation": `t_ox < 2 nm`, `t_ox > 10.8 nm`, two or more
+layers, `β̂ < 1`, `β̂ > 10`. It uses only that note's sources (Wu2002,
+Degraeve1995 as replotted, Nicollian2007, plus the note's other `[read]`
+sources); Wu, Stathis and Han 2000 and Wu and Suñé 2005 are `[unchecked]`
+(#289) and nothing here states what they say. A warning is a flag only: it
+does not change the probability or the interval, and the model of the regime
+is out of scope.

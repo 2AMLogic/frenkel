@@ -178,6 +178,22 @@ pub struct WeibullSection {
     pub quantity: Option<Quantity>,
 }
 
+/// `[low_tail]`: failure probability of a small device at a stated time and
+/// area, from the `[weibull]` fit of the user's `t_BD` samples (M1, M11).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LowTailSection {
+    /// Time `t > 0` (s) at which the probability is wanted.
+    pub time: f64,
+    /// `A2/A1`: the device area over the area of the fitted samples.
+    /// Default 1.
+    pub area_ratio: Option<f64>,
+    /// Oxide thickness (m); only selects the regime warnings.
+    pub thickness: Option<f64>,
+    /// Number of layers of the stack; only selects the regime warnings.
+    pub layers: Option<u32>,
+}
+
 /// A rate law of `frenkel::kinetics` (M2), as named by `rate_law.law`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LawName {
@@ -498,6 +514,124 @@ pub struct StackMcSection {
     pub layers: Vec<StackMcLayerInput>,
 }
 
+/// `[circuit]`: the stress delivered through a source resistance or a current
+/// limit, and the spot that grows under it (M5, `frenkel::compliance`).
+///
+/// Every key is a number the caller states (a source or `assumed`); the
+/// library has no default for any of them. With neither `series_resistance`
+/// nor `compliance_current` the source is ideal and the section does
+/// nothing. Needs `[lattice]` (the film's cells and thickness).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CircuitSection {
+    /// Series resistance `R_s` (ohm, > 0). Absent: none.
+    pub series_resistance: Option<Number>,
+    /// Compliance (current limit) `I_c` (A, > 0). Absent: a voltage drive.
+    pub compliance_current: Option<Number>,
+    /// Source voltage (V, > 0): the drive, or with a compliance the bound
+    /// on the voltage across the film.
+    pub voltage: Option<Number>,
+    /// Temperature (K).
+    pub temperature: Option<Number>,
+    /// Relative permittivity of the film (dimensionless).
+    pub eps_r: Option<Number>,
+    /// Barrier offset of the film (eV).
+    pub barrier_offset: Option<Number>,
+    /// Effective mass of the film (ratio to the free-electron mass).
+    pub mass_ratio: Option<Number>,
+    /// Growth law `D0` (m^2/s).
+    #[serde(rename = "D0")]
+    pub d0: Option<Number>,
+    /// Growth law activation energy `E_a` (J).
+    #[serde(rename = "E_a")]
+    pub e_a: Option<Number>,
+    /// Growth law factor `f1` (dimensionless).
+    pub f1: Option<Number>,
+    /// Spot thermal resistance `R_th` (K/W).
+    pub r_th: Option<Number>,
+    /// Heat fraction `f2`, in (0, 1] (dimensionless).
+    pub f2: Option<Number>,
+    /// Contact mode count `N` (dimensionless).
+    pub qpc_modes: Option<Number>,
+    /// Contact barrier above the Fermi level (J).
+    pub qpc_phi: Option<Number>,
+    /// Contact transmission curvature (1/J).
+    pub qpc_alpha: Option<Number>,
+    /// Branch cut-off, in units of the conductance quantum.
+    pub branch_cutoff: Option<Number>,
+    /// Initial spot conductance (S).
+    pub g_initial: Option<Number>,
+    /// Growth time step (s).
+    pub dt: Option<Number>,
+    /// Number of growth steps, at least one.
+    pub steps: Option<u64>,
+    /// Ensemble: number of seeded spots (at least one). Absent: one spot.
+    pub ensemble_samples: Option<u64>,
+    /// Ensemble: seed of the percolation run whose breakdown paths the
+    /// members grow on. Required with `ensemble_samples`.
+    pub ensemble_seed: Option<u64>,
+    /// Read bias (V, > 0) of the final spot's I-V; with `read_voltage_high`.
+    pub read_voltage_low: Option<Number>,
+    /// Re-stress bias (V, > 0) of the final spot's I-V.
+    pub read_voltage_high: Option<Number>,
+    /// Observation window `t_obs` (s), for the stop and the regime.
+    pub t_obs: Option<Number>,
+    /// Growth stops when `alpha t_obs` is below this (dimensionless).
+    pub stop_eps: Option<Number>,
+    /// Failure current `I_fail` (A).
+    pub i_fail: Option<Number>,
+    /// Failure before this fraction of `t_obs` is hard, in (0, 1).
+    pub hard_fraction: Option<Number>,
+    /// Spot temperature that flags the model as out of range (K).
+    pub t_warn: Option<Number>,
+    /// Spot current that flags the model as out of range (A).
+    pub i_runaway: Option<Number>,
+    /// Spot radius that flags the model as out of range (m).
+    pub max_radius: Option<Number>,
+}
+
+impl CircuitSection {
+    /// Every numeric key with its unit, in a fixed order. A key marked
+    /// `true` is required once `series_resistance` or `compliance_current`
+    /// is given.
+    #[must_use]
+    pub const fn entries(&self) -> [(&'static str, &'static str, bool, Option<Number>); 25] {
+        [
+            ("series_resistance", "ohm", false, self.series_resistance),
+            ("compliance_current", "A", false, self.compliance_current),
+            ("voltage", "V", true, self.voltage),
+            ("temperature", "K", true, self.temperature),
+            ("eps_r", "1", true, self.eps_r),
+            ("barrier_offset", "eV", true, self.barrier_offset),
+            ("mass_ratio", "1", true, self.mass_ratio),
+            ("D0", "m^2/s", true, self.d0),
+            ("E_a", "J", true, self.e_a),
+            ("f1", "1", true, self.f1),
+            ("r_th", "K/W", true, self.r_th),
+            ("f2", "1", true, self.f2),
+            ("qpc_modes", "1", true, self.qpc_modes),
+            ("qpc_phi", "J", true, self.qpc_phi),
+            ("qpc_alpha", "1/J", true, self.qpc_alpha),
+            ("branch_cutoff", "1", true, self.branch_cutoff),
+            ("g_initial", "S", true, self.g_initial),
+            ("dt", "s", true, self.dt),
+            ("t_obs", "s", true, self.t_obs),
+            ("stop_eps", "1", true, self.stop_eps),
+            ("i_fail", "A", true, self.i_fail),
+            ("hard_fraction", "1", true, self.hard_fraction),
+            ("t_warn", "K", true, self.t_warn),
+            ("i_runaway", "A", true, self.i_runaway),
+            ("max_radius", "m", true, self.max_radius),
+        ]
+    }
+
+    /// True if the source is not ideal, so the spot is grown.
+    #[must_use]
+    pub const fn is_active(&self) -> bool {
+        self.series_resistance.is_some() || self.compliance_current.is_some()
+    }
+}
+
 /// A whole input file.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -510,6 +644,8 @@ pub struct Input {
     pub percolation: Option<PercolationSection>,
     /// `[weibull]`.
     pub weibull: Option<WeibullSection>,
+    /// `[low_tail]`.
+    pub low_tail: Option<LowTailSection>,
     /// `[rate_law]`.
     pub rate_law: Option<RateLawSection>,
     /// `[stress]`.
@@ -520,6 +656,8 @@ pub struct Input {
     pub stack: Option<StackSection>,
     /// `[stack_mc]`.
     pub stack_mc: Option<StackMcSection>,
+    /// `[circuit]`.
+    pub circuit: Option<CircuitSection>,
 }
 
 fn names<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> String {
@@ -639,10 +777,11 @@ impl Input {
             && self.integrator.is_none()
             && self.stack.is_none()
             && self.stack_mc.is_none()
+            && self.circuit.is_none()
         {
             return Err(CliError::Invalid(
-                "nothing to run: give [percolation], [integrator], [stack_mc], [weibull] \
-                 and/or [stack]"
+                "nothing to run: give [percolation], [integrator], [stack_mc], [weibull], \
+                 [circuit] and/or [stack]"
                     .into(),
             ));
         }
@@ -653,11 +792,17 @@ impl Input {
                     .into(),
             ));
         }
-        if (self.percolation.is_some() || self.integrator.is_some()) != self.lattice.is_some() {
+        let uses_lattice =
+            self.percolation.is_some() || self.integrator.is_some() || self.circuit.is_some();
+        if uses_lattice != self.lattice.is_some() {
             return Err(CliError::Invalid(
-                "[lattice] and [percolation] (or [integrator]) go together: give both or neither"
+                "[lattice] and [percolation] (or [integrator] or [circuit]) go together: \
+                 give both or neither"
                     .into(),
             ));
+        }
+        if let Some(c) = &self.circuit {
+            Self::validate_circuit(c)?;
         }
         if let Some(s) = &self.stack {
             check_number("stack.voltage", s.voltage)?;
@@ -733,6 +878,40 @@ impl Input {
                     )));
                 }
             }
+        }
+        if let Some(l) = &self.low_tail {
+            self.validate_low_tail(l)?;
+        }
+        Ok(())
+    }
+
+    fn validate_low_tail(&self, l: &LowTailSection) -> Result<(), CliError> {
+        let Some(w) = self.weibull.as_ref().filter(|w| w.samples.is_some()) else {
+            return Err(CliError::Invalid(
+                "[low_tail] needs [weibull] with `samples`: it extrapolates the fit of your data"
+                    .into(),
+            ));
+        };
+        if w.quantity.is_some_and(|q| q != Quantity::TBd) {
+            return Err(CliError::Invalid(
+                "[low_tail] needs weibull.quantity = \"t_BD\": `time` is a time".into(),
+            ));
+        }
+        for (key, v) in [
+            ("time", Some(l.time)),
+            ("area_ratio", l.area_ratio),
+            ("thickness", l.thickness),
+        ] {
+            if let Some(v) = v.filter(|v| !v.is_finite() || *v <= 0.0) {
+                return Err(CliError::Invalid(format!(
+                    "low_tail.{key} must be positive and finite, got {v}"
+                )));
+            }
+        }
+        if l.layers == Some(0) {
+            return Err(CliError::Invalid(
+                "low_tail.layers must be at least 1".into(),
+            ));
         }
         Ok(())
     }
@@ -818,6 +997,75 @@ impl Input {
             }
             if let Some(segments) = &s.segments {
                 validate_segments(segments)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Input {
+    /// `[circuit]`: the keys, and the signs and ranges the library would
+    /// refuse with a less specific message.
+    fn validate_circuit(c: &CircuitSection) -> Result<(), CliError> {
+        for (key, _, required, n) in c.entries() {
+            if let Some(n) = n {
+                check_number(&format!("circuit.{key}"), n)?;
+            } else if required && c.is_active() {
+                return Err(CliError::Invalid(format!(
+                    "`circuit.{key}` is required when `circuit.series_resistance` or \
+                     `circuit.compliance_current` is given"
+                )));
+            }
+        }
+        if c.steps.is_none() && c.is_active() {
+            return Err(CliError::Invalid(
+                "`circuit.steps` is required when `circuit.series_resistance` or \
+                 `circuit.compliance_current` is given"
+                    .into(),
+            ));
+        }
+        if c.steps == Some(0) {
+            return Err(CliError::Invalid("circuit.steps must be at least 1".into()));
+        }
+        if c.ensemble_samples.is_some() != c.ensemble_seed.is_some() {
+            return Err(CliError::Invalid(
+                "`circuit.ensemble_samples` and `circuit.ensemble_seed` go together".into(),
+            ));
+        }
+        if c.ensemble_samples == Some(0) {
+            return Err(CliError::Invalid(
+                "circuit.ensemble_samples must be at least 1".into(),
+            ));
+        }
+        if c.read_voltage_low.is_some() != c.read_voltage_high.is_some() {
+            return Err(CliError::Invalid(
+                "`circuit.read_voltage_low` and `circuit.read_voltage_high` go together".into(),
+            ));
+        }
+        if c.read_voltage_low.is_some() && c.ensemble_samples.is_none() {
+            return Err(CliError::Invalid(
+                "the read-out needs `circuit.ensemble_samples` (it is taken from the median member)"
+                    .into(),
+            ));
+        }
+        for (key, n) in [
+            ("read_voltage_low", c.read_voltage_low),
+            ("read_voltage_high", c.read_voltage_high),
+        ] {
+            if let Some(n) = n {
+                check_number(&format!("circuit.{key}"), n)?;
+            }
+        }
+        for (key, n) in [
+            ("read_voltage_low", c.read_voltage_low),
+            ("read_voltage_high", c.read_voltage_high),
+            ("series_resistance", c.series_resistance),
+            ("compliance_current", c.compliance_current),
+        ] {
+            if n.is_some_and(|n| n.value <= 0.0) {
+                return Err(CliError::Invalid(format!(
+                    "circuit.{key} must be positive (leave it out for none)"
+                )));
             }
         }
         Ok(())

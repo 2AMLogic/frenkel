@@ -55,6 +55,7 @@
 //! ```
 
 pub mod conductors;
+pub mod crossed_strips;
 pub mod multi_electrode;
 
 use std::fmt;
