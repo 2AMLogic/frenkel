@@ -127,14 +127,14 @@ interface differ. The issue's "bilayer" premise does not match the
 dissertation: its bilayer-like stack (OA) appears only in the endurance plot
 (Fig. 4.8b); no polarity-resolved `D_it` result for it was found in
 pp. 75-79 (the rest of the dissertation was not searched for one). The comparison is therefore recorded as **not applicable** (hole
-injection not modelled), with the reading above.
+injection not modelled), with the reading above. (Superseded by #470: see "Repeat with hole conduction" below.)
 
 ## Acceptance criteria
 
 | Criterion | Status |
 |---|---|
 | Three-layer stack: slope ratio between polarities against Casperson (same direction, same order of magnitude; parameters listed) | **Performed; not met.** Wrong direction for both stacks (table above). Parameters listed; nothing tuned. |
-| Interface-state growth under one polarity in a bilayer, in sign (Verma) | **Read; not comparable.** Source shows one-polarity (hole-injection) growth on a single SiO2 layer; the model has no hole conduction. |
+| Interface-state growth under one polarity in a bilayer, in sign (Verma) | **Read; repeated with hole conduction in #470; not met.** Source shows one-polarity (hole-injection) growth on a single SiO2 layer; the model's hole-fed growth is equal under both polarities (section "Repeat with hole conduction"). |
 | One provenance row per dataset | Done: rows for each source and for the test inputs. |
 | Units and stack details from the source, not guessed | Done for Casperson (above). Where the figure leaves a value open (HfO2 stack thickness, bias range, mass, offsets) it is marked assumed. |
 
@@ -209,8 +209,30 @@ Findings:
 `casperson_polarity_ratios_are_not_reproduced` is kept: it still pins the
 electrode-offset result, which is unchanged.
 
+## Repeat with hole conduction (#470)
+
+The model now has hole tunnelling (`docs/design/m4-conduction.md` section 14),
+and the Verma comparison is repeated by
+`verma_one_polarity_growth_is_not_reproduced_by_hole_injection_alone` in
+`polarity_validation.rs`: one SiO2 layer (6 nm, 3.9; electron barrier 3.15 eV
+and mass 0.5 m0, hole barrier 4.5 eV and mass 0.4 m0, all assumed), the
+`InjectionEnergy` law fed with the hole flux and hole energy of `Injection`.
+
+**Result: negative, as recorded.** The hole flux is positive under both
+polarities and equal for the two to rounding (6 V: 8.0e12 /(m^2 s) at both
+signs; 7.5 V: 4.4e16), because the two electrodes are the same metal and so
+inject holes alike. The hole-fed generation rate is therefore equal under
+program and erase polarity, where Verma sees growth under one only. Holes are
+also far below the electron flux at the same bias (6 V: 8.0e12 against
+1.3e19 /(m^2 s)). Hole conduction alone does not give one-polarity growth;
+that needs the electrodes to differ for holes (a gate work function against a
+semiconductor substrate), which the model does not have (electrode offsets
+shift conduction-band barriers only; semiconductor electrodes are #472 and
+#474). Nothing was tuned. The earlier entry "not applicable (hole injection
+not modelled)" is superseded: the comparison is performed and not met.
+
 ## Follow-up
 
-Hole conduction is needed before Verma's observation can be compared. The
-magnitude gap of finding 2 is open; a model change (a per-layer interface
-offset) would be a new issue, not part of this one.
+The magnitude gap of finding 2 is open; a model change (a per-layer interface
+offset) would be a new issue. For Verma's observation, the open step is a hole
+supply that differs between the two electrodes (#472, #474).

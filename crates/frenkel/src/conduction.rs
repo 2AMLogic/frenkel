@@ -182,6 +182,17 @@ pub enum ConductionError {
     /// The built-in field of the electrode offsets could not be solved for
     /// the stack ([`PotentialProfile::with_electrodes`]).
     Field(FieldError),
+    /// A hole solve was asked for on a stack in which some layer has no
+    /// valence-band inputs ([`ConductionLayer::with_valence_band`]); a layer
+    /// cannot be given a default hole barrier.
+    MissingValenceBand {
+        /// Index of the first layer without valence-band inputs.
+        layer: usize,
+    },
+    /// A hole solve was asked for on a stack with electrode offsets
+    /// ([`ElectrodeOffsets`]), which shift conduction-band barriers only. How
+    /// an electrode's work function enters the hole barrier is not modelled.
+    HolesWithElectrodeOffsets,
 }
 
 impl fmt::Display for ConductionError {
@@ -224,6 +235,13 @@ impl fmt::Display for ConductionError {
                 write!(f, "parameter {name} = {value} is out of range")
             }
             Self::Field(e) => write!(f, "built-in field of the electrodes: {e}"),
+            Self::MissingValenceBand { layer } => {
+                write!(f, "layer {layer}: no valence-band inputs for the hole solve")
+            }
+            Self::HolesWithElectrodeOffsets => write!(
+                f,
+                "the hole solve does not support electrode offsets (they shift conduction-band barriers only)"
+            ),
         }
     }
 }
@@ -283,6 +301,11 @@ pub const SOLUTION_CONSISTENCY_TOLERANCE: f64 = 1e-9;
 /// sourced is [`Source::Assumed`] (design note sections 2 and 7: every
 /// barrier and mass is `assumed` until an implementation issue sources it).
 ///
+/// Optionally the layer also carries valence-band inputs for hole conduction
+/// ([`Self::with_valence_band`]): the hole barrier height and the hole
+/// tunnelling mass. A layer without them is electron-only, and every result
+/// of an electron-only stack is unchanged by their existence.
+///
 /// Thickness and permittivity are not checked here; [`crate::fields::solve_stack`]
 /// validates them.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -290,6 +313,17 @@ pub struct ConductionLayer {
     layer: Layer,
     affinity_offset: Parameter,
     effective_mass: Parameter,
+    valence: Option<ValenceBand>,
+}
+
+/// The hole inputs of a [`ConductionLayer`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ValenceBand {
+    /// Energy of the layer's valence-band edge below the electrode Fermi
+    /// level at zero field, in J: the hole barrier height `φ_h`.
+    offset: Parameter,
+    /// Hole tunnelling effective mass, in kg.
+    mass: Parameter,
 }
 
 impl ConductionLayer {
@@ -317,6 +351,97 @@ impl ConductionLayer {
             layer,
             affinity_offset,
             effective_mass,
+            valence: None,
+        })
+    }
+
+    /// The same layer with valence-band inputs for hole conduction.
+    ///
+    /// `hole_offset` (unit `"J"`) is the hole barrier height `φ_h`: the energy
+    /// by which the layer's valence-band edge lies **below** the electrode
+    /// Fermi level at zero field, so that a hole, whose energy is minus an
+    /// electron's, sees a barrier `φ_h` just as an electron sees `ΔE`. For a
+    /// layer with conduction-band offset `ΔE` and band gap `E_g` between
+    /// electrodes of the same metal, `φ_h = E_g - ΔE` \[textbook\]: S. M. Sze
+    /// and K. K. Ng, *Physics of Semiconductor Devices*, 3rd ed. (Wiley,
+    /// 2007), chapter 4. `hole_mass` (unit `"kg"`) is the hole tunnelling
+    /// mass, strictly positive.
+    ///
+    /// # Errors
+    ///
+    /// [`ConductionError::WrongUnit`] for a wrong unit label and
+    /// [`ConductionError::InvalidEffectiveMass`] for a mass that is not
+    /// strictly positive.
+    pub fn with_valence_band(
+        self,
+        hole_offset: Parameter,
+        hole_mass: Parameter,
+    ) -> Result<Self, ConductionError> {
+        hole_offset.expect_unit("hole_offset", unit::ENERGY)?;
+        let m = hole_mass.expect_unit("hole_mass", unit::MASS)?;
+        if !(m.is_finite() && m > 0.0) {
+            return Err(ConductionError::InvalidEffectiveMass(m));
+        }
+        Ok(Self {
+            valence: Some(ValenceBand {
+                offset: hole_offset,
+                mass: hole_mass,
+            }),
+            ..self
+        })
+    }
+
+    /// [`Self::with_valence_band`] from a hole barrier in eV and a mass as a
+    /// ratio to the free-electron mass, converted as in [`Self::from_ev`].
+    /// No uncertainty is stated on either result.
+    ///
+    /// # Errors
+    ///
+    /// [`ConductionError::InvalidAffinityOffset`] for a non-finite offset and
+    /// [`ConductionError::InvalidEffectiveMass`] for a ratio that is not
+    /// finite and strictly positive.
+    pub fn with_valence_band_ev(
+        self,
+        hole_offset_ev: f64,
+        offset_source: Source,
+        hole_mass_ratio: f64,
+        mass_source: Source,
+    ) -> Result<Self, ConductionError> {
+        let offset_j = hole_offset_ev * constants::ELEMENTARY_CHARGE.value();
+        let mass_kg = hole_mass_ratio * constants::ELECTRON_MASS.value();
+        let offset = Parameter::try_new(offset_j, unit::ENERGY, offset_source, None)
+            .map_err(|_| ConductionError::InvalidAffinityOffset(offset_j))?;
+        if !(mass_kg.is_finite() && mass_kg > 0.0) {
+            return Err(ConductionError::InvalidEffectiveMass(mass_kg));
+        }
+        let mass = Parameter::try_new(mass_kg, unit::MASS, mass_source, None)
+            .map_err(|_| ConductionError::InvalidEffectiveMass(mass_kg))?;
+        self.with_valence_band(offset, mass)
+    }
+
+    /// The hole barrier height `φ_h`, in J, when valence-band inputs are set.
+    #[must_use]
+    pub fn hole_offset(&self) -> Option<Parameter> {
+        self.valence.map(|v| v.offset)
+    }
+
+    /// The hole tunnelling mass, in kg, when valence-band inputs are set.
+    #[must_use]
+    pub fn hole_mass(&self) -> Option<Parameter> {
+        self.valence.map(|v| v.mass)
+    }
+
+    /// The electron-like view of the layer's hole problem: the same geometry
+    /// with the hole barrier as `affinity_offset` and the hole mass as
+    /// `effective_mass`, or `None` without valence-band inputs. A hole sees
+    /// the potential energy `-E`, so the hole problem under bias `V` is the
+    /// electron problem of this view under `-V`.
+    pub(crate) fn hole_view(&self) -> Option<Self> {
+        self.valence.map(|v| Self {
+            layer: self.layer,
+            affinity_offset: v.offset,
+            effective_mass: v.mass,
+            valence: None,
         })
     }
 

@@ -199,7 +199,7 @@ use crate::conduction::qpc::{
 };
 use crate::conduction::{
     check_temperature, ColumnDefect, Conduction, ConductionError, ConductionLayer,
-    ElectrodeOffsets, PotentialProfile,
+    DirectTunnelling, ElectrodeOffsets, PotentialProfile,
 };
 use crate::constants::ELEMENTARY_CHARGE;
 use crate::fields::{solve_stack_uncharged, FieldError, Layer};
@@ -563,6 +563,21 @@ pub struct Injection {
     pub flux: f64,
     /// Delivered energy per layer, J, in layer order.
     pub layer_energy: Vec<f64>,
+    /// Hole flux injected at the hole source (the anode), `J_h / q` in
+    /// 1/(m² s), of the defect-free background over the whole lateral area
+    /// (the spot is not removed). `0.0` when the stack has no hole channel
+    /// ([`StackIv::with_holes`]) and at `V = 0`.
+    pub hole_flux: f64,
+    /// The energy the holes deliver per layer, J, in layer order: the
+    /// convention of `layer_energy` applied to the hole problem, which is the
+    /// electron problem of the hole view under `-V` (a hole's energy is minus
+    /// an electron's). So the entry of layer `k` is the kinetic energy above
+    /// the valence-band edge of the layer the holes enter (floored at 0), and
+    /// `q|V_c|` for the layer that touches the hole sink. As for electrons,
+    /// ballistic transport and the use of an internal interface for the layer
+    /// behind it are `unverified` extensions of the single-oxide picture of
+    /// Suñé and Wu (2004). All zero without a hole channel.
+    pub hole_layer_energy: Vec<f64>,
 }
 
 /// The M1 bridge: the column `(ix, iy)` and the [`ColumnDefect`] of cell
@@ -590,6 +605,27 @@ pub fn cell_column_defect(
     Ok(((ix, iy), ColumnDefect::new(z)))
 }
 
+/// The energy the carriers of `cathode` deliver at the far-side interface of
+/// each layer of `profile`, written into `out` (one entry per layer); see
+/// [`Injection`].
+fn delivered_energies(profile: &PotentialProfile, cathode: &Cathode, out: &mut [f64]) {
+    let segs = profile.segments();
+    for (k, e) in out.iter_mut().enumerate() {
+        // The layer behind the anode-side interface of layer `k`, or the
+        // anode electrode itself, where the carriers have `q|V|` above its
+        // Fermi level (Suñé and Wu 2004, `E_max`).
+        let downstream = if cathode.at_far_end {
+            k.checked_sub(1).map(|j| segs[j].u_end)
+        } else {
+            segs.get(k + 1).map(|s| s.u_start)
+        };
+        *e = match downstream {
+            None => cathode.bias_energy,
+            Some(u) => (cathode.fermi_level - u).max(0.0),
+        };
+    }
+}
+
 /// A [`StackState`] checked against the lattice and arranged by column.
 struct Prepared {
     /// Defect lists of the intact defective columns, in column-index order.
@@ -611,6 +647,7 @@ pub struct StackIv {
     circuit: SeriesCircuit,
     spot_model: Option<SpotModel>,
     electrodes: Option<ElectrodeOffsets>,
+    holes: Option<DirectTunnelling>,
 }
 
 impl fmt::Debug for StackIv {
@@ -623,6 +660,7 @@ impl fmt::Debug for StackIv {
             .field("circuit", &self.circuit)
             .field("spot_model", &self.spot_model)
             .field("electrodes", &self.electrodes)
+            .field("holes", &self.holes.is_some())
             .finish()
     }
 }
@@ -673,7 +711,25 @@ impl StackIv {
             circuit,
             spot_model: None,
             electrodes: None,
+            holes: None,
         })
+    }
+
+    /// The same stack with a hole channel: direct tunnelling of holes through
+    /// the valence-band profile, reported by [`Self::hole_current_density`]
+    /// and [`Self::injection`]. `tunnelling` carries the electrode Fermi
+    /// energy and transverse mass of the hole supply. Every layer must have
+    /// valence-band inputs ([`ConductionLayer::with_valence_band`]) and the
+    /// stack no [`ElectrodeOffsets`] when a hole quantity is asked for.
+    ///
+    /// The hole channel is **not** added to `i_total` or `i_columns` of
+    /// [`IvPoint`]: those, and every electron result, are unchanged by it.
+    #[must_use]
+    pub fn with_holes(self, tunnelling: DirectTunnelling) -> Self {
+        Self {
+            holes: Some(tunnelling),
+            ..self
+        }
     }
 
     /// The same stack with the spot's conduction laws set.
@@ -771,6 +827,60 @@ impl StackIv {
         })
     }
 
+    /// The hole problem's profile at stack voltage `v_c`, and its tunnelling
+    /// mechanism; `None` without [`Self::with_holes`].
+    ///
+    /// A hole's potential energy is minus an electron's, so the hole problem
+    /// under `V` is the electron problem of the layers' hole view
+    /// ([`ConductionLayer::hole_view`]) under `-V`: the source of holes is the
+    /// anode, and the existing profile, supply function and WKB code are
+    /// reused unchanged (no second quadrature).
+    fn hole_problem(
+        &self,
+        v_c: f64,
+    ) -> Result<Option<(&DirectTunnelling, PotentialProfile)>, StackError> {
+        let Some(dt) = &self.holes else {
+            return Ok(None);
+        };
+        if self.electrodes.is_some() {
+            return Err(ConductionError::HolesWithElectrodeOffsets.into());
+        }
+        let mut views = Vec::with_capacity(self.layers.len());
+        for (i, l) in self.layers.iter().enumerate() {
+            views.push(
+                l.hole_view()
+                    .ok_or(ConductionError::MissingValenceBand { layer: i })?,
+            );
+        }
+        let sol = solve_stack_uncharged(&self.geometry, -v_c)?;
+        Ok(Some((dt, PotentialProfile::new(&views, &sol)?)))
+    }
+
+    /// The hole tunnelling current density at stack voltage `v_c`, in A/m²,
+    /// of the defect-free background: positive for `v_c > 0` and negative for
+    /// `v_c < 0` (the direction of the hole current, as for the electron
+    /// current), exactly `0.0` at `v_c = 0` and without [`Self::with_holes`].
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::InvalidVoltage`] for a non-finite `v_c`,
+    /// [`ConductionError::MissingValenceBand`] for a layer without hole
+    /// inputs, [`ConductionError::HolesWithElectrodeOffsets`], and any model
+    /// error, unchanged.
+    pub fn hole_current_density(&self, v_c: f64) -> Result<f64, StackError> {
+        if !v_c.is_finite() {
+            return Err(StackError::InvalidVoltage(v_c));
+        }
+        if v_c == 0.0 {
+            return Ok(0.0);
+        }
+        let Some((dt, profile)) = self.hole_problem(v_c)? else {
+            return Ok(0.0);
+        };
+        let j = dt.current_density(&profile, &[], self.temperature)?;
+        Ok(v_c.signum() * j)
+    }
+
     /// What the conduction solve delivers to a generation law at stack
     /// voltage `v_c` for `state`: the carrier flux injected at the cathode and
     /// the energy the carriers deliver at the anode-side interface of each
@@ -787,6 +897,8 @@ impl StackIv {
             v_c,
             flux: 0.0,
             layer_energy: vec![0.0; n],
+            hole_flux: 0.0,
+            hole_layer_energy: vec![0.0; n],
         };
         if v_c == 0.0 {
             return Ok(inj);
@@ -799,20 +911,13 @@ impl StackIv {
         let a0 = self.lattice.a0().value();
         let area = a0 * a0 * f64::from(nx) * f64::from(ny);
         inj.flux = point.i_columns.abs() / (ELEMENTARY_CHARGE.value() * area);
-        let segs = profile.segments();
-        for (k, e) in inj.layer_energy.iter_mut().enumerate() {
-            // The layer behind the anode-side interface of layer `k`, or the
-            // anode electrode itself, where the carriers have `q|V|` above its
-            // Fermi level (Suñé and Wu 2004, `E_max`).
-            let downstream = if cathode.at_far_end {
-                k.checked_sub(1).map(|j| segs[j].u_end)
-            } else {
-                segs.get(k + 1).map(|s| s.u_start)
-            };
-            *e = match downstream {
-                None => cathode.bias_energy,
-                Some(u) => (cathode.fermi_level - u).max(0.0),
-            };
+        delivered_energies(&profile, &cathode, &mut inj.layer_energy);
+        if let Some((dt, hole_profile)) = self.hole_problem(v_c)? {
+            if let Some(hole_source) = Cathode::of(&hole_profile) {
+                let j = dt.current_density(&hole_profile, &[], self.temperature)?;
+                inj.hole_flux = j / ELEMENTARY_CHARGE.value();
+                delivered_energies(&hole_profile, &hole_source, &mut inj.hole_layer_energy);
+            }
         }
         Ok(inj)
     }
