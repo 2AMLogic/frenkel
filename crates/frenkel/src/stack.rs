@@ -175,6 +175,59 @@ impl<'a> Stack<'a> {
         Ok(self)
     }
 
+    /// The same stack with its drives from one conduction solve
+    /// ([`crate::conduction::stack::GroupInjection`], from
+    /// [`crate::conduction::StackIv::injection_by_group`]): each layer's
+    /// field is the solve's, so it includes the built-in field of unequal
+    /// electrodes, and each drive carries the flux, the delivered energy and
+    /// the current density of the same solve.
+    ///
+    /// The laws read magnitudes (note, section 4): the field and the voltage
+    /// across a layer, `|E_i|` and `|E_i| t_i`, go into the drives as
+    /// magnitudes, so a law that reads only them cannot tell the sign of the
+    /// terminal voltage. The sign enters through the flux and the energies.
+    /// [`Self::layer_fields`] stays signed.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::InjectionCount`] if the solve is not for this many
+    /// layers.
+    pub fn with_conduction(
+        mut self,
+        solve: &crate::conduction::stack::GroupInjection,
+    ) -> Result<Self, StackError> {
+        let n = self.layers.len();
+        if solve.field.len() != n || solve.energy.len() != n {
+            return Err(StackError::InjectionCount {
+                energies: solve.energy.len(),
+                layers: n,
+            });
+        }
+        for (i, d) in self.drives.iter_mut().enumerate() {
+            let e = solve.field[i].abs();
+            let t = self.layers[i].lattice.thickness().value();
+            *d = Drive::new(d.temperature)
+                .with_field(e)
+                .with_voltage(e * t)
+                .with_current_density(solve.current_density)
+                .with_injected_flux(solve.flux)
+                .with_carrier_energy(solve.energy[i]);
+        }
+        self.fields.clone_from(&solve.field);
+        self.stresses = self
+            .drives
+            .iter()
+            .map(|&d| ConstantStress(d).until(self.end_time))
+            .collect();
+        Ok(self)
+    }
+
+    /// The nominal drive of each layer, in layer order.
+    #[must_use]
+    pub fn drives(&self) -> &[Drive] {
+        &self.drives
+    }
+
     /// The uniform field (V/m) of each layer.
     #[must_use]
     pub fn layer_fields(&self) -> &[f64] {

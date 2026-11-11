@@ -299,15 +299,20 @@ pub enum LawName {
     /// `frenkel::kinetics::hydrogen_release::HydrogenRelease` (Suñé and Wu
     /// 2004).
     HydrogenRelease,
+    /// `frenkel::kinetics::injection_energy::InjectionEnergy` (Suñé and Wu
+    /// 2004): the polarity-dependent law, fed by the conduction solve of
+    /// `[stack_mc.conduction]`.
+    InjectionEnergy,
 }
 
 impl LawName {
     /// Every law, in the order the error message lists them.
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::PowerLaw,
         Self::ThermochemicalE,
         Self::OneOverE,
         Self::HydrogenRelease,
+        Self::InjectionEnergy,
     ];
 
     /// The name used in the input.
@@ -318,6 +323,7 @@ impl LawName {
             Self::ThermochemicalE => "thermochemical_e",
             Self::OneOverE => "one_over_e",
             Self::HydrogenRelease => "hydrogen_release",
+            Self::InjectionEnergy => "injection_energy",
         }
     }
 
@@ -337,7 +343,7 @@ impl LawName {
                 ("L", true),
             ],
             Self::OneOverE => &[("lambda_ref", true), ("E_ref", true), ("G", true)],
-            Self::HydrogenRelease => &[],
+            Self::HydrogenRelease | Self::InjectionEnergy => &[],
         }
     }
 }
@@ -347,7 +353,8 @@ impl LawName {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RateLawSection {
-    /// `power_law`, `thermochemical_e`, `one_over_e` or `hydrogen_release`.
+    /// `power_law`, `thermochemical_e`, `one_over_e`, `hydrogen_release` or
+    /// `injection_energy`.
     pub law: Option<String>,
     /// Rate per vacant cell at the reference condition (1/s).
     pub lambda_ref: Option<Number>,
@@ -740,6 +747,102 @@ pub struct StackMcLayerInput {
     /// This layer's own rate law, with the keys and checks of the top-level
     /// `[rate_law]`. Absent: the layer uses `[rate_law]`.
     pub rate_law: Option<RateLawSection>,
+    /// Barrier offset of the layer (eV): conduction input, needed with
+    /// `[stack_mc.conduction]` unless `grading.barrier_offset` is given.
+    pub barrier_offset: Option<Number>,
+    /// Tunnelling mass (ratio to the free-electron mass): conduction input,
+    /// needed with `[stack_mc.conduction]` unless `grading.mass_ratio` is
+    /// given.
+    pub mass_ratio: Option<Number>,
+    /// Grading of the conduction quantities across the layer.
+    pub grading: Option<GradingInput>,
+}
+
+/// A quantity varying across a layer as a quadratic in the fractional
+/// position (`frenkel::conduction::Grading`): `start` at the face nearer the
+/// electrode at `voltage`, `end` at the other, and `bow` the departure from
+/// the straight line at the middle (default 0).
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GradingKeys {
+    /// Value at the first face of the layer.
+    pub start: Number,
+    /// Value at the last face of the layer.
+    pub end: Number,
+    /// Parabolic part. Default 0.
+    pub bow: Option<Number>,
+}
+
+/// `[stack_mc].layers[i].grading`: the layer is expanded into `sub_pieces`
+/// uniform sub-layers of the conduction stack (`frenkel::conduction::GradedLayer`).
+/// A quantity not graded here is the layer's uniform one.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GradingInput {
+    /// Number of uniform sub-layers, at least one.
+    pub sub_pieces: u64,
+    /// Grading of the barrier offset (eV).
+    pub barrier_offset: Option<GradingKeys>,
+    /// Grading of the tunnelling mass (ratio to the free-electron mass).
+    pub mass_ratio: Option<GradingKeys>,
+    /// Grading of the relative permittivity.
+    pub eps_r: Option<GradingKeys>,
+}
+
+/// One conduction mechanism of `[stack_mc.conduction].mechanisms`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MechanismInput {
+    /// `direct_tunnelling`, `poole_frenkel` or `trap_assisted_tunnelling`.
+    pub kind: String,
+    /// Direct tunnelling: Fermi energy of the electrodes (J).
+    pub fermi_energy: Option<Number>,
+    /// Direct tunnelling: transverse mass (kg).
+    pub transverse_mass: Option<Number>,
+    /// Poole-Frenkel and trap-assisted: trap depth (J).
+    pub trap_depth: Option<Number>,
+    /// Poole-Frenkel: optical relative permittivity (dimensionless).
+    pub optical_permittivity: Option<Number>,
+    /// Poole-Frenkel: `mu N_c` (1/(V m s)).
+    pub mobility_dos: Option<Number>,
+    /// Poole-Frenkel: `coulomb_centre` (default) or `schottky`.
+    pub lowering: Option<String>,
+    /// Trap-assisted: attempt frequency (1/s).
+    pub attempt_frequency: Option<Number>,
+}
+
+/// Image-force lowering of the barrier (`frenkel::conduction::ImageForce`).
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImageForceInput {
+    /// Optical relative permittivity (dimensionless).
+    pub optical_permittivity: Number,
+    /// Number of piecewise-linear pieces of the lowered profile, at least
+    /// 2. A numerical setting, not physics. Default
+    /// [`DEFAULT_IMAGE_FORCE_PIECES`].
+    pub pieces: Option<u64>,
+}
+
+/// Default pieces of the image-force profile: the order the library's own
+/// convergence tests use (`tests/conduction_barrier.rs`). Not physics.
+pub const DEFAULT_IMAGE_FORCE_PIECES: u64 = 120;
+
+/// `[stack_mc.conduction]`: the conduction solve that feeds the laws. With
+/// it the run solves the stack at the signed `stack_mc.voltage` once, and
+/// every layer's field, the injected flux, the delivered energy and the
+/// current density come from that solve (`frenkel::conduction::StackIv`).
+/// Needs every layer's `barrier_offset` and `mass_ratio` (or their grading),
+/// and one `a0` and `area` for the whole stack.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StackConductionInput {
+    /// Pre-breakdown conduction mechanisms, at least one.
+    pub mechanisms: Vec<MechanismInput>,
+    /// Barrier shift (eV) of the electrode at the voltage and of the
+    /// grounded one, in this order. Default `[0, 0]`.
+    pub electrodes: Option<[Number; 2]>,
+    /// Image force. Absent: off.
+    pub image_force: Option<ImageForceInput>,
 }
 
 /// `[stack_mc]`: the layered-stack Monte Carlo (`frenkel::stack`, M8).
@@ -762,6 +865,9 @@ pub struct StackMcSection {
     pub neighbour_rule: Option<NeighbourRule>,
     /// Layers, from the electrode at `voltage` to the electrode at 0 V.
     pub layers: Vec<StackMcLayerInput>,
+    /// The conduction solve. Absent: the fields are those of the uncharged
+    /// stack and the laws get no flux or energy.
+    pub conduction: Option<StackConductionInput>,
 }
 
 /// `[circuit]`: the stress delivered through a source resistance or a current
@@ -1368,6 +1474,13 @@ impl Input {
         if let Some(r) = &self.rate_law {
             let law = parse_law(r.law.as_deref())?;
             check_rate_law_section("rate_law", r, law)?;
+            if law == LawName::InjectionEnergy && self.stack_mc.is_none() {
+                return Err(CliError::Invalid(
+                    "`rate_law.law = \"injection_energy\"` runs in [stack_mc] only: it reads \
+                     the flux and the energy of [stack_mc.conduction]"
+                        .into(),
+                ));
+            }
         }
         if let Some(s) = &self.stress {
             let mode = parse_mode(s.mode.as_deref())?;
@@ -1634,7 +1747,197 @@ impl Input {
                 }
             }
         }
+        self.validate_stack_conduction(m)
+    }
+
+    /// The conduction keys of `[stack_mc]`, and the laws that need them.
+    fn validate_stack_conduction(&self, m: &StackMcSection) -> Result<(), CliError> {
+        let top = parse_law(self.rate_law.as_ref().and_then(|r| r.law.as_deref()))?;
+        let law_of = |i: usize| -> Result<LawName, CliError> {
+            match &m.layers[i].rate_law {
+                Some(own) => parse_law_in(
+                    &format!("stack_mc.layers[{i}].rate_law"),
+                    own.law.as_deref(),
+                ),
+                None => Ok(top),
+            }
+        };
+        let Some(c) = &m.conduction else {
+            for (i, l) in m.layers.iter().enumerate() {
+                for (key, given) in [
+                    ("barrier_offset", l.barrier_offset.is_some()),
+                    ("mass_ratio", l.mass_ratio.is_some()),
+                    ("grading", l.grading.is_some()),
+                ] {
+                    if given {
+                        return Err(CliError::Invalid(format!(
+                            "stack_mc.layers[{i}].{key} is a conduction input: add \
+                             [stack_mc.conduction] or remove it"
+                        )));
+                    }
+                }
+                if law_of(i)? == LawName::InjectionEnergy {
+                    return Err(CliError::Invalid(format!(
+                        "stack_mc.layers[{i}]: `injection_energy` reads the flux and the \
+                         energy of the conduction solve: add [stack_mc.conduction]"
+                    )));
+                }
+            }
+            return Ok(());
+        };
+        if c.mechanisms.is_empty() {
+            return Err(CliError::Invalid(
+                "`stack_mc.conduction.mechanisms` needs at least one mechanism".into(),
+            ));
+        }
+        for (j, mech) in c.mechanisms.iter().enumerate() {
+            validate_mechanism(&format!("stack_mc.conduction.mechanisms[{j}]"), mech)?;
+        }
+        if let Some(e) = &c.electrodes {
+            for (k, n) in e.iter().enumerate() {
+                check_number(&format!("stack_mc.conduction.electrodes[{k}]"), *n)?;
+            }
+        }
+        if let Some(f) = &c.image_force {
+            check_number(
+                "stack_mc.conduction.image_force.optical_permittivity",
+                f.optical_permittivity,
+            )?;
+            if f.optical_permittivity.value <= 0.0 {
+                return Err(CliError::Invalid(
+                    "stack_mc.conduction.image_force.optical_permittivity must be positive".into(),
+                ));
+            }
+            if f.pieces.is_some_and(|p| p < 2) {
+                return Err(CliError::Invalid(
+                    "stack_mc.conduction.image_force.pieces must be at least 2".into(),
+                ));
+            }
+        }
+        for (i, l) in m.layers.iter().enumerate() {
+            let here = format!("stack_mc.layers[{i}]");
+            for (key, n) in [
+                ("barrier_offset", l.barrier_offset),
+                ("mass_ratio", l.mass_ratio),
+            ] {
+                if let Some(n) = n {
+                    check_number(&format!("{here}.{key}"), n)?;
+                }
+            }
+            let graded = |f: fn(&GradingInput) -> Option<GradingKeys>| {
+                l.grading.as_ref().and_then(f).is_some()
+            };
+            for (key, uniform, graded) in [
+                (
+                    "barrier_offset",
+                    l.barrier_offset.is_some(),
+                    graded(|g| g.barrier_offset),
+                ),
+                (
+                    "mass_ratio",
+                    l.mass_ratio.is_some(),
+                    graded(|g| g.mass_ratio),
+                ),
+            ] {
+                if uniform == graded {
+                    return Err(CliError::Invalid(format!(
+                        "{here}: give exactly one of `{key}` and `grading.{key}` with \
+                         [stack_mc.conduction]"
+                    )));
+                }
+            }
+            if let Some(g) = &l.grading {
+                if g.sub_pieces == 0 {
+                    return Err(CliError::Invalid(format!(
+                        "{here}.grading.sub_pieces must be at least 1"
+                    )));
+                }
+                for (key, k) in [
+                    ("barrier_offset", g.barrier_offset),
+                    ("mass_ratio", g.mass_ratio),
+                    ("eps_r", g.eps_r),
+                ] {
+                    if let Some(k) = k {
+                        for (part, n) in [
+                            ("start", Some(k.start)),
+                            ("end", Some(k.end)),
+                            ("bow", k.bow),
+                        ] {
+                            if let Some(n) = n {
+                                check_number(&format!("{here}.grading.{key}.{part}"), n)?;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         Ok(())
+    }
+}
+
+/// The keys of one `[stack_mc.conduction].mechanisms` entry at `path`.
+fn validate_mechanism(path: &str, m: &MechanismInput) -> Result<(), CliError> {
+    let (needed, allowed): (&[&str], &[&str]) = match m.kind.as_str() {
+        "direct_tunnelling" => (
+            &["fermi_energy", "transverse_mass"],
+            &["fermi_energy", "transverse_mass"],
+        ),
+        "poole_frenkel" => (
+            &["trap_depth", "optical_permittivity", "mobility_dos"],
+            &[
+                "trap_depth",
+                "optical_permittivity",
+                "mobility_dos",
+                "lowering",
+            ],
+        ),
+        "trap_assisted_tunnelling" => (
+            &["trap_depth", "attempt_frequency"],
+            &["trap_depth", "attempt_frequency"],
+        ),
+        other => {
+            return Err(CliError::Invalid(format!(
+                "`{path}.kind = \"{other}\"` is not supported; supported kinds: \
+                 direct_tunnelling, poole_frenkel, trap_assisted_tunnelling"
+            )))
+        }
+    };
+    let given = [
+        ("fermi_energy", m.fermi_energy),
+        ("transverse_mass", m.transverse_mass),
+        ("trap_depth", m.trap_depth),
+        ("optical_permittivity", m.optical_permittivity),
+        ("mobility_dos", m.mobility_dos),
+        ("attempt_frequency", m.attempt_frequency),
+    ];
+    for (key, n) in given {
+        match (n, allowed.contains(&key), needed.contains(&key)) {
+            (Some(_), false, _) => {
+                return Err(CliError::Invalid(format!(
+                    "`{path}.{key}` does not apply to `{}`",
+                    m.kind
+                )))
+            }
+            (None, _, true) => {
+                return Err(CliError::Invalid(format!(
+                    "`{path}.{key}` is required by `{}`",
+                    m.kind
+                )))
+            }
+            (Some(n), _, _) => check_number(&format!("{path}.{key}"), n)?,
+            (None, _, false) => {}
+        }
+    }
+    match (m.lowering.as_deref(), m.kind.as_str()) {
+        (None, _) => Ok(()),
+        (Some("coulomb_centre" | "schottky"), "poole_frenkel") => Ok(()),
+        (Some(_), "poole_frenkel") => Err(CliError::Invalid(format!(
+            "`{path}.lowering` is `coulomb_centre` or `schottky`"
+        ))),
+        (Some(_), _) => Err(CliError::Invalid(format!(
+            "`{path}.lowering` does not apply to `{}`",
+            m.kind
+        ))),
     }
 }
 

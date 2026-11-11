@@ -199,7 +199,7 @@ use crate::conduction::qpc::{
 };
 use crate::conduction::{
     check_temperature, ColumnDefect, Conduction, ConductionError, ConductionLayer,
-    ElectrodeOffsets, PotentialProfile,
+    ElectrodeOffsets, ImageForce, PotentialProfile,
 };
 use crate::constants::ELEMENTARY_CHARGE;
 use crate::fields::{solve_stack_uncharged, FieldError, Layer};
@@ -248,6 +248,14 @@ pub enum StackError {
         layers: f64,
         /// [`Lattice::thickness`].
         lattice: f64,
+    },
+    /// The layer groups of [`StackIv::injection_by_group`] do not add up to
+    /// the conduction layers (or a group is empty).
+    GroupMismatch {
+        /// Sum of the group sizes.
+        groups: usize,
+        /// Number of conduction layers.
+        layers: usize,
     },
     /// A circuit [`Parameter`] carries the wrong unit label.
     WrongUnit(UnitMismatch),
@@ -314,6 +322,10 @@ impl fmt::Display for StackError {
             Self::ThicknessMismatch { layers, lattice } => write!(
                 f,
                 "layer thicknesses sum to {layers} m but the lattice is {lattice} m thick"
+            ),
+            Self::GroupMismatch { groups, layers } => write!(
+                f,
+                "layer groups add up to {groups} conduction layers, the stack has {layers}"
             ),
             Self::WrongUnit(e) => fmt::Display::fmt(&e, f),
             Self::InvalidSeriesResistance(r) => {
@@ -563,6 +575,37 @@ pub struct Injection {
     pub flux: f64,
     /// Delivered energy per layer, J, in layer order.
     pub layer_energy: Vec<f64>,
+    /// The signed field of each layer, V/m, in layer order: the slope of the
+    /// potential-energy profile divided by `q`. It is the field of the same
+    /// profile the current is computed on, so it includes the built-in field
+    /// of unequal electrodes ([`ElectrodeOffsets`]). Image-force lowering is
+    /// not part of it (it is a correction to the barrier seen by a carrier,
+    /// not a field of the dielectric).
+    pub layer_field: Vec<f64>,
+    /// The current density of the intact columns, A/m^2, non-negative
+    /// (`|i_columns| / A`, `A` the lateral area of the lattice).
+    pub current_density: f64,
+    /// True when the cathode is the electrode at `z = L`.
+    pub cathode_at_far_end: bool,
+}
+
+/// [`Injection`] aggregated over user layers: a graded layer expanded into
+/// sub-layers is one entry. See [`StackIv::injection_by_group`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupInjection {
+    /// The stack voltage, V.
+    pub v_c: f64,
+    /// Carrier flux injected at the cathode, 1/(m² s).
+    pub flux: f64,
+    /// Current density of the intact columns, A/m^2, non-negative.
+    pub current_density: f64,
+    /// Mean signed field of each group, V/m: the potential-energy drop across
+    /// the group over `q` and its thickness (the field itself for a uniform
+    /// layer).
+    pub field: Vec<f64>,
+    /// Energy delivered at the anode-side interface of each group, J: the
+    /// entry of the group's sub-layer that touches the anode side.
+    pub energy: Vec<f64>,
 }
 
 /// The M1 bridge: the column `(ix, iy)` and the [`ColumnDefect`] of cell
@@ -611,6 +654,7 @@ pub struct StackIv {
     circuit: SeriesCircuit,
     spot_model: Option<SpotModel>,
     electrodes: Option<ElectrodeOffsets>,
+    image_force: Option<(ImageForce, usize)>,
 }
 
 impl fmt::Debug for StackIv {
@@ -673,6 +717,7 @@ impl StackIv {
             circuit,
             spot_model: None,
             electrodes: None,
+            image_force: None,
         })
     }
 
@@ -692,6 +737,20 @@ impl StackIv {
     pub fn with_electrodes(self, electrodes: ElectrodeOffsets) -> Self {
         Self {
             electrodes: Some(electrodes),
+            ..self
+        }
+    }
+
+    /// The same stack with the image-force lowering of the barrier
+    /// ([`ImageForce`]) applied to the profile the conduction mechanisms see,
+    /// as `pieces` piecewise-linear intervals
+    /// ([`PotentialProfile::with_image_force`]). The fields and the delivered
+    /// energies of [`Self::injection`] are read from the profile without the
+    /// lowering. Without this call results are unchanged.
+    #[must_use]
+    pub fn with_image_force(self, model: ImageForce, pieces: usize) -> Self {
+        Self {
+            image_force: Some((model, pieces)),
             ..self
         }
     }
@@ -771,6 +830,105 @@ impl StackIv {
         })
     }
 
+    /// True when the layers read from `z = L` are the layers read from
+    /// `z = 0` and the two electrodes are equal.
+    fn is_mirror_symmetric(&self) -> bool {
+        let equal_electrodes = self
+            .electrodes
+            .is_none_or(|e| e.at_origin().value() == e.at_far_end().value());
+        equal_electrodes && self.layers.iter().eq(self.layers.iter().rev())
+    }
+
+    /// The profile the conduction mechanisms integrate over: [`Self::profile`]
+    /// with the image-force lowering if one is set.
+    fn current_profile(&self, v_c: f64) -> Result<PotentialProfile, StackError> {
+        let profile = self.profile(v_c)?;
+        Ok(match &self.image_force {
+            Some((model, pieces)) => profile.with_image_force(model, *pieces)?,
+            None => profile,
+        })
+    }
+
+    /// [`Self::injection`] aggregated over user layers. `groups[g]` is the
+    /// number of consecutive conduction layers (sub-layers of a
+    /// [`crate::conduction::GradedLayer`]) that make up user layer `g`, in
+    /// order from the `z = 0` electrode; the counts must add up to the number
+    /// of conduction layers.
+    ///
+    /// One solve gives the current, the flux, the fields and the energies, so
+    /// a law fed from them sees the built-in field of unequal electrodes.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::GroupMismatch`] for counts that do not add up, and as
+    /// [`Self::injection`].
+    pub fn injection_by_group(
+        &self,
+        state: &StackState<'_>,
+        v_c: f64,
+        groups: &[usize],
+    ) -> Result<GroupInjection, StackError> {
+        if groups.contains(&0) || groups.iter().sum::<usize>() != self.layers.len() {
+            return Err(StackError::GroupMismatch {
+                groups: groups.iter().sum(),
+                layers: self.layers.len(),
+            });
+        }
+        // A stack that is its own mirror image, with no defects, gives at
+        // `-V` the result at `+V` read from the other electrode. Evaluating
+        // it so makes the two signs bit-identical instead of equal to the
+        // rounding of the profile arithmetic.
+        if v_c < 0.0
+            && state.defects.is_empty()
+            && state.spot.is_none()
+            && self.is_mirror_symmetric()
+            && groups.iter().eq(groups.iter().rev())
+        {
+            let mut g = self.injection_by_group(state, -v_c, groups)?;
+            g.v_c = v_c;
+            g.field.reverse();
+            g.field.iter_mut().for_each(|f| *f = -*f);
+            g.energy.reverse();
+            return Ok(g);
+        }
+        let inj = self.injection(state, v_c)?;
+        let mut field = Vec::with_capacity(groups.len());
+        let mut energy = Vec::with_capacity(groups.len());
+        let mut first = 0;
+        for &n in groups {
+            let range = first..first + n;
+            // The mean field is the potential drop over the thickness: for
+            // one layer it is that layer's field exactly.
+            let (mut drop, mut thickness) = (0.0, 0.0);
+            for k in range.clone() {
+                let t = self.geometry[k].thickness;
+                drop += inj.layer_field[k] * t;
+                thickness += t;
+            }
+            field.push(if n == 1 {
+                inj.layer_field[first]
+            } else {
+                drop / thickness
+            });
+            // The anode-side interface of the group is its lower face when
+            // the cathode is at the far end, its upper face otherwise.
+            let k = if inj.cathode_at_far_end {
+                first
+            } else {
+                first + n - 1
+            };
+            energy.push(inj.layer_energy[k]);
+            first += n;
+        }
+        Ok(GroupInjection {
+            v_c,
+            flux: inj.flux,
+            current_density: inj.current_density,
+            field,
+            energy,
+        })
+    }
+
     /// What the conduction solve delivers to a generation law at stack
     /// voltage `v_c` for `state`: the carrier flux injected at the cathode and
     /// the energy the carriers deliver at the anode-side interface of each
@@ -787,18 +945,27 @@ impl StackIv {
             v_c,
             flux: 0.0,
             layer_energy: vec![0.0; n],
+            layer_field: vec![0.0; n],
+            current_density: 0.0,
+            cathode_at_far_end: false,
         };
         if v_c == 0.0 {
             return Ok(inj);
         }
         let profile = self.profile(v_c)?;
+        let q = ELEMENTARY_CHARGE.value();
+        for (f, s) in inj.layer_field.iter_mut().zip(profile.segments()) {
+            *f = s.slope() / q;
+        }
         let Some(cathode) = Cathode::of(&profile) else {
             return Ok(inj);
         };
+        inj.cathode_at_far_end = cathode.at_far_end;
         let (nx, ny, _) = self.lattice.dims();
         let a0 = self.lattice.a0().value();
         let area = a0 * a0 * f64::from(nx) * f64::from(ny);
-        inj.flux = point.i_columns.abs() / (ELEMENTARY_CHARGE.value() * area);
+        inj.current_density = point.i_columns.abs() / area;
+        inj.flux = point.i_columns.abs() / (q * area);
         let segs = profile.segments();
         for (k, e) in inj.layer_energy.iter_mut().enumerate() {
             // The layer behind the anode-side interface of layer `k`, or the
@@ -847,7 +1014,7 @@ impl StackIv {
         let i_columns = if self.mechanisms.is_empty() {
             0.0
         } else {
-            let profile = self.profile(v_c)?;
+            let profile = self.current_profile(v_c)?;
             let j_clean = if prep.clean > 0 {
                 self.column_density(&profile, &[])?
             } else {
