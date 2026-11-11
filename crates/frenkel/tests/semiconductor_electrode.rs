@@ -160,6 +160,20 @@ fn rejects_bad_inputs() {
     assert!(s.surface_state(1.0e3, c_ox(), 4.1 * Q, T).is_err());
 }
 
+#[test]
+fn degenerate_doping_is_refused() {
+    // phi_F = 0.775 V > E_g/2 = 0.56 V: the Fermi level is inside the band.
+    for d in [Doping::P, Doping::N] {
+        let s = silicon(d, 1e29);
+        assert!(s.majority_band_margin(T) < 0.0);
+        assert!(matches!(
+            s.surface_state(1.0, c_ox(), 4.1 * Q, T),
+            Err(frenkel::conduction::semiconductor::SemiconductorError::DegenerateDoping(_))
+        ));
+    }
+    assert!(silicon(Doping::N, 1e23).majority_band_margin(T) > 3.0);
+}
+
 // ---- in the stack -------------------------------------------------------
 
 fn layer() -> ConductionLayer {
@@ -197,10 +211,11 @@ fn current(iv: &StackIv, v: f64) -> f64 {
 }
 
 #[test]
-fn very_high_doping_reproduces_the_metal_result() {
-    // psi_s -> 0 as the doping grows, so the stack sees V - V_fb. The metal
-    // reference carries the same electrode offsets.
-    let s = silicon(Doping::P, 1e29);
+fn high_doping_follows_the_metal_result_at_the_dielectric_voltage() {
+    // Doping cannot grow until the band bending vanishes (a degenerate doping
+    // is refused), so the surface potential stays finite. The semiconductor stack at
+    // gate voltage V then matches the metal stack at V - psi_s.
+    let s = silicon(Doping::P, 1e24);
     let gate = p(GATE_EV * Q, "J");
     let sem = base()
         .with_semiconductor(s, SemiconductorSide::AtFarEnd, gate, gate)
@@ -211,12 +226,7 @@ fn very_high_doping_reproduces_the_metal_result() {
     );
     for v in [-3.0, -1.5, 1.5, 3.0] {
         let st = sem.semiconductor_state(v).unwrap().unwrap();
-        assert!(
-            st.surface_potential.abs() < 1e-2,
-            "{}",
-            st.surface_potential
-        );
-        let (a, b) = (current(&sem, v), current(&metal, v));
+        let (a, b) = (current(&sem, v), current(&metal, v - st.surface_potential));
         assert!(rel(a, b) <= 5e-2, "{v}: {a} {b}");
     }
 }
