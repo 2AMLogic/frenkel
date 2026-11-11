@@ -266,15 +266,6 @@ fn unused(law: Law, declared: &Declared<'_>) -> Vec<&'static str> {
     }
 }
 
-fn law_name(law: Law) -> &'static str {
-    match law {
-        Law::ThermochemicalE => "E model",
-        Law::OneOverE => "1/E",
-        Law::PowerLaw => "power law",
-        Law::HydrogenRelease => "hydrogen release",
-    }
-}
-
 /// The plain-text report: per law the rated bias, its parameter interval, the
 /// dominant input, the inputs treated as exact and the sensitivity rows.
 #[must_use]
@@ -285,7 +276,7 @@ pub fn render_uncertainty(u: &UncertainRating) -> String {
         "Parameter uncertainty of the rated bias ({INDEPENDENCE})."
     );
     for l in &u.laws {
-        let name = law_name(l.rating.law);
+        let name = l.rating.law.heading();
         let Some(p) = &l.propagation else {
             let _ = writeln!(s, "{name}: no limit, nothing to propagate");
             continue;
