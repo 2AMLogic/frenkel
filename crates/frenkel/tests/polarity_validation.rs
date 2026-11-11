@@ -8,7 +8,8 @@
 //! **negative result**: the model does not reproduce the published direction.
 //! S. Verma, PhD dissertation, Stanford 2010, was read too; its polarity
 //! observation (Fig. 4.7) is a Si/SiO2 interface-state result under hole
-//! injection that the model cannot express, so it has no test.
+//! injection. Since #470 the model has hole conduction, and the last test
+//! repeats that comparison (a second negative result).
 //! `docs/validation/polarity-stack-data.md` records both readings and what was
 //! and was not compared. Nothing was calibrated to a published number.
 
@@ -356,5 +357,80 @@ fn casperson_ratios_under_convention_and_asymmetry_placement() {
                 "{name} {x} eV: in-layer {in_layer}, published {published}"
             );
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Verma (2010), Fig. 4.7, repeated with hole injection (#470).
+//
+// Source, as read for #443 (`docs/validation/polarity-stack-data.md`): on a
+// single-SiO2 flash cell `D_it` grows under erase (negative gate, holes from
+// the substrate) and not under program (positive gate, electrons from the
+// substrate). The sign to compare is "growth under the hole-injecting polarity
+// only".
+//
+// Model: one SiO2 layer (illustrative, assumed: 6 nm, relative permittivity
+// 3.9, electron barrier 3.15 eV and mass 0.5 m0, hole barrier 4.5 eV and mass
+// 0.4 m0; the electrode Fermi energy and transverse mass are assumed), the
+// polarity-dependent law `InjectionEnergy` fed with the hole flux and hole
+// energy of `Injection` for the hole channel and with the electron ones for
+// the electron channel. No parameter is tuned.
+// ---------------------------------------------------------------------------
+
+/// Generation rate of the single layer, fed by electrons and by holes.
+fn electron_and_hole_rates(iv: &StackIv, v: f64) -> (f64, f64) {
+    let inj = iv.injection(&FRESH, v).unwrap();
+    let law = InjectionEnergy::new();
+    let rate = |flux: f64, energy: f64| {
+        law.rate(
+            &KDrive::new(T)
+                .with_carrier_energy(energy)
+                .with_injected_flux(flux),
+        )
+    };
+    (
+        rate(inj.flux, inj.layer_energy[0]),
+        rate(inj.hole_flux, inj.hole_layer_energy[0]),
+    )
+}
+
+/// **Negative result, pinned.** With hole conduction the model gives hole
+/// injection under both polarities, and for one SiO2 layer between two
+/// electrodes of the same metal the two are equal: the hole flux and the
+/// hole-fed rate at `+V` and `-V` agree to rounding. So hole injection alone
+/// does not reproduce growth under one polarity only. Verma's one-polarity
+/// growth needs the two electrodes to differ for holes (a gate work function
+/// against a semiconductor substrate), which the model does not have: the
+/// electrode offsets shift conduction-band barriers only, and the hole supply
+/// of a semiconductor electrode is the subject of #472 and #474. The hole
+/// flux is also far below the electron flux at the same field, so the
+/// hole-fed rate is the smaller of the two. If this fails, update
+/// `docs/validation/polarity-stack-data.md` rather than loosening it.
+#[test]
+fn verma_one_polarity_growth_is_not_reproduced_by_hole_injection_alone() {
+    let l = layer(6.0, 3.9, 3.15, 0.5)
+        .with_valence_band_ev(4.5, Source::Assumed, 0.4, Source::Assumed)
+        .unwrap();
+    let iv =
+        stack(vec![l]).with_holes(DirectTunnelling::new(p(5.0 * Q, "J"), p(M0, "kg")).unwrap());
+    for v in [6.0, 7.5] {
+        let inj_p = iv.injection(&FRESH, v).unwrap();
+        let inj_n = iv.injection(&FRESH, -v).unwrap();
+        assert!(inj_p.hole_flux > 0.0 && inj_n.hole_flux > 0.0);
+        // Equal for the two signs: no polarity dependence of the hole flux.
+        assert!(rel(inj_p.hole_flux, inj_n.hole_flux) <= 1e-9);
+        let (e_pos, h_pos) = electron_and_hole_rates(&iv, v);
+        let (e_neg, h_neg) = electron_and_hole_rates(&iv, -v);
+        assert!(
+            rel(h_pos, h_neg) <= 1e-9,
+            "hole-fed rate {h_pos:e} vs {h_neg:e}"
+        );
+        assert!(
+            rel(e_pos, e_neg) <= 1e-9,
+            "electron-fed rate {e_pos:e} vs {e_neg:e}"
+        );
+        // Not "growth under one polarity only".
+        assert!(h_pos > 0.0 && h_neg > 0.0);
+        assert!(inj_p.hole_flux < inj_p.flux);
     }
 }
