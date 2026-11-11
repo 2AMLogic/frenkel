@@ -163,7 +163,7 @@ impl ImageForce {
     #[must_use]
     pub fn barrier_heights(&self, profile: &PotentialProfile) -> BarrierHeights {
         let s = profile.thickness();
-        let ef0 = -profile.rise;
+        let ef0 = -profile.bias_energy();
         let c = SIMMONS_COEFFICIENT * self.lambda(s) * s * s;
         let mut max_u = f64::NEG_INFINITY;
         for seg in profile.segments() {
@@ -198,7 +198,7 @@ impl PotentialProfile {
             .flat_map(|s| [s.u_start, s.u_end])
             .fold(f64::NEG_INFINITY, f64::max);
         BarrierHeights {
-            from_z0: max_u + self.rise,
+            from_z0: max_u + self.bias_energy,
             from_zl: max_u,
         }
     }
@@ -230,7 +230,7 @@ impl PotentialProfile {
             });
         }
         let s = self.thickness();
-        let ef0 = -self.rise;
+        let ef0 = -self.bias_energy;
         let x_min = 0.5 * s * (1.0 - (std::f64::consts::PI / pieces as f64).cos());
         let mut boundaries = vec![0.0];
         let mut segments = Vec::new();
@@ -266,7 +266,7 @@ impl PotentialProfile {
         Ok(Self {
             boundaries,
             segments,
-            rise: self.rise,
+            bias_energy: self.bias_energy,
         })
     }
 }

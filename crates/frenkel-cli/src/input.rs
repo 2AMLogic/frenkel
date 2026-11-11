@@ -737,6 +737,9 @@ pub struct StackMcLayerInput {
     pub thickness: Number,
     /// Relative permittivity (dimensionless).
     pub eps_r: Number,
+    /// This layer's own rate law, with the keys and checks of the top-level
+    /// `[rate_law]`. Absent: the layer uses `[rate_law]`.
+    pub rate_law: Option<RateLawSection>,
 }
 
 /// `[stack_mc]`: the layered-stack Monte Carlo (`frenkel::stack`, M8).
@@ -918,9 +921,15 @@ fn names<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> String {
 }
 
 fn parse_law(law: Option<&str>) -> Result<LawName, CliError> {
+    parse_law_in("rate_law", law)
+}
+
+/// [`parse_law`] for the rate-law table at `section` (`rate_law` or a
+/// layer's own).
+fn parse_law_in(section: &str, law: Option<&str>) -> Result<LawName, CliError> {
     let law = law.ok_or_else(|| {
         CliError::Invalid(format!(
-            "`rate_law.law` is required; supported laws: {}",
+            "`{section}.law` is required; supported laws: {}",
             names(&LawName::ALL, LawName::name)
         ))
     })?;
@@ -929,10 +938,22 @@ fn parse_law(law: Option<&str>) -> Result<LawName, CliError> {
         .find(|l| l.name() == law)
         .ok_or_else(|| {
             CliError::Invalid(format!(
-                "`rate_law.law = \"{law}\"` is not supported; supported laws: {}",
+                "`{section}.law = \"{law}\"` is not supported; supported laws: {}",
                 names(&LawName::ALL, LawName::name)
             ))
         })
+}
+
+/// The key and number checks of a rate-law table at `section`.
+fn check_rate_law_section(section: &str, r: &RateLawSection, law: LawName) -> Result<(), CliError> {
+    let present: Vec<(&str, bool)> = r.entries().iter().map(|e| (e.0, e.2.is_some())).collect();
+    check_keys(section, "law", law.name(), &present, law.keys(), &[])?;
+    for (key, _, n) in r.entries() {
+        if let Some(n) = n {
+            check_number(&format!("{section}.{key}"), n)?;
+        }
+    }
+    Ok(())
 }
 
 fn parse_mode(mode: Option<&str>) -> Result<StressMode, CliError> {
@@ -1346,14 +1367,7 @@ impl Input {
         }
         if let Some(r) = &self.rate_law {
             let law = parse_law(r.law.as_deref())?;
-            let present: Vec<(&str, bool)> =
-                r.entries().iter().map(|e| (e.0, e.2.is_some())).collect();
-            check_keys("rate_law", "law", law.name(), &present, law.keys(), &[])?;
-            for (key, _, n) in r.entries() {
-                if let Some(n) = n {
-                    check_number(&format!("rate_law.{key}"), n)?;
-                }
-            }
+            check_rate_law_section("rate_law", r, law)?;
         }
         if let Some(s) = &self.stress {
             let mode = parse_mode(s.mode.as_deref())?;
@@ -1597,6 +1611,18 @@ impl Input {
             }
         }
         for (i, l) in m.layers.iter().enumerate() {
+            if let Some(own) = &l.rate_law {
+                let section = format!("stack_mc.layers[{i}].rate_law");
+                let law = parse_law_in(&section, own.law.as_deref())?;
+                if law == LawName::PowerLaw {
+                    return Err(CliError::Invalid(format!(
+                        "`{section}.law = \"power_law\"` does not apply to [stack_mc]: the \
+                         power law is evaluated at one oxide thickness and a stack has \
+                         several; use thermochemical_e, one_over_e or hydrogen_release"
+                    )));
+                }
+                check_rate_law_section(&section, own, law)?;
+            }
             for (key, n) in [
                 ("a0", l.a0),
                 ("area", Some(l.area)),
