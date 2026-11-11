@@ -319,8 +319,7 @@ whose Eq. 8 it matches for a spinless level.
 
 An option on the profile handed to the WKB integrand, off by default (a
 profile without it is bit-identical to before). `PotentialProfile::with_image_force`
-adds Simmons' insulator-between-two-electrodes form [unchecked: paper not
-available]
+adds Simmons' insulator-between-two-electrodes form [read: J. Appl. Phys. 34, 1793, Eqs. 31-34]
 
 ```text
 V_i(x) = −1.15 λ s² / (x (s − x)),    λ = e² ln 2 / (16 π ε_0 ε_opt s)
@@ -331,13 +330,13 @@ and trap-assisted tunnelling share it unchanged), and
 `ImageForce::barrier_heights` returns the barrier maximum seen from each
 electrode, `max U − E_F`, from the stationary point of each layer.
 
-**Discrepancy with the issue text.** The issue gives `λ` with `8π`. The exact
-image series for a charge between two grounded planes [re-derived]
-(`V = −(e²/16πε)[1/x + 2 Σ x²/(n s (n²s² − x²))]`, equal to
-`−e² ln 2/(4π ε s)` at `x = s/2`) shows `8π` would over-state the midpoint
-lowering by a factor 2.3, while `16π` puts the 1.15 form within 15 % of the
-series for `0.1 s ≤ x ≤ 0.9 s` (tested). `16π` is used; Simmons' paper must
-be read to confirm it.
+**The `λ` prefactor.** Simmons' paper prints `8π` (Eq. 34), as the issue
+does; it follows from his Eq. 31, whose single-plane limit is `−e²/(8πεx)`,
+twice the classical image energy `−e²/(16πεx)` that the exact image series
+[re-derived] gives (equal to `−e² ln 2/(4π ε s)` at `x = s/2`). `16π` puts the
+1.15 form within 15 % of that series for `0.1 s ≤ x ≤ 0.9 s` (tested) and is
+used. Against Brewer's Fig. 3 the `8π` form fits better (below), so the
+choice is recorded, not settled: `ε_opt` halved reproduces the printed form.
 
 Modelling choices not from the paper: one optical permittivity for the whole
 stack and `s = L`; the lowered `U` is not allowed below the Fermi level of the
@@ -346,12 +345,12 @@ thinner than the lowering collapses its barrier to the Fermi level and no
 further. At a **fixed** `x` the form does not vanish as `s → ∞` (it tends to
 the single-plane value); the midpoint lowering `−4.6 λ` does, as `1/s`.
 
-Brewer et al., Appl. Phys. Lett. 85, 4133 (2004), Fig. 3: **not compared.**
-Only the Caltech record page could be opened (bibliographic data and abstract,
-[abstract]); the PDF link returned 404 and no figure value, and no optical
-permittivity, was available. The model's own 15 nm SiO2 sweep (3.0 eV offset,
-`ε_opt` 2.5; the offset is illustrative) is printed by the test:
-2.969, 2.868, 2.817, 2.744, 2.689 eV at 0, 0.5, 1, 2, 3 V. See
+Brewer et al., Appl. Phys. Lett. 85, 4133 (2004), Fig. 3 [read]: 15 nm SiO2,
+`ε_opt` 2.5, flat band 0.7 V. The simulated silicon-side barrier falls by
+0.22 eV (0.8 to 2 V) and 0.31 eV (0.8 to 3 V), read off the plot (about
+±0.02 eV). The engine with the offset fixed at 3.0 eV (illustrative) falls by
+0.142 and 0.208 eV with `16π`, and by 0.197 and 0.290 eV with the `8π` form.
+Only the fall is compared, not the absolute value. See
 `docs/literature/image-force-barrier.md`.
 
 ## 3. Post-breakdown conduction

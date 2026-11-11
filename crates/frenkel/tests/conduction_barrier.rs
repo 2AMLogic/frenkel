@@ -9,11 +9,9 @@
 //! transmission. All thicknesses, barriers, masses, permittivities and
 //! biases are illustrative `assumed` numbers (`docs/data-provenance.md`).
 //!
-//! **Not done:** the comparison of the 15 nm SiO2 barrier height against
-//! Brewer et al., Appl. Phys. Lett. 85, 4133 (2004), Fig. 3. Only the record
-//! page could be opened (`docs/literature/image-force-barrier.md`), so the
-//! figure was not read and no number from it is used here. The sweep below
-//! prints the model's own barrier heights.
+//! The 15 nm SiO2 barrier height is compared with Brewer et al., Appl. Phys.
+//! Lett. 85, 4133 (2004), Fig. 3, in `brewer_fig3_fall_with_bias_is_read_and_compared`
+//! (`docs/literature/image-force-barrier.md`).
 
 use frenkel::conduction::{
     Conduction, ConductionLayer, DirectTunnelling, ImageForce, PotentialProfile,
@@ -376,4 +374,32 @@ fn wkb_error_against_transfer_matrix_on_three_layers() {
     // Resonant tunnelling: the exact transmission exceeds WKB by orders of
     // magnitude at the well's level. A bound, not a claim of accuracy.
     assert!(worst > 3.0 && worst < 12.0, "{worst}");
+}
+
+/// Brewer et al., Appl. Phys. Lett. 85, 4133 (2004), Fig. 3 \[read\]: the
+/// simulated silicon-side barrier of a 15 nm SiO2 film (`ε_opt` 2.5) falls
+/// from about 4.12 eV at 0.8 V to 3.90 eV at 2 V and 3.81 eV at 3 V, read off
+/// the plotted curve (about +-0.02 eV). Their flat-band voltage is 0.7 V, so
+/// the oxide bias is `V - 0.7`. The paper's Eq. 3 prints `λ` with `8π`, which
+/// this engine's `16π` form reproduces at `ε_opt / 2`. The offset (3.0 eV) is
+/// illustrative, so only the fall from 0.8 V is compared.
+#[test]
+fn brewer_fig3_fall_with_bias_is_read_and_compared() {
+    let fall = |eps: f64, v: f64| {
+        let m = ImageForce::new(eps).unwrap();
+        let at = |v: f64| {
+            let p = profile(&[layer(15e-9, 3.0, 0.5)], v - 0.7);
+            m.barrier_heights(&p).from_zl / Q
+        };
+        at(0.8) - at(v)
+    };
+    let paper = [(2.0, 4.12 - 3.90), (3.0, 4.12 - 3.81)];
+    for (v, d) in paper {
+        let (f16, f8) = (fall(2.5, v), fall(1.25, v));
+        eprintln!("V {v}: paper {d:.3} eV, 16pi {f16:.3} eV, 8pi {f8:.3} eV");
+        // The printed 8π form reproduces the figure to its reading error.
+        assert!((f8 - d).abs() < 0.03, "8pi V = {v}: {f8} vs {d}");
+        // The 16π form falls short of it by more than that error.
+        assert!(d - f16 > 0.05, "16pi V = {v}: {f16} vs {d}");
+    }
 }
