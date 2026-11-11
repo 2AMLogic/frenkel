@@ -706,3 +706,16 @@ of the integrator.
   pre-breakdown state.
 - **Spot resistances** come from a caller list, drawn with the crate's seeded
   streams; no new random stream is introduced.
+
+## 13. Graded layers (#445)
+
+A graded layer (affinity offset, mass and permittivity varying with position)
+is expanded by `conduction::graded::GradedLayer::expand` into `n` thin uniform
+`ConductionLayer`s sampled at their midpoints. The stack solve of section 11
+then enforces `D = eps0 eps_r(z) E` across them, so `fields.rs` is unchanged,
+and WKB, the Tsu-Esaki supply and the quadrature are reused (no second
+solver; Airy-type closed forms for parabolic grading were rejected). The
+quantity profile is `start + (end - start) s + 4 bow s (1 - s)`; the choice of
+grading is the caller's and is not a published law. The discretisation is a
+staircase, first-order convergent near turning points. Results and the
+trap-assisted comparison: `docs/reports/m4-graded-barriers.md`.
