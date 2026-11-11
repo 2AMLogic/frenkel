@@ -143,6 +143,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- `[stack_mc]` (#466, M6/M8): a negative `voltage` is refused with an error naming `stack_mc.voltage`; it used to run with the signed layer field read as a magnitude and gave a different, wrong result with exit 0. The `power_law` refusal no longer recommends `hydrogen_release`, which cannot run in `[stack_mc]`.
 - `field_map` (#167): assembly, solve and field recovery now run through
   `fieldmap::deterministic` (the one-thread pool helper shared with
   `multi_electrode_map`), so the map is bit-identical across caller thread counts. On a
