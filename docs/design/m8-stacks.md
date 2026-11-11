@@ -324,8 +324,7 @@ finite only because it is the minimum over layers and one layer, the thin one
 at the anode, is active; its drift with `N` above is consistent with that layer's
 thickness `6 nm / N` shrinking (not separately tested). This is a property of the ballistic energy picture, not
 of the integrator. Whether a zero-energy cathode-side region should block the
-path or be bridged (a floor, or tunnelling through it) is a modelling decision
-and is left open, not decided here (follow-up issue filed with the pull request).
+path or be bridged is decided in section 12 (#490): it blocks.
 
 **Result 2: convergence with depth steps, for a strictly positive profile.**
 With the delivered energy set linear in depth from 2.2 to 2.8 eV at a constant
@@ -398,6 +397,74 @@ rates is the standard picture for two-layer gate stacks; Nigam, Kerber and
 Peumans, IRPS 2009, "Accurate model for time-dependent dielectric breakdown of
 high-k metal gate stacks", was named in the issue and is cited from memory:
 **unverified, not read**. Nothing here is taken from it.
+
+## 12. A cathode-side step with no kinetic energy blocks the path (#490)
+
+**Question.** On one lattice (section 11) a step that is delivered 0 eV has
+rate 0 and never fires, so no path crosses the film. Should that region block
+the path, or be bridged (a rate floor, tunnelling through it, a different
+treatment of the layer next to the cathode)?
+
+**Decision: it blocks. `StackIv::injection` and the law are unchanged.** The
+graded film at +2 V does not break down on one lattice under the
+injection-energy law, and the note below says why it must not.
+
+**Why.** The delivered energy of a step is `E_F,c - U` at its anode-side
+interface (floored at 0), `E_F,c` the cathode Fermi level and `U` the band edge
+there ([textbook]: the kinetic energy of a ballistic carrier is its energy
+above the local band edge). With a graded barrier of 1.5 to 3 eV and 2 V over
+6 nm the carrier crosses the film under the barrier (direct tunnelling) and
+has kinetic energy only where it emerges at the anode, where it has `q|V|`
+(the `E_max = qV` regime of Suñé and Wu 2004, [read], already used by
+`HydrogenRelease`; the paper guarantees it only for oxides below about 3 nm, so
+for a 6 nm film it is the model's assumption, not a measured fact). So the zero is the law's input, not an artefact: the
+energy-driven mechanism it describes acts at the anode side. The path-crossing
+requirement of one lattice then asks that same mechanism to degrade a region
+in which it does not act. Any bridge would add a *second* mechanism for the
+cathode side (a rate floor, a thermochemical or field term, tunnelling-assisted
+generation): a new model with its own parameters, not a treatment of the same
+one. No source for the size of such a floor was read, and an unsourced floor
+would be `assumed` and would set the breakdown time by itself, because the
+slowest step of a series path sets it (section 11, results 3 and 4). That is
+the reverse of a conservative choice, so none is adopted.
+
+**Measured** (`examples/m8_graded_film.rs`, section 1c: the film of section 1a
+with six steps against voltage, same lattice and variates; the run takes about
+30 s):
+
+| V [V] | smallest delivered energy over the steps [eV] | one-lattice median |
+|---|---|---|
+| 2.0, 3.0, 4.0, 5.0, 6.0, 6.5 | 0.000 at each | censored at each |
+
+6.5 V is the upper limit of the law (`docs/data-provenance.md`). The step next
+to the cathode has its anode-side interface `d/N` from the cathode, where the
+band edge is still about the barrier height above `E_F,c` unless `qV` exceeds
+about `N` times the barrier, so the zero persists over the whole range of the
+law. Section 1a (the convergence with depth steps, +2 V) is re-run and is
+unchanged: every one-lattice sample censored at `N` = 2 to 24, the
+independent-layers median at 15.16, 15.50, 15.61, 15.65, 15.57, 15.38, 14.54.
+There is no convergence order to state for the graded film: a quantity that is
+censored at every `N` has none. The order measured for a strictly positive
+profile stays that of section 11, result 2.
+
+**Consequence for use.** The one-lattice run needs a drive that is positive in
+every step. Under this law that holds only when the stack voltage is high
+against the barriers, or when the grading leaves no step above the cathode
+Fermi level. For a film that must break down below that, the injection-energy
+law is not the model and another one has to be chosen and sourced; the
+independent-layers minimum hides the problem by reading only the active step.
+
+**Sources.** Suñé and Wu 2004 as in `docs/data-provenance.md` (HydrogenRelease
+rows), [read]. A search of published models for a cathode-side treatment
+(rate floor, tunnelling through the region) was **not** carried out against
+full texts, so no such model is cited and none is adopted; if one is read
+later, the decision is to be revisited with that source and with the
+tunnelling-assisted route of `docs/design/m4-conduction.md` in view.
+
+**Test.** `a_step_behind_a_band_edge_above_the_cathode_fermi_level_gets_zero_energy`
+(`tests/conduction_stack.rs`): two 3 eV layers at +2 V and -2 V, with energy
+loss on and off, give the anode step `q|V|` and the other step exactly 0, the
+law's rate is exactly 0 there, and `V = 0` gives zero everywhere.
 
 ## 8. Out of scope
 
