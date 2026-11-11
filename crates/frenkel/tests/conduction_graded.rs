@@ -228,3 +228,88 @@ fn print_report() {
         );
     }
 }
+
+/// The four stacks of Casperson 2004, Fig. 2.4 and its text (Ch. 2, p. 31-32
+/// of the thesis): square 2.5 eV x 8 nm; three-layer 1.4 / 2.5 / 1.4 eV with
+/// 7 / 5 / 7 nm; five-layer 1.0 / 1.6 / 2.5 / 1.6 / 1.0 eV with 4 nm each; and
+/// a continuously graded triangular crest of 2.5 eV peak and 20 nm. The text
+/// gives neither the tunnelling mass, the permittivity nor the face offset of
+/// the graded crest, so those are assumed (`mass` in m0, `eps`, `face_ev`).
+fn casperson_stacks(
+    mass: f64,
+    eps: f64,
+    face_ev: f64,
+) -> [(&'static str, Vec<ConductionLayer>); 4] {
+    let step = |phis: &[f64], ts: &[f64]| -> Vec<ConductionLayer> {
+        phis.iter()
+            .zip(ts)
+            .map(|(&p, &t)| uniform(t * 1e-9, eps, p, mass))
+            .collect()
+    };
+    let half = |a: f64, b: f64| {
+        graded(
+            10e-9,
+            Grading::linear(a, b),
+            Grading::uniform(mass),
+            Grading::uniform(eps),
+            40,
+        )
+    };
+    let mut triangle = half(face_ev, 2.5);
+    triangle.extend(half(2.5, face_ev));
+    [
+        ("square", step(&[2.5], &[8.0])),
+        ("three-layer", step(&[1.4, 2.5, 1.4], &[7.0, 5.0, 7.0])),
+        (
+            "five-layer",
+            step(&[1.0, 1.6, 2.5, 1.6, 1.0], &[4.0, 4.0, 4.0, 4.0, 4.0]),
+        ),
+        ("graded triangle", triangle),
+    ]
+}
+
+/// What the rebuild of Casperson's Fig. 2.4 stacks gives, as a regression pin
+/// (not a reproduction): at 4 V the graded triangle carries the most current
+/// and the square barrier is above the three-layer one. The thesis text says
+/// the square barrier is about 1e11 times lower than the graded one and that
+/// the three- and five-layer stacks approximate it; this model gives a gap of
+/// about 5 decades and a three-layer stack far below the graded one.
+#[test]
+fn casperson_rebuild_pins_the_negative_result() {
+    let s = casperson_stacks(0.3, 10.0, 0.0);
+    let d: Vec<f64> = s.iter().map(|(_, l)| j(l, 4.0).log10()).collect();
+    assert!(d[3] > d[0] && d[3] > d[1] && d[3] > d[2], "decades {d:?}");
+    assert!(d[0] > d[1], "square above three-layer: {d:?}");
+    let gap = d[3] - d[0];
+    assert!((3.0..8.0).contains(&gap), "graded - square = {gap} decades");
+    assert!(
+        d[3] - d[1] > 8.0,
+        "graded - three-layer = {} decades",
+        d[3] - d[1]
+    );
+}
+
+/// Prints the Fig. 2.4 rebuild of `docs/reports/m4-graded-barriers.md`.
+#[test]
+#[ignore = "prints the Fig. 2.4 rebuild numbers of docs/reports/m4-graded-barriers.md"]
+fn print_casperson_rebuild() {
+    for (mass, eps, face) in [
+        (0.3, 10.0, 0.0),
+        (0.3, 10.0, 1.0),
+        (0.5, 10.0, 0.0),
+        (0.3, 5.0, 0.0),
+    ] {
+        println!("-- mass {mass} m0, eps_r {eps}, graded face offset {face} eV");
+        for (name, s) in casperson_stacks(mass, eps, face) {
+            let js: Vec<f64> = [1.0, 2.0, 3.0, 4.0].iter().map(|&v| j(&s, v)).collect();
+            println!(
+                "{name}: J(1,2,3,4V)={:.2e},{:.2e},{:.2e},{:.2e} log10 J(4V)={:.2}",
+                js[0],
+                js[1],
+                js[2],
+                js[3],
+                js[3].log10()
+            );
+        }
+    }
+}

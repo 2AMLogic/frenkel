@@ -24,23 +24,50 @@ trap of depth 1 eV at mid-thickness, attempt frequency 1e13 1/s, cell 1 nm.
 
 ## Comparison with Casperson's Fig. 2.4
 
-The thesis was not read: a bounded search found the Caltech record but its
-full text was unreachable (see `docs/literature/m4-graded-barriers.md` for the
-sources tried and the outcome). No value from the figure entered the tree. The check is therefore limited to
-ordering, as the acceptance criterion allows. The figure's ratios (about 1e12,
-1e15, 1e16, 1e17) are not reproduced and cannot be tested here, since the stack
-parameters of the figure are unknown.
+The thesis text was read for #450 (source in
+`docs/literature/m4-graded-barriers.md`). Fig. 2.4 and its caption (thesis
+p. 32) give the stacks: a continuously graded triangular barrier (2.5 eV
+band offset, 20 nm); five layers of 1.0 / 1.6 / 2.5 / 1.6 / 1.0 eV, 4 nm each;
+three layers of 1.4 / 2.5 / 1.4 eV, 7 / 5 / 7 nm; and a square 2.5 eV, 8 nm
+barrier. The text (p. 31-32) says the three- and five-layer curves approximate
+the graded one, the five-layer one more closely, and that at 4 V the square
+barrier carries a current density "approximately 10^11 times lower". It gives
+no tunnelling mass, permittivity, electrode model or face offset of the
+triangle, so those are assumed here (`casperson_stacks` in the test file): mass
+0.3 m0, `eps_r` 10, graded faces at 0 eV and at 1 eV (the outer value of the
+five-layer stack). The stacks above (Setup) are the earlier assumed ones and
+are not these.
 
-- Holds: among the crested stacks the steepening grows with the number of
-  steps and is largest for the graded crest (1e5.0 < 1e5.2 < 1e6.9).
-- Does not hold: the square barrier is the steepest of the four, not the
-  shallowest. With a common peak height the square barrier has by far the
-  smallest J at 2 V, so its ratio is large. The figure's ordering needs the
-  figure's stacks (and a comparison basis) to test; this run does not confirm
-  it. An earlier equal-mean-barrier choice of stacks (6 nm, square 1.5 eV)
-  gave square > three-layer > five-layer, also not the figure's order.
+Rebuild with the existing `conduction::graded` code, `J(4 V)` in A/m^2
+(`cargo test -p frenkel --test conduction_graded -- --ignored --nocapture
+print_casperson`):
 
-The stack choice was not tuned to match the figure.
+| Stack | mass 0.3, faces 0 eV | mass 0.3, faces 1 eV | mass 0.5, faces 0 eV |
+|---|---|---|---|
+| square | 1.0e-1 | 1.0e-1 | 1.5e-5 |
+| three-layer | 3.3e-6 | 3.3e-6 | 1.0e-7 |
+| five-layer | 9.0e-3 | 9.0e-3 | 1.9e-3 |
+| graded triangle | 9.9e3 | 5.8e-5 | 4.7e3 |
+
+Result: negative. The figure's ordering is not reproduced.
+
+- Graded above the others holds only when the triangle starts at 0 eV; with
+  1 eV faces it falls below square and five-layer, so the ordering depends on a
+  parameter the text does not give.
+- Square against graded: about 5 decades here (0 eV faces), not the text's 11.
+  In the 1 eV read the square barrier is 3 decades above the graded one,
+  the opposite sign.
+- The three-layer stack is the lowest of the four at 4 V in every read; with 0
+  eV faces it is 9.5 decades below the graded triangle, so it does not
+  approximate it. The five-layer stack is 6 decades below. The figure shows
+  both close to it.
+- Because the thesis's electrode and transport model (silicon electrode,
+  its own effective-mass integral) is not what `DirectTunnelling` implements
+  with a 5 eV Fermi energy, a difference in model, not only in parameters, may
+  account for this. Not tested here.
+
+Regression pin: `casperson_rebuild_pins_the_negative_result`. The earlier
+stack results (Ideal profile above) stand as a shape comparison only.
 
 ## Trap-assisted path
 
@@ -56,8 +83,11 @@ four stacks and leaves the three-layer one unchanged. At 2 V the trap current
 exceeds the ideal one in the square and graded stacks (8e-9 against 3e-12 A/m^2,
 6e-5 against 3e-5), which flattens J(V). That is qualitatively the loss of
 steepening that Casperson 2004 (p. 89) and Verma 2010 (pp. 56-57) report; those
-pages were not read (same recorded search, `docs/literature/m4-graded-barriers.md`),
-so the agreement is of direction only.
+pages are not what the thesis text holds: Casperson's trap discussion is in
+Ch. 3 (pp. 56-58, trap-assisted transport in HfO2, Frenkel-Poole in Si3N4,
+Eqs. 3.1-3.2) and says nothing about graded stacks losing steepening. The
+claim is therefore not supported by the sources read; Verma 2010 pp. 56-57 is
+still unread. Direction of effect only, from this model.
 
 Caveat: the trap current falls between 3 V and 4 V for every stack (for example
 square, 1.3e-1 to 3.7e-2 A/m^2). That is the net-current occupation factor of
