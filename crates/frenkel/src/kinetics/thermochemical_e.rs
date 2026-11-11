@@ -148,6 +148,8 @@ pub const FIGS_9_10_VALIDITY: Validity = Validity {
     voltage: Bounds::UNBOUNDED,
     current_density: Bounds::UNBOUNDED,
     temperature: Bounds::new(Some(298.0), Some(398.0)),
+    injected_flux: Bounds::UNBOUNDED,
+    carrier_energy: Bounds::UNBOUNDED,
     oxide_thickness: Bounds::UNBOUNDED,
 };
 

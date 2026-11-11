@@ -1090,3 +1090,127 @@ fn electrode_offsets_reject_a_wrong_unit() {
         Err(ConductionError::WrongUnit(_))
     ));
 }
+
+// ---- Polarity-dependent injection (#444) ----
+
+use frenkel::kinetics::injection_energy::InjectionEnergy;
+use frenkel::kinetics::GenerationRate;
+use frenkel::stack::{Stack, StackLayer};
+
+fn clean() -> StackState<'static> {
+    none(&[])
+}
+
+#[test]
+fn injection_is_identical_for_both_signs_of_a_symmetric_layer() {
+    let s = stack(single(4), lattice(4, 4), vec![Box::new(dt())], 0.0, 0.0);
+    for v in [0.8, 2.0] {
+        let up = s.injection(&clean(), v).unwrap();
+        let down = s.injection(&clean(), -v).unwrap();
+        assert!(up.flux > 0.0);
+        assert!(
+            rel(up.flux, down.flux) <= 1e-12,
+            "{} vs {}",
+            up.flux,
+            down.flux
+        );
+        assert_eq!(up.layer_energy.len(), 1);
+        assert!(rel(up.layer_energy[0], v * Q) <= 1e-12);
+        assert!(rel(up.layer_energy[0], down.layer_energy[0]) <= 1e-12);
+    }
+    let zero = s.injection(&clean(), 0.0).unwrap();
+    assert_eq!((zero.flux, zero.layer_energy), (0.0, vec![0.0]));
+}
+
+#[test]
+fn injection_depends_on_polarity_for_an_asymmetric_stack() {
+    let s = stack(asymmetric(), lattice(4, 4), vec![Box::new(dt())], 0.0, 0.0);
+    let (up, down) = (
+        s.injection(&clean(), 2.0).unwrap(),
+        s.injection(&clean(), -2.0).unwrap(),
+    );
+    // Flux: the cathode and its barrier differ between the signs.
+    assert!(
+        rel(up.flux, down.flux) > 1e-3,
+        "{} vs {}",
+        up.flux,
+        down.flux
+    );
+    // The layer touching the anode gets q|V| (layer 0 for V > 0, layer 1 for
+    // V < 0); the other layer's energy is set by the band edge it enters.
+    assert!(rel(up.layer_energy[0], 2.0 * Q) <= 1e-12);
+    assert!(rel(down.layer_energy[1], 2.0 * Q) <= 1e-12);
+    assert!(rel(up.layer_energy[1], down.layer_energy[0]) > 1e-3);
+    // Direct check of the internal interface for V > 0: the carriers enter
+    // layer 0 at z = 2 nm, with kinetic energy E_F,c - U_0(z_end), E_F,c = 0.
+    let prof = profile(&asymmetric(), 2.0);
+    let expected = (-prof.segments()[0].u_end).max(0.0);
+    assert!(rel(up.layer_energy[1], expected) <= 1e-12);
+}
+
+#[test]
+fn polarity_law_changes_rate_and_failing_layer_with_the_sign() {
+    // Two layers of 2 nm, as `asymmetric()`; 4 x 4 columns each.
+    let layer = |eps_r| StackLayer {
+        lattice: lattice(4, 2),
+        eps_r,
+    };
+    let layers = [layer(3.9), layer(20.0)];
+    let s = stack(asymmetric(), lattice(4, 4), vec![Box::new(dt())], 0.0, 0.0);
+    let law = InjectionEnergy::new();
+    let laws: [&dyn GenerationRate; 2] = [&law, &law];
+    let rates = |v: f64| -> Vec<f64> {
+        let inj = s.injection(&clean(), v).unwrap();
+        let st = Stack::new(&layers, NeighbourRule::Face, &laws, v, T, f64::INFINITY)
+            .unwrap()
+            .with_injection(inj.flux, &inj.layer_energy)
+            .unwrap();
+        st.problems().unwrap();
+        inj.layer_energy
+            .iter()
+            .map(|&e| {
+                law.rate(
+                    &frenkel::kinetics::Drive::new(413.15)
+                        .with_carrier_energy(e)
+                        .with_injected_flux(inj.flux),
+                )
+            })
+            .collect()
+    };
+    let (up, down) = (rates(2.0), rates(-2.0));
+    let argmax = |r: &[f64]| usize::from(r[1] > r[0]);
+    assert_ne!(argmax(&up), argmax(&down), "{up:?} vs {down:?}");
+    assert!(up != down);
+    // A wrong length is refused.
+    let st = Stack::new(&layers, NeighbourRule::Face, &laws, 2.0, T, 1.0).unwrap();
+    assert!(matches!(
+        st.with_injection(1.0, &[0.0]),
+        Err(frenkel::stack::StackError::InjectionCount { .. })
+    ));
+}
+
+#[test]
+fn abs_v_laws_are_bit_identical_with_and_without_injection_entries() {
+    use frenkel::kinetics::one_over_e::OneOverE;
+    let layer = |eps_r| StackLayer {
+        lattice: lattice(3, 2),
+        eps_r,
+    };
+    let layers = [layer(3.9), layer(20.0)];
+    let law = OneOverE::new(1.0e-3, 5.0e8, 3.0e9);
+    let laws: [&dyn GenerationRate; 2] = [&law, &law];
+    let run = |inject: bool, v: f64| {
+        let mut st = Stack::new(&layers, NeighbourRule::Face, &laws, v, 398.15, 1.0e6).unwrap();
+        if inject {
+            st = st.with_injection(1.0e20, &[1.0 * Q, 2.0 * Q]).unwrap();
+        }
+        frenkel::stack::run(&st, 7, 0, 8)
+            .unwrap()
+            .iter()
+            .map(|s| (s.t_bd.map(f64::to_bits), s.layer))
+            .collect::<Vec<_>>()
+    };
+    for v in [2.0, -2.0] {
+        assert_eq!(run(false, v), run(true, v));
+    }
+}

@@ -62,6 +62,13 @@ pub enum StackError {
     },
     /// The sample indices go past `u32::MAX`.
     TooManySamples(TooManySamples),
+    /// The number of per-layer carrier energies is not the number of layers.
+    InjectionCount {
+        /// Energies given.
+        energies: usize,
+        /// Layers in the stack.
+        layers: usize,
+    },
     /// The number of rate laws is not the number of layers.
     LawCount {
         /// Laws given.
@@ -136,6 +143,36 @@ impl<'a> Stack<'a> {
             drives,
             end_time,
         })
+    }
+
+    /// The same stack with the drives a polarity-dependent law reads: the
+    /// carrier flux `flux` (1/(m² s)) injected at the cathode, and for each
+    /// layer the energy `energies[i]` (J) the carriers deliver at its
+    /// anode-side interface. Both come from the conduction solve at the same
+    /// voltage ([`crate::conduction::stack::Injection`]). Laws that read
+    /// `|V|` and `|E|` are unaffected: the entries are added to each layer's
+    /// [`Drive`] and nothing else changes.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::InjectionCount`] if `energies` is not as long as the
+    /// stack has layers.
+    pub fn with_injection(mut self, flux: f64, energies: &[f64]) -> Result<Self, StackError> {
+        if energies.len() != self.layers.len() {
+            return Err(StackError::InjectionCount {
+                energies: energies.len(),
+                layers: self.layers.len(),
+            });
+        }
+        for (d, &e) in self.drives.iter_mut().zip(energies) {
+            *d = d.with_injected_flux(flux).with_carrier_energy(e);
+        }
+        self.stresses = self
+            .drives
+            .iter()
+            .map(|&d| ConstantStress(d).until(self.end_time))
+            .collect();
+        Ok(self)
     }
 
     /// The uniform field (V/m) of each layer.
