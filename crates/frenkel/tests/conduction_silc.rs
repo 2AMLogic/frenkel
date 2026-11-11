@@ -669,3 +669,43 @@ fn silc_low_bias_dip_is_gone_but_a_dip_survives_where_traps_enter_the_window() {
         "the TAT channel became monotone on the example; update the docs"
     );
 }
+
+#[test]
+fn silc_fall_from_3_v_to_4_v_is_the_cathode_step_not_the_occupation_factor() {
+    // A uniform 8 nm square stack (eps 3.9, 2.5 eV barrier, 0.3 m0, all
+    // assumed) with a trap 1 eV deep at mid-thickness, 300 K, as in the
+    // question of #451. Measured: the trap current falls from 3 V to 4 V
+    // although the occupation factor f_c - f_a rises. The fall is the
+    // cathode-to-trap step: its barrier grows with |V|, so exponent_in rises
+    // and nu_in (the slower step) falls. The assertions pin the direction of
+    // each factor, not exact values; 3 V sits at x_c = 0 (E_abs = E_F,c).
+    let stack: [L4; 1] = [(8e-9, 3.9, 2.5, 0.3)];
+    let t = tat(1.0);
+    let z = 4e-9;
+    let kt = BOLTZMANN.value() * T;
+    let at = |v: f64| {
+        let p = profile(&stack, v);
+        let r = rates(&t, &p, z);
+        let occ = t.ln_occupation(&p, z, T).unwrap().unwrap().exp();
+        let x_c = t.trap_energy(&p, z).unwrap() / kt;
+        let i = t.trap_current(&p, z, T).unwrap();
+        println!(
+            "V = {v} V: x_c {x_c:.3}, exponent_in {:.3}, exponent_out {:.3}, \
+             nu_in {:.4e}, nu_out {:.4e}, f_c - f_a {occ:.4}, trap_current {i:.4e} A",
+            r.exponent_in,
+            r.exponent_out,
+            r.nu_in(),
+            r.nu_out(),
+        );
+        (r, occ, i)
+    };
+    let (r3, occ3, i3) = at(3.0);
+    let (r4, occ4, i4) = at(4.0);
+    assert!(i4 < i3, "current should fall: {i3:e} -> {i4:e}");
+    assert!(r4.exponent_in > r3.exponent_in);
+    assert!(r4.nu_in() < r3.nu_in());
+    assert!(occ4 > occ3, "occupation should rise: {occ3} -> {occ4}");
+    // nu_in is the limiting step at both biases, so the supply-limited
+    // factor tracks it.
+    assert!(r3.nu_in() < r3.nu_out() && r4.nu_in() < r4.nu_out());
+}
