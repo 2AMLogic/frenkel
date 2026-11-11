@@ -1,9 +1,13 @@
 //! The one conduction solve behind a polarity-dependent stack run:
 //! `StackIv::injection_by_group` and `Stack::with_conduction`.
 
-use frenkel::conduction::stack::{SeriesCircuit, StackError, StackIv, StackState};
+use frenkel::conduction::semiconductor::{Doping, SemiconductorElectrode, DENSITY_UNIT};
+use frenkel::conduction::stack::{
+    SemiconductorSide, SeriesCircuit, StackError, StackIv, StackState,
+};
 use frenkel::conduction::{
     Conduction, ConductionLayer, DirectTunnelling, ElectrodeOffsets, GradedLayer, Grading,
+    InterfaceSteps,
 };
 use frenkel::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE};
 use frenkel::fields::Layer;
@@ -84,6 +88,44 @@ fn a_mirror_symmetric_stack_is_bit_identical_at_both_signs() {
         assert_eq!(plus.energy[k].to_bits(), minus.energy[2 - k].to_bits());
         assert_eq!(plus.field[k].to_bits(), (-minus.field[2 - k]).to_bits());
     }
+}
+
+/// `-V` must be evaluated, not read as the mirrored `+V`, when the stack has a
+/// signed interface step: its layers are symmetric but it is not.
+#[test]
+fn an_interface_step_breaks_the_mirror_shortcut() {
+    let a = layer(2e-9, 3.9, 3.0, 0.5);
+    let s = iv(vec![a, a], 4)
+        .with_interface_steps(InterfaceSteps::from_ev(&[(0.8, Source::Assumed)]).unwrap())
+        .unwrap();
+    let plus = s.injection_by_group(&FRESH, 2.0, &[1, 1]).unwrap();
+    let minus = s.injection_by_group(&FRESH, -2.0, &[1, 1]).unwrap();
+    assert_ne!(plus.flux.to_bits(), minus.flux.to_bits());
+}
+
+/// The same for a semiconductor electrode whose work function equals the
+/// gate's: the electrodes compare equal, but accumulation and depletion
+/// differ.
+#[test]
+fn a_semiconductor_electrode_breaks_the_mirror_shortcut() {
+    let q = ELEMENTARY_CHARGE.value();
+    let si = SemiconductorElectrode::new(
+        p(1.12 * q, "J"),
+        p(4.05 * q, "J"),
+        Doping::P,
+        p(1e22, DENSITY_UNIT),
+        p(11.7, "1"),
+        p(1.0e16, DENSITY_UNIT),
+    )
+    .unwrap();
+    let gate = p(si.work_function(413.15), "J");
+    let a = layer(2e-9, 3.9, 3.0, 0.5);
+    let s = iv(vec![a, a], 4)
+        .with_semiconductor(si, SemiconductorSide::AtFarEnd, gate, gate)
+        .unwrap();
+    let plus = s.injection_by_group(&FRESH, 2.0, &[1, 1]).unwrap();
+    let minus = s.injection_by_group(&FRESH, -2.0, &[1, 1]).unwrap();
+    assert_ne!(plus.flux.to_bits(), minus.flux.to_bits());
 }
 
 #[test]

@@ -1127,8 +1127,14 @@ impl StackIv {
     }
 
     /// True when the layers read from `z = L` are the layers read from
-    /// `z = 0` and the two electrodes are equal.
+    /// `z = 0`, the two electrodes are equal, and there is neither a
+    /// semiconductor electrode (its surface potential differs between
+    /// accumulation and depletion) nor an interface step (signed and
+    /// directional).
     fn is_mirror_symmetric(&self) -> bool {
+        if self.semiconductor.is_some() || self.interface_steps.is_some() {
+            return false;
+        }
         let equal_electrodes = self
             .electrodes
             .is_none_or(|e| e.at_origin().value() == e.at_far_end().value());
