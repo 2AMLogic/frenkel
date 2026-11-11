@@ -1,14 +1,16 @@
 //! Polarity dependence against published stack data (#443; parent #439).
 //!
-//! **Not a reproduction of any published number.** The source texts
-//! (J. D. Casperson, PhD thesis, Caltech 2004; S. Verma, PhD dissertation,
-//! Stanford 2010) could not be read for this issue, so no quoted value is
-//! used and nothing is calibrated to one. This file asserts only what does not
-//! need the source: the direction and the unit-free structure of the model's
-//! polarity dependence. `docs/validation/polarity-stack-data.md` records what
-//! was and was not compared. Every stack, barrier, mass, permittivity and
-//! voltage below is illustrative (`Source::Assumed`), not material data
-//! (`docs/data-provenance.md`).
+//! The first five tests assert the direction and the unit-free structure of
+//! the model's polarity dependence on illustrative stacks (`Source::Assumed`,
+//! `docs/data-provenance.md`); they need no source. The last compares the
+//! model with the Fowler-Nordheim slopes of J. D. Casperson, PhD thesis,
+//! Caltech 2004, Figs. 4.7 and 4.10, read from the thesis PDF, and pins a
+//! **negative result**: the model does not reproduce the published direction.
+//! S. Verma, PhD dissertation, Stanford 2010, was read too; its polarity
+//! observation (Fig. 4.7) is a Si/SiO2 interface-state result under hole
+//! injection that the model cannot express, so it has no test.
+//! `docs/validation/polarity-stack-data.md` records both readings and what was
+//! and was not compared. Nothing was calibrated to a published number.
 
 mod common;
 
@@ -149,8 +151,10 @@ fn layer_rates(iv: &StackIv, v: f64) -> Vec<f64> {
 
 #[test]
 fn bilayer_defect_growth_under_one_polarity_is_positive_and_polarity_dependent() {
-    // Sign of the growth only. Whether it is the sign a measurement shows is
-    // not checked: the dissertation was not read (see the validation note).
+    // Sign of the growth only, on an assumed bilayer. It is not the sign
+    // Verma measured (interface states grew under erase and not under program
+    // on a single SiO2 layer, by hole injection that the model does not
+    // have): see the validation note.
     let bilayer = stack(vec![layer(2.0, 3.9, 3.0, 0.5), layer(2.0, 20.0, 1.5, 0.3)]);
     let pos = layer_rates(&bilayer, 4.0);
     let neg = layer_rates(&bilayer, -4.0);
@@ -173,5 +177,100 @@ fn bilayer_defect_growth_under_one_polarity_is_positive_and_polarity_dependent()
             lo.iter().sum::<f64>() < hi.iter().sum::<f64>(),
             "{lo:?} vs {hi:?}"
         );
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Comparison with Casperson (2004), Figs. 4.7 and 4.10 (#443, criterion 1).
+//
+// Source, read from the PDF at thesis.caltech.edu/2079 (printed pp. 87 and 92):
+// the slope `E_o` of `log(J / E^2)` against `1 / E` (unit V/m, the axis of
+// Fig. 4.6 being `1 / E` in m/V; the logarithm base is not stated, which a
+// ratio does not need) for electrons injected from the Al gate and from the
+// n+-Si substrate:
+//
+//   Si3N4 / Al2O3 / Si3N4:  Al injects 8.9e9, Si injects 1.7e9  (ratio 5.2)
+//   HfO2 / Al2O3 / HfO2:    Al injects 8.1e9, Si injects 1.5e9  (ratio 5.4)
+//
+// The figures label the columns "-bias" and "+bias". The Je arrows of the
+// schematics show the Al gate injecting under -bias in Fig. 4.7 and under
+// +bias in Fig. 4.10 (the stacks are drawn mirror-wise), so the ratio is
+// taken per injecting electrode, not per sign of the label. The pass rule of
+// the issue: same direction and the same order of magnitude, with no tuning.
+// Every model parameter below is fixed before the run; the offsets are a
+// declared set, all of which are checked.
+//
+// Inputs from the thesis: dielectric constants and conduction-band offsets
+// from Si, Table 2.1 (Si3N4 7.6 and 2.4 eV; Al2O3 9 and 2.8 eV; HfO2 40 and
+// 1.5 eV); the Si3N4 stack's nominal 4 / 4 / 4 nm (Figs. 4.8-4.9); the HfO2
+// stack's 6 / 6 / 6 nm (Table 3.2, sample 6, the thickness of the Agere
+// three-layer HfO2 stack; the figure does not give it). Assumed: the
+// effective mass 0.3 m0 in every layer, the bias range 5.5 to 8.8 V (the
+// range marked on Fig. 4.6, used for both stacks) and the Al-side electrode
+// offsets.
+// ---------------------------------------------------------------------------
+
+/// `E_o` ratio of the published stacks: slope for Al injection over slope for
+/// Si injection (Figs. 4.7 and 4.10).
+const SI3N4_STACK_RATIO: f64 = 8.9e9 / 1.7e9;
+const HFO2_STACK_RATIO: f64 = 8.1e9 / 1.5e9;
+
+/// Slope for injection from the electrode at `z = L` over the slope for
+/// injection from the `z = 0` electrode. The `z = 0` electrode is the Al
+/// gate; positive `V` puts it at the higher potential, so electrons come
+/// from the far (Si) end.
+fn si_over_al_slope(iv: &StackIv) -> f64 {
+    fn_slope(iv, 5.5, 8.8) / fn_slope(iv, -5.5, -8.8)
+}
+
+fn casperson_stack(nm: f64, layers: [(f64, f64); 3]) -> Vec<ConductionLayer> {
+    layers
+        .iter()
+        .map(|&(eps, phi)| layer(nm, eps, phi, 0.3))
+        .collect()
+}
+
+/// **Negative result, pinned.** The pass rule of the issue is the same
+/// direction and the same order of magnitude as the thesis, i.e. a model
+/// `Al / Si` slope ratio above 1 and near 5. With the parameters above and the
+/// declared Al-side offsets the model gives 0.77 to 0.97, the wrong direction,
+/// for both stacks. Nothing was tuned to change that. This test records the
+/// outcome so a change to the model or to the slope convention that alters it
+/// is noticed; if it starts to fail, re-read the validation note and update it
+/// rather than loosening the assertion.
+#[test]
+fn casperson_polarity_ratios_are_not_reproduced() {
+    // Al-side offset relative to the Si side, eV (assumed, three values).
+    let offsets = [0.4, 0.8, 1.6];
+    let stacks = [
+        (
+            "Si3N4/Al2O3/Si3N4",
+            casperson_stack(4.0, [(7.6, 2.4), (9.0, 2.8), (7.6, 2.4)]),
+            SI3N4_STACK_RATIO,
+        ),
+        (
+            "HfO2/Al2O3/HfO2",
+            casperson_stack(6.0, [(40.0, 1.5), (9.0, 2.8), (40.0, 1.5)]),
+            HFO2_STACK_RATIO,
+        ),
+    ];
+    for (name, layers, published) in stacks {
+        assert!(published > 1.0, "published Al/Si ratio of {name}");
+        for off in offsets {
+            let iv = stack(layers.clone()).with_electrodes(
+                ElectrodeOffsets::from_ev(off, Source::Assumed, 0.0, Source::Assumed).unwrap(),
+            );
+            let al_over_si = 1.0 / si_over_al_slope(&iv);
+            assert!(
+                al_over_si.is_finite() && al_over_si > 0.0,
+                "{name} {off} eV: {al_over_si}"
+            );
+            // Wrong direction: the thesis has the Al-injection slope above
+            // the Si-injection slope.
+            assert!(
+                al_over_si < 1.0,
+                "{name} {off} eV: model {al_over_si}, published {published}"
+            );
+        }
     }
 }
