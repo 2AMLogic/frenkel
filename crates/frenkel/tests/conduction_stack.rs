@@ -15,8 +15,8 @@ use frenkel::conduction::qpc::{
     BranchThreshold, QpcError, QuantumPointContact, SpotBranch, CONDUCTANCE_QUANTUM,
 };
 use frenkel::conduction::stack::{
-    cell_column_defect, Drive, IvPoint, SeriesCircuit, Spot, SpotModel, StackError, StackIv,
-    StackState,
+    cell_column_defect, Drive, EnergyLoss, IvPoint, SeriesCircuit, Spot, SpotModel, StackError,
+    StackIv, StackState,
 };
 use frenkel::conduction::{
     ColumnDefect, Conduction, ConductionError, ConductionLayer, DirectTunnelling, DtQuadrature,
@@ -1213,4 +1213,94 @@ fn abs_v_laws_are_bit_identical_with_and_without_injection_entries() {
     for v in [2.0, -2.0] {
         assert_eq!(run(false, v), run(true, v));
     }
+}
+
+// Energy loss of the injected carriers (issue #476).
+
+fn loss(lengths: &[f64], e_inf_ev: f64) -> EnergyLoss {
+    EnergyLoss::new(
+        lengths.iter().map(|&l| p(l, "m")).collect(),
+        p(e_inf_ev * Q, "J"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn energy_loss_off_is_bit_identical_to_ballistic() {
+    for layers in [single(4), asymmetric()] {
+        let s = stack(layers, lattice(4, 4), vec![Box::new(dt())], 0.0, 0.0);
+        for v in [-2.0, 0.0, 1.5] {
+            let inj = s.injection(&clean(), v).unwrap();
+            assert_eq!(inj.layer_energy, inj.ballistic_energy);
+        }
+    }
+}
+
+#[test]
+fn film_thin_against_the_loss_length_is_ballistic() {
+    let off = stack(single(4), lattice(4, 4), vec![Box::new(dt())], 0.0, 0.0);
+    // d / l = 4e-9 / 4e-3 = 1e-6.
+    let on = stack(single(4), lattice(4, 4), vec![Box::new(dt())], 0.0, 0.0)
+        .with_energy_loss(loss(&[4e-3], 0.5))
+        .unwrap();
+    for v in [-2.0, 1.0, 2.0] {
+        let a = off.injection(&clean(), v).unwrap();
+        let b = on.injection(&clean(), v).unwrap();
+        assert_eq!(a.layer_energy, b.ballistic_energy);
+        assert!(rel(a.layer_energy[0], b.layer_energy[0]) <= 1e-5);
+    }
+}
+
+#[test]
+fn film_thick_against_the_loss_length_delivers_a_bias_independent_energy() {
+    // d / l = 40 and E_inf = 0.5 eV, below every q|V| used.
+    let s = stack(single(4), lattice(4, 4), vec![Box::new(dt())], 0.0, 0.0)
+        .with_energy_loss(loss(&[1e-10], 0.5))
+        .unwrap();
+    for v in [1.0, 2.0, 3.0, -3.0] {
+        let inj = s.injection(&clean(), v).unwrap();
+        assert!(rel(inj.layer_energy[0], 0.5 * Q) <= 1e-12, "{v}");
+        assert!(inj.ballistic_energy[0] > inj.layer_energy[0]);
+    }
+    // Loss never raises the energy: below E_inf the ballistic value stays.
+    let inj = s.injection(&clean(), 0.3).unwrap();
+    assert_eq!(inj.layer_energy, inj.ballistic_energy);
+    // Zero bias delivers nothing.
+    let zero = s.injection(&clean(), 0.0).unwrap();
+    assert_eq!(zero.layer_energy, vec![0.0]);
+}
+
+#[test]
+fn energy_loss_is_validated_and_accumulates_along_the_path() {
+    let s = stack(asymmetric(), lattice(4, 4), vec![Box::new(dt())], 0.0, 0.0);
+    assert!(matches!(
+        s.with_energy_loss(loss(&[1e-9], 0.0)),
+        Err(StackError::EnergyLossLayerCount {
+            given: 1,
+            layers: 2
+        })
+    ));
+    assert!(EnergyLoss::new(vec![p(0.0, "m")], p(0.0, "J")).is_err());
+    assert!(EnergyLoss::new(vec![p(1e-9, "J")], p(0.0, "J")).is_err());
+    assert!(EnergyLoss::new(vec![p(1e-9, "m")], p(-Q, "J")).is_err());
+    // Two layers of 2 nm, l = 2 nm each, E_inf = 0: V > 0 anodes at layer 0,
+    // which is behind both layers (tau = 2 for the cathode-side layer 1 first).
+    let s = stack(asymmetric(), lattice(4, 4), vec![Box::new(dt())], 0.0, 0.0)
+        .with_energy_loss(loss(&[2e-9, 2e-9], 0.0))
+        .unwrap();
+    let inj = s.injection(&clean(), 2.0).unwrap();
+    // V > 0: cathode at z = L; layer 0's anode interface is crossed after
+    // both layers (tau = 2), layer 1's interface after layer 1 only (tau = 1).
+    assert!(
+        rel(
+            inj.layer_energy[0],
+            inj.ballistic_energy[0] * (-2.0f64).exp()
+        ) <= 1e-12
+    );
+    assert!(
+        rel(
+            inj.layer_energy[1],
+            inj.ballistic_energy[1] * (-1.0f64).exp()
+        ) <= 1e-12
+    );
 }
