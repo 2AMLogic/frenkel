@@ -319,8 +319,11 @@ specifically, and it is open.
   The law has no `T` term, and its validity in temperature is the point
   413.15 K. [read]
 - Regime (validity): `V` from 1.9 V (the lowest stressed voltage, p. 087601-3)
-  to about 3.5 V (where the data leave the power-law line in Fig. 2, read by
-  eye). `J` from about 6·10¹ to 3·10⁶ A/m² (ballistic data of Fig. 1(a), read by
+  to about 6.5 V (the last symbols of Fig. 2, read by eye). Up to 3.5 V (where
+  the data leave the power-law line, read by eye) the yield is the power law;
+  above it a short table read from Fig. 2 (log-linear, joined continuously;
+  reading error ±0.1 eV and ±0.5 decade, `docs/data-provenance.md`). The
+  law reports the branch used (`GenerationRate::yield_branch`). `J` from about 6·10¹ to 3·10⁶ A/m² (ballistic data of Fig. 1(a), read by
   eye). `T_ox` from 1.4 nm (Figs. 1(a), 2) to 3 nm (ballistic regime). [read]
 - Fit with the trait: `DriveKind::VoltageAndCurrent`, not separable (it reads
   `J`).

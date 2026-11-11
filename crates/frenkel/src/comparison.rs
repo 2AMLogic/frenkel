@@ -39,7 +39,8 @@
 //! E model:           γ E_s = 44,  so  p_eff = 44 k T / E_s
 //! 1/E:               G / E_s = 44, so G = 44 E_s
 //! power law:         n = 44 (as shipped)
-//! hydrogen release:  m + k = 44 with m = 38 (as shipped) and J ∝ V^k, k = 6
+//! hydrogen release:  m + k = 44 with m = 38 (the power-law branch only,
+//!                    `HydrogenRelease::low_energy_only`) and J ∝ V^k, k = 6
 //! ```
 //!
 //! with the uniform field `E = V / t_ox` of M2. The E-model and 1/E
@@ -93,7 +94,8 @@ pub const OXIDE_THICKNESS: Parameter = power_law::T_OX_REF;
 pub const TEMPERATURE: Parameter = Parameter::new(413.15, "K", Source::Assumed, None);
 
 /// Stress voltages `V_s`, V. Assumed. 4.5 V is above the hydrogen-release
-/// range (1.9–3.5 V), so its stress point is flagged for that law.
+/// power-law range (1.9–3.5 V, [`HydrogenRelease::low_energy_only`]), so its
+/// stress point is flagged for that law.
 pub const STRESS_VOLTAGES: [f64; 3] = [3.0, 3.5, 4.5];
 
 /// Use voltages `V_u`, V. Assumed. Every value below 1.9 V is outside the
@@ -257,8 +259,10 @@ pub struct AnchoredLaws {
 impl AnchoredLaws {
     /// The laws anchored at `stress_voltage` (V): `λ_ref = 1` 1/s at the
     /// stress field for the E model and 1/E (so their rate at `V_s` is 1),
-    /// `p_eff = 44 k T / E_s`, `G = 44 E_s`; the power law and hydrogen
-    /// release as shipped.
+    /// `p_eff = 44 k T / E_s`, `G = 44 E_s`; the power law as shipped and
+    /// hydrogen release on its exponent-38 branch only
+    /// ([`HydrogenRelease::low_energy_only`]: the comparison is of the
+    /// functional forms, and the tabulated branch above 3.5 V is not one).
     ///
     /// # Panics
     ///
@@ -287,7 +291,7 @@ impl AnchoredLaws {
             one_over_e: OneOverE::new(1.0, field, slope * field),
             power_law: PowerLaw::new(OXIDE_THICKNESS.value())
                 .expect("2.67 nm is inside the power-law range"),
-            hydrogen_release: HydrogenRelease::new(),
+            hydrogen_release: HydrogenRelease::low_energy_only(),
         }
     }
 
@@ -583,7 +587,7 @@ mod tests {
 
     #[test]
     fn current_exponent_closes_the_hydrogen_slope() {
-        let m = HydrogenRelease::new()
+        let m = HydrogenRelease::low_energy_only()
             .parameters()
             .iter()
             .find(|p| p.name == "m")
