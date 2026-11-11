@@ -258,6 +258,17 @@ pub enum StackError {
     InvalidParallelConductance(f64),
     /// The terminal (or stack) voltage is not finite, in V.
     InvalidVoltage(f64),
+    /// A loss length is not strictly positive, in m, or the relaxed energy is
+    /// negative, in J ([`EnergyLoss`]).
+    InvalidEnergyLoss(f64),
+    /// [`EnergyLoss`] has a different number of loss lengths than the stack
+    /// has layers.
+    EnergyLossLayerCount {
+        /// Number of loss lengths given.
+        given: usize,
+        /// Number of layers of the stack.
+        layers: usize,
+    },
     /// The target current is not finite, in A.
     InvalidCurrent(f64),
     /// The voltage bound of a current-driven solve is not finite and
@@ -323,6 +334,14 @@ impl fmt::Display for StackError {
                 write!(f, "parallel conductance {g} S is negative")
             }
             Self::InvalidVoltage(v) => write!(f, "voltage {v} V is not finite"),
+            Self::InvalidEnergyLoss(x) => write!(
+                f,
+                "energy-loss parameter {x} is not valid (loss length > 0 m, relaxed energy >= 0 J)"
+            ),
+            Self::EnergyLossLayerCount { given, layers } => write!(
+                f,
+                "{given} loss lengths given for a stack of {layers} layers"
+            ),
             Self::InvalidCurrent(i) => write!(f, "target current {i} A is not finite"),
             Self::InvalidVoltageBound(v) => {
                 write!(f, "voltage bound {v} V is not finite and positive")
@@ -555,14 +574,99 @@ pub struct IvPoint {
 ///   floored at 0 (a carrier below that band edge delivers nothing). The use
 ///   of an internal interface for the layer behind it is an extension of the
 ///   source's single-oxide picture and is `unverified`.
+///
+///   With an [`EnergyLoss`] set on the stack ([`StackIv::with_energy_loss`])
+///   `layer_energy` is the loss-corrected energy; without one it equals
+///   `ballistic_energy` bit for bit.
+/// - `ballistic_energy[k]` is the same quantity under the ballistic
+///   assumption alone, for comparison with `layer_energy`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Injection {
     /// The stack voltage, V.
     pub v_c: f64,
     /// Carrier flux injected at the cathode, 1/(m² s).
     pub flux: f64,
-    /// Delivered energy per layer, J, in layer order.
+    /// Delivered energy per layer, J, in layer order (loss-corrected when the
+    /// stack has an [`EnergyLoss`]).
     pub layer_energy: Vec<f64>,
+    /// Ballistic delivered energy per layer, J, in layer order.
+    pub ballistic_energy: Vec<f64>,
+}
+
+/// Energy loss of the injected carriers in the conduction band, an optional
+/// correction to the ballistic delivered energy of [`Injection`].
+///
+/// Model (`assumed`; no source gives a form for it): a carrier that has
+/// crossed a path of layers `j` of thickness `d_j` and energy-loss length
+/// `ℓ_j` has relaxed a fraction `1 − exp(−τ)` of the way from its ballistic
+/// energy `E_b` toward the relaxed energy `E_∞`, with the optical depth
+/// `τ = Σ_j d_j/ℓ_j`. That is the solution of `dE/ds = −(E − E_∞)/ℓ` for
+/// a constant `ℓ` per layer, integrated along the path from the cathode to
+/// the anode-side interface of the layer in question, all of that layer
+/// included:
+///
+/// `E = E_∞' + (E_b − E_∞') exp(−τ)`, with `E_∞' = min(E_∞, E_b)`
+///
+/// so loss never raises the energy. For `τ → 0` the result is `E_b`
+/// (ballistic); for `τ → ∞` it is `E_∞'`, which does not depend on the bias
+/// whenever `E_b ≥ E_∞`. The motivation is the statement of Suñé and Wu 2004
+/// (p. 087601-2) that `E_max = qV_G` holds only for `T_ox` below about 3 nm.
+/// The ballistic energy `E_b` of an internal interface is the one of
+/// [`Injection`], not `q|V|`, and is relaxed from its own value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnergyLoss {
+    loss_lengths: Vec<Parameter>,
+    relaxed_energy: Parameter,
+}
+
+impl EnergyLoss {
+    /// Builds the loss model: one loss length `ℓ` per layer (unit `"m"`,
+    /// strictly positive, `assumed` until calibrated) and the relaxed energy
+    /// `E_∞` (unit `"J"`, not negative). A very long `ℓ` is the ballistic
+    /// limit; the ballistic default is to set no [`EnergyLoss`] at all.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::WrongUnit`] for a wrong unit label,
+    /// [`StackError::InvalidEnergyLoss`] for a non-positive loss length or a
+    /// negative relaxed energy.
+    pub fn new(
+        loss_lengths: Vec<Parameter>,
+        relaxed_energy: Parameter,
+    ) -> Result<Self, StackError> {
+        for l in &loss_lengths {
+            l.expect_unit("loss_length", unit::LENGTH)?;
+            if l.value() <= 0.0 {
+                return Err(StackError::InvalidEnergyLoss(l.value()));
+            }
+        }
+        relaxed_energy.expect_unit("relaxed_energy", unit::ENERGY)?;
+        if relaxed_energy.value() < 0.0 {
+            return Err(StackError::InvalidEnergyLoss(relaxed_energy.value()));
+        }
+        Ok(Self {
+            loss_lengths,
+            relaxed_energy,
+        })
+    }
+
+    /// The loss length of each layer, in layer order.
+    #[must_use]
+    pub fn loss_lengths(&self) -> &[Parameter] {
+        &self.loss_lengths
+    }
+
+    /// The relaxed energy `E_∞`, in J.
+    #[must_use]
+    pub const fn relaxed_energy(&self) -> Parameter {
+        self.relaxed_energy
+    }
+
+    /// The energy after an optical depth `tau` from the ballistic `e_b`.
+    fn relax(&self, e_b: f64, tau: f64) -> f64 {
+        let floor = self.relaxed_energy.value().min(e_b);
+        floor + (e_b - floor) * (-tau).exp()
+    }
 }
 
 /// The M1 bridge: the column `(ix, iy)` and the [`ColumnDefect`] of cell
@@ -612,6 +716,7 @@ pub struct StackIv {
     spot_model: Option<SpotModel>,
     electrodes: Option<ElectrodeOffsets>,
     interface_steps: Option<InterfaceSteps>,
+    energy_loss: Option<EnergyLoss>,
 }
 
 impl fmt::Debug for StackIv {
@@ -625,6 +730,7 @@ impl fmt::Debug for StackIv {
             .field("spot_model", &self.spot_model)
             .field("electrodes", &self.electrodes)
             .field("interface_steps", &self.interface_steps)
+            .field("energy_loss", &self.energy_loss)
             .finish()
     }
 }
@@ -676,6 +782,7 @@ impl StackIv {
             spot_model: None,
             electrodes: None,
             interface_steps: None,
+            energy_loss: None,
         })
     }
 
@@ -711,6 +818,27 @@ impl StackIv {
         steps.check_count(self.layers.len())?;
         Ok(Self {
             interface_steps: Some(steps),
+            ..self
+        })
+    }
+
+    /// The same stack with the energy loss of the injected carriers set
+    /// ([`EnergyLoss`]); without this call the delivered energy is ballistic
+    /// and results are unchanged.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::EnergyLossLayerCount`] when `loss` does not have one
+    /// loss length per layer.
+    pub fn with_energy_loss(self, loss: EnergyLoss) -> Result<Self, StackError> {
+        if loss.loss_lengths.len() != self.layers.len() {
+            return Err(StackError::EnergyLossLayerCount {
+                given: loss.loss_lengths.len(),
+                layers: self.layers.len(),
+            });
+        }
+        Ok(Self {
+            energy_loss: Some(loss),
             ..self
         })
     }
@@ -809,6 +937,7 @@ impl StackIv {
             v_c,
             flux: 0.0,
             layer_energy: vec![0.0; n],
+            ballistic_energy: vec![0.0; n],
         };
         if v_c == 0.0 {
             return Ok(inj);
@@ -822,7 +951,7 @@ impl StackIv {
         let area = a0 * a0 * f64::from(nx) * f64::from(ny);
         inj.flux = point.i_columns.abs() / (ELEMENTARY_CHARGE.value() * area);
         let segs = profile.segments();
-        for (k, e) in inj.layer_energy.iter_mut().enumerate() {
+        for (k, e) in inj.ballistic_energy.iter_mut().enumerate() {
             // The layer behind the anode-side interface of layer `k`, or the
             // anode electrode itself, where the carriers have `q|V|` above its
             // Fermi level (Suñé and Wu 2004, `E_max`).
@@ -835,6 +964,20 @@ impl StackIv {
                 None => cathode.bias_energy,
                 Some(u) => (cathode.fermi_level - u).max(0.0),
             };
+        }
+        inj.layer_energy.clone_from(&inj.ballistic_energy);
+        if let Some(loss) = &self.energy_loss {
+            // Optical depth from the cathode to the anode-side interface of
+            // layer `k`, the layer itself included.
+            let depth = |j: usize| self.geometry[j].thickness / loss.loss_lengths[j].value();
+            for (k, e) in inj.layer_energy.iter_mut().enumerate() {
+                let tau: f64 = if cathode.at_far_end {
+                    (k..n).map(depth).sum()
+                } else {
+                    (0..=k).map(depth).sum()
+                };
+                *e = loss.relax(inj.ballistic_energy[k], tau);
+            }
         }
         Ok(inj)
     }

@@ -1070,7 +1070,9 @@ mod wkb;
 // 4, #18).
 pub mod stack;
 
-pub use stack::{Drive, IvPoint, SeriesCircuit, Spot, SpotModel, StackError, StackIv, StackState};
+pub use stack::{
+    Drive, EnergyLoss, IvPoint, SeriesCircuit, Spot, SpotModel, StackError, StackIv, StackState,
+};
 
 #[cfg(test)]
 mod tests {
