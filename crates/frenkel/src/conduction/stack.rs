@@ -197,11 +197,12 @@ use crate::conduction::injection::Cathode;
 use crate::conduction::qpc::{
     ohmic_current, BranchThreshold, QpcError, QuantumPointContact, SpotBranch,
 };
+use crate::conduction::semiconductor::{SemiconductorElectrode, SemiconductorError, SurfaceState};
 use crate::conduction::{
     check_temperature, ColumnDefect, Conduction, ConductionError, ConductionLayer,
     ElectrodeOffsets, ImageForce, InterfaceSteps, PotentialProfile,
 };
-use crate::constants::ELEMENTARY_CHARGE;
+use crate::constants::{ELEMENTARY_CHARGE, VACUUM_PERMITTIVITY};
 use crate::fields::{solve_stack_uncharged, FieldError, Layer};
 use crate::lattice::{Lattice, INTEGER_TOLERANCE};
 use crate::numerics::{bisect_rel, RootError};
@@ -320,6 +321,8 @@ pub enum StackError {
     Conduction(ConductionError),
     /// The spot model refused, unchanged.
     Qpc(QpcError),
+    /// The semiconductor electrode refused, unchanged.
+    Semiconductor(SemiconductorError),
     /// The stack field solve refused, unchanged.
     Field(FieldError),
     /// The root finder failed for a reason other than a stored model error.
@@ -381,6 +384,7 @@ impl fmt::Display for StackError {
             Self::Conduction(e) => write!(f, "conduction: {e}"),
             Self::Qpc(e) => write!(f, "spot: {e}"),
             Self::Field(e) => write!(f, "field solve: {e}"),
+            Self::Semiconductor(e) => write!(f, "semiconductor electrode: {e}"),
             Self::Root(e) => write!(f, "root finder: {e}"),
         }
     }
@@ -391,6 +395,12 @@ impl std::error::Error for StackError {}
 impl From<UnitMismatch> for StackError {
     fn from(e: UnitMismatch) -> Self {
         Self::WrongUnit(e)
+    }
+}
+
+impl From<SemiconductorError> for StackError {
+    fn from(e: SemiconductorError) -> Self {
+        Self::Semiconductor(e)
     }
 }
 
@@ -759,8 +769,26 @@ pub struct StackIv {
     spot_model: Option<SpotModel>,
     electrodes: Option<ElectrodeOffsets>,
     image_force: Option<(ImageForce, usize)>,
+    semiconductor: Option<SemiconductorGate>,
     interface_steps: Option<InterfaceSteps>,
     energy_loss: Option<EnergyLoss>,
+}
+
+/// Which end of the stack the semiconductor electrode is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SemiconductorSide {
+    /// The semiconductor is at `z = 0`, the gate at `z = L`.
+    AtOrigin,
+    /// The semiconductor is at `z = L`, the gate at `z = 0`.
+    AtFarEnd,
+}
+
+/// A semiconductor electrode in the stack, with the gate it faces.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SemiconductorGate {
+    electrode: SemiconductorElectrode,
+    side: SemiconductorSide,
+    gate_work_function: f64,
 }
 
 impl fmt::Debug for StackIv {
@@ -827,6 +855,7 @@ impl StackIv {
             spot_model: None,
             electrodes: None,
             image_force: None,
+            semiconductor: None,
             interface_steps: None,
             energy_loss: None,
         })
@@ -866,6 +895,69 @@ impl StackIv {
         }
     }
 
+    /// The same stack with one electrode a doped semiconductor (issue #472;
+    /// [`crate::conduction::semiconductor`]).
+    ///
+    /// `v_c` of every method is then the voltage between the two ends of the
+    /// stack, the gate and the semiconductor bulk, and only the dielectric
+    /// part `V_ox = V − V_fb − ψ_s` of it drives the stack. The built-in field
+    /// (the flat-band voltage) enters through [`ElectrodeOffsets`] set here,
+    /// which replaces any set by [`Self::with_electrodes`]: the layer barrier
+    /// offsets are taken as quoted for a reference metal of work function
+    /// `reference_work_function` (J), so the gate's shift is `Φ_M − Φ_ref` and
+    /// the semiconductor's `Φ_S − Φ_ref`.
+    ///
+    /// The supply at the semiconductor is from its conduction band, whose
+    /// edge sits at its flat-band distance `E_c − E_F` from the Fermi level at
+    /// the surface. When the semiconductor is the anode, the energy delivered
+    /// there is referred to that band edge: it is `q|V_ox|` plus the energy
+    /// the carrier had at the cathode, minus `E_c − E_F`, and floored at 0.
+    /// Without this call results are unchanged. The result composes with
+    /// [`Self::with_interface_steps`], which adds its steps to the same
+    /// profile.
+    ///
+    /// Electrons only: the valence-band supply is #474. Near `V = 0` the
+    /// cathode follows the sign of the dielectric voltage drop, which can
+    /// differ from the sign of `V` for `|V| < |V_fb|`; the current there is
+    /// not an equilibrium-exact result, and `V = 0` itself gives zero.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::Conduction`] for a wrong unit label of a work function.
+    pub fn with_semiconductor(
+        self,
+        electrode: SemiconductorElectrode,
+        side: SemiconductorSide,
+        gate_work_function: Parameter,
+        reference_work_function: Parameter,
+    ) -> Result<Self, StackError> {
+        gate_work_function.expect_unit("gate_work_function", unit::ENERGY)?;
+        reference_work_function.expect_unit("reference_work_function", unit::ENERGY)?;
+        let r = reference_work_function.value();
+        let g = gate_work_function.value() - r;
+        let sc = electrode.work_function(self.temperature) - r;
+        let (o, f) = match side {
+            SemiconductorSide::AtOrigin => (sc, g),
+            SemiconductorSide::AtFarEnd => (g, sc),
+        };
+        let q = ELEMENTARY_CHARGE.value();
+        let offsets = ElectrodeOffsets::from_ev(
+            o / q,
+            gate_work_function.source(),
+            f / q,
+            gate_work_function.source(),
+        )?;
+        Ok(Self {
+            electrodes: Some(offsets),
+            semiconductor: Some(SemiconductorGate {
+                electrode,
+                side,
+                gate_work_function: gate_work_function.value(),
+            }),
+            ..self
+        })
+    }
+
     /// The same stack with a potential step at each internal interface
     /// ([`InterfaceSteps`]); without this call results are unchanged.
     ///
@@ -901,6 +993,59 @@ impl StackIv {
             energy_loss: Some(loss),
             ..self
         })
+    }
+
+    /// Series capacitance per area of the dielectric stack, F/m^2.
+    fn oxide_capacitance(&self) -> f64 {
+        let inv: f64 = self
+            .geometry
+            .iter()
+            .map(|l| l.thickness / (l.eps_r * VACUUM_PERMITTIVITY.value()))
+            .sum();
+        1.0 / inv
+    }
+
+    /// Surface potential, dielectric voltage and flat-band voltage at stack
+    /// voltage `v_c`, or `None` without a semiconductor electrode
+    /// ([`Self::with_semiconductor`]). The gate voltage is `v_c` with the
+    /// gate at `z = 0` and `−v_c` with the gate at `z = L`.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::InvalidVoltage`] for a non-finite `v_c`, and
+    /// [`StackError::Semiconductor`].
+    pub fn semiconductor_state(&self, v_c: f64) -> Result<Option<SurfaceState>, StackError> {
+        if !v_c.is_finite() {
+            return Err(StackError::InvalidVoltage(v_c));
+        }
+        let Some(g) = &self.semiconductor else {
+            return Ok(None);
+        };
+        let v_gate = match g.side {
+            SemiconductorSide::AtFarEnd => v_c,
+            SemiconductorSide::AtOrigin => -v_c,
+        };
+        Ok(Some(g.electrode.surface_state(
+            v_gate,
+            self.oxide_capacitance(),
+            g.gate_work_function,
+            self.temperature,
+        )?))
+    }
+
+    /// The voltage the profile is built at: `v_c` for metal electrodes, and
+    /// `v_c − ψ_s` (gate at `z = 0`) or `v_c + ψ_s` (gate at `z = L`) with a
+    /// semiconductor, so that the dielectric drop is `V_ox`.
+    fn profile_voltage(&self, v_c: f64) -> Result<f64, StackError> {
+        Ok(
+            match (&self.semiconductor, self.semiconductor_state(v_c)?) {
+                (Some(g), Some(st)) => match g.side {
+                    SemiconductorSide::AtFarEnd => v_c - st.surface_potential,
+                    SemiconductorSide::AtOrigin => v_c + st.surface_potential,
+                },
+                _ => v_c,
+            },
+        )
     }
 
     /// The lattice.
@@ -971,7 +1116,7 @@ impl StackIv {
 
     /// The potential profile of the stack at stack voltage `v_c`.
     fn profile(&self, v_c: f64) -> Result<PotentialProfile, StackError> {
-        let sol = solve_stack_uncharged(&self.geometry, v_c)?;
+        let sol = solve_stack_uncharged(&self.geometry, self.profile_voltage(v_c)?)?;
         Ok(match (&self.electrodes, &self.interface_steps) {
             (e, Some(st)) => {
                 PotentialProfile::with_interface_steps(&self.layers, &sol, e.as_ref(), st)?
@@ -1129,7 +1274,23 @@ impl StackIv {
                 segs.get(k + 1).map(|s| s.u_start)
             };
             *e = match downstream {
-                None => cathode.bias_energy,
+                None => {
+                    // Referred to the band edge when the anode is the
+                    // semiconductor: `E_F,c − E_c` at its surface.
+                    let edge = self.semiconductor.map_or(0.0, |g| {
+                        let anode_is_semiconductor = matches!(
+                            (g.side, cathode.at_far_end),
+                            (SemiconductorSide::AtOrigin, true)
+                                | (SemiconductorSide::AtFarEnd, false)
+                        );
+                        if anode_is_semiconductor {
+                            g.electrode.conduction_band_above_fermi(self.temperature)
+                        } else {
+                            0.0
+                        }
+                    });
+                    (cathode.bias_energy - edge).max(0.0)
+                }
                 Some(u) => (cathode.fermi_level - u).max(0.0),
             };
         }
