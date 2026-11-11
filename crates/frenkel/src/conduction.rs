@@ -10,6 +10,7 @@
 //! - [`PotentialProfile`]: the electron potential energy `U(z)` along one
 //!   column, exactly piecewise linear, built from a [`StackSolution`].
 //! - [`ElectrodeOffsets`]: optional barrier shifts of the two electrodes.
+//! - [`semiconductor`]: a doped semiconductor electrode (#472).
 //! - [`ColumnDefect`]: the position of one defect in a column.
 //! - [`Conduction`]: the calling convention of a mechanism, current density
 //!   from `(profile, defects, temperature)`.
@@ -109,6 +110,7 @@ pub mod graded;
 pub mod image_force;
 mod injection;
 pub mod poole_frenkel;
+pub mod semiconductor;
 
 pub use direct_tunnelling::{DirectTunnelling, DtQuadrature};
 pub use fowler_nordheim::{FnCoefficients, FowlerNordheim};
@@ -207,6 +209,10 @@ pub enum ConductionError {
     /// ([`InterfaceSteps`]), which shift conduction-band edges only. How an
     /// interface dipole enters the valence band is not modelled.
     HolesWithInterfaceSteps,
+    /// A hole solve was asked for on a stack with a semiconductor electrode
+    /// ([`StackIv::with_semiconductor`]), whose valence-band (hole) supply is
+    /// not modelled.
+    HolesWithSemiconductor,
     /// The number of interface steps is not one fewer than the number of
     /// layers ([`InterfaceSteps`]).
     InterfaceStepCount {
@@ -267,6 +273,10 @@ impl fmt::Display for ConductionError {
             Self::HolesWithInterfaceSteps => write!(
                 f,
                 "the hole solve does not support interface steps (they shift conduction-band edges only)"
+            ),
+            Self::HolesWithSemiconductor => write!(
+                f,
+                "the hole solve does not support a semiconductor electrode (its valence-band supply is not modelled)"
             ),
             Self::InterfaceStepCount { interfaces, steps } => write!(
                 f,

@@ -809,7 +809,28 @@ steps take the path of section 1 bit for bit. `injection.rs` reads the same
 segment edges as the conduction integral, so the cathode barrier and the
 delivered energy see the step (tested).
 
-## 15. Hole conduction (#470)
+## 15. Semiconductor electrode (#472)
+
+`conduction::semiconductor` holds the electrostatics of a doped electrode:
+the charge-sheet (Brews) surface field, with Boltzmann statistics and complete
+ionisation, in a 1-D Poisson solution (Sze and Ng, *Physics of Semiconductor
+Devices*, 3rd ed., ch. 4 [textbook]). The gate equation
+`V - V_fb = psi_s + eps_s E_s / C_ox` is solved for `psi_s` with
+`numerics::bisect_rel` (bracketed by `[0, V - V_fb]`); `V_fb = (Phi_M -
+Phi_S) / q` with a mid-gap intrinsic level. `StackIv::with_semiconductor`
+builds the profile at the voltage that leaves `V_ox = V - V_fb - psi_s` across
+the dielectric and sets the electrode offsets from the two work functions, so
+the stack solve itself is unchanged and a stack without the call is
+bit-identical. The profile's Fermi level at the semiconductor is the one that
+keeps the surface conduction-band edge at its flat-band distance from it, which
+is the electron supply from the conduction band; the energy delivered when the
+semiconductor is the anode is referred to that band edge (`q|V_ox|` less
+`E_c - E_F`, floored at 0). Not modelled: the valence-band (hole) supply
+(#474), carrier transport in the semiconductor, poly-gate depletion, quantum
+confinement, interface charge. For `|V| < |V_fb|` the cathode follows the sign
+of the dielectric drop, which can differ from the sign of `V`.
+
+## 16. Hole conduction (#470)
 
 **What it adds.** An optional valence-band profile per layer and the hole
 tunnelling current through it, reported beside the electron one by
@@ -849,6 +870,7 @@ problem. As for electrons, the use of an internal interface is `unverified`.
 conduction-band barriers only; a hole solve on a stack with them is refused,
 because how a work function enters the hole barrier is not modelled; the
 interface steps of section 14 shift conduction-band edges only and are refused
-for the same reason. A semiconductor electrode, whose carrier supply differs
-per sign, is a separate request (#472). The 1/E law
+for the same reason. A semiconductor electrode (section 15), whose carrier supply differs
+per sign, is refused for the hole solve (`HolesWithSemiconductor`); the
+hole-inclusive repeat is #474. The 1/E law
 stays field-only (`docs/design/m2-kinetics.md` section 2.2).

@@ -7,6 +7,7 @@ use common::{field_power, lattice};
 use frenkel::fieldmap::{field_map, CellFields, FieldMapError, FieldMapSpec};
 use frenkel::fields::{solve_stack, Layer};
 use frenkel::kinetics::one_over_e::OneOverE;
+use frenkel::kinetics::power_law::PowerLaw;
 use frenkel::kinetics::{Drive, DriveKind, GenerationRate, NamedParameter, Validity};
 use frenkel::testing::within_ref as close;
 
@@ -164,4 +165,35 @@ fn invalid_specifications_are_typed_errors() {
         field_map(&FieldMapSpec::new(lattice(2, 2), vec![3.9, -1.0], 1.0)),
         Err(FieldMapError::BadPermittivity(_))
     ));
+}
+
+/// The map holds `|E|` and no polarity-dependent input enters it, so the
+/// sign of the applied voltage carries no physics (#466): the fields, the
+/// drives and the rates at `-V` are bit-identical to those at `+V`, for a
+/// law that reads the field and for one that reads the voltage. `PowerLaw`
+/// rates a voltage `V <= 0` as zero, so a signed voltage in the drive would
+/// give an all-zero map with no error.
+#[test]
+fn the_sign_of_the_voltage_does_not_change_fields_drives_or_rates() {
+    let bits =
+        |s: &[Option<f64>]| -> Vec<Option<u64>> { s.iter().map(|f| f.map(f64::to_bits)).collect() };
+    let (pos, neg) = (stepped(6, 2, 3, 1, 1), stepped(6, 2, 3, 1, 1));
+    let mut neg = neg;
+    neg.voltage = -pos.voltage;
+    let (pos, neg) = (field_map(&pos).unwrap(), field_map(&neg).unwrap());
+    assert_eq!(bits(pos.as_slice()), bits(neg.as_slice()));
+    assert_eq!(pos.max_tet_field().to_bits(), neg.max_tet_field().to_bits());
+
+    let laws: [(&str, Box<dyn GenerationRate>); 2] = [
+        ("one_over_e", Box::new(OneOverE::new(2.0, 1.0e9, 3.0e9))),
+        ("power_law", Box::new(PowerLaw::new(2.0e-9).unwrap())),
+    ];
+    for (name, law) in laws {
+        let (p, n) = (
+            pos.rates(law.as_ref(), 300.0).unwrap(),
+            neg.rates(law.as_ref(), 300.0).unwrap(),
+        );
+        assert_eq!(bits(&p), bits(&n), "{name}");
+        assert!(p.iter().flatten().all(|&r| r > 0.0), "{name}: a zero rate");
+    }
 }

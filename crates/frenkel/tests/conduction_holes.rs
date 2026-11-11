@@ -8,8 +8,9 @@
 mod common;
 
 use common::{lattice, p, rel};
-use frenkel::conduction::stack::StackError;
+use frenkel::conduction::semiconductor::{Doping, SemiconductorElectrode, DENSITY_UNIT};
 use frenkel::conduction::stack::{Drive, SeriesCircuit, StackIv, StackState};
+use frenkel::conduction::stack::{SemiconductorSide, StackError};
 use frenkel::conduction::{Conduction, ConductionLayer, DirectTunnelling, PotentialProfile};
 use frenkel::conduction::{ConductionError, ElectrodeOffsets, InterfaceSteps};
 use frenkel::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE, HBAR};
@@ -261,6 +262,29 @@ fn interface_steps_are_refused_for_the_hole_solve() {
     assert!(matches!(
         s.hole_current_density(2.0).unwrap_err(),
         StackError::Conduction(ConductionError::HolesWithInterfaceSteps)
+    ));
+}
+
+#[test]
+fn a_semiconductor_electrode_is_refused_for_the_hole_solve() {
+    // The valence-band supply of the semiconductor is not modelled (#474);
+    // ignoring it would give a hole current inconsistent with the electron one.
+    let si = SemiconductorElectrode::new(
+        p(1.12 * Q, "J"),
+        p(4.05 * Q, "J"),
+        Doping::P,
+        p(1e23, DENSITY_UNIT),
+        p(11.7, "1"),
+        p(1e16, DENSITY_UNIT),
+    )
+    .unwrap();
+    let gate = p(4.1 * Q, "J");
+    let s = iv(equal_inputs(), true)
+        .with_semiconductor(si, SemiconductorSide::AtFarEnd, gate, gate)
+        .unwrap();
+    assert!(matches!(
+        s.hole_current_density(2.0).unwrap_err(),
+        StackError::Conduction(ConductionError::HolesWithSemiconductor)
     ));
 }
 

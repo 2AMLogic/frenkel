@@ -248,8 +248,11 @@ impl CellFields {
             .collect()
     }
 
-    /// As [`CellFields::drives`], and each drive also carries the applied
-    /// voltage.
+    /// As [`CellFields::drives`], and each drive also carries the magnitude
+    /// `|V|` of the applied voltage, like the cell field `|E|`: no
+    /// polarity-dependent input enters the map, so the sign of the voltage
+    /// carries no physics, and a law that reads the voltage as a magnitude
+    /// (`PowerLaw` rates `V <= 0` as zero) must not see it (#466).
     #[must_use]
     pub fn drives_with_voltage(&self, temperature: f64) -> Vec<Option<Drive>> {
         self.fields
@@ -258,7 +261,7 @@ impl CellFields {
                 f.map(|e| {
                     Drive::new(temperature)
                         .with_field(e)
-                        .with_voltage(self.voltage)
+                        .with_voltage(self.voltage.abs())
                 })
             })
             .collect()
