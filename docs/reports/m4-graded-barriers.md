@@ -153,8 +153,8 @@ drop, 1.5 to 3.5. The saturated graded readings are a ceiling in the figure,
 not a point on a curve.
 
 Measured at 4 V: graded minus square is 9.4 decades in the figure and 5.0 in
-the rebuild; graded minus three-layer 3.0 in the figure and 11.3 in the
-rebuild; graded minus five-layer 2.4 in the figure and 8.4 in the rebuild.
+the rebuild; graded minus three-layer 3.0 in the figure and 9.5 in the
+rebuild; graded minus five-layer 2.4 in the figure and 6.0 in the rebuild.
 J(4 V)/J(2 V) in decades: figure 15.3 (graded), 12.8, 13.5, 12.9
 (five-layer, three-layer, square); rebuild 14.2 (graded), 11.5, 12.1, 10.5
 (same order).
@@ -213,7 +213,7 @@ that comes from the points at 1 to 2 V (below). The mass that gave the 1e11 gap 
 - **Layered curves close to the graded one: not produced.** The figure has
   three-layer 3.0 and five-layer 2.4 decades below graded at 4 V, and the five-
   layer stack within 0.8 decade of it from 2 V to 3 V. In the rebuild they are
-  11.3 and 8.4 decades below, and the three-layer curve is the lowest of the
+  9.5 and 6.0 decades below, and the three-layer curve is the lowest of the
   four at every voltage.
 
 Result: still negative, now stated against the whole figure. No combination of
