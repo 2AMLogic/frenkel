@@ -313,3 +313,49 @@ fn print_casperson_rebuild() {
         }
     }
 }
+
+/// `dt()` with a different electrode Fermi energy (eV), the transport-model
+/// parameter the Casperson report names as untested (#458).
+fn dt_with_fermi(ef_ev: f64) -> DirectTunnelling {
+    DirectTunnelling::new(
+        Parameter::new(ef_ev * Q, "J", Source::Assumed, None),
+        Parameter::new(M0, "kg", Source::Assumed, None),
+    )
+    .unwrap()
+    .with_quadrature(DtQuadrature {
+        energy_order: 6,
+        space_order: 8,
+        panel_width: 0.1 * Q,
+        window_kt: 40.0,
+    })
+    .unwrap()
+}
+
+/// Sweeps electrode Fermi energy, mass and face offset for the Fig. 2.4
+/// rebuild and prints log10 J(4 V) per stack and the square-to-graded gap in
+/// decades (the sourced target is about 11, thesis p. 32). Nothing is tuned:
+/// every combination is printed.
+#[test]
+#[ignore = "prints the transport-model sweep of docs/reports/m4-graded-barriers.md"]
+fn print_casperson_transport_sweep() {
+    for ef in [0.5, 5.0, 10.0] {
+        for mass in [0.2, 0.3, 0.5, 0.7, 1.0] {
+            for face in [0.0, 1.0] {
+                let model = dt_with_fermi(ef);
+                let d: Vec<f64> = casperson_stacks(mass, 10.0, face)
+                    .iter()
+                    .map(|(_, l)| {
+                        model
+                            .current_density(&profile(l, 4.0), &[], T)
+                            .unwrap()
+                            .log10()
+                    })
+                    .collect();
+                println!(
+                    "EF {ef} eV, m {mass}, face {face} eV: log10 J(4V) sq {:.2} 3L {:.2} 5L {:.2} gr {:.2} | gap gr-sq {:.2}",
+                    d[0], d[1], d[2], d[3], d[3] - d[0]
+                );
+            }
+        }
+    }
+}
