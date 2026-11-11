@@ -198,6 +198,19 @@ library's own errors from `Problem::new` and `integrator::run` (a law under a
 stress it cannot run on, such as hydrogen release without a current density
 or under a ramp) are printed after `[integrator]:`.
 
+Sign of a voltage (#466, with `stack_mc.voltage` below). No input has an
+electrode work function, charge or polarity-dependent law, so the sign carries
+no physics, and a value either gives the same result at both signs or is
+refused naming its key; nothing returns a different number with exit 0. A
+negative `stress.voltage`, `stress.v0`, `stress.v_on`, `stress.v_off`,
+`stress.v_first`, `stress.v_max` or `stress.v_read` is refused. A closed-loop
+`v_step` that takes a pulse outside (0, `v_max`] is refused. A `schedule`
+segment folds its sign to a magnitude (`docs/design/m9-schedule.md`, polarity
+convention), so `-V` is bit-identical to `+V`, and a segment that crosses 0 V
+is refused. Per-cell field maps have no input key; in the library,
+`CellFields::drives_with_voltage` carries `|V|`, as the map carries `|E|`.
+Tests: `crates/frenkel-cli/tests/sign.rs`, `crates/frenkel/tests/fieldmap.rs`.
+
 Decision: the CLI does not set a closed-form `Γ`
 (`Problem::with_cumulative`); every separable run uses the integrator's
 fixed-order quadrature. The CLI has no temperature or field maps, so the
