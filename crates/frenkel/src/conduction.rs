@@ -58,6 +58,16 @@
 //! the flat-band voltage adds a built-in field to every layer. Without
 //! offsets [`PotentialProfile::new`] is unchanged.
 //!
+//! Interface steps: [`InterfaceSteps`] gives each internal interface a signed
+//! potential step `s_j` (an interface dipole), taken by
+//! [`PotentialProfile::with_interface_steps`]. `U` on the far-end (`z`-larger)
+//! side of the interface between layers `j` and `j + 1` is raised by `s_j`
+//! relative to the near side, on top of the difference of the barrier offsets.
+//! The barrier heights at the two electrodes stay what [`ElectrodeOffsets`]
+//! says, so the sum of the steps tilts the built-in potential (design note
+//! `docs/design/m4-conduction.md`, "Interface steps"). A step at an electrode
+//! interface is [`ElectrodeOffsets`] itself.
+//!
 //! Design note section 1: a positive field means electrons are injected from
 //! the cathode (the electrode at lower potential) towards the anode. For
 //! `V > 0` the cathode is the electrode at `z = L`; electrons move towards
@@ -182,6 +192,14 @@ pub enum ConductionError {
     /// The built-in field of the electrode offsets could not be solved for
     /// the stack ([`PotentialProfile::with_electrodes`]).
     Field(FieldError),
+    /// The number of interface steps is not one fewer than the number of
+    /// layers ([`InterfaceSteps`]).
+    InterfaceStepCount {
+        /// Number of internal interfaces, `layers - 1`.
+        interfaces: usize,
+        /// Number of steps given.
+        steps: usize,
+    },
 }
 
 impl fmt::Display for ConductionError {
@@ -224,6 +242,10 @@ impl fmt::Display for ConductionError {
                 write!(f, "parameter {name} = {value} is out of range")
             }
             Self::Field(e) => write!(f, "built-in field of the electrodes: {e}"),
+            Self::InterfaceStepCount { interfaces, steps } => write!(
+                f,
+                "{steps} interface steps for {interfaces} internal interfaces"
+            ),
         }
     }
 }
@@ -451,6 +473,101 @@ impl ElectrodeOffsets {
     }
 }
 
+/// A signed potential-energy step at each internal interface of a stack, for
+/// the band-lineup deviation of an interface (an interface dipole) that the
+/// bulk [`ConductionLayer::affinity_offset`] values do not describe.
+///
+/// A stack of `n` layers has `n - 1` internal interfaces and takes `n - 1`
+/// steps; step `j` sits between layer `j` and layer `j + 1`. It is the energy,
+/// in J, by which `U` on the far-end (`z`-larger) side exceeds `U` on the
+/// near side, beyond the difference of the two layers' barrier offsets, so a
+/// positive step raises the barrier an electron meets going towards increasing
+/// `z` and lowers it going towards decreasing `z`. The steps at the two
+/// electrode interfaces are the [`ElectrodeOffsets`] and are not repeated here.
+///
+/// Every step is a [`Parameter`] and carries its [`Source`]; there is no
+/// default and nothing here is fitted. The effect of a step is exactly that of
+/// adding it to the offsets of all layers beyond the interface and subtracting
+/// it from the far-end electrode shift; this type exists so that the number
+/// has a source of its own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InterfaceSteps {
+    steps: Vec<Parameter>,
+}
+
+impl InterfaceSteps {
+    /// Builds the steps from SI parameters, each with the unit `"J"`.
+    ///
+    /// # Errors
+    ///
+    /// [`ConductionError::WrongUnit`] for a wrong unit label and
+    /// [`ConductionError::InvalidAffinityOffset`] for a non-finite value.
+    pub fn new(steps: Vec<Parameter>) -> Result<Self, ConductionError> {
+        for p in &steps {
+            let v = p.expect_unit("interface_step", unit::ENERGY)?;
+            if !v.is_finite() {
+                return Err(ConductionError::InvalidAffinityOffset(v));
+            }
+        }
+        Ok(Self { steps })
+    }
+
+    /// Builds the steps from `(value in eV, source)` pairs, converted with
+    /// `1 eV = q J`. No uncertainty is stated.
+    ///
+    /// # Errors
+    ///
+    /// [`ConductionError::InvalidAffinityOffset`] for a non-finite value (the
+    /// value in the error is in J).
+    pub fn from_ev(steps_ev: &[(f64, Source)]) -> Result<Self, ConductionError> {
+        let q = constants::ELEMENTARY_CHARGE.value();
+        let steps = steps_ev
+            .iter()
+            .map(|&(ev, source)| {
+                Parameter::try_new(ev * q, unit::ENERGY, source, None)
+                    .map_err(|_| ConductionError::InvalidAffinityOffset(ev * q))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Self::new(steps)
+    }
+
+    /// The steps, in J, in increasing `z`.
+    #[must_use]
+    pub fn steps(&self) -> &[Parameter] {
+        &self.steps
+    }
+
+    /// The number of steps.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.steps.len()
+    }
+
+    /// True for no steps (the only valid input for a one-layer stack).
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.steps.is_empty()
+    }
+
+    /// Checks that there is one step per internal interface of `layers`
+    /// layers.
+    ///
+    /// # Errors
+    ///
+    /// [`ConductionError::InterfaceStepCount`] otherwise.
+    pub fn check_count(&self, layers: usize) -> Result<(), ConductionError> {
+        let interfaces = layers.saturating_sub(1);
+        if self.steps.len() == interfaces {
+            Ok(())
+        } else {
+            Err(ConductionError::InterfaceStepCount {
+                interfaces,
+                steps: self.steps.len(),
+            })
+        }
+    }
+}
+
 /// One linear piece of a [`PotentialProfile`]: a whole layer.
 ///
 /// `U` is linear on `[z_start, z_end]`, so an integral of any function of
@@ -534,7 +651,7 @@ impl PotentialProfile {
         layers: &[ConductionLayer],
         solution: &StackSolution,
     ) -> Result<Self, ConductionError> {
-        Self::build(layers, solution, None)
+        Self::build(layers, solution, None, None)
     }
 
     /// Like [`Self::new`], for electrodes with different barrier shifts.
@@ -562,13 +679,41 @@ impl PotentialProfile {
         solution: &StackSolution,
         electrodes: &ElectrodeOffsets,
     ) -> Result<Self, ConductionError> {
-        Self::build(layers, solution, Some(electrodes))
+        Self::build(layers, solution, Some(electrodes), None)
+    }
+
+    /// Like [`Self::with_electrodes`] (or [`Self::new`] for `electrodes =
+    /// None`), with a potential step at each internal interface
+    /// ([`InterfaceSteps`]).
+    ///
+    /// With `c_i = s_0 + ... + s_{i-1}` and `S` the sum of all steps, layer
+    /// `i` has its offset raised by `c_i + (w_far - S)` (`w_far` is the
+    /// far-end electrode shift, zero without electrodes), and the built-in
+    /// potential is solved for the rise `w_far - w_origin - S`. The electrode
+    /// barriers are then `ΔE_0 + w_origin` and `ΔE_{n-1} + w_far` as without
+    /// steps, the Fermi levels stay at `0` and `-qV`, and the steps enter the
+    /// profile through the built-in field alone. All steps zero is the profile
+    /// of [`Self::with_electrodes`] bit for bit.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`Self::with_electrodes`], and
+    /// [`ConductionError::InterfaceStepCount`] when `steps` does not have one
+    /// entry per internal interface.
+    pub fn with_interface_steps(
+        layers: &[ConductionLayer],
+        solution: &StackSolution,
+        electrodes: Option<&ElectrodeOffsets>,
+        steps: &InterfaceSteps,
+    ) -> Result<Self, ConductionError> {
+        Self::build(layers, solution, electrodes, Some(steps))
     }
 
     fn build(
         layers: &[ConductionLayer],
         solution: &StackSolution,
         electrodes: Option<&ElectrodeOffsets>,
+        steps: Option<&InterfaceSteps>,
     ) -> Result<Self, ConductionError> {
         if layers.is_empty() {
             return Err(ConductionError::EmptyStack);
@@ -640,12 +785,26 @@ impl PotentialProfile {
         // `U(0) - (-qV) = ΔE_0 + w_origin` and `U(L) = ΔE_{n-1} + w_far`. The
         // shift joins the layer offset first, so equal electrodes leave the
         // `z = 0` / `z = L` mirror symmetry of the arithmetic intact.
+        //
+        // Interface steps (`with_interface_steps`): `c[i]` is the sum of the
+        // steps below layer `i`, `total` the sum of all of them.
+        let mut c = vec![0.0; n];
+        let mut total = 0.0;
+        if let Some(st) = steps {
+            st.check_count(n)?;
+            for (i, s) in st.steps.iter().enumerate() {
+                total += s.value();
+                c[i + 1] = total;
+            }
+        }
+        let has_steps = steps.is_some();
         let mut w_far = 0.0;
         let mut u_bi: Option<Vec<f64>> = None;
-        if let Some(e) = electrodes {
-            let w_origin = e.at_origin.value();
-            w_far = e.at_far_end.value();
-            let rise_bi = w_far - w_origin;
+        if electrodes.is_some() || has_steps {
+            let (w_origin, wf) =
+                electrodes.map_or((0.0, 0.0), |e| (e.at_origin.value(), e.at_far_end.value()));
+            w_far = wf - total;
+            let rise_bi = wf - w_origin - total;
             if rise_bi != 0.0 {
                 let geo: Vec<Layer> = layers.iter().map(ConductionLayer::layer).collect();
                 let bi =
@@ -662,8 +821,8 @@ impl PotentialProfile {
             .iter()
             .enumerate()
             .map(|(i, l)| {
-                let offset = if electrodes.is_some() {
-                    l.affinity_offset.value() + w_far
+                let offset = if electrodes.is_some() || has_steps {
+                    l.affinity_offset.value() + (c[i] + w_far)
                 } else {
                     l.affinity_offset.value()
                 };
