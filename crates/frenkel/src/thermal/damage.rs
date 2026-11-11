@@ -97,8 +97,13 @@
 
 use super::field::{Cell, HeatField, HeatFieldError};
 use super::{positive, ThermalError};
+use crate::numerics::{bisect_rel, RootError};
 use std::f64::consts::PI;
 use std::fmt;
+
+/// Iteration cap of the width bisection in [`PulseProbe::max_energy_within`]:
+/// far above the `log2` of any representable width ratio over `rel_tol`.
+const BISECTION_MAX_ITER: usize = 200;
 
 /// Why a damage radius could not be computed.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -113,6 +118,9 @@ pub enum DamageError {
     /// bracket, or already within it at the long end, so the boundary is not
     /// between them.
     NotBracketed,
+    /// The width bisection failed for a reason other than the bracket (a
+    /// `rel_tol` too small to reach, say).
+    Root(RootError),
 }
 
 impl fmt::Display for DamageError {
@@ -125,6 +133,7 @@ impl fmt::Display for DamageError {
                 f,
                 "the radius limit is not between the radii at the two ends of the width bracket"
             ),
+            Self::Root(e) => write!(f, "width bisection: {e}"),
         }
     }
 }
@@ -365,7 +374,8 @@ impl<'a> PulseProbe<'a> {
 
     /// The largest energy (J) whose radius `which` stays within `limit` (m),
     /// by bisection on the pulse width between `widths.0` and `widths.1`
-    /// until the bracket is narrower than `rel_tol` of its upper end. The
+    /// ([`bisect_rel`]) until the half-bracket is within `rel_tol` of the
+    /// midpoint. The
     /// radius must be within the limit at `widths.0` and above it at
     /// `widths.1`. Returns `P` times the longest width known to be within
     /// the limit.
@@ -375,7 +385,8 @@ impl<'a> PulseProbe<'a> {
     /// [`DamageError::Thermal`] if a width, `limit` or `rel_tol` is not
     /// positive and finite, or the widths are not increasing;
     /// [`DamageError::NotBracketed`] if the limit is not between the radii at
-    /// the two widths; otherwise as [`PulseProbe::isotherm`].
+    /// the two widths; [`DamageError::Root`] if the bisection does not reach
+    /// `rel_tol`; otherwise as [`PulseProbe::isotherm`].
     pub fn max_energy_within(
         &self,
         which: Radius,
@@ -383,7 +394,7 @@ impl<'a> PulseProbe<'a> {
         widths: (f64, f64),
         rel_tol: f64,
     ) -> Result<f64, DamageError> {
-        let (mut lo, mut hi) = widths;
+        let (lo, hi) = widths;
         positive("limit", limit)?;
         positive("rel_tol", rel_tol)?;
         positive("width_lo", lo)?;
@@ -391,19 +402,39 @@ impl<'a> PulseProbe<'a> {
         if lo >= hi {
             return Err(ThermalError::NotPositive("width_hi - width_lo").into());
         }
-        let within =
-            |w: f64| -> Result<bool, DamageError> { Ok(self.isotherm(w)?.radius(which) <= limit) };
-        if !within(lo)? || within(hi)? {
-            return Err(DamageError::NotBracketed);
+        // Bisection on `radius(w) - limit` by the shared root finder. The
+        // first model error is kept and `NaN` handed over, and the longest
+        // width seen within the limit is tracked so the result is never a
+        // width past it.
+        let mut stored: Option<DamageError> = None;
+        let mut longest_within = f64::NEG_INFINITY;
+        let root = bisect_rel(
+            |w| match self.isotherm(w) {
+                Ok(iso) => {
+                    let excess = iso.radius(which) - limit;
+                    if excess <= 0.0 && w > longest_within {
+                        longest_within = w;
+                    }
+                    excess
+                }
+                Err(e) => {
+                    stored.get_or_insert(e);
+                    f64::NAN
+                }
+            },
+            lo,
+            hi,
+            f64::MIN_POSITIVE,
+            rel_tol,
+            BISECTION_MAX_ITER,
+        );
+        if let Some(e) = stored {
+            return Err(e);
         }
-        while hi - lo > rel_tol * hi {
-            let mid = 0.5 * (lo + hi);
-            if within(mid)? {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
+        match root {
+            Ok(_) => Ok(self.power * longest_within),
+            Err(RootError::NotBracketed) => Err(DamageError::NotBracketed),
+            Err(e) => Err(DamageError::Root(e)),
         }
-        Ok(self.power * lo)
     }
 }
