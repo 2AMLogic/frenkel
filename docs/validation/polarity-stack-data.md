@@ -211,7 +211,7 @@ electrode-offset result, which is unchanged.
 
 ## Repeat with hole conduction (#470)
 
-The model now has hole tunnelling (`docs/design/m4-conduction.md` section 14),
+The model now has hole tunnelling (`docs/design/m4-conduction.md` section 15),
 and the Verma comparison is repeated by
 `verma_one_polarity_growth_is_not_reproduced_by_hole_injection_alone` in
 `polarity_validation.rs`: one SiO2 layer (6 nm, 3.9; electron barrier 3.15 eV
@@ -231,8 +231,20 @@ shift conduction-band barriers only; semiconductor electrodes are #472 and
 #474). Nothing was tuned. The earlier entry "not applicable (hole injection
 not modelled)" is superseded: the comparison is performed and not met.
 
+## Repeat with an interface step (#471)
+
+`InterfaceSteps` (design note section 14) now takes a signed step at each
+internal interface, with its own source. The repeat needs a step taken from a
+read measurement of barrier asymmetry by direction of injection in a layered
+dielectric, not from the slopes being explained. **No such source was found**
+(`docs/literature/interface-step-sourcing.md`): Brewer et al. 2004, the source
+cited for "about 1 eV", measures single films. So the comparison was **not run**
+and no step was chosen or tuned to reach 5.2 and 5.4. Parameters used: none.
+The #460 result above stands as the last comparison made. The model is ready
+for the step once a read source exists.
+
 ## Follow-up
 
-The magnitude gap of finding 2 is open; a model change (a per-layer interface
-offset) would be a new issue. For Verma's observation, the open step is a hole
-supply that differs between the two electrodes (#472, #474).
+The magnitude gap of finding 2 is open. For Verma's observation, the open step
+is a hole supply that differs between the two electrodes (#472, #474). The
+per-layer interface step of #471 is available and awaits a read source.

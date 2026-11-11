@@ -11,7 +11,7 @@ use common::{lattice, p, rel};
 use frenkel::conduction::stack::StackError;
 use frenkel::conduction::stack::{Drive, SeriesCircuit, StackIv, StackState};
 use frenkel::conduction::{Conduction, ConductionLayer, DirectTunnelling, PotentialProfile};
-use frenkel::conduction::{ConductionError, ElectrodeOffsets};
+use frenkel::conduction::{ConductionError, ElectrodeOffsets, InterfaceSteps};
 use frenkel::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE, HBAR};
 use frenkel::fields::{solve_stack_uncharged, Layer};
 use frenkel::parameter::Source;
@@ -249,6 +249,18 @@ fn a_layer_without_hole_inputs_and_electrode_offsets_are_refused() {
     assert!(matches!(
         s.hole_current_density(2.0).unwrap_err(),
         StackError::Conduction(ConductionError::HolesWithElectrodeOffsets)
+    ));
+}
+
+#[test]
+fn interface_steps_are_refused_for_the_hole_solve() {
+    // Steps shift conduction-band edges only; silently ignoring them would
+    // give a hole current inconsistent with the electron one.
+    let step = InterfaceSteps::from_ev(&[(0.3, Source::Assumed)]).unwrap();
+    let s = iv(equal_inputs(), true).with_interface_steps(step).unwrap();
+    assert!(matches!(
+        s.hole_current_density(2.0).unwrap_err(),
+        StackError::Conduction(ConductionError::HolesWithInterfaceSteps)
     ));
 }
 

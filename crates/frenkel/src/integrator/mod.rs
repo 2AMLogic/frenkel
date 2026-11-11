@@ -241,6 +241,16 @@
 //! in `docs/design/m5-thermal.md`, section 3, with no proved bound. The
 //! trigger sees the total power only.
 //!
+//! # Per-cell drive (issue #468)
+//!
+//! [`Problem::with_cell_drives`] generalises the per-cell field to a whole
+//! [`Drive`] per cell (field, voltage, current density, injected flux,
+//! carrier energy), for a film or stack whose cells differ by depth on one
+//! lattice. A non-uniform map runs on [`Path::PerCellHazards`] under a
+//! constant stress; a uniform one is the uniform problem. It cannot be
+//! combined with [`Problem::with_fields`]. Design:
+//! `docs/design/m8-stacks.md`, section 11.
+//!
 //! # Per-cell field (issue #174)
 //!
 //! [`Problem::with_fields`] gives every cell its own static field `E_i`
@@ -854,6 +864,35 @@ pub enum IntegratorError {
     /// seeded cells: only [`Path::TimeChange`] and [`Path::NextReaction`] do.
     /// Refused whichever of the builder calls that picks the path comes last.
     InitialDefectsPath(Path),
+    /// [`Problem::with_cell_drives`] was given the wrong number of drives.
+    CellDriveCount {
+        /// Cells in the lattice.
+        expected: usize,
+        /// Drives given.
+        found: usize,
+    },
+    /// An entry of a cell drive is not finite, or a field, flux or energy is
+    /// negative.
+    BadCellDrive {
+        /// The cell.
+        cell: u32,
+    },
+    /// A cell drive sets an entry (field, voltage, current density, flux or
+    /// energy) that the first cell does not, or the reverse.
+    CellDriveEntries {
+        /// The cell.
+        cell: u32,
+    },
+    /// A per-cell drive map and a per-cell field map
+    /// ([`Problem::with_fields`]) on one problem: both set the field.
+    CellDrivesWithFields,
+    /// A per-cell drive map under a stress that is not constant in time (it
+    /// has a breakpoint or depends on the defects): the map holds the drive
+    /// of a static stress.
+    CellDrivesStress,
+    /// A non-uniform per-cell drive map on a path that cannot take it
+    /// ([`Path::PerCellTimeChange`], [`Path::BinnedHazards`]).
+    CellDrivesPath(Path),
 }
 
 impl fmt::Display for IntegratorError {
@@ -950,6 +989,29 @@ impl fmt::Display for IntegratorError {
                 f,
                 "initial defects are not supported on the {p:?} path (only TimeChange and \
                  NextReaction start from seeded cells)"
+            ),
+            Self::CellDriveCount { expected, found } => {
+                write!(f, "{found} cell drives for {expected} cells")
+            }
+            Self::BadCellDrive { cell } => write!(
+                f,
+                "the drive of cell {cell} has an entry that is not finite, or a negative \
+                 field, flux or energy"
+            ),
+            Self::CellDriveEntries { cell } => write!(
+                f,
+                "cell {cell} sets a different set of drive entries than cell 0"
+            ),
+            Self::CellDrivesWithFields => f.write_str(
+                "a per-cell drive map and a per-cell field map both set the field: use one",
+            ),
+            Self::CellDrivesStress => f.write_str(
+                "a per-cell drive map needs a stress that is constant in time and does not \
+                 depend on the defects",
+            ),
+            Self::CellDrivesPath(p) => write!(
+                f,
+                "a non-uniform per-cell drive map is not supported on the {p:?} path"
             ),
         }
     }
@@ -1122,6 +1184,48 @@ fn key(e: f64, h: f64) -> f64 {
     }
 }
 
+/// The per-cell drive of a [`Problem`] ([`Problem::with_cell_drives`]),
+/// validated once. Borrowed, like [`Fields`], so that [`Problem`] stays
+/// `Copy`.
+#[derive(Clone, Copy)]
+struct CellDrives<'a> {
+    /// One drive per lattice cell. Only its field, voltage, current density,
+    /// injected flux and carrier energy are read ([`overlay`]).
+    drives: &'a [Drive],
+    /// The lowest value of each entry over the cells, for the validity
+    /// checks (an entry no cell sets stays `None`).
+    lo: Drive,
+    /// The highest value of each entry over the cells.
+    hi: Drive,
+    /// True if every cell has the same drive.
+    uniform: bool,
+}
+
+impl fmt::Debug for CellDrives<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CellDrives")
+            .field("cells", &self.drives.len())
+            .field("lo", &self.lo)
+            .field("hi", &self.hi)
+            .field("uniform", &self.uniform)
+            .finish()
+    }
+}
+
+/// `d` with the field, voltage, current density, injected flux and carrier
+/// energy of `cell` where `cell` sets them. The temperature is `d`'s: a
+/// per-cell temperature is [`Problem::with_temperatures`]'s.
+fn overlay(d: Drive, cell: &Drive) -> Drive {
+    Drive {
+        field: cell.field.or(d.field),
+        voltage: cell.voltage.or(d.voltage),
+        current_density: cell.current_density.or(d.current_density),
+        injected_flux: cell.injected_flux.or(d.injected_flux),
+        carrier_energy: cell.carrier_energy.or(d.carrier_energy),
+        temperature: d.temperature,
+    }
+}
+
 /// A law under a stress on a lattice: everything a sample needs except the
 /// seed and sample index. A per-cell temperature field
 /// ([`Problem::with_temperatures`]) is borrowed, not copied.
@@ -1143,6 +1247,8 @@ pub struct Problem<'a> {
     /// The starting defect population of
     /// [`Problem::with_initial_defects`], validated against the lattice.
     initial: Option<&'a InitialDefects>,
+    /// The per-cell drive map of [`Problem::with_cell_drives`].
+    cell_drives: Option<CellDrives<'a>>,
 }
 
 impl fmt::Debug for Problem<'_> {
@@ -1159,6 +1265,7 @@ impl fmt::Debug for Problem<'_> {
             .field("power_threshold", &self.feedback.map(|f| f.epsilon))
             .field("binned", &self.binned)
             .field("initial_defects", &self.initial)
+            .field("cell_drives", &self.cell_drives)
             .finish()
     }
 }
@@ -1203,6 +1310,7 @@ impl<'a> Problem<'a> {
             feedback: None,
             binned: false,
             initial: None,
+            cell_drives: None,
         })
     }
 
@@ -1230,6 +1338,145 @@ impl<'a> Problem<'a> {
             .map_err(IntegratorError::InitialDefects)?;
         self.initial = Some(initial);
         self.check_initial_path()
+    }
+
+    /// Gives every cell its own static drive, one entry per lattice cell in
+    /// lattice order: the field, voltage, current density, injected flux and
+    /// carrier energy of a cell that sits at its own depth in a graded film
+    /// or in a stack of layers on **one** lattice (design note
+    /// `docs/design/m8-stacks.md`, section 10). It generalises
+    /// [`Problem::with_fields`], which scales only the field, to the
+    /// polarity-dependent law of [`crate::kinetics::injection_energy`],
+    /// which reads a flux and an energy. A drive's temperature is not read:
+    /// a per-cell temperature is [`Problem::with_temperatures`]'s.
+    ///
+    /// The drive of cell `i` is the stress's drive at `t = 0` with every
+    /// entry the cell sets replaced by the cell's. Every cell must set the
+    /// same entries, and the stress must be constant in time (the map
+    /// replaces the stress's value, so a time-varying stress would be
+    /// dropped).
+    ///
+    /// - If every cell has the same drive, the path is unchanged and the
+    ///   run is the uniform one with that drive. A map equal to the stress's
+    ///   own drive is bit-identical to no map.
+    /// - Otherwise the path is [`Path::PerCellHazards`]: the cells are
+    ///   independent, each with its own rate, and a defect cluster must
+    ///   cross the whole lattice. The order of the builders does not matter.
+    ///
+    /// # Errors
+    ///
+    /// [`IntegratorError::CellDriveCount`], [`IntegratorError::BadCellDrive`],
+    /// [`IntegratorError::CellDriveEntries`],
+    /// [`IntegratorError::MissingDrive`] (a cell's drive lacks an entry the
+    /// law reads), [`IntegratorError::CellDrivesWithFields`],
+    /// [`IntegratorError::CellDrivesStress`] and
+    /// [`IntegratorError::CellDrivesPath`].
+    pub fn with_cell_drives(mut self, drives: &'a [Drive]) -> Result<Self, IntegratorError> {
+        let cells = self.lattice.cell_count() as usize;
+        if drives.len() != cells {
+            return Err(IntegratorError::CellDriveCount {
+                expected: cells,
+                found: drives.len(),
+            });
+        }
+        if self.fields.is_some() {
+            return Err(IntegratorError::CellDrivesWithFields);
+        }
+        if self.stress.is_state_dependent()
+            || !self.stress.is_piecewise_constant()
+            || self.stress.breakpoints().iter().any(|&b| b > 0.0)
+        {
+            return Err(IntegratorError::CellDrivesStress);
+        }
+        let cell_id = |i: usize| u32::try_from(i).expect("lattice cells fit u32");
+        let first = drives.first().copied().unwrap_or_else(|| Drive::new(0.0));
+        let presence = |d: &Drive| {
+            [
+                d.field.is_some(),
+                d.voltage.is_some(),
+                d.current_density.is_some(),
+                d.injected_flux.is_some(),
+                d.carrier_energy.is_some(),
+            ]
+        };
+        let mut lo = first;
+        let mut hi = first;
+        let mut uniform = true;
+        let base = self.stress.drive_at(0.0, &[]);
+        for (i, d) in drives.iter().enumerate() {
+            let finite = |x: Option<f64>| x.is_none_or(f64::is_finite);
+            let non_negative = |x: Option<f64>| x.is_none_or(|v| v >= 0.0);
+            if !(finite(d.field)
+                && finite(d.voltage)
+                && finite(d.current_density)
+                && finite(d.injected_flux)
+                && finite(d.carrier_energy)
+                && non_negative(d.field)
+                && non_negative(d.injected_flux)
+                && non_negative(d.carrier_energy))
+            {
+                return Err(IntegratorError::BadCellDrive { cell: cell_id(i) });
+            }
+            if presence(d) != presence(&first) {
+                return Err(IntegratorError::CellDriveEntries { cell: cell_id(i) });
+            }
+            let lower = |a: Option<f64>, b: Option<f64>| a.zip(b).map(|(a, b)| a.min(b));
+            let upper = |a: Option<f64>, b: Option<f64>| a.zip(b).map(|(a, b)| a.max(b));
+            lo = Drive {
+                field: lower(lo.field, d.field),
+                voltage: lower(lo.voltage, d.voltage),
+                current_density: lower(lo.current_density, d.current_density),
+                injected_flux: lower(lo.injected_flux, d.injected_flux),
+                carrier_energy: lower(lo.carrier_energy, d.carrier_energy),
+                ..lo
+            };
+            hi = Drive {
+                field: upper(hi.field, d.field),
+                voltage: upper(hi.voltage, d.voltage),
+                current_density: upper(hi.current_density, d.current_density),
+                injected_flux: upper(hi.injected_flux, d.injected_flux),
+                carrier_energy: upper(hi.carrier_energy, d.carrier_energy),
+                ..hi
+            };
+            uniform &= overlay(base, d) == overlay(base, &first);
+            self.law.drive_kind().check(&overlay(base, d))?;
+        }
+        self.cell_drives = Some(CellDrives {
+            drives,
+            lo,
+            hi,
+            uniform,
+        });
+        self.recheck_binned()
+    }
+
+    /// Run by every builder that ends in [`Problem::recheck_binned`]: with a
+    /// non-uniform per-cell drive map, puts the problem on
+    /// [`Path::PerCellHazards`] (the only path that reads a drive per cell)
+    /// or refuses a path that cannot take it. A no-op without a map or with
+    /// a uniform one.
+    fn check_cell_drives(&mut self) -> Result<(), IntegratorError> {
+        let Some(map) = self.cell_drives else {
+            return Ok(());
+        };
+        if map.uniform {
+            return Ok(());
+        }
+        if self.fields.is_some() {
+            return Err(IntegratorError::CellDrivesWithFields);
+        }
+        if self.binned {
+            return Err(IntegratorError::CellDrivesPath(Path::BinnedHazards));
+        }
+        match self.path {
+            Path::PerCellTimeChange | Path::BinnedHazards => {
+                Err(IntegratorError::CellDrivesPath(self.path))
+            }
+            _ => {
+                self.path = Path::PerCellHazards;
+                Ok(())
+            }
+        }
     }
 
     /// Refuses a non-empty initial population on a path that cannot start
@@ -1393,6 +1640,9 @@ impl<'a> Problem<'a> {
     /// [`IntegratorError::FieldOnPerCellTimeChange`] for a map that is not
     /// a no-op on [`Path::PerCellTimeChange`].
     pub fn with_fields(mut self, fields: &'a [Option<f64>]) -> Result<Self, IntegratorError> {
+        if self.cell_drives.is_some() {
+            return Err(IntegratorError::CellDrivesWithFields);
+        }
         let cells = self.lattice.cell_count() as usize;
         if fields.len() != cells {
             return Err(IntegratorError::FieldCount {
@@ -1524,6 +1774,11 @@ impl<'a> Problem<'a> {
     /// `E_u / E_ref` under a uniform dielectric field. Without either, `d`
     /// itself (so a run without them is bit-identical to before #66).
     fn clock(&self, d: Drive) -> Drive {
+        // A uniform per-cell drive map is the one drive of every cell.
+        let d = match self.cell_drives {
+            Some(m) if m.uniform => overlay(d, &m.lo),
+            _ => d,
+        };
         let d = match self.fields {
             Some(f) => Drive {
                 field: d.field.map(|e| e * f.clock_scale),
@@ -1647,6 +1902,7 @@ impl<'a> Problem<'a> {
     /// With the binned opt-in set, checks that the problem is still the case
     /// it covers and sets [`Path::BinnedHazards`]; a no-op otherwise.
     fn recheck_binned(mut self) -> Result<Self, IntegratorError> {
+        self.check_cell_drives()?;
         if !self.binned {
             return self.check_initial_path();
         }
@@ -1820,6 +2076,9 @@ struct Report {
     /// The lowest and highest `E_i / E_ref` of the dielectric cells, by
     /// which the drive's field is scaled when a field map is set.
     fields: Option<(f64, f64)>,
+    /// The lowest and highest value of each entry of a per-cell drive map
+    /// ([`Problem::with_cell_drives`]), which replace the drive's own.
+    cells: Option<(Drive, Drive)>,
 }
 
 impl Report {
@@ -1838,6 +2097,7 @@ impl Report {
             found,
             temperatures,
             fields,
+            cells: None,
         }
     }
 
@@ -1855,8 +2115,12 @@ impl Report {
             },
             ..*drive
         };
-        let lo = at(self.temperatures.map(|t| t.0), self.fields.map(|f| f.0));
-        let hi = at(self.temperatures.map(|t| t.1), self.fields.map(|f| f.1));
+        let mut lo = at(self.temperatures.map(|t| t.0), self.fields.map(|f| f.0));
+        let mut hi = at(self.temperatures.map(|t| t.1), self.fields.map(|f| f.1));
+        if let Some((cl, ch)) = &self.cells {
+            lo = overlay(lo, cl);
+            hi = overlay(hi, ch);
+        }
         self.record(&lo);
         if hi != lo {
             self.record(&hi);
@@ -2006,6 +2270,7 @@ fn integrate_sample<V: Fn(u32) -> f64>(
         feedback,
         binned: _,
         initial,
+        cell_drives,
     } = *problem;
     let clock = |d: Drive| problem.clock(d);
     // Keys of the shared clock: `E_i`, or `E_i / h_i` with weights, each
@@ -2035,6 +2300,7 @@ fn integrate_sample<V: Fn(u32) -> f64>(
         thermal.map(|th| (th.min, th.max)),
         fields.and_then(|f| f.ratios),
     );
+    report.cells = cell_drives.map(|m| (m.lo, m.hi));
     let mut detector = Detector::seeded(lattice, rule, &seeded);
     let n_seeded = u32::try_from(seeded.len()).expect("seeded cells fit u32");
     let breakpoints = stress.breakpoints();
@@ -2251,6 +2517,7 @@ fn integrate_sample<V: Fn(u32) -> f64>(
                 lattice.cell_count() as usize,
                 thermal.map(|th| th.temperatures),
                 fields,
+                cell_drives.map(|m| m.drives),
                 refresh_tolerance,
                 feedback,
                 &variates,
@@ -2306,8 +2573,12 @@ fn cell_drive(
     cell: usize,
     temperatures: Option<&[f64]>,
     fields: Option<Fields<'_>>,
+    cell_drives: Option<&[Drive]>,
 ) -> Option<Drive> {
     let mut d = *d;
+    if let Some(c) = cell_drives {
+        d = overlay(d, &c[cell]);
+    }
     if let Some(t) = temperatures {
         d.temperature = t[cell];
     }
@@ -2351,6 +2622,7 @@ fn per_cell_hazards<V: Fn(u32) -> f64>(
     cells: usize,
     temperatures: Option<&[f64]>,
     fields: Option<Fields<'_>>,
+    cell_drives: Option<&[Drive]>,
     delta: f64,
     feedback: Option<Feedback<'_>>,
     variates: &V,
@@ -2408,7 +2680,7 @@ fn per_cell_hazards<V: Fn(u32) -> f64>(
                 continue;
             }
             // A conductor keeps rate 0 and never fires.
-            let Some(d) = cell_drive(&drive, c, temps.as_deref(), fields) else {
+            let Some(d) = cell_drive(&drive, c, temps.as_deref(), fields, cell_drives) else {
                 continue;
             };
             *rate = law.rate(&d);

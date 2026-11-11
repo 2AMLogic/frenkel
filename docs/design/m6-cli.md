@@ -232,7 +232,7 @@ under that constant field, and a sample's `t_BD` is the earliest layer's.
 
 | Key | Type / unit | Meaning |
 |---|---|---|
-| `[stack_mc].voltage` | number, V, required | Applied on the electrode before the first layer; the last electrode is at 0 V. |
+| `[stack_mc].voltage` | number, V, required, not negative | Applied on the electrode before the first layer; the last electrode is at 0 V. A negative value is refused with an error naming the key (see below). |
 | `[stack_mc].temperature` | number, K, required | Temperature of every layer. |
 | `[stack_mc].end_time` | number, s, positive, optional | Censoring time. Absent: no end (`f64::INFINITY`, as `Stack::new`). |
 | `[stack_mc].seed`, `samples`, `first_sample` | as `[integrator]` | |
@@ -258,6 +258,14 @@ Decision: one rate law for the whole stack. `Stack::new` takes a single
 `&dyn GenerationRate` and a single `NeighbourRule`, so every layer uses the
 file's `[rate_law]` and `neighbour_rule`. Rejected: a rate law per layer (a
 library change, out of scope here).
+
+Decision: a negative `stack_mc.voltage` is refused. `Stack::new` puts the
+signed layer field into each layer's drive and the field-driven laws read it
+as a magnitude, so the two signs of the same symmetric stack gave different
+results with exit 0. The stack has no electrodes, charge or polarity-dependent
+law in this path, so the sign carries no physics; the message asks for the
+magnitude. Rejected: taking `abs` silently (hides a sign the user typed).
+Signed-voltage stack runs are #467.
 
 Decision: `law = "power_law"` is refused with `[stack_mc]`, with a message
 naming `rate_law.law`. `PowerLaw::new(t_ox)` evaluates its thickness-dependent

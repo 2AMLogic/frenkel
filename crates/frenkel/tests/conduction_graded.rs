@@ -273,7 +273,10 @@ fn casperson_stacks(
 /// and the square barrier is above the three-layer one. The thesis text says
 /// the square barrier is about 1e11 times lower than the graded one and that
 /// the three- and five-layer stacks approximate it; this model gives a gap of
-/// about 5 decades and a three-layer stack far below the graded one.
+/// about 5 decades and a three-layer stack far below the graded one. The
+/// digitised figure (`FIG_2_4`, table in `docs/reports/m4-graded-barriers.md`,
+/// "Comparison with the digitised figure") gives 9.4 decades at 4 V and the
+/// layered stacks 2.4 (five-layer) and 3.0 (three-layer) decades below graded.
 #[test]
 fn casperson_rebuild_pins_the_negative_result() {
     let s = casperson_stacks(0.3, 10.0, 0.0);
@@ -354,6 +357,103 @@ fn print_casperson_transport_sweep() {
                 println!(
                     "EF {ef} eV, m {mass}, face {face} eV: log10 J(4V) sq {:.2} 3L {:.2} 5L {:.2} gr {:.2} | gap gr-sq {:.2}",
                     d[0], d[1], d[2], d[3], d[3] - d[0]
+                );
+            }
+        }
+    }
+}
+
+/// Voltages (V) at which Fig. 2.4 of Casperson 2004 (thesis p. 32) was
+/// digitised (#477).
+const FIG_V: [f64; 12] = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0, 6.0, 8.0];
+
+/// log10 of J in A/cm^2 read from Casperson 2004, Fig. 2.4 (thesis p. 32),
+/// columns in the order of `casperson_stacks`: square, three-layer,
+/// five-layer, graded triangle. Digitised from the printed raster against the
+/// printed axis ticks; about 0.4 decade on a value. Imprecise readings: graded
+/// at 2.0 V (hidden under the five-layer stroke, 0.5 either way), three-layer
+/// at 4.5 V (on a vertical drop, 1.5 to 3.5), and the graded values at and
+/// above 4.5 V (saturated). Comparison target only, never calibration data
+/// (`docs/data-provenance.md`).
+const FIG_2_4: [[f64; 4]; 12] = [
+    [-29.8, -26.2, -25.3, -27.1],
+    [-23.1, -19.7, -18.7, -20.5],
+    [-20.7, -15.1, -13.8, -14.5],
+    [-17.5, -11.7, -10.5, -10.5],
+    [-13.3, -8.3, -6.8, -6.3],
+    [-9.4, -4.5, -3.4, -2.6],
+    [-6.6, -1.0, 0.5, 1.1],
+    [-4.6, 1.8, 2.4, 4.8],
+    [-3.3, 2.3, 5.4, 6.1],
+    [-2.3, 2.9, 5.4, 6.1],
+    [-0.6, 3.6, 5.4, 6.1],
+    [1.1, 4.4, 5.7, 6.1],
+];
+
+/// log10 J in A/cm^2 of one rebuilt stack at one voltage (the model returns
+/// A/m^2, which is 4 decades higher).
+fn log_j_cm2(model: &DirectTunnelling, layers: &[ConductionLayer], v: f64) -> f64 {
+    model
+        .current_density(&profile(layers, v), &[], T)
+        .unwrap()
+        .log10()
+        - 4.0
+}
+
+/// Root-mean-square of `x`.
+fn rms(x: &[f64]) -> f64 {
+    (x.iter().map(|d| d * d).sum::<f64>() / x.len() as f64).sqrt()
+}
+
+/// Prints the rebuild against the digitised Fig. 2.4 at the twelve voltages,
+/// with the difference (model minus figure) in decades per point (#477).
+#[test]
+#[ignore = "prints the Fig. 2.4 point-by-point table of docs/reports/m4-graded-barriers.md"]
+fn print_casperson_figure_comparison() {
+    let model = dt();
+    let stacks = casperson_stacks(0.3, 10.0, 0.0);
+    println!("log10 J in A/cm^2, 0.3 m0, eps_r 10, 0 eV faces: model | figure | diff");
+    for (i, &v) in FIG_V.iter().enumerate() {
+        let mut row = format!("{v:.1} V");
+        for (k, (_, l)) in stacks.iter().enumerate() {
+            let m = log_j_cm2(&model, l, v);
+            row += &format!(
+                " | {m:.1} | {:.1} | {:+.1}",
+                FIG_2_4[i][k],
+                m - FIG_2_4[i][k]
+            );
+        }
+        println!("{row}");
+    }
+}
+
+/// The #458 sweep scored against every digitised point (#477). Prints, per
+/// combination, the RMS difference in decades over 1 to 4 V per stack and over
+/// all twelve voltages in total. Nothing is adopted as a calibration.
+#[test]
+#[ignore = "prints the scored transport-model sweep of docs/reports/m4-graded-barriers.md"]
+fn print_casperson_figure_sweep() {
+    for ef in [0.5, 5.0, 10.0] {
+        let model = dt_with_fermi(ef);
+        for mass in [0.2, 0.3, 0.5, 0.7, 1.0] {
+            for face in [0.0, 1.0] {
+                let stacks = casperson_stacks(mass, 10.0, face);
+                let mut mid = [0.0; 4];
+                let mut all: Vec<f64> = Vec::new();
+                for (k, (_, l)) in stacks.iter().enumerate() {
+                    let mut d_mid = Vec::new();
+                    for (i, &v) in FIG_V.iter().enumerate() {
+                        let d = log_j_cm2(&model, l, v) - FIG_2_4[i][k];
+                        all.push(d);
+                        if (1.0..=4.0).contains(&v) {
+                            d_mid.push(d);
+                        }
+                    }
+                    mid[k] = rms(&d_mid);
+                }
+                println!(
+                    "EF {ef} eV, m {mass}, face {face} eV: rms 1-4 V sq {:.1} 3L {:.1} 5L {:.1} gr {:.1} | rms all {:.1}",
+                    mid[0], mid[1], mid[2], mid[3], rms(&all)
                 );
             }
         }

@@ -199,7 +199,7 @@ use crate::conduction::qpc::{
 };
 use crate::conduction::{
     check_temperature, ColumnDefect, Conduction, ConductionError, ConductionLayer,
-    DirectTunnelling, ElectrodeOffsets, PotentialProfile,
+    DirectTunnelling, ElectrodeOffsets, InterfaceSteps, PotentialProfile,
 };
 use crate::constants::ELEMENTARY_CHARGE;
 use crate::fields::{solve_stack_uncharged, FieldError, Layer};
@@ -752,6 +752,7 @@ pub struct StackIv {
     spot_model: Option<SpotModel>,
     electrodes: Option<ElectrodeOffsets>,
     holes: Option<DirectTunnelling>,
+    interface_steps: Option<InterfaceSteps>,
     energy_loss: Option<EnergyLoss>,
 }
 
@@ -766,6 +767,7 @@ impl fmt::Debug for StackIv {
             .field("spot_model", &self.spot_model)
             .field("electrodes", &self.electrodes)
             .field("holes", &self.holes.is_some())
+            .field("interface_steps", &self.interface_steps)
             .field("energy_loss", &self.energy_loss)
             .finish()
     }
@@ -818,6 +820,7 @@ impl StackIv {
             spot_model: None,
             electrodes: None,
             holes: None,
+            interface_steps: None,
             energy_loss: None,
         })
     }
@@ -857,6 +860,22 @@ impl StackIv {
             electrodes: Some(electrodes),
             ..self
         }
+    }
+
+    /// The same stack with a potential step at each internal interface
+    /// ([`InterfaceSteps`]); without this call results are unchanged.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::Conduction`] wrapping
+    /// [`ConductionError::InterfaceStepCount`] when `steps` does not have one
+    /// entry per internal interface.
+    pub fn with_interface_steps(self, steps: InterfaceSteps) -> Result<Self, StackError> {
+        steps.check_count(self.layers.len())?;
+        Ok(Self {
+            interface_steps: Some(steps),
+            ..self
+        })
     }
 
     /// The same stack with the energy loss of the injected carriers set
@@ -949,9 +968,12 @@ impl StackIv {
     /// The potential profile of the stack at stack voltage `v_c`.
     fn profile(&self, v_c: f64) -> Result<PotentialProfile, StackError> {
         let sol = solve_stack_uncharged(&self.geometry, v_c)?;
-        Ok(match &self.electrodes {
-            Some(e) => PotentialProfile::with_electrodes(&self.layers, &sol, e)?,
-            None => PotentialProfile::new(&self.layers, &sol)?,
+        Ok(match (&self.electrodes, &self.interface_steps) {
+            (e, Some(st)) => {
+                PotentialProfile::with_interface_steps(&self.layers, &sol, e.as_ref(), st)?
+            }
+            (Some(e), None) => PotentialProfile::with_electrodes(&self.layers, &sol, e)?,
+            (None, None) => PotentialProfile::new(&self.layers, &sol)?,
         })
     }
 
@@ -973,6 +995,9 @@ impl StackIv {
         if self.electrodes.is_some() {
             return Err(ConductionError::HolesWithElectrodeOffsets.into());
         }
+        if self.interface_steps.is_some() {
+            return Err(ConductionError::HolesWithInterfaceSteps.into());
+        }
         let mut views = Vec::with_capacity(self.layers.len());
         for (i, l) in self.layers.iter().enumerate() {
             views.push(
@@ -993,7 +1018,8 @@ impl StackIv {
     ///
     /// [`StackError::InvalidVoltage`] for a non-finite `v_c`,
     /// [`ConductionError::MissingValenceBand`] for a layer without hole
-    /// inputs, [`ConductionError::HolesWithElectrodeOffsets`], and any model
+    /// inputs, [`ConductionError::HolesWithElectrodeOffsets`],
+    /// [`ConductionError::HolesWithInterfaceSteps`], and any model
     /// error, unchanged.
     pub fn hole_current_density(&self, v_c: f64) -> Result<f64, StackError> {
         if !v_c.is_finite() {
