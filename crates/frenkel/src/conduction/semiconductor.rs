@@ -45,6 +45,13 @@
 //! level (a shift of order `kT ln(m_p/m_n)/2`, about 0.01 eV in silicon), and
 //! interface and oxide charge. Both are stated limits.
 //!
+//! Boltzmann statistics require non-degenerate material. The bulk Fermi level
+//! must lie at least [`BOLTZMANN_MARGIN_KT`] `kT` inside the gap from the
+//! majority band edge; [`SemiconductorElectrode::surface_state`] returns
+//! [`SemiconductorError::DegenerateDoping`] otherwise, because this check
+//! needs the temperature, which the constructor does not take.
+//! [`SemiconductorElectrode::majority_band_margin`] gives the margin.
+//!
 //! # What this does not do
 //!
 //! Carrier transport in the semiconductor, hole tunnelling from the valence
@@ -60,6 +67,14 @@ pub const DENSITY_UNIT: &str = "1/m^3";
 
 /// Largest `|β ψ|` accepted: beyond it `exp` overflows.
 const MAX_BETA_PSI: f64 = 600.0;
+
+/// Smallest distance, in `kT`, between the bulk Fermi level and the majority
+/// band edge for which Boltzmann statistics are accepted. The usual criterion
+/// for non-degenerate material is `E_c − E_F ≳ 3 kT` (n-type) or
+/// `E_F − E_v ≳ 3 kT` (p-type). \[textbook\]: Sze and Ng, *Physics of
+/// Semiconductor Devices*, 3rd ed., chapter 1 (Fermi-Dirac versus Boltzmann
+/// statistics).
+pub const BOLTZMANN_MARGIN_KT: f64 = 3.0;
 
 /// Doping type of the semiconductor electrode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -81,6 +96,12 @@ pub enum SemiconductorError {
     /// The doping is not above the intrinsic density (non-degenerate
     /// extrinsic material is required), `N <= n_i`.
     NotExtrinsic,
+    /// The doping is degenerate at this temperature: the Fermi level lies
+    /// within [`BOLTZMANN_MARGIN_KT`] `kT` of (or beyond) the majority band
+    /// edge, where Boltzmann statistics do not hold. Carries the distance of
+    /// the Fermi level from that band edge, in units of `kT` (negative when
+    /// it lies inside the band).
+    DegenerateDoping(f64),
     /// The temperature is not finite and positive, in K.
     InvalidTemperature(f64),
     /// The oxide capacitance is not finite and positive, in F/m^2.
@@ -99,6 +120,11 @@ impl fmt::Display for SemiconductorError {
             Self::WrongUnit(e) => write!(f, "wrong unit: {e:?}"),
             Self::InvalidParameter(n, v) => write!(f, "{n} must be finite and positive, got {v}"),
             Self::NotExtrinsic => write!(f, "doping density must exceed the intrinsic density"),
+            Self::DegenerateDoping(m) => write!(
+                f,
+                "degenerate doping: Fermi level is {m:.2} kT from the majority band edge \
+                 (Boltzmann statistics need at least {BOLTZMANN_MARGIN_KT} kT)"
+            ),
             Self::InvalidTemperature(t) => write!(f, "invalid temperature {t} K"),
             Self::InvalidOxideCapacitance(c) => write!(f, "invalid oxide capacitance {c} F/m^2"),
             Self::InvalidVoltage(v) => write!(f, "gate voltage {v} V is not finite"),
@@ -162,7 +188,8 @@ impl SemiconductorElectrode {
     ///
     /// [`SemiconductorError::WrongUnit`], [`SemiconductorError::InvalidParameter`]
     /// for a non-positive value, [`SemiconductorError::NotExtrinsic`] for
-    /// `N <= n_i`.
+    /// `N <= n_i`. Degenerate doping is checked at use, in
+    /// [`Self::surface_state`], since it depends on the temperature.
     pub fn new(
         band_gap: Parameter,
         affinity: Parameter,
@@ -231,6 +258,17 @@ impl SemiconductorElectrode {
         }
     }
 
+    /// Distance of the bulk Fermi level from the majority band edge
+    /// (`E_c − E_F` for n-type, `E_F − E_v` for p-type), in units of `kT`.
+    /// Negative when the Fermi level is inside the band. Boltzmann statistics
+    /// need at least [`BOLTZMANN_MARGIN_KT`].
+    #[must_use]
+    pub fn majority_band_margin(&self, temperature: f64) -> f64 {
+        let kt = BOLTZMANN.value() * temperature;
+        let qphi = ELEMENTARY_CHARGE.value() * self.fermi_potential(temperature);
+        (0.5 * self.band_gap.value() - qphi) / kt
+    }
+
     /// Flat-band voltage `V_fb = (Φ_M − Φ_S) / q`, in V, for a gate of work
     /// function `gate_work_function` (J).
     #[must_use]
@@ -245,7 +283,9 @@ impl SemiconductorElectrode {
     ///
     /// # Errors
     ///
-    /// See [`SemiconductorError`].
+    /// See [`SemiconductorError`]; in particular
+    /// [`SemiconductorError::DegenerateDoping`] when Boltzmann statistics do
+    /// not hold at `temperature`.
     pub fn surface_state(
         &self,
         v: f64,
@@ -261,6 +301,10 @@ impl SemiconductorElectrode {
         }
         if !v.is_finite() {
             return Err(SemiconductorError::InvalidVoltage(v));
+        }
+        let margin = self.majority_band_margin(temperature);
+        if margin < BOLTZMANN_MARGIN_KT {
+            return Err(SemiconductorError::DegenerateDoping(margin));
         }
         let v_fb = self.flat_band_voltage(gate_work_function, temperature);
         let q = ELEMENTARY_CHARGE.value();
