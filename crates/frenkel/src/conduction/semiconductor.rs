@@ -1,6 +1,6 @@
 //! A semiconductor electrode: the electrostatics of a doped electrode behind
 //! the dielectric stack (issue #472; design note `docs/design/m4-conduction.md`
-//! section 14).
+//! section 15).
 //!
 //! The electrode is a doped semiconductor (band gap, electron affinity, doping
 //! type and density, permittivity, intrinsic carrier density). Part of the

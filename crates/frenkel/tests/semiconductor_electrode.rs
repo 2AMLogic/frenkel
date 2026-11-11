@@ -9,7 +9,9 @@ mod common;
 use common::{lattice, p, rel};
 use frenkel::conduction::semiconductor::{Doping, SemiconductorElectrode, DENSITY_UNIT};
 use frenkel::conduction::stack::{Drive, SemiconductorSide, SeriesCircuit, StackIv, StackState};
-use frenkel::conduction::{Conduction, ConductionLayer, DirectTunnelling, ElectrodeOffsets};
+use frenkel::conduction::{
+    Conduction, ConductionLayer, DirectTunnelling, ElectrodeOffsets, InterfaceSteps,
+};
 use frenkel::constants::{BOLTZMANN, ELECTRON_MASS, ELEMENTARY_CHARGE, VACUUM_PERMITTIVITY};
 use frenkel::fields::Layer;
 use frenkel::parameter::Source;
@@ -280,4 +282,124 @@ fn polarity_comparison_with_a_silicon_electrode_is_recorded() {
     // The metal-metal film is symmetric (ratio 1); the silicon electrode is not.
     assert!(rel(polarity_ratio(&base()), 1.0) <= 1e-9);
     assert!(out.iter().any(|r| (r - 1.0).abs() > 1e-3), "{out:?}");
+}
+
+// ---- band-edge referral and interface steps ------------------------------
+
+/// The metal stack that carries the semiconductor stack's electrode offsets,
+/// for a gate at `z = 0` and the semiconductor at `z = L`.
+fn metal_twin(s: &SemiconductorElectrode) -> StackIv {
+    base().with_electrodes(
+        ElectrodeOffsets::from_ev(
+            0.0,
+            Source::Assumed,
+            s.work_function(T) / Q - GATE_EV,
+            Source::Assumed,
+        )
+        .unwrap(),
+    )
+}
+
+#[test]
+fn the_anode_energy_is_referred_to_the_semiconductor_band_edge() {
+    // At the same dielectric voltage the delivered energy of the semiconductor
+    // stack is that of its metal twin less `E_c - E_F` when the semiconductor
+    // is the anode, and equal to it when the semiconductor is the cathode.
+    let s = silicon(Doping::P, 1e23);
+    let gate = p(GATE_EV * Q, "J");
+    let sem = base()
+        .with_semiconductor(s, SemiconductorSide::AtFarEnd, gate, gate)
+        .unwrap();
+    let twin = metal_twin(&s);
+    let edge = s.conduction_band_above_fermi(T);
+    assert!(edge > 0.0);
+    let mut referred = 0;
+    for v in [-3.0, 3.0] {
+        let psi = sem
+            .semiconductor_state(v)
+            .unwrap()
+            .unwrap()
+            .surface_potential;
+        let e_sem = sem.injection(&FRESH, v).unwrap().ballistic_energy[0];
+        let e_twin = twin.injection(&FRESH, v - psi).unwrap().ballistic_energy[0];
+        let diff = e_twin - e_sem;
+        if diff.abs() <= 1e-6 * Q {
+            continue;
+        }
+        referred += 1;
+        assert!(rel(diff, edge) <= 1e-9, "{v}: {diff} {edge}");
+    }
+    assert_eq!(
+        referred, 1,
+        "exactly one polarity has the semiconductor as anode"
+    );
+}
+
+#[test]
+fn a_semiconductor_composes_with_interface_steps() {
+    // Two layers; the semiconductor stack with a step must equal the metal
+    // twin (same offsets, same step) at the dielectric voltage, and a zero
+    // step must change nothing.
+    let s = silicon(Doping::P, 1e23);
+    let gate = p(GATE_EV * Q, "J");
+    let half = || {
+        ConductionLayer::from_ev(
+            Layer::new(T_OX / 2.0, EPS_OX),
+            3.0,
+            Source::Assumed,
+            0.5,
+            Source::Assumed,
+        )
+        .unwrap()
+    };
+    let build = || {
+        let mechanisms: Vec<Box<dyn Conduction>> = vec![Box::new(
+            DirectTunnelling::new(p(5.0 * Q, "J"), p(M0, "kg")).unwrap(),
+        )];
+        StackIv::new(
+            vec![half(), half()],
+            lattice(2, 4),
+            mechanisms,
+            T,
+            SeriesCircuit::new(p(0.0, "ohm"), p(0.0, "S")).unwrap(),
+        )
+        .unwrap()
+    };
+    let step = |ev: f64| InterfaceSteps::from_ev(&[(ev, Source::Assumed)]).unwrap();
+    let sem = |ev: f64| {
+        build()
+            .with_semiconductor(s, SemiconductorSide::AtFarEnd, gate, gate)
+            .unwrap()
+            .with_interface_steps(step(ev))
+            .unwrap()
+    };
+    let plain = build()
+        .with_semiconductor(s, SemiconductorSide::AtFarEnd, gate, gate)
+        .unwrap();
+    let twin = build()
+        .with_electrodes(
+            ElectrodeOffsets::from_ev(
+                0.0,
+                Source::Assumed,
+                s.work_function(T) / Q - GATE_EV,
+                Source::Assumed,
+            )
+            .unwrap(),
+        )
+        .with_interface_steps(step(0.4))
+        .unwrap();
+    for v in [-3.0, 3.0] {
+        assert_eq!(
+            current(&sem(0.0), v).to_bits(),
+            current(&plain, v).to_bits()
+        );
+        let psi = plain
+            .semiconductor_state(v)
+            .unwrap()
+            .unwrap()
+            .surface_potential;
+        let (a, b) = (current(&sem(0.4), v), current(&twin, v - psi));
+        assert!(rel(a, b) <= 1e-6, "{v}: {a} {b}");
+        assert!(rel(a, current(&plain, v)) > 1e-3, "the step must matter");
+    }
 }

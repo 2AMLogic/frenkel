@@ -200,7 +200,7 @@ use crate::conduction::qpc::{
 use crate::conduction::semiconductor::{SemiconductorElectrode, SemiconductorError, SurfaceState};
 use crate::conduction::{
     check_temperature, ColumnDefect, Conduction, ConductionError, ConductionLayer,
-    ElectrodeOffsets, PotentialProfile,
+    ElectrodeOffsets, InterfaceSteps, PotentialProfile,
 };
 use crate::constants::{ELEMENTARY_CHARGE, VACUUM_PERMITTIVITY};
 use crate::fields::{solve_stack_uncharged, FieldError, Layer};
@@ -726,6 +726,7 @@ pub struct StackIv {
     spot_model: Option<SpotModel>,
     electrodes: Option<ElectrodeOffsets>,
     semiconductor: Option<SemiconductorGate>,
+    interface_steps: Option<InterfaceSteps>,
     energy_loss: Option<EnergyLoss>,
 }
 
@@ -756,6 +757,7 @@ impl fmt::Debug for StackIv {
             .field("circuit", &self.circuit)
             .field("spot_model", &self.spot_model)
             .field("electrodes", &self.electrodes)
+            .field("interface_steps", &self.interface_steps)
             .field("energy_loss", &self.energy_loss)
             .finish()
     }
@@ -808,6 +810,7 @@ impl StackIv {
             spot_model: None,
             electrodes: None,
             semiconductor: None,
+            interface_steps: None,
             energy_loss: None,
         })
     }
@@ -842,12 +845,16 @@ impl StackIv {
     /// which replaces any set by [`Self::with_electrodes`]: the layer barrier
     /// offsets are taken as quoted for a reference metal of work function
     /// `reference_work_function` (J), so the gate's shift is `Φ_M − Φ_ref` and
-    /// the semiconductor's `Φ_S − Φ_ref`. The profile's Fermi level at the
-    /// semiconductor is the one that keeps the conduction-band edge at the
-    /// surface at its flat-band distance, so the supply is from the
-    /// conduction band, and the energy delivered at that electrode as anode
-    /// is referred to the band edge, `q|V_ox| + ... − (E_c − E_F)`, floored
-    /// at 0. Without this call results are unchanged.
+    /// the semiconductor's `Φ_S − Φ_ref`.
+    ///
+    /// The supply at the semiconductor is from its conduction band, whose
+    /// edge sits at its flat-band distance `E_c − E_F` from the Fermi level at
+    /// the surface. When the semiconductor is the anode, the energy delivered
+    /// there is referred to that band edge: it is `q|V_ox|` plus the energy
+    /// the carrier had at the cathode, minus `E_c − E_F`, and floored at 0.
+    /// Without this call results are unchanged. The result composes with
+    /// [`Self::with_interface_steps`], which adds its steps to the same
+    /// profile.
     ///
     /// Electrons only: the valence-band supply is #474. Near `V = 0` the
     /// cathode follows the sign of the dielectric voltage drop, which can
@@ -887,6 +894,22 @@ impl StackIv {
                 side,
                 gate_work_function: gate_work_function.value(),
             }),
+            ..self
+        })
+    }
+
+    /// The same stack with a potential step at each internal interface
+    /// ([`InterfaceSteps`]); without this call results are unchanged.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::Conduction`] wrapping
+    /// [`ConductionError::InterfaceStepCount`] when `steps` does not have one
+    /// entry per internal interface.
+    pub fn with_interface_steps(self, steps: InterfaceSteps) -> Result<Self, StackError> {
+        steps.check_count(self.layers.len())?;
+        Ok(Self {
+            interface_steps: Some(steps),
             ..self
         })
     }
@@ -1034,9 +1057,12 @@ impl StackIv {
     /// The potential profile of the stack at stack voltage `v_c`.
     fn profile(&self, v_c: f64) -> Result<PotentialProfile, StackError> {
         let sol = solve_stack_uncharged(&self.geometry, self.profile_voltage(v_c)?)?;
-        Ok(match &self.electrodes {
-            Some(e) => PotentialProfile::with_electrodes(&self.layers, &sol, e)?,
-            None => PotentialProfile::new(&self.layers, &sol)?,
+        Ok(match (&self.electrodes, &self.interface_steps) {
+            (e, Some(st)) => {
+                PotentialProfile::with_interface_steps(&self.layers, &sol, e.as_ref(), st)?
+            }
+            (Some(e), None) => PotentialProfile::with_electrodes(&self.layers, &sol, e)?,
+            (None, None) => PotentialProfile::new(&self.layers, &sol)?,
         })
     }
 

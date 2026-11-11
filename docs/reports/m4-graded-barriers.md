@@ -118,6 +118,109 @@ stepped ones. The pinned test is unchanged, because its parameters (0.3 m0,
 Regression pin: `casperson_rebuild_pins_the_negative_result`. The earlier
 stack results (Ideal profile above) stand as a shape comparison only.
 
+## Comparison with the digitised figure (#477)
+
+The figure itself (Casperson 2004, Fig. 2.4, thesis p. 32) was digitised at
+twelve voltages for all four stacks (readings in the test constant `FIG_2_4`
+and in `docs/data-provenance.md`; about 0.4 decade on a value, 0.6 on a ratio
+of two values on one curve). All numbers below are log10 J in A/cm^2 (the
+thesis's unit; the model returns A/m^2, 4 decades higher, subtracted once in
+`log_j_cm2`; check at 4 V, square: 1e-1 A/m^2 would be -5.0 here). The figure
+is a comparison target only; nothing is calibrated to it.
+
+Rebuild at 0.3 m0, `eps_r` 10, 0 eV faces (the parameters of the pinned test),
+`cargo test -p frenkel --test conduction_graded -- --ignored --nocapture
+print_casperson_figure_comparison`. Each cell: model / figure / model minus
+figure.
+
+| V | square | three-layer | five-layer | graded |
+|---|---|---|---|---|
+| 0.5 | -21.2 / -29.8 / +8.6 | -33.6 / -26.2 / -7.4 | -31.6 / -25.3 / -6.3 | -27.5 / -27.1 / -0.4 |
+| 1.0 | -19.6 / -23.1 / +3.5 | -28.9 / -19.7 / -9.2 | -24.4 / -18.7 / -5.7 | -22.6 / -20.5 / -2.1 |
+| 1.5 | -17.7 / -20.7 / +3.0 | -24.9 / -15.1 / -9.8 | -21.2 / -13.8 / -7.4 | -18.2 / -14.5 / -3.7 |
+| 2.0 | -15.5 / -17.5 / +2.0 | -21.6 / -11.7 / -9.9 | -17.5 / -10.5 / -7.0 | -14.2 / about -10.5 (*) / -3.7 |
+| 2.5 | -12.7 / -13.3 / +0.6 | -17.8 / -8.3 / -9.5 | -14.1 / -6.8 / -7.3 | -10.5 / -6.3 / -4.2 |
+| 3.0 | -9.4 / -9.4 / 0.0 | -14.2 / -4.5 / -9.7 | -10.6 / -3.4 / -7.2 | -7.0 / -2.6 / -4.4 |
+| 3.5 | -6.9 / -6.6 / -0.3 | -11.7 / -1.0 / -10.7 | -8.1 / +0.5 / -8.6 | -3.5 / +1.1 / -4.6 |
+| 4.0 | -5.0 / -4.6 / -0.4 | -9.5 / +1.8 / -11.3 | -6.0 / +2.4 / -8.4 | 0.0 / +4.8 / -4.8 |
+| 4.5 | -3.5 / -3.3 / -0.2 | -7.3 / +2.3 (**) / -9.6 | -4.2 / +5.4 / -9.6 | +3.5 / +6.1 (saturated) / -2.6 |
+| 5.0 | -2.3 / -2.3 / 0.0 | -5.2 / +2.9 / -8.1 | -2.4 / +5.4 / -7.8 | +6.7 / +6.1 (saturated) / +0.6 |
+| 6.0 | -0.4 / -0.6 / +0.2 | -1.6 / +3.6 / -5.2 | +0.9 / +5.4 / -4.5 | +7.6 / +6.1 (saturated) / +1.5 |
+| 8.0 | +1.9 / +1.1 / +0.8 | +1.5 / +4.4 / -2.9 | +3.8 / +5.7 / -1.9 | +8.2 / +6.1 (saturated) / +2.1 |
+
+(*) hidden under the five-layer stroke, 0.5 either way. (**) on a vertical
+drop, 1.5 to 3.5. The saturated graded readings are a ceiling in the figure,
+not a point on a curve.
+
+Measured at 4 V: graded minus square is 9.4 decades in the figure and 5.0 in
+the rebuild; graded minus three-layer 3.0 in the figure and 9.5 in the
+rebuild; graded minus five-layer 2.4 in the figure and 6.0 in the rebuild.
+J(4 V)/J(2 V) in decades: figure 15.3 (graded), 12.8, 13.5, 12.9
+(five-layer, three-layer, square); rebuild 14.2 (graded), 11.5, 12.1, 10.5
+(same order).
+
+### Sweep scored against the figure
+
+`print_casperson_figure_sweep`: the grid of #458 (Fermi energy 0.5, 5, 10 eV;
+mass 0.2 to 1.0 m0; face offset 0 or 1 eV, `eps_r` 10), all 30 combinations,
+scored as the root-mean-square difference in decades over the points from 1 to
+4 V per stack and over all 48 points in total. The Fermi energy again changes
+nothing at the printed precision, so each line stands for three combinations.
+The reading error (0.4 decade) is the bar for "within the figure".
+
+| Mass (m0) | Faces (eV) | rms 1-4 V square | three-layer | five-layer | graded | rms, all 48 points |
+|---|---|---|---|---|---|---|
+| 0.2 | 0 | 5.6 | 7.8 | 6.2 | 3.0 | 5.5 |
+| 0.2 | 1 | 5.6 | 7.8 | 6.2 | 9.9 | 7.2 |
+| 0.3 | 0 | 1.9 | 10.0 | 7.4 | 4.0 | 6.1 |
+| 0.3 | 1 | 1.9 | 10.0 | 7.4 | 11.7 | 8.2 |
+| 0.5 | 0 | 4.7 | 13.1 | 9.4 | 5.7 | 8.2 |
+| 0.5 | 1 | 4.7 | 13.1 | 9.4 | 14.8 | 10.7 |
+| 0.7 | 0 | 9.3 | 15.5 | 11.1 | 7.0 | 10.4 |
+| 0.7 | 1 | 9.3 | 15.5 | 11.1 | 17.5 | 13.2 |
+| 1.0 | 0 | 14.4 | 18.6 | 13.2 | 8.7 | 13.4 |
+| 1.0 | 1 | 14.4 | 18.6 | 13.2 | 20.9 | 16.5 |
+
+No combination is within the reading error for any stack over 1 to 4 V: the
+lowest total is 5.5 decades (0.2 m0, 0 eV faces), more than ten times the
+reading error, and none is adopted as a calibration. The only line near the
+figure is the square barrier at 0.3 m0, 1.9 decades over 1 to 4 V, and
+that comes from the points at 1 to 2 V (below). The mass that gave the 1e11 gap at 4 V in
+#458 (0.7) is not the mass that fits any single stack.
+
+### What the present model can and cannot produce
+
+- **Square barrier above 2.5 V.** At 0.3 m0 the rebuild lies within 0.4 decade
+  of the figure from 3 V to 6 V (differences 0.0, -0.3, -0.4, -0.2, 0.0,
+  +0.2). That matches one stack over one range with one assumed mass; it is
+  not evidence for that mass, because the other three stacks do not follow.
+- **Steep region below 1 V and the kink at 1 V: not produced.** The figure
+  falls about 13 decades per volt between 0.5 and 1 V for all four stacks,
+  with a kink in the square curve at 1.0 V. The rebuild falls 3.2 decades per
+  volt for the square barrier and 9 to 14 for the other three over the same
+  range, so it is steep only for the layered and graded stacks, and has no
+  kink; the square barrier is 8.6 decades above the figure
+  at 0.5 V. That the region is common to all four barriers is consistent with
+  an electrode-supply effect, which `DirectTunnelling` does not contain
+  (#472); this is a reading of the figure, not a result of this model.
+- **Saturation of the graded curve: not produced.** The figure flattens at
+  about +6.1 above 4.2 V. The rebuild keeps rising (+3.5 at 4.5 V, +8.2 at
+  8 V), so the difference changes sign near 5 V.
+- **The 9.4 decade gap at 4 V: not produced together with the rest.** The
+  rebuild has 5.0 at 0.3 m0. A mass near 0.7 m0 reaches about 11 decades
+  (#458) but raises the total rms to 10.4 decades and puts the three-layer
+  stack 15.5 decades off.
+- **Layered curves close to the graded one: not produced.** The figure has
+  three-layer 3.0 and five-layer 2.4 decades below graded at 4 V, and the five-
+  layer stack within 0.8 decade of it from 2 V to 3 V. In the rebuild they are
+  9.5 and 6.0 decades below, and the three-layer curve is the lowest of the
+  four at every voltage.
+
+Result: still negative, now stated against the whole figure. No combination of
+the swept parameters is within the reading error for the graded or the layered
+stacks. The pin `casperson_rebuild_pins_the_negative_result` is unchanged and
+its comment points here.
+
 ## Trap-assisted path
 
 | Stack | ratio, ideal | ratio, with one trap |
