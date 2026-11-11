@@ -1699,7 +1699,7 @@ impl Input {
             return Err(CliError::Invalid(
                 "`rate_law.law = \"power_law\"` does not apply to [stack_mc]: the power law \
                  is evaluated at one oxide thickness and a stack has several; use \
-                 thermochemical_e, one_over_e or hydrogen_release"
+                 thermochemical_e or one_over_e"
                     .into(),
             ));
         }
@@ -1714,6 +1714,20 @@ impl Input {
             ));
         }
         check_number("stack_mc.voltage", m.voltage)?;
+        // The layer fields are the signed solution of the stack, and the
+        // field-driven laws read them as magnitudes. A stack with no electrode
+        // work functions, charge or polarity-dependent law is symmetric in the
+        // sign of the voltage, so the sign carries no physics: refuse it
+        // instead of returning a different, wrong answer (#466). With
+        // `[stack_mc.conduction]` the electrode offsets and the built-in field
+        // come from the conduction solve and the sign is physical (#467).
+        if m.conduction.is_none() && m.voltage.value < 0.0 {
+            return Err(CliError::Invalid(
+                "stack_mc.voltage must not be negative: the stack has no polarity-dependent \
+                 input, so give the magnitude of the voltage"
+                    .into(),
+            ));
+        }
         check_number("stack_mc.temperature", m.temperature)?;
         if let Some(t) = m.end_time {
             check_number("stack_mc.end_time", t)?;
@@ -1731,7 +1745,7 @@ impl Input {
                     return Err(CliError::Invalid(format!(
                         "`{section}.law = \"power_law\"` does not apply to [stack_mc]: the \
                          power law is evaluated at one oxide thickness and a stack has \
-                         several; use thermochemical_e, one_over_e or hydrogen_release"
+                         several; use thermochemical_e or one_over_e"
                     )));
                 }
                 check_rate_law_section(&section, own, law)?;

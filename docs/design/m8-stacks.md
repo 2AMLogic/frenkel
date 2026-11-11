@@ -287,7 +287,119 @@ interlayer thickness was found. The Casperson thesis
 (doi:10.7907/D90P-6821) text stays unavailable (#289). The published
 comparison stays open under the record of section 6.
 
-## 11. One solve for the fields and the injection (#467)
+## 11. One lattice for the whole film (#468)
+
+**Problem.** A graded film cut into `N` thin layers is `N` independent films
+under section 2: each breaks when a path crosses only its own thickness and
+the stack takes the minimum. The answer depends on `N`. Measured here with
+`examples/m8_graded_film.rs` (6 nm, barrier, mass and permittivity graded
+linearly, injection-energy law, +2 V, drives from the conduction solve), the
+independent-layers median moves with the slicing: log10 t = 15.16, 15.50,
+15.61, 15.65, 15.57, 15.38, 14.54 for 2, 3, 4, 6, 8, 12, 24 steps. Times are
+uncalibrated (the law's `lambda_ref` is `assumed`): only differences count.
+
+**Method.** `Problem::with_cell_drives` gives every cell of one lattice its
+own static drive (field, voltage, current density, injected flux, carrier
+energy), generalising `with_fields` (which scales the field only) to the
+polarity-dependent law. A non-uniform map selects `Path::PerCellHazards`
+(cells independent, each with its own rate); a uniform map changes nothing, so
+a film whose grading has start equal to end is the uniform layer bit for bit
+(test `graded_start_equal_to_end_is_the_uniform_film`). `OneLattice` builds
+the film from per-depth drives; `Stack::one_lattice` builds the same from a
+stack of uniform layers of a common cell size and lateral size, so both models
+run from the same inputs. `run_one_lattice` also returns the depth histogram
+of the spanning cluster: the connected defects touching both electrodes at
+`t_BD`, which holds the completed path and any dead-end branches on it.
+Determinism across thread counts is tested (1 and 2 threads here, as for the
+other stack runs: each sample is one task). The per-depth *law* (different law
+parameters per depth) is out of scope: one law, depth-varying drives.
+
+**Result 1: with the conduction solve's drives the graded film never breaks
+down on one lattice.** At +2 V the solve delivers 2.0 eV to the layer next to
+the anode and 0 eV to every other step (the energy above the band edge is
+floored at 0, `Injection`), for every grading tried (barrier rising or falling,
+offsets 1.5 to 6 eV). A cell with rate 0 never fires, so no path can cross the
+film: every sample is censored at every `N`. The independent-layers number is
+finite only because it is the minimum over layers and one layer, the thin one
+at the anode, is active; its drift with `N` above is consistent with that layer's
+thickness `6 nm / N` shrinking (not separately tested). This is a property of the ballistic energy picture, not
+of the integrator. Whether a zero-energy cathode-side region should block the
+path or be bridged (a floor, or tunnelling through it) is a modelling decision
+and is left open, not decided here (follow-up issue filed with the pull request).
+
+**Result 2: convergence with depth steps, for a strictly positive profile.**
+With the delivered energy set linear in depth from 2.2 to 2.8 eV at a constant
+flux (illustrative, not from the conduction solve; the `N = 24` lattice and the
+variates are shared by every `N`), 192 samples, one seed:
+
+| steps `N` | one lattice, log10 median t | independent layers |
+|---|---|---|
+| 2 | 4.536 | 2.561 |
+| 3 | 4.843 | 2.177 |
+| 4 | 4.970 | 2.013 |
+| 6 | 5.078 | 1.752 |
+| 8 | 5.067 | 1.556 |
+| 12 | 5.093 | 1.147 |
+| 24 | 5.106 | -0.356 |
+
+The one-lattice median converges: it moves 0.235 decades from 3 to 6 steps,
+then 0.015 and 0.013 decades for 6 to 12 and 12 to 24 (the independent-layers
+median keeps falling, by 1.5 decades from 12 to 24). Successive halvings give
+an observed order `p = log2(|d1| / |d2|)` of 4.0 (3, 6, 12) and 2.2 (2, 4, 8):
+second order or better, as expected of a midpoint sampling of a smooth drive.
+Beyond about 6 steps the differences (0.01 to 0.015 decades) are at the scale
+of the sampling noise of 192 samples, so no order is claimed from the last
+pair (0.24). The mean spanning-cluster share per cell layer rises with depth
+from the electrode at the applied voltage, where the rate is lowest.
+
+**Result 3: two layers, a range of rate ratios** (two layers of 12 cells,
+`r = rate(layer 1) / rate(layer 0)`, equal permittivity; log10 median t):
+
+| `r` | one lattice | independent | path share in layer 1 |
+|---|---|---|---|
+| 1e-4 | 8.187 | 4.189 | 0.239 |
+| 1e-2 | 6.187 | 4.189 | 0.239 |
+| 1 | 4.238 | 4.145 | 0.498 |
+| 1e2 | 4.189 | 2.196 | 0.758 |
+| 1e4 | 4.189 | 0.196 | 0.758 |
+
+The one-lattice time follows the **slower** layer (it moves one decade per
+decade of `r` below 1 and is flat above), because a path has to cross both
+layers; the independent-layers time follows the **faster** one. They agree
+only near `r = 1`, to about 0.1 decade (4.238 against 4.145). So the
+independent-layers model is not a good approximation for a *series* stack
+where one layer's rate dominates, which is the opposite of the expectation
+stated when the issue was filed: the minimum over layers describes a stack in
+which the breakdown of any one layer ends the device's life, and a stack in
+which the path must cross every layer is described by the one-lattice run. The
+test `one_lattice_time_follows_the_slower_layer_independent_layers_the_faster`
+checks it for `r = 100`.
+
+**Result 4: the limit** of four layers of 6 cells, rate 1 in layer 0 and `eps`
+in the others (single film of layer 0 alone: 4.087):
+
+| `eps` | one lattice | difference from the single layer, decades |
+|---|---|---|
+| 0 | censored | n/a |
+| 1e-6 | 10.217 | 6.130 |
+| 1e-4 | 8.217 | 4.130 |
+| 1e-2 | 6.217 | 2.130 |
+| 1 | 4.238 | 0.150 |
+
+With rate zero in all but one layer no path crosses the film: the run never
+breaks down, where the single film of thickness `t` does (test
+`a_layer_with_zero_rate_blocks_the_one_lattice`). For `eps > 0` the time is
+the time of the slow layers, `-log10 eps` decades above the single layer's
+(one decade per decade of `eps` in the rows 1e-6 to 1e-2). At `eps = 1` the difference of
+0.15 decades is the cost of crossing `T = 4t` instead of `t` at equal rates.
+
+**Reference.** Percolation across layers with different defect-generation
+rates is the standard picture for two-layer gate stacks; Nigam, Kerber and
+Peumans, IRPS 2009, "Accurate model for time-dependent dielectric breakdown of
+high-k metal gate stacks", was named in the issue and is cited from memory:
+**unverified, not read**. Nothing here is taken from it.
+
+## 12. One solve for the fields and the injection (#467)
 
 `Stack::new` solves the uncharged stack: it sees thickness and permittivity
 only, so electrode offsets and the built-in field (#441) never reach the

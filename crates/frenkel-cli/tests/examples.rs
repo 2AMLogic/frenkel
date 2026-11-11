@@ -1352,6 +1352,36 @@ fn stack_mc_fractions_of_a_run_with_no_breakdown_are_zero() {
 }
 
 #[test]
+fn stack_mc_refuses_a_negative_voltage_naming_the_key() {
+    let e = err(&stack_mc_text(
+        "voltage = -2.0\ntemperature = 300.0",
+        TWO_LAYERS,
+    ));
+    assert!(
+        e.contains("stack_mc.voltage") && e.contains("negative"),
+        "{e}"
+    );
+    // The magnitude of the same voltage still runs.
+    run_text(&stack_mc_text(
+        "voltage = 2.0\ntemperature = 300.0",
+        TWO_LAYERS,
+    ))
+    .unwrap();
+}
+
+#[test]
+fn stack_mc_power_law_refusal_names_only_laws_that_run_there() {
+    let e = err(
+        &stack_mc_text("voltage = 2.0\ntemperature = 300.0", TWO_LAYERS)
+            .replace("law = \"one_over_e\"", "law = \"power_law\""),
+    );
+    assert!(
+        e.contains("power_law") && !e.contains("hydrogen_release"),
+        "{e}"
+    );
+}
+
+#[test]
 fn stack_mc_layer_law_errors_name_the_layer_key() {
     let head = "voltage = 2.0\ntemperature = 300.0";
     let layers = |law: &str| {

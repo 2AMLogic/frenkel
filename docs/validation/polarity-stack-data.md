@@ -209,8 +209,20 @@ Findings:
 `casperson_polarity_ratios_are_not_reproduced` is kept: it still pins the
 electrode-offset result, which is unchanged.
 
+## Repeat with an interface step (#471)
+
+`InterfaceSteps` (design note section 14) now takes a signed step at each
+internal interface, with its own source. The repeat needs a step taken from a
+read measurement of barrier asymmetry by direction of injection in a layered
+dielectric, not from the slopes being explained. **No such source was found**
+(`docs/literature/interface-step-sourcing.md`): Brewer et al. 2004, the source
+cited for "about 1 eV", measures single films. So the comparison was **not run**
+and no step was chosen or tuned to reach 5.2 and 5.4. Parameters used: none.
+The #460 result above stands as the last comparison made. The model is ready
+for the step once a read source exists.
+
 ## Follow-up
 
 Hole conduction is needed before Verma's observation can be compared. The
-magnitude gap of finding 2 is open; a model change (a per-layer interface
-offset) would be a new issue, not part of this one.
+magnitude gap of finding 2 is open; the per-layer interface step of #471 is now
+available and awaits a read source.

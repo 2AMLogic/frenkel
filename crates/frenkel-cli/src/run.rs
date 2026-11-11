@@ -1130,6 +1130,14 @@ fn stack_error(e: &StackError) -> CliError {
         StackError::InjectionCount { energies, layers } => {
             format!("[stack_mc]: {energies} carrier energies for {layers} layers")
         }
+        // The one-lattice model is not reachable from the input (library
+        // level, #468; the input is #467).
+        StackError::DepthCount { drives, depths } => {
+            format!("[stack_mc]: {drives} depth drives for {depths} cell layers")
+        }
+        StackError::LayersDiffer { layer } => {
+            format!("[stack_mc].layers[{layer}]: cell size or lateral size differs from layer 0")
+        }
     })
 }
 
