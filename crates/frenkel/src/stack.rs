@@ -15,6 +15,9 @@
 //! an interface, cells are independent, and defects do not feed back on the
 //! field. This module composes existing blocks and adds no physics.
 //!
+//! [`OneLattice`] is the alternative in which the layers share one lattice, so
+//! that a defect cluster must cross the whole stack (design note section 11).
+//!
 //! # Streams
 //!
 //! [`crate::rng::stream`] keys on `(seed, sample, cell)` and has no layer
@@ -75,6 +78,20 @@ pub enum StackError {
         laws: usize,
         /// Layers in the stack.
         layers: usize,
+    },
+    /// The number of per-depth drives is not the number of cell layers of
+    /// the shared lattice ([`OneLattice::new`]).
+    DepthCount {
+        /// Drives given.
+        drives: usize,
+        /// Cell layers of the lattice.
+        depths: u32,
+    },
+    /// A layer cannot share one lattice with layer 0: its cell size or
+    /// lateral cell counts differ ([`Stack::one_lattice`]).
+    LayersDiffer {
+        /// The layer that differs.
+        layer: usize,
     },
 }
 
@@ -210,6 +227,217 @@ impl<'a> Stack<'a> {
             })
             .collect()
     }
+
+    /// The same layers on **one** lattice: the layers are stacked into a
+    /// single lattice of the common cell size, cell layer `k` taking the
+    /// drive of the layer that contains it (its field and, after
+    /// [`Stack::with_injection`], its flux and energy). A defect cluster
+    /// must then cross the whole stack, where [`run`] gives each layer its
+    /// own lattice and takes the minimum. One rate law `law` serves every
+    /// layer: the layers differ by their drives (design note
+    /// `docs/design/m8-stacks.md`, section 11).
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::LayersDiffer`] if a layer's cell size or lateral cell
+    /// counts differ from layer 0's.
+    pub fn one_lattice<'b>(
+        &self,
+        law: &'b dyn GenerationRate,
+    ) -> Result<OneLattice<'b>, StackError> {
+        let first = self.layers[0].lattice;
+        let (nx, ny, _) = first.dims();
+        let mut depth_drives = Vec::new();
+        for (i, (l, d)) in self.layers.iter().zip(&self.drives).enumerate() {
+            let (lx, ly, lz) = l.lattice.dims();
+            if (lx, ly) != (nx, ny) || l.lattice.a0().value() != first.a0().value() {
+                return Err(StackError::LayersDiffer { layer: i });
+            }
+            depth_drives.extend(std::iter::repeat_n(*d, lz as usize));
+        }
+        let depths = u32::try_from(depth_drives.len()).expect("depth cells fit u32");
+        let lattice =
+            Lattice::from_cells(nx, ny, depths, first.a0()).expect("a sum of valid layers");
+        OneLattice::new(lattice, self.rule, law, &depth_drives, self.end_time)
+    }
+}
+
+/// A film or stack on **one** lattice, the cells of cell layer `k` driven by
+/// `depth_drives[k]` (layer 0 next to the electrode at the applied voltage).
+///
+/// Where [`Stack`] gives every layer its own lattice and takes the minimum
+/// over layers, one lattice makes the breakdown path cross the whole film:
+/// every cell generates at the rate its depth sets, through the per-cell
+/// drive map of [`Problem::with_cell_drives`], and breakdown is the first
+/// connected cluster of defects from one electrode to the other. A film cut
+/// into more depth steps changes only the sampling of a smooth drive, not the
+/// topology. Design: `docs/design/m8-stacks.md`, section 11.
+pub struct OneLattice<'a> {
+    lattice: Lattice,
+    rule: NeighbourRule,
+    law: &'a dyn GenerationRate,
+    depth_drives: Vec<Drive>,
+    cell_drives: Vec<Drive>,
+    stress: ConstantUntil,
+}
+
+impl<'a> OneLattice<'a> {
+    /// Sets up the one-lattice run. `depth_drives` has one drive per cell
+    /// layer of `lattice`, in order from the electrode at the applied
+    /// voltage; the first also fixes the stress (its temperature, and the
+    /// entries the law reads). The stress ends at `end_time`
+    /// (`f64::INFINITY` for no end).
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::DepthCount`] if `depth_drives` is not as long as the
+    /// lattice has cell layers.
+    pub fn new(
+        lattice: Lattice,
+        rule: NeighbourRule,
+        law: &'a dyn GenerationRate,
+        depth_drives: &[Drive],
+        end_time: f64,
+    ) -> Result<Self, StackError> {
+        let (nx, ny, nz) = lattice.dims();
+        if depth_drives.len() != nz as usize {
+            return Err(StackError::DepthCount {
+                drives: depth_drives.len(),
+                depths: nz,
+            });
+        }
+        let plane = (nx * ny) as usize;
+        let cell_drives = depth_drives
+            .iter()
+            .flat_map(|d| std::iter::repeat_n(*d, plane))
+            .collect();
+        Ok(Self {
+            lattice,
+            rule,
+            law,
+            depth_drives: depth_drives.to_vec(),
+            cell_drives,
+            stress: ConstantStress(depth_drives[0]).until(end_time),
+        })
+    }
+
+    /// The lattice.
+    #[must_use]
+    pub const fn lattice(&self) -> &Lattice {
+        &self.lattice
+    }
+
+    /// The drive of each cell layer.
+    #[must_use]
+    pub fn depth_drives(&self) -> &[Drive] {
+        &self.depth_drives
+    }
+
+    /// The integrator [`Problem`], borrowing this setup.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::Integrator`] (layer 0) if the problem is refused.
+    pub fn problem(&self) -> Result<Problem<'_>, StackError> {
+        Problem::new(self.lattice, self.rule, self.law, &self.stress)
+            .and_then(|p| p.with_cell_drives(&self.cell_drives))
+            .map_err(|error| StackError::Integrator { layer: 0, error })
+    }
+}
+
+/// The outcome of one one-lattice sample.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OneLatticeSample {
+    /// The integrator's result.
+    pub result: SampleResult,
+    /// Defect cells of the spanning cluster per cell layer (index 0 next to
+    /// the electrode at the applied voltage), or `None` without breakdown.
+    /// The spanning cluster is the connected set of defects that touches
+    /// both electrodes at `t_BD`; it contains the completed path and any
+    /// dead-end branches attached to it.
+    pub path_depths: Option<Vec<u32>>,
+}
+
+/// The defect cells of the spanning cluster of `events` on `lattice`, counted
+/// per cell layer. `None` if no defect cluster touches both electrodes.
+#[must_use]
+pub fn spanning_depths(
+    lattice: &Lattice,
+    rule: NeighbourRule,
+    events: &[integrator::Event],
+) -> Option<Vec<u32>> {
+    let (_, _, nz) = lattice.dims();
+    let mut defect = vec![false; lattice.cell_count() as usize];
+    for e in events {
+        defect[e.cell as usize] = true;
+    }
+    let mut seen = vec![false; defect.len()];
+    let mut best: Option<Vec<u32>> = None;
+    for e in events {
+        let start = e.cell as usize;
+        if seen[start] {
+            continue;
+        }
+        let mut depths = vec![0_u32; nz as usize];
+        let (mut top, mut bottom) = (false, false);
+        let mut stack = vec![e.cell];
+        seen[start] = true;
+        while let Some(c) = stack.pop() {
+            depths[lattice.coords(c).2 as usize] += 1;
+            top |= lattice.touches_top(c);
+            bottom |= lattice.touches_bottom(c);
+            for n in lattice.neighbours(c, rule) {
+                if defect[n as usize] && !seen[n as usize] {
+                    seen[n as usize] = true;
+                    stack.push(n);
+                }
+            }
+        }
+        if top && bottom {
+            best = Some(depths);
+        }
+    }
+    best
+}
+
+/// Runs sample `sample` of the run `seed` on a prepared one-lattice
+/// `problem` ([`OneLattice::problem`]).
+#[must_use]
+pub fn run_one_lattice_sample(
+    one: &OneLattice<'_>,
+    problem: &Problem<'_>,
+    seed: u64,
+    sample: u32,
+) -> OneLatticeSample {
+    let (result, events) = integrator::run_sample_with_events(problem, seed, sample);
+    let path_depths = result
+        .t_bd
+        .and_then(|_| spanning_depths(&one.lattice, one.rule, &events));
+    OneLatticeSample {
+        result,
+        path_depths,
+    }
+}
+
+/// Runs samples `first .. first + count` of the one-lattice model in
+/// parallel; results are in sample order and bit-identical on any thread
+/// count (each sample runs in one thread).
+///
+/// # Errors
+///
+/// [`StackError::Integrator`] from setting up, or
+/// [`StackError::TooManySamples`].
+pub fn run_one_lattice(
+    one: &OneLattice<'_>,
+    seed: u64,
+    first: u32,
+    count: u64,
+) -> Result<Vec<OneLatticeSample>, StackError> {
+    let problem = one.problem()?;
+    run_samples(first, count, |s| {
+        run_one_lattice_sample(one, &problem, seed, s)
+    })
+    .map_err(StackError::TooManySamples)
 }
 
 /// The outcome of one stack sample.
@@ -831,5 +1059,303 @@ mod tests {
                 );
             }
         }
+    }
+
+    // --- one lattice (#468) ---
+
+    fn depth_drive(field: f64) -> Drive {
+        Drive::new(300.0).with_field(field).with_voltage(1.0)
+    }
+
+    #[test]
+    fn one_layer_on_one_lattice_is_the_plain_run_bit_for_bit() {
+        let law = power_law();
+        let layers = [layer(6, 4, 1.0)];
+        let st = Stack::new(
+            &layers,
+            NeighbourRule::default(),
+            &[&law],
+            4.0,
+            300.0,
+            f64::INFINITY,
+        )
+        .unwrap();
+        let one = st.one_lattice(&law).unwrap();
+        let got = run_one_lattice(&one, 7, 0, 32).unwrap();
+        let want = run(&st, 7, 0, 32).unwrap();
+        assert!(want.iter().any(|w| w.t_bd.is_some()));
+        for (g, w) in got.iter().zip(&want) {
+            assert_eq!(g.result, w.layer_results[0]);
+        }
+    }
+
+    #[test]
+    fn equal_layers_on_one_lattice_are_one_film_of_the_total_thickness() {
+        // Same permittivity: one field everywhere, a uniform drive map. The
+        // two-layer and one-layer field solves differ by rounding (~1e-13),
+        // so the times agree to that and every defect count and path is the
+        // same; bit identity of equal drives is the next test.
+        let law = power_law();
+        let rule = NeighbourRule::default();
+        let two = [layer(6, 2, 4.0), layer(6, 3, 4.0)];
+        let st2 = Stack::new(&two, rule, &[&law, &law], 5.0, 300.0, f64::INFINITY).unwrap();
+        let one = [layer(6, 5, 4.0)];
+        let st1 = Stack::new(&one, rule, &[&law], 5.0, 300.0, f64::INFINITY).unwrap();
+        let a = run_one_lattice(&st2.one_lattice(&law).unwrap(), 11, 0, 32).unwrap();
+        let b = run_one_lattice(&st1.one_lattice(&law).unwrap(), 11, 0, 32).unwrap();
+        for (x, y) in a.iter().zip(&b) {
+            let (tx, ty) = (x.result.t_bd.unwrap(), y.result.t_bd.unwrap());
+            assert!((tx - ty).abs() <= 1e-9 * ty, "{tx} vs {ty}");
+            assert_eq!(x.result.defects, y.result.defects);
+            assert_eq!(x.result.last_defect, y.result.last_defect);
+            assert_eq!(x.path_depths, y.path_depths);
+        }
+    }
+
+    #[test]
+    fn graded_start_equal_to_end_is_the_uniform_film() {
+        // A film cut into depth steps whose drives are all the same.
+        let law = power_law();
+        let rule = NeighbourRule::default();
+        let d = depth_drive(1.0e9);
+        let steps = OneLattice::new(lattice(6, 6), rule, &law, &[d; 6], f64::INFINITY).unwrap();
+        let whole = OneLattice::new(lattice(6, 6), rule, &law, &[d; 6], f64::INFINITY).unwrap();
+        let stress = ConstantStress(d).until(f64::INFINITY);
+        let plain = Problem::new(lattice(6, 6), rule, &law, &stress).unwrap();
+        let a = run_one_lattice(&steps, 3, 0, 24).unwrap();
+        let b = run_one_lattice(&whole, 3, 0, 24).unwrap();
+        for (x, y) in a.iter().zip(&b) {
+            assert_eq!(x, y);
+            assert_eq!(x.result, integrator::run_sample(&plain, 3, x.result.sample));
+        }
+    }
+
+    #[test]
+    fn unequal_depths_take_the_per_cell_path_and_cross_the_whole_film() {
+        let law = power_law();
+        let rule = NeighbourRule::default();
+        let one = OneLattice::new(
+            lattice(6, 4),
+            rule,
+            &law,
+            &[
+                depth_drive(2.0e9),
+                depth_drive(1.0e9),
+                depth_drive(1.0e9),
+                depth_drive(2.0e9),
+            ],
+            f64::INFINITY,
+        )
+        .unwrap();
+        let problem = one.problem().unwrap();
+        assert!(format!("{problem:?}").contains("PerCellHazards"));
+        let runs = run_one_lattice(&one, 5, 0, 16).unwrap();
+        for r in &runs {
+            let depths = r
+                .path_depths
+                .as_ref()
+                .expect("an infinite stress breaks down");
+            // The cluster touches both electrodes, so it has a cell in every
+            // cell layer.
+            assert_eq!(depths.len(), 4);
+            assert!(depths.iter().all(|&n| n >= 1), "{depths:?}");
+        }
+    }
+
+    #[test]
+    fn a_layer_with_zero_rate_blocks_the_one_lattice() {
+        // Rate zero in all but one layer: no path can cross the film, so the
+        // one-lattice run never breaks down, while the layer on its own does.
+        let law = power_law();
+        let rule = NeighbourRule::default();
+        let one = OneLattice::new(
+            lattice(6, 4),
+            rule,
+            &law,
+            &[
+                depth_drive(1.0e9),
+                depth_drive(0.0),
+                depth_drive(0.0),
+                depth_drive(0.0),
+            ],
+            f64::INFINITY,
+        )
+        .unwrap();
+        let runs = run_one_lattice(&one, 5, 0, 8).unwrap();
+        assert!(runs.iter().all(|r| r.result.t_bd.is_none()));
+        let stress = ConstantStress(depth_drive(1.0e9)).until(f64::INFINITY);
+        let alone = Problem::new(lattice(6, 1), rule, &law, &stress).unwrap();
+        assert!(integrator::run_sample(&alone, 5, 0).t_bd.is_some());
+    }
+
+    #[test]
+    fn one_lattice_is_identical_across_thread_counts() {
+        let law = power_law();
+        let st = Stack::new(
+            &two_layers(),
+            NeighbourRule::default(),
+            &[&law, &law],
+            5.0,
+            300.0,
+            f64::INFINITY,
+        )
+        .unwrap();
+        let one = st.one_lattice(&law).unwrap();
+        crate::testing::assert_identical_across_threads(&[1, 2], || {
+            run_one_lattice(&one, 9, 0, 24)
+                .unwrap()
+                .iter()
+                .map(|s| (s.result.t_bd.map(f64::to_bits), s.path_depths.clone()))
+                .collect::<Vec<_>>()
+        });
+    }
+
+    #[test]
+    fn one_lattice_refuses_layers_of_another_size() {
+        let law = power_law();
+        let layers = [layer(6, 2, 4.0), layer(8, 2, 4.0)];
+        let st = Stack::new(
+            &layers,
+            NeighbourRule::default(),
+            &[&law, &law],
+            5.0,
+            300.0,
+            f64::INFINITY,
+        )
+        .unwrap();
+        assert!(matches!(
+            st.one_lattice(&law),
+            Err(StackError::LayersDiffer { layer: 1 })
+        ));
+        assert!(matches!(
+            OneLattice::new(
+                lattice(6, 3),
+                NeighbourRule::default(),
+                &law,
+                &[depth_drive(1.0e9)],
+                f64::INFINITY
+            ),
+            Err(StackError::DepthCount {
+                drives: 1,
+                depths: 3
+            })
+        ));
+    }
+
+    #[test]
+    fn spanning_cluster_is_counted_per_depth() {
+        use crate::integrator::Event;
+        let lat = lattice(2, 3);
+        let rule = NeighbourRule::default();
+        let at = |x, y, z| Event {
+            time: 0.0,
+            cell: lat.index(x, y, z).unwrap(),
+        };
+        // A column through (0,0) and a stray defect at (1,1,1) not attached
+        // to it under face adjacency.
+        let ev = [at(0, 0, 0), at(0, 0, 1), at(1, 1, 1), at(0, 0, 2)];
+        assert_eq!(spanning_depths(&lat, rule, &ev), Some(vec![1, 1, 1]));
+        // Without the bottom cell nothing spans.
+        assert_eq!(spanning_depths(&lat, rule, &ev[..2]), None);
+    }
+
+    #[test]
+    fn one_lattice_time_follows_the_slower_layer_independent_layers_the_faster() {
+        // Rate ratio 100 between two 4-cell layers (rate ~ E^4, so a field
+        // ratio of 100^(1/4)). The one-lattice path must cross both layers, so
+        // its median is the slow layer's alone; the weakest-link minimum is the
+        // fast layer's. Measured against single-layer runs of each.
+        let law = power_law();
+        let rule = NeighbourRule::default();
+        let (e_fast, e_slow) = (1.0e9 * 100_f64.powf(0.25), 1.0e9);
+        let median = |t: Vec<Option<f64>>| {
+            let mut v: Vec<f64> = t.into_iter().map(|x| x.expect("breaks down")).collect();
+            v.sort_by(f64::total_cmp);
+            v[v.len() / 2]
+        };
+        let single = |e: f64| {
+            let stress = ConstantStress(depth_drive(e)).until(f64::INFINITY);
+            let p = Problem::new(lattice(6, 4), rule, &law, &stress).unwrap();
+            median(
+                (0..64)
+                    .map(|s| integrator::run_sample(&p, 1, s).t_bd)
+                    .collect(),
+            )
+        };
+        let (t_fast, t_slow) = (single(e_fast), single(e_slow));
+        assert!((t_slow / t_fast - 100.0).abs() < 25.0, "{t_slow} {t_fast}");
+        let drives: Vec<Drive> = (0..8)
+            .map(|k| depth_drive(if k < 4 { e_fast } else { e_slow }))
+            .collect();
+        let one = OneLattice::new(lattice(6, 8), rule, &law, &drives, f64::INFINITY).unwrap();
+        let t_one = median(
+            run_one_lattice(&one, 1, 0, 64)
+                .unwrap()
+                .iter()
+                .map(|r| r.result.t_bd)
+                .collect(),
+        );
+        // At least the slow layer's time, and within a quarter above it.
+        assert!(
+            t_one >= 0.9 * t_slow && t_one <= 1.25 * t_slow,
+            "{t_one} {t_slow}"
+        );
+        assert!(t_one > 10.0 * t_fast);
+    }
+
+    #[test]
+    fn cell_drive_maps_are_checked() {
+        use crate::kinetics::injection_energy::InjectionEnergy;
+        let law = power_law();
+        let rule = NeighbourRule::default();
+        let lat = lattice(2, 2);
+        let d = depth_drive(1.0e9);
+        let stress = ConstantStress(d).until(f64::INFINITY);
+        let base = || Problem::new(lat, rule, &law, &stress).unwrap();
+        let eight = [d; 8];
+        assert_eq!(
+            base().with_cell_drives(&eight[..3]).unwrap_err(),
+            IntegratorError::CellDriveCount {
+                expected: 8,
+                found: 3
+            }
+        );
+        let mut bad = eight;
+        bad[5].field = Some(f64::NAN);
+        assert_eq!(
+            base().with_cell_drives(&bad).unwrap_err(),
+            IntegratorError::BadCellDrive { cell: 5 }
+        );
+        let mut mixed = eight;
+        mixed[2].injected_flux = Some(1.0);
+        assert_eq!(
+            base().with_cell_drives(&mixed).unwrap_err(),
+            IntegratorError::CellDriveEntries { cell: 2 }
+        );
+        let fields = [Some(1.0e9); 8];
+        assert_eq!(
+            base()
+                .with_fields(&fields)
+                .unwrap()
+                .with_cell_drives(&eight)
+                .unwrap_err(),
+            IntegratorError::CellDrivesWithFields
+        );
+        assert_eq!(
+            base()
+                .with_cell_drives(&eight)
+                .unwrap()
+                .with_fields(&fields)
+                .unwrap_err(),
+            IntegratorError::CellDrivesWithFields
+        );
+        // A law that reads a flux and an energy takes a map that carries them.
+        let inj = InjectionEnergy::new();
+        let with_flux = Drive::new(300.0)
+            .with_injected_flux(1.0e19)
+            .with_carrier_energy(2.0 * 1.602_176_634e-19);
+        let st = ConstantStress(with_flux).until(f64::INFINITY);
+        let p = Problem::new(lat, rule, &inj, &st).unwrap();
+        assert!(p.with_cell_drives(&[with_flux; 8]).is_ok());
     }
 }
