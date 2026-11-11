@@ -15,29 +15,26 @@
 //!
 //! # Sources, and a discrepancy to read before using the prefactor
 //!
-//! - J. G. Simmons, J. Appl. Phys. 34, 1793 (1963), the form with the
-//!   constant 1.15. **\[unchecked\]**: the paper was not available to this
-//!   implementation. The issue that asked for this block quotes
-//!   `λ = e² ln 2 / (8 π ε s)`.
-//! - **That prefactor was checked here and does not agree with the exact
-//!   image series**, so `λ` above carries `16π`, not `8π`. The exact image
-//!   energy of a charge between two grounded planes, from the image charges
-//!   (the textbook method of images, \[re-derived\]), is
+//! - J. G. Simmons, J. Appl. Phys. 34, 1793 (1963), Eqs. 31-34, **\[read\]**:
+//!   the form with the constant 1.15. The paper prints
+//!   `λ = e² ln 2 / (8 π ε s)`, and so do Brewer et al., Appl. Phys. Lett. 85,
+//!   4133 (2004), Eq. 3 (**\[read\]**).
+//! - **This engine carries `16π`.** Simmons' Eq. 31 has the single-plane limit
+//!   `−e²/(8π ε x)`, twice the classical image energy. The exact image
+//!   energy of a charge between two grounded planes (the textbook method of
+//!   images, \[re-derived\]) is
 //!
 //!   ```text
 //!   V_exact(x) = −(e² / 16π ε) [ 1/x + 2 Σ_{n≥1} x² / (n s (n² s² − x²)) ]
 //!   ```
 //!
-//!   It tends to the single-plane value `−e²/(16π ε x)` at the electrode and
-//!   equals `−e² ln 2 / (4π ε s)` at `x = s/2` (the sum is `4 ln 2 / s`).
-//!   With `λ` as in the issue the midpoint value would be `−4.6 λ =
-//!   −e² · 0.40 / (π ε s)` against the exact `−0.17 e² / (π ε s)`, a factor
-//!   2.3. With the `16π` form the 1.15 form is within 15 % of the exact series
-//!   for `0.1 s ≤ x ≤ 0.9 s` (tested in `tests/conduction_barrier.rs`). That
-//!   fit-like agreement is why `16π` is taken as the intended prefactor, but
-//!   it is an inference: **the paper must be read to settle it.**
-//! - The constant `1.15` is Simmons' fit constant, taken as given
-//!   (\[unchecked\]).
+//!   It tends to `−e²/(16π ε x)` at the electrode and equals
+//!   `−e² ln 2 / (4π ε s)` at `x = s/2`. With the `16π` form the 1.15 form is
+//!   within 15 % of it for `0.1 s ≤ x ≤ 0.9 s` (tested in
+//!   `tests/conduction_barrier.rs`). Against Brewer's Fig. 3 the printed `8π`
+//!   form fits the fall of the barrier with bias better; `ε_opt` halved
+//!   gives it (`docs/literature/image-force-barrier.md`).
+//! - The constant `1.15` is Simmons' fit constant, as read (Eq. 33).
 //!
 //! # What is built
 //!
@@ -70,7 +67,7 @@ use crate::conduction::{ConductionError, PotentialProfile, Segment};
 use crate::constants;
 use crate::numerics::roots::bisect_rel;
 
-/// Simmons' constant in `V_i = −1.15 λ s² / (x (s − x))` (`[unchecked]`).
+/// Simmons' constant in `V_i = −1.15 λ s² / (x (s − x))` (Eq. 33, `[read]`).
 pub const SIMMONS_COEFFICIENT: f64 = 1.15;
 
 /// The image-force model: the optical relative permittivity of the insulator.
