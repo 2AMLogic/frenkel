@@ -113,7 +113,7 @@ fn a_semiconductor_electrode_breaks_the_mirror_shortcut() {
         p(1.12 * q, "J"),
         p(4.05 * q, "J"),
         Doping::P,
-        p(1e22, DENSITY_UNIT),
+        p(1e21, DENSITY_UNIT), // non-degenerate at 413 K: the Fermi level is >= 3 kT inside the gap
         p(11.7, "1"),
         p(1.0e16, DENSITY_UNIT),
     )

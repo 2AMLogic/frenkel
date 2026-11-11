@@ -829,3 +829,48 @@ semiconductor is the anode is referred to that band edge (`q|V_ox|` less
 (#474), carrier transport in the semiconductor, poly-gate depletion, quantum
 confinement, interface charge. For `|V| < |V_fb|` the cathode follows the sign
 of the dielectric drop, which can differ from the sign of `V`.
+
+## 16. Hole conduction (#470)
+
+**What it adds.** An optional valence-band profile per layer and the hole
+tunnelling current through it, reported beside the electron one by
+`StackIv::hole_current_density` and by `Injection::hole_flux` and
+`Injection::hole_layer_energy`. Direct tunnelling only: Fowler–Nordheim and
+Poole–Frenkel for holes are not built.
+
+**Formulation (own derivation, no paper read for it).** A hole's potential
+energy is minus an electron's. A layer whose valence-band edge lies `φ_h`
+below the electrode Fermi level at zero field presents a hole barrier `φ_h`
+exactly as a conduction-band offset `ΔE` presents an electron barrier, and the
+potential `-qφ(z)` of the applied bias enters with the opposite sign. So the
+hole problem under bias `V` is the electron problem of the layers' *hole view*
+(`φ_h` as the offset, the hole mass as the mass) under bias `-V`: the source of
+holes is the anode, and the profile, the Tsu–Esaki supply function and the
+WKB quadrature of section 2.2 are used unchanged. This is the one
+implementation of the integral (section 8), not a second one. The barrier
+relation `φ_h = E_g - ΔE` for electrodes of one metal and the WKB exponent are
+**\[textbook\]**: S. M. Sze and K. K. Ng, *Physics of Semiconductor Devices*,
+3rd ed. (Wiley, 2007), chapter 4 (not re-read for this section).
+
+**Consequences, tested** (`tests/conduction_holes.rs`): with valence inputs
+equal to the conduction ones the hole current at `-V` equals the electron
+current at `+V` to rounding; the hole current of a stack at `+V` equals that
+of the reversed stack at `-V`; for one SiO2 film in the triangular regime
+`ln(J_h / J_e) = -(S_h - S_e)` to within 0.3, with `S = 4 sqrt(2 m) /
+(3 q ħ F) [φ^{3/2} - max(φ - qFt, 0)^{3/2}]` the WKB exponent at the Fermi
+level; electron results are bit-identical with or without valence inputs.
+
+**Energy delivered.** `Injection::hole_layer_energy` applies the convention of
+`layer_energy` (ballistic carriers; `q|V|` at the layer touching the sink, the
+kinetic energy above the band edge behind an internal interface) to the hole
+problem. As for electrons, the use of an internal interface is `unverified`.
+
+**Not covered.** The hole channel is not added to the terminal current
+`IvPoint::i_total` (so no electron result changes). Electrode offsets shift
+conduction-band barriers only; a hole solve on a stack with them is refused,
+because how a work function enters the hole barrier is not modelled; the
+interface steps of section 14 shift conduction-band edges only and are refused
+for the same reason. A semiconductor electrode (section 15), whose carrier supply differs
+per sign, is refused for the hole solve (`HolesWithSemiconductor`); the
+hole-inclusive repeat is #474. The 1/E law
+stays field-only (`docs/design/m2-kinetics.md` section 2.2).

@@ -11,7 +11,7 @@
 mod common;
 
 use frenkel::initial_defects::DefectKind;
-use frenkel::integrator::{run, ConstantStress, Problem, SampleResult};
+use frenkel::integrator::{run, ConstantStress, Problem};
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::{Drive, GenerationRate};
 use frenkel::lattice::NeighbourRule;
@@ -45,20 +45,6 @@ fn layers(n: usize, dose: f64, y: Option<&Yield>) -> Vec<LayerDose> {
         .collect()
 }
 
-fn flatten(results: &[SampleResult]) -> Vec<f64> {
-    results
-        .iter()
-        .flat_map(|r| {
-            [
-                f64::from(r.sample),
-                f64::from(r.defects),
-                r.last_defect.map_or(-1.0, f64::from),
-                r.t_bd.unwrap_or(-1.0),
-            ]
-        })
-        .collect()
-}
-
 #[test]
 fn zero_dose_is_bit_identical_to_no_radiation_input_on_1_2_and_8_threads() {
     let lattice = common::lattice(6, 6);
@@ -87,12 +73,12 @@ fn zero_dose_is_bit_identical_to_no_radiation_input_on_1_2_and_8_threads() {
         initial_defects(KIND, &layers(6, 0.0, None), 0.0).unwrap(),
     ];
     for seed in [0, 1, u64::MAX] {
-        let want = flatten(&run(&base, seed, 0, 64).unwrap());
+        let want = common::flatten(&run(&base, seed, 0, 64).unwrap(), None);
         for input in &inputs {
             assert!(input.is_empty());
             let p = base.with_initial_defects(input).unwrap();
             let got = assert_f64_bits_identical_across_threads(|| {
-                flatten(&run(&p, seed, 0, 64).unwrap())
+                common::flatten(&run(&p, seed, 0, 64).unwrap(), None)
             });
             assert!(
                 want.len() == got.len()

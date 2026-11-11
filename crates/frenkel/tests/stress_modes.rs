@@ -408,7 +408,7 @@ fn modes_are_bit_identical_on_1_2_and_8_threads() {
     let v = assert_f64_bits_identical_across_threads(|| {
         flatten(&run(&p, u64::MAX, 0, SAMPLES).unwrap(), Some(&ramp))
     });
-    assert!(v.chunks(5).all(|r| r[4] > 2.0));
+    assert!(v.chunks(6).all(|r| r[5] > 2.0));
 
     let ramp = e_ramp();
     let g = ramp.thermochemical_e_cumulative(&em);
