@@ -6,7 +6,7 @@
 use frenkel::gap::{run, Gap, GapGeometry};
 use frenkel::integrator;
 use frenkel::lattice::NeighbourRule;
-use frenkel::stack_validation::{power_law, rate_of, TEMPERATURE, VOLTAGE, Z_MAX};
+use frenkel::stack_validation::{power_law, rate_of, se, survival, TEMPERATURE, VOLTAGE, Z_MAX};
 use frenkel::stats::weibull::fit;
 
 const A0: f64 = 1.0e-9;
@@ -49,14 +49,6 @@ fn times(geometry: GapGeometry, seed: u64, samples: u64) -> Vec<f64> {
         .collect();
     t.sort_by(f64::total_cmp);
     t
-}
-
-fn survival(sorted: &[f64], t: f64) -> f64 {
-    1.0 - sorted.partition_point(|&x| x <= t) as f64 / sorted.len() as f64
-}
-
-fn se(s: f64, n: usize) -> f64 {
-    (s * (1.0 - s) / n as f64).sqrt()
 }
 
 /// A one-cell gap breaks down at its first defect: exponential with rate
