@@ -1304,3 +1304,67 @@ fn energy_loss_is_validated_and_accumulates_along_the_path() {
         ) <= 1e-12
     );
 }
+
+/// Two equal 2 nm layers with a 3 eV barrier each: below the barrier the
+/// carriers cross the cathode-side layer under it.
+fn two_equal_barriers() -> Vec<ConductionLayer> {
+    (0..2)
+        .map(|_| {
+            ConductionLayer::from_ev(
+                Layer::new(2e-9, 3.9),
+                3.0,
+                Source::Assumed,
+                0.5,
+                Source::Assumed,
+            )
+            .unwrap()
+        })
+        .collect()
+}
+
+/// Issue #490, `docs/design/m8-stacks.md` section 12: a step whose
+/// anode-side interface lies above the cathode Fermi level receives no
+/// kinetic energy, so its rate is exactly zero. This is the ballistic picture,
+/// not a bug, and it holds for both polarities, with energy loss on or off.
+#[test]
+fn a_step_behind_a_band_edge_above_the_cathode_fermi_level_gets_zero_energy() {
+    let law = InjectionEnergy::new();
+    let plain = stack(
+        two_equal_barriers(),
+        lattice(4, 4),
+        vec![Box::new(dt())],
+        0.0,
+        0.0,
+    );
+    let lossy = stack(
+        two_equal_barriers(),
+        lattice(4, 4),
+        vec![Box::new(dt())],
+        0.0,
+        0.0,
+    )
+    .with_energy_loss(loss(&[2e-9, 2e-9], 0.0))
+    .unwrap();
+    for (s, lossy) in [(&plain, false), (&lossy, true)] {
+        // V > 0: the anode is layer 0; V < 0: layer 1.
+        for (v, anode, other) in [(2.0, 0, 1), (-2.0, 1, 0)] {
+            let inj = s.injection(&clean(), v).unwrap();
+            assert!(inj.flux > 0.0);
+            assert!(rel(inj.ballistic_energy[anode], 2.0 * Q) <= 1e-12);
+            assert_eq!(inj.ballistic_energy[other], 0.0, "v={v}");
+            assert_eq!(inj.layer_energy[other], 0.0, "v={v} loss={lossy}");
+            // The law gives the zero-energy step no generation, not a floor.
+            let d = |e: f64| {
+                frenkel::kinetics::Drive::new(T)
+                    .with_field(v.abs() / 4e-9)
+                    .with_voltage(v.abs() / 2.0)
+                    .with_injected_flux(inj.flux)
+                    .with_carrier_energy(e)
+            };
+            assert_eq!(law.rate(&d(inj.layer_energy[other])), 0.0);
+            assert!(law.rate(&d(inj.layer_energy[anode])) > 0.0);
+        }
+        let zero = s.injection(&clean(), 0.0).unwrap();
+        assert_eq!(zero.layer_energy, vec![0.0, 0.0]);
+    }
+}

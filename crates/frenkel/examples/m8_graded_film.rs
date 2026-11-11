@@ -13,7 +13,9 @@
 //!    variates; only the drive of each cell layer changes. Printed: the median
 //!    time of the one-lattice run and of the independent-layers run (one
 //!    lattice per step, minimum over steps), and the convergence order of the
-//!    one-lattice run.
+//!    one-lattice run. Section 1c repeats the film against voltage (up to the
+//!    law's 6.5 V limit) to show that a cathode-side step keeps zero delivered
+//!    energy, so the film stays censored (design note, section 12).
 //! 2. Two uniform layers of equal thickness whose rates differ by a ratio `r`,
 //!    on one lattice and as independent layers.
 //! 3. The limit of a film in which every layer but one has rate `eps` times
@@ -97,6 +99,11 @@ fn independent_median(st: &Stack<'_>) -> Option<f64> {
 /// The drives of a graded film cut into `n` depth steps: the field of the
 /// uncharged stack, and the flux and delivered energy of the conduction solve.
 fn graded_drives(n: usize) -> (Vec<Drive>, Vec<f64>) {
+    graded_drives_at(n, VOLTAGE)
+}
+
+/// [`graded_drives`] at stack voltage `v`.
+fn graded_drives_at(n: usize, v: f64) -> (Vec<Drive>, Vec<f64>) {
     let phi = Grading::linear(3.0, 1.5);
     let mass = Grading::linear(0.5, 0.3);
     let eps = Grading::linear(3.9, 20.0);
@@ -106,7 +113,7 @@ fn graded_drives(n: usize) -> (Vec<Drive>, Vec<f64>) {
     let fields_in: Vec<Layer> = (0..n)
         .map(|k| Layer::new(t, eps.at((k as f64 + 0.5) / n as f64)))
         .collect();
-    let field = solve_stack_uncharged(&fields_in, VOLTAGE).unwrap().field;
+    let field = solve_stack_uncharged(&fields_in, v).unwrap().field;
 
     let q = ELEMENTARY_CHARGE.value();
     let dt =
@@ -120,7 +127,7 @@ fn graded_drives(n: usize) -> (Vec<Drive>, Vec<f64>) {
                 defects: &[],
                 spot: None,
             },
-            VOLTAGE,
+            v,
         )
         .unwrap();
     let drives = (0..n)
@@ -262,6 +269,27 @@ fn main() {
             .collect::<Vec<_>>()
             .join(" ")
     );
+
+    // 1c. Where the graded film can break down at all: the lowest voltage at
+    // which every step receives a non-zero delivered energy.
+    println!(
+        "\n# 1c. the same film (N=6) against voltage: smallest delivered energy over the steps"
+    );
+    println!("V [V], min delivered energy [eV], log10 median one-lattice [s]");
+    for v in [2.0_f64, 3.0, 4.0, 5.0, 6.0, 6.5] {
+        let (drives, _) = graded_drives_at(6, v);
+        let emin = drives
+            .iter()
+            .map(|d| d.carrier_energy.unwrap() / ELEMENTARY_CHARGE.value())
+            .fold(f64::INFINITY, f64::min);
+        let depth: Vec<Drive> = drives
+            .iter()
+            .flat_map(|d| std::iter::repeat_n(*d, 4))
+            .collect();
+        let one = OneLattice::new(lattice(CELL_LAYERS), rule, &law, &depth, f64::INFINITY).unwrap();
+        let (m, _) = one_lattice_median(&one);
+        println!("{v}, {emin:.3}, {}", log10(m));
+    }
 
     // 2. Two layers, a range of rate ratios.
     println!("\n# 2. two layers of 12 cells, rate ratio r = rate(layer 1) / rate(layer 0)");
