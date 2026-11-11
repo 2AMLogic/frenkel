@@ -1,0 +1,162 @@
+# Validation: polarity dependence against published stack data
+
+Status: written for issue #443 (parent #439). Tests:
+`crates/frenkel/tests/polarity_validation.rs`. Code under test: per-electrode
+offsets (`ElectrodeOffsets`, #441) and the polarity-dependent generation law
+(`InjectionEnergy`, `StackIv::injection`, #444). Citation marks follow
+`CONTRIBUTING.md`.
+
+## Result in one line
+
+**Both sources were read. The model does not reproduce the published
+polarity dependence of the Fowler-Nordheim slope: it has the wrong direction
+for both of Casperson's three-layer stacks, with the parameters fixed below
+and nothing tuned.** The Verma observation is of a mechanism (hole injection
+at one Si/SiO2 interface) the model does not contain, so it is not compared.
+
+## Sources read
+
+| Source | Mark | What was read |
+|---|---|---|
+| J. D. Casperson, PhD thesis, Caltech 2004 (`thesis.caltech.edu/2079`, 172-page PDF) | [read] | Printed pp. 85-92 (PDF pp. 115-122): Sec. 4.3.2, Figs. 4.6, 4.7, 4.9 and 4.10, rendered and read as images. Table 2.1 (p. 24), Table 3.2 (p. 42) and the Fig. 4.8 and 4.9 captions for the stack inputs. The earlier note that the host could not fetch the PDF was wrong: `thesis.library.caltech.edu/2079` times out, `thesis.caltech.edu/2079/02/Julie_Casperson_Thesis.pdf` does not. |
+| S. Verma, PhD dissertation, "Tunnel barrier engineering for flash memory technology", Stanford 2010 (`purl.stanford.edu/ds551wt1033`, file `SVerma_Thesis-augmented.pdf`) | [read] | Printed pp. 75-79 (PDF pp. 95-99): the text and Figs. 4.4, 4.7 and 4.8. The record's access is `view: world, download: world`, licence CC BY-NC 3.0. The earlier "abstract only" mark was wrong; the full text is public. |
+
+The PDFs were fetched into scratch directories outside the repository and
+are not stored in it. Only the numbers below and short paraphrases are used.
+
+## Casperson, the numbers
+
+The slope `E_o` is that of `log(J / E^2)` against `1 / E` (Sec. 4.3.2; the
+axis of Fig. 4.6 is `1 / E` in m/V, so `E_o` is in V/m; the logarithm base is
+not stated, which a ratio does not need). Fig. 4.6 shows the Si3N4 stack's
+plot between -5.5 V and -8.8 V and gives `E_o = 8.90e9`. `E_o` is "directly
+proportional to the barrier height" and comparable only within one sample
+(p. 85). The slopes, as printed (Figs. 4.7 and 4.10), for electrons injected
+from the Al gate and from the n+-Si substrate:
+
+| Structure (Agere) | Al injects | Si injects | Al / Si |
+|---|---|---|---|
+| Al2O3 single layer | 1.5e10 | 4.4e9 | 3.4 |
+| Si3N4 single layer | 7.0e9 | 6.0e9 | 1.2 |
+| HfO2 single layer | 4.8e9 | 8.4e9 | 0.57 |
+| **Si3N4 / Al2O3 / Si3N4** | **8.9e9** | **1.7e9** | **5.2** |
+| **HfO2 / Al2O3 / HfO2** | **8.1e9** | **1.5e9** | **5.4** |
+
+Two points the issue did not state, and which the source corrects:
+
+- **The stack is Si3N4 / Al2O3 / Si3N4**, not "HfO2-based", for the figure
+  with `8.9e9`. Both Si3N4- and HfO2-based three-layer stacks are in the
+  thesis (Figs. 4.7 and 4.10).
+- **The "flip" between the two stacks is a labelling effect.** The columns
+  are labelled "-bias" and "+bias", but the Je arrows of the schematics show
+  the Al gate injecting under "-bias" in Fig. 4.7 and under "+bias" in
+  Fig. 4.10 (the stacks are drawn mirror-wise: Al on the left in 4.7, Si on
+  the left in 4.10). Read per injecting electrode, the two stacks agree: Al
+  injection has the larger slope by a factor 5 in both. This is a reading of
+  the schematics, not a statement in the text. The text says only that for
+  HfO2 electrons from Si meet a taller barrier than from Al (p. 91), which
+  agrees with the table.
+
+## Casperson, the model
+
+Stacks (the layers listed from the Al gate, `z = 0`; positive `V` makes the
+Si end the cathode, `conduction/injection.rs`):
+
+| Input | Si3N4 stack | HfO2 stack | Source |
+|---|---|---|---|
+| Layers | Si3N4 / Al2O3 / Si3N4 | HfO2 / Al2O3 / HfO2 | Figs. 4.7, 4.10 |
+| Barriers (conduction-band offsets from Si) | 2.4 / 2.8 / 2.4 eV | 1.5 / 2.8 / 1.5 eV | Table 2.1 |
+| Relative permittivity | 7.6 / 9 / 7.6 | 40 / 9 / 40 | Table 2.1 |
+| Thickness per layer | 4 nm | 6 nm | Fig. 4.8 caption (4 / 4 / 4 nm); Table 3.2, sample 6 (6 / 6 / 6 nm; the figure does not give it, so linking it to Fig. 4.10 is an assumption) |
+| Effective mass | 0.3 m0 | 0.3 m0 | assumed |
+| Bias range of the slope | 5.5 to 8.8 V | 5.5 to 8.8 V | Fig. 4.6 for the first; assumed for the second |
+| Al-side electrode offset (`ElectrodeOffsets`) | 0.4, 0.8, 1.6 eV | 0.4, 0.8, 1.6 eV | assumed; the thesis puts the asymmetry at the Al interface (p. 86) |
+
+All were fixed before the run. The fitted barriers of Fig. 4.9 (4.2 eV for
+Si3N4; 6.8 eV or 5.2 eV for Al2O3 by polarity) were *not* used, since the
+polarity difference in them is the quantity to be explained. Pass rule (the
+issue's): same direction, same order of magnitude, no tuning.
+
+| Stack | Al-side offset | Model Al / Si | Published |
+|---|---|---|---|
+| Si3N4 | 0.4 / 0.8 / 1.6 eV | 0.97 / 0.89 / 0.78 | 5.2 |
+| HfO2 | 0.4 / 0.8 / 1.6 eV | 0.93 / 0.88 / 0.77 | 5.4 |
+
+**The model fails the pass rule**: the direction is reversed in every case
+(the Al-injection slope comes out below the Si-injection slope) and the
+magnitude is near 1 where the thesis has about 5. No parameter was changed
+afterwards. `casperson_polarity_ratios_are_not_reproduced` pins this.
+
+What was checked about the cause, and what was not:
+
+- The sign convention is right: a single 4 nm layer with a taller barrier at
+  the `z = 0` electrode carries *less* current when that electrode injects
+  (`I(+6 V)` 3.2e-10 A against `I(-6 V)` 6.1e-11 A), as it should.
+- The fitted slope against the applied `|V|` goes the other way, because the
+  offsets also set a flat-band voltage `(at_origin - at_far_end) / q` that
+  shifts the effective bias by the same amount in the opposite sense for the
+  two signs. The size of that shift (about 2 `V_fb / V`, 25 % at 0.8 V and
+  6 V) matches the observed reversal in the one case looked at, but the
+  separation of the two effects was **not** carried out for the stacks above.
+- Whether the thesis's `E` includes a flat-band correction is not stated, so
+  the comparison depends on a convention the source does not fix. This
+  needs a decision; it is not settled here and is not a reason to tune.
+- Not tried: a model with the barrier asymmetry inside the Al2O3 layer (the
+  thesis's own reading), mass per layer, the substrate band bending and the
+  semiconductor (the model has none).
+
+## Verma, what was found
+
+Printed p. 78-79, Fig. 4.7 (charge-pumping `D_it` on a **single-SiO2** TANOS
+flash cell, not a bilayer): under program (positive gate field, 10.5 to
+13.5 MV/cm, electrons from the substrate) no interface-defect increase is
+seen; under erase (negative gate, -10.5 to -13.2 MV/cm, holes from the
+substrate) `D_it` grows. The author ascribes it to hole injection (anode hole
+injection model). p. 75 (Fig. 4.4) compares `D_it` with and without
+fluorine for an oxide / high-k / oxide stack, not by polarity.
+
+So the sign is: **interface-state growth under one polarity only, the one
+that injects holes.** The model cannot reproduce or contradict it: its
+conduction is electrons only (`DirectTunnelling`), and its growth law
+(`bilayer_defect_growth_...`) gives positive growth under *both* signs on an
+assumed bilayer, which is not what Verma saw. That difference is not a model
+failure on a like-for-like case, since the stack, the carrier and the
+interface differ. The issue's "bilayer" premise does not match the
+dissertation: its bilayer-like stack (OA) appears only in the endurance plot
+(Fig. 4.8b); no polarity-resolved `D_it` result for it was found in
+pp. 75-79 (the rest of the dissertation was not searched for one). The comparison is therefore recorded as **not applicable** (hole
+injection not modelled), with the reading above.
+
+## Acceptance criteria
+
+| Criterion | Status |
+|---|---|
+| Three-layer stack: slope ratio between polarities against Casperson (same direction, same order of magnitude; parameters listed) | **Performed; not met.** Wrong direction for both stacks (table above). Parameters listed; nothing tuned. |
+| Interface-state growth under one polarity in a bilayer, in sign (Verma) | **Read; not comparable.** Source shows one-polarity (hole-injection) growth on a single SiO2 layer; the model has no hole conduction. |
+| One provenance row per dataset | Done: rows for each source and for the test inputs. |
+| Units and stack details from the source, not guessed | Done for Casperson (above). Where the figure leaves a value open (HfO2 stack thickness, bias range, mass, offsets) it is marked assumed. |
+
+## What the structural tests assert (model only)
+
+Slope is `-d ln(I/V^2) / d(1/V)` between 6 V and 9 V for each sign, from
+`StackIv::solve` with direct tunnelling, so that the ratio of the two slopes
+is unit-free. All stack numbers are `Source::Assumed`.
+
+| Test | Asserts |
+|---|---|
+| `a_symmetric_stack_has_no_polarity_dependence` | a single layer between equal electrodes: slope ratio 1 to 1e-9 |
+| `an_asymmetric_stack_has_a_polarity_dependent_slope` | an assumed three-layer stack: ratio differs from 1 by more than 1 %. No magnitude is asserted |
+| `reversing_the_layer_order_inverts_the_slope_ratio` | mirror symmetry: the reversed stack has the reciprocal ratio, on the other side of 1 |
+| `unequal_electrodes_break_the_symmetry_of_one_layer` | a single layer with unequal electrode offsets has a polarity-dependent slope, and swapping the offsets inverts the ratio |
+| `bilayer_defect_growth_under_one_polarity_is_positive_and_polarity_dependent` | with the #444 law: growth rates are finite and non-negative, positive somewhere for either polarity, different between polarities, and rise with `\|V\|` |
+| `casperson_polarity_ratios_are_not_reproduced` | the negative result above, pinned |
+
+The use of an interface energy for the layer behind it remains `unverified`
+(`docs/design/m2-kinetics.md`, section 6).
+
+## Follow-up
+
+Settle the slope convention (applied bias against bias corrected for the
+flat-band shift) and put the barrier asymmetry inside the Al2O3 layer as the
+thesis does, then repeat the comparison with the same pass rule. Hole
+conduction is needed before Verma's observation can be compared.
