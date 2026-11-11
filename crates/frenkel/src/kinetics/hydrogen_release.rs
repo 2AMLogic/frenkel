@@ -59,7 +59,7 @@
 //! relative to its first point (the join), so **only the shape above the
 //! join is taken from the figure**; the absolute level is carried by the
 //! power law, and the yield is **continuous at the join by construction**
-//! (its slope is not: `d log₁₀ ζ / d log₁₀ E` drops from 38 to about 18 over
+//! (its slope is not: `d log₁₀ ζ / d log₁₀ E` drops from 38 to about 22 over
 //! the first table interval). Beyond the last point the last segment is
 //! continued, and [`GenerationRate::validity`] flags it.
 //!
