@@ -35,7 +35,7 @@ fn rows(seed: u64, first: u32, end: f64) -> Rows {
             eps_r: 4.0,
         },
     ];
-    let stack = Stack::new(&layers, NeighbourRule::Face, &law, 5.0, 300.0, end).unwrap();
+    let stack = Stack::new(&layers, NeighbourRule::Face, &[&law, &law], 5.0, 300.0, end).unwrap();
     let bits = |t: Option<f64>| t.map_or(u64::MAX, f64::to_bits);
     run(&stack, seed, first, SAMPLES)
         .unwrap()

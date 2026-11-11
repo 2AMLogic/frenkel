@@ -237,7 +237,7 @@ under that constant field, and a sample's `t_BD` is the earliest layer's.
 | `[stack_mc].end_time` | number, s, positive, optional | Censoring time. Absent: no end (`f64::INFINITY`, as `Stack::new`). |
 | `[stack_mc].seed`, `samples`, `first_sample` | as `[integrator]` | |
 | `[stack_mc].neighbour_rule` | as `[lattice]`, default `face` | One rule for every layer. |
-| `[stack_mc].layers` | array of `{ a0, area, thickness, eps_r }` | Each builds one `StackLayer` with its own `Lattice`. `a0` is optional (default `SWEEP_A0`, `assumed`); `area` m^2, `thickness` m, `eps_r` dimensionless. |
+| `[stack_mc].layers` | array of `{ a0, area, thickness, eps_r, rate_law }` | Each builds one `StackLayer` with its own `Lattice`. `a0` is optional (default `SWEEP_A0`, `assumed`); `area` m^2, `thickness` m, `eps_r` dimensionless. `rate_law` is optional: a table with the keys of `[rate_law]` (not `power_law`) for this layer's own law; without it the layer uses `[rate_law]` (#438). |
 
 `[stack_mc]` needs `[rate_law]` and takes its lattices from its own
 `layers`, so it has no `[lattice]` and no `[stress]`. It cannot be combined
@@ -395,7 +395,8 @@ Columns a section does not produce are absent, not blank.
 `voltage`, `layer_field` (V/m, from `Stack::layer_fields`), `paths` (the
 integration path of each layer), seed, `first_sample`, `samples`,
 `neighbour_rule`, `cells` per layer, `broken_down`, `failing_layer_counts`
-(per layer, summing to `broken_down`), `time_calibrated` and
+(per layer, summing to `broken_down`), `failing_layer_fractions` (over
+`samples`), `failing_layer_fractions_of_broken_down` and `layer_laws`, `time_calibrated` and
 `out_of_range`. Every number in it is finite. `summary.json` has an
 `integrator` block (law, stress mode, the path the
 library chose, seed, samples, cells, how many samples broke down,
