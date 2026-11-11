@@ -50,12 +50,13 @@ pub fn result_bits(r: &SampleResult, events: &[Event]) -> Vec<u64> {
     v
 }
 
-/// Per sample: `k`, last defect, `t_BD`, `Q_BD` and `V_BD` (from `ramp`, if
+/// Per sample: index, `k`, last defect, `t_BD`, `Q_BD` and `V_BD` (from `ramp`, if
 /// given), `-1` for none.
 pub fn flatten(rs: &[SampleResult], ramp: Option<&VoltageRamp>) -> Vec<f64> {
     rs.iter()
         .flat_map(|r| {
             [
+                f64::from(r.sample),
                 f64::from(r.defects),
                 r.last_defect.map_or(-1.0, f64::from),
                 r.t_bd.unwrap_or(-1.0),

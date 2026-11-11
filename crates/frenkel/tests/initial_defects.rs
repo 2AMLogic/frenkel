@@ -13,7 +13,7 @@ use frenkel::conduction::{Conduction, ConductionLayer, PotentialProfile};
 use frenkel::fields::{solve_stack_uncharged, Layer};
 use frenkel::initial_defects::{DefectKind, InitialDefects, InitialDefectsError};
 use frenkel::integrator::{
-    run, run_sample_with_events, ConstantStress, IntegratorError, Path, Problem, SampleResult,
+    run, run_sample_with_events, ConstantStress, IntegratorError, Path, Problem,
 };
 use frenkel::integrator_validation::thermochemical;
 use frenkel::kinetics::hydrogen_release::HydrogenRelease;
@@ -31,21 +31,6 @@ const KIND: DefectKind = DefectKind::NeutralTrap;
 /// The density (m^-3) that gives `p` defects per cell.
 fn density(p: f64) -> f64 {
     p / A3
-}
-
-fn flatten(results: &[SampleResult]) -> Vec<f64> {
-    results
-        .iter()
-        .flat_map(|r| {
-            [
-                f64::from(r.sample),
-                f64::from(r.defects),
-                r.last_defect.map_or(-1.0, f64::from),
-                r.t_bd.unwrap_or(-1.0),
-                r.q_bd.unwrap_or(-1.0),
-            ]
-        })
-        .collect()
 }
 
 fn one_over_e_stress() -> (OneOverE, ConstantStress) {
@@ -90,12 +75,12 @@ fn zero_or_empty_input_is_bit_identical_to_no_input_on_1_2_and_8_threads() {
     assert_eq!(base2.path(), Path::NextReaction);
     for base in [base1, base2] {
         for seed in [0, 1, u64::MAX] {
-            let want = flatten(&run(&base, seed, 0, 64).unwrap());
+            let want = common::flatten(&run(&base, seed, 0, 64).unwrap(), None);
             for input in &none {
                 assert!(input.is_empty());
                 let p = base.with_initial_defects(input).unwrap();
                 let got = assert_f64_bits_identical_across_threads(|| {
-                    flatten(&run(&p, seed, 0, 64).unwrap())
+                    common::flatten(&run(&p, seed, 0, 64).unwrap(), None)
                 });
                 let same = want
                     .iter()
@@ -120,9 +105,9 @@ fn a_seeded_run_is_bit_identical_on_1_2_and_8_threads() {
         let p = p.with_initial_defects(&input).unwrap();
         for seed in [0, 1, u64::MAX] {
             let v = assert_f64_bits_identical_across_threads(|| {
-                flatten(&run(&p, seed, 0, 128).unwrap())
+                common::flatten(&run(&p, seed, 0, 128).unwrap(), None)
             });
-            assert_eq!(v.len(), 5 * 128);
+            assert_eq!(v.len(), 6 * 128);
         }
     }
 }
