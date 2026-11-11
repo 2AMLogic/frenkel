@@ -61,10 +61,59 @@ Result: negative. The figure's ordering is not reproduced.
   eV faces it is 9.5 decades below the graded triangle, so it does not
   approximate it. The five-layer stack is 6 decades below. The figure shows
   both close to it.
-- Because the thesis's electrode and transport model (silicon electrode,
-  its own effective-mass integral) is not what `DirectTunnelling` implements
-  with a 5 eV Fermi energy, a difference in model, not only in parameters, may
-  account for this. Not tested here.
+- The explanation that the thesis's electrode and transport model differs
+  from `DirectTunnelling` was tested in #458; see the next section.
+
+## Transport-model sweep (#458)
+
+`cargo test -p frenkel --test conduction_graded -- --ignored --nocapture
+print_casperson_transport_sweep`. Same four Fig. 2.4 stacks, `eps_r` 10, 4 V,
+300 K. Varied: electrode Fermi energy (0.5, 5, 10 eV; 1 and 2.5 eV were also
+run and are identical), tunnelling mass (0.2 to 1.0 m0) and the graded face
+offset (0 or 1 eV). Every combination run is listed; none was chosen to hit a
+value. All of them are `assumed`: the thesis text (p. 31-32) gives none.
+Targets from the text: square about 1e11 below graded at 4 V, three- and
+five-layer close to graded.
+
+| Mass (m0) | Faces (eV) | square | three-layer | five-layer | graded | graded - square (decades) |
+|---|---|---|---|---|---|---|
+| 0.2 | 0 | 1.49 | -3.83 | -1.31 | 4.36 | 2.9 |
+| 0.3 | 0 | -0.98 | -5.49 | -2.05 | 4.00 | 5.0 |
+| 0.5 | 0 | -4.82 | -7.00 | -2.73 | 3.67 | 8.5 |
+| 0.7 | 0 | -7.86 | -7.82 | -3.08 | 3.51 | 11.4 |
+| 1.0 | 0 | -11.58 | -8.66 | -3.41 | 3.37 | 15.0 |
+| 0.3 | 1 | -0.98 | -5.49 | -2.05 | -4.24 | -3.3 |
+| 0.5 | 1 | -4.82 | -7.00 | -2.73 | -4.63 | 0.2 |
+| 0.7 | 1 | -7.86 | -7.82 | -3.08 | -4.82 | 3.0 |
+| 1.0 | 1 | -11.58 | -8.66 | -3.41 | -4.98 | 6.6 |
+
+(log10 J(4 V) in A/m^2 in the stack columns.)
+
+Findings:
+
+- **The electrode Fermi energy has no effect** (0.5, 1, 2.5, 5 and 10 eV give
+  the same numbers to the printed precision). Barrier heights are measured from
+  the Fermi level and the supply is dominated by electrons near it, so this
+  knob does not move the result. The electrode-Fermi-energy part of the stated
+  explanation is therefore ruled out within this model.
+- **The square-to-graded gap is set by the mass and face offset.** A gap of
+  about 1e11 appears only for 0 eV faces and a mass near 0.7 m0 (11.4
+  decades); a heavier mass overshoots (15 decades at 1.0). This is a
+  coincidence of one assumed parameter and is not adopted: the thesis gives no
+  mass, and the other sourced claim fails at the same point.
+- **The three-layer stack never approximates the graded one.** At the mass that
+  gives the 1e11 gap it is 11.3 decades below the graded triangle (-7.82 against
+  3.51), and the five-layer stack is 6.6 decades below. The text says both
+  approximate it. With 1 eV faces the graded triangle drops below the five-layer
+  stack at every mass tried.
+- A different transport model (silicon electrode band structure, the thesis's
+  own effective-mass integral) was not implemented and is not covered by
+  this sweep; the sweep covers only the parameters of the present model.
+
+Result: still negative. No parameter set within the model reproduces the
+sourced gap together with the stated approximation of the graded curve by the
+stepped ones. The pinned test is unchanged, because its parameters (0.3 m0,
+0 eV faces) and result are unchanged.
 
 Regression pin: `casperson_rebuild_pins_the_negative_result`. The earlier
 stack results (Ideal profile above) stand as a shape comparison only.
