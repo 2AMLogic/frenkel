@@ -772,3 +772,39 @@ quantity profile is `start + (end - start) s + 4 bow s (1 - s)`; the choice of
 grading is the caller's and is not a published law. The discretisation is a
 staircase, first-order convergent near turning points. Results and the
 trap-assisted comparison: `docs/reports/m4-graded-barriers.md`.
+
+## 14. Interface steps (#471)
+
+`InterfaceSteps` gives each internal interface a signed potential step `s_j`
+(eV in the constructor, J inside), `j = 0 .. n-2` between layer `j` and
+`j + 1`, each a `Parameter` with its own source, no default and no fit. It
+describes a band-lineup deviation at the interface (an interface dipole) that
+the bulk `ΔE_i` do not. A step at an electrode interface is the
+`ElectrodeOffsets` of section 1 and is not a second type. **[textbook]**: the
+dipole at a heterointerface as a jump in the vacuum level, e.g. Sze and Ng,
+*Physics of Semiconductor Devices*, 3rd ed., chapter 4.
+
+**Convention.** `U` just on the far-end side of interface `j` exceeds `U` just
+on the near side by `ΔE_{j+1} − ΔE_j + s_j` (plus the field terms, which are
+continuous in `φ`). A positive step raises the barrier an electron meets
+going towards decreasing `z`.
+
+**Derivation of where the steps go.** Requirements: the electrode barriers
+stay `ΔE_0 + w_0` and `ΔE_{n-1} + w_L` (each is a measured input of its own),
+and the Fermi levels stay at `0` and `−qV`. Let `c_i = s_0 + … + s_{i-1}`
+(`c_0 = 0`) and `S` the sum of all steps. Raise layer `i` by `c_i + (w_L − S)`
+and add the built-in potential for the rise `w_L − w_0 − S` (the same
+uncharged solve as for `ElectrodeOffsets`, whose `U_bi(L) = 0`). Then
+`U(L) = ΔE_{n-1} + S + w_L − S = ΔE_{n-1} + w_L` and
+`U(0) + qV = ΔE_0 + w_L − S + (w_0 − w_L + S) = ΔE_0 + w_0`. So the sum of
+the steps cannot be absorbed in the layer edges; it enters the built-in
+potential, and a step shifts the built-in field in every layer.
+
+**Equivalence.** Steps `[s]` with shifts `(w_0, w_L)` are the same stack as
+no steps, layer 1 raised by `s` and the far shift lowered to `w_L − s`
+(tested). The type exists for the provenance of the number, not for new
+physics. **Mirror:** reversing the layers, the order of the steps, their signs,
+the electrode shifts and `V` reproduces the run (tested). All-zero or absent
+steps take the path of section 1 bit for bit. `injection.rs` reads the same
+segment edges as the conduction integral, so the cathode barrier and the
+delivered energy see the step (tested).
