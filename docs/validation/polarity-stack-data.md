@@ -214,3 +214,28 @@ electrode-offset result, which is unchanged.
 Hole conduction is needed before Verma's observation can be compared. The
 magnitude gap of finding 2 is open; a model change (a per-layer interface
 offset) would be a new issue, not part of this one.
+
+## Silicon electrode in place of a metal (#472)
+
+Test: `polarity_comparison_with_a_silicon_electrode_is_recorded` in
+`crates/frenkel/tests/semiconductor_electrode.rs`. One 4 nm film (`eps_r`
+3.9, barrier 3.0 eV, mass 0.5 m0), a 4.1 eV gate at `z = 0`, doped silicon at
+`z = L` (`N = 1e23 /m^3`, `n_i = 1e16 /m^3`, `E_g = 1.12 eV`, `chi = 4.05 eV`,
+`eps_s = 11.7`; all `Source::Assumed`), electrons only, the Fowler-Nordheim
+slope ratio over 6 to 9 V as above (silicon injecting over gate injecting).
+
+| electrode | slope ratio |
+|---|---|
+| two metals (symmetric film) | 1.000 |
+| p-type silicon | 1.082 |
+| n-type silicon | 0.755 |
+
+Result: the silicon electrode makes the polarity dependence larger than zero
+and of opposite direction for the two doping types, from the flat-band shift
+and the voltage that falls in the silicon. It is **negative with respect to
+the published direction and size**: the published ratios of finding above are
+5.2 and 5.4 (stacks with Al and Si electrodes), and a ratio of 0.75 to 1.08 is
+nowhere near them. The p-type value has the published direction only barely.
+The hole-inclusive repeat is #474. Nothing was calibrated; the inputs are
+illustrative, not read from a source, so this records the model's behaviour,
+not a comparison with data.

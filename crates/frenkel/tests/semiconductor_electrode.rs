@@ -1,0 +1,283 @@
+//! The semiconductor electrode (#472): charge-sheet electrostatics of a doped
+//! silicon electrode behind a dielectric stack, and its use with the electron
+//! conduction solve. All inputs are illustrative (`Source::Assumed`,
+//! `docs/data-provenance.md`); the checks are limits, an analytic
+//! depletion-approximation curve and identities, not comparisons with data.
+
+mod common;
+
+use common::{lattice, p, rel};
+use frenkel::conduction::semiconductor::{Doping, SemiconductorElectrode, DENSITY_UNIT};
+use frenkel::conduction::stack::{Drive, SemiconductorSide, SeriesCircuit, StackIv, StackState};
+use frenkel::conduction::{Conduction, ConductionLayer, DirectTunnelling, ElectrodeOffsets};
+use frenkel::constants::{BOLTZMANN, ELECTRON_MASS, ELEMENTARY_CHARGE, VACUUM_PERMITTIVITY};
+use frenkel::fields::Layer;
+use frenkel::parameter::Source;
+
+const Q: f64 = ELEMENTARY_CHARGE.value();
+const M0: f64 = ELECTRON_MASS.value();
+const T: f64 = 300.0;
+const EPS_OX: f64 = 3.9;
+const T_OX: f64 = 4e-9;
+const GATE_EV: f64 = 4.1;
+
+/// Silicon-like inputs; doping `n` in 1/m^3.
+fn silicon(doping: Doping, n: f64) -> SemiconductorElectrode {
+    SemiconductorElectrode::new(
+        p(1.12 * Q, "J"),
+        p(4.05 * Q, "J"),
+        doping,
+        p(n, DENSITY_UNIT),
+        p(11.7, "1"),
+        p(1.0e16, DENSITY_UNIT),
+    )
+    .unwrap()
+}
+
+fn c_ox() -> f64 {
+    EPS_OX * VACUUM_PERMITTIVITY.value() / T_OX
+}
+
+/// A gate whose work function gives `V_fb = 0` against `s`.
+fn flat_gate(s: &SemiconductorElectrode) -> f64 {
+    s.work_function(T)
+}
+
+#[test]
+fn zero_bias_from_flat_band_has_no_band_bending() {
+    for d in [Doping::P, Doping::N] {
+        let s = silicon(d, 1e23);
+        let st = s.surface_state(0.0, c_ox(), flat_gate(&s), T).unwrap();
+        assert_eq!(st.surface_potential, 0.0);
+        assert_eq!(st.dielectric_voltage, 0.0);
+        assert_eq!(st.flat_band_voltage, 0.0);
+    }
+}
+
+#[test]
+fn flat_band_voltage_is_the_work_function_difference() {
+    let s = silicon(Doping::P, 1e23);
+    let kt_q = BOLTZMANN.value() * T / Q;
+    let phi_f = kt_q * (1e23f64 / 1e16).ln();
+    let phi_s = 4.05 + 0.56 + phi_f;
+    let st = s.surface_state(0.0, c_ox(), GATE_EV * Q, T).unwrap();
+    assert!(rel(st.flat_band_voltage, GATE_EV - phi_s) <= 1e-12);
+    // The identity V = V_fb + psi_s + V_ox holds at every bias.
+    for v in [-2.0, -0.5, 0.3, 1.0, 3.0] {
+        let st = s.surface_state(v, c_ox(), GATE_EV * Q, T).unwrap();
+        let sum = st.flat_band_voltage + st.surface_potential + st.dielectric_voltage;
+        assert!((sum - v).abs() <= 1e-12, "{v}: {sum}");
+    }
+}
+
+#[test]
+fn depletion_matches_the_analytic_depletion_approximation() {
+    // p-type, N_A = 1e23 m^-3 (1e17 cm^-3), 4 nm of eps_r = 3.9, V_fb = 0.
+    // Depletion approximation: V = psi + sqrt(2 eps_s q N psi) / C_ox. The
+    // charge sheet differs from it by terms of order kT/q in psi, so the
+    // agreement is 5 % in psi between 0.2 and 0.6 V (2 phi_F = 0.82 V).
+    let n = 1e23;
+    let s = silicon(Doping::P, n);
+    let eps_s = 11.7 * VACUUM_PERMITTIVITY.value();
+    let a = (2.0 * eps_s * Q * n).sqrt() / c_ox();
+    for psi_target in [0.2, 0.3, 0.4, 0.5, 0.6] {
+        let v = psi_target + a * f64::sqrt(psi_target);
+        let st = s.surface_state(v, c_ox(), flat_gate(&s), T).unwrap();
+        let err = (st.surface_potential - psi_target).abs() / psi_target;
+        assert!(
+            err <= 0.05,
+            "psi {psi_target}: got {} ({err})",
+            st.surface_potential
+        );
+    }
+}
+
+#[test]
+fn strong_inversion_pins_the_surface_potential() {
+    let s = silicon(Doping::P, 1e23);
+    let phi_f = BOLTZMANN.value() * T / Q * (1e23f64 / 1e16).ln();
+    let st = s.surface_state(5.0, c_ox(), flat_gate(&s), T).unwrap();
+    assert!(st.surface_potential > 2.0 * phi_f);
+    assert!(
+        st.surface_potential < 2.0 * phi_f + 0.3,
+        "{}",
+        st.surface_potential
+    );
+    // Most of the voltage is across the dielectric.
+    assert!(st.dielectric_voltage > 3.5);
+}
+
+#[test]
+fn n_type_is_the_mirror_image_of_p_type() {
+    let sp = silicon(Doping::P, 1e23);
+    let sn = silicon(Doping::N, 1e23);
+    for v in [0.4, 1.0, 2.5] {
+        let a = sp.surface_state(v, c_ox(), flat_gate(&sp), T).unwrap();
+        let b = sn.surface_state(-v, c_ox(), flat_gate(&sn), T).unwrap();
+        assert!(rel(a.surface_potential, -b.surface_potential) <= 1e-9);
+        assert!(rel(a.dielectric_voltage, -b.dielectric_voltage) <= 1e-9);
+    }
+}
+
+#[test]
+fn accumulation_field_exceeds_depletion_field_by_the_surface_potential() {
+    let s = silicon(Doping::P, 1e23);
+    let g = flat_gate(&s);
+    let v = 1.0;
+    let dep = s.surface_state(v, c_ox(), g, T).unwrap();
+    let acc = s.surface_state(-v, c_ox(), g, T).unwrap();
+    assert!(dep.surface_potential > 0.0 && acc.surface_potential < 0.0);
+    let (f_dep, f_acc) = (
+        dep.dielectric_voltage.abs() / T_OX,
+        acc.dielectric_voltage.abs() / T_OX,
+    );
+    assert!(f_acc > f_dep);
+    // |V_ox,acc| - |V_ox,dep| = psi_dep - |psi_acc| exactly.
+    let predicted = (dep.surface_potential - acc.surface_potential.abs()) / T_OX;
+    assert!(
+        rel(f_acc - f_dep, predicted) <= 1e-9,
+        "{} {predicted}",
+        f_acc - f_dep
+    );
+}
+
+#[test]
+fn rejects_bad_inputs() {
+    assert!(SemiconductorElectrode::new(
+        p(1.12 * Q, "J"),
+        p(4.05 * Q, "J"),
+        Doping::P,
+        p(1e15, DENSITY_UNIT), // below n_i
+        p(11.7, "1"),
+        p(1e16, DENSITY_UNIT),
+    )
+    .is_err());
+    let s = silicon(Doping::P, 1e23);
+    assert!(s.surface_state(f64::NAN, c_ox(), 4.1 * Q, T).is_err());
+    assert!(s.surface_state(1.0, 0.0, 4.1 * Q, T).is_err());
+    assert!(s.surface_state(1.0e3, c_ox(), 4.1 * Q, T).is_err());
+}
+
+// ---- in the stack -------------------------------------------------------
+
+fn layer() -> ConductionLayer {
+    ConductionLayer::from_ev(
+        Layer::new(T_OX, EPS_OX),
+        3.0,
+        Source::Assumed,
+        0.5,
+        Source::Assumed,
+    )
+    .unwrap()
+}
+
+fn base() -> StackIv {
+    let mechanisms: Vec<Box<dyn Conduction>> = vec![Box::new(
+        DirectTunnelling::new(p(5.0 * Q, "J"), p(M0, "kg")).unwrap(),
+    )];
+    StackIv::new(
+        vec![layer()],
+        lattice(2, 4),
+        mechanisms,
+        T,
+        SeriesCircuit::new(p(0.0, "ohm"), p(0.0, "S")).unwrap(),
+    )
+    .unwrap()
+}
+
+const FRESH: StackState<'static> = StackState {
+    defects: &[],
+    spot: None,
+};
+
+fn current(iv: &StackIv, v: f64) -> f64 {
+    iv.solve(&FRESH, Drive::Voltage(v)).unwrap().i_total
+}
+
+#[test]
+fn very_high_doping_reproduces_the_metal_result() {
+    // psi_s -> 0 as the doping grows, so the stack sees V - V_fb. The metal
+    // reference carries the same electrode offsets.
+    let s = silicon(Doping::P, 1e29);
+    let gate = p(GATE_EV * Q, "J");
+    let sem = base()
+        .with_semiconductor(s, SemiconductorSide::AtFarEnd, gate, gate)
+        .unwrap();
+    let off = (s.work_function(T) / Q - GATE_EV, 0.0);
+    let metal = base().with_electrodes(
+        ElectrodeOffsets::from_ev(0.0, Source::Assumed, off.0, Source::Assumed).unwrap(),
+    );
+    for v in [-3.0, -1.5, 1.5, 3.0] {
+        let st = sem.semiconductor_state(v).unwrap().unwrap();
+        assert!(
+            st.surface_potential.abs() < 1e-2,
+            "{}",
+            st.surface_potential
+        );
+        let (a, b) = (current(&sem, v), current(&metal, v));
+        assert!(rel(a, b) <= 5e-2, "{v}: {a} {b}");
+    }
+}
+
+#[test]
+fn no_semiconductor_means_no_state_and_zero_current_at_zero_bias() {
+    let iv = base();
+    assert!(iv.semiconductor_state(1.0).unwrap().is_none());
+    let sem = base()
+        .with_semiconductor(
+            silicon(Doping::P, 1e23),
+            SemiconductorSide::AtFarEnd,
+            p(GATE_EV * Q, "J"),
+            p(GATE_EV * Q, "J"),
+        )
+        .unwrap();
+    assert_eq!(current(&sem, 0.0), 0.0);
+}
+
+#[test]
+fn the_semiconductor_at_the_other_end_is_the_mirror_stack() {
+    let s = silicon(Doping::P, 1e23);
+    let gate = p(GATE_EV * Q, "J");
+    let a = base()
+        .with_semiconductor(s, SemiconductorSide::AtFarEnd, gate, gate)
+        .unwrap();
+    let b = base()
+        .with_semiconductor(s, SemiconductorSide::AtOrigin, gate, gate)
+        .unwrap();
+    for v in [2.0, 4.0] {
+        let (x, y) = (current(&a, v), current(&b, -v));
+        assert!(rel(x, -y) <= 1e-6, "{x} {y}");
+    }
+}
+
+/// Slope of `-ln(I / V^2)` against `1 / |V|`, as in `polarity_validation`.
+fn fn_slope(iv: &StackIv, v1: f64, v2: f64) -> f64 {
+    let y = |v: f64| (current(iv, v) / (v * v)).abs().ln();
+    -(y(v2) - y(v1)) / (1.0 / v2.abs() - 1.0 / v1.abs())
+}
+
+fn polarity_ratio(iv: &StackIv) -> f64 {
+    fn_slope(iv, 6.0, 9.0) / fn_slope(iv, -6.0, -9.0)
+}
+
+#[test]
+fn polarity_comparison_with_a_silicon_electrode_is_recorded() {
+    // The comparison of #443 / #460 on one 4 nm film, electrons only, with the
+    // gate at z = 0 and doped silicon at z = L. Positive V injects from the
+    // silicon, negative V from the gate. Printed for the validation note; the
+    // assertions pin what was observed (`docs/validation/polarity-stack-data.md`).
+    let gate = p(GATE_EV * Q, "J");
+    let mut out = Vec::new();
+    for (d, name) in [(Doping::P, "p"), (Doping::N, "n")] {
+        let sem = base()
+            .with_semiconductor(silicon(d, 1e23), SemiconductorSide::AtFarEnd, gate, gate)
+            .unwrap();
+        let r = polarity_ratio(&sem);
+        println!("{name}-type Si: slope ratio (silicon injecting / gate injecting) = {r}");
+        out.push(r);
+        assert!(r.is_finite() && r > 0.0);
+    }
+    // The metal-metal film is symmetric (ratio 1); the silicon electrode is not.
+    assert!(rel(polarity_ratio(&base()), 1.0) <= 1e-9);
+    assert!(out.iter().any(|r| (r - 1.0).abs() > 1e-3), "{out:?}");
+}
