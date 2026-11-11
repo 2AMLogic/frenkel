@@ -80,6 +80,7 @@ use crate::constants::BOLTZMANN;
 use crate::parameter::Parameter;
 
 pub mod hydrogen_release;
+pub mod injection_energy;
 pub mod one_over_e;
 pub mod power_law;
 pub mod thermochemical_e;
@@ -241,6 +242,11 @@ pub enum Quantity {
     CurrentDensity,
     /// Temperature, K ([`Drive::temperature`]).
     Temperature,
+    /// Carrier flux injected at the cathode, 1/(m² s) ([`Drive::injected_flux`]).
+    InjectedFlux,
+    /// Energy the injected carriers deliver at the layer's anode-side
+    /// interface, J ([`Drive::carrier_energy`]).
+    CarrierEnergy,
     /// Oxide thickness, m. Not a drive entry: a device property the papers
     /// state their validity in (note, section 2).
     OxideThickness,
@@ -255,6 +261,8 @@ impl Quantity {
             Self::Voltage => "V",
             Self::CurrentDensity => "A/m^2",
             Self::Temperature => "K",
+            Self::InjectedFlux => "1/(m^2 s)",
+            Self::CarrierEnergy => "J",
             Self::OxideThickness => "m",
         }
     }
@@ -267,6 +275,8 @@ impl Quantity {
             Self::Voltage => "V",
             Self::CurrentDensity => "J",
             Self::Temperature => "T",
+            Self::InjectedFlux => "Phi",
+            Self::CarrierEnergy => "E_c",
             Self::OxideThickness => "t_ox",
         }
     }
@@ -277,6 +287,8 @@ impl Quantity {
             Self::Voltage => "voltage",
             Self::CurrentDensity => "current density",
             Self::Temperature => "temperature",
+            Self::InjectedFlux => "injected flux",
+            Self::CarrierEnergy => "carrier energy",
             Self::OxideThickness => "oxide thickness",
         }
     }
@@ -315,6 +327,14 @@ pub struct Drive {
     /// Temperature, K. Every law reads it (the Arrhenius and `1/kT` factors
     /// of section 2), so it is not optional.
     pub temperature: f64,
+    /// Carriers injected at the cathode per unit area and time, 1/(m² s),
+    /// from the conduction solve (the polarity-dependent drive of
+    /// [`injection_energy`]; see `docs/design/m2-kinetics.md`, section 6).
+    /// `None` for every law that reads `|V|` and `|E|` only.
+    pub injected_flux: Option<f64>,
+    /// Energy the injected carriers deliver at the anode-side interface of
+    /// the cell's layer, J, from the conduction solve. `None` as above.
+    pub carrier_energy: Option<f64>,
 }
 
 impl Drive {
@@ -326,7 +346,23 @@ impl Drive {
             voltage: None,
             current_density: None,
             temperature,
+            injected_flux: None,
+            carrier_energy: None,
         }
+    }
+
+    /// Sets the carrier flux injected at the cathode, 1/(m² s).
+    #[must_use]
+    pub const fn with_injected_flux(mut self, injected_flux: f64) -> Self {
+        self.injected_flux = Some(injected_flux);
+        self
+    }
+
+    /// Sets the energy delivered at the anode-side interface, J.
+    #[must_use]
+    pub const fn with_carrier_energy(mut self, carrier_energy: f64) -> Self {
+        self.carrier_energy = Some(carrier_energy);
+        self
     }
 
     /// Sets the local field, V/m.
@@ -359,6 +395,8 @@ impl Drive {
             Quantity::Voltage => self.voltage,
             Quantity::CurrentDensity => self.current_density,
             Quantity::Temperature => Some(self.temperature),
+            Quantity::InjectedFlux => self.injected_flux,
+            Quantity::CarrierEnergy => self.carrier_energy,
             Quantity::OxideThickness => None,
         }
     }
@@ -378,6 +416,9 @@ pub enum DriveKind {
     FieldAndCurrent,
     /// The voltage and the current density (hydrogen release).
     VoltageAndCurrent,
+    /// The injected flux and the delivered carrier energy, both from the
+    /// conduction solve ([`injection_energy`]).
+    FluxAndEnergy,
 }
 
 impl DriveKind {
@@ -389,6 +430,7 @@ impl DriveKind {
             Self::Voltage => &[Quantity::Voltage],
             Self::FieldAndCurrent => &[Quantity::Field, Quantity::CurrentDensity],
             Self::VoltageAndCurrent => &[Quantity::Voltage, Quantity::CurrentDensity],
+            Self::FluxAndEnergy => &[Quantity::InjectedFlux, Quantity::CarrierEnergy],
         }
     }
 
@@ -505,6 +547,10 @@ pub struct Validity {
     pub current_density: Bounds,
     /// Temperature, K.
     pub temperature: Bounds,
+    /// Injected carrier flux, 1/(m² s).
+    pub injected_flux: Bounds,
+    /// Delivered carrier energy, J.
+    pub carrier_energy: Bounds,
     /// Oxide thickness, m. Most of the M2 papers state a thickness range
     /// (note, section 2; McPherson and Mogul 1998 do not); it is checked
     /// with [`Validity::check_thickness`].
@@ -518,6 +564,8 @@ impl Validity {
         voltage: Bounds::UNBOUNDED,
         current_density: Bounds::UNBOUNDED,
         temperature: Bounds::UNBOUNDED,
+        injected_flux: Bounds::UNBOUNDED,
+        carrier_energy: Bounds::UNBOUNDED,
         oxide_thickness: Bounds::UNBOUNDED,
     };
 
@@ -529,6 +577,8 @@ impl Validity {
             Quantity::Voltage => self.voltage,
             Quantity::CurrentDensity => self.current_density,
             Quantity::Temperature => self.temperature,
+            Quantity::InjectedFlux => self.injected_flux,
+            Quantity::CarrierEnergy => self.carrier_energy,
             Quantity::OxideThickness => self.oxide_thickness,
         }
     }
@@ -547,6 +597,8 @@ impl Validity {
             Quantity::Voltage,
             Quantity::CurrentDensity,
             Quantity::Temperature,
+            Quantity::InjectedFlux,
+            Quantity::CarrierEnergy,
         ]
         .into_iter()
         .filter_map(|quantity| {

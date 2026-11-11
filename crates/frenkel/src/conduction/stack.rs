@@ -193,6 +193,7 @@ use std::fmt;
 
 use rayon::prelude::*;
 
+use crate::conduction::injection::Cathode;
 use crate::conduction::qpc::{
     ohmic_current, BranchThreshold, QpcError, QuantumPointContact, SpotBranch,
 };
@@ -200,6 +201,7 @@ use crate::conduction::{
     check_temperature, ColumnDefect, Conduction, ConductionError, ConductionLayer,
     ElectrodeOffsets, PotentialProfile,
 };
+use crate::constants::ELEMENTARY_CHARGE;
 use crate::fields::{solve_stack_uncharged, FieldError, Layer};
 use crate::lattice::{Lattice, INTEGER_TOLERANCE};
 use crate::numerics::{bisect_rel, RootError};
@@ -531,6 +533,38 @@ pub struct IvPoint {
     pub branch: Option<SpotBranch>,
 }
 
+/// What a polarity-dependent generation law reads from the conduction solve,
+/// at one stack voltage (issue #444; design note `docs/design/m2-kinetics.md`,
+/// section 6).
+///
+/// Ballistic transport is assumed, as in the source of the law (Suñé and Wu
+/// 2004, p. 087601-2): a carrier injected at the cathode Fermi level `E_F,c`
+/// keeps its total energy, so its kinetic energy above the conduction-band
+/// edge `U(z)` is `E_F,c − U(z)`.
+///
+/// - `flux` is the injected carrier flux at the cathode, `|I_columns| / (q A)`
+///   in 1/(m² s), with `A` the lateral area of the lattice and `I_columns`
+///   the current of the intact columns ([`IvPoint::i_columns`]); the cathode
+///   is the electrode at lower potential ([`crate::conduction`], "Coordinate
+///   and sign convention"). The spot and `G_P` are not injected flux.
+/// - `layer_energy[k]` is the energy, in J, delivered at the anode-side
+///   interface of layer `k` (layer 0 is at the `z = 0` electrode, as for
+///   [`cell_column_defect`]): `q|V_c|` for the layer that touches the anode
+///   (the `E_max` of the source), and for an internal interface the energy
+///   above the band edge of the layer the carriers enter, `E_F,c − U`,
+///   floored at 0 (a carrier below that band edge delivers nothing). The use
+///   of an internal interface for the layer behind it is an extension of the
+///   source's single-oxide picture and is `unverified`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Injection {
+    /// The stack voltage, V.
+    pub v_c: f64,
+    /// Carrier flux injected at the cathode, 1/(m² s).
+    pub flux: f64,
+    /// Delivered energy per layer, J, in layer order.
+    pub layer_energy: Vec<f64>,
+}
+
 /// The M1 bridge: the column `(ix, iy)` and the [`ColumnDefect`] of cell
 /// `cell`, `z = (k + 1/2) a0` with `k` the cell's layer.
 ///
@@ -728,6 +762,61 @@ impl StackIv {
         })
     }
 
+    /// The potential profile of the stack at stack voltage `v_c`.
+    fn profile(&self, v_c: f64) -> Result<PotentialProfile, StackError> {
+        let sol = solve_stack_uncharged(&self.geometry, v_c)?;
+        Ok(match &self.electrodes {
+            Some(e) => PotentialProfile::with_electrodes(&self.layers, &sol, e)?,
+            None => PotentialProfile::new(&self.layers, &sol)?,
+        })
+    }
+
+    /// What the conduction solve delivers to a generation law at stack
+    /// voltage `v_c` for `state`: the carrier flux injected at the cathode and
+    /// the energy the carriers deliver at the anode-side interface of each
+    /// layer (see [`Injection`]). `v_c = 0` gives zero flux and zero energies.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::InvalidVoltage`] for a non-finite `v_c`, an invalid
+    /// state, and any model error, unchanged (see [`Self::at_stack_voltage`]).
+    pub fn injection(&self, state: &StackState<'_>, v_c: f64) -> Result<Injection, StackError> {
+        let point = self.at_stack_voltage(state, v_c)?;
+        let n = self.layers.len();
+        let mut inj = Injection {
+            v_c,
+            flux: 0.0,
+            layer_energy: vec![0.0; n],
+        };
+        if v_c == 0.0 {
+            return Ok(inj);
+        }
+        let profile = self.profile(v_c)?;
+        let Some(cathode) = Cathode::of(&profile) else {
+            return Ok(inj);
+        };
+        let (nx, ny, _) = self.lattice.dims();
+        let a0 = self.lattice.a0().value();
+        let area = a0 * a0 * f64::from(nx) * f64::from(ny);
+        inj.flux = point.i_columns.abs() / (ELEMENTARY_CHARGE.value() * area);
+        let segs = profile.segments();
+        for (k, e) in inj.layer_energy.iter_mut().enumerate() {
+            // The layer behind the anode-side interface of layer `k`, or the
+            // anode electrode itself, where the carriers have `q|V|` above its
+            // Fermi level (Suñé and Wu 2004, `E_max`).
+            let downstream = if cathode.at_far_end {
+                k.checked_sub(1).map(|j| segs[j].u_end)
+            } else {
+                segs.get(k + 1).map(|s| s.u_start)
+            };
+            *e = match downstream {
+                None => cathode.bias_energy,
+                Some(u) => (cathode.fermi_level - u).max(0.0),
+            };
+        }
+        Ok(inj)
+    }
+
     /// `Σ_mechanisms J` of one column, in A/m^2 (non-negative magnitudes).
     fn column_density(
         &self,
@@ -758,11 +847,7 @@ impl StackIv {
         let i_columns = if self.mechanisms.is_empty() {
             0.0
         } else {
-            let sol = solve_stack_uncharged(&self.geometry, v_c)?;
-            let profile = match &self.electrodes {
-                Some(e) => PotentialProfile::with_electrodes(&self.layers, &sol, e)?,
-                None => PotentialProfile::new(&self.layers, &sol)?,
-            };
+            let profile = self.profile(v_c)?;
             let j_clean = if prep.clean > 0 {
                 self.column_density(&profile, &[])?
             } else {

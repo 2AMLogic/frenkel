@@ -951,10 +951,48 @@ what each source says about it, checked 2026-11-06.
 - *Hydrogen release (2.4).* See section 2.4: `|V|` equals the electron energy
   only for the accumulation polarity. Not re-derived here.
 
-No law was found to be polarity-dependent in its source, so no issue is filed to
-carry the sign through `Drive`. The only law with a recorded polarity
-restriction is 2.4, and it is already stated there. No number was taken, so
-`docs/data-provenance.md` changes no row. The `assumed` note in
+**One polarity-dependent law (#444).** The paragraph above is about the laws
+that read `|V|` and `|E|`. None of their sources makes the rate depend on the
+sign, so they stay `|V|`-only and `assumed` symmetric; carrying the sign
+through `Drive` into them was rejected (no source to cite). The one law that is
+polarity-dependent is `frenkel::kinetics::injection_energy::InjectionEnergy`.
+It is the hydrogen-release law of 2.4 (Suñé and Wu 2004, [read]) with its two
+drives taken from the conduction solve instead of from `|V|`: the carrier flux
+`Φ` injected at the cathode and the energy `E_c` delivered at the anode-side
+interface of the layer. The rate is computed by `HydrogenRelease` itself
+(`E_c / q` as its voltage, `q Φ` as its current density), so `ζ(E_max)` has one
+implementation, and every constant is that law's (no new row of numbers).
+
+- *Where the quantities come from.* `StackIv::injection`
+  (`conduction/stack.rs`) returns `Injection { flux, layer_energy }` at a stack
+  voltage. `flux = |I_columns| / (q A)` is the intact-column current of the
+  solve, so the cathode and its barrier (and `ElectrodeOffsets`, #441) set it
+  and it differs between the signs for an asymmetric stack. Transport is
+  ballistic, as in the source: a carrier injected at the cathode Fermi level
+  `E_F,c` has kinetic energy `E_F,c − U(z)` above the band edge. The layer
+  touching the anode gets `q|V_c|` (the paper's `E_max`); an internal interface
+  gives the energy above the band edge of the layer the carriers enter,
+  floored at 0. For `V > 0` the cathode is the `z = L` electrode and layer 0
+  touches the anode; for `V < 0` the roles swap (`conduction` module docs).
+- *Route.* `Drive` gained `injected_flux` and `carrier_energy`,
+  `DriveKind::FluxAndEnergy` names them, and `Stack::with_injection(flux,
+  energies)` sets them per layer. The law is one more `GenerationRate`
+  implementor passed in `Stack::new`'s per-layer `laws` (#438). Choice: the
+  drive carries the values; the law does not read the solve result itself,
+  so the integrator and `DriveKind::check` are unchanged.
+- *Symmetry.* One layer with equal electrodes gives the same flux and energy
+  for `+V` and `−V` (tested). Every other law is untouched: the new `Drive`
+  entries are `None` unless `with_injection` is called.
+- *Unverified.* Using the delivered energy at an **internal** interface as the
+  drive of the layer behind it, and ballistic transport through a multilayer
+  stack, are this note's extensions of a single-oxide paper. Vogel et al.
+  (2000), DiMaria (1999) and Brewer et al. (2004) were supplied with the issue
+  and not read; nothing is taken from them. Their use is marked `unverified`
+  in the law's doc comment. Magnitudes use the assumed reference values of 2.4.
+
+No number was taken for this law, so `docs/data-provenance.md` gains a row
+that says the parameters are `HydrogenRelease`'s and the law is polarity-
+dependent; the other laws remain `|V|`-only (`assumed`). The `assumed` note in
 `crates/frenkel/src/stress/schedule.rs` (#61) says that the check was made on
 2026-11-06, found no polarity statement for the power law, and (after #96 read
 the full text) none for the E model either.

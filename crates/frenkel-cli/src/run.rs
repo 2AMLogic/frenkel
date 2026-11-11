@@ -1118,6 +1118,9 @@ fn stack_error(e: &StackError) -> CliError {
         StackError::LawCount { laws, layers } => {
             format!("[stack_mc]: {laws} rate laws for {layers} layers")
         }
+        StackError::InjectionCount { energies, layers } => {
+            format!("[stack_mc]: {energies} carrier energies for {layers} layers")
+        }
     })
 }
 

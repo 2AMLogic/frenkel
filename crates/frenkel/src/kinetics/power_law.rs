@@ -137,6 +137,8 @@ pub const VALIDITY: Validity = Validity {
     voltage: Bounds::new(Some(1.9), Some(6.0)),
     current_density: Bounds::UNBOUNDED,
     temperature: Bounds::new(Some(303.15), Some(473.15)),
+    injected_flux: Bounds::UNBOUNDED,
+    carrier_energy: Bounds::UNBOUNDED,
     oxide_thickness: Bounds::new(Some(1.2e-9), Some(5.0e-9)),
 };
 
