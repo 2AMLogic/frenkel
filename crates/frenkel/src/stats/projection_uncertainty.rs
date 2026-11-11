@@ -215,15 +215,6 @@ pub fn project_with_uncertainty(
     Ok(UncertainProjection { projection, laws })
 }
 
-fn law_name(law: Law) -> &'static str {
-    match law {
-        Law::ThermochemicalE => "E model",
-        Law::OneOverE => "1/E",
-        Law::PowerLaw => "power law",
-        Law::HydrogenRelease => "hydrogen release",
-    }
-}
-
 fn scale_symbol(s: Scale) -> &'static str {
     match s {
         Scale::Linear => "dln y/dx",
@@ -243,7 +234,7 @@ pub fn render_uncertainty(u: &UncertainProjection) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "Parameter uncertainty ({INDEPENDENCE}).");
     for l in &u.laws {
-        let _ = writeln!(s, "{}: life {:.4e}", law_name(l.law), l.life);
+        let _ = writeln!(s, "{}: life {:.4e}", l.law.heading(), l.life);
         let _ = writeln!(s, "  fit interval (sampling): {}", pair(&l.fit_interval));
         match &l.parameter_interval {
             Some(p) => {

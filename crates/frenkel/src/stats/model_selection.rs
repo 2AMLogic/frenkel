@@ -864,15 +864,6 @@ pub fn run_study(replicates: u32) -> Vec<CellResult> {
     cells().iter().map(|c| run_cell(c, replicates)).collect()
 }
 
-fn law_name(law: Law) -> &'static str {
-    match law {
-        Law::ThermochemicalE => "E model",
-        Law::OneOverE => "1/E",
-        Law::PowerLaw => "power law",
-        Law::HydrogenRelease => "hydrogen release",
-    }
-}
-
 /// Which criterion a table lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Criterion {
@@ -899,7 +890,7 @@ pub fn render_table(results: &[CellResult], criterion: Criterion) -> String {
         let _ = writeln!(
             s,
             "| {} | {} | {} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {:.3} | {} |",
-            law_name(r.cell.law),
+            r.cell.law.heading(),
             r.cell.ratio,
             r.cell.n,
             f(p.hit),
@@ -931,7 +922,7 @@ pub fn render_regimes(results: &[CellResult]) -> String {
     s.push('\n');
     for &law in &Law::ALL {
         for &ratio in &RATIOS {
-            let _ = write!(s, "| {} | {} |", law_name(law), ratio);
+            let _ = write!(s, "| {} | {} |", law.heading(), ratio);
             for &n in &SIZES {
                 let r = results
                     .iter()

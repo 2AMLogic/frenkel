@@ -559,15 +559,6 @@ fn statement(laws: &[LawProjection]) -> Statement {
     }
 }
 
-fn law_name(law: Law) -> &'static str {
-    match law {
-        Law::ThermochemicalE => "E model",
-        Law::OneOverE => "1/E",
-        Law::PowerLaw => "power law",
-        Law::HydrogenRelease => "hydrogen release",
-    }
-}
-
 fn max_voltage_text(m: MaxVoltage) -> String {
     match m {
         MaxVoltage::Limit(v) => format!("{v:.3} V"),
@@ -597,7 +588,7 @@ pub fn render_projection(p: &Projection, target: &Target) -> String {
                 "Projected life at F = {}: {life:.4e} ({}), candidate laws span {low:.4e} to {high:.4e} \
                  (ratio {:.2}, within the factor {SPREAD_FACTOR}).",
                 target.fraction,
-                law_name(*law),
+                law.heading(),
                 high / low,
             );
         }
@@ -609,7 +600,7 @@ pub fn render_projection(p: &Projection, target: &Target) -> String {
                 target.fraction,
             );
             for (law, life) in lives {
-                let _ = writeln!(s, "  {}: {life:.4e}", law_name(*law));
+                let _ = writeln!(s, "  {}: {life:.4e}", law.heading());
             }
         }
     }
@@ -624,7 +615,7 @@ pub fn render_projection(p: &Projection, target: &Target) -> String {
         let _ = writeln!(
             s,
             "| {} | {:.2} | {} | {:.4e} | {:.4e} to {:.4e} | {} |",
-            law_name(l.law),
+            l.law.heading(),
             l.delta_aic,
             if l.candidate { "candidate" } else { "rejected" },
             l.life,
@@ -806,7 +797,7 @@ pub fn render_table(results: &[CoverageResult]) -> String {
         let _ = writeln!(
             s,
             "| {} | {} | {} | {:.1} | {:.3} | {} | {} | {} |",
-            law_name(r.cell.law),
+            r.cell.law.heading(),
             r.cell.ratio,
             r.cell.n,
             r.mean_failures(),
