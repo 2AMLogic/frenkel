@@ -87,7 +87,9 @@ issue's): same direction, same order of magnitude, no tuning.
 magnitude is near 1 where the thesis has about 5. No parameter was changed
 afterwards. `casperson_polarity_ratios_are_not_reproduced` pins this.
 
-What was checked about the cause, and what was not:
+What was checked about the cause, and what was not (the two untested
+explanations below are repeated in the section "Repeat under the two open
+explanations", #460):
 
 - The sign convention is right: a single 4 nm layer with a taller barrier at
   the `z = 0` electrode carries *less* current when that electrode injects
@@ -154,9 +156,61 @@ is unit-free. All stack numbers are `Source::Assumed`.
 The use of an interface energy for the layer behind it remains `unverified`
 (`docs/design/m2-kinetics.md`, section 6).
 
+## Repeat under the two open explanations (#460)
+
+Status: written for issue #460. Test:
+`casperson_ratios_under_convention_and_asymmetry_placement`. Same stacks,
+bias window (5.5 to 8.8 V), mass, permittivities and pass rule as above; the
+variants and their sizes were fixed before the run and nothing was tuned.
+
+- **(a) Convention.** The bias that acts on the stack is `V_eff = V + V_fb`,
+  `V_fb = (at_origin - at_far_end) / q` (the built-in potential has the form
+  of an applied bias of `V_fb` in `PotentialProfile`). The corrected slope is
+  fitted against `V_eff` over 5.5 to 8.8 V, each point solved at
+  `V = V_eff - V_fb`. The applied slope is the #443 one.
+- **(b) Placement.** Electrode offsets zero; the Al2O3 layer split into two
+  halves of equal thickness with barriers `2.8 + d/2` (Al side) and
+  `2.8 - d/2` eV, d = 0.4, 0.8, 1.6 eV, so the mean is the Table 2.1 value.
+  The fitted 6.8 / 5.2 eV of Fig. 4.9 stay out. With no electrode offset
+  `V_fb = 0`, so the two conventions coincide for (b).
+
+Model Al / Si slope ratio (published: 5.2 Si3N4 stack, 5.4 HfO2 stack):
+
+| Stack | Offset / d (eV) | (a) offsets, applied bias | (a) offsets, corrected bias | (b) in-layer |
+|---|---|---|---|---|
+| Si3N4 | 0.4 | 0.97 | 0.75 | 1.16 |
+| Si3N4 | 0.8 | 0.89 | 0.60 | 1.25 |
+| Si3N4 | 1.6 | 0.78 | 0.36 | 1.13 |
+| HfO2 | 0.4 | 0.93 | 0.79 | 1.08 |
+| HfO2 | 0.8 | 0.88 | 0.62 | 1.12 |
+| HfO2 | 1.6 | 0.77 | 0.37 | 1.08 |
+
+Findings:
+
+1. **The convention is not the explanation.** Correcting for the flat-band
+   shift moves the ratio *further* below 1 (0.36 to 0.79), not toward 5. The
+   two conventions differ, as expected, but both have the wrong direction.
+2. **Placing the asymmetry inside the Al2O3 layer restores the direction**
+   (ratio 1.08 to 1.25, above 1 in all six cases). It does not restore the
+   magnitude: the excess over 1 is 0.08 to 0.25 where the thesis has 4.2 to
+   4.4. Read literally the pass rule (same direction, same order of
+   magnitude) is met, since 1.25 is within a factor 10 of 5.2; read as
+   "reproduces the size of the effect" it is not, and it is recorded here as
+   direction restored, magnitude not. The ratio does not grow with d
+   (it peaks at 0.8 eV), so a larger asymmetry in this model would not close
+   the gap either.
+3. **What is not settled.** Neither variant tests whether the thesis's `E_o`
+   reflects the barrier alone, as it states ("directly proportional to the
+   barrier height", p. 85), where the model's slope also depends on the
+   thickness and mass of every layer. Whether another input (mass per layer,
+   the Al-side interface) would close the magnitude was not tried, since that
+   is fitting.
+
+`casperson_polarity_ratios_are_not_reproduced` is kept: it still pins the
+electrode-offset result, which is unchanged.
+
 ## Follow-up
 
-Settle the slope convention (applied bias against bias corrected for the
-flat-band shift) and put the barrier asymmetry inside the Al2O3 layer as the
-thesis does, then repeat the comparison with the same pass rule. Hole
-conduction is needed before Verma's observation can be compared.
+Hole conduction is needed before Verma's observation can be compared. The
+magnitude gap of finding 2 is open; a model change (a per-layer interface
+offset) would be a new issue, not part of this one.

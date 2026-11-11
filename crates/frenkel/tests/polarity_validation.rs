@@ -274,3 +274,87 @@ fn casperson_polarity_ratios_are_not_reproduced() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Repeat of the Casperson comparison under the two open explanations (#460).
+//
+// (a) Slope convention. `V_fb = (at_origin - at_far_end) / q` is the
+//     flat-band shift of `ElectrodeOffsets`, so the bias that acts on the
+//     stack is `V_eff = V + V_fb` (the built-in potential energy of
+//     `PotentialProfile` has the form of an applied bias of `V_fb`). The
+//     "corrected" slope is fitted against `V_eff` over the same 5.5 to 8.8 V
+//     window, i.e. each point is solved at `V = V_eff - V_fb`; the "applied"
+//     slope is the one of the test above (fitted against `V`).
+// (b) Where the asymmetry sits. Electrode offsets are zero and the Al2O3
+//     layer is split into two halves of equal thickness whose barriers differ:
+//     the half at the Al gate (`z = 0`) is `2.8 + d / 2` eV and the other
+//     `2.8 - d / 2` eV, d in {0.4, 0.8, 1.6} eV, so the mean is the Table 2.1
+//     value. The fitted 6.8 / 5.2 eV of Fig. 4.9 are not used (their
+//     polarity difference is what is being explained). With `V_fb = 0` the
+//     two conventions coincide, and only one slope is computed.
+// Inputs, windows and the pass rule are those of the test above and were
+// fixed before the run; nothing is tuned.
+// ---------------------------------------------------------------------------
+
+/// Slope of `-ln(I / V_eff^2)` against `1 / |V_eff|` between `|V_eff|` of `v1`
+/// and `v2`, the stack being driven at `V = V_eff - v_fb`.
+fn fn_slope_eff(iv: &StackIv, v_fb: f64, v1: f64, v2: f64) -> f64 {
+    let y = |v_eff: f64| (current(iv, v_eff - v_fb) / (v_eff * v_eff)).abs().ln();
+    -(y(v2) - y(v1)) / (1.0 / v2.abs() - 1.0 / v1.abs())
+}
+
+/// Al-injection slope over Si-injection slope, fitted against `V_eff`.
+fn al_over_si_corrected(iv: &StackIv, v_fb: f64) -> f64 {
+    fn_slope_eff(iv, v_fb, -5.5, -8.8) / fn_slope_eff(iv, v_fb, 5.5, 8.8)
+}
+
+/// The Casperson stacks with the Al2O3 layer split in two (see above).
+fn split_al2o3(nm: f64, outer: (f64, f64), d: f64) -> Vec<ConductionLayer> {
+    let (eps, phi) = outer;
+    vec![
+        layer(nm, eps, phi, 0.3),
+        layer(nm / 2.0, 9.0, 2.8 + d / 2.0, 0.3),
+        layer(nm / 2.0, 9.0, 2.8 - d / 2.0, 0.3),
+        layer(nm, eps, phi, 0.3),
+    ]
+}
+
+/// The 2x2 result, as measured (see the validation note), pinned: the
+/// electrode offsets give a ratio below 1 under either convention, and the
+/// corrected-bias convention is further from the thesis than the applied one;
+/// the in-layer asymmetry gives the published direction (above 1) but a ratio
+/// of 1.08 to 1.25, far below the published 5.2 and 5.4. If this fails, update
+/// the note rather than loosening the bounds.
+#[test]
+fn casperson_ratios_under_convention_and_asymmetry_placement() {
+    let stacks = [
+        ("Si3N4/Al2O3/Si3N4", 4.0, (7.6, 2.4), SI3N4_STACK_RATIO),
+        ("HfO2/Al2O3/HfO2", 6.0, (40.0, 1.5), HFO2_STACK_RATIO),
+    ];
+    for (name, nm, outer, published) in stacks {
+        for x in [0.4, 0.8, 1.6] {
+            // Offsets at the electrode, both conventions.
+            let layers = casperson_stack(nm, [(outer.0, outer.1), (9.0, 2.8), (outer.0, outer.1)]);
+            let iv = stack(layers).with_electrodes(
+                ElectrodeOffsets::from_ev(x, Source::Assumed, 0.0, Source::Assumed).unwrap(),
+            );
+            let applied = 1.0 / si_over_al_slope(&iv);
+            let corrected = al_over_si_corrected(&iv, x);
+            // Asymmetry inside the Al2O3 layer; no offsets, V_fb = 0.
+            let inner = stack(split_al2o3(nm, outer, x));
+            let in_layer = al_over_si_corrected(&inner, 0.0);
+            println!(
+                "{name} x={x}: electrode/applied {applied:.3}, electrode/corrected \
+                 {corrected:.3}, in-layer {in_layer:.3} (published {published:.1})"
+            );
+            for r in [applied, corrected, in_layer] {
+                assert!(r.is_finite() && r > 0.0, "{name} {x} eV: {r}");
+            }
+            assert!(corrected < applied && applied < 1.0, "{name} {x} eV");
+            assert!(
+                in_layer > 1.0 && in_layer < 0.5 * published,
+                "{name} {x} eV: in-layer {in_layer}, published {published}"
+            );
+        }
+    }
+}
