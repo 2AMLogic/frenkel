@@ -24,8 +24,9 @@ trap of depth 1 eV at mid-thickness, attempt frequency 1e13 1/s, cell 1 nm.
 
 ## Comparison with Casperson's Fig. 2.4
 
-The thesis was not read in this session and no copy is in `docs/literature/`;
-no value from the figure entered the tree. The check is therefore limited to
+The thesis was not read: a bounded search found the Caltech record but its
+full text was unreachable (see `docs/literature/m4-graded-barriers.md` for the
+sources tried and the outcome). No value from the figure entered the tree. The check is therefore limited to
 ordering, as the acceptance criterion allows. The figure's ratios (about 1e12,
 1e15, 1e16, 1e17) are not reproduced and cannot be tested here, since the stack
 parameters of the figure are unknown.
@@ -55,7 +56,8 @@ four stacks and leaves the three-layer one unchanged. At 2 V the trap current
 exceeds the ideal one in the square and graded stacks (8e-9 against 3e-12 A/m^2,
 6e-5 against 3e-5), which flattens J(V). That is qualitatively the loss of
 steepening that Casperson 2004 (p. 89) and Verma 2010 (pp. 56-57) report; those
-pages were not read, so the agreement is of direction only.
+pages were not read (same recorded search, `docs/literature/m4-graded-barriers.md`),
+so the agreement is of direction only.
 
 Caveat: the trap current falls between 3 V and 4 V for every stack (for example
 square, 1.3e-1 to 3.7e-2 A/m^2). That is the net-current occupation factor of
