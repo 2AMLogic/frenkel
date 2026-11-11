@@ -36,14 +36,17 @@
 //!
 //! # Validity
 //!
-//! The paper's limits carry over: energies of 1.9 to 3.5 eV, the ballistic
-//! flux range, 140 °C only. Outside them [`crate::kinetics::Validity::check`]
-//! reports the drive.
+//! The paper's limits carry over: energies of 1.9 to 6.5 eV (the power law up
+//! to 3.5 eV, the tabulated yield of Fig. 2 above), the ballistic flux range,
+//! 140 °C only. Outside them [`crate::kinetics::Validity::check`] reports the
+//! drive. [`GenerationRate::yield_branch`] reports the branch of the yield for
+//! the layer's own delivered energy, so a stack reports it per layer.
 
 use crate::constants::ELEMENTARY_CHARGE;
 use crate::kinetics::hydrogen_release::HydrogenRelease;
 use crate::kinetics::{
     Bounds, Drive, DriveKind, GenerationRate, NamedParameter, TemperatureScaling, Validity,
+    YieldBranch,
 };
 
 /// The polarity-dependent law; see the module documentation.
@@ -108,6 +111,13 @@ impl GenerationRate for InjectionEnergy {
         self.base.parameters()
     }
 
+    /// The branch of `ζ(E_max)` at the delivered energy `E_c / q` of this
+    /// layer's drive; `None` if the energy is unset.
+    fn yield_branch(&self, drive: &Drive) -> Option<YieldBranch> {
+        let q = ELEMENTARY_CHARGE.value();
+        drive.carrier_energy.map(|e| self.base.branch_at(e / q))
+    }
+
     /// The limits of [`HydrogenRelease`] restated in this law's drives
     /// (`E_c = q V`, `Φ = J / q`).
     fn validity(&self) -> Validity {
@@ -165,6 +175,26 @@ mod tests {
             .with_injected_flux(1.0e19);
         let out = law.validity().check(&d);
         assert!(out.iter().any(|o| o.quantity == Quantity::CarrierEnergy));
+    }
+
+    // Each layer of a stack has its own delivered energy, so its own branch.
+    #[test]
+    fn branch_is_reported_per_layer_energy() {
+        let q = ELEMENTARY_CHARGE.value();
+        let law = InjectionEnergy::new();
+        let at = |ev: f64| law.yield_branch(&Drive::new(T).with_carrier_energy(ev * q));
+        assert_eq!(at(2.5), Some(YieldBranch::PowerLaw));
+        assert_eq!(at(3.4), Some(YieldBranch::PowerLaw));
+        assert_eq!(at(4.5), Some(YieldBranch::TabulatedHighEnergy));
+        assert_eq!(law.yield_branch(&Drive::new(T)), None);
+        // 5 eV is now inside the range; 7 eV is not.
+        let d = |ev: f64| {
+            Drive::new(T)
+                .with_carrier_energy(ev * q)
+                .with_injected_flux(1.0e22)
+        };
+        assert!(law.validity().check(&d(5.0)).is_empty());
+        assert!(!law.validity().check(&d(7.0)).is_empty());
     }
 
     #[test]

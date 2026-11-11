@@ -759,6 +759,36 @@ pub trait GenerationRate: Send + Sync {
     /// The range in which the source paper validated the law (note,
     /// sections 4 and 7).
     fn validity(&self) -> Validity;
+
+    /// Which branch of its yield the law uses at `drive`, for a law whose
+    /// yield has more than one (hydrogen release: power law below 3.5 eV,
+    /// table above). Reported next to [`GenerationRate::validity`] so a
+    /// caller that checks the range also sees the branch; evaluate it per
+    /// layer in a stack, with that layer's drive. `None` (the default) for a
+    /// law with one form, and for a drive that lacks the quantity the yield
+    /// reads.
+    fn yield_branch(&self, _drive: &Drive) -> Option<YieldBranch> {
+        None
+    }
+}
+
+/// The branch of a piecewise yield used at one drive; see
+/// [`GenerationRate::yield_branch`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum YieldBranch {
+    /// The fitted power law of the low-energy region.
+    PowerLaw,
+    /// The tabulated high-energy yield, read from the source figure.
+    TabulatedHighEnergy,
+}
+
+impl fmt::Display for YieldBranch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::PowerLaw => "power law",
+            Self::TabulatedHighEnergy => "tabulated high-energy yield",
+        })
+    }
 }
 
 /// A rate-law parameter that the law cannot use, as reported by the
