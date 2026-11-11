@@ -37,7 +37,26 @@ offset (3.0 eV) is illustrative; only the fall from 0.8 V is compared
 within the reading error (0.03 eV). The `16π` default falls short by about a
 third. The figure's curve also includes the field solution of Brewer et al.
 (their own dielectric constant, not stated), so agreement of the `8π` form
-may in part be compensation. The default is **not changed** here: it is the
-classical value, and the choice between the classical energy and the
-published form is a modelling decision left to #440. The ε_opt halving
-reproduces the `8π` form without code.
+may in part be compensation. The default is **not changed** (decided in #458, see below).
+
+## Decision (#458): keep `16π`
+
+The engine's default stays `16π`, for three reasons.
+
+1. The `16π` form is the energy of the physical image problem. Its single-plane
+   limit `−e²/(16πεx)` is the method-of-images result, and with it the 1.15
+   form agrees with the exact image series to 15 % over `0.1 s ≤ x ≤ 0.9 s`.
+   The `8π` form is a factor 2 above that series everywhere, so it overstates
+   the image energy of the stated problem. The check is the single-plane limit
+   of Simmons Eq. 31 against the exact series, above; it needs no figure.
+2. The better fit of `8π` to Brewer Fig. 3 is not independent evidence. The
+   figure is read by eye (about ±0.02 eV) and includes Brewer's own field
+   solution and dielectric constant, which are not stated, so a factor 2 in the
+   image term can be offset by other differences. Choosing the prefactor to
+   match a figure would be tuning (#458 acceptance criterion).
+3. The `8π` form stays reachable without code, by halving `ε_opt`; the 2 V and
+   3 V falls of 0.197 and 0.290 eV in the table above are that case. No
+   selector is added.
+
+The unexplained factor 2 in Simmons' paper remains open; this note does not
+claim it is an error.

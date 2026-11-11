@@ -335,8 +335,12 @@ does; it follows from his Eq. 31, whose single-plane limit is `−e²/(8πεx)`,
 twice the classical image energy `−e²/(16πεx)` that the exact image series
 [re-derived] gives (equal to `−e² ln 2/(4π ε s)` at `x = s/2`). `16π` puts the
 1.15 form within 15 % of that series for `0.1 s ≤ x ≤ 0.9 s` (tested) and is
-used. Against Brewer's Fig. 3 the `8π` form fits better (below), so the
-choice is recorded, not settled: `ε_opt` halved reproduces the printed form.
+used. Against Brewer's Fig. 3 the `8π` form fits better (below), but that
+figure is read by eye and includes an unstated field solution, so it is not
+independent evidence. **Decided in #458: `16π` stays the default**, because it
+is the image energy of the stated problem (the exact series) and picking `8π`
+to fit a figure would be tuning. `ε_opt` halved reproduces the printed form;
+see `docs/literature/image-force-barrier.md`, "Decision (#458)".
 
 Modelling choices not from the paper: one optical permittivity for the whole
 stack and `s = L`; the lowered `U` is not allowed below the Fermi level of the
