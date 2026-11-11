@@ -104,7 +104,7 @@ is `[lattice].thickness`: there is one oxide, so it is given once.
 
 | Key | Type / unit | Meaning |
 |---|---|---|
-| `[rate_law].law` | `power_law`, `thermochemical_e`, `one_over_e`, `hydrogen_release`; required | The law. |
+| `[rate_law].law` | `power_law`, `thermochemical_e`, `one_over_e`, `hydrogen_release`, `injection_energy` (`[stack_mc]` with `[stack_mc.conduction]` only); required | The law. |
 | `[integrator].seed` | integer, 0 to 2^63-1 | Random seed. |
 | `[integrator].samples` | integer, at least 1 | Number of samples. |
 | `[integrator].first_sample` | integer, default 0 | Index of the first sample. |
@@ -142,6 +142,7 @@ The keys of each law are the parameter names the library law reports
 | `thermochemical_e` | `lambda_ref` (1/s), `E_ref` (V/m), `T_ref` (K), `dH0` (J), `p0` (C m), `L` (1), all required | `ThermochemicalE::new`, with its model validity. |
 | `one_over_e` | `lambda_ref` (1/s), `E_ref` (V/m), `G` (V/m), all required | `OneOverE::try_new`. |
 | `hydrogen_release` | none | `HydrogenRelease::new()`. |
+| `injection_energy` | none | `InjectionEnergy::new()`; runs in `[stack_mc]` with `[stack_mc.conduction]` only, which supplies its flux and energy. |
 
 The keys of each stress mode, besides `temperature` and `current_density`:
 
@@ -289,6 +290,58 @@ layer's thickness, or at the total thickness (the CLI would invent a
 thickness for the law that no layer has). `hydrogen_release` needs a current
 density, which `Stack` does not set, so the library refuses it and the error
 is printed after `[stack_mc]:`.
+
+#### `[stack_mc.conduction]`: the signed-voltage run (#467)
+
+Without it the section is as above and its output is unchanged (a test pins
+it). With it the run solves the conduction stack of `frenkel::conduction` at
+the signed `stack_mc.voltage` **once** (`StackIv::injection_by_group`) and
+hands the result to the laws and the Monte Carlo (`Stack::with_conduction`):
+the injected flux, the energy delivered at each layer's anode-side interface,
+each layer's field and the current density all come from that one solve, so
+a sweep over voltage and sign is an ordinary sweep.
+
+| Key | Type / unit | Meaning |
+|---|---|---|
+| `[stack_mc.conduction].mechanisms` | array of tables, at least one | `kind = "direct_tunnelling"` (`fermi_energy` J, `transverse_mass` kg), `"poole_frenkel"` (`trap_depth` J, `optical_permittivity` 1, `mobility_dos` 1/(V m s), `lowering` = `coulomb_centre` (default) or `schottky`) or `"trap_assisted_tunnelling"` (`trap_depth` J, `attempt_frequency` 1/s; its cell size is the stack's `a0`). Not Fowler-Nordheim (`conduction/stack.rs`, "Which mechanisms"). |
+| `[stack_mc.conduction].electrodes` | `[origin, far]`, eV, default `[0, 0]` | Barrier shift of the electrode at `voltage` and of the grounded one (`ElectrodeOffsets`). |
+| `[stack_mc.conduction].image_force` | `{ optical_permittivity, pieces }` | Image-force lowering of the barrier the mechanisms see (`ImageForce`); `pieces` (default 120, the order of the library's convergence tests, a numerical setting) is the piecewise-linear resolution. Absent: off. |
+| `layers[i].barrier_offset` (eV), `.mass_ratio` (of `m0`) | numbers | The layer's conduction input; each is needed, uniform here or graded below. |
+| `layers[i].grading` | `{ sub_pieces, barrier_offset, mass_ratio, eps_r }`, each of the three `{ start, end, bow }` | `GradedLayer`: `sub_pieces` uniform sub-layers; a quantity not graded is the layer's uniform one. `eps_r` defaults to the layer's `eps_r`. |
+
+Every layer needs the same `a0` and `area` (one column lattice), the flux
+is `|I| / (q A)` over that area, and there is no series resistance or shunt:
+`voltage` is the voltage across the stack.
+
+Decision: the fields the Monte Carlo reads are those of the conduction
+profile, which include the built-in field of unequal electrodes (#441), not
+those of the uncharged stack of `Stack::new`. One field solve serves both
+halves. A graded layer's field is the mean over its sub-layers (the drop over
+the thickness) and its delivered energy is that of its sub-layer at the
+anode side. Image-force lowering does not enter the field.
+
+Decision: the laws get magnitudes. `Stack::with_conduction` puts `|E_i|` and
+`|E_i| t_i` in each `Drive`; the sign of the voltage enters only through the
+flux and the energies, so a magnitude law cannot see it (the defect of #466
+is not reintroduced on this path). `summary.json` keeps the signed field.
+
+Decision: a stack that is its own mirror image (equal layers read from either
+end, equal electrodes, a palindromic grouping) is evaluated at `-V` as its
+mirror at `+V`, so the two signs are bit-identical rather than equal to the
+rounding of the profile arithmetic.
+
+`summary.json` gains `stack_mc.conduction`: `current_density`, `injected_flux`,
+`median_t_bd` and `failing_layer` (the entry `n/2` of the sorted times and the
+modal first-failing layer), `layers.layer_<i>.{field, energy, rate,
+out_of_range_count, out_of_range}` (the drive quantities outside the layer's
+law's validated range) and `not_in_effect`, a fixed list of the physics the
+run does not include (graded film as one percolating film, yield above
+3.5 eV and non-ballistic delivery, hole conduction, interface step,
+semiconductor electrode). Every leaf is a scalar, so a sweep's `results.csv`
+has a column for each; `samples.csv` keeps `sample, layer, t_BD, censored`
+and `defects_<i>`. `hydrogen_release` in a stack takes its current density
+from the same solve. Example: `examples/stack_mc_polarity.toml`, which
+reproduces the two rows of `crates/frenkel/examples/m8_polarity.rs`.
 
 Decision: no pulsed stress inside `[stack_mc]`. `Stack` builds a constant
 drive per layer and takes no `PulsedStress`; `stress.mode = "pulsed"` works

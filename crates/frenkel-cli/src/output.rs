@@ -557,6 +557,54 @@ pub struct StackMcSummary {
     /// Every quantity found outside the law's validated range in any layer
     /// of any sample, once each, in the order found.
     pub out_of_range: Vec<String>,
+    /// Present when `[stack_mc.conduction]` is given: what the one
+    /// conduction solve delivered. Scalar leaves only, so a sweep's table
+    /// has a column for each.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conduction: Option<StackConductionSummary>,
+}
+
+/// What the conduction solve of `[stack_mc.conduction]` gave the laws, at
+/// the signed `stack_mc.voltage`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StackConductionSummary {
+    /// Current density of the intact columns (A/m^2, non-negative).
+    pub current_density: f64,
+    /// Carrier flux injected at the cathode (1/(m^2 s)).
+    pub injected_flux: f64,
+    /// The layer fields are those of the conduction profile and include the
+    /// built-in field of unequal electrodes (always true here; stated so a
+    /// reader need not look it up).
+    pub fields_include_builtin_field: bool,
+    /// Median breakdown time (s) of the samples that broke down, the entry
+    /// `n / 2` of the sorted times; absent when none did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub median_t_bd: Option<f64>,
+    /// The layer that failed first in most samples (the lowest index on a
+    /// tie); absent when no sample broke down.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failing_layer: Option<usize>,
+    /// Per layer, as `layer_0`, `layer_1`, ... (a map, so each value is one
+    /// column of a sweep's table).
+    pub layers: std::collections::BTreeMap<String, StackLayerConduction>,
+    /// Physics the run does not include, by name. Each is a model that is
+    /// not implemented; a run's numbers hold without it.
+    pub not_in_effect: Vec<String>,
+}
+
+/// One layer's share of the conduction solve.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StackLayerConduction {
+    /// Field the law read (V/m, signed; the mean over a graded layer).
+    pub field: f64,
+    /// Energy the carriers deliver at the layer's anode-side interface (J).
+    pub energy: f64,
+    /// Rate per vacant cell (1/s).
+    pub rate: f64,
+    /// Number of drive quantities outside the law's validated range.
+    pub out_of_range_count: usize,
+    /// Each of them, as text.
+    pub out_of_range: Vec<String>,
 }
 
 /// The whole `summary.json`.

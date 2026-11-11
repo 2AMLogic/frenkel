@@ -8,12 +8,18 @@ use frenkel::compliance::{
     DEFAULT_QUANTILES,
 };
 use frenkel::conduction::qpc::{BranchThreshold, QuantumPointContact, SpotBranch};
-use frenkel::conduction::stack::{Drive, SeriesCircuit, Spot, SpotModel, StackIv, StackState};
-use frenkel::conduction::ConductionLayer;
+use frenkel::conduction::stack::{
+    Drive, GroupInjection, SeriesCircuit, Spot, SpotModel, StackIv, StackState,
+};
+use frenkel::conduction::{
+    Conduction, ConductionLayer, DirectTunnelling, ElectrodeOffsets, GradedLayer, Grading,
+    ImageForce, Lowering, PooleFrenkel, TrapAssistedTunnelling,
+};
 use frenkel::fields::{self, Layer};
 use frenkel::growth::{classify, GrowthLaw, Regime, RegimeCriteria, SpotHeating, ValidityLimits};
 use frenkel::integrator::{self, Path as IntegrationPath, Problem, Stress};
 use frenkel::kinetics::hydrogen_release::HydrogenRelease;
+use frenkel::kinetics::injection_energy::InjectionEnergy;
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::power_law::PowerLaw;
 use frenkel::kinetics::thermochemical_e::ThermochemicalE;
@@ -39,16 +45,18 @@ use frenkel::validation::SWEEP_A0;
 
 use crate::error::CliError;
 use crate::input::{
-    CircuitSection, InitialDefectsSection, Input, IntegratorSection, LatticeSection, LawName,
-    LowTailMethod, Number, Quantity, RadiationSection, RateLawSection, SegmentInput,
-    StackMcSection, StackSection, StressMode, StressSection,
+    CircuitSection, GradingKeys, InitialDefectsSection, Input, IntegratorSection, LatticeSection,
+    LawName, LowTailMethod, Number, Quantity, RadiationSection, RateLawSection, SegmentInput,
+    StackConductionInput, StackMcSection, StackSection, StressMode, StressSection,
+    DEFAULT_IMAGE_FORCE_PIECES,
 };
 use crate::output::{
     AlternativeBound, AlternativesSummary, Bounds, CircuitSummary, ClosedLoopSummary, Column,
     EnsembleSummary, IntegratorSummary, InterfaceField, LowTailSummary, Origin, PercolationSummary,
     Quantile, ReadOut, ReadOutPoint, Report, ReportedParameter, SampleTable, ScheduleSummary,
-    SegmentFailureSummary, StackMcSummary, StackSummary, Summary, UncertainInputSummary,
-    UncertaintySummary, WarningSummary, WeibullSummary,
+    SegmentFailureSummary, StackConductionSummary, StackLayerConduction, StackMcSummary,
+    StackSummary, Summary, UncertainInputSummary, UncertaintySummary, WarningSummary,
+    WeibullSummary,
 };
 
 /// A user number as a library parameter. The library `Source` has no user
@@ -163,6 +171,7 @@ fn build_law_in(
             Box::new(OneOverE::try_new(v[0], v[1], v[2]).map_err(refused)?)
         }
         LawName::HydrogenRelease => Box::new(HydrogenRelease::new()),
+        LawName::InjectionEnergy => Box::new(InjectionEnergy::new()),
     };
     for p in boxed.parameters() {
         if r.get(p.name).is_none() {
@@ -1140,6 +1149,201 @@ type StackMcOutput = (
     Vec<(Cow<'static, str>, Column)>,
 );
 
+/// The conduction solve of `[stack_mc.conduction]` at the signed `voltage`:
+/// one call of `StackIv::injection_by_group`, whose flux, energies, fields
+/// and current density feed the laws and the Monte Carlo.
+fn solve_stack_conduction(
+    c: &StackConductionInput,
+    m: &StackMcSection,
+    layers: &[StackLayer],
+    voltage: f64,
+    temperature: f64,
+    reported: &mut Vec<ReportedParameter>,
+) -> Result<GroupInjection, CliError> {
+    let invalid = |what: &str, e: &dyn std::fmt::Display| {
+        CliError::Invalid(format!("[stack_mc.conduction] {what}: {e}"))
+    };
+    let assumed = |v: f64, u: &'static str| Parameter::assumed(v, u);
+    // One lattice for the conduction solve: the layers share the cell edge
+    // and the area, so the flux and the current density are one number each.
+    let first = &layers[0].lattice;
+    let (a0, area) = (first.a0(), first.area());
+    let mut total = 0.0;
+    for (i, l) in layers.iter().enumerate() {
+        if l.lattice.a0().value() != a0.value() || l.lattice.area().value() != area.value() {
+            return Err(CliError::Invalid(format!(
+                "stack_mc.layers[{i}]: `[stack_mc.conduction]` solves one column lattice, so \
+                 every layer needs the same `a0` and `area` as layer 0"
+            )));
+        }
+        total += l.lattice.thickness().value();
+    }
+    let lattice = Lattice::from_parameters(a0, area, assumed(total, "m"))
+        .map_err(|e| invalid("lattice", &e))?;
+
+    let mut conduction_layers = Vec::new();
+    let mut groups = Vec::with_capacity(layers.len());
+    for (i, (l, stack_layer)) in m.layers.iter().zip(layers).enumerate() {
+        let key = |k: &str| format!("stack_mc.layers[{i}].{k}");
+        let thickness = stack_layer.lattice.thickness().value();
+        let mut quantity = |name: &str,
+                            unit: &'static str,
+                            uniform: Option<Number>,
+                            graded: Option<GradingKeys>|
+         -> Result<Grading, CliError> {
+            if let Some(n) = uniform {
+                return Ok(Grading::uniform(
+                    reported_user(reported, &key(name), n, unit)?.value(),
+                ));
+            }
+            let g = graded.expect("checked by Input::parse");
+            let base = key(&format!("grading.{name}"));
+            let start = reported_user(reported, &format!("{base}.start"), g.start, unit)?.value();
+            let end = reported_user(reported, &format!("{base}.end"), g.end, unit)?.value();
+            let bow = match g.bow {
+                Some(b) => reported_user(reported, &format!("{base}.bow"), b, unit)?.value(),
+                None => 0.0,
+            };
+            Ok(Grading { start, end, bow })
+        };
+        match &l.grading {
+            None => {
+                let offset = quantity("barrier_offset", "eV", l.barrier_offset, None)?;
+                let mass = quantity("mass_ratio", "1", l.mass_ratio, None)?;
+                conduction_layers.push(
+                    ConductionLayer::from_ev(
+                        Layer::new(thickness, stack_layer.eps_r),
+                        offset.start,
+                        Source::Assumed,
+                        mass.start,
+                        Source::Assumed,
+                    )
+                    .map_err(|e| invalid(&format!("layer {i}"), &e))?,
+                );
+                groups.push(1);
+            }
+            Some(g) => {
+                let offset = quantity("barrier_offset", "eV", l.barrier_offset, g.barrier_offset)?;
+                let mass = quantity("mass_ratio", "1", l.mass_ratio, g.mass_ratio)?;
+                let eps = match g.eps_r {
+                    Some(k) => {
+                        let base = key("grading.eps_r");
+                        let start =
+                            reported_user(reported, &format!("{base}.start"), k.start, "1")?
+                                .value();
+                        let end =
+                            reported_user(reported, &format!("{base}.end"), k.end, "1")?.value();
+                        let bow = match k.bow {
+                            Some(b) => {
+                                reported_user(reported, &format!("{base}.bow"), b, "1")?.value()
+                            }
+                            None => 0.0,
+                        };
+                        Grading { start, end, bow }
+                    }
+                    None => Grading::uniform(stack_layer.eps_r),
+                };
+                let pieces = usize::try_from(g.sub_pieces)
+                    .map_err(|_| CliError::Invalid(key("grading.sub_pieces is too large")))?;
+                let graded =
+                    GradedLayer::new(thickness, offset, mass, eps, pieces, Source::Assumed)
+                        .map_err(|e| invalid(&format!("layer {i} grading"), &e))?;
+                let expanded = graded
+                    .expand()
+                    .map_err(|e| invalid(&format!("layer {i} grading"), &e))?;
+                groups.push(expanded.len());
+                conduction_layers.extend(expanded);
+            }
+        }
+    }
+
+    let mut mechanisms: Vec<Box<dyn Conduction>> = Vec::new();
+    for (j, mech) in c.mechanisms.iter().enumerate() {
+        let base = format!("stack_mc.conduction.mechanisms[{j}]");
+        let mut get = |name: &str, unit: &'static str, n: Option<Number>| {
+            reported_user(
+                reported,
+                &format!("{base}.{name}"),
+                n.expect("checked by Input::parse"),
+                unit,
+            )
+        };
+        let built: Box<dyn Conduction> = match mech.kind.as_str() {
+            "direct_tunnelling" => Box::new(
+                DirectTunnelling::new(
+                    get("fermi_energy", "J", mech.fermi_energy)?,
+                    get("transverse_mass", "kg", mech.transverse_mass)?,
+                )
+                .map_err(|e| invalid(&base, &e))?,
+            ),
+            "poole_frenkel" => {
+                let lowering = match mech.lowering.as_deref() {
+                    Some("schottky") => Lowering::Schottky,
+                    _ => Lowering::CoulombCentre,
+                };
+                Box::new(
+                    PooleFrenkel::new(
+                        get("trap_depth", "J", mech.trap_depth)?,
+                        get("optical_permittivity", "1", mech.optical_permittivity)?,
+                        get("mobility_dos", "1/(V m s)", mech.mobility_dos)?,
+                        lowering,
+                    )
+                    .map_err(|e| invalid(&base, &e))?,
+                )
+            }
+            _ => Box::new(
+                TrapAssistedTunnelling::new(
+                    get("trap_depth", "J", mech.trap_depth)?,
+                    get("attempt_frequency", "1/s", mech.attempt_frequency)?,
+                    a0,
+                )
+                .map_err(|e| invalid(&base, &e))?,
+            ),
+        };
+        mechanisms.push(built);
+    }
+
+    // The terminal is the stack: no series resistance, no shunt.
+    let circuit = SeriesCircuit::new(assumed(0.0, "ohm"), assumed(0.0, "S"))
+        .map_err(|e| invalid("circuit", &e))?;
+    let mut iv = StackIv::new(conduction_layers, lattice, mechanisms, temperature, circuit)
+        .map_err(|e| invalid("stack", &e))?;
+    if let Some(e) = &c.electrodes {
+        let origin = reported_user(reported, "stack_mc.conduction.electrodes[0]", e[0], "eV")?;
+        let far = reported_user(reported, "stack_mc.conduction.electrodes[1]", e[1], "eV")?;
+        iv = iv.with_electrodes(
+            ElectrodeOffsets::from_ev(
+                origin.value(),
+                Source::Assumed,
+                far.value(),
+                Source::Assumed,
+            )
+            .map_err(|e| invalid("electrodes", &e))?,
+        );
+    }
+    if let Some(f) = &c.image_force {
+        let eps = reported_user(
+            reported,
+            "stack_mc.conduction.image_force.optical_permittivity",
+            f.optical_permittivity,
+            "1",
+        )?;
+        let pieces = f.pieces.unwrap_or(DEFAULT_IMAGE_FORCE_PIECES);
+        let pieces = usize::try_from(pieces)
+            .map_err(|_| CliError::Invalid("image_force.pieces is too large".into()))?;
+        iv = iv.with_image_force(
+            ImageForce::new(eps.value()).map_err(|e| invalid("image_force", &e))?,
+            pieces,
+        );
+    }
+    let fresh = StackState {
+        defects: &[],
+        spot: None,
+    };
+    iv.injection_by_group(&fresh, voltage, &groups)
+        .map_err(|e| CliError::Run(format!("[stack_mc.conduction]: {e}")))
+}
+
 /// Runs `[stack_mc]`.
 fn run_stack_mc(r: &RateLawSection, m: &StackMcSection) -> Result<StackMcOutput, CliError> {
     let mut reported = Vec::new();
@@ -1203,6 +1407,14 @@ fn run_stack_mc(r: &RateLawSection, m: &StackMcSection) -> Result<StackMcOutput,
         end_time,
     )
     .map_err(|e| stack_error(&e))?;
+    let (stack, solve) = match &m.conduction {
+        Some(c) => {
+            let solve = solve_stack_conduction(c, m, &layers, voltage, temperature, &mut reported)?;
+            let stack = stack.with_conduction(&solve).map_err(|e| stack_error(&e))?;
+            (stack, Some(solve))
+        }
+        None => (stack, None),
+    };
     let paths: Vec<String> = stack
         .problems()
         .map_err(|e| stack_error(&e))?
@@ -1250,6 +1462,59 @@ fn run_stack_mc(r: &RateLawSection, m: &StackMcSection) -> Result<StackMcOutput,
             Column::Count(results.iter().map(|r| r.layer_results[i].defects).collect()),
         ));
     }
+    let conduction = solve.map(|solve| {
+        let mut times: Vec<f64> = results.iter().filter_map(|r| r.t_bd).collect();
+        times.sort_by(f64::total_cmp);
+        let failing_layer = fractions
+            .counts
+            .iter()
+            .enumerate()
+            .filter(|&(_, &c)| c > 0)
+            .fold(None, |best: Option<(usize, u64)>, (i, &c)| match best {
+                Some((_, b)) if b >= c => best,
+                _ => Some((i, c)),
+            })
+            .map(|(i, _)| i);
+        let layer_conduction = (0..n_layers)
+            .map(|i| {
+                let drive = &stack.drives()[i];
+                let law = stack.laws()[i];
+                let flags: Vec<String> = law
+                    .validity()
+                    .check(drive)
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect();
+                (
+                    format!("layer_{i}"),
+                    StackLayerConduction {
+                        field: stack.layer_fields()[i],
+                        energy: solve.energy[i],
+                        rate: law.rate(drive),
+                        out_of_range_count: flags.len(),
+                        out_of_range: flags,
+                    },
+                )
+            })
+            .collect();
+        StackConductionSummary {
+            current_density: solve.current_density,
+            injected_flux: solve.flux,
+            fields_include_builtin_field: true,
+            median_t_bd: times.get(times.len() / 2).copied(),
+            failing_layer,
+            layers: layer_conduction,
+            not_in_effect: [
+                "graded_film_as_one_percolating_film",
+                "yield_above_3.5_ev_and_non_ballistic_delivery",
+                "hole_conduction",
+                "interface_step",
+                "semiconductor_electrode",
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+        }
+    });
     let summary = StackMcSummary {
         law: r.law_name().name().to_owned(),
         voltage,
@@ -1282,6 +1547,7 @@ fn run_stack_mc(r: &RateLawSection, m: &StackMcSection) -> Result<StackMcOutput,
             .flat_map(|r| &r.layer_results)
             .all(|r| r.time_calibrated),
         out_of_range: out_of_range.iter().map(ToString::to_string).collect(),
+        conduction,
     };
     Ok((summary, reported, columns))
 }

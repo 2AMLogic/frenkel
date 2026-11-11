@@ -477,6 +477,46 @@ sourced from read papers (a separate issue).
 loss on and off, give the anode step `q|V|` and the other step exactly 0, the
 law's rate is exactly 0 there, and `V = 0` gives zero everywhere.
 
+## 13. One solve for the fields and the injection (#467)
+
+`Stack::new` solves the uncharged stack: it sees thickness and permittivity
+only, so electrode offsets and the built-in field (#441) never reach the
+Monte Carlo's drive, and `with_injection` only adds flux and energy. The
+polarity-dependent run needs both halves from one solve, so:
+
+- `StackIv::injection` also returns each layer's signed field (the slope of
+  the potential-energy profile over `q`: the built-in field is in it), the
+  current density and the cathode side.
+- `StackIv::injection_by_group(state, v_c, groups)` aggregates them over user
+  layers (a `GradedLayer` expands to sub-layers): the mean field over the
+  group, and the energy at the group's anode-side interface.
+- `Stack::with_conduction(&GroupInjection)` replaces the layers' fields and
+  drives with those of the solve, as magnitudes for the laws (`layer_fields`
+  stays signed).
+
+Decided, not a second field solver: the conduction profile is the field
+solve; `Stack::new` stays for runs without conduction. The fallback of
+stating that the fields exclude the built-in field is not needed. Rejected:
+`Stack::new` taking a `StackIv` (it would couple the Monte Carlo module to
+the conduction module for every caller). The image-force lowering is applied
+to the profile the mechanisms integrate over only (`StackIv::with_image_force`);
+fields and energies come from the profile without it.
+
+**Checked** (`crates/frenkel/tests/stack_conduction.rs`,
+`crates/frenkel-cli/tests/stack_polarity.rs`): the built-in field of a 0.6 V
+electrode difference over a layer appears in its field at both signs; a
+mirror-symmetric stack is bit-identical at both signs; reversing the layer
+order and the sign reproduces the currents, energies and rates (and the
+medians within sampling); a graded layer with equal ends reproduces the
+uniform layer (rates to 1e-4, the quadrature panels differ); the CLI run
+reproduces the rows of `examples/m8_polarity.rs`. The stack, geometry,
+barriers, masses and Fermi energy of the example are `assumed`; no dataset is
+added (`docs/data-provenance.md` unchanged).
+
+**Not modelled** (reported in the output as `not_in_effect`): graded film as
+one percolating film, yield above 3.5 eV and non-ballistic delivery, hole
+conduction, an interface step, a semiconductor electrode.
+
 ## 8. Out of scope
 
 Rate-law parameters taken from `materials.rs` (it holds no reference rate,

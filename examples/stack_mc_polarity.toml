@@ -1,0 +1,33 @@
+# M8 + M6: the polarity-dependent breakdown of an asymmetric two-layer stack
+# (frenkel::stack with the conduction solve of frenkel::conduction), at the
+# signed voltage. One call: the conduction solve gives the current density,
+# the flux injected at the cathode, each layer's field (the built-in field of
+# unequal electrodes included) and the energy the carriers deliver at its
+# anode-side interface; the injection_energy law turns them into a rate; the
+# weakest-link Monte Carlo runs on them. Change the sign of `voltage` to
+# swap the cathode and the anode. The geometry, barriers, masses and the
+# Fermi energy are illustrative (`assumed`), not material data. The law's
+# constants are those of hydrogen release (docs/data-provenance.md); using an
+# interface energy for the layer behind it is `unverified`
+# (docs/design/m2-kinetics.md, section 6).
+schema_version = 1
+
+[rate_law]
+law = "injection_energy"
+
+[stack_mc]
+voltage = 2.0         # V, on the electrode before the first layer
+temperature = 413.15  # K
+seed = 1
+samples = 64
+layers = [
+  # area m^2, thickness m, eps_r, barrier_offset eV, mass_ratio of m0
+  { area = 1.6e-17, thickness = 2.0e-9, eps_r = 3.9, barrier_offset = 3.0, mass_ratio = 0.5 },
+  { area = 1.6e-17, thickness = 2.0e-9, eps_r = 20.0, barrier_offset = 1.5, mass_ratio = 0.3 },
+]
+
+[stack_mc.conduction]
+# Fermi energy (J) = 5 eV and the transverse mass (kg) = the free-electron mass.
+mechanisms = [
+  { kind = "direct_tunnelling", fermi_energy = 8.01088317e-19, transverse_mass = 9.1093837139e-31 },
+]
