@@ -144,7 +144,14 @@
 //!   fall with `|V|` returns for that trap. Measured on the example of #131
 //!   (3 nm, 3 eV, 0.5 m0, 1 eV traps in the three 1 nm layers, 300 K) in
 //!   `tests/conduction_silc.rs`: the summed current rises from 0 to
-//!   1.2e-17 A at 2.5 V, falls to 2.5e-18 A at 3.2 V, then rises. With
+//!   1.2e-17 A at 2.5 V, falls to 2.5e-18 A at 3.2 V, then rises. The fall
+//!   is the cathode step, not the occupation factor. Measured for a trap
+//!   1 eV deep at mid-thickness of a uniform 8 nm, 2.5 eV, 0.3 m0 stack
+//!   (300 K, test `silc_fall_from_3_v_to_4_v_is_the_cathode_step_not_the_occupation_factor`):
+//!   from 3 V (`E_abs = E_F,c`) to 4 V the current falls from 1.29e-19 A to
+//!   3.70e-20 A while `f_c − f_a` rises from 0.50 to 1.00, because
+//!   `exponent_in` rises from 29.46 to 31.40 and `ν_in` falls from 1.6 to
+//!   0.23 /s (`ν_out` is 4.6e8 to 5.6e9 /s, so `ν_in` limits at both). With
 //!   2.5 eV traps, which conduct, the dip shows in the stack current too
 //!   ([`super::stack`], "Continuity and monotonicity of the channels"). The
 //!   dip is a property of the model and is documented, not removed.
