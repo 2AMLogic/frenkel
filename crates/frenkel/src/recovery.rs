@@ -381,6 +381,10 @@ impl Cycle {
         }
         let n = (e / self.h_period).floor();
         let rem = (e - n * self.h_period).max(0.0);
+        // A fixed 80 halvings, not `numerics::bisect_rel`: this is a total
+        // function inside the per-cell Monte Carlo draw (no error path, and
+        // `rem = 0` or a `rem` at `H_P` after rounding must still give a
+        // time), and its result is part of the pinned H⁻¹ stream.
         let (mut lo, mut hi) = (0.0, self.period);
         for _ in 0..80 {
             let mid = 0.5 * (lo + hi);
