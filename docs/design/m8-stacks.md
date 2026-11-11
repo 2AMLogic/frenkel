@@ -455,11 +455,22 @@ law is not the model and another one has to be chosen and sourced; the
 independent-layers minimum hides the problem by reading only the active step.
 
 **Sources.** Suñé and Wu 2004 as in `docs/data-provenance.md` (HydrogenRelease
-rows), [read]. A search of published models for a cathode-side treatment
-(rate floor, tunnelling through the region) was **not** carried out against
-full texts, so no such model is cited and none is adopted; if one is read
-later, the decision is to be revisited with that source and with the
-tunnelling-assisted route of `docs/design/m4-conduction.md` in view.
+rows), [read]. Padovani et al. 2023 (full text of the 5-page manuscript, [read];
+`docs/literature/m8-cathode-side-treatment.md`) writes the generation rate as a
+single field- and temperature-dependent form (thermochemical) whose prefactor,
+in the carrier-injection reading, holds the probability that a precursor holds
+two electrons. It is nonzero at every position and has no kinetic-energy gate,
+and the paper states no rate floor and no tunnelling bridge for a
+kinetic-energy law. So the published treatment of the cathode side is a
+different law, not a bridge for this one: this confirms that any bridge is a
+second mechanism, and the decision (**blocks**) stands. No number is taken from
+the paper, so `docs/data-provenance.md` has no new row, and any floor stays
+`assumed`. No other full text on the cathode side was found (search terms and
+the sources only seen as abstracts are in the note); the tunnelling-assisted
+route of `docs/design/m4-conduction.md` remains the in-tree candidate if a
+bridge is wanted. A film that must break down below the voltage where every
+step gets energy needs the effective-energy law instead, with parameters
+sourced from read papers (a separate issue).
 
 **Test.** `a_step_behind_a_band_edge_above_the_cathode_fermi_level_gets_zero_energy`
 (`tests/conduction_stack.rs`): two 3 eV layers at +2 V and -2 V, with energy
