@@ -787,7 +787,7 @@ dipole at a heterointerface as a jump in the vacuum level, e.g. Sze and Ng,
 **Convention.** `U` just on the far-end side of interface `j` exceeds `U` just
 on the near side by `ΔE_{j+1} − ΔE_j + s_j` (plus the field terms, which are
 continuous in `φ`). A positive step raises the barrier an electron meets
-going towards decreasing `z`.
+going towards increasing `z`.
 
 **Derivation of where the steps go.** Requirements: the electrode barriers
 stay `ΔE_0 + w_0` and `ΔE_{n-1} + w_L` (each is a measured input of its own),

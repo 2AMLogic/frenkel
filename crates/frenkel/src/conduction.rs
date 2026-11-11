@@ -481,8 +481,8 @@ impl ElectrodeOffsets {
 /// steps; step `j` sits between layer `j` and layer `j + 1`. It is the energy,
 /// in J, by which `U` on the far-end (`z`-larger) side exceeds `U` on the
 /// near side, beyond the difference of the two layers' barrier offsets, so a
-/// positive step raises the barrier an electron meets going towards decreasing
-/// `z` and lowers it going towards increasing `z`. The steps at the two
+/// positive step raises the barrier an electron meets going towards increasing
+/// `z` and lowers it going towards decreasing `z`. The steps at the two
 /// electrode interfaces are the [`ElectrodeOffsets`] and are not repeated here.
 ///
 /// Every step is a [`Parameter`] and carries its [`Source`]; there is no
