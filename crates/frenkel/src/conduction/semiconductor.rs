@@ -54,8 +54,22 @@
 //!
 //! # What this does not do
 //!
-//! Carrier transport in the semiconductor, hole tunnelling from the valence
-//! band (#474, needs #470), and quantum corrections are out of scope.
+//! Carrier transport in the semiconductor, minority-carrier transport limits
+//! in inversion, and quantum corrections (surface quantisation) are out of
+//! scope.
+//!
+//! # Hole and electron supply
+//!
+//! With a hole channel ([`StackIv::with_holes`](super::stack::StackIv::with_holes),
+//! #474) a semiconductor that is the **hole source** limits the supply
+//! integral to energies at or beyond its valence edge, `E_F − E_v` above its
+//! Fermi level on the hole-view energy scale (#510). A metal source, and the
+//! semiconductor as the hole destination, keep the metal Fermi sea. The mass
+//! in the supply prefactor is the `transverse_mass` of the hole
+//! [`DirectTunnelling`](super::DirectTunnelling) the caller gives, not the
+//! dielectric tunnelling mass (which enters only the WKB exponent). The
+//! **electron** supply from a semiconductor is still the reversed-barrier
+//! metal-supply approximation: it ignores the conduction edge.
 
 use crate::constants::{BOLTZMANN, ELEMENTARY_CHARGE, VACUUM_PERMITTIVITY};
 use crate::numerics::{bisect_rel, RootError};

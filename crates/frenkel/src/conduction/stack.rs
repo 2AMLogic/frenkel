@@ -981,7 +981,10 @@ impl StackIv {
     /// band (issue #474): the hole problem is the electron problem of the
     /// layers' hole view with the electrode shifts reversed in sign, and the
     /// energy a hole delivers at the semiconductor is referred to its valence
-    /// edge, `E_F − E_v`.
+    /// edge, `E_F − E_v`. When the semiconductor is the hole **source**, its
+    /// supply integral starts at that edge (#510; see the `semiconductor`
+    /// module docs, "Hole and electron supply", for the prefactor mass and
+    /// what is omitted). The electron supply is still a metal Fermi sea.
     ///
     /// Near `V = 0` the cathode follows the sign of the dielectric voltage
     /// drop, which can differ from the sign of `V` for `|V| < |V_fb|`; the
@@ -1352,6 +1355,25 @@ impl StackIv {
         Ok(Some((dt, PotentialProfile::new(&views, &sol)?)))
     }
 
+    /// The lower limit of the hole supply, `E_F − E_v` of the semiconductor
+    /// surface in J, when the semiconductor is the hole source (issue #510);
+    /// `None` for a metal source. Measured from the source Fermi level on the
+    /// hole-view profile's energy scale, the same reference as the edge the
+    /// delivered hole energy is referred to: the band bending is already in
+    /// the dielectric voltage the profile is built at
+    /// ([`Self::profile_voltage`]). Sources: Gehring, TU Wien dissertation
+    /// (2003), section 3.2, and Schleich, TU Wien dissertation (2022),
+    /// section 4.5.1, as cited in `docs/data-provenance.md`; both
+    /// \[abstract\] here (HTML read by a reviewer, not by the author of this code).
+    fn hole_supply_floor(&self, hole_source: &Cathode) -> Option<f64> {
+        let g = self.semiconductor.as_ref()?;
+        let source_is_semiconductor = matches!(
+            (g.side, hole_source.at_far_end),
+            (SemiconductorSide::AtFarEnd, true) | (SemiconductorSide::AtOrigin, false)
+        );
+        source_is_semiconductor.then(|| g.electrode.fermi_above_valence_band(self.temperature))
+    }
+
     /// The hole tunnelling current density at stack voltage `v_c`, in A/m²,
     /// of the defect-free background: positive for `v_c > 0` and negative for
     /// `v_c < 0` (the direction of the hole current, as for the electron
@@ -1375,7 +1397,8 @@ impl StackIv {
         let Some((dt, profile)) = self.hole_problem(v_c)? else {
             return Ok(0.0);
         };
-        let j = dt.current_density(&profile, &[], self.temperature)?;
+        let floor = Cathode::of(&profile).and_then(|c| self.hole_supply_floor(&c));
+        let j = dt.current_density_with_floor(&profile, self.temperature, floor)?;
         Ok(v_c.signum() * j)
     }
 
@@ -1449,7 +1472,8 @@ impl StackIv {
         }
         if let Some((dt, hole_profile)) = self.hole_problem(v_c)? {
             if let Some(hole_source) = Cathode::of(&hole_profile) {
-                let j = dt.current_density(&hole_profile, &[], self.temperature)?;
+                let floor = self.hole_supply_floor(&hole_source);
+                let j = dt.current_density_with_floor(&hole_profile, self.temperature, floor)?;
                 inj.hole_flux = j / ELEMENTARY_CHARGE.value();
                 // Referred to the valence edge when the destination of the
                 // holes is the semiconductor: `E_F - E_v` at its surface.

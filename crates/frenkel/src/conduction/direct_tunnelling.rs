@@ -49,6 +49,11 @@
 //!   thermionic emission over the barrier dominates. The anode band bottom
 //!   lies `q|V|` below the cathode's, so every window energy propagates in
 //!   the anode.
+//! - **Semiconductor cathode.** [`DirectTunnelling::current_density_with_floor`]
+//!   starts the window at a band edge instead of `−E_F` (issue #510), so a
+//!   semiconductor source has no carriers in its gap. Without a floor the
+//!   window is a metal Fermi sea. The floor reference and the mass in the
+//!   prefactor are described there.
 //! - `V = 0` returns exactly `0.0` (the supply function vanishes
 //!   identically). Defects are ignored (defect-free background).
 //!
@@ -252,8 +257,16 @@ impl DirectTunnelling {
 
     /// The panel edges of the energy integral, in J relative to the cathode
     /// Fermi level, sorted and without duplicates.
-    fn breakpoints(&self, profile: &PotentialProfile, c: &Cathode, kt: f64) -> Vec<f64> {
-        let lo = -self.fermi_energy.value();
+    fn breakpoints(
+        &self,
+        profile: &PotentialProfile,
+        c: &Cathode,
+        kt: f64,
+        supply_floor: Option<f64>,
+    ) -> Vec<f64> {
+        let lo = supply_floor.map_or(-self.fermi_energy.value(), |floor| {
+            floor.max(-self.fermi_energy.value())
+        });
         let hi = self.quadrature.window_kt * kt;
         let mut pts = vec![lo, hi, 0.0, -c.bias_energy];
         for k in EDGE_MULTIPLES {
@@ -270,6 +283,64 @@ impl DirectTunnelling {
         pts.sort_by(f64::total_cmp);
         pts.dedup();
         pts
+    }
+
+    /// The current density of [`Conduction::current_density_checked`] with the
+    /// supply limited to energies at or above `supply_floor`, in J, measured
+    /// from the cathode Fermi level on the profile's carrier-energy scale
+    /// (the `ε` of the module docs). `None` is the metal Fermi sea,
+    /// bit-for-bit the unrestricted result. A floor at or below the Fermi-sea
+    /// bottom `−E_F` has no effect; a floor at or above the window top
+    /// `window_kt · k_B T` gives exactly `0.0`.
+    ///
+    /// For a semiconductor cathode the caller passes the distance of the
+    /// carrier band edge from the Fermi level (for holes, `E_F − E_v` at the
+    /// surface), on the same energy reference as the profile and the
+    /// chemical potentials. The prefactor still uses this mechanism's
+    /// transverse mass `m_t`; it is the caller's to choose.
+    ///
+    /// # Errors
+    ///
+    /// As [`Conduction::current_density_checked`].
+    pub fn current_density_with_floor(
+        &self,
+        profile: &PotentialProfile,
+        temperature: f64,
+        supply_floor: Option<f64>,
+    ) -> Result<f64, ConductionError> {
+        let Some(c) = Cathode::of(profile) else {
+            return Ok(0.0);
+        };
+        let kt = constants::BOLTZMANN.value() * temperature;
+        if supply_floor.is_some_and(|f| f >= self.quadrature.window_kt * kt) {
+            return Ok(0.0);
+        }
+        let pts = self.breakpoints(profile, &c, kt, supply_floor);
+        let width = self.quadrature.panel_width;
+        let integrand = |eps: f64| {
+            let t = self.transmission(profile, eps + c.fermi_level);
+            if t == 0.0 {
+                0.0
+            } else {
+                t * supply(eps, c.bias_energy, kt)
+            }
+        };
+        let mut sum = 0.0;
+        for w in pts.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let n = ((b - a) / width).ceil().max(1.0) as usize;
+            let h = (b - a) / n as f64;
+            for i in 0..n {
+                let pa = a + h * i as f64;
+                let pb = if i + 1 == n { b } else { pa + h };
+                sum += self.energy_rule.integrate(integrand, pa, pb);
+            }
+        }
+        let q = constants::ELEMENTARY_CHARGE.value();
+        let hbar = constants::HBAR.value();
+        let pi = std::f64::consts::PI;
+        let pref = q * self.transverse_mass.value() / (2.0 * pi * pi * hbar * hbar * hbar);
+        Ok(pref * sum)
     }
 }
 
@@ -296,36 +367,7 @@ impl Conduction for DirectTunnelling {
         _defects: &[ColumnDefect],
         temperature: f64,
     ) -> Result<f64, ConductionError> {
-        let Some(c) = Cathode::of(profile) else {
-            return Ok(0.0);
-        };
-        let kt = constants::BOLTZMANN.value() * temperature;
-        let pts = self.breakpoints(profile, &c, kt);
-        let width = self.quadrature.panel_width;
-        let integrand = |eps: f64| {
-            let t = self.transmission(profile, eps + c.fermi_level);
-            if t == 0.0 {
-                0.0
-            } else {
-                t * supply(eps, c.bias_energy, kt)
-            }
-        };
-        let mut sum = 0.0;
-        for w in pts.windows(2) {
-            let (a, b) = (w[0], w[1]);
-            let n = ((b - a) / width).ceil().max(1.0) as usize;
-            let h = (b - a) / n as f64;
-            for i in 0..n {
-                let pa = a + h * i as f64;
-                let pb = if i + 1 == n { b } else { pa + h };
-                sum += self.energy_rule.integrate(integrand, pa, pb);
-            }
-        }
-        let q = constants::ELEMENTARY_CHARGE.value();
-        let hbar = constants::HBAR.value();
-        let pi = std::f64::consts::PI;
-        let pref = q * self.transverse_mass.value() / (2.0 * pi * pi * hbar * hbar * hbar);
-        Ok(pref * sum)
+        self.current_density_with_floor(profile, temperature, None)
     }
 }
 
