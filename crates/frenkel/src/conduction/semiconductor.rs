@@ -258,6 +258,14 @@ impl SemiconductorElectrode {
         }
     }
 
+    /// Fermi level minus the valence band edge in the bulk,
+    /// `E_F − E_v = E_g − (E_c − E_F)`, in J: the band-edge reference of the
+    /// energy a hole delivers at this electrode (issue #474).
+    #[must_use]
+    pub fn fermi_above_valence_band(&self, temperature: f64) -> f64 {
+        self.band_gap.value() - self.conduction_band_above_fermi(temperature)
+    }
+
     /// Distance of the bulk Fermi level from the majority band edge
     /// (`E_c − E_F` for n-type, `E_F − E_v` for p-type), in units of `kT`.
     /// Negative when the Fermi level is inside the band. Boltzmann statistics

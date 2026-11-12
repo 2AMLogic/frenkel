@@ -265,11 +265,8 @@ fn interface_steps_are_refused_for_the_hole_solve() {
     ));
 }
 
-#[test]
-fn a_semiconductor_electrode_is_refused_for_the_hole_solve() {
-    // The valence-band supply of the semiconductor is not modelled (#474);
-    // ignoring it would give a hole current inconsistent with the electron one.
-    let si = SemiconductorElectrode::new(
+fn silicon_p() -> SemiconductorElectrode {
+    SemiconductorElectrode::new(
         p(1.12 * Q, "J"),
         p(4.05 * Q, "J"),
         Doping::P,
@@ -277,15 +274,130 @@ fn a_semiconductor_electrode_is_refused_for_the_hole_solve() {
         p(11.7, "1"),
         p(1e16, DENSITY_UNIT),
     )
-    .unwrap();
+    .unwrap()
+}
+
+fn silicon_stack(holes: bool) -> StackIv {
     let gate = p(4.1 * Q, "J");
-    let s = iv(equal_inputs(), true)
-        .with_semiconductor(si, SemiconductorSide::AtFarEnd, gate, gate)
+    iv(equal_inputs(), holes)
+        .with_semiconductor(silicon_p(), SemiconductorSide::AtFarEnd, gate, gate)
+        .unwrap()
+}
+
+#[test]
+fn a_semiconductor_electrode_takes_the_valence_band_supply() {
+    // #474: the refusal of #470 is lifted. Holes flow with the sign of V in
+    // both accumulation and depletion/inversion bias.
+    let s = silicon_stack(true);
+    for v in [-3.0, -2.0, 2.0, 3.0] {
+        let j = s.hole_current_density(v).unwrap();
+        assert!(j.is_finite() && j != 0.0, "v={v} j={j}");
+        assert_eq!(j.signum(), v.signum(), "v={v}");
+    }
+    assert_eq!(s.hole_current_density(0.0).unwrap(), 0.0);
+    // The two polarities are different problems at a semiconductor electrode.
+    let (jp, jn) = (
+        s.hole_current_density(2.5).unwrap(),
+        s.hole_current_density(-2.5).unwrap(),
+    );
+    assert!((jp + jn).abs() > 1e-3 * jp.abs(), "{jp} {jn}");
+}
+
+#[test]
+fn a_flat_band_semiconductor_hole_problem_is_the_metal_hole_problem() {
+    // With the gate at the semiconductor work function there is no built-in
+    // field, so at high |V| (strong accumulation the other way) the hole
+    // supply sees the dielectric field of the stack: the hole barrier shifts
+    // are zero and the result equals the metal-electrode hole current at the
+    // dielectric voltage.
+    let phi_s = silicon_p().work_function(T);
+    let gate = p(phi_s, "J");
+    let flat = iv(equal_inputs(), true)
+        .with_semiconductor(silicon_p(), SemiconductorSide::AtFarEnd, gate, gate)
         .unwrap();
-    assert!(matches!(
-        s.hole_current_density(2.0).unwrap_err(),
-        StackError::Conduction(ConductionError::HolesWithSemiconductor)
-    ));
+    let v = 2.0;
+    let st = flat.semiconductor_state(v).unwrap().unwrap();
+    let metal = iv(equal_inputs(), true);
+    let from_metal = metal.hole_current_density(st.dielectric_voltage).unwrap();
+    let got = flat.hole_current_density(v).unwrap();
+    // reference-metal shift is Phi_M - Phi_ref = 0 for the gate and
+    // Phi_S - Phi_ref = 0 for the semiconductor, so only V_ox differs.
+    assert!(rel(got, from_metal) < 1e-9, "got {got} metal {from_metal}");
+}
+
+#[test]
+fn electron_results_are_bit_identical_with_and_without_the_hole_channel() {
+    let with = silicon_stack(true);
+    let without = silicon_stack(false);
+    let st = StackState {
+        defects: &[],
+        spot: None,
+    };
+    for v in [-3.0, -1.0, 1.5, 3.0] {
+        let a = with.solve(&st, Drive::Voltage(v)).unwrap().i_total;
+        let b = without.solve(&st, Drive::Voltage(v)).unwrap().i_total;
+        assert_eq!(a.to_bits(), b.to_bits(), "v={v}");
+        let ia = with.injection(&st, v).unwrap();
+        let ib = without.injection(&st, v).unwrap();
+        assert_eq!(ia.flux.to_bits(), ib.flux.to_bits());
+        for (x, y) in ia.layer_energy.iter().zip(&ib.layer_energy) {
+            assert_eq!(x.to_bits(), y.to_bits());
+        }
+        assert_eq!(ib.hole_flux, 0.0);
+        assert!(ia.hole_flux > 0.0, "v={v}");
+    }
+}
+
+#[test]
+fn the_hole_energy_is_referred_to_the_valence_edge_of_the_semiconductor() {
+    // With the gate at the semiconductor work function the profile is the
+    // metal one at the dielectric voltage, so the hole energies differ from
+    // the metal stack's only by the valence-edge reference, and only in the
+    // layer next to the semiconductor, when the semiconductor is where the
+    // holes arrive.
+    let si = silicon_p();
+    let gate = p(si.work_function(T), "J");
+    let flat = iv(equal_inputs(), true)
+        .with_semiconductor(silicon_p(), SemiconductorSide::AtFarEnd, gate, gate)
+        .unwrap();
+    let metal = iv(equal_inputs(), true);
+    let st = StackState {
+        defects: &[],
+        spot: None,
+    };
+    let edge = si.fermi_above_valence_band(T);
+    assert!((edge - (1.12 * Q - si.conduction_band_above_fermi(T))).abs() < 1e-30);
+    assert!(edge > 0.0 && edge < 1.12 * Q);
+    let mut referred_signs = 0;
+    for v in [-3.0, 3.0] {
+        let vox = flat
+            .semiconductor_state(v)
+            .unwrap()
+            .unwrap()
+            .dielectric_voltage;
+        let got = flat.injection(&st, v).unwrap().hole_layer_energy;
+        let reference = metal.injection(&st, vox).unwrap().hole_layer_energy;
+        assert_eq!(got.len(), reference.len());
+        let diffs: Vec<usize> = (0..got.len())
+            .filter(|&k| (got[k] - reference[k]).abs() > 1e-30)
+            .collect();
+        if diffs.is_empty() {
+            continue;
+        }
+        // Only the layer at the semiconductor changes, by exactly E_F - E_v.
+        referred_signs += 1;
+        assert_eq!(diffs.len(), 1, "v={v} {diffs:?}");
+        let k = diffs[0];
+        assert!(k == 0 || k == got.len() - 1, "v={v} k={k}");
+        assert!(
+            ((reference[k] - got[k]) - edge).abs() < 1e-3 * edge,
+            "v={v} metal {} sc {} edge {edge}",
+            reference[k],
+            got[k]
+        );
+    }
+    // Exactly one polarity delivers the holes to the semiconductor.
+    assert_eq!(referred_signs, 1);
 }
 
 #[test]
