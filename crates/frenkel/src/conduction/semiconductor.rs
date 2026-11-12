@@ -63,8 +63,11 @@
 //! With a hole channel ([`StackIv::with_holes`](super::stack::StackIv::with_holes),
 //! #474) a semiconductor that is the **hole source** limits the supply
 //! integral to energies at or beyond its valence edge, `E_F − E_v` above its
-//! Fermi level on the hole-view energy scale (#510). A metal source, and the
-//! semiconductor as the hole destination, keep the metal Fermi sea. The mass
+//! Fermi level on the hole-view energy scale (#510). A semiconductor that is
+//! the **hole destination** receives the floor `E_F − E_v + q(ψ_s − V_gate)`
+//! from `hole_supply_floor` (#513). A metal source keeps the metal Fermi sea.
+//! Not covered: the source floor is the bulk value `E_F − E_v`, which is not
+//! the right energy reference away from flat band (#516). The mass
 //! in the supply prefactor is the `transverse_mass` of the hole
 //! [`DirectTunnelling`](super::DirectTunnelling) the caller gives, not the
 //! dielectric tunnelling mass (which enters only the WKB exponent).

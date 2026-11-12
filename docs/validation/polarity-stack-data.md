@@ -286,9 +286,11 @@ the hole supply taken from the valence band of the silicon and the energy
 referred to its valence edge (design note section 17). Hole flux of the
 `Injection` at +6 V and -6 V, as printed by
 `the_hole_supply_differs_between_the_two_electrodes_and_leaves_electrons_alone`
-at commit `a91177a` (the receiving valence edge of issue #513 applied; at +6 V
-it lies below the 5 eV window, so the +6 V values did not change from the
-values before that commit, and the -6 V values carry the source limit of
+at commit `a91177a` (the receiving valence edge of issue #513 applied; the
++6 V values are unchanged from the values before that commit at displayed
+precision (the receiving floor relative to the source Fermi level is
+-4.757287898228399 eV p-type and -4.757241978474709 eV n-type, inside the
+window whose bottom is -5 eV), and the -6 V values carry the source limit of
 #510; the electron source limit of #512 is not applied):
 
 | electrode | +6 V, /(m^2 s) | -6 V, /(m^2 s) | ratio (+6 / -6) |
