@@ -13,11 +13,13 @@
 //! Lett. 85, 4133 (2004), Fig. 3, in `brewer_fig3_fall_with_bias_is_read_and_compared`
 //! (`docs/literature/image-force-barrier.md`).
 
+mod common;
+
+use common::{layer, profile};
 use frenkel::conduction::{
     Conduction, ConductionLayer, DirectTunnelling, ImageForce, PotentialProfile,
 };
 use frenkel::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE, HBAR, VACUUM_PERMITTIVITY};
-use frenkel::fields::{solve_stack_uncharged, Layer};
 use frenkel::parameter::{Parameter, Source};
 
 const Q: f64 = ELEMENTARY_CHARGE.value();
@@ -27,23 +29,6 @@ const PI: f64 = std::f64::consts::PI;
 
 fn rel(a: f64, b: f64) -> f64 {
     (a - b).abs() / b.abs()
-}
-
-fn layer(t: f64, phi_ev: f64, m: f64) -> ConductionLayer {
-    ConductionLayer::from_ev(
-        Layer::new(t, 3.9),
-        phi_ev,
-        Source::Assumed,
-        m,
-        Source::Assumed,
-    )
-    .unwrap()
-}
-
-fn profile(layers: &[ConductionLayer], v: f64) -> PotentialProfile {
-    let geo: Vec<Layer> = layers.iter().map(ConductionLayer::layer).collect();
-    let sol = solve_stack_uncharged(&geo, v).unwrap();
-    PotentialProfile::new(layers, &sol).unwrap()
 }
 
 fn dt() -> DirectTunnelling {

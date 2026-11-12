@@ -7,14 +7,14 @@
 //! says otherwise (`docs/data-provenance.md`).
 mod common;
 
-use common::{lattice, p, rel};
+use common::{lattice, p, profile, rel};
 use frenkel::conduction::semiconductor::{Doping, SemiconductorElectrode, DENSITY_UNIT};
 use frenkel::conduction::stack::{Drive, SeriesCircuit, StackIv, StackState};
 use frenkel::conduction::stack::{SemiconductorSide, StackError};
-use frenkel::conduction::{Conduction, ConductionLayer, DirectTunnelling, PotentialProfile};
+use frenkel::conduction::{Conduction, ConductionLayer, DirectTunnelling};
 use frenkel::conduction::{ConductionError, ElectrodeOffsets, InterfaceSteps};
 use frenkel::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE, HBAR};
-use frenkel::fields::{solve_stack_uncharged, Layer};
+use frenkel::fields::Layer;
 use frenkel::parameter::Source;
 
 const Q: f64 = ELEMENTARY_CHARGE.value();
@@ -52,9 +52,7 @@ fn iv(layers: Vec<ConductionLayer>, holes: bool) -> StackIv {
 
 /// Electron current density of the conduction-band problem at `v`.
 fn electron_j(layers: &[ConductionLayer], v: f64) -> f64 {
-    let geo: Vec<Layer> = layers.iter().map(ConductionLayer::layer).collect();
-    let sol = solve_stack_uncharged(&geo, v).unwrap();
-    let prof = PotentialProfile::new(layers, &sol).unwrap();
+    let prof = profile(layers, v);
     dt().current_density(&prof, &[], T).unwrap()
 }
 
@@ -137,9 +135,7 @@ fn sio2_hole_current_is_below_the_electron_current_by_the_wkb_exponents() {
         let (se, sh) = (exponent(phi_e, m_e, f, t), exponent(phi_h, m_h, f, t));
         assert!(sh > se);
         // The code's own exponent at the Fermi level is the analytic one.
-        let geo: Vec<Layer> = layers.iter().map(ConductionLayer::layer).collect();
-        let sol = solve_stack_uncharged(&geo, v).unwrap();
-        let prof = PotentialProfile::new(&layers, &sol).unwrap();
+        let prof = profile(&layers, v);
         assert!(rel(dt().wkb_exponent(&prof, 0.0), se) <= 1e-9);
         // Current ratio: ln(J_h / J_e) = -(S_h - S_e) to leading order; the
         // supply function and prefactor add an O(1) (here < 0.3) shift in ln.

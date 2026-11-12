@@ -73,3 +73,29 @@ pub fn flatten(rs: &[SampleResult], ramp: Option<&VoltageRamp>) -> Vec<f64> {
 pub fn field_power(exponent: f64) -> TestLaw {
     TestLaw::power_law(exponent, 1.0e9, 2.0)
 }
+
+/// One conduction layer of relative permittivity 3.9: thickness `t` (m),
+/// barrier offset `phi_ev` (eV), effective mass `m` (m0), all `Assumed`.
+pub fn layer(t: f64, phi_ev: f64, m: f64) -> frenkel::conduction::ConductionLayer {
+    frenkel::conduction::ConductionLayer::from_ev(
+        frenkel::fields::Layer::new(t, 3.9),
+        phi_ev,
+        Source::Assumed,
+        m,
+        Source::Assumed,
+    )
+    .unwrap()
+}
+
+/// The uncharged-stack potential profile of `layers` at bias `v` (V).
+pub fn profile(
+    layers: &[frenkel::conduction::ConductionLayer],
+    v: f64,
+) -> frenkel::conduction::PotentialProfile {
+    let geo: Vec<frenkel::fields::Layer> = layers
+        .iter()
+        .map(frenkel::conduction::ConductionLayer::layer)
+        .collect();
+    let sol = frenkel::fields::solve_stack_uncharged(&geo, v).unwrap();
+    frenkel::conduction::PotentialProfile::new(layers, &sol).unwrap()
+}
