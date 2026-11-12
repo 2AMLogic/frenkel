@@ -345,55 +345,171 @@ fn electron_results_are_bit_identical_with_and_without_the_hole_channel() {
 }
 
 #[test]
-fn the_hole_energy_is_referred_to_the_valence_edge_of_the_semiconductor() {
+fn the_hole_energy_is_referred_to_the_valence_edge_where_the_holes_arrive() {
     // With the gate at the semiconductor work function the profile is the
-    // metal one at the dielectric voltage, so the hole energies differ from
-    // the metal stack's only by the valence-edge reference, and only in the
-    // layer next to the semiconductor, when the semiconductor is where the
-    // holes arrive.
+    // metal one at the dielectric voltage. Silicon is at the far end, so at
+    // V > 0 the holes leave the gate and ARRIVE at the silicon: the hole
+    // energies then differ from the metal stack's only in the layer next to
+    // the silicon, by exactly E_F - E_v. At V < 0 silicon is the source and
+    // no energy is referred to its edge (that case is the supply limit, tested
+    // below).
     let si = silicon_p();
     let gate = p(si.work_function(T), "J");
     let flat = iv(equal_inputs(), true)
         .with_semiconductor(silicon_p(), SemiconductorSide::AtFarEnd, gate, gate)
         .unwrap();
     let metal = iv(equal_inputs(), true);
-    let st = StackState {
-        defects: &[],
-        spot: None,
-    };
     let edge = si.fermi_above_valence_band(T);
     assert!((edge - (1.12 * Q - si.conduction_band_above_fermi(T))).abs() < 1e-30);
     assert!(edge > 0.0 && edge < 1.12 * Q);
-    let mut referred_signs = 0;
-    for v in [-3.0, 3.0] {
+    let energies = |v: f64| {
         let vox = flat
             .semiconductor_state(v)
             .unwrap()
             .unwrap()
             .dielectric_voltage;
-        let got = flat.injection(&st, v).unwrap().hole_layer_energy;
-        let reference = metal.injection(&st, vox).unwrap().hole_layer_energy;
-        assert_eq!(got.len(), reference.len());
-        let diffs: Vec<usize> = (0..got.len())
-            .filter(|&k| (got[k] - reference[k]).abs() > 1e-30)
-            .collect();
-        if diffs.is_empty() {
-            continue;
-        }
-        // Only the layer at the semiconductor changes, by exactly E_F - E_v.
-        referred_signs += 1;
-        assert_eq!(diffs.len(), 1, "v={v} {diffs:?}");
-        let k = diffs[0];
-        assert!(k == 0 || k == got.len() - 1, "v={v} k={k}");
-        assert!(
-            ((reference[k] - got[k]) - edge).abs() < 1e-3 * edge,
-            "v={v} metal {} sc {} edge {edge}",
-            reference[k],
-            got[k]
-        );
+        (
+            flat.injection(&FRESH, v).unwrap().hole_layer_energy,
+            metal.injection(&FRESH, vox).unwrap().hole_layer_energy,
+        )
+    };
+    // Destination: the layer at the silicon (the last one), shifted by `edge`.
+    let (got, reference) = energies(3.0);
+    assert_eq!(got.len(), 2);
+    assert!(got[0].to_bits() == reference[0].to_bits(), "{got:?}");
+    assert!(
+        ((reference[1] - got[1]) - edge).abs() < 1e-3 * edge,
+        "metal {} sc {} edge {edge}",
+        reference[1],
+        got[1]
+    );
+    // Source: no referral at all.
+    let (got, reference) = energies(-3.0);
+    for (x, y) in got.iter().zip(&reference) {
+        assert_eq!(x.to_bits(), y.to_bits());
     }
-    // Exactly one polarity delivers the holes to the semiconductor.
-    assert_eq!(referred_signs, 1);
+}
+
+/// The flat-band silicon fixture of issue #510: one 4 nm film, relative
+/// permittivity 3.9, reference electron barrier 3.1 eV (0.5 m0), reference
+/// hole barrier 4.5 eV (0.4 m0), gate and reference work function 4.1 eV,
+/// p-type silicon at the far end. Every number is `assumed`.
+fn flat_band_stack() -> StackIv {
+    let gate = p(4.1 * Q, "J");
+    iv(vec![layer(4.0, 3.9, 3.1, 0.5, 4.5, 0.4)], true)
+        .with_semiconductor(silicon_p(), SemiconductorSide::AtFarEnd, gate, gate)
+        .unwrap()
+}
+
+/// Independent hole supply integral over a single layer of 4 nm, hole mass
+/// 0.4 m0: analytic WKB exponent `S(e) = 4 sqrt(2 m) / (3 q hbar F)
+/// [(phi-e)^{3/2} - max(phi-e-qFt, 0)^{3/2}]` for a trapezoid (or
+/// `2 d sqrt(2 m (phi-e))/hbar` when `F = 0`), `T = exp(-S)` (textbook),
+/// the Tsu-Esaki supply `N(e) = kT ln[(1 + e^{-e/kT}) / (1 + e^{-(e+qV)/kT})]`
+/// and a composite Simpson rule from `lo` to `40 kT`, with energies from the
+/// source Fermi level. `phi` is the barrier above the source Fermi level at its
+/// interface, `field` the field in V/m across the film.
+fn hole_current(lo: f64, phi: f64, field: f64, qv: f64) -> f64 {
+    let (d, m) = (4e-9, 0.4 * M0);
+    let kt = frenkel::constants::BOLTZMANN.value() * T;
+    let f = |e: f64| {
+        let p = (phi - e).max(0.0);
+        let s = if field == 0.0 {
+            2.0 * d * (2.0 * m * p).sqrt() / HBAR.value()
+        } else {
+            4.0 * (2.0 * m).sqrt() / (3.0 * Q * HBAR.value() * field.abs())
+                * (p.powf(1.5) - (p - Q * field.abs() * d).max(0.0).powf(1.5))
+        };
+        let n = kt * ((-e / kt).exp().ln_1p() - (-(e + qv) / kt).exp().ln_1p());
+        (-s).exp() * n
+    };
+    let hi = 40.0 * kt;
+    let panels = 20_000;
+    let h = (hi - lo) / f64::from(panels);
+    let mut sum = f(lo) + f(hi);
+    for i in 1..panels {
+        let w = if i % 2 == 1 { 4.0 } else { 2.0 };
+        sum += w * f(lo + h * f64::from(i));
+    }
+    let pref = Q * M0 / (2.0 * std::f64::consts::PI.powi(2) * HBAR.value().powi(3));
+    pref * sum * h / 3.0
+}
+
+#[test]
+fn a_semiconductor_hole_source_is_limited_to_the_valence_band() {
+    // Flat band, majority holes, V = V_fb (issue #510): psi_s = 0, V_ox = 0,
+    // the hole barrier is 4.5 + V_fb eV above the silicon Fermi level and the
+    // allowed hole energies start at E_F - E_v.
+    let si = silicon_p();
+    let s = flat_band_stack();
+    let v_fb = si.flat_band_voltage(4.1 * Q, T);
+    assert!(v_fb < 0.0);
+    let st = s.semiconductor_state(v_fb).unwrap().unwrap();
+    assert!(st.surface_potential.abs() < 1e-9 && st.dielectric_voltage.abs() < 1e-9);
+    let phi = (4.5 + v_fb) * Q;
+    let edge = si.fermi_above_valence_band(T);
+    let qv = v_fb.abs() * Q;
+    let want = hole_current(edge, phi, 0.0, qv);
+    let got = -s.hole_current_density(v_fb).unwrap();
+    assert!(got > 0.0);
+    assert!(rel(got, want) < 1e-9, "got {got:e} want {want:e}");
+    // The unrestricted metal Fermi sea (5 eV deep) counts the gap: orders of
+    // magnitude more current, as in the issue.
+    let metal_sea = hole_current(-5.0 * Q, phi, 0.0, qv);
+    assert!(metal_sea > 1000.0 * got, "{metal_sea:e} vs {got:e}");
+}
+
+#[test]
+fn a_semiconductor_hole_destination_keeps_the_metal_supply() {
+    // Silicon at the far end, gate and reference work function equal to the
+    // silicon's (no built-in field), V > 0: the holes leave the gate, a
+    // metal, so the supply is the unrestricted 5 eV Fermi sea and the number
+    // is the independent trapezoid integral at the dielectric voltage.
+    let si = silicon_p();
+    let gate = p(si.work_function(T), "J");
+    let s = iv(vec![layer(4.0, 3.9, 3.1, 0.5, 4.5, 0.4)], true)
+        .with_semiconductor(silicon_p(), SemiconductorSide::AtFarEnd, gate, gate)
+        .unwrap();
+    for v in [1.5, 2.5] {
+        let vox = s
+            .semiconductor_state(v)
+            .unwrap()
+            .unwrap()
+            .dielectric_voltage;
+        assert!(vox > 0.5);
+        let want = hole_current(-5.0 * Q, 4.5 * Q, vox / 4e-9, vox * Q);
+        let got = s.hole_current_density(v).unwrap();
+        assert!(got > 0.0);
+        assert!(rel(got, want) < 1e-6, "v={v}: got {got:e} want {want:e}");
+    }
+}
+
+#[test]
+fn the_supply_floor_is_inert_for_a_metal_and_zero_above_the_window() {
+    let layers = equal_inputs();
+    let prof = profile(&layers, 3.0);
+    let d = dt();
+    let base = d.current_density(&prof, &[], T).unwrap();
+    // No floor: bit-for-bit the metal result.
+    let none = d.current_density_with_floor(&prof, T, None).unwrap();
+    assert_eq!(none.to_bits(), base.to_bits());
+    // A floor at or below the bottom of the Fermi sea changes nothing.
+    let deep = d
+        .current_density_with_floor(&prof, T, Some(-6.0 * Q))
+        .unwrap();
+    assert_eq!(deep.to_bits(), base.to_bits());
+    let at_bottom = d
+        .current_density_with_floor(&prof, T, Some(-5.0 * Q))
+        .unwrap();
+    assert_eq!(at_bottom.to_bits(), base.to_bits());
+    // A floor inside the window removes current; above the window it is 0.
+    let mid = d.current_density_with_floor(&prof, T, Some(0.0)).unwrap();
+    assert!(mid > 0.0 && mid < base);
+    assert_eq!(
+        d.current_density_with_floor(&prof, T, Some(2.0 * Q))
+            .unwrap(),
+        0.0
+    );
 }
 
 #[test]
