@@ -295,7 +295,12 @@ in `crates/frenkel/tests/semiconductor_electrode.rs`. The 4 nm film of the
 assumed), the 4.1 eV gate at `z = 0` and doped silicon at `z = L` as above,
 the hole supply taken from the valence band of the silicon and the energy
 referred to its valence edge (design note section 17). Hole flux of the
-`Injection` at +6 V and -6 V:
+`Injection` at +6 V and -6 V, as printed by
+`the_hole_supply_differs_between_the_two_electrodes_and_leaves_electrons_alone`
+after the correction of #516, on a tree that also carries the receiving
+valence edge of issue #513 (at +6 V it lies below the 5 eV window, so it does
+not move the +6 V value) and the source limit of #510 (carried by the -6 V
+value):
 
 | electrode | +6 V, /(m^2 s) | -6 V, /(m^2 s) | ratio (+6 / -6) |
 |---|---|---|---|

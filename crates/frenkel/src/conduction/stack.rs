@@ -1378,9 +1378,11 @@ impl StackIv {
     /// as cited in `docs/data-provenance.md`; all \[abstract\] here (HTML read
     /// by a reviewer, not by the author of this code).
     ///
-    /// `edge` is the bulk distance of the carrier's band edge from the Fermi
-    /// level, used as the floor only when the semiconductor is the source.
-    /// `hole` selects the sign of `Δ`.
+    /// The floor is the bulk distance of the carrier's band edge from the
+    /// Fermi level when the semiconductor is the source (issues #510, #512),
+    /// and, for holes whose destination is the semiconductor, its receiving
+    /// valence edge `(E_F − E_v) + qψ_s − qV_g` (issue #513) from the metal
+    /// source's chemical potential. `hole` selects the sign of `Δ`.
     fn supply_contacts(
         &self,
         source: &Cathode,
@@ -1400,23 +1402,42 @@ impl StackIv {
             (g.side, source.at_far_end),
             (SemiconductorSide::AtFarEnd, true) | (SemiconductorSide::AtOrigin, false)
         );
-        Ok(Some(if source_is_semiconductor {
+        if source_is_semiconductor {
             let edge = if hole {
                 g.electrode.fermi_above_valence_band(self.temperature)
             } else {
                 g.electrode.conduction_band_above_fermi(self.temperature)
             };
-            SupplyContacts {
+            return Ok(Some(SupplyContacts {
                 floor: Some(edge),
                 source_shift: sc_shift,
                 destination_shift: 0.0,
+            }));
+        }
+        // Semiconductor destination: the shift carries the contact separation;
+        // for holes the floor is also the receiving valence edge (issue #513),
+        // `(E_F - E_v) + q psi_s - q V_g` from the (metal) source's chemical
+        // potential, `V_g` the gate voltage (gate minus semiconductor bulk).
+        // The electron destination keeps the metal Fermi sea.
+        let floor = if hole {
+            match self.semiconductor_state(v_c)? {
+                Some(st) => {
+                    let v_gate = match g.side {
+                        SemiconductorSide::AtFarEnd => v_c,
+                        SemiconductorSide::AtOrigin => -v_c,
+                    };
+                    let edge = g.electrode.fermi_above_valence_band(self.temperature);
+                    Some(edge + q * (st.surface_potential - v_gate))
+                }
+                None => None,
             }
         } else {
-            SupplyContacts {
-                floor: None,
-                source_shift: 0.0,
-                destination_shift: sc_shift,
-            }
+            None
+        };
+        Ok(Some(SupplyContacts {
+            floor,
+            source_shift: 0.0,
+            destination_shift: sc_shift,
         }))
     }
 
