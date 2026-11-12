@@ -61,7 +61,9 @@
 //! # Contact chemical potentials and band bending (#516)
 //!
 //! The profile of a stack with a semiconductor electrode is built at the
-//! dielectric voltage `V_ox = V − ψ_s`, which is the right voltage for the
+//! profile drive parameter `V − ψ_s` (for a gate at the origin; with a non-zero
+//! flat-band voltage the dielectric drop is `V − V_fb − ψ_s`, the electrode
+//! offsets carrying the built-in part), which is the right bias for the
 //! barrier shape. The two contacts are still `q V` apart, and the surface
 //! band edges sit `q ψ_s` from their bulk position against the bulk chemical
 //! potential. The supply therefore takes the applied `q V` as the separation
@@ -80,11 +82,14 @@
 //! (`tests/conduction_holes.rs`, `tests/semiconductor_electrode.rs`): the hole
 //! source in modest accumulation (three gate voltages), the electron source
 //! for n-type accumulation and p-type depletion, and a metal source into a
-//! semiconductor destination with band bending (the supply bias only). **Not
-//! covered:** a semiconductor destination's own limit on the receiving band
-//! (its available final states), the energy delivered to a semiconductor
-//! anode, which is still referred to its bulk-reference edge and the profile
-//! bias, and the Poisson solve itself. The ±6 V rows of
+//! semiconductor hole destination with band bending (the reservoir supply and
+//! the receiving valence-edge floor together). **Not covered:** an electron
+//! destination's own limit on the receiving band, the energy delivered to a
+//! semiconductor anode, which is still referred to its bulk-reference edge and
+//! the profile bias, a gate whose work function differs from the
+//! semiconductor's at small reverse bias (the cathode is chosen from the sign
+//! of the profile parameter and the current is zero there, #520), and the
+//! Poisson solve itself. The ±6 V rows of
 //! `docs/validation/polarity-stack-data.md` have no independent check.
 //!
 //! # Hole and electron supply
@@ -92,8 +97,11 @@
 //! With a hole channel ([`StackIv::with_holes`](super::stack::StackIv::with_holes),
 //! #474) a semiconductor that is the **hole source** limits the supply
 //! integral to energies at or beyond its valence edge, `E_F − E_v` above its
-//! Fermi level on the hole-view energy scale (#510). A metal source, and the
-//! semiconductor as the hole destination, keep the metal Fermi sea. The mass
+//! Fermi level on the hole-view energy scale (#510). A semiconductor that is
+//! the **hole destination** receives the floor `E_F − E_v + q(ψ_s − V_gate)`
+//! from `SupplyContacts` (#513, #516). A metal source keeps the metal Fermi
+//! sea. The source floor is shifted by the band bending on the common
+//! reference (#516). The mass
 //! in the supply prefactor is the `transverse_mass` of the hole
 //! [`DirectTunnelling`](super::DirectTunnelling) the caller gives, not the
 //! dielectric tunnelling mass (which enters only the WKB exponent).
