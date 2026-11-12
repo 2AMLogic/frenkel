@@ -298,12 +298,18 @@ referred to its valence edge (design note section 17). Hole flux of the
 `Injection` at +6 V and -6 V, as printed by
 `the_hole_supply_differs_between_the_two_electrodes_and_leaves_electrons_alone`
 after the correction of #516, at commit `47ca8a8` (the head before the merge with
-main; the numbers were re-checked after it), on a tree that also carries the receiving
+main), and re-run at `c4f7894` (the merge with main), where it prints the same
+values at displayed precision (p-type 6.2e18 / 1.7e21, n-type 6.2e18 / 1.7e21), on a tree that also carries the receiving
 valence edge of issue #513 (the +6 V values are unchanged from the values
 before that edge at displayed precision: the receiving floor relative to the
 source Fermi level is -4.757287898228399 eV p-type and -4.757241978474709 eV
 n-type, inside the window whose bottom is -5 eV), the source limit of #510
-(carried by the -6 V value); the electron source limit of #512 is not applied:
+(carried by the -6 V value). The electron source limit of #512 does not change
+these hole fluxes: `Injection::hole_flux` is built from the hole profile with
+the hole-channel contacts (`supply_contacts(..., true)` in `stack.rs`), while the
+electron limit (`supply_contacts(..., false)`) enters only the electron column
+current, and the same test asserts that `i_total` with the hole channel on is
+bit-identical to the electron-only stack at both polarities:
 
 | electrode | +6 V, /(m^2 s) | -6 V, /(m^2 s) | ratio (+6 / -6) |
 |---|---|---|---|
