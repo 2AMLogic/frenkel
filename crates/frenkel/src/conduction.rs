@@ -112,7 +112,7 @@ mod injection;
 pub mod poole_frenkel;
 pub mod semiconductor;
 
-pub use direct_tunnelling::{DirectTunnelling, DtQuadrature, SupplyContacts};
+pub use direct_tunnelling::{DirectTunnelling, DtQuadrature, DtWindow, SupplyContacts};
 pub use fowler_nordheim::{FnCoefficients, FowlerNordheim};
 pub use graded::{GradedLayer, Grading};
 pub use image_force::{BarrierHeights, ImageForce};
