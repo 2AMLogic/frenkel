@@ -581,7 +581,10 @@ fn injection_reports_the_hole_flux_and_a_continuous_energy_through_the_zero_driv
     // Issue #520, review of PR #523. At V* the electron profile has no
     // cathode, but the contacts are out of equilibrium: `injection` takes the
     // hole flux of the standalone current there (not zero), and the hole
-    // energy is measured to the same contact separation on both sides.
+    // energy is measured to the same profile-reference separation on both
+    // sides (the signed separation of the electrodes' Fermi levels on the
+    // profile's own scale, clipped at zero; not the separation of the true
+    // contact chemical potentials).
     let s = offset_gate_stack();
     let v_star: f64 = -0.064_634_301_408_460_08;
     let q = Q;

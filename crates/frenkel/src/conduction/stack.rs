@@ -1559,13 +1559,17 @@ impl StackIv {
                 dt.current_density_from_side(&hole_profile, self.temperature, far, &contacts)?;
             inj.hole_flux = j / ELEMENTARY_CHARGE.value();
             // One reference on both sides of the zero-profile-drive point:
-            // the energy carried is measured on the profile's own scale, the
-            // separation `q|V - psi_s|` of the electrodes' Fermi levels, as at
-            // the side the profile's drive picks. A source that is the
-            // profile's anode has a non-positive separation there, so the
-            // energies tend to zero as the drive parameter does, from both
-            // sides (no shift by the contact chemical potentials, which would
-            // jump the reference by `q psi_s` across `V*`).
+            // the energy carried is measured on the profile's own scale, as
+            // the signed separation of the electrodes' Fermi levels, clipped
+            // at zero (`max(q(psi_s - V), 0)` for a metal receiver at the
+            // origin with the semiconductor at the far end), as at the side
+            // the profile's drive picks. A source that is the profile's anode
+            // has a non-positive separation there, so the energies tend to
+            // zero as the drive parameter does, from both sides. The previous
+            // head applied the contact shifts on one side of `V*` only, which
+            // jumped the reference by `q psi_s`. This is a profile-reference
+            // separation, not the separation of the true contact chemical
+            // potentials.
             let hole_source = Cathode::at_side(&hole_profile, far);
             // Referred to the valence edge when the destination of the
             // holes is the semiconductor: `E_F - E_v` at its surface.
