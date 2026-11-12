@@ -288,3 +288,44 @@ fn a_sweep_over_voltage_and_sign_has_one_row_per_run_with_the_columns() {
         assert!(header.contains(&col), "{col} in {header:?}");
     }
 }
+
+/// Run the injection-energy stack at `v` volts and read the conduction block.
+fn conduction_at(v: f64) -> Value {
+    stack(&text(v, &[A], "", 16))["conduction"].clone()
+}
+
+#[test]
+fn the_report_names_the_yield_branch_each_layer_uses() {
+    // The delivered energy is the layer's anode-side energy; read it back and
+    // check the branch against the 3.5 eV join.
+    let mut seen = [false; 2];
+    for v in [1.5, 2.0, 3.0, 4.0, 5.0, 6.0] {
+        let c = conduction_at(v);
+        let layer = &c["layers"]["layer_0"];
+        let ev = f(&layer["energy"]) / 1.602_176_634e-19;
+        let want = if ev <= 3.5 {
+            "power_law"
+        } else {
+            "tabulated_high_energy"
+        };
+        assert_eq!(layer["yield_branch"], want, "V = {v}, E = {ev} eV");
+        seen[usize::from(ev > 3.5)] = true;
+    }
+    assert!(seen[0] && seen[1], "the voltages must reach both branches");
+}
+
+#[test]
+fn a_model_the_run_used_is_not_in_not_in_effect() {
+    for v in [1.5, 5.0] {
+        let c = conduction_at(v);
+        let names: Vec<&str> = c["not_in_effect"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_str().unwrap())
+            .collect();
+        assert!(c["layers"]["layer_0"].get("yield_branch").is_some());
+        assert!(names.iter().all(|n| !n.contains("yield")), "{names:?}");
+        assert!(names.contains(&"non_ballistic_delivery"), "{names:?}");
+    }
+}

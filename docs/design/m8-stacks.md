@@ -514,8 +514,10 @@ barriers, masses and Fermi energy of the example are `assumed`; no dataset is
 added (`docs/data-provenance.md` unchanged).
 
 **Not modelled** (reported in the output as `not_in_effect`): graded film as
-one percolating film, yield above 3.5 eV and non-ballistic delivery, hole
-conduction, an interface step, a semiconductor electrode.
+one percolating film, non-ballistic delivery, hole conduction, an interface
+step, a semiconductor electrode. The list is derived from the models the run
+used; the yield above 3.5 eV is in use and is reported per layer as
+`yield_branch`.
 
 ## 8. Out of scope
 

@@ -587,8 +587,9 @@ pub struct StackConductionSummary {
     /// Per layer, as `layer_0`, `layer_1`, ... (a map, so each value is one
     /// column of a sweep's table).
     pub layers: std::collections::BTreeMap<String, StackLayerConduction>,
-    /// Physics the run does not include, by name. Each is a model that is
-    /// not implemented; a run's numbers hold without it.
+    /// Physics the run does not include, by name, derived from the models
+    /// the run used. A model the run used is never listed; the yield above
+    /// 3.5 eV is one of them, reported per layer as `yield_branch`.
     pub not_in_effect: Vec<String>,
 }
 
@@ -601,6 +602,11 @@ pub struct StackLayerConduction {
     pub energy: f64,
     /// Rate per vacant cell (1/s).
     pub rate: f64,
+    /// Branch of the law's yield used at this layer's drive: `power_law` or
+    /// `tabulated_high_energy`. Absent for a law with one form and for a
+    /// drive without a carrier energy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub yield_branch: Option<String>,
     /// Number of drive quantities outside the law's validated range.
     pub out_of_range_count: usize,
     /// Each of them, as text.

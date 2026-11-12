@@ -23,7 +23,7 @@ use frenkel::kinetics::injection_energy::InjectionEnergy;
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::power_law::PowerLaw;
 use frenkel::kinetics::thermochemical_e::ThermochemicalE;
-use frenkel::kinetics::{GenerationRate, InvalidParameter, OutOfRange};
+use frenkel::kinetics::{GenerationRate, InvalidParameter, OutOfRange, YieldBranch};
 use frenkel::lattice::Lattice;
 use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation::{self, splitting};
@@ -1491,6 +1491,7 @@ fn run_stack_mc(r: &RateLawSection, m: &StackMcSection) -> Result<StackMcOutput,
                         field: stack.layer_fields()[i],
                         energy: solve.energy[i],
                         rate: law.rate(drive),
+                        yield_branch: law.yield_branch(drive).map(yield_branch_token),
                         out_of_range_count: flags.len(),
                         out_of_range: flags,
                     },
@@ -1504,15 +1505,7 @@ fn run_stack_mc(r: &RateLawSection, m: &StackMcSection) -> Result<StackMcOutput,
             median_t_bd: times.get(times.len() / 2).copied(),
             failing_layer,
             layers: layer_conduction,
-            not_in_effect: [
-                "graded_film_as_one_percolating_film",
-                "yield_above_3.5_ev_and_non_ballistic_delivery",
-                "hole_conduction",
-                "interface_step",
-                "semiconductor_electrode",
-            ]
-            .map(str::to_owned)
-            .to_vec(),
+            not_in_effect: not_in_effect(&ConductionModels::STACK_MC),
         }
     });
     let summary = StackMcSummary {
@@ -1550,6 +1543,64 @@ fn run_stack_mc(r: &RateLawSection, m: &StackMcSection) -> Result<StackMcOutput,
         conduction,
     };
     Ok((summary, reported, columns))
+}
+
+/// The models of the conduction and breakdown chain that a `[stack_mc]` run
+/// can use beyond the ones it always uses. Each flag says whether the run
+/// used that model; [`not_in_effect`] lists the names of those it did not.
+/// A model that reaches `[stack_mc]` is switched on here and drops out of the
+/// report without any edit to the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ConductionModels {
+    /// Breakdown of a graded film as one percolating film (`OneLattice`).
+    one_lattice: bool,
+    /// Delivery of carriers that is not ballistic.
+    non_ballistic_delivery: bool,
+    /// Hole conduction (`with_holes`).
+    holes: bool,
+    /// The interface step (`with_interface_steps`).
+    interface_step: bool,
+    /// A semiconductor electrode (`with_semiconductor`).
+    semiconductor_electrode: bool,
+}
+
+impl ConductionModels {
+    /// What the `[stack_mc.conduction]` run builds today: one lattice per
+    /// layer, ballistic delivery, electrons only, no interface step, metal
+    /// electrodes. The yield above 3.5 eV is not a flag: it is a branch of
+    /// the law, reported per layer as `yield_branch`.
+    const STACK_MC: Self = Self {
+        one_lattice: false,
+        non_ballistic_delivery: false,
+        holes: false,
+        interface_step: false,
+        semiconductor_electrode: false,
+    };
+}
+
+/// The names of the models in `used` that the run did not use, for
+/// `stack_mc.conduction.not_in_effect`.
+fn not_in_effect(used: &ConductionModels) -> Vec<String> {
+    [
+        (used.one_lattice, "graded_film_as_one_percolating_film"),
+        (used.non_ballistic_delivery, "non_ballistic_delivery"),
+        (used.holes, "hole_conduction"),
+        (used.interface_step, "interface_step"),
+        (used.semiconductor_electrode, "semiconductor_electrode"),
+    ]
+    .into_iter()
+    .filter(|&(in_use, _)| !in_use)
+    .map(|(_, name)| name.to_owned())
+    .collect()
+}
+
+/// The stable output token of a yield branch.
+fn yield_branch_token(branch: YieldBranch) -> String {
+    match branch {
+        YieldBranch::PowerLaw => "power_law",
+        YieldBranch::TabulatedHighEnergy => "tabulated_high_energy",
+    }
+    .to_owned()
 }
 
 /// The route-independent part of a [`LowTailSummary`]; the caller fills the
@@ -2022,4 +2073,29 @@ pub fn write_report(report: &Report, dir: &Path) -> Result<(), CliError> {
         std::fs::write(&samples, report.samples_csv()).map_err(|e| io(&samples, e))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod not_in_effect_tests {
+    use super::*;
+
+    #[test]
+    fn the_yield_above_3_5_ev_is_never_listed_as_absent() {
+        let names = not_in_effect(&ConductionModels::STACK_MC);
+        assert!(names.iter().all(|n| !n.contains("yield")), "{names:?}");
+        assert!(names.contains(&"non_ballistic_delivery".to_owned()));
+    }
+
+    #[test]
+    fn a_model_the_run_used_is_not_listed() {
+        let used = ConductionModels {
+            holes: true,
+            semiconductor_electrode: true,
+            ..ConductionModels::STACK_MC
+        };
+        let names = not_in_effect(&used);
+        assert!(!names.contains(&"hole_conduction".to_owned()));
+        assert!(!names.contains(&"semiconductor_electrode".to_owned()));
+        assert_eq!(names.len(), 3);
+    }
 }
