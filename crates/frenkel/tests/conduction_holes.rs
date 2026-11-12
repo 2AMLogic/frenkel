@@ -350,26 +350,54 @@ fn electron_results_are_bit_identical_with_and_without_the_hole_channel() {
 
 #[test]
 fn the_hole_energy_is_referred_to_the_valence_edge_of_the_semiconductor() {
-    // A hole delivered at the semiconductor is referred to E_v: the energy is
-    // lower than the metal-anode value by E_F - E_v, floored at 0.
+    // With the gate at the semiconductor work function the profile is the
+    // metal one at the dielectric voltage, so the hole energies differ from
+    // the metal stack's only by the valence-edge reference, and only in the
+    // layer next to the semiconductor, when the semiconductor is where the
+    // holes arrive.
     let si = silicon_p();
+    let gate = p(si.work_function(T), "J");
+    let flat = iv(equal_inputs(), true)
+        .with_semiconductor(silicon_p(), SemiconductorSide::AtFarEnd, gate, gate)
+        .unwrap();
+    let metal = iv(equal_inputs(), true);
     let st = StackState {
         defects: &[],
         spot: None,
     };
-    let s = silicon_stack(true);
-    // Gate at the far end, semiconductor at z = 0. Holes go from the anode
-    // (the source of holes) to the other electrode; for v < 0 the hole source
-    // is at z = L side, so the destination is the semiconductor.
-    let v = -3.0;
-    let inj = s.injection(&st, v).unwrap();
     let edge = si.fermi_above_valence_band(T);
     assert!((edge - (1.12 * Q - si.conduction_band_above_fermi(T))).abs() < 1e-30);
     assert!(edge > 0.0 && edge < 1.12 * Q);
-    assert!(inj
-        .hole_layer_energy
-        .iter()
-        .all(|e| e.is_finite() && *e >= 0.0));
+    let mut referred_signs = 0;
+    for v in [-3.0, 3.0] {
+        let vox = flat
+            .semiconductor_state(v)
+            .unwrap()
+            .unwrap()
+            .dielectric_voltage;
+        let got = flat.injection(&st, v).unwrap().hole_layer_energy;
+        let reference = metal.injection(&st, vox).unwrap().hole_layer_energy;
+        assert_eq!(got.len(), reference.len());
+        let diffs: Vec<usize> = (0..got.len())
+            .filter(|&k| (got[k] - reference[k]).abs() > 1e-30)
+            .collect();
+        if diffs.is_empty() {
+            continue;
+        }
+        // Only the layer at the semiconductor changes, by exactly E_F - E_v.
+        referred_signs += 1;
+        assert_eq!(diffs.len(), 1, "v={v} {diffs:?}");
+        let k = diffs[0];
+        assert!(k == 0 || k == got.len() - 1, "v={v} k={k}");
+        assert!(
+            ((reference[k] - got[k]) - edge).abs() < 1e-3 * edge,
+            "v={v} metal {} sc {} edge {edge}",
+            reference[k],
+            got[k]
+        );
+    }
+    // Exactly one polarity delivers the holes to the semiconductor.
+    assert_eq!(referred_signs, 1);
 }
 
 #[test]

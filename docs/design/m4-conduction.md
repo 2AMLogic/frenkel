@@ -867,11 +867,12 @@ problem. As for electrons, the use of an internal interface is `unverified`.
 **Not covered.** The hole channel is not added to the terminal current
 `IvPoint::i_total` (so no electron result changes). Electrode offsets shift
 conduction-band barriers only; a hole solve on a stack with them is refused,
-because how a work function enters the hole barrier is not modelled; the
+because how a work function enters the hole barrier is not modelled (a
+semiconductor electrode is the exception, section 17); the
 interface steps of section 14 shift conduction-band edges only and are refused
 for the same reason. A semiconductor electrode (section 15), whose carrier supply differs
-per sign, is refused for the hole solve (`HolesWithSemiconductor`); the
-hole-inclusive repeat is #474. The 1/E law
+per sign, takes the valence-band supply of section 17 (#474); the former
+refusal, `HolesWithSemiconductor`, is no longer returned. The 1/E law
 stays field-only (`docs/design/m2-kinetics.md` section 2.2).
 
 ## 17. Valence-band supply at a semiconductor electrode (#474)
