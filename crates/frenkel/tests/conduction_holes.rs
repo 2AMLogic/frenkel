@@ -300,12 +300,16 @@ fn a_semiconductor_electrode_takes_the_valence_band_supply() {
 }
 
 #[test]
-fn a_flat_band_semiconductor_hole_problem_is_the_metal_hole_problem() {
+fn a_flat_band_semiconductor_hole_problem_is_the_metal_problem_less_the_gap() {
     // With the gate at the semiconductor work function there is no built-in
     // field, so at high |V| (strong accumulation the other way) the hole
     // supply sees the dielectric field of the stack: the hole barrier shifts
-    // are zero and the result equals the metal-electrode hole current at the
-    // dielectric voltage.
+    // are zero and the barrier is the metal-electrode one at the dielectric
+    // voltage. The silicon receives the holes (issue #513), so energies facing
+    // its gap are removed: the current is positive and strictly below the
+    // metal-electrode value. The equality with an independent band-limited
+    // integral is asserted in
+    // `a_semiconductor_hole_destination_is_limited_to_its_valence_edge`.
     let phi_s = silicon_p().work_function(T);
     let gate = p(phi_s, "J");
     let flat = iv(equal_inputs(), true)
@@ -318,7 +322,10 @@ fn a_flat_band_semiconductor_hole_problem_is_the_metal_hole_problem() {
     let got = flat.hole_current_density(v).unwrap();
     // reference-metal shift is Phi_M - Phi_ref = 0 for the gate and
     // Phi_S - Phi_ref = 0 for the semiconductor, so only V_ox differs.
-    assert!(rel(got, from_metal) < 1e-9, "got {got} metal {from_metal}");
+    assert!(
+        got > 0.0 && got < from_metal,
+        "got {got} metal {from_metal}"
+    );
 }
 
 #[test]
@@ -460,28 +467,39 @@ fn a_semiconductor_hole_source_is_limited_to_the_valence_band() {
 }
 
 #[test]
-fn a_semiconductor_hole_destination_keeps_the_metal_supply() {
-    // Silicon at the far end, gate and reference work function equal to the
-    // silicon's (no built-in field), V > 0: the holes leave the gate, a
-    // metal, so the supply is the unrestricted 5 eV Fermi sea and the number
-    // is the independent trapezoid integral at the dielectric voltage.
+fn a_semiconductor_hole_destination_is_limited_to_its_valence_edge() {
+    // Issue #513, flat band: the gate work function is the silicon's plus
+    // 0.1 eV, so V_fb = +0.1 V, psi_s = 0 and V_ox = 0, and the holes go
+    // from the gate to the silicon. Referred to the source chemical
+    // potential the receiving valence edge is (E_F - E_v) - qV; the
+    // rectangular barrier is 4.5 eV minus the gate offset from the 4.1 eV
+    // reference, above the source hole Fermi level. Every input is `assumed`.
     let si = silicon_p();
-    let gate = p(si.work_function(T), "J");
+    let gate_wf = si.work_function(T) + 0.1 * Q;
+    let gate = p(gate_wf, "J");
     let s = iv(vec![layer(4.0, 3.9, 3.1, 0.5, 4.5, 0.4)], true)
-        .with_semiconductor(silicon_p(), SemiconductorSide::AtFarEnd, gate, gate)
+        .with_semiconductor(
+            silicon_p(),
+            SemiconductorSide::AtFarEnd,
+            gate,
+            p(4.1 * Q, "J"),
+        )
         .unwrap();
-    for v in [1.5, 2.5] {
-        let vox = s
-            .semiconductor_state(v)
-            .unwrap()
-            .unwrap()
-            .dielectric_voltage;
-        assert!(vox > 0.5);
-        let want = hole_current(-5.0 * Q, 4.5 * Q, vox / 4e-9, vox * Q);
-        let got = s.hole_current_density(v).unwrap();
-        assert!(got > 0.0);
-        assert!(rel(got, want) < 1e-6, "v={v}: got {got:e} want {want:e}");
-    }
+    let v_fb = si.flat_band_voltage(gate_wf, T);
+    assert!((v_fb - 0.1).abs() < 1e-12);
+    let st = s.semiconductor_state(v_fb).unwrap().unwrap();
+    assert!(st.surface_potential.abs() < 1e-9 && st.dielectric_voltage.abs() < 1e-9);
+    let qv = v_fb * Q;
+    let phi = 4.5 * Q - (gate_wf - 4.1 * Q);
+    let edge = si.fermi_above_valence_band(T) - qv;
+    let want = hole_current(edge, phi, 0.0, qv);
+    let got = s.hole_current_density(v_fb).unwrap();
+    assert!(got > 0.0);
+    assert!(rel(got, want) < 1e-6, "got {got:e} want {want:e}");
+    assert!(rel(got, 3.2919540091714226e-11) < 1e-3, "got {got:e}");
+    // The unrestricted metal window counts the gap: the issue's 57.7x.
+    let metal_sea = hole_current(-5.0 * Q, phi, 0.0, qv);
+    assert!(metal_sea > 50.0 * got, "{metal_sea:e} vs {got:e}");
 }
 
 #[test]

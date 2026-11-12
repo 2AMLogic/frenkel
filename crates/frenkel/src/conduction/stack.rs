@@ -1355,23 +1355,54 @@ impl StackIv {
         Ok(Some((dt, PotentialProfile::new(&views, &sol)?)))
     }
 
-    /// The lower limit of the hole supply, `E_F − E_v` of the semiconductor
-    /// surface in J, when the semiconductor is the hole source (issue #510);
-    /// `None` for a metal source. Measured from the source Fermi level on the
-    /// hole-view profile's energy scale, the same reference as the edge the
-    /// delivered hole energy is referred to: the band bending is already in
-    /// the dielectric voltage the profile is built at
-    /// ([`Self::profile_voltage`]). Sources: Gehring, TU Wien dissertation
-    /// (2003), section 3.2, and Schleich, TU Wien dissertation (2022),
-    /// section 4.5.1, as cited in `docs/data-provenance.md`; both
-    /// \[abstract\] here (HTML read by a reviewer, not by the author of this code).
-    fn hole_supply_floor(&self, hole_source: &Cathode) -> Option<f64> {
-        let g = self.semiconductor.as_ref()?;
+    /// The lower limit of the hole supply on the source Fermi level's energy
+    /// scale, in J, or `None` when both electrodes are metals.
+    ///
+    /// * Semiconductor source (issue #510): `E_F − E_v` of the semiconductor,
+    ///   so no hole is drawn from its band gap. The band bending is already in
+    ///   the dielectric voltage the profile is built at
+    ///   ([`Self::profile_voltage`]).
+    /// * Semiconductor destination (issue #513): the valence edge at the
+    ///   receiving surface, `(E_F − E_v) + qψ_s − qV_g`, where `V_g` is the
+    ///   gate voltage (gate minus semiconductor bulk), so holes do not arrive
+    ///   in the gap. The destination Fermi level lies `qV_g` below the
+    ///   source's, and the surface edge lies `E_F − E_v + qψ_s` below its own
+    ///   Fermi level; the sum is `(E_F − E_v) − q(V_ox + V_fb)`. At flat band
+    ///   this is `(E_F − E_v) − qV_g`.
+    ///
+    /// Band-limited roles: hole source and hole destination on a
+    /// semiconductor. Every other role (a metal electrode, and the electron
+    /// supply entirely) keeps the metal approximation of a 5 eV Fermi sea.
+    ///
+    /// Sources: Gehring, TU Wien dissertation (2003), section 3.2, and
+    /// Schleich, TU Wien dissertation (2022), section 4.5.1, as cited in
+    /// `docs/data-provenance.md`; both \[abstract\] here (HTML read by a
+    /// reviewer, not by the author of this code).
+    fn hole_supply_floor(
+        &self,
+        hole_source: &Cathode,
+        v_c: f64,
+    ) -> Result<Option<f64>, StackError> {
+        let Some(g) = self.semiconductor.as_ref() else {
+            return Ok(None);
+        };
+        let edge = g.electrode.fermi_above_valence_band(self.temperature);
         let source_is_semiconductor = matches!(
             (g.side, hole_source.at_far_end),
             (SemiconductorSide::AtFarEnd, true) | (SemiconductorSide::AtOrigin, false)
         );
-        source_is_semiconductor.then(|| g.electrode.fermi_above_valence_band(self.temperature))
+        if source_is_semiconductor {
+            return Ok(Some(edge));
+        }
+        let Some(st) = self.semiconductor_state(v_c)? else {
+            return Ok(None);
+        };
+        let v_gate = match g.side {
+            SemiconductorSide::AtFarEnd => v_c,
+            SemiconductorSide::AtOrigin => -v_c,
+        };
+        let q = ELEMENTARY_CHARGE.value();
+        Ok(Some(edge + q * (st.surface_potential - v_gate)))
     }
 
     /// The hole tunnelling current density at stack voltage `v_c`, in A/m²,
@@ -1397,7 +1428,10 @@ impl StackIv {
         let Some((dt, profile)) = self.hole_problem(v_c)? else {
             return Ok(0.0);
         };
-        let floor = Cathode::of(&profile).and_then(|c| self.hole_supply_floor(&c));
+        let floor = match Cathode::of(&profile) {
+            Some(c) => self.hole_supply_floor(&c, v_c)?,
+            None => None,
+        };
         let j = dt.current_density_with_floor(&profile, self.temperature, floor)?;
         Ok(v_c.signum() * j)
     }
@@ -1472,7 +1506,7 @@ impl StackIv {
         }
         if let Some((dt, hole_profile)) = self.hole_problem(v_c)? {
             if let Some(hole_source) = Cathode::of(&hole_profile) {
-                let floor = self.hole_supply_floor(&hole_source);
+                let floor = self.hole_supply_floor(&hole_source, v_c)?;
                 let j = dt.current_density_with_floor(&hole_profile, self.temperature, floor)?;
                 inj.hole_flux = j / ELEMENTARY_CHARGE.value();
                 // Referred to the valence edge when the destination of the
