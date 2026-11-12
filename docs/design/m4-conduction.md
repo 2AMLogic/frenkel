@@ -866,6 +866,14 @@ level; electron results are bit-identical with or without valence inputs.
 `layer_energy` (ballistic carriers; `q|V|` at the layer touching the sink, the
 kinetic energy above the band edge behind an internal interface) to the hole
 problem. As for electrons, the use of an internal interface is `unverified`.
+The hole energy is measured on the profile's own scale, from the separation
+`q|V − ψ_s|` of the electrodes' Fermi levels, on both sides of the
+zero-profile-drive point `V*`, so it is continuous there (no shift by the
+contact chemical potentials, which would jump the reference by `qψ_s`).
+`injection` reports the hole flux at `V*` too: the electron profile has no
+cathode there, but the hole source is still fixed by the sign of `V`. This is
+the existing Fermi-referenced proxy made consistent, not a validated mean
+arrival energy (#520).
 
 **Not covered.** The hole channel is not added to the terminal current
 `IvPoint::i_total` (so no electron result changes). Electrode offsets shift

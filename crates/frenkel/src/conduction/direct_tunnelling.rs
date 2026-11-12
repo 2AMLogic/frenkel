@@ -385,7 +385,7 @@ impl DirectTunnelling {
     /// source_shift − F_destination − destination_shift` on the profile's
     /// scale, and the transmission is that of the profile as built. The
     /// profile may have zero applied voltage. A true separation at or below
-    /// zero gives exactly `0.0`. With the side [`Cathode::of`] picks, this is
+    /// zero gives exactly `0.0`. With the side `Cathode::of` picks, this is
     /// [`Self::current_density_with_contacts`] bit for bit.
     ///
     /// # Errors

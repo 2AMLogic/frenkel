@@ -577,6 +577,43 @@ fn hole_current_is_continuous_through_the_zero_drive_parameter() {
 }
 
 #[test]
+fn injection_reports_the_hole_flux_and_a_continuous_energy_through_the_zero_drive_parameter() {
+    // Issue #520, review of PR #523. At V* the electron profile has no
+    // cathode, but the contacts are out of equilibrium: `injection` takes the
+    // hole flux of the standalone current there (not zero), and the hole
+    // energy is measured to the same contact separation on both sides.
+    let s = offset_gate_stack();
+    let v_star: f64 = -0.064_634_301_408_460_08;
+    let q = Q;
+    let mut energies = Vec::new();
+    for v in [
+        v_star - 1e-6,
+        v_star.next_down(),
+        v_star,
+        v_star.next_up(),
+        v_star + 1e-6,
+    ] {
+        let inj = s.injection(&FRESH, v).unwrap();
+        let want = -s.hole_current_density(v).unwrap() / q;
+        assert!(inj.hole_flux > 0.0, "v={v}: silent zero hole flux");
+        assert!(
+            rel(inj.hole_flux, want) < 1e-12,
+            "v={v}: {:e} vs {want:e}",
+            inj.hole_flux
+        );
+        energies.push(inj.hole_layer_energy[0]);
+    }
+    for e in &energies {
+        assert!(
+            (e - energies[0]).abs() < 1e-5 * Q, // a jump would be ~0.065 eV
+            "hole energy jumps: {energies:?}"
+        );
+    }
+    // Exact terminal equilibrium stays exactly zero.
+    assert_eq!(s.injection(&FRESH, 0.0).unwrap().hole_flux, 0.0);
+}
+
+#[test]
 fn hole_current_has_no_zero_plateau_between_equilibrium_and_flat_band() {
     let s = offset_gate_stack();
     let mut prev = 0.0;

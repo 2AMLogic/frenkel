@@ -1510,41 +1510,43 @@ impl StackIv {
         for (f, s) in inj.layer_field.iter_mut().zip(profile.segments()) {
             *f = s.slope() / q;
         }
-        let Some(cathode) = Cathode::of(&profile) else {
-            return Ok(inj);
-        };
-        inj.cathode_at_far_end = cathode.at_far_end;
-        let (nx, ny, _) = self.lattice.dims();
-        let a0 = self.lattice.a0().value();
-        let area = a0 * a0 * f64::from(nx) * f64::from(ny);
-        inj.current_density = point.i_columns.abs() / area;
-        inj.flux = point.i_columns.abs() / (q * area);
-        // Referred to the band edge when the anode is the semiconductor:
-        // `E_F,c - E_c` at its surface.
-        let anode_edge = self.semiconductor.map_or(0.0, |g| {
-            let anode_is_semiconductor = matches!(
-                (g.side, cathode.at_far_end),
-                (SemiconductorSide::AtOrigin, true) | (SemiconductorSide::AtFarEnd, false)
-            );
-            if anode_is_semiconductor {
-                g.electrode.conduction_band_above_fermi(self.temperature)
-            } else {
-                0.0
-            }
-        });
-        delivered_energies(&profile, &cathode, anode_edge, &mut inj.ballistic_energy);
-        inj.layer_energy.clone_from(&inj.ballistic_energy);
-        if let Some(loss) = &self.energy_loss {
-            // Optical depth from the cathode to the anode-side interface of
-            // layer `k`, the layer itself included.
-            let depth = |j: usize| self.geometry[j].thickness / loss.loss_lengths[j].value();
-            for (k, e) in inj.layer_energy.iter_mut().enumerate() {
-                let tau: f64 = if cathode.at_far_end {
-                    (k..n).map(depth).sum()
+        // No electron cathode (zero profile drive) leaves the electron
+        // quantities at zero but not the holes, whose source is fixed by the
+        // terminal voltage (issue #520).
+        if let Some(cathode) = Cathode::of(&profile) {
+            inj.cathode_at_far_end = cathode.at_far_end;
+            let (nx, ny, _) = self.lattice.dims();
+            let a0 = self.lattice.a0().value();
+            let area = a0 * a0 * f64::from(nx) * f64::from(ny);
+            inj.current_density = point.i_columns.abs() / area;
+            inj.flux = point.i_columns.abs() / (q * area);
+            // Referred to the band edge when the anode is the semiconductor:
+            // `E_F,c - E_c` at its surface.
+            let anode_edge = self.semiconductor.map_or(0.0, |g| {
+                let anode_is_semiconductor = matches!(
+                    (g.side, cathode.at_far_end),
+                    (SemiconductorSide::AtOrigin, true) | (SemiconductorSide::AtFarEnd, false)
+                );
+                if anode_is_semiconductor {
+                    g.electrode.conduction_band_above_fermi(self.temperature)
                 } else {
-                    (0..=k).map(depth).sum()
-                };
-                *e = loss.relax(inj.ballistic_energy[k], tau);
+                    0.0
+                }
+            });
+            delivered_energies(&profile, &cathode, anode_edge, &mut inj.ballistic_energy);
+            inj.layer_energy.clone_from(&inj.ballistic_energy);
+            if let Some(loss) = &self.energy_loss {
+                // Optical depth from the cathode to the anode-side interface of
+                // layer `k`, the layer itself included.
+                let depth = |j: usize| self.geometry[j].thickness / loss.loss_lengths[j].value();
+                for (k, e) in inj.layer_energy.iter_mut().enumerate() {
+                    let tau: f64 = if cathode.at_far_end {
+                        (k..n).map(depth).sum()
+                    } else {
+                        (0..=k).map(depth).sum()
+                    };
+                    *e = loss.relax(inj.ballistic_energy[k], tau);
+                }
             }
         }
         if let Some((dt, hole_profile)) = self.hole_problem(v_c)? {
@@ -1556,12 +1558,15 @@ impl StackIv {
             let j =
                 dt.current_density_from_side(&hole_profile, self.temperature, far, &contacts)?;
             inj.hole_flux = j / ELEMENTARY_CHARGE.value();
-            let mut hole_source = Cathode::at_side(&hole_profile, far);
-            if Cathode::of(&hole_profile).map(|c| c.at_far_end) != Some(far) {
-                // The profile's own cathode is the other electrode: the
-                // energy carried is measured to the true separation.
-                hole_source.bias_energy += contacts.source_shift - contacts.destination_shift;
-            }
+            // One reference on both sides of the zero-profile-drive point:
+            // the energy carried is measured on the profile's own scale, the
+            // separation `q|V - psi_s|` of the electrodes' Fermi levels, as at
+            // the side the profile's drive picks. A source that is the
+            // profile's anode has a non-positive separation there, so the
+            // energies tend to zero as the drive parameter does, from both
+            // sides (no shift by the contact chemical potentials, which would
+            // jump the reference by `q psi_s` across `V*`).
+            let hole_source = Cathode::at_side(&hole_profile, far);
             // Referred to the valence edge when the destination of the
             // holes is the semiconductor: `E_F - E_v` at its surface.
             let hole_anode_edge = self.semiconductor.map_or(0.0, |g| {
