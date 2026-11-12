@@ -53,12 +53,13 @@ use std::fmt::Write as _;
 
 use crate::dbm_stats::Z_95;
 use crate::parameter::{Parameter, ParameterError, Source};
-use crate::rng::{run_samples, standard_normal, stream, uniform};
+use crate::rng::{open_unit_uniform, run_samples, standard_normal, stream};
 use crate::stats::low_tail::{low_tail_from_fit, IntervalBasis, LowTail, Query};
 use crate::stats::uncertainty::{
     propagate, Alternative, AlternativeSpread, Input, Propagation, UncertaintyError,
 };
 use crate::stats::weibull::{fit, Interval, Likelihood, WeibullError, WeibullFit};
+use crate::stats::{in_band, BAND, REQUIRED_FAILURES};
 
 /// Anchor quantile `p_a`. Assumed convention: the lowest decile of the
 /// fitted distribution, which holds `0.1 n` failures.
@@ -386,10 +387,6 @@ pub fn published_slope_alternatives(t_ox_nm: f64) -> [Alternative; 2] {
 pub const SEED: u64 = 0x0404_0000_0000_0001;
 /// Replicates per cell. Assumed.
 pub const REPLICATES: u32 = 1000;
-/// Half-width of the required coverage band around 95 %.
-pub const BAND: f64 = 0.02;
-/// Cells with at least this many failures must lie in the band.
-pub const REQUIRED_FAILURES: f64 = 30.0;
 /// Body slope of the generating law. Assumed.
 pub const STUDY_BETA: f64 = 2.0;
 /// Scale of the generating law (the unit of time). Assumed.
@@ -468,7 +465,7 @@ impl CoverageResult {
     /// Combined coverage lies in `0.95 ± BAND`.
     #[must_use]
     pub fn in_band(&self) -> bool {
-        (self.coverage() - 0.95).abs() <= BAND
+        in_band(self.coverage())
     }
 }
 
@@ -482,7 +479,7 @@ fn draw(cell: &Cell, replicate: u32) -> (Vec<f64>, f64) {
     let t_a = STUDY_ETA * h_a.powf(1.0 / STUDY_BETA);
     let x = (0..cell.n)
         .map(|_| {
-            let p = uniform(&mut rng) + f64::EPSILON / 4.0;
+            let p = open_unit_uniform(&mut rng);
             let h = -(-p).ln_1p();
             let e = if h >= h_a { STUDY_BETA } else { b };
             t_a * (h / h_a).powf(1.0 / e)

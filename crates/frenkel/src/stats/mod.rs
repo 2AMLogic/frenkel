@@ -39,3 +39,18 @@ pub mod summary;
 pub mod uncertainty;
 pub mod weibull;
 pub mod weibull_coverage;
+
+/// Half-width of the required coverage band around 95 %. Shared by the
+/// coverage studies so their tables stay comparable.
+pub const BAND: f64 = 0.02;
+
+/// Cells with at least this many (expected or actual) failures must lie in
+/// the band; smaller ones are reported only (roadmap M11 (a)). Each study
+/// decides what counts as a cell's failures.
+pub const REQUIRED_FAILURES: f64 = 30.0;
+
+/// Whether `coverage` lies in `0.95 ± BAND`.
+#[must_use]
+pub fn in_band(coverage: f64) -> bool {
+    (coverage - 0.95).abs() <= BAND
+}
