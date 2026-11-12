@@ -62,6 +62,8 @@
 
 use std::fmt;
 
+use crate::numerics::solve_spd;
+
 /// Which constraint fixes a conductor.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ConductorKind {
@@ -411,37 +413,16 @@ pub fn solve_floating_potentials(
         })
         .collect();
 
-    // Cholesky factorisation C_FF = L L^T, row by row.
-    let m = floating.len();
+    // C_FF x = rhs by the shared Cholesky solve, with a relative pivot floor.
     let scale = floating.iter().map(|&f| c[f][f].abs()).fold(0.0, f64::max);
-    let mut l = vec![vec![0.0; m]; m];
-    for i in 0..m {
-        for j in 0..=i {
-            let dot: f64 = l[i][..j].iter().zip(&l[j][..j]).map(|(a, b)| a * b).sum();
-            let s = c[floating[i]][floating[j]] - dot;
-            if i == j {
-                if s.is_nan() || s <= PIVOT_FLOOR * scale {
-                    return Err(FloatingSolveError::Singular {
-                        conductor: floating[i],
-                    });
-                }
-                l[i][i] = s.sqrt();
-            } else {
-                l[i][j] = s / l[j][j];
-            }
-        }
-    }
-    // Forward then back substitution.
-    let mut y = vec![0.0; m];
-    for i in 0..m {
-        let s: f64 = (0..i).map(|k| l[i][k] * y[k]).sum();
-        y[i] = (rhs[i] - s) / l[i][i];
-    }
-    let mut x = vec![0.0; m];
-    for i in (0..m).rev() {
-        let s: f64 = (i + 1..m).map(|k| l[k][i] * x[k]).sum();
-        x[i] = (y[i] - s) / l[i][i];
-    }
+    let x = solve_spd(
+        &rhs,
+        |i, j| c[floating[i]][floating[j]],
+        PIVOT_FLOOR * scale,
+    )
+    .map_err(|i| FloatingSolveError::Singular {
+        conductor: floating[i],
+    })?;
     for (k, &f) in floating.iter().enumerate() {
         potentials[f] = x[k];
     }

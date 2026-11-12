@@ -65,7 +65,7 @@
 use std::fmt::Write as _;
 
 use crate::comparison::{drive, AnchoredLaws, Law};
-use crate::numerics::{bisect, RootError};
+use crate::numerics::{bisect, cholesky, forward_substitute, RootError};
 use crate::rng::run_samples;
 use crate::stats::model_selection::{self, Cell, FitError, StressFit};
 use crate::stats::weibull::{scale_cdf_to_area, weibull_plot, Interval, WeibullError};
@@ -323,35 +323,9 @@ fn information(
 /// `gᵀ M⁻¹ g` for a symmetric positive definite 3×3 `M` by Cholesky, or
 /// `None` if a pivot is not positive.
 fn quadratic_form_inverse(m: &[[f64; 3]; 3], g: &[f64; 3]) -> Option<f64> {
-    let mut l = [[0.0_f64; 3]; 3];
-    for i in 0..3 {
-        for j in 0..=i {
-            let mut s = m[i][j];
-            s -= l[i]
-                .iter()
-                .zip(&l[j])
-                .take(j)
-                .map(|(a, b)| a * b)
-                .sum::<f64>();
-            if i == j {
-                if !(s > 0.0 && s.is_finite()) {
-                    return None;
-                }
-                l[i][i] = s.sqrt();
-            } else {
-                l[i][j] = s / l[j][j];
-            }
-        }
-    }
+    let l = cholesky(3, |i, j| m[i][j], 0.0).ok()?;
     // Solve L y = g; gᵀ M⁻¹ g = |y|².
-    let mut y = [0.0_f64; 3];
-    for i in 0..3 {
-        let mut s = g[i];
-        for k in 0..i {
-            s -= l[i][k] * y[k];
-        }
-        y[i] = s / l[i][i];
-    }
+    let y = forward_substitute(&l, g);
     Some(y.iter().map(|v| v * v).sum())
 }
 
