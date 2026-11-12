@@ -80,12 +80,15 @@ fn profile(
     e: Option<&ElectrodeOffsets>,
     s: Option<&InterfaceSteps>,
 ) -> PotentialProfile {
+    if e.is_none() && s.is_none() {
+        return common::profile(layers, v);
+    }
     let geo: Vec<Layer> = layers.iter().map(ConductionLayer::layer).collect();
     let sol = solve_stack_uncharged(&geo, v).unwrap();
     match (e, s) {
         (_, Some(s)) => PotentialProfile::with_interface_steps(layers, &sol, e, s).unwrap(),
         (Some(e), None) => PotentialProfile::with_electrodes(layers, &sol, e).unwrap(),
-        (None, None) => PotentialProfile::new(layers, &sol).unwrap(),
+        (None, None) => unreachable!("handled above"),
     }
 }
 

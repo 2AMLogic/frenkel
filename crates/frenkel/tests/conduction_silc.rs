@@ -18,7 +18,7 @@ use frenkel::conduction::{
     ColumnDefect, Conduction, ConductionError, ConductionLayer, PotentialProfile,
 };
 use frenkel::constants::{BOLTZMANN, ELECTRON_MASS, ELEMENTARY_CHARGE, HBAR};
-use frenkel::fields::{solve_stack_uncharged, Layer};
+use frenkel::fields::Layer;
 use frenkel::lattice::Lattice;
 use frenkel::parameter::{Parameter, Source, UnitMismatch};
 use frenkel::percolation::DefectOrder;
@@ -44,9 +44,7 @@ fn profile(layers: &[L4], v: f64) -> PotentialProfile {
                 .unwrap()
         })
         .collect();
-    let geo: Vec<Layer> = cl.iter().map(ConductionLayer::layer).collect();
-    let sol = solve_stack_uncharged(&geo, v).unwrap();
-    PotentialProfile::new(&cl, &sol).unwrap()
+    common::profile(&cl, v)
 }
 
 fn tat(depth_ev: f64) -> TrapAssistedTunnelling {

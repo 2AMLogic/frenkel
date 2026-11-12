@@ -8,11 +8,10 @@
 
 mod common;
 
-use common::rel;
+use common::{profile, rel};
 use frenkel::conduction::silc::TrapAssistedTunnelling;
 use frenkel::conduction::{
-    ColumnDefect, Conduction, ConductionLayer, DirectTunnelling, DtQuadrature, GradedLayer,
-    Grading, PotentialProfile,
+    ColumnDefect, Conduction, ConductionLayer, DirectTunnelling, DtQuadrature, GradedLayer, Grading,
 };
 use frenkel::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE};
 use frenkel::fields::{solve_stack_uncharged, Layer, EPS0};
@@ -35,12 +34,6 @@ fn dt() -> DirectTunnelling {
         window_kt: 40.0,
     })
     .unwrap()
-}
-
-fn profile(layers: &[ConductionLayer], v: f64) -> PotentialProfile {
-    let geo: Vec<Layer> = layers.iter().map(ConductionLayer::layer).collect();
-    let sol = solve_stack_uncharged(&geo, v).unwrap();
-    PotentialProfile::new(layers, &sol).unwrap()
 }
 
 fn uniform(t: f64, eps: f64, phi_ev: f64, m: f64) -> ConductionLayer {

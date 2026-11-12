@@ -10,7 +10,7 @@
 
 mod common;
 
-use common::{lattice, p, rel};
+use common::{lattice, p, profile, rel};
 use frenkel::conduction::qpc::{
     BranchThreshold, QpcError, QuantumPointContact, SpotBranch, CONDUCTANCE_QUANTUM,
 };
@@ -139,11 +139,6 @@ fn stack(
     StackIv::new(layers, lat, mechanisms, T, circuit(r, g))
         .unwrap()
         .with_spot_model(spot_model(1.0))
-}
-
-fn profile(layers: &[ConductionLayer], v: f64) -> PotentialProfile {
-    let geo: Vec<Layer> = layers.iter().map(ConductionLayer::layer).collect();
-    PotentialProfile::new(layers, &solve_stack_uncharged(&geo, v).unwrap()).unwrap()
 }
 
 fn none(defects: &[u32]) -> StackState<'_> {

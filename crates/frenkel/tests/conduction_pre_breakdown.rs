@@ -22,15 +22,14 @@
 
 mod common;
 
-use common::rel;
+use common::{layer, profile, rel};
 use frenkel::conduction::direct_tunnelling::DtQuadrature;
 use frenkel::conduction::fowler_nordheim::{prefactor_a, slope_b};
 use frenkel::conduction::{
-    Conduction, ConductionError, ConductionLayer, DirectTunnelling, FowlerNordheim, Lowering,
-    PooleFrenkel, PotentialProfile,
+    Conduction, ConductionError, DirectTunnelling, FowlerNordheim, Lowering, PooleFrenkel,
+    PotentialProfile,
 };
 use frenkel::constants::{BOLTZMANN, ELECTRON_MASS, ELEMENTARY_CHARGE, HBAR};
-use frenkel::fields::{solve_stack_uncharged, Layer};
 use frenkel::numerics::linear::{line_fit, LineFit};
 use frenkel::numerics::GaussLegendre;
 use frenkel::parameter::{Parameter, Source, UnitMismatch};
@@ -46,23 +45,6 @@ const PI: f64 = std::f64::consts::PI;
 // ---------------------------------------------------------------------------
 
 /// One conduction layer: thickness (m), barrier offset (eV), mass (m0).
-fn layer(t: f64, phi_ev: f64, m: f64) -> ConductionLayer {
-    ConductionLayer::from_ev(
-        Layer::new(t, 3.9),
-        phi_ev,
-        Source::Assumed,
-        m,
-        Source::Assumed,
-    )
-    .unwrap()
-}
-
-fn profile(layers: &[ConductionLayer], v: f64) -> PotentialProfile {
-    let geo: Vec<Layer> = layers.iter().map(ConductionLayer::layer).collect();
-    let sol = solve_stack_uncharged(&geo, v).unwrap();
-    PotentialProfile::new(layers, &sol).unwrap()
-}
-
 fn single(t: f64, phi_ev: f64, m: f64, v: f64) -> PotentialProfile {
     profile(&[layer(t, phi_ev, m)], v)
 }
