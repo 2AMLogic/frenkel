@@ -413,3 +413,79 @@ fn a_semiconductor_composes_with_interface_steps() {
         assert!(rel(a, current(&plain, v)) > 1e-3, "the step must matter");
     }
 }
+
+// ---- valence-band supply (#474) ------------------------------------------
+
+/// The film of `base()` with valence-band inputs (hole barrier 4.5 eV, mass
+/// 0.4 m0, assumed) and the hole channel on.
+fn holes_stack(d: Doping) -> StackIv {
+    let gate = p(GATE_EV * Q, "J");
+    let l = layer()
+        .with_valence_band_ev(4.5, Source::Assumed, 0.4, Source::Assumed)
+        .unwrap();
+    let mechanisms: Vec<Box<dyn Conduction>> = vec![Box::new(
+        DirectTunnelling::new(p(5.0 * Q, "J"), p(M0, "kg")).unwrap(),
+    )];
+    StackIv::new(
+        vec![l],
+        lattice(2, 4),
+        mechanisms,
+        T,
+        SeriesCircuit::new(p(0.0, "ohm"), p(0.0, "S")).unwrap(),
+    )
+    .unwrap()
+    .with_holes(DirectTunnelling::new(p(5.0 * Q, "J"), p(M0, "kg")).unwrap())
+    .with_semiconductor(silicon(d, 1e23), SemiconductorSide::AtFarEnd, gate, gate)
+    .unwrap()
+}
+
+#[test]
+fn the_valence_edge_reference_is_the_gap_minus_the_conduction_distance() {
+    for d in [Doping::P, Doping::N] {
+        let s = silicon(d, 1e23);
+        let ev = s.fermi_above_valence_band(T);
+        let ec = s.conduction_band_above_fermi(T);
+        assert!(rel(ev + ec, 1.12 * Q) <= 1e-12);
+    }
+    // p-type: the Fermi level is near the valence edge.
+    assert!(
+        silicon(Doping::P, 1e23).fermi_above_valence_band(T)
+            < silicon(Doping::N, 1e23).fermi_above_valence_band(T)
+    );
+}
+
+#[test]
+fn the_hole_supply_differs_between_the_two_electrodes_and_leaves_electrons_alone() {
+    // Recorded in docs/validation/polarity-stack-data.md (#474): hole flux of
+    // the polarity that injects holes from the silicon (V < 0 here: the hole
+    // source is the anode, the silicon at z = L is the anode for V > 0) over
+    // the other polarity.
+    let st = StackState {
+        defects: &[],
+        spot: None,
+    };
+    for (d, name) in [(Doping::P, "p"), (Doping::N, "n")] {
+        let s = holes_stack(d);
+        let plain = base()
+            .with_semiconductor(
+                silicon(d, 1e23),
+                SemiconductorSide::AtFarEnd,
+                p(GATE_EV * Q, "J"),
+                p(GATE_EV * Q, "J"),
+            )
+            .unwrap();
+        for v in [6.0, -6.0] {
+            let a = s.solve(&st, Drive::Voltage(v)).unwrap().i_total;
+            let b = plain.solve(&st, Drive::Voltage(v)).unwrap().i_total;
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+        let hp = s.injection(&st, 6.0).unwrap().hole_flux;
+        let hn = s.injection(&st, -6.0).unwrap().hole_flux;
+        println!(
+            "{name}-type Si: hole flux +6 V = {hp:e}, -6 V = {hn:e}, ratio = {}",
+            hp / hn
+        );
+        assert!(hp > 0.0 && hn > 0.0);
+        assert!((hp / hn - 1.0).abs() > 1e-3, "{hp} {hn}");
+    }
+}

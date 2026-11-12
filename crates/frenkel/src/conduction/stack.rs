@@ -977,10 +977,16 @@ impl StackIv {
     /// [`Self::with_interface_steps`], which adds its steps to the same
     /// profile.
     ///
-    /// Electrons only: the valence-band supply is #474. Near `V = 0` the
-    /// cathode follows the sign of the dielectric voltage drop, which can
-    /// differ from the sign of `V` for `|V| < |V_fb|`; the current there is
-    /// not an equilibrium-exact result, and `V = 0` itself gives zero.
+    /// With [`Self::with_holes`] the hole supply is taken from the valence
+    /// band (issue #474): the hole problem is the electron problem of the
+    /// layers' hole view with the electrode shifts reversed in sign, and the
+    /// energy a hole delivers at the semiconductor is referred to its valence
+    /// edge, `E_F − E_v`.
+    ///
+    /// Near `V = 0` the cathode follows the sign of the dielectric voltage
+    /// drop, which can differ from the sign of `V` for `|V| < |V_fb|`; the
+    /// current there is not an equilibrium-exact result, and `V = 0` itself
+    /// gives zero.
     ///
     /// # Errors
     ///
@@ -1308,10 +1314,9 @@ impl StackIv {
         let Some(dt) = &self.holes else {
             return Ok(None);
         };
-        if self.semiconductor.is_some() {
-            return Err(ConductionError::HolesWithSemiconductor.into());
-        }
-        if self.electrodes.is_some() {
+        // Electrode offsets shift conduction-band barriers only; the
+        // semiconductor case below supplies the matching valence-side shift.
+        if self.electrodes.is_some() && self.semiconductor.is_none() {
             return Err(ConductionError::HolesWithElectrodeOffsets.into());
         }
         if self.interface_steps.is_some() {
@@ -1323,6 +1328,25 @@ impl StackIv {
                 l.hole_view()
                     .ok_or(ConductionError::MissingValenceBand { layer: i })?,
             );
+        }
+        if let (Some(_), Some(e)) = (&self.semiconductor, &self.electrodes) {
+            // A barrier measured from an electrode's Fermi level to a band
+            // edge: raising the electrode work function by `s` raises the
+            // electron barrier by `s` and lowers the hole barrier (to the
+            // valence edge) by `s`. The hole view therefore takes the offsets
+            // with the sign reversed, under the reversed dielectric voltage.
+            // [textbook]: S. M. Sze and K. K. Ng, *Physics of Semiconductor
+            // Devices*, 3rd ed. (Wiley, 2007), chapter 4.
+            let flip = |p: Parameter| {
+                Parameter::try_new(-p.value(), unit::ENERGY, p.source(), None)
+                    .map_err(|_| ConductionError::InvalidAffinityOffset(-p.value()))
+            };
+            let hole_offsets = ElectrodeOffsets::new(flip(e.at_origin())?, flip(e.at_far_end())?)?;
+            let sol = solve_stack_uncharged(&self.geometry, -self.profile_voltage(v_c)?)?;
+            return Ok(Some((
+                dt,
+                PotentialProfile::with_electrodes(&views, &sol, &hole_offsets)?,
+            )));
         }
         let sol = solve_stack_uncharged(&self.geometry, -v_c)?;
         Ok(Some((dt, PotentialProfile::new(&views, &sol)?)))
@@ -1427,7 +1451,25 @@ impl StackIv {
             if let Some(hole_source) = Cathode::of(&hole_profile) {
                 let j = dt.current_density(&hole_profile, &[], self.temperature)?;
                 inj.hole_flux = j / ELEMENTARY_CHARGE.value();
-                delivered_energies(&hole_profile, &hole_source, 0.0, &mut inj.hole_layer_energy);
+                // Referred to the valence edge when the destination of the
+                // holes is the semiconductor: `E_F - E_v` at its surface.
+                let hole_anode_edge = self.semiconductor.map_or(0.0, |g| {
+                    let destination_is_semiconductor = matches!(
+                        (g.side, hole_source.at_far_end),
+                        (SemiconductorSide::AtOrigin, true) | (SemiconductorSide::AtFarEnd, false)
+                    );
+                    if destination_is_semiconductor {
+                        g.electrode.fermi_above_valence_band(self.temperature)
+                    } else {
+                        0.0
+                    }
+                });
+                delivered_energies(
+                    &hole_profile,
+                    &hole_source,
+                    hole_anode_edge,
+                    &mut inj.hole_layer_energy,
+                );
             }
         }
         Ok(inj)

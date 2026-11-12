@@ -825,8 +825,7 @@ bit-identical. The profile's Fermi level at the semiconductor is the one that
 keeps the surface conduction-band edge at its flat-band distance from it, which
 is the electron supply from the conduction band; the energy delivered when the
 semiconductor is the anode is referred to that band edge (`q|V_ox|` less
-`E_c - E_F`, floored at 0). Not modelled: the valence-band (hole) supply
-(#474), carrier transport in the semiconductor, poly-gate depletion, quantum
+`E_c - E_F`, floored at 0). Not modelled: carrier transport in the semiconductor, poly-gate depletion, quantum
 confinement, interface charge. For `|V| < |V_fb|` the cathode follows the sign
 of the dielectric drop, which can differ from the sign of `V`.
 
@@ -874,3 +873,26 @@ for the same reason. A semiconductor electrode (section 15), whose carrier suppl
 per sign, is refused for the hole solve (`HolesWithSemiconductor`); the
 hole-inclusive repeat is #474. The 1/E law
 stays field-only (`docs/design/m2-kinetics.md` section 2.2).
+
+## 17. Valence-band supply at a semiconductor electrode (#474)
+
+`with_holes` and `with_semiconductor` compose. The hole problem is built as in
+section 16 (the layers' hole view under the reversed voltage, no second
+quadrature or supply function), at the dielectric voltage `-V_ox` of section
+15. A barrier is measured from an electrode Fermi level to a band edge, so an
+electrode work-function shift `s` raises the electron barrier by `s` and
+lowers the hole barrier by `s` (Sze and Ng, *Physics of Semiconductor
+Devices*, 3rd ed., ch. 4 [textbook]); the hole view therefore takes the
+`ElectrodeOffsets` of the semiconductor stack with the sign reversed. The hole
+supply at the semiconductor is the one at its Fermi level, whose distance to
+the valence edge `E_F - E_v = E_g - (E_c - E_F)` is the band-edge reference of
+the hole energy delivered when the semiconductor is the destination of the
+holes (floored at 0), as `E_c - E_F` is for electrons. Electron results are
+unchanged bit for bit by the hole channel. `HolesWithSemiconductor` is no
+longer returned; electrode offsets without a semiconductor, and interface
+steps, are still refused for holes. Not modelled: hole transport in the
+semiconductor, minority-carrier supply limits in inversion (the supply is the
+Fermi-level supply, as for electrons), poly-gate depletion. The sign
+convention of the hole-side shift is derived here from the band picture and is
+`unverified` against a published hole-barrier table for a metal-oxide-silicon
+stack.

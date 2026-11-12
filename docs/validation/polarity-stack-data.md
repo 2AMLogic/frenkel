@@ -246,7 +246,8 @@ for the step once a read source exists.
 ## Follow-up
 
 The magnitude gap of finding 2 is open. For Verma's observation, the open step
-is a hole supply that differs between the two electrodes (#472, #474). The
+is a hole supply that differs between the two electrodes; #474 provides it
+(section "Repeat with a silicon electrode and holes (#474)" below). The
 per-layer interface step of #471 is available and awaits a read source.
 
 
@@ -274,3 +275,31 @@ nowhere near them. The p-type value has the published direction only barely.
 The hole-inclusive repeat is #474. Nothing was calibrated; the inputs are
 illustrative, not read from a source, so this records the model's behaviour,
 not a comparison with data.
+
+## Repeat with a silicon electrode and holes (#474)
+
+Test: `the_hole_supply_differs_between_the_two_electrodes_and_leaves_electrons_alone`
+in `crates/frenkel/tests/semiconductor_electrode.rs`. The 4 nm film of the
+#472 section with valence-band inputs added (hole barrier 4.5 eV, mass 0.4 m0,
+assumed), the 4.1 eV gate at `z = 0` and doped silicon at `z = L` as above,
+the hole supply taken from the valence band of the silicon and the energy
+referred to its valence edge (design note section 17). Hole flux of the
+`Injection` at +6 V and -6 V:
+
+| electrode | +6 V, /(m^2 s) | -6 V, /(m^2 s) | ratio (+6 / -6) |
+|---|---|---|---|
+| p-type silicon | 6.2e18 | 3.2e20 | 0.019 |
+| n-type silicon | 6.2e18 | 3.5e16 | 177 |
+
+Result: **the Casperson slope comparison is unchanged** (electron results are
+bit-identical with the hole channel on; the slope ratios stay 1.08 and 0.75 and
+remain far from 5.2 and 5.4: negative). For the **Verma** comparison, the
+result is **positive in kind, not in size**: with a metal against silicon the
+hole flux is strongly polarity dependent, by a factor of 50 to 180, in a
+direction that depends on the doping type, where the same-metal stack of
+#470 gave equal fluxes. So a polarity-selective hole supply exists once the
+electrodes differ for holes. Whether the direction and size match the
+observed growth under one polarity was not compared with data: the film,
+barriers and masses are assumed, and no parameter was tuned to any quoted
+number. The dependence on the doping type is the model's behaviour, not a
+finding about the published devices.
