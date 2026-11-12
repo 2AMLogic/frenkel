@@ -826,8 +826,11 @@ keeps the surface conduction-band edge at its flat-band distance from it, which
 is the electron supply from the conduction band; the energy delivered when the
 semiconductor is the anode is referred to that band edge (`q|V_ox|` less
 `E_c - E_F`, floored at 0). Not modelled: carrier transport in the semiconductor, poly-gate depletion, quantum
-confinement, interface charge. For `|V| < |V_fb|` the cathode follows the sign
-of the dielectric drop, which can differ from the sign of `V`.
+confinement, interface charge. For `0 < |V| < |V_fb|` the sign of the profile drive parameter `V - psi_s`
+can differ from the sign of `V`. The profile's own cathode then is not the
+electron source of the contacts; the hole source is fixed by the sign of `V`
+(#520), with the supply separation taken from the contacts. The drive
+parameter is not the dielectric drop `V - V_fb - psi_s`.
 
 ## 16. Hole conduction (#470)
 
@@ -863,6 +866,18 @@ level; electron results are bit-identical with or without valence inputs.
 `layer_energy` (ballistic carriers; `q|V|` at the layer touching the sink, the
 kinetic energy above the band edge behind an internal interface) to the hole
 problem. As for electrons, the use of an internal interface is `unverified`.
+The hole energy is measured on the profile's own scale, as the signed
+separation of the electrodes' Fermi levels, clipped at zero
+(`max(q(ψ_s − V), 0)` for a metal receiver at the origin with the semiconductor
+at the far end), on both sides of the zero-profile-drive point `V*`, so it is
+continuous there. The previous head applied the contact shifts on one side of
+`V*` only, which jumped the reference by `qψ_s`. The quantity is a
+profile-reference separation, not the separation of the true contact chemical
+potentials.
+`injection` reports the hole flux at `V*` too: the electron profile has no
+cathode there, but the hole source is still fixed by the sign of `V`. This is
+the existing Fermi-referenced proxy made consistent, not a validated mean
+arrival energy (#520).
 
 **Not covered.** The hole channel is not added to the terminal current
 `IvPoint::i_total` (so no electron result changes). Electrode offsets shift
