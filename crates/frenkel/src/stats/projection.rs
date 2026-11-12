@@ -69,6 +69,7 @@ use crate::numerics::{bisect, cholesky, forward_substitute, RootError};
 use crate::rng::run_samples;
 use crate::stats::model_selection::{self, Cell, FitError, StressFit};
 use crate::stats::weibull::{scale_cdf_to_area, weibull_plot, Interval, WeibullError};
+use crate::stats::{in_band, BAND, REQUIRED_FAILURES};
 
 pub use crate::dbm_stats::Z_95;
 /// A law is a candidate when its AIC is within this of the best. A
@@ -629,11 +630,6 @@ pub const STUDY_FRACTION: f64 = 0.01;
 pub const STUDY_USE_VOLTAGE: f64 = 2.0;
 /// Replicates per cell. Assumed.
 pub const REPLICATES: u32 = 1000;
-/// Half-width of the required coverage band around 95 %.
-pub const BAND: f64 = 0.02;
-/// Cells with at least this many expected failures must lie in the band;
-/// smaller ones are reported only (roadmap M11 (a)).
-pub const REQUIRED_FAILURES: f64 = 30.0;
 
 /// Tallies of one cell of the coverage study.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -678,7 +674,7 @@ impl CoverageResult {
     /// Whether the coverage lies in `0.95 ± BAND`.
     #[must_use]
     pub fn in_band(&self) -> bool {
-        (self.coverage() - 0.95).abs() <= BAND
+        in_band(self.coverage())
     }
 }
 

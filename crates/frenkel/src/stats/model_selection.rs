@@ -98,7 +98,7 @@ use std::fmt::Write as _;
 
 use crate::comparison::{drive, AnchoredLaws, Law, OXIDE_THICKNESS};
 use crate::numerics::{bisect, expand_bracket, saturate_inf, RootError};
-use crate::rng::{run_samples, stream, uniform};
+use crate::rng::{open_unit_uniform, run_samples, stream};
 
 /// Study seed ("MODELSEL" in ASCII bytes).
 pub const SEED: u64 = 0x4d4f_4445_4c53_454c;
@@ -581,8 +581,7 @@ fn draw_with(cell: &Cell, replicate: u32, eta: &[f64; LEVELS]) -> Sample {
     for (&v, &e) in volts.iter().zip(eta) {
         let stop = e * stop_factor;
         for _ in 0..cell.n {
-            // Midpoint of the 2^-53 grid cell: p in (0, 1).
-            let p = uniform(&mut rng) + f64::EPSILON / 4.0;
+            let p = open_unit_uniform(&mut rng);
             let t = e * (-(1.0 - p).ln()).powf(1.0 / BETA);
             let (t, c) = if t > stop { (stop, true) } else { (t, false) };
             s.times.push(t);
