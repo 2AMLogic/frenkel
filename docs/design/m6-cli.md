@@ -333,12 +333,22 @@ rounding of the profile arithmetic.
 `summary.json` gains `stack_mc.conduction`: `current_density`, `injected_flux`,
 `median_t_bd` and `failing_layer` (the entry `n/2` of the sorted times and the
 modal first-failing layer), `layers.layer_<i>.{field, energy, rate,
-out_of_range_count, out_of_range}` (the drive quantities outside the layer's
-law's validated range) and `not_in_effect`, a fixed list of the physics the
-run does not include (graded film as one percolating film, yield above
-3.5 eV and non-ballistic delivery, hole conduction, interface step,
-semiconductor electrode). Every leaf is a scalar, so a sweep's `results.csv`
-has a column for each; `samples.csv` keeps `sample, layer, t_BD, censored`
+yield_branch, out_of_range_count, out_of_range}` (`yield_branch` is
+`power_law` or `tabulated_high_energy`, the branch of the hydrogen-release
+yield at the layer's delivered energy, and is absent for a law with one form;
+the out-of-range entries are the drive quantities outside the layer's law's
+validated range) and `not_in_effect`, the physics the run does not include,
+derived from the models the run used (so a model that reaches `[stack_mc]`
+leaves the list without an edit to it). Today it holds
+`graded_film_as_one_percolating_film`, `non_ballistic_delivery`,
+`hole_conduction`, `interface_step` and `semiconductor_electrode`. The yield
+above 3.5 eV is in use and is not listed. Four of them are library-only, by
+these calls: `frenkel::stack::OneLattice` (graded film as one percolating
+film), and, on `frenkel::conduction::stack::StackIv`,
+`with_holes` (hole conduction), `with_interface_steps` (interface step) and
+`with_semiconductor` (semiconductor electrode, tracked in #474). No library call delivers
+non-ballistic carriers, so that entry has no command-line or library route
+yet. Every leaf is a scalar, so a sweep's `results.csv` has a column for each; `samples.csv` keeps `sample, layer, t_BD, censored`
 and `defects_<i>`. `hydrogen_release` in a stack takes its current density
 from the same solve. Example: `examples/stack_mc_polarity.toml`, which
 reproduces the two rows of `crates/frenkel/examples/m8_polarity.rs`.
