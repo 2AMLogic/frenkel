@@ -369,9 +369,39 @@ impl DirectTunnelling {
         let Some(c) = Cathode::of(profile) else {
             return Ok(0.0);
         };
+        self.current_density_from_side(profile, temperature, c.at_far_end, contacts)
+    }
+
+    /// [`Self::current_density_with_contacts`] with the source of the carriers
+    /// given by the caller, `source_at_far_end` for the electrode at `z = L`
+    /// (issue #520), instead of by the sign of the profile's applied voltage.
+    ///
+    /// The profile of a semiconductor electrode is built at a drive parameter
+    /// whose sign need not be the terminal voltage's, while the carriers go
+    /// from the contact of higher chemical potential to the one of lower. A
+    /// caller that knows the contact ordering names the source here and puts
+    /// the difference between the contacts and the profile's Fermi levels in
+    /// `contacts`; the supply takes the true separation `F_source +
+    /// source_shift − F_destination − destination_shift` on the profile's
+    /// scale, and the transmission is that of the profile as built. The
+    /// profile may have zero applied voltage. A true separation at or below
+    /// zero gives exactly `0.0`. With the side [`Cathode::of`] picks, this is
+    /// [`Self::current_density_with_contacts`] bit for bit.
+    ///
+    /// # Errors
+    ///
+    /// As [`Conduction::current_density_checked`].
+    pub fn current_density_from_side(
+        &self,
+        profile: &PotentialProfile,
+        temperature: f64,
+        source_at_far_end: bool,
+        contacts: &SupplyContacts,
+    ) -> Result<f64, ConductionError> {
+        let c = Cathode::at_side(profile, source_at_far_end);
         let kt = constants::BOLTZMANN.value() * temperature;
         let bias = c.bias_energy + contacts.source_shift - contacts.destination_shift;
-        if bias <= 0.0 && (contacts.source_shift != 0.0 || contacts.destination_shift != 0.0) {
+        if bias <= 0.0 {
             return Ok(0.0);
         }
         let source_fermi = c.fermi_level + contacts.source_shift;

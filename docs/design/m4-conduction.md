@@ -826,8 +826,11 @@ keeps the surface conduction-band edge at its flat-band distance from it, which
 is the electron supply from the conduction band; the energy delivered when the
 semiconductor is the anode is referred to that band edge (`q|V_ox|` less
 `E_c - E_F`, floored at 0). Not modelled: carrier transport in the semiconductor, poly-gate depletion, quantum
-confinement, interface charge. For `|V| < |V_fb|` the cathode follows the sign
-of the dielectric drop, which can differ from the sign of `V`.
+confinement, interface charge. For `0 < |V| < |V_fb|` the sign of the profile drive parameter `V - psi_s`
+can differ from the sign of `V`. The profile's own cathode then is not the
+electron source of the contacts; the hole source is fixed by the sign of `V`
+(#520), with the supply separation taken from the contacts. The drive
+parameter is not the dielectric drop `V - V_fb - psi_s`.
 
 ## 16. Hole conduction (#470)
 

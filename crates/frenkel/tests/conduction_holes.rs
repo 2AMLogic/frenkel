@@ -515,6 +515,79 @@ fn a_semiconductor_hole_source_follows_the_contact_chemical_potential() {
     }
 }
 
+/// The stack of issue #520: silicon at `z = L`, gate work function 0.1 eV
+/// above the silicon's, so `V_fb = +0.1 V`. All inputs `assumed`.
+fn offset_gate_stack() -> StackIv {
+    let si = silicon_p();
+    let gate = p(si.work_function(T) + 0.1 * Q, "J");
+    iv(vec![layer(4.0, 3.9, 3.1, 0.5, 4.5, 0.4)], true)
+        .with_semiconductor(
+            silicon_p(),
+            SemiconductorSide::AtFarEnd,
+            gate,
+            p(4.1 * Q, "J"),
+        )
+        .unwrap()
+}
+
+#[test]
+fn hole_current_between_zero_and_flat_band_follows_the_contacts_not_the_profile_sign() {
+    // Issue #520. For 0 < |V| < V_fb the profile's drive parameter V - psi_s
+    // has the opposite sign to V, but the contacts are ordered by V: with
+    // V < 0 the silicon (z = L) is the hole source. The reference values are
+    // the common-reference integral tabulated in the issue (two gauges).
+    let s = offset_gate_stack();
+    let si = silicon_p();
+    let b = 4.5 * Q - (si.work_function(T) - 4.1 * Q);
+    let edge = si.fermi_above_valence_band(T);
+    let v = -0.01;
+    let st = s.semiconductor_state(v).unwrap().unwrap();
+    assert!(v - st.surface_potential > 0.0, "drive parameter flips sign");
+    let got = -s.hole_current_density(v).unwrap();
+    assert!(got > 0.0, "silent zero: {got:e}");
+    assert!(rel(got, 1.810_605_252_317_647_6e-12) < 1e-6, "got {got:e}");
+    let want = hole_current(
+        edge + Q * st.surface_potential,
+        b + Q * st.surface_potential,
+        st.dielectric_voltage / 4e-9,
+        v.abs() * Q,
+    );
+    assert!(rel(got, want) < 1e-6, "got {got:e} want {want:e}");
+    // Exact equilibrium stays exactly zero.
+    assert_eq!(s.hole_current_density(0.0).unwrap(), 0.0);
+}
+
+#[test]
+fn hole_current_is_continuous_through_the_zero_drive_parameter() {
+    // Issue #520. At V* the profile's drive parameter V - psi_s is exactly
+    // zero (no profile cathode); the current there is the reference value,
+    // not a zero, and so are the points a microvolt either side.
+    let s = offset_gate_stack();
+    let v_star = -0.064_634_301_408_460_08;
+    let rows = [
+        (v_star - 1e-6, 1.152_006_037_727_115e-11),
+        (v_star, 1.151_986_475_098_446_3e-11),
+        (v_star + 1e-6, 1.151_966_912_591_731_2e-11),
+    ];
+    for (v, table) in rows {
+        let got = -s.hole_current_density(v).unwrap();
+        assert!(got > 0.0, "v={v}: silent zero");
+        assert!(rel(got, table) < 1e-4, "v={v}: got {got:e} table {table:e}");
+    }
+}
+
+#[test]
+fn hole_current_has_no_zero_plateau_between_equilibrium_and_flat_band() {
+    let s = offset_gate_stack();
+    let mut prev = 0.0;
+    for k in 1..=15 {
+        let v = -0.01 * f64::from(k);
+        let j = -s.hole_current_density(v).unwrap();
+        assert!(j > prev, "v={v}: {j:e} not above {prev:e}");
+        prev = j;
+    }
+}
+
 #[test]
 fn a_semiconductor_hole_destination_is_limited_to_its_valence_edge() {
     // Issue #513, flat band: the gate work function is the silicon's plus

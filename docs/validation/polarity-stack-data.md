@@ -287,6 +287,19 @@ near them. The hole-inclusive repeat is #474. Nothing was calibrated; the
 inputs are illustrative, not read from a source, so this records the model's
 behaviour, not a comparison with data.
 
+## Hole source for 0 < |V| < |V_fb| (#520)
+
+For a gate whose work function is 0.1 eV above the silicon's (`V_fb = +0.1 V`,
+silicon at `z = L`), the hole current at `V = -0.01 V` was a silent `0.0`
+because the profile drive parameter `V - psi_s` is positive there while the
+contacts are ordered by `V < 0`. The source of holes is now taken from the
+sign of `V`. References: 1.8106052523176476e-12 A/m^2 at `V = -0.01 V`, and
+1.1519864750984463e-11 A/m^2 at the voltage where the drive parameter is
+exactly zero (`V = -0.06463430140846008 V`), from the library's own
+common-reference ideal-reservoir construction (Gehring 2003, sections 3.3.1
+and 3.4.1), as tabulated in the issue; all inputs `assumed`. Tests:
+`conduction_holes.rs`.
+
 ## Repeat with a silicon electrode and holes (#474)
 
 Test: `the_hole_supply_differs_between_the_two_electrodes_and_leaves_electrons_alone`
