@@ -260,21 +260,32 @@ Test: `polarity_comparison_with_a_silicon_electrode_is_recorded` in
 `eps_s = 11.7`; all `Source::Assumed`), electrons only, the Fowler-Nordheim
 slope ratio over 6 to 9 V as above (silicon injecting over gate injecting).
 
-| electrode | slope ratio |
-|---|---|
-| two metals (symmetric film) | 1.000 |
-| p-type silicon | 1.082 |
-| n-type silicon | 0.755 |
+| electrode | slope ratio, recomputed at #516 | slope ratio as first recorded (#472) |
+|---|---|---|
+| two metals (symmetric film) | 1.000 | 1.000 |
+| p-type silicon | 0.6257 | 1.082 |
+| n-type silicon | 0.6256 | 0.755 |
 
-Result: the silicon electrode makes the polarity dependence larger than zero
-and of opposite direction for the two doping types, from the flat-band shift
-and the voltage that falls in the silicon. It is **negative with respect to
-the published direction and size**: the published ratios of finding above are
-5.2 and 5.4 (stacks with Al and Si electrodes), and a ratio of 0.75 to 1.08 is
-nowhere near them. The p-type value has the published direction only barely.
-The hole-inclusive repeat is #474. Nothing was calibrated; the inputs are
-illustrative, not read from a source, so this records the model's behaviour,
-not a comparison with data.
+**Recomputed for #516.** The first values were computed with the contact
+chemical potentials split by the dielectric voltage `q (V - psi_s)` instead of
+the applied `q V`, and with a surface carrier population that did not respond
+to the band bending. The 6 to 9 V slopes are far from flat band, so they were
+affected. The table is recomputed at the fixing commit of #516, by the same
+test. **Still unvalidated**: only the two flat-band hole fixtures of #510 and
+#513 and the hole, electron and destination cases of #516 have an independent
+integral behind them (`conduction_holes.rs`, `semiconductor_electrode.rs`); the
+Poisson solve, quantum confinement and every other geometry are not checked,
+and nothing here is compared with measured current.
+
+Result: the silicon electrode still makes the polarity dependence differ from
+1, but the two doping types no longer give opposite directions: at these
+fields the band bending brings the surface edge to the Fermi level for both,
+and they agree to 4 digits. It remains **negative with respect to the
+published direction and size**: the published ratios of finding above are 5.2
+and 5.4 (stacks with Al and Si electrodes), and a ratio of 0.63 is nowhere
+near them. The hole-inclusive repeat is #474. Nothing was calibrated; the
+inputs are illustrative, not read from a source, so this records the model's
+behaviour, not a comparison with data.
 
 ## Repeat with a silicon electrode and holes (#474)
 
@@ -288,18 +299,26 @@ referred to its valence edge (design note section 17). Hole flux of the
 
 | electrode | +6 V, /(m^2 s) | -6 V, /(m^2 s) | ratio (+6 / -6) |
 |---|---|---|---|
-| p-type silicon | 6.2e18 | 3.2e20 | 0.019 |
-| n-type silicon | 6.2e18 | 3.5e16 | 177 |
+| p-type silicon | 6.2e18 | 1.7e21 | 0.0037 |
+| n-type silicon | 6.2e18 | 1.7e21 | 0.0037 |
 
-Result: **the Casperson slope comparison is unchanged** (electron results are
-bit-identical with the hole channel on; the slope ratios stay 1.08 and 0.75 and
-remain far from 5.2 and 5.4: negative). For the **Verma** comparison, the
-result is **positive in kind, not in size**: with a metal against silicon the
-hole flux is strongly polarity dependent, by a factor of 50 to 180, in a
-direction that depends on the doping type, where the same-metal stack of
-#470 gave equal fluxes. So a polarity-selective hole supply exists once the
-electrodes differ for holes. Whether the direction and size match the
-observed growth under one polarity was not compared with data: the film,
+Values as first recorded (#474), before the correction of #516: p-type
+6.2e18 / 3.2e20 (ratio 0.019), n-type 6.2e18 / 3.5e16 (ratio 177). **They were
+affected** by the contact chemical potentials being split by the dielectric
+voltage and by the surface hole population not responding to the band
+bending; the table above is recomputed at the fixing commit of #516 by the
+same test. It is **still unvalidated** away from flat band (see the #472
+section), and nothing is compared with measured current.
+
+Result: **the Casperson slope comparison stays negative** (electron results
+are bit-identical with the hole channel on; the slope ratios are 0.63 and
+remain far from 5.2 and 5.4). For the **Verma** comparison the first result,
+that the hole flux is polarity dependent by a factor of 50 to 180 in a
+direction depending on the doping type, **does not survive the correction in
+its doping dependence**: the hole flux is still strongly polarity dependent
+(a factor of about 270 between +6 V and -6 V), but p-type and n-type silicon
+now agree to better than 1 % and the direction is the same. The film,
 barriers and masses are assumed, and no parameter was tuned to any quoted
-number. The dependence on the doping type is the model's behaviour, not a
-finding about the published devices.
+number. The statement that a polarity-selective hole supply exists once the
+electrodes differ for holes stands; the statement that its direction follows
+the doping type does not.

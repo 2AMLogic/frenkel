@@ -317,8 +317,15 @@ fn a_flat_band_semiconductor_hole_problem_is_the_metal_hole_problem() {
     let from_metal = metal.hole_current_density(st.dielectric_voltage).unwrap();
     let got = flat.hole_current_density(v).unwrap();
     // reference-metal shift is Phi_M - Phi_ref = 0 for the gate and
-    // Phi_S - Phi_ref = 0 for the semiconductor, so only V_ox differs.
-    assert!(rel(got, from_metal) < 1e-9, "got {got} metal {from_metal}");
+    // Phi_S - Phi_ref = 0 for the semiconductor, so the barrier shape is the
+    // metal one at V_ox. Since #516 the contacts are `q V` apart rather than
+    // `q V_ox` (the destination's chemical potential follows the band
+    // bending), so the supply sees the larger bias and the current is not
+    // bit-for-bit the metal one: close, and larger, as `psi_s` is small
+    // against `V_ox` here. The exact number is tested against an independent
+    // integral in `a_semiconductor_hole_destination_follows_the_contact_bias`.
+    assert!(rel(got, from_metal) < 1e-3, "got {got} metal {from_metal}");
+    assert!(got > from_metal, "got {got} metal {from_metal}");
 }
 
 #[test]
@@ -460,11 +467,62 @@ fn a_semiconductor_hole_source_is_limited_to_the_valence_band() {
 }
 
 #[test]
-fn a_semiconductor_hole_destination_keeps_the_metal_supply() {
+fn a_semiconductor_hole_source_follows_the_contact_chemical_potential() {
+    // Issue #516. Majority holes in modest accumulation, V_fb = 0: the gate
+    // work function is the silicon bulk work function, the reference 4.1 eV,
+    // so the hole barrier at the silicon is B = 4.5 eV minus the silicon's
+    // offset from the reference (3.5733 eV). Gate at z = 0, silicon at
+    // z = L, negative gate voltage. All inputs `assumed`, as in #510.
+    //
+    // The profile is built at `V_ox = V - psi_s`, the contacts are `q V`
+    // apart, and the surface hole population responds to the band bending:
+    // against the common reference the supply starts at `E_F - E_v + q psi_s`,
+    // the barrier above the source chemical potential is `B + q psi_s`, and
+    // the bias is `q|V|`. The independent Simpson integral takes exactly
+    // those inputs. The second column is the common-reference result
+    // tabulated in the issue, from a calculation in two energy gauges.
+    let si = silicon_p();
+    let gate = p(si.work_function(T), "J");
+    let s = iv(vec![layer(4.0, 3.9, 3.1, 0.5, 4.5, 0.4)], true)
+        .with_semiconductor(
+            silicon_p(),
+            SemiconductorSide::AtFarEnd,
+            gate,
+            p(4.1 * Q, "J"),
+        )
+        .unwrap();
+    let b = 4.5 * Q - (si.work_function(T) - 4.1 * Q);
+    let edge = si.fermi_above_valence_band(T);
+    let rows = [
+        (-0.01, 2.903_990_872_312_944e-13),
+        (-0.05, 1.722_640_527_298_232_6e-12),
+        (-0.1, 4.727_390_833_692_556e-12),
+    ];
+    for (v, table) in rows {
+        let st = s.semiconductor_state(v).unwrap().unwrap();
+        assert!(st.flat_band_voltage.abs() < 1e-9 && st.surface_potential < 0.0);
+        let vox = st.dielectric_voltage;
+        let want = hole_current(
+            edge + Q * st.surface_potential,
+            b + Q * st.surface_potential,
+            vox / 4e-9,
+            v.abs() * Q,
+        );
+        let got = -s.hole_current_density(v).unwrap();
+        assert!(got > 0.0);
+        assert!(rel(got, want) < 1e-6, "v={v}: got {got:e} want {want:e}");
+        assert!(rel(got, table) < 1e-6, "v={v}: got {got:e} table {table:e}");
+    }
+}
+
+#[test]
+fn a_semiconductor_hole_destination_follows_the_contact_bias() {
     // Silicon at the far end, gate and reference work function equal to the
     // silicon's (no built-in field), V > 0: the holes leave the gate, a
-    // metal, so the supply is the unrestricted 5 eV Fermi sea and the number
-    // is the independent trapezoid integral at the dielectric voltage.
+    // metal, so the supply is the unrestricted 5 eV Fermi sea. The barrier is
+    // the one at the dielectric voltage, but the two contacts are `q V`
+    // apart (issue #516), so the supply function takes `q V`, not `q V_ox`.
+    // The number is the independent Simpson integral with that bias.
     let si = silicon_p();
     let gate = p(si.work_function(T), "J");
     let s = iv(vec![layer(4.0, 3.9, 3.1, 0.5, 4.5, 0.4)], true)
@@ -477,7 +535,7 @@ fn a_semiconductor_hole_destination_keeps_the_metal_supply() {
             .unwrap()
             .dielectric_voltage;
         assert!(vox > 0.5);
-        let want = hole_current(-5.0 * Q, 4.5 * Q, vox / 4e-9, vox * Q);
+        let want = hole_current(-5.0 * Q, 4.5 * Q, vox / 4e-9, v * Q);
         let got = s.hole_current_density(v).unwrap();
         assert!(got > 0.0);
         assert!(rel(got, want) < 1e-6, "v={v}: got {got:e} want {want:e}");

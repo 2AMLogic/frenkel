@@ -201,6 +201,7 @@ use crate::conduction::semiconductor::{SemiconductorElectrode, SemiconductorErro
 use crate::conduction::{
     check_temperature, ColumnDefect, Conduction, ConductionError, ConductionLayer,
     DirectTunnelling, ElectrodeOffsets, ImageForce, InterfaceSteps, PotentialProfile,
+    SupplyContacts,
 };
 use crate::constants::{ELEMENTARY_CHARGE, VACUUM_PERMITTIVITY};
 use crate::fields::{solve_stack_uncharged, FieldError, Layer};
@@ -1355,39 +1356,68 @@ impl StackIv {
         Ok(Some((dt, PotentialProfile::new(&views, &sol)?)))
     }
 
-    /// The lower limit of the hole supply, `E_F − E_v` of the semiconductor
-    /// surface in J, when the semiconductor is the hole source (issue #510);
-    /// `None` for a metal source. Measured from the source Fermi level on the
-    /// hole-view profile's energy scale, the same reference as the edge the
-    /// delivered hole energy is referred to: the band bending is already in
-    /// the dielectric voltage the profile is built at
-    /// ([`Self::profile_voltage`]). Sources: Gehring, TU Wien dissertation
-    /// (2003), section 3.2, and Schleich, TU Wien dissertation (2022),
-    /// section 4.5.1, as cited in `docs/data-provenance.md`; both
-    /// \[abstract\] here (HTML read by a reviewer, not by the author of this code).
-    fn hole_supply_floor(&self, hole_source: &Cathode) -> Option<f64> {
-        let g = self.semiconductor.as_ref()?;
+    /// The contact side of the supply integral of one carrier's problem
+    /// (issue #516, building on the floors of #510 and #512); `None` without a
+    /// semiconductor electrode, which leaves metal results bit-identical.
+    ///
+    /// The profile is built at the dielectric voltage `V_ox` (the barrier
+    /// shape), so its Fermi levels are `q V_ox` apart while the contacts are
+    /// `q V` apart. The difference `Δ = q (V − V_ox)` for electrons (`−Δ` for
+    /// holes, whose problem is built at `−V_ox` under `−V`) is carried as a
+    /// shift of the **semiconductor's** chemical potential, on the same
+    /// reference as the profile and the surface band edges: `+Δ` for a
+    /// semiconductor at `z = L`, `−Δ` at `z = 0` (the profile rise is `U(L) −
+    /// U(0)` at the Fermi levels). The surface band edges keep their bulk
+    /// distance from the profile's Fermi level of that electrode, so
+    /// re-referencing to the true chemical potential moves the band edge of a
+    /// semiconductor source by the band bending, which is the surface
+    /// population's response to it. A metal source and destination are
+    /// untouched. Sources: Gehring, TU Wien dissertation (2003), sections
+    /// 3.3.1 and 3.4.1 (Eq. 3.19, Eq. 3.47), and for the bulk edge distance
+    /// section 3.2 and Schleich, TU Wien dissertation (2022), section 4.5.1,
+    /// as cited in `docs/data-provenance.md`; all \[abstract\] here (HTML read
+    /// by a reviewer, not by the author of this code).
+    ///
+    /// `edge` is the bulk distance of the carrier's band edge from the Fermi
+    /// level, used as the floor only when the semiconductor is the source.
+    /// `hole` selects the sign of `Δ`.
+    fn supply_contacts(
+        &self,
+        source: &Cathode,
+        v_c: f64,
+        hole: bool,
+    ) -> Result<Option<SupplyContacts>, StackError> {
+        let Some(g) = self.semiconductor.as_ref() else {
+            return Ok(None);
+        };
+        let q = ELEMENTARY_CHARGE.value();
+        let delta = q * (v_c - self.profile_voltage(v_c)?) * if hole { -1.0 } else { 1.0 };
+        let sc_shift = match g.side {
+            SemiconductorSide::AtFarEnd => delta,
+            SemiconductorSide::AtOrigin => -delta,
+        };
         let source_is_semiconductor = matches!(
-            (g.side, hole_source.at_far_end),
+            (g.side, source.at_far_end),
             (SemiconductorSide::AtFarEnd, true) | (SemiconductorSide::AtOrigin, false)
         );
-        source_is_semiconductor.then(|| g.electrode.fermi_above_valence_band(self.temperature))
-    }
-
-    /// The lower limit of the electron supply, `E_c − E_F` of the
-    /// semiconductor in J, when the semiconductor is the electron source
-    /// (issue #512); `None` for a metal source or a semiconductor that is the
-    /// electron destination. The mirror of [`Self::hole_supply_floor`]: the
-    /// same bulk reference and the same sources, Gehring (2003) section 3.2
-    /// and Schleich (2022) section 4.5.1 as cited in
-    /// `docs/data-provenance.md` (both \[abstract\] here).
-    fn electron_supply_floor(&self, cathode: &Cathode) -> Option<f64> {
-        let g = self.semiconductor.as_ref()?;
-        let source_is_semiconductor = matches!(
-            (g.side, cathode.at_far_end),
-            (SemiconductorSide::AtFarEnd, true) | (SemiconductorSide::AtOrigin, false)
-        );
-        source_is_semiconductor.then(|| g.electrode.conduction_band_above_fermi(self.temperature))
+        Ok(Some(if source_is_semiconductor {
+            let edge = if hole {
+                g.electrode.fermi_above_valence_band(self.temperature)
+            } else {
+                g.electrode.conduction_band_above_fermi(self.temperature)
+            };
+            SupplyContacts {
+                floor: Some(edge),
+                source_shift: sc_shift,
+                destination_shift: 0.0,
+            }
+        } else {
+            SupplyContacts {
+                floor: None,
+                source_shift: 0.0,
+                destination_shift: sc_shift,
+            }
+        }))
     }
 
     /// The hole tunnelling current density at stack voltage `v_c`, in A/m²,
@@ -1413,8 +1443,13 @@ impl StackIv {
         let Some((dt, profile)) = self.hole_problem(v_c)? else {
             return Ok(0.0);
         };
-        let floor = Cathode::of(&profile).and_then(|c| self.hole_supply_floor(&c));
-        let j = dt.current_density_with_floor(&profile, self.temperature, floor)?;
+        let Some(source) = Cathode::of(&profile) else {
+            return Ok(0.0);
+        };
+        let contacts = self
+            .supply_contacts(&source, v_c, true)?
+            .unwrap_or_default();
+        let j = dt.current_density_with_contacts(&profile, self.temperature, &contacts)?;
         Ok(v_c.signum() * j)
     }
 
@@ -1488,8 +1523,11 @@ impl StackIv {
         }
         if let Some((dt, hole_profile)) = self.hole_problem(v_c)? {
             if let Some(hole_source) = Cathode::of(&hole_profile) {
-                let floor = self.hole_supply_floor(&hole_source);
-                let j = dt.current_density_with_floor(&hole_profile, self.temperature, floor)?;
+                let contacts = self
+                    .supply_contacts(&hole_source, v_c, true)?
+                    .unwrap_or_default();
+                let j =
+                    dt.current_density_with_contacts(&hole_profile, self.temperature, &contacts)?;
                 inj.hole_flux = j / ELEMENTARY_CHARGE.value();
                 // Referred to the valence edge when the destination of the
                 // holes is the semiconductor: `E_F - E_v` at its surface.
@@ -1520,11 +1558,11 @@ impl StackIv {
         &self,
         profile: &PotentialProfile,
         defects: &[ColumnDefect],
-        floor: Option<f64>,
+        contacts: &SupplyContacts,
     ) -> Result<f64, ConductionError> {
         let mut j = 0.0;
         for m in &self.mechanisms {
-            j += m.current_density_floored(profile, defects, self.temperature, floor)?;
+            j += m.current_density_contacts(profile, defects, self.temperature, contacts)?;
         }
         Ok(j)
     }
@@ -1547,9 +1585,12 @@ impl StackIv {
             0.0
         } else {
             let profile = self.current_profile(v_c)?;
-            let floor = Cathode::of(&profile).and_then(|c| self.electron_supply_floor(&c));
+            let contacts = match Cathode::of(&profile) {
+                Some(c) => self.supply_contacts(&c, v_c, false)?.unwrap_or_default(),
+                None => SupplyContacts::default(),
+            };
             let j_clean = if prep.clean > 0 {
-                self.column_density(&profile, &[], floor)?
+                self.column_density(&profile, &[], &contacts)?
             } else {
                 0.0
             };
@@ -1558,7 +1599,7 @@ impl StackIv {
             let per_column: Vec<Result<f64, ConductionError>> = prep
                 .defective
                 .par_iter()
-                .map(|d| self.column_density(&profile, d, floor))
+                .map(|d| self.column_density(&profile, d, &contacts))
                 .collect();
             #[allow(clippy::cast_precision_loss)]
             let mut sum = prep.clean as f64 * j_clean;

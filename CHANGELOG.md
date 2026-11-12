@@ -5,6 +5,10 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Semiconductor electrode (#516, M4): the supply function now takes the applied `q V` as the separation of the two contact chemical potentials and moves the semiconductor's chemical potential, with its surface band edge, by the band bending `q psi_s`, on one energy reference with the profile (new `conduction::SupplyContacts`, `DirectTunnelling::current_density_with_contacts`). Before, both were taken from the profile's dielectric voltage `V - psi_s`, so the surface carrier population did not respond to the band bending (hole source in modest accumulation: 2.3 to 6.0 times too small). Metal-metal results, and a metal source with no semiconductor, are bit-identical; the two flat-band hole fixtures of #510 and #513 are unchanged. The ±6 V rows of `docs/validation/polarity-stack-data.md` are recomputed and still unvalidated away from flat band.
+
 ### Added
 
 - `Problem::with_cell_drives`, `stack::OneLattice`, `Stack::one_lattice` and `run_one_lattice` (#468, M8): a film or stack on **one** lattice, every cell driven by its own depth's field, flux and carrier energy, so a defect cluster must cross the whole film where `stack::run` takes the minimum over independent layers; the depth histogram of the spanning cluster is returned. A uniform drive map is bit-identical to no map. Measured in `examples/m8_graded_film.rs` and `docs/design/m8-stacks.md` section 11: the one-lattice median converges with the number of depth steps (0.015 decades from 6 to 12 steps; independent layers drift by 1.5 decades), follows the slower layer of a two-layer stack, and never breaks down when a layer has rate zero, which is what the conduction solve's floored carrier energy gives for a graded film at +2 V. The Nigam, Kerber and Peumans (IRPS 2009) reference is unverified.

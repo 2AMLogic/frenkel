@@ -58,6 +58,35 @@
 //! in inversion, and quantum corrections (surface quantisation) are out of
 //! scope.
 //!
+//! # Contact chemical potentials and band bending (#516)
+//!
+//! The profile of a stack with a semiconductor electrode is built at the
+//! dielectric voltage `V_ox = V − ψ_s`, which is the right voltage for the
+//! barrier shape. The two contacts are still `q V` apart, and the surface
+//! band edges sit `q ψ_s` from their bulk position against the bulk chemical
+//! potential. The supply therefore takes the applied `q V` as the separation
+//! of the two chemical potentials, and the semiconductor's chemical
+//! potential, with the floor of its source band edge, is shifted by the band
+//! bending on the one energy reference of the profile
+//! ([`SupplyContacts`](super::SupplyContacts), built in
+//! `StackIv::supply_contacts`). Sources: Gehring, TU Wien dissertation
+//! (2003), section 3.3.1 (Eq. 3.19, both electrode Fermi energies on one
+//! energy axis) and section 3.4.1 (Eq. 3.47, Fig. 3.7, band edges shifted
+//! with the local potential), both \[abstract\] here (HTML read by a
+//! reviewer, not by the author of this code); the application to the supply
+//! is a derivation, not a transcription.
+//!
+//! Checked against an independent Simpson integral on the common reference
+//! (`tests/conduction_holes.rs`, `tests/semiconductor_electrode.rs`): the hole
+//! source in modest accumulation (three gate voltages), the electron source
+//! for n-type accumulation and p-type depletion, and a metal source into a
+//! semiconductor destination with band bending (the supply bias only). **Not
+//! covered:** a semiconductor destination's own limit on the receiving band
+//! (its available final states), the energy delivered to a semiconductor
+//! anode, which is still referred to its bulk-reference edge and the profile
+//! bias, and the Poisson solve itself. The ±6 V rows of
+//! `docs/validation/polarity-stack-data.md` have no independent check.
+//!
 //! # Hole and electron supply
 //!
 //! With a hole channel ([`StackIv::with_holes`](super::stack::StackIv::with_holes),
