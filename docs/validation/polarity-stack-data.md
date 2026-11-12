@@ -284,20 +284,27 @@ in `crates/frenkel/tests/semiconductor_electrode.rs`. The 4 nm film of the
 assumed), the 4.1 eV gate at `z = 0` and doped silicon at `z = L` as above,
 the hole supply taken from the valence band of the silicon and the energy
 referred to its valence edge (design note section 17). Hole flux of the
-`Injection` at +6 V and -6 V:
+`Injection` at +6 V and -6 V, as printed by
+`the_hole_supply_differs_between_the_two_electrodes_and_leaves_electrons_alone`
+at commit `a91177a` (the receiving valence edge of issue #513 applied; at +6 V
+it lies below the 5 eV window, so the +6 V values did not change from the
+values before that commit, and the -6 V values carry the source limit of
+#510; the electron source limit of #512 is not applied):
 
 | electrode | +6 V, /(m^2 s) | -6 V, /(m^2 s) | ratio (+6 / -6) |
 |---|---|---|---|
-| p-type silicon | 6.2e18 | 3.2e20 | 0.019 |
-| n-type silicon | 6.2e18 | 3.5e16 | 177 |
+| p-type silicon | 6.2e18 | 4.5e17 | 14 |
+| n-type silicon | 6.2e18 | 3.6e3 | 1.7e15 |
 
 Result: **the Casperson slope comparison is unchanged** (electron results are
 bit-identical with the hole channel on; the slope ratios stay 1.08 and 0.75 and
 remain far from 5.2 and 5.4: negative). For the **Verma** comparison, the
 result is **positive in kind, not in size**: with a metal against silicon the
-hole flux is strongly polarity dependent, by a factor of 50 to 180, in a
-direction that depends on the doping type, where the same-metal stack of
-#470 gave equal fluxes. So a polarity-selective hole supply exists once the
+hole flux depends on polarity (ratios 14 and 1.7e15 in the table above),
+where the same-metal stack of #470 gave equal fluxes. The size of the ratio is
+not a result: it is set by the band limits of the model (the n-type ratio is
+the valence-band edge of the silicon against a 5 eV metal window), and the
+earlier ratios of 0.019 and 177 ("a factor of 50 to 180") are superseded. So a polarity-selective hole supply exists once the
 electrodes differ for holes. Whether the direction and size match the
 observed growth under one polarity was not compared with data: the film,
 barriers and masses are assumed, and no parameter was tuned to any quoted
