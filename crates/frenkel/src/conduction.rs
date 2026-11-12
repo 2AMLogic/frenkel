@@ -112,7 +112,7 @@ mod injection;
 pub mod poole_frenkel;
 pub mod semiconductor;
 
-pub use direct_tunnelling::{DirectTunnelling, DtQuadrature};
+pub use direct_tunnelling::{DirectTunnelling, DtQuadrature, SupplyContacts};
 pub use fowler_nordheim::{FnCoefficients, FowlerNordheim};
 pub use graded::{GradedLayer, Grading};
 pub use image_force::{BarrierHeights, ImageForce};
@@ -1185,6 +1185,48 @@ pub trait Conduction: Sync {
     ) -> Result<f64, ConductionError> {
         let _ = supply_floor;
         self.current_density_checked(profile, defects, temperature)
+    }
+
+    /// [`Conduction::current_density_checked`] with the contact chemical
+    /// potentials of [`SupplyContacts`] (issue #516). The default keeps only
+    /// the floor, as [`Conduction::current_density_checked_floored`]: only a
+    /// mechanism with a supply integral ([`DirectTunnelling`]) uses the
+    /// shifts.
+    ///
+    /// # Errors
+    ///
+    /// As [`Conduction::current_density_checked`].
+    fn current_density_checked_contacts(
+        &self,
+        profile: &PotentialProfile,
+        defects: &[ColumnDefect],
+        temperature: f64,
+        contacts: &SupplyContacts,
+    ) -> Result<f64, ConductionError> {
+        self.current_density_checked_floored(profile, defects, temperature, contacts.floor)
+    }
+
+    /// [`Conduction::current_density`] with contact chemical potentials, see
+    /// [`Conduction::current_density_checked_contacts`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Conduction::current_density`].
+    fn current_density_contacts(
+        &self,
+        profile: &PotentialProfile,
+        defects: &[ColumnDefect],
+        temperature: f64,
+        contacts: &SupplyContacts,
+    ) -> Result<f64, ConductionError> {
+        check_temperature(temperature)?;
+        check_defects(profile, defects)?;
+        let j = self.current_density_checked_contacts(profile, defects, temperature, contacts)?;
+        if j.is_finite() {
+            Ok(j)
+        } else {
+            Err(ConductionError::NonFiniteResult)
+        }
     }
 
     /// [`Conduction::current_density`] with a supply floor, see

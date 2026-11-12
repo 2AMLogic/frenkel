@@ -467,6 +467,55 @@ fn a_semiconductor_hole_source_is_limited_to_the_valence_band() {
 }
 
 #[test]
+fn a_semiconductor_hole_source_follows_the_contact_chemical_potential() {
+    // Issue #516. Majority holes in modest accumulation, V_fb = 0: the gate
+    // work function is the silicon bulk work function, the reference 4.1 eV,
+    // so the hole barrier at the silicon is B = 4.5 eV minus the silicon's
+    // offset from the reference (3.5733 eV). Gate at z = 0, silicon at
+    // z = L, negative gate voltage. All inputs `assumed`, as in #510.
+    //
+    // The profile is built at `V_ox = V - psi_s`, the contacts are `q V`
+    // apart, and the surface hole population responds to the band bending:
+    // against the common reference the supply starts at `E_F - E_v + q psi_s`,
+    // the barrier above the source chemical potential is `B + q psi_s`, and
+    // the bias is `q|V|`. The independent Simpson integral takes exactly
+    // those inputs. The second column is the common-reference result
+    // tabulated in the issue, from a calculation in two energy gauges.
+    let si = silicon_p();
+    let gate = p(si.work_function(T), "J");
+    let s = iv(vec![layer(4.0, 3.9, 3.1, 0.5, 4.5, 0.4)], true)
+        .with_semiconductor(
+            silicon_p(),
+            SemiconductorSide::AtFarEnd,
+            gate,
+            p(4.1 * Q, "J"),
+        )
+        .unwrap();
+    let b = 4.5 * Q - (si.work_function(T) - 4.1 * Q);
+    let edge = si.fermi_above_valence_band(T);
+    let rows = [
+        (-0.01, 2.903_990_872_312_944e-13),
+        (-0.05, 1.722_640_527_298_232_6e-12),
+        (-0.1, 4.727_390_833_692_556e-12),
+    ];
+    for (v, table) in rows {
+        let st = s.semiconductor_state(v).unwrap().unwrap();
+        assert!(st.flat_band_voltage.abs() < 1e-9 && st.surface_potential < 0.0);
+        let vox = st.dielectric_voltage;
+        let want = hole_current(
+            edge + Q * st.surface_potential,
+            b + Q * st.surface_potential,
+            vox / 4e-9,
+            v.abs() * Q,
+        );
+        let got = -s.hole_current_density(v).unwrap();
+        assert!(got > 0.0);
+        assert!(rel(got, want) < 1e-6, "v={v}: got {got:e} want {want:e}");
+        assert!(rel(got, table) < 1e-6, "v={v}: got {got:e} table {table:e}");
+    }
+}
+
+#[test]
 fn a_semiconductor_hole_destination_is_limited_to_its_valence_edge() {
     // Issue #513, flat band: the gate work function is the silicon's plus
     // 0.1 eV, so V_fb = +0.1 V, psi_s = 0 and V_ox = 0, and the holes go
@@ -500,6 +549,36 @@ fn a_semiconductor_hole_destination_is_limited_to_its_valence_edge() {
     // The unrestricted metal window counts the gap: the issue's 57.7x.
     let metal_sea = hole_current(-5.0 * Q, phi, 0.0, qv);
     assert!(metal_sea > 50.0 * got, "{metal_sea:e} vs {got:e}");
+}
+
+#[test]
+fn a_semiconductor_hole_destination_follows_the_contact_bias() {
+    // Silicon at the far end, gate and reference work function equal to the
+    // silicon's (no built-in field), V > 0: the holes leave the gate, a
+    // metal, and the supply is limited below by the receiving valence edge
+    // (issue #513), `(E_F - E_v) + q psi_s - q V`, which is `(E_F - E_v) -
+    // q V_ox` here. The barrier is the one at the dielectric voltage, but the
+    // two contacts are `q V` apart (issue #516), so the supply function takes
+    // `q V`, not `q V_ox`. The number is the independent Simpson integral
+    // with that floor and bias.
+    let si = silicon_p();
+    let gate = p(si.work_function(T), "J");
+    let s = iv(vec![layer(4.0, 3.9, 3.1, 0.5, 4.5, 0.4)], true)
+        .with_semiconductor(silicon_p(), SemiconductorSide::AtFarEnd, gate, gate)
+        .unwrap();
+    let edge = si.fermi_above_valence_band(T);
+    for v in [1.5, 2.5] {
+        let vox = s
+            .semiconductor_state(v)
+            .unwrap()
+            .unwrap()
+            .dielectric_voltage;
+        assert!(vox > 0.5);
+        let want = hole_current(edge - vox * Q, 4.5 * Q, vox / 4e-9, v * Q);
+        let got = s.hole_current_density(v).unwrap();
+        assert!(got > 0.0);
+        assert!(rel(got, want) < 1e-6, "v={v}: got {got:e} want {want:e}");
+    }
 }
 
 #[test]

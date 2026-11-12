@@ -117,6 +117,36 @@ use crate::parameter::Parameter;
 /// level. Numerical, not physical.
 const EDGE_MULTIPLES: [f64; 6] = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0];
 
+/// The contact side of the supply function when a contact's chemical
+/// potential is not the one the profile was built with (issue #516), and the
+/// band-edge floor of a semiconductor source (issue #510).
+///
+/// All energies are in J on the profile's `U` scale. A semiconductor
+/// electrode's profile is built at the dielectric voltage, with the surface
+/// band edges at their bulk distance from the profile's Fermi level of that
+/// electrode, so that the profile Fermi levels differ by `q V_ox`. The two
+/// contact chemical potentials differ by the applied `q V`. The difference is
+/// carried here as a shift of the semiconductor's chemical potential, on the
+/// same reference as the profile and the band edges. Source: A. Gehring,
+/// *Simulation of Tunneling in Semiconductor Devices*, TU Wien dissertation
+/// (2003), section 3.3.1 (supply with both Fermi energies on one axis) and
+/// section 3.4.1, Eq. 3.47 (band edges shifted with the local potential);
+/// both \[abstract\] here (HTML read by a reviewer, not by the author of this
+/// code). `Default` (no floor, no shifts) is the metal-metal supply.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SupplyContacts {
+    /// The supply's lower limit, measured from the source Fermi level of the
+    /// profile (the bulk distance of the carrier band edge), or `None` for a
+    /// metal Fermi sea. As the `supply_floor` of
+    /// [`DirectTunnelling::current_density_with_floor`].
+    pub floor: Option<f64>,
+    /// The true chemical potential of the source minus the one the profile
+    /// was built with. Zero for a metal source.
+    pub source_shift: f64,
+    /// The same for the destination. Zero for a metal destination.
+    pub destination_shift: f64,
+}
+
 /// Quadrature settings of [`DirectTunnelling`]. Numerical choices, not
 /// physical parameters; see the module docs, "Quadrature".
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -260,24 +290,25 @@ impl DirectTunnelling {
     fn breakpoints(
         &self,
         profile: &PotentialProfile,
-        c: &Cathode,
         kt: f64,
         supply_floor: Option<f64>,
+        source_fermi: f64,
+        bias: f64,
     ) -> Vec<f64> {
         let lo = supply_floor.map_or(-self.fermi_energy.value(), |floor| {
             floor.max(-self.fermi_energy.value())
         });
         let hi = self.quadrature.window_kt * kt;
-        let mut pts = vec![lo, hi, 0.0, -c.bias_energy];
+        let mut pts = vec![lo, hi, 0.0, -bias];
         for k in EDGE_MULTIPLES {
-            for centre in [0.0, -c.bias_energy] {
+            for centre in [0.0, -bias] {
                 pts.push(centre - k * kt);
                 pts.push(centre + k * kt);
             }
         }
         for s in profile.segments() {
-            pts.push(s.u_start - c.fermi_level);
-            pts.push(s.u_end - c.fermi_level);
+            pts.push(s.u_start - source_fermi);
+            pts.push(s.u_end - source_fermi);
         }
         let mut pts: Vec<f64> = pts.into_iter().filter(|e| (lo..=hi).contains(e)).collect();
         pts.sort_by(f64::total_cmp);
@@ -308,21 +339,54 @@ impl DirectTunnelling {
         temperature: f64,
         supply_floor: Option<f64>,
     ) -> Result<f64, ConductionError> {
+        let contacts = SupplyContacts {
+            floor: supply_floor,
+            ..SupplyContacts::default()
+        };
+        self.current_density_with_contacts(profile, temperature, &contacts)
+    }
+
+    /// [`Self::current_density_with_floor`] with the contact chemical
+    /// potentials of [`SupplyContacts`] (issue #516). The energy `ε` of the
+    /// supply is measured from the **true** source chemical potential,
+    /// `U_F + source_shift` on the profile's scale; the supply function takes
+    /// the true contact separation `bias_energy + source_shift −
+    /// destination_shift`; the floor, given from the profile's source Fermi
+    /// level, is re-referenced to the true one. Zero shifts are bit-for-bit
+    /// [`Self::current_density_with_floor`]. A true separation at or below
+    /// zero (a stack voltage whose sign differs from the dielectric
+    /// voltage's, see the stack docs) gives exactly `0.0`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Conduction::current_density_checked`].
+    pub fn current_density_with_contacts(
+        &self,
+        profile: &PotentialProfile,
+        temperature: f64,
+        contacts: &SupplyContacts,
+    ) -> Result<f64, ConductionError> {
         let Some(c) = Cathode::of(profile) else {
             return Ok(0.0);
         };
         let kt = constants::BOLTZMANN.value() * temperature;
+        let bias = c.bias_energy + contacts.source_shift - contacts.destination_shift;
+        if bias <= 0.0 && (contacts.source_shift != 0.0 || contacts.destination_shift != 0.0) {
+            return Ok(0.0);
+        }
+        let source_fermi = c.fermi_level + contacts.source_shift;
+        let supply_floor = contacts.floor.map(|f| f - contacts.source_shift);
         if supply_floor.is_some_and(|f| f >= self.quadrature.window_kt * kt) {
             return Ok(0.0);
         }
-        let pts = self.breakpoints(profile, &c, kt, supply_floor);
+        let pts = self.breakpoints(profile, kt, supply_floor, source_fermi, bias);
         let width = self.quadrature.panel_width;
         let integrand = |eps: f64| {
-            let t = self.transmission(profile, eps + c.fermi_level);
+            let t = self.transmission(profile, eps + source_fermi);
             if t == 0.0 {
                 0.0
             } else {
-                t * supply(eps, c.bias_energy, kt)
+                t * supply(eps, bias, kt)
             }
         };
         let mut sum = 0.0;
@@ -380,6 +444,18 @@ impl Conduction for DirectTunnelling {
         supply_floor: Option<f64>,
     ) -> Result<f64, ConductionError> {
         self.current_density_with_floor(profile, temperature, supply_floor)
+    }
+
+    /// The contact-referenced supply of
+    /// [`DirectTunnelling::current_density_with_contacts`] (issue #516).
+    fn current_density_checked_contacts(
+        &self,
+        profile: &PotentialProfile,
+        _defects: &[ColumnDefect],
+        temperature: f64,
+        contacts: &SupplyContacts,
+    ) -> Result<f64, ConductionError> {
+        self.current_density_with_contacts(profile, temperature, contacts)
     }
 }
 

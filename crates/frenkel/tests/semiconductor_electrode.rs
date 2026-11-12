@@ -216,8 +216,10 @@ fn high_doping_follows_the_metal_result_at_the_dielectric_voltage() {
     // is refused), so the surface potential stays finite. The semiconductor stack at
     // gate voltage V then matches the metal stack at V - psi_s when the gate
     // is the electron source (V < 0). With the p-type silicon as the electron
-    // source (V > 0) its supply starts at the conduction edge (#512), about a
-    // volt above its Fermi level, so the current is far below the metal's.
+    // source (V > 0) the supply starts at the surface conduction edge, which
+    // the band bending brings down to the inversion layer (#516); the exact
+    // number is tested in
+    // `a_semiconductor_electron_source_follows_the_contact_chemical_potential`.
     let s = silicon(Doping::P, 1e24);
     let gate = p(GATE_EV * Q, "J");
     let sem = base()
@@ -233,7 +235,7 @@ fn high_doping_follows_the_metal_result_at_the_dielectric_voltage() {
         if v < 0.0 {
             assert!(rel(a, b) <= 5e-2, "{v}: {a} {b}");
         } else {
-            assert!(a < 1e-3 * b, "{v}: {a} {b}");
+            assert!(a > 0.0 && a.is_finite(), "{v}: {a} {b}");
         }
     }
 }
@@ -535,33 +537,41 @@ fn electron_current(lo: f64, phi: f64, field: f64, qv: f64) -> f64 {
 }
 
 #[test]
-fn a_semiconductor_electron_source_is_limited_to_the_conduction_band() {
-    // n-type silicon at the far end, gate and reference work function equal
-    // to the silicon's (no built-in field), V > 0 so the silicon is the
-    // cathode, in accumulation. The band bending is already in the
-    // dielectric voltage, so the barrier at the silicon interface is the
-    // 3.0 eV reference and the allowed energies start at E_c - E_F.
-    let si = silicon(Doping::N, 1e23);
-    let wf = p(flat_gate(&si), "J");
-    let sem = base()
-        .with_semiconductor(si, SemiconductorSide::AtFarEnd, wf, wf)
-        .unwrap();
-    let edge = si.conduction_band_above_fermi(T);
-    for v in [1.0, 2.0] {
-        let vox = sem
-            .semiconductor_state(v)
-            .unwrap()
-            .unwrap()
-            .dielectric_voltage;
-        assert!(vox > 0.5);
-        let inj = sem.injection(&FRESH, v).unwrap();
-        assert!(inj.cathode_at_far_end);
-        let want = electron_current(edge, 3.0 * Q, vox / T_OX, vox * Q);
-        let got = inj.current_density;
-        assert!(rel(got, want) < 1e-6, "v={v}: got {got:e} want {want:e}");
-        // The metal Fermi sea (5 eV deep) counts the gap, so the floor binds.
-        let metal_sea = electron_current(-5.0 * Q, 3.0 * Q, vox / T_OX, vox * Q);
-        assert!(metal_sea > 1.5 * got, "{metal_sea:e} vs {got:e}");
+fn a_semiconductor_electron_source_follows_the_contact_chemical_potential() {
+    // Silicon at the far end, gate and reference work function equal to the
+    // silicon's (no built-in field, V_fb = 0), V > 0 so the silicon is the
+    // cathode: n-type in accumulation, p-type in depletion/inversion. The
+    // barrier is the 3.0 eV reference above the profile's silicon Fermi level
+    // at the dielectric voltage `V_ox` (issue #512). The two contacts are `q V` apart and the surface band
+    // edge sits `q psi_s` closer to the silicon Fermi level than in the bulk
+    // (issue #516), so against the common reference the supply starts at
+    // `E_c - E_F - q psi_s` with the bias `q V`. The number is the
+    // independent Simpson integral with those two inputs.
+    for (doping, vs) in [(Doping::N, [1.0, 2.0]), (Doping::P, [1.5, 2.5])] {
+        let si = silicon(doping, 1e23);
+        let wf = p(flat_gate(&si), "J");
+        let sem = base()
+            .with_semiconductor(si, SemiconductorSide::AtFarEnd, wf, wf)
+            .unwrap();
+        let edge = si.conduction_band_above_fermi(T);
+        for v in vs {
+            let st = sem.semiconductor_state(v).unwrap().unwrap();
+            let vox = st.dielectric_voltage;
+            assert!(vox > 0.5 && st.surface_potential.abs() > 0.01);
+            let inj = sem.injection(&FRESH, v).unwrap();
+            assert!(inj.cathode_at_far_end);
+            let floor = edge - Q * st.surface_potential;
+            // Energies are from the true source chemical potential, which is
+            // `q psi_s` above the profile's: the barrier above it is smaller
+            // by that much, the dielectric field is unchanged.
+            let phi = 3.0 * Q - Q * st.surface_potential;
+            let want = electron_current(floor, phi, vox / T_OX, v * Q);
+            let got = inj.current_density;
+            assert!(rel(got, want) < 1e-6, "v={v}: got {got:e} want {want:e}");
+            // The metal Fermi sea (5 eV deep) counts the gap, so the floor binds.
+            let metal_sea = electron_current(-5.0 * Q, phi, vox / T_OX, v * Q);
+            assert!(metal_sea > 1.5 * got, "{metal_sea:e} vs {got:e}");
+        }
     }
 }
 
