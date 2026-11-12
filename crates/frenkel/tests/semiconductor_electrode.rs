@@ -214,7 +214,10 @@ fn current(iv: &StackIv, v: f64) -> f64 {
 fn high_doping_follows_the_metal_result_at_the_dielectric_voltage() {
     // Doping cannot grow until the band bending vanishes (a degenerate doping
     // is refused), so the surface potential stays finite. The semiconductor stack at
-    // gate voltage V then matches the metal stack at V - psi_s.
+    // gate voltage V then matches the metal stack at V - psi_s when the gate
+    // is the electron source (V < 0). With the p-type silicon as the electron
+    // source (V > 0) its supply starts at the conduction edge (#512), about a
+    // volt above its Fermi level, so the current is far below the metal's.
     let s = silicon(Doping::P, 1e24);
     let gate = p(GATE_EV * Q, "J");
     let sem = base()
@@ -227,7 +230,11 @@ fn high_doping_follows_the_metal_result_at_the_dielectric_voltage() {
     for v in [-3.0, -1.5, 1.5, 3.0] {
         let st = sem.semiconductor_state(v).unwrap().unwrap();
         let (a, b) = (current(&sem, v), current(&metal, v - st.surface_potential));
-        assert!(rel(a, b) <= 5e-2, "{v}: {a} {b}");
+        if v < 0.0 {
+            assert!(rel(a, b) <= 5e-2, "{v}: {a} {b}");
+        } else {
+            assert!(a < 1e-3 * b, "{v}: {a} {b}");
+        }
     }
 }
 
@@ -409,7 +416,11 @@ fn a_semiconductor_composes_with_interface_steps() {
             .unwrap()
             .surface_potential;
         let (a, b) = (current(&sem(0.4), v), current(&twin, v - psi));
-        assert!(rel(a, b) <= 1e-6, "{v}: {a} {b}");
+        // Only the gate-as-source polarity matches the metal twin: a
+        // semiconductor electron source has a floored supply (#512).
+        if v < 0.0 {
+            assert!(rel(a, b) <= 1e-6, "{v}: {a} {b}");
+        }
         assert!(rel(a, current(&plain, v)) > 1e-3, "the step must matter");
     }
 }
@@ -488,4 +499,85 @@ fn the_hole_supply_differs_between_the_two_electrodes_and_leaves_electrons_alone
         assert!(hp > 0.0 && hn > 0.0);
         assert!((hp / hn - 1.0).abs() > 1e-3, "{hp} {hn}");
     }
+}
+
+// ---- the electron supply of a semiconductor source (#512) ----------------
+
+/// Independent electron supply integral over the single 4 nm film of
+/// `layer()`: barrier `phi` J above the source Fermi level at its interface,
+/// electron mass 0.5 m0, field `field` V/m across the film. The WKB exponent
+/// is the analytic trapezoid (textbook) `S(e) = 4 sqrt(2 m) / (3 q hbar F)
+/// [(phi-e)^{3/2} - max(phi-e-qFt, 0)^{3/2}]`, `T = exp(-S)`, the Tsu-Esaki
+/// supply `N(e) = kT ln[(1 + e^{-e/kT}) / (1 + e^{-(e+qV)/kT})]` and a
+/// composite Simpson rule from `lo` to `40 kT`, energies from the source
+/// Fermi level.
+fn electron_current(lo: f64, phi: f64, field: f64, qv: f64) -> f64 {
+    let m = 0.5 * M0;
+    let hbar = frenkel::constants::HBAR.value();
+    let kt = BOLTZMANN.value() * T;
+    let f = |e: f64| {
+        let pe = (phi - e).max(0.0);
+        let s = 4.0 * (2.0 * m).sqrt() / (3.0 * Q * hbar * field)
+            * (pe.powf(1.5) - (pe - Q * field * T_OX).max(0.0).powf(1.5));
+        let n = kt * ((-e / kt).exp().ln_1p() - (-(e + qv) / kt).exp().ln_1p());
+        (-s).exp() * n
+    };
+    let hi = 40.0 * kt;
+    let panels = 20_000;
+    let h = (hi - lo) / f64::from(panels);
+    let mut sum = f(lo) + f(hi);
+    for i in 1..panels {
+        let w = if i % 2 == 1 { 4.0 } else { 2.0 };
+        sum += w * f(lo + h * f64::from(i));
+    }
+    let pref = Q * M0 / (2.0 * std::f64::consts::PI.powi(2) * hbar.powi(3));
+    pref * sum * h / 3.0
+}
+
+#[test]
+fn a_semiconductor_electron_source_is_limited_to_the_conduction_band() {
+    // n-type silicon at the far end, gate and reference work function equal
+    // to the silicon's (no built-in field), V > 0 so the silicon is the
+    // cathode, in accumulation. The band bending is already in the
+    // dielectric voltage, so the barrier at the silicon interface is the
+    // 3.0 eV reference and the allowed energies start at E_c - E_F.
+    let si = silicon(Doping::N, 1e23);
+    let wf = p(flat_gate(&si), "J");
+    let sem = base()
+        .with_semiconductor(si, SemiconductorSide::AtFarEnd, wf, wf)
+        .unwrap();
+    let edge = si.conduction_band_above_fermi(T);
+    for v in [1.0, 2.0] {
+        let vox = sem
+            .semiconductor_state(v)
+            .unwrap()
+            .unwrap()
+            .dielectric_voltage;
+        assert!(vox > 0.5);
+        let inj = sem.injection(&FRESH, v).unwrap();
+        assert!(inj.cathode_at_far_end);
+        let want = electron_current(edge, 3.0 * Q, vox / T_OX, vox * Q);
+        let got = inj.current_density;
+        assert!(rel(got, want) < 1e-6, "v={v}: got {got:e} want {want:e}");
+        // The metal Fermi sea (5 eV deep) counts the gap, so the floor binds.
+        let metal_sea = electron_current(-5.0 * Q, 3.0 * Q, vox / T_OX, vox * Q);
+        assert!(metal_sea > 1.5 * got, "{metal_sea:e} vs {got:e}");
+    }
+}
+
+#[test]
+fn the_electron_floor_is_inert_for_none_and_for_a_metal_source() {
+    // `None` through the trait is bit-for-bit the unfloored result; a floor
+    // at or below the bottom of the Fermi sea has no effect; one above the
+    // window gives exactly 0.0. A non-supply mechanism ignores the floor.
+    let d = DirectTunnelling::new(p(5.0 * Q, "J"), p(M0, "kg")).unwrap();
+    let prof = common::profile(&[layer()], 2.0);
+    let plain = d.current_density(&prof, &[], T).unwrap();
+    assert!(plain > 0.0);
+    let floored = |f: Option<f64>| d.current_density_floored(&prof, &[], T, f).unwrap();
+    assert_eq!(floored(None).to_bits(), plain.to_bits());
+    assert_eq!(floored(Some(-5.0 * Q)).to_bits(), plain.to_bits());
+    assert_eq!(floored(Some(-6.0 * Q)).to_bits(), plain.to_bits());
+    assert!(floored(Some(0.0)) < plain);
+    assert_eq!(floored(Some(2.0 * Q)), 0.0);
 }

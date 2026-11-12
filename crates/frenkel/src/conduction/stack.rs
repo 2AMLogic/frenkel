@@ -1374,6 +1374,22 @@ impl StackIv {
         source_is_semiconductor.then(|| g.electrode.fermi_above_valence_band(self.temperature))
     }
 
+    /// The lower limit of the electron supply, `E_c − E_F` of the
+    /// semiconductor in J, when the semiconductor is the electron source
+    /// (issue #512); `None` for a metal source or a semiconductor that is the
+    /// electron destination. The mirror of [`Self::hole_supply_floor`]: the
+    /// same bulk reference and the same sources, Gehring (2003) section 3.2
+    /// and Schleich (2022) section 4.5.1 as cited in
+    /// `docs/data-provenance.md` (both \[abstract\] here).
+    fn electron_supply_floor(&self, cathode: &Cathode) -> Option<f64> {
+        let g = self.semiconductor.as_ref()?;
+        let source_is_semiconductor = matches!(
+            (g.side, cathode.at_far_end),
+            (SemiconductorSide::AtFarEnd, true) | (SemiconductorSide::AtOrigin, false)
+        );
+        source_is_semiconductor.then(|| g.electrode.conduction_band_above_fermi(self.temperature))
+    }
+
     /// The hole tunnelling current density at stack voltage `v_c`, in A/m²,
     /// of the defect-free background: positive for `v_c > 0` and negative for
     /// `v_c < 0` (the direction of the hole current, as for the electron
@@ -1504,10 +1520,11 @@ impl StackIv {
         &self,
         profile: &PotentialProfile,
         defects: &[ColumnDefect],
+        floor: Option<f64>,
     ) -> Result<f64, ConductionError> {
         let mut j = 0.0;
         for m in &self.mechanisms {
-            j += m.current_density(profile, defects, self.temperature)?;
+            j += m.current_density_floored(profile, defects, self.temperature, floor)?;
         }
         Ok(j)
     }
@@ -1530,8 +1547,9 @@ impl StackIv {
             0.0
         } else {
             let profile = self.current_profile(v_c)?;
+            let floor = Cathode::of(&profile).and_then(|c| self.electron_supply_floor(&c));
             let j_clean = if prep.clean > 0 {
-                self.column_density(&profile, &[])?
+                self.column_density(&profile, &[], floor)?
             } else {
                 0.0
             };
@@ -1540,7 +1558,7 @@ impl StackIv {
             let per_column: Vec<Result<f64, ConductionError>> = prep
                 .defective
                 .par_iter()
-                .map(|d| self.column_density(&profile, d))
+                .map(|d| self.column_density(&profile, d, floor))
                 .collect();
             #[allow(clippy::cast_precision_loss)]
             let mut sum = prep.clean as f64 * j_clean;

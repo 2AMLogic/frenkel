@@ -369,6 +369,18 @@ impl Conduction for DirectTunnelling {
     ) -> Result<f64, ConductionError> {
         self.current_density_with_floor(profile, temperature, None)
     }
+
+    /// The floored supply of [`DirectTunnelling::current_density_with_floor`]
+    /// (issue #512).
+    fn current_density_checked_floored(
+        &self,
+        profile: &PotentialProfile,
+        _defects: &[ColumnDefect],
+        temperature: f64,
+        supply_floor: Option<f64>,
+    ) -> Result<f64, ConductionError> {
+        self.current_density_with_floor(profile, temperature, supply_floor)
+    }
 }
 
 #[cfg(test)]
