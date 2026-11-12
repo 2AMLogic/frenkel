@@ -67,9 +67,20 @@
 //! semiconductor as the hole destination, keep the metal Fermi sea. The mass
 //! in the supply prefactor is the `transverse_mass` of the hole
 //! [`DirectTunnelling`](super::DirectTunnelling) the caller gives, not the
-//! dielectric tunnelling mass (which enters only the WKB exponent). The
-//! **electron** supply from a semiconductor is still the reversed-barrier
-//! metal-supply approximation: it ignores the conduction edge.
+//! dielectric tunnelling mass (which enters only the WKB exponent).
+//!
+//! By the same rule a semiconductor that is the **electron source** limits the
+//! electron supply to energies at or above its conduction edge, `E_c − E_F`
+//! above its Fermi level (#512), through
+//! [`DirectTunnelling::current_density_with_floor`](super::DirectTunnelling::current_density_with_floor).
+//! A metal source, and the semiconductor as the electron destination, keep
+//! the metal Fermi sea bit for bit. The prefactor mass is the electron
+//! [`DirectTunnelling`](super::DirectTunnelling)'s `transverse_mass`. Only
+//! `DirectTunnelling` has a supply integral that takes a floor: the
+//! Fowler–Nordheim, Poole–Frenkel, trap-assisted and point-contact channels
+//! keep their present behaviour. Sources: Gehring (2003) section 3.2 and
+//! Schleich (2022) section 4.5.1, as cited in `docs/data-provenance.md`
+//! (both \[abstract\]).
 
 use crate::constants::{BOLTZMANN, ELEMENTARY_CHARGE, VACUUM_PERMITTIVITY};
 use crate::numerics::{bisect_rel, RootError};

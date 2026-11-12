@@ -1166,6 +1166,52 @@ pub trait Conduction: Sync {
         temperature: f64,
     ) -> Result<f64, ConductionError>;
 
+    /// [`Conduction::current_density_checked`] with the carrier supply limited
+    /// to energies at or above `supply_floor`, in J from the cathode Fermi
+    /// level on the profile's carrier-energy scale (issue #512). The default
+    /// ignores the floor: only a mechanism with a supply integral over
+    /// energy ([`DirectTunnelling`]) overrides it; the others keep their
+    /// present behaviour.
+    ///
+    /// # Errors
+    ///
+    /// As [`Conduction::current_density_checked`].
+    fn current_density_checked_floored(
+        &self,
+        profile: &PotentialProfile,
+        defects: &[ColumnDefect],
+        temperature: f64,
+        supply_floor: Option<f64>,
+    ) -> Result<f64, ConductionError> {
+        let _ = supply_floor;
+        self.current_density_checked(profile, defects, temperature)
+    }
+
+    /// [`Conduction::current_density`] with a supply floor, see
+    /// [`Conduction::current_density_checked_floored`]. `None` is
+    /// bit-identical to [`Conduction::current_density`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Conduction::current_density`].
+    fn current_density_floored(
+        &self,
+        profile: &PotentialProfile,
+        defects: &[ColumnDefect],
+        temperature: f64,
+        supply_floor: Option<f64>,
+    ) -> Result<f64, ConductionError> {
+        check_temperature(temperature)?;
+        check_defects(profile, defects)?;
+        let j =
+            self.current_density_checked_floored(profile, defects, temperature, supply_floor)?;
+        if j.is_finite() {
+            Ok(j)
+        } else {
+            Err(ConductionError::NonFiniteResult)
+        }
+    }
+
     /// The current density of the column with potential profile `profile`,
     /// defects `defects` and temperature `temperature` in K.
     ///
