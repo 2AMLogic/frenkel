@@ -1,0 +1,658 @@
+# Shared blocks, material schema, structure file and two interchange formats
+
+Status: decision note, issue #532. No code. It records frenkel's answer to each
+of the ten proposals a cross-engine survey made about frenkel, so that the
+survey's rows can be settled and so that `CLAUDE.md`'s rule — "a block is
+designed once; designing the same thing a second time takes a written
+decision" — has the written decision it asks for on each one.
+
+Source marks follow `CONTRIBUTING.md`, "Citation marks". This note takes no
+number from any paper: every claim below rests either on a file in this tree,
+cited `file:line`, or on a decision already written in another note.
+
+Line numbers are as of this note's commit. The survey read frenkel at
+`621968223ae64e6fb0a262ab9316aae3204020db`.
+
+## Naming
+
+The survey covers five engines. Only two of them are named here, because they
+are the two in the Tier A table of `CONTRIBUTING.md` and therefore the two
+frenkel may depend on: `geode-fem` and `lindhard`. The others are "a sibling
+engine". The repository that holds the survey, the material library and the
+interchange formats is "the shared repository"; it is not a dependency of
+frenkel and is not named.
+
+## Summary
+
+| Item | Answer | In one line |
+|---|---|---|
+| 1. Value-with-provenance type | agreed with condition | Keep `frenkel::parameter`; the shared type is a serialization shape reached by a conversion. Both sub-proposals agreed **for the shared record**. |
+| 2. Citation marks | agreed with condition | The vocabulary may move; `CONTRIBUTING.md` keeps the definitions a frenkel contributor reads, and a mark is not renamed or redefined without a frenkel issue. |
+| 3. Gauss-Legendre quadrature | agreed with condition | Record the owner so a fifth copy is not written by accident. frenkel offers no stability guarantee and asks no engine to migrate while it is private and at version `0.0.0`. |
+| 4. Regular-grid elliptic solve | agreed with correction | The operator, the discretisation and the ownership are right. The caller count is wrong and the floating-conductor mode is missing. |
+| 5. geode-fem field-solve consumption | agreed | Correct as written, for the whole of `fieldmap`, not only its top module. One nuance in section 5. |
+| 6. Heat conduction | agreed | Nothing moves, and the condition is the right one. One of the three reasons frenkel recorded against `geode-fem` for this solve has expired. |
+| 7. Material library | agreed with condition; **no** to joules-with-an-eV-comment | Store the source's own number in the source's own unit, with the unit a normative per-value field and `eV` a permitted unit. Four of frenkel's own 25 distinct eV values do not survive the round trip through joules. |
+| 8. Per-layer cell size | **no** | One cell size per layer is the wrong level: frenkel's one-lattice path refuses a stack whose layers disagree. The stack wants one `a0` and one lateral extent, and the per-layer thickness must be a whole number of cells. |
+| 9. Field map (format 1) | agreed, not needed yet | `cell_average` is the more useful form **only if** the format names the weighting and says the magnitude is averaged, not the vector. A per-element file is acceptable when element volumes are derivable. |
+| 10. Dose and defect map (format 2) | agreed with condition | `density`, not `dose_gy`. Per-voxel rows; a producer aggregate is welcome as an addition, never instead of the rows. |
+
+## The two corrections
+
+### A. The README status line
+
+Correct and fixed in this change. The line said "pre-alpha, no code yet"; the
+tree holds 201 Rust files (`git ls-files '*.rs' | wc -l`) across the milestones
+of `docs/roadmap.md`, two of which (M0, M8) are marked **done** and the rest
+**partly** in that file's "Status at a glance". The new line says what the tree
+holds and still links `docs/roadmap.md`.
+
+### B. The geode-fem pin drift, and the check this note owes
+
+Confirmed, in the half that can be confirmed from here.
+`crates/geode-core/src/assembly/conduction.rs` and
+`.../assembly/thermoelastic.rs` are **absent** at the pin
+`48fc4fea06ea057a86a3ed1601b0e5bca4f1fa14` of the Tier A table
+(`git cat-file -e` against the pinned tree: `fatal: path ... does not exist`).
+That they are **present at `geode-fem` head**, and what they contain, is
+reported in issue #532 and was not verified here: no tree at head was
+available, and no file of either commit was read.
+
+**No action now.** `CONTRIBUTING.md` already carries the rule this triggers:
+"Changing a pin means re-reading each engine at the new commit, updating this
+row, and re-checking every note that relies on an 'exports' claim."
+
+**The check owed at the next `geode-fem` pin bump.** Re-read
+`docs/design/m5-thermal.md` section 3, "Option C revisited" (line 237). That
+section chose `frenkel::numerics::stencil` for the heat solve over `geode-fem`
+and gives three reasons (`m5-thermal.md:261-275`). The pin's "No heat equation"
+claim is load bearing for the **second** of them, which ends "A search of the
+pinned tree for a heat equation or thermal conductivity found nothing"
+(`m5-thermal.md:271-272`). If the new pin exports a conduction assembly, that
+sentence is false at the new pin and must be rewritten, and the choice
+re-argued on what survives. Section 6 below says what survives — and records
+that the **first** of the three reasons has **already** expired for an
+unrelated reason, and should be struck in the same edit.
+
+## 1. The value-with-provenance type: `agreed with condition`
+
+**Answer: keep `frenkel::parameter`.** The shared record is a *serialization
+shape*, reached by a conversion written when frenkel first reads parameters
+from a file — the M6 change `docs/architecture.md:144-146` already names. frenkel
+does not delete `parameter` and does not take the shared type by a pinned
+reference.
+
+**Why not the pinned reference.** Two reasons, in order of weight.
+
+1. *The dependency could not exist in a public frenkel.* `CLAUDE.md` plans this
+   repository public under MIT. `CONTRIBUTING.md` ("Everything else") allows a
+   dependency only from crates.io or as a pinned sibling engine, and
+   `deny.toml:41-50` encodes that as exactly two allowed git sources, both
+   public. A pin to a private repository would fail `cargo deny check sources`
+   in CI today and would not resolve for an outside user after the repository
+   goes public.
+2. *`Parameter` is a compile-time type, not only a record.* `Parameter::new`
+   (`crates/frenkel/src/parameter.rs:256`) is a `const fn` that panics on
+   invalid input, so an invalid `const` parameter is a compile error — that is
+   how `constants` and `materials` are validated with no test. `Parameter` is
+   also `Copy` (`parameter.rs:186`), and callers throughout the tree copy it
+   freely. A record whose shape is fixed by what deserializes from a file has
+   neither property to offer: it is built at run time, so its validation is a
+   run-time check, and it owns its strings, so it is not `Copy`. Taking it by
+   a pinned reference spends both today, on every `const` parameter in
+   `constants` and `materials`, to buy a file format frenkel does not read
+   until M6; converting at the boundary spends neither. That is not an
+   argument against owned strings in the shared record. It is the reason the
+   shared record and `frenkel::Parameter` stay *distinct types* with a
+   conversion between them — which is not a second parameter type inside
+   frenkel, the thing `docs/architecture.md:144-146` rules out.
+
+**The two changes proposed on top, answered separately.**
+
+- **Owned strings: agreed, for the shared record.** A library read at run time
+  needs them, and `docs/architecture.md:144-146` already names the same change
+  for frenkel at M6. One concrete cost to record now, because it is the thing
+  that will make the M6 change bigger than it looks: `Parameter` derives `Copy`
+  (`parameter.rs:186`), and every caller in the tree copies it freely. The
+  natural minimal form, `Cow<'static, str>` for the unit and the source key,
+  keeps the `const fn` constructor working for the literal case but is not
+  `Copy`. Whether M6 pays that, splits the type, or boxes the owned case is an
+  M6 decision; this note only records that it is the decision M6 faces and that
+  it is frenkel's to make, not the shared repository's.
+- **Folding in `Reported`'s `kind` and `location`, plus `conditions`: agreed,
+  and frenkel's own data argues for the `conditions` split specifically.**
+  `materials.rs:90-100` already pairs a `Parameter` with `kind` and `location`,
+  and the doc comment of `location` reads "Table, equation, figure or page in
+  the source, **and the stated conditions** (phase, film, method)". So frenkel
+  today packs two different things into one free-text string, and its entries
+  show the seam: `"RW15 Table 1 (p. 5); candidate gate dielectric, phase not
+  stated"` is a location (`Table 1, p. 5`) and a condition (`phase not stated`)
+  joined by a semicolon. Splitting them is a correction of frenkel's shape, not
+  an addition to it.
+- **The optional named-published-form temperature dependence: `not yet`, and
+  harmless.** No frenkel consumer reads a temperature-dependent material
+  parameter from data today; `kappa` reaches the heat solve as a constant
+  `Parameter`. frenkel will ignore the field if it is absent and ignore it if
+  it is present, so it costs nothing to define now. The condition for frenkel
+  caring is a temperature-dependent `kappa`, which `docs/design/m5-thermal.md`
+  lists as out of scope for the field solve.
+
+**One addition frenkel asks for, which falls out of the note's own hard
+cases.** See section 7, "What the two hard cases require": the uncertainty
+needs a provenance of its own. frenkel cannot express that today
+(`Parameter::uncertainty` is one `Option<f64>` with no source), and the shared
+record is the right place to fix it rather than inherit the gap.
+
+**The two shapes of uncertainty must survive the conversion.** `Some(0.0)` means
+exact, `None` means not stated (`parameter.rs` module docs, "Uncertainty").
+A format that writes a missing uncertainty as `0.0` would silently promote every
+unstated uncertainty to "exact". The shared record must keep the three states:
+stated, exact, absent.
+
+## 2. Citation marks: `agreed with condition`
+
+**Answer: no objection to the vocabulary moving. Two conditions.**
+
+1. **`CONTRIBUTING.md` keeps the definitions.** The six marks are defined at
+   `CONTRIBUTING.md:78-89` and are operative in frenkel's own process one line
+   later: "An implementation issue upgrades any mark other than **[read]**
+   before it uses a number from that source" (`CONTRIBUTING.md:91-93`). They
+   are used 663 times across `docs/` and `crates/`, including in the Notes
+   column of `docs/data-provenance.md`. frenkel will be public while the shared
+   repository is private, so a reader of a public frenkel must be able to look
+   up what `[re-derived]` means without access to a repository they cannot
+   reach. The shared repository adopting the same six marks is good; frenkel
+   pointing at it for their meaning is not.
+2. **A mark is not renamed or redefined without a frenkel issue.** Because the
+   marks are load bearing in 663 places and because `[read]` gates whether a
+   number may be used at all, a change of meaning in the shared vocabulary is a
+   change to frenkel's data rules. Adding a seventh mark is cheap; changing one
+   of the six is not.
+
+Moving the vocabulary causes frenkel no problem beyond those two. frenkel keeps
+using the marks unchanged.
+
+## 3. Gauss-Legendre quadrature: `agreed with condition`
+
+**Answer: frenkel accepts being recorded as the reference implementation, and
+declines the expectations that normally come with being an owner.**
+
+What is true: `frenkel::numerics::quadrature` is public
+(`crates/frenkel/src/lib.rs`, `pub mod numerics`), computes rather than
+tabulates ("Nodes and weights are computed, not tabulated",
+`numerics/quadrature.rs:1-7`), takes nothing from a licensed table ("Nothing is
+copied from any source", same header), and has the typed `QuadratureError`.
+
+What frenkel will not undertake:
+
+- **No stability guarantee.** The workspace is at version `0.0.0`
+  (`Cargo.toml:16`). Nothing here is released, and `numerics` changes when a
+  milestone needs it to.
+- **No migration ask.** frenkel will not ask any engine to drop its own copy.
+  The survey's counter-argument is the right one: forty lines of textbook
+  arithmetic cost less than a pin between two engines that otherwise do not
+  depend on each other.
+- **No dependency in the other direction is possible today.** frenkel is
+  private. An engine that is public cannot pin it.
+
+frenkel agrees with the survey's own conclusion: the useful form of this record
+is a rule in the shared repository, applied if and when that repository ships
+code. Until then the value of naming an owner is exactly the value the survey
+claims for it — a fifth copy is not written by accident — and frenkel is happy
+to be the name. No expectation is created that frenkel does not want, because
+no expectation is accepted.
+
+## 4. Regular-grid elliptic solve: `agreed with correction`
+
+The description is right in its substance and wrong in one count.
+
+**Right, and confirmed by reading `crates/frenkel/src/numerics/stencil.rs`:**
+
+- The declaration. Line 1-2: "The cell-lattice stencil solver: the single owner
+  of `m u - div(c grad u) = s` on a regular grid of cubic cells."
+- Cell-centred finite volumes on cubic cells of edge `h` (line 14).
+- Harmonic-mean face coefficients, `c_ij = 2 c_i c_j / (c_i + c_j)`, with the
+  series-resistance derivation (lines 26-30).
+- Pinned cells holding a Dirichlet value at the cell centre, and the face to a
+  pinned neighbour using the free cell's coefficient over the whole centre
+  distance (lines 31-34).
+- Homogeneous Neumann outer faces, with a fixed outside expressed by pinning
+  the outermost cells (lines 35-36).
+- That it is the shared block by a **written** decision, not by accident:
+  `docs/design/m7-growth.md` section 2 ("One owner") assigns the operator, and
+  `docs/design/m5-thermal.md` section 3 records that issue #60 built it to that
+  interface because M7 was blocked.
+
+**Correction 1: the caller count.** "Three callers and three meanings of `c`"
+understates both. The call sites in the library are:
+
+| Call site | `c` means | Mode |
+|---|---|---|
+| `dbm.rs:1160` | `sigma` or `eps` (growth loop) | `solve`, warm-started |
+| `dbm.rs:1163` | same | `solve_floating` |
+| `thermal/field.rs:392` | `kappa` (steady heat) | `solve` |
+| `thermal/field.rs:443` | `kappa` (transient heat) | `solve` with the diagonal `m = rho c / dt` |
+| `percolation_landing.rs:190` (in `lattice_field`) | **1**, a dimensionless weight | `solve` |
+
+So there is a **fourth** meaning of `c`: the Laplace case where `c` is a bare
+weight and the solve is of `div(grad u) = 0` with conductors pinned
+(`percolation_landing.rs:165-177`). `dbm_landing`, `dbm_stats` and
+`dbm_validation` reach the solver through `dbm`, and the integration tests
+call it directly. The correct statement is that the solver names no physical
+quantity and each caller supplies its own `c` — which is what `stencil.rs:10`
+already says, and is a stronger claim than an enumeration that can go stale.
+
+**Correction 2: the floating-conductor mode is missing from the description.**
+`solve_floating` (`stencil.rs:55-71`) holds one set of pinned cells at a common
+*unknown* potential fixed by its net charge, solving it by superposition
+`u = u0 + V_F w` with `V_F = (Q_F - Q(u0)) / Q(w)`. It is the lattice analogue
+of the Maxwell-capacitance elimination of the unstructured field map
+(`fieldmap::conductors`), it is two sequential solves so it keeps the same
+determinism, and it is part of this block. A survey row that omits it would let
+somebody write a second floating-conductor elimination on a regular grid, which
+is precisely the accident the row exists to prevent.
+
+**Why the block is easy to miss is also worth recording.** The survey is right
+that the name says neither "sparse" nor "solve". It is reachable from
+`docs/architecture.md`'s module table, under `numerics`.
+
+## 5. The geode-fem field-solve consumption: `agreed`
+
+Confirmed against `crates/frenkel/src/fieldmap.rs`, clause by clause:
+
+- `-div(eps0 eps_r grad phi) = 0`, solved by `geode_core::assembly::electrostatic`'s
+  P1 assembly and sparse solve, "taken by the pinned reference in the Tier A
+  table of `CONTRIBUTING.md`" (lines 15-18). The pin is `Cargo.toml:42`.
+- "No solver is written here" (line 18).
+- frenkel builds the mesh: `refine^3` equal hexahedra per lattice cell, each
+  split into six tetrahedra along the main diagonal, the conforming Kuhn split,
+  so a cell holds whole tetrahedra of equal volume (lines 19-22).
+- The cell value is the **plain mean of the magnitude** `|E|` over the
+  tetrahedra of the cell, stated as a modelling choice, and never a point value
+  because the field at a convex conductor corner is singular (lines 26-34).
+
+Two additions, neither a correction:
+
+1. **The record holds for the whole of `fieldmap`, not only its top module.**
+   `fieldmap::multi_electrode` and `fieldmap::conducting` both import
+   `geode_core::assembly::electrostatic` directly; `fieldmap::crossed_strips`
+   is a geometry on the same mesh. No second field solver exists anywhere under
+   `fieldmap`.
+2. **One nuance, so the claim is not overread.** `fieldmap::conductors` does
+   contain a solve frenkel wrote: a small dense elimination for the potentials
+   of floating conductors from the Maxwell capacitance matrix (its module
+   header says so). It is an `N x N` dense solve over the conductors, not a
+   field solve, and `N` is the number of conductors. "No field solver is written
+   here" is exact; "no solver" is a shade too strong.
+
+Also confirmed, and worth keeping in the survey because it explains an absence:
+the pinned assembly carries the vacuum permittivity itself (`fieldmap.rs:38-39`),
+which is why `constants::VACUUM_PERMITTIVITY` does not appear in the field map
+even though every other milestone takes its constants from `constants`.
+
+## 6. Heat conduction: `agreed` — undecided, and the condition is right
+
+frenkel agrees to be recorded as `undecided`, agrees with the condition
+("whichever engine first needs heat conduction on an unstructured mesh should
+own it"), and agrees that nothing moves until a consumer asks. frenkel keeps
+`thermal` (lumped) and `thermal::field` (the regular-grid solve on
+`numerics::stencil`, `thermal/field.rs:31-36`).
+
+**One correction to frenkel's own note, which this item makes visible.**
+`docs/design/m5-thermal.md:261-275` gives three reasons against `geode-fem` for
+the heat solve. Their state today:
+
+| Reason | State |
+|---|---|
+| 1. "It is not a dependency of frenkel. Taking it is the M3 coupling issue (#65), which carries the conditions of `docs/design/m3-fields.md` (gap 4: the build stack and one MPL-2.0 crate). A heat solve should not take those on first." | **Expired.** |
+| 2. `assemble_electrostatic` bakes `eps0` into the element stiffness, so steady heat would have to pass `kappa / eps0` as `eps_r`; the transient needs a mass matrix and a first-order stepper the pin does not have; and "a search of the pinned tree for a heat equation or thermal conductivity found nothing". | Stands at the pin. Its **last sentence** is what correction B's pin bump must re-check. |
+| 3. The consumer is per lattice cell, so a cell-lattice solve gives the rate laws a temperature per cell with no sampling step. | Stands, and is not about `geode-fem` at all. |
+
+Reason 1 has expired because #65 landed: `Cargo.toml:42` pins `geode-core`,
+`crates/frenkel/Cargo.toml` depends on it, `fieldmap.rs` uses it, and the
+MPL-2.0 exception it was protecting against is now recorded in
+`CONTRIBUTING.md:119` ("Everything else"). The cost that reason was avoiding
+has already been paid for another purpose.
+
+This is **not** a reason to move the heat solve: reasons 2 and 3 are the
+substantive ones and both stand. It is a reason to rewrite that paragraph, and
+the right moment is the pin bump of correction B, when reason 2's last sentence
+has to be re-checked anyway. Both edits are to `docs/design/m5-thermal.md`
+section 3 and should be one change.
+
+## 7. Material library: `agreed with condition`, and **no** on joules
+
+### The schema
+
+The three rules kept verbatim are the right three, and frenkel confirms each
+against its own code:
+
+- **Every value every read source reports, not one pick.** `materials.rs:3-7`
+  and `MaterialSet::spread` (`materials.rs:170`), which returns the smallest
+  and largest reported value "across sources, phases and kinds".
+- **A quantity a source does not give is absent, never filled in.**
+  `materials.rs:25-27`: no source read gives an electron effective mass for
+  HfO2 or Al2O3, and `values()` returns an empty list rather than a default.
+- **The phase is part of the identity.** frenkel agrees — and records that this
+  is a **change** for frenkel, not a confirmation. Today the phase is prose
+  inside `location` (`materials.rs:33-36`: "noted in each entry's `location`
+  where the source states it"), so two entries that differ only by phase are
+  distinguishable by a reader and not by a program. Making phase a field is an
+  improvement frenkel would adopt at the conversion of item 1.
+
+The provenance column set (**Name | Value | Unit | Where used | Source |
+Uncertainty | Notes**, `docs/data-provenance.md:25-35`) being adopted wholesale
+is fine, and the **Notes** column matters more than it looks — see below.
+
+### What the two hard cases require
+
+Both hard cases are correctly chosen. Reading frenkel's own rows for them gives
+three requirements the survey should state explicitly.
+
+The `KAPPA_SIO2` row (`docs/data-provenance.md:58`) records, besides the value
+and the citation, three different kinds of thing:
+
+1. **A condition the source does not state** — "the table ... does not say
+   whether the value is a thin-film one; not known to be thin-film". A
+   `conditions` field that can only hold stated conditions cannot say this. The
+   schema needs the *absence* of a stated condition to be expressible, and
+   distinguishable from "the condition was not transcribed".
+2. **A caveat about the source's own consistency** — "The paper's samples with
+   this row are SiOxNy; the table labels the row SiO2". This is neither a
+   location nor a condition: it is a statement about the source. The adopted
+   column set already has the right home for it, **Notes**, provided Notes is a
+   normative field of the record and not dropped as commentary.
+3. **A usage restriction** — "Test and doc-example input only, not a library
+   default". This one should **not** go in the shared library, and the survey's
+   own rule explains why: "the library stores all and picks none", so there are
+   no defaults for an entry to be excluded from. The restriction is a statement
+   about frenkel's tree, and it stays in frenkel's provenance row. A schema
+   that carried it would be carrying a consumer's policy as shared data.
+
+The `ReadOff` entries give the third requirement, and it is the one frenkel most
+wants. The 0.1 eV on every `Kind::ReadOff` entry is "an estimate of the reader,
+not a number a source states" (`materials.rs:102-104`, and again at
+`materials.rs:37-40`). frenkel cannot express that: `Parameter` carries one
+`Option<f64>` uncertainty with no provenance of its own, so an uncertainty
+quoted by a paper and an uncertainty estimated by whoever read the figure are
+the same field. **The shared record should give the uncertainty its own source
+or kind.** It is cheap now and it is exactly the distinction a second reader of
+the library will need and cannot reconstruct.
+
+### The joules-or-eV question: **no** to the proposed form
+
+The proposal is joules in the file with the eV value in a non-normative comment
+field. frenkel's answer is **no**, and the counter-proposal is: **the unit is a
+required, normative, per-value field, and `eV` is a permitted unit for an
+energy.** Store the number the source printed, in the unit the source printed
+it in.
+
+frenkel's present convention, for the record: the unit travels with the value
+and is checked, not assumed. `Parameter` holds a `unit` field
+(`parameter.rs:187-193`); `parameter::unit` is "the unit labels a `Parameter`
+is checked against, defined once" (`parameter.rs:113-120`); and
+`Parameter::expect_unit` (`parameter.rs:299`) turns a mismatch into a typed
+`UnitMismatch` error. Energies are stored in whichever unit is right for the
+quantity: `unit::ENERGY` is `"J"` and is documented "(not eV)", while every
+entry in `materials.rs` is built with the literal `"eV"` (`materials.rs:106-127`),
+and `materials.rs:28` states "Energies are in eV and positive". So frenkel has
+already met this question and answered it this way.
+
+Three reasons, in order of weight.
+
+1. **A non-normative comment cannot be checked, and the number that can be
+   checked is the one the source printed.** The whole point of
+   `CONTRIBUTING.md`'s data rule is that a number can be checked back against
+   its paper. A reader checking `BandGap = 5.8` against RW15 Table 1 is doing a
+   one-step comparison; a reader checking `9.2926244772e-19` is doing
+   arithmetic first, and the digits past the source's two are not the source's.
+   Putting the checkable form in a field the format declares non-normative
+   inverts which of the two numbers is the data.
+2. **The round trip loses the source's number, and frenkel has examples.** The
+   eV-to-joule factor is exact (`q` is exact under the 2019 SI;
+   `crates/frenkel/src/constants.rs:20-21` records that `lindhard::units::J_PER_EV`
+   *is* the elementary charge's value), but the `f64` product is rounded.
+   Of the 25 distinct eV values in `materials.rs`, **four do not survive**
+   `v -> v * q -> / q`: `1.7`, `3.4`, `3.5` and `6.2` come back as
+   `1.6999999999999997`, `3.3999999999999995`, `3.5000000000000004` and
+   `6.199999999999999`. `3.4` is a real entry (RW15 Fig. 28, the staggered
+   HfO2 bar read off as 1.5 / 3.4). A library whose stated rule is that it
+   never fills in a number the source did not give should not manufacture
+   sixteen digits where the source printed two.
+3. **It is the same judgement the library already makes elsewhere.** "The note
+   defines no default pick, deliberately: that would bury a judgement inside
+   shared data." Choosing a canonical unit for a quantity, and demoting the
+   source's unit to a comment, is the same kind of buried judgement in a
+   smaller place.
+
+**Conditions on the counter-proposal**, so that "any unit" does not become no
+rule at all:
+
+- **The permitted unit set is closed and declared in the format document**, with
+  the exact spelling of each label. frenkel does this for most units
+  (`parameter::unit`) and has a gap worth naming as the warning: `"eV"` and
+  `"m_e"` are used as bare string literals in `materials.rs` and are **not** in
+  `parameter::unit`, so frenkel has two label vocabularies and only one of them
+  is defined once. The shared format should not inherit that.
+- **The conversion factor for each permitted non-SI unit is named normatively**
+  — for `eV`, the CODATA elementary charge — so that two consumers converting
+  the same file get the same joules.
+- **A consumer may refuse a unit it does not know**, rather than guessing. That
+  is what `expect_unit` does.
+
+frenkel is one of the three engines asked. It answers for itself only, and
+notes that the cost of the counter-proposal falls on whichever consumer wants
+joules: one multiplication by `q` at the boundary. That is routine here —
+`conduction` multiplies by `constants::ELEMENTARY_CHARGE.value()` wherever an
+eV figure meets a model written in joules. `materials` itself has no in-tree
+consumer yet, so the eV-to-joule boundary for the material sets is not written
+and the conversion of item 1 is where it will land.
+
+## 8. Structure file: the per-layer cell size is the wrong shape: **no**
+
+**Answer: a per-layer cell size is not the right extension.** The quantity is
+real and the structure file does need it, but it belongs at the **stack** level,
+and it is not the only thing the lattice needs.
+
+The reasons are all in frenkel's own types.
+
+1. **A lattice is four numbers, not one.** `Lattice` holds `nx, ny, nz, a0`,
+   with `area` and `thickness` derived (`crates/frenkel/src/lattice.rs:186-193`;
+   `Lattice::from_cells(nx, ny, nz, a0)` at `lattice.rs:287`). A per-layer `a0`
+   on its own does not determine a layer's lattice: the lateral extent is still
+   missing.
+2. **frenkel's one-lattice path refuses layers that disagree.**
+   `Stack::one_lattice` returns `StackError::LayersDiffer` when a layer's
+   lateral cell counts or its `a0` differ from layer 0's
+   (`crates/frenkel/src/stack.rs:306-307`). This is the path where a breakdown
+   path must cross the whole film, which is the configuration a multi-layer
+   structure file is most likely to be describing. So a format that makes the
+   cell size per-layer makes it easy to write a file frenkel must reject. The
+   independent-layer path (`Stack::run`, each layer its own `Lattice`) does
+   tolerate differing layers, so "per-layer" is *expressible* in frenkel — but
+   the shape the format advertises should be the one that works everywhere.
+3. **The thickness must be a whole number of cells.** A layer thickness in
+   metres is only usable if `thickness / a0` is an integer within
+   `lattice::INTEGER_TOLERANCE`; otherwise `LatticeError::NotInteger` or
+   `BelowOneCell`. The format cannot fix this, but it should say that a
+   consumer may refuse a file whose layer thicknesses are not a whole number of
+   its cells, so that the failure is a documented one rather than a surprise.
+4. **Refinement is not a structure-file quantity at all.** `FieldMapSpec::refine`
+   (`crates/frenkel/src/fieldmap.rs:86`) is a *field-solve* setting: it splits
+   each lattice cell into `refine^3` hexahedra for the mesh handed to
+   `geode-fem`, and it does not change the lattice. It belongs to the solve
+   request, not to the structure. The survey is right that `mesh_size` is a
+   different quantity from `a0`; `refine` is a third, and none of the three
+   substitutes for another.
+
+**The shape frenkel asks for:** one stack-level `cell_size` (`a0`, metres) and
+one stack-level lateral extent (either a cell count pair or an area; frenkel
+accepts both and derives the other, `Lattice::from_parameters` /
+`from_cells`). If the format wants per-layer flexibility for consumers that do
+per-layer independent solves, make it an **optional per-layer override of the
+stack-level value**, so that the common file is the one every consumer can
+read and the unusual file is visibly unusual.
+
+Everything else frenkel needs from the structure file is already there or
+already proposed: thickness, `eps_r`, and the thermal properties via a material
+key. `StackLayer { lattice, eps_r }` and `fields::Layer` do read as a
+projection of the layout schema, as the survey says.
+
+## 9. Field map (format 1): `agreed`, and frenkel is not blocked
+
+Confirmed: frenkel gets this field in process through the pinned crate
+(`Cargo.toml:42`, `fieldmap.rs:15-18`) and is not waiting on the format.
+Ordering it last of the four is right.
+
+**The question asked — `cell_average` or per-element `cell_centre`?**
+
+**`cell_average` is the more useful form for frenkel, but only if the format
+states two things the proposed shape does not.**
+
+1. **What is averaged.** frenkel averages the **magnitude** `|E|`, not the
+   vector (`fieldmap.rs:26-29`), and its own header records that the two differ
+   near a corner. `quantity = e_field` plus `sample_location = cell_average`
+   does not distinguish `mean(|E|)` from `|mean(E)|`. These are different
+   numbers wherever the field turns, which is exactly where anyone asks for a
+   field map. The format must say which, per quantity.
+2. **The weight.** frenkel's plain unweighted mean is correct *only because* the
+   Kuhn split gives each cell whole tetrahedra of **equal volume**
+   (`fieldmap.rs:19-22`). On any mesh that does not have that property the
+   correct cell average is volume weighted, and a producer writing
+   `cell_average` from a general unstructured mesh would be writing a different
+   quantity under the same name. The format should require volume weighting and
+   say so.
+
+**A per-element file is acceptable as the general form**, on one condition:
+each sample must carry its element volume, or the file must reference the mesh
+so volumes are derivable. The proposed `grid = mesh` variant (a reference to a
+Gmsh MSH 4.1 file plus its SHA-256) already satisfies that, so the general form
+costs the format nothing extra — a consumer that wants a different average can
+compute it, and a consumer that wants the producer's can read `cell_average`.
+
+**One practical note on the structured variant.** A structured `cell_average`
+file is only directly useful to frenkel when the file's grid *is* frenkel's
+lattice: `origin`/`spacing`/`dims` with `spacing = a0` and `dims = (nx, ny, nz)`.
+Anything else needs a resampling rule, which frenkel does not have and which
+would be a new block under `CLAUDE.md`'s rule. Not a request — just the
+condition under which the format is zero-work for this consumer.
+
+**The optional `eps_r` column: useful, and for a second reason.** Besides
+telling a consumer which side of an interface a sample is on, it lets a reader
+check that the file's dielectric boundaries line up with the stack it means to
+apply them to: frenkel's permittivity is one value per *layer*
+(`FieldMapSpec::eps_r`, `fieldmap.rs:79-81`), so an `eps_r` column is a direct
+cross-check against the structure file of item 8.
+
+The rest of the proposed shape (`format_version`, `quantity`, `kind` with
+`frequency_hz`, fixed units per quantity, `length_unit_m`, producer provenance
+reusing `spec_sha256` / `mesh_sha256`) frenkel has no objection to.
+
+## 10. Dose and defect map (format 2): `agreed with condition`
+
+The gap is real and correctly described. frenkel's radiation model takes one
+absorbed dose per layer in Gy (`LayerDose { dose_gy, field, yield_ }`,
+`crates/frenkel/src/radiation.rs:264-272`; `density(dose_gy, field, y, anneal)`,
+`radiation.rs:343`), `lindhard` writes energy deposited per voxel in eV, and
+frenkel holds **no mass density anywhere**: `git grep -n "kg/m\^3\|kg m\^-3\|mass
+density\|mass_density" -- crates docs` returns nothing. So the conversion
+cannot be done today by either side, and this is the one concrete
+engine-to-engine gap. Ordering it first is right.
+
+### Question 1: `dose_gy` or `density`? **`density`.**
+
+frenkel asks for a **mass-density column** (kg/m^3), and does the division
+itself. `dose_gy` is welcome as an *additional* optional column but should
+never be the only one.
+
+1. **Provenance.** Every number that enters frenkel as data needs a row in
+   `docs/data-provenance.md` with a source (`CONTRIBUTING.md`, "Data"), and in
+   code a `Parameter` whose `Source` is a citation, a formula, or `Assumed`. A
+   `dose_gy` column is a number the producer computed from a density frenkel
+   never sees: frenkel could write neither the citation nor the formula, and
+   would have to record it as `Assumed` — which `CONTRIBUTING.md` reserves for
+   numbers nobody can source, not for numbers somebody else sourced and did not
+   tell us. A `density` column is a **material** datum: it has a paper, it
+   belongs in the material library of item 7, and frenkel's own division is then
+   a `Source::Formula`.
+2. **It is checkable.** With a density per voxel, frenkel can compare the file's
+   density against the material library for the same material and refuse a
+   mismatch. With a dose, there is nothing to compare.
+3. **Reproducibility.** `CONTRIBUTING.md`: "Reproducibility is a feature."
+   `D = E_dep / (rho V)` performed by the consumer is one visible, auditable
+   line; performed by the producer it is invisible in the output and changes
+   silently when the producer's material table changes.
+
+**The honest counter-argument, and why it does not change the answer.** A voxel
+that straddles a material boundary has no single density, and the producer
+knows the geometry and frenkel does not. That is a real argument — but it is an
+argument for the producer writing its own volume-weighted **density** for that
+voxel, which keeps the geometry knowledge where it belongs *and* keeps the
+conversion where it can be checked. It is not an argument for writing dose.
+
+### Question 2: per-voxel or per-layer? **Per-voxel rows.**
+
+1. **A per-layer summary buries a judgement in shared data.** "Per layer" needs
+   an aggregation rule — the mean over the layer, the mass-weighted mean, the
+   worst voxel — and each gives a different lifetime. Choosing one in the
+   producer is the same mistake as a default pick in the material library, which
+   item 7 rules out on purpose.
+2. **The format has no notion of a layer.** Layers belong to the structure file
+   of item 8. A per-layer section would couple format 2 to that file and to a
+   layer indexing both sides must agree on. Voxel rows plus
+   `origin_m`/`spacing_m`/`dims` need no such agreement.
+3. **frenkel can consume voxels, at a cost it is willing to pay — stated
+   plainly.** `initial_defects` already accepts a per-cell input, but as an
+   explicit list of defective cells (`InitialDefects::cells`,
+   `initial_defects.rs:13-14`), not a per-cell *density*: the internal
+   `Population` is `Uniform(f64)`, `ByLayer(Vec<f64>)` or `Cells(Vec<u32>)`
+   (`initial_defects.rs:96-99`). A per-voxel dose map would therefore need a
+   per-cell density variant and a `radiation` entry point beside the per-layer
+   one. That is frenkel's work, inside frenkel, with no change to the
+   percolation core — not a cost the format should be shaped around.
+
+**The condition.** The grid must be stated precisely enough to resample without
+guessing, and frenkel asks that the **structured** form stay mandatory for this
+format: `origin_m`, `spacing_m`, `dims`, as v1 already has. frenkel's cells are
+cubes of edge `a0` on a lattice; resampling an unstructured dose map would be a
+new block under `CLAUDE.md`'s designed-once rule, and frenkel would rather not
+open it for this.
+
+**And the free "both".** If a producer wants to publish an aggregate as well,
+make it an **optional additive section whose aggregation rule is named in the
+header**, never a replacement for the rows. A consumer that wants the
+producer's rule reads the section; a consumer that wants its own reads the
+rows; nothing is lost either way.
+
+### The other three v2 changes
+
+- **Neutral banner plus a `producer` key: agreed.** No cost to frenkel, and it
+  is the right shape for a format more than one engine writes.
+- **An optional `concentration_<n>_<sym>` column in m^-3: no objection, with one
+  condition** — the format document must state that a reader **ignores unknown
+  columns**. Without that rule every added column is a breaking change and the
+  `format_version` has to move for each one. frenkel will ignore it.
+- **Dropping `units` as a fixed string in favour of per-column units in the
+  format document: agreed**, and frenkel would go further in the same direction
+  for the *values* the file carries, per item 7: a unit that can only take one
+  value is not a unit, it is a version field, exactly as the survey says.
+
+### The v1 decisions proposed kept
+
+frenkel agrees with all of them, and notes that two match rules it already
+enforces on itself: `seed` and `input_sha256` in the header are the same
+reproducibility contract as the CLI sweep manifest (engine version and commit,
+resolved inputs, seeds, output hashes); and excluding the NRT model damage
+estimate "because it is a model value, not a tally" is the same line
+`docs/data-provenance.md` draws when it refuses simulator output as a source.
+
+## What this note does not decide
+
+- It does not move the `geode-fem` pin, and it does not re-decide "Option C
+  revisited". Correction B records the check owed; section 6 records what to
+  rewrite when it is done. Both are work for the pin-bump issue.
+- It changes no Rust. Owned strings, the conversion to the shared record, a
+  per-cell density population and any mass density in the material data are
+  each their own issue, named above where they arise.
+- It does not read or write either interchange format, or the structure file.
+- It does not change the citation-mark definitions in `CONTRIBUTING.md`.

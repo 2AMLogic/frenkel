@@ -4,9 +4,11 @@ A clean-room Rust engine for simulating dielectric breakdown: electric-field
 maps, percolation statistics of defect generation, pre- and post-breakdown
 conduction, and electro-thermal damage.
 
-**Status:** pre-alpha, no code yet. The plan is in
-[`docs/roadmap.md`](docs/roadmap.md). The rules for contributing, above all
-the clean-room license tiers, are in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+**Status:** pre-alpha and under active development; no interface is stable.
+The library covers milestones M0 to M11 of the plan in
+[`docs/roadmap.md`](docs/roadmap.md) — M0 and M8 complete, the rest partly,
+with the open clause of each named there. The rules for contributing, above
+all the clean-room license tiers, are in [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## Scope
 
