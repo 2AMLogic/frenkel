@@ -903,13 +903,17 @@ prefetch the neighbours' node-map entries along the known defect order, on the
 **sparse** map, so that the memory contract of `Detector` holds (its maps grow
 with the defects drawn, not with the lattice). The section above left this
 unmeasured because `hashbrown` gives no bucket address. Nothing in `src/`
-changed. The variants are bench-local in
-`m10_percolation_sweep -- sparse LATERAL LAYERS SAMPLES [D1,D2,D3]`. They
-replay the library's own `DefectOrder`, assert that every detector variant
-breaks down at the same defect as `Detector`, and assert that every order
-variant equals `DefectOrder` element for element. The assertions held on
-every run below and on debug runs at 30 x 30 x 10, at 31 x 31 x 7 with
-D = 1, 5, 33, and at 1 x 1 x 1.
+changed. The variants were bench-local in
+`m10_percolation_sweep -- sparse LATERAL LAYERS SAMPLES [D1,D2,D3]`, a
+subcommand that no longer exists at `HEAD`: issue #334 ported the winning
+variant into the library and issue #493 then removed the bench-local copy, so
+that the node map is designed once. **This pass reproduces from the pinned
+commit `6219682`**, which still carries the subcommand (`git checkout
+6219682`); see "Reproducing" below. The variants replay the library's own
+`DefectOrder`, assert that every detector variant breaks down at the same
+defect as `Detector`, and assert that every order variant equals `DefectOrder`
+element for element. The assertions held on every run below and on debug runs
+at 30 x 30 x 10, at 31 x 31 x 7 with D = 1, 5, 33, and at 1 x 1 x 1.
 
 **Different host.** This pass ran on an Apple M3 Ultra (28 cores, 96 GiB,
 macOS 27), not the Xeon Platinum 8488C used above, so absolute times and
@@ -1077,7 +1081,11 @@ cargo build --release --examples -j2
 for s in "100 10 20" "316 10 10" "1000 10 5" "1000 20 3" "1000 47 3"; do
   target/release/examples/m10_percolation_sweep sweep $s; done
 target/release/examples/m10_percolation_sweep variants 1000 47 2    # issue #317, column names on stderr; likewise 100 10 10, 316 10 5, 1000 10 3
-target/release/examples/m10_percolation_sweep sparse 1000 47 2      # issue #317 second pass; likewise 100 10 10, 316 10 5, 1000 10 3
+# `sparse` (issue #317 second pass) was removed from the example in issue #493,
+# after #334 landed the winning variant in the library. Reproduce that section
+# from the pinned commit that still contains the subcommand:
+#   git checkout 6219682 && cargo build --release --examples -j2
+#   target/release/examples/m10_percolation_sweep sparse 1000 47 2   # likewise 100 10 10, 316 10 5, 1000 10 3
 target/release/examples/m10_percolation_sweep landed 1000 47 2     # issue #334; likewise 100 10 10, 316 10 5, 1000 10 3, 1000 20 3, 560 10 6, 750 10 4
 target/release/examples/m10_percolation_sweep breakdown 1000 47 2   # issue #260; likewise 100 10 10, 316 10 5, 1000 10 3
 target/release/examples/m10_percolation_sweep threshold 2000 32 64 128 256 512 1024
