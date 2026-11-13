@@ -15,7 +15,7 @@ use frenkel::dbm_landing::{
 };
 use frenkel::dbm_second_path::{self, derived_seed, second_spec};
 use frenkel::lattice::{Lattice, NeighbourRule};
-use frenkel::parameter::{Parameter, Source};
+use frenkel::parameter::Parameter;
 use frenkel::percolation::WeightedOrder;
 use frenkel::percolation_landing::{
     self, lattice_field, run_ensemble, run_sample, weights, FieldModel, Setup,
@@ -28,7 +28,7 @@ const REPORT: &str = include_str!("../../../docs/reports/m7-landing-percolation-
 const RUNS: u64 = 2000;
 
 fn a0() -> Parameter {
-    Parameter::new(1e-9, "m", Source::Assumed, None)
+    Parameter::assumed(1e-9, "m")
 }
 
 // ---- WeightedOrder -------------------------------------------------------

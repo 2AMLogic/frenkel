@@ -71,9 +71,9 @@
 //! use frenkel::fieldmap::conductors::{Conductor, Plane};
 //! use frenkel::fieldmap::multi_electrode::{multi_electrode_map, MultiElectrodeSpec};
 //! use frenkel::lattice::Lattice;
-//! use frenkel::parameter::{Parameter, Source};
+//! use frenkel::parameter::Parameter;
 //!
-//! let p = |v, u| Parameter::new(v, u, Source::Assumed, None);
+//! let p = Parameter::assumed;
 //! // 2 x 2 columns, 3 layers of 1 nm; layer 1 is a neutral floating plate.
 //! let lattice = Lattice::from_parameters(p(1.0e-9, "m"), p(4.0e-18, "m^2"), p(3.0e-9, "m"))
 //!     .unwrap();

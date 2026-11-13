@@ -398,7 +398,7 @@ mod tests {
     use super::*;
 
     fn y(v: f64) -> Yield {
-        Yield::new(Parameter::new(v, YIELD_UNIT, Source::Assumed, None)).unwrap()
+        Yield::new(Parameter::assumed(v, YIELD_UNIT)).unwrap()
     }
 
     #[test]
@@ -411,7 +411,7 @@ mod tests {
 
     #[test]
     fn sio2_preset_follows_the_read_pair_density_and_rises_with_field() {
-        let f_ot = Parameter::new(0.04, "1", Source::Assumed, None);
+        let f_ot = Parameter::assumed(0.04, "1");
         let y = Yield::sio2(&f_ot).unwrap();
         // 8.1e12 cm^-3 rad^-1 = 8.1e20 m^-3 Gy^-1 pairs.
         assert!((SIO2_PAIRS_PER_GY / 8.1e20 - 1.0).abs() < 1e-12);
@@ -428,7 +428,7 @@ mod tests {
         assert!((zero / (SIO2_PAIRS_PER_GY * 0.04 * 0.05) - 1.0).abs() < 1e-12);
         assert!(density(1.0, -1.0, &y, 0.0).is_err());
         assert_eq!(
-            Yield::sio2(&Parameter::new(1.5, "1", Source::Assumed, None)),
+            Yield::sio2(&Parameter::assumed(1.5, "1")),
             Err(RadiationError::BadYield)
         );
     }

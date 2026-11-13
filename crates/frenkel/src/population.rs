@@ -46,7 +46,7 @@
 use crate::integrator::{self, ConstantStress, IntegratorError, Problem, SampleResult};
 use crate::kinetics::{Drive, GenerationRate};
 use crate::lattice::{Lattice, LatticeError, NeighbourRule};
-use crate::parameter::{Parameter, Source};
+use crate::parameter::Parameter;
 use crate::rng::{
     mix64, run_samples, standard_normal, stream, uniform, ParticleRng, TooManySamples,
 };
@@ -176,7 +176,7 @@ impl PopulationSpec {
     /// Every parameter with its [`Source::Assumed`] provenance, by name.
     #[must_use]
     pub fn parameters(&self) -> Vec<(&'static str, Parameter)> {
-        let p = |v: f64| Parameter::new(v, "1", Source::Assumed, None);
+        let p = |v: f64| Parameter::assumed(v, "1");
         vec![
             ("thickness_spread", p(self.thickness_spread)),
             ("area_spread", p(self.area_spread)),
@@ -587,7 +587,7 @@ mod tests {
             Self {
                 params: [NamedParameter {
                     name: "lambda_ref",
-                    parameter: Parameter::new(1.0e-2, "1/s", Source::Assumed, None),
+                    parameter: Parameter::assumed(1.0e-2, "1/s"),
                 }],
             }
         }

@@ -43,10 +43,8 @@ const KAPPA_HFO2: Parameter = Parameter::new(
     None,
 );
 /// Illustrative, unsourced.
-const KAPPA_EL_ASSUMED: Parameter =
-    Parameter::new(100.0, unit::THERMAL_CONDUCTIVITY, Source::Assumed, None);
-const RHO_C_ASSUMED: Parameter =
-    Parameter::new(2.0e6, unit::VOLUMETRIC_HEAT_CAPACITY, Source::Assumed, None);
+const KAPPA_EL_ASSUMED: Parameter = Parameter::assumed(100.0, unit::THERMAL_CONDUCTIVITY);
+const RHO_C_ASSUMED: Parameter = Parameter::assumed(2.0e6, unit::VOLUMETRIC_HEAT_CAPACITY);
 
 fn material(kappa: Parameter) -> Material {
     Material::new(kappa, RHO_C_ASSUMED).unwrap()
@@ -318,7 +316,7 @@ fn radius_responds_to_the_film_and_the_electrodes_in_the_expected_direction() {
     let weak = plates(
         5,
         KAPPA_HFO2,
-        Parameter::new(5.0, unit::THERMAL_CONDUCTIVITY, Source::Assumed, None),
+        Parameter::assumed(5.0, unit::THERMAL_CONDUCTIVITY),
     );
     assert!(plates_reach(&weak.0, weak.1, P, threshold) > r_base);
     // A thicker film (electrodes further away) lets the heat reach further.

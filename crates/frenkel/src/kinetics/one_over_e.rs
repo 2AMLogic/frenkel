@@ -93,7 +93,7 @@ use super::{
     Bounds, Drive, DriveKind, GenerationRate, InvalidParameter, NamedParameter, TemperatureScaling,
     Validity,
 };
-use crate::parameter::{Parameter, Source};
+use crate::parameter::Parameter;
 
 /// Sourced reference values of the 1/E hole-generation law, from Chen,
 /// Holland and Hu, "Hole trapping and breakdown in thin SiO2," IEEE Electron
@@ -242,15 +242,15 @@ impl OneOverE {
             params: [
                 NamedParameter {
                     name: "lambda_ref",
-                    parameter: Parameter::new(lambda_ref, "1/s", Source::Assumed, None),
+                    parameter: Parameter::assumed(lambda_ref, "1/s"),
                 },
                 NamedParameter {
                     name: "E_ref",
-                    parameter: Parameter::new(e_ref, "V/m", Source::Assumed, None),
+                    parameter: Parameter::assumed(e_ref, "V/m"),
                 },
                 NamedParameter {
                     name: "G",
-                    parameter: Parameter::new(g, "V/m", Source::Assumed, None),
+                    parameter: Parameter::assumed(g, "V/m"),
                 },
             ],
         })
@@ -325,6 +325,7 @@ impl GenerationRate for OneOverE {
 mod tests {
     use super::*;
     use crate::kinetics::Quantity;
+    use crate::parameter::Source;
 
     // Illustrative values for checking the closed form; assumed, not taken
     // from any paper (row in docs/data-provenance.md).

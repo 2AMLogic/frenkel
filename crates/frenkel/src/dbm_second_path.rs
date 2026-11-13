@@ -53,7 +53,7 @@ use crate::dbm_landing::{
     Outcome, COUNTER, THIRD,
 };
 use crate::dbm_stats::{Proportion, StatsError};
-use crate::parameter::{unit, Parameter, Source};
+use crate::parameter::{unit, Parameter};
 use crate::rng::{mix64, run_samples};
 use crate::stats::summary::mean_and_standard_error;
 
@@ -237,8 +237,8 @@ pub fn run_second_path(
     runs: u64,
 ) -> Result<SecondPathResult, SecondPathError> {
     let mut spec = landing_spec(g)?;
-    spec.threshold = threshold_ratio
-        .map(|r| Parameter::new(threshold_field(g, r), unit::FIELD, Source::Assumed, None));
+    spec.threshold =
+        threshold_ratio.map(|r| Parameter::assumed(threshold_field(g, r), unit::FIELD));
     let options = DbmOptions::default();
     let results = run_samples(0, runs, |s| (s, run_sample(&spec, &options, seed, s)))
         .map_err(|e| SecondPathError::Stats(e.into()))?;

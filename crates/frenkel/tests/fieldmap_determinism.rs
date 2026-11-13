@@ -7,12 +7,12 @@
 use frenkel::fieldmap::{field_map, FieldMapSpec};
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::lattice::Lattice;
-use frenkel::parameter::{Parameter, Source};
+use frenkel::parameter::Parameter;
 use frenkel::testing::assert_f64_bits_identical_across_threads;
 
 /// A 12 x 12 lattice of `layers` layers (a0 = 1 nm), stepped recess.
 fn stepped_spec(layers: u32, refine: u32) -> FieldMapSpec {
-    let p = |v, u| Parameter::new(v, u, Source::Assumed, None);
+    let p = Parameter::assumed;
     let lattice = Lattice::from_parameters(
         p(1.0e-9, "m"),
         p(1.44e-16, "m^2"),

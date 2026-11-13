@@ -91,10 +91,10 @@
 //! use frenkel::constants::BOLTZMANN;
 //! use frenkel::kinetics::thermochemical_e::{ThermochemicalE, FIGS_9_10_VALIDITY};
 //! use frenkel::kinetics::{Drive, GenerationRate};
-//! use frenkel::parameter::{Parameter, Source};
+//! use frenkel::parameter::Parameter;
 //!
 //! let k = BOLTZMANN.value();
-//! let p = |v, unit| Parameter::new(v, unit, Source::Assumed, None);
+//! let p = Parameter::assumed;
 //! // Illustrative numbers, not material data.
 //! let law = ThermochemicalE::new(
 //!     p(1.0e-6, "1/s"),      // lambda_ref

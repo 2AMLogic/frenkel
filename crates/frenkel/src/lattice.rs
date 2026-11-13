@@ -45,7 +45,7 @@
 
 use std::fmt;
 
-use crate::parameter::{Parameter, Source};
+use crate::parameter::Parameter;
 
 /// Relative tolerance within which `sqrt(A)/a0` and `t_ox/a0` must be
 /// integers.
@@ -220,11 +220,11 @@ impl Lattice {
     ///
     /// ```
     /// use frenkel::lattice::Lattice;
-    /// use frenkel::parameter::{Parameter, Source};
+    /// use frenkel::parameter::Parameter;
     ///
-    /// let a0 = Parameter::new(1.0e-9, "m", Source::Assumed, None);
-    /// let area = Parameter::new(1.0e-16, "m^2", Source::Assumed, None);
-    /// let t_ox = Parameter::new(4.0e-9, "m", Source::Assumed, None);
+    /// let a0 = Parameter::assumed(1.0e-9, "m");
+    /// let area = Parameter::assumed(1.0e-16, "m^2");
+    /// let t_ox = Parameter::assumed(4.0e-9, "m");
     /// let lattice = Lattice::from_parameters(a0, area, t_ox).unwrap();
     /// assert_eq!(lattice.dims(), (10, 10, 4));
     /// assert_eq!(lattice.cell_count(), 400);
@@ -272,9 +272,9 @@ impl Lattice {
     ///
     /// ```
     /// use frenkel::lattice::Lattice;
-    /// use frenkel::parameter::{Parameter, Source};
+    /// use frenkel::parameter::Parameter;
     ///
-    /// let a0 = Parameter::new(1.0e-9, "m", Source::Assumed, None);
+    /// let a0 = Parameter::assumed(1.0e-9, "m");
     /// let lattice = Lattice::from_cells(61, 9, 1, a0).unwrap();
     /// assert_eq!(lattice.dims(), (61, 9, 1));
     /// ```
@@ -304,13 +304,8 @@ impl Lattice {
             return Err(LatticeError::TooManyCells);
         }
         let a = a0.value();
-        let area = Parameter::new(
-            f64::from(nx) * f64::from(ny) * a * a,
-            "m^2",
-            Source::Assumed,
-            None,
-        );
-        let thickness = Parameter::new(f64::from(nz) * a, "m", Source::Assumed, None);
+        let area = Parameter::assumed(f64::from(nx) * f64::from(ny) * a * a, "m^2");
+        let thickness = Parameter::assumed(f64::from(nz) * a, "m");
         Ok(Self {
             nx,
             ny,
@@ -426,14 +421,14 @@ impl Lattice {
 #[cfg(test)]
 mod tests {
     use super::{Lattice, LatticeError, NeighbourRule, Quantity};
-    use crate::parameter::{Parameter, Source};
+    use crate::parameter::Parameter;
 
     fn m(v: f64) -> Parameter {
-        Parameter::new(v, "m", Source::Assumed, None)
+        Parameter::assumed(v, "m")
     }
 
     fn m2(v: f64) -> Parameter {
-        Parameter::new(v, "m^2", Source::Assumed, None)
+        Parameter::assumed(v, "m^2")
     }
 
     const A0: f64 = 1.0e-9;

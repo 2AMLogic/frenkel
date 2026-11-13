@@ -20,7 +20,7 @@ use frenkel::conduction::{
     Conduction, ConductionLayer, DirectTunnelling, ImageForce, PotentialProfile,
 };
 use frenkel::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE, HBAR, VACUUM_PERMITTIVITY};
-use frenkel::parameter::{Parameter, Source};
+use frenkel::parameter::Parameter;
 
 const Q: f64 = ELEMENTARY_CHARGE.value();
 const M0: f64 = ELECTRON_MASS.value();
@@ -33,8 +33,8 @@ fn rel(a: f64, b: f64) -> f64 {
 
 fn dt() -> DirectTunnelling {
     DirectTunnelling::new(
-        Parameter::new(5.0 * Q, "J", Source::Assumed, None),
-        Parameter::new(M0, "kg", Source::Assumed, None),
+        Parameter::assumed(5.0 * Q, "J"),
+        Parameter::assumed(M0, "kg"),
     )
     .unwrap()
 }

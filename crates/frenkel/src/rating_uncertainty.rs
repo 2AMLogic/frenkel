@@ -41,7 +41,7 @@
 //! only). A `NoLimit` rating has nothing to propagate and carries none.
 
 use crate::comparison::Law;
-use crate::parameter::{Parameter, Source};
+use crate::parameter::Parameter;
 use crate::rating::{failure_damage_ratio, rate, Limit, Rating, RatingError, Reference, Request};
 use crate::stats::projection::Z_95;
 use crate::stats::uncertainty::{
@@ -177,7 +177,7 @@ pub fn rate_with_uncertainty(
     }
     let mut fraction = Input::new(
         REFERENCE_FRACTION,
-        Parameter::new(request.reference.fraction, "1", Source::Assumed, None),
+        Parameter::assumed(request.reference.fraction, "1"),
     );
     if let Some(s) = declared.reference_fraction_sigma {
         fraction = fraction.with_standard_uncertainty(s);
@@ -210,7 +210,7 @@ pub fn rate_with_uncertainty(
                 let n0 = crate::comparison::AnchoredLaws::new(request.reference.voltage)
                     .power_law()
                     .exponent();
-                let mut n = Input::new(EXPONENT, Parameter::new(n0, "1", Source::Assumed, None));
+                let mut n = Input::new(EXPONENT, Parameter::assumed(n0, "1"));
                 if let Some(s) = declared.exponent_sigma {
                     n = n.with_standard_uncertainty(s);
                 }

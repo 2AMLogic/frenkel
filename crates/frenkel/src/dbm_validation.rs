@@ -51,7 +51,7 @@ use crate::dbm_stats::{
 };
 use crate::numerics::line_fit;
 use crate::numerics::stencil::{Grid, Settings};
-use crate::parameter::{unit, Parameter, Source};
+use crate::parameter::{unit, Parameter};
 
 /// The 2-D DLA fractal dimension, `D = 1.712`.
 ///
@@ -88,11 +88,11 @@ pub const FLOATING_IN_LANDING: &str = "run in the three-conductor landing sweep,
 pub const CELL_EDGE: f64 = 1e-9;
 
 fn volts(v: f64) -> Parameter {
-    Parameter::new(v, unit::VOLTAGE, Source::Assumed, None)
+    Parameter::assumed(v, unit::VOLTAGE)
 }
 
 fn eta_one() -> Parameter {
-    Parameter::new(1.0, unit::DIMENSIONLESS, Source::Assumed, None)
+    Parameter::assumed(1.0, unit::DIMENSIONLESS)
 }
 
 /// A radial fractal-dimension case.

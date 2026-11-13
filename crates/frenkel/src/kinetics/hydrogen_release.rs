@@ -216,15 +216,15 @@ impl HydrogenRelease {
             params: [
                 NamedParameter {
                     name: "lambda_ref",
-                    parameter: Parameter::new(1.0, "1/s", Source::Assumed, None),
+                    parameter: Parameter::assumed(1.0, "1/s"),
                 },
                 NamedParameter {
                     name: "J_ref",
-                    parameter: Parameter::new(1.0e4, "A/m^2", Source::Assumed, None),
+                    parameter: Parameter::assumed(1.0e4, "A/m^2"),
                 },
                 NamedParameter {
                     name: "V_ref",
-                    parameter: Parameter::new(2.5, "V", Source::Assumed, None),
+                    parameter: Parameter::assumed(2.5, "V"),
                 },
                 NamedParameter {
                     name: "m",

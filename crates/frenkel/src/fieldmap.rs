@@ -43,9 +43,9 @@
 //! ```
 //! use frenkel::fieldmap::{FieldMapSpec, field_map};
 //! use frenkel::lattice::Lattice;
-//! use frenkel::parameter::{Parameter, Source};
+//! use frenkel::parameter::Parameter;
 //!
-//! let p = |v, u| Parameter::new(v, u, Source::Assumed, None);
+//! let p = Parameter::assumed;
 //! let lattice = Lattice::from_parameters(p(1.0e-9, "m"), p(9.0e-18, "m^2"), p(2.0e-9, "m"))
 //!     .unwrap();
 //! let map = field_map(&FieldMapSpec::new(lattice, vec![3.9, 3.9], 1.0)).unwrap();

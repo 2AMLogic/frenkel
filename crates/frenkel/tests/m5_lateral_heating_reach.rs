@@ -53,7 +53,7 @@ fn kappa_param(v: f64, src: Source) -> Parameter {
 fn material(v: f64, src: Source) -> Material {
     Material::new(
         kappa_param(v, src),
-        Parameter::new(RHO_C, unit::VOLUMETRIC_HEAT_CAPACITY, Source::Assumed, None),
+        Parameter::assumed(RHO_C, unit::VOLUMETRIC_HEAT_CAPACITY),
     )
     .unwrap()
 }

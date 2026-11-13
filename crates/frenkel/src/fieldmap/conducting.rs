@@ -74,9 +74,9 @@
 //! ```
 //! use frenkel::fieldmap::conducting::{conducting_map, ConductingSpec, Terminal};
 //! use frenkel::lattice::Lattice;
-//! use frenkel::parameter::{Parameter, Source};
+//! use frenkel::parameter::Parameter;
 //!
-//! let p = |v, u| Parameter::new(v, u, Source::Assumed, None);
+//! let p = Parameter::assumed;
 //! let lattice = Lattice::from_parameters(p(1.0e-9, "m"), p(1.0e-18, "m^2"), p(2.0e-9, "m"))
 //!     .unwrap();
 //! // One column of two cells, both at 1 S/m: a resistor of 2 nm / (1 S/m * 1 nm^2).

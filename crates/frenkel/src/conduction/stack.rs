@@ -170,7 +170,7 @@
 //!
 //! // Illustrative (assumed) values, not material data: a 2 x 2 x 3 lattice
 //! // of 1 nm cells, one 3 nm layer with a 3 eV barrier and 0.5 m0.
-//! let p = |v, u| Parameter::new(v, u, Source::Assumed, None);
+//! let p = Parameter::assumed;
 //! let lattice = Lattice::from_parameters(p(1e-9, "m"), p(4e-18, "m^2"), p(3e-9, "m")).unwrap();
 //! let layer = ConductionLayer::from_ev(Layer::new(3e-9, 3.9), 3.0, Source::Assumed, 0.5, Source::Assumed)
 //!     .unwrap();
@@ -1817,7 +1817,6 @@ impl StackIv {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parameter::Source;
 
     fn lattice(n: u32, layers: u32) -> Lattice {
         crate::testing::lattice_with(1e-9, n, layers).unwrap()
@@ -1843,7 +1842,7 @@ mod tests {
 
     #[test]
     fn circuit_rejects_wrong_units_and_negatives() {
-        let p = |v, u| Parameter::new(v, u, Source::Assumed, None);
+        let p = Parameter::assumed;
         assert!(SeriesCircuit::new(p(0.0, "ohm"), p(0.0, "S")).is_ok());
         assert!(matches!(
             SeriesCircuit::new(p(1.0, "kohm"), p(0.0, "S")),

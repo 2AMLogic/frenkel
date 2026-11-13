@@ -280,12 +280,12 @@ fn run_root(
 ///
 /// ```
 /// use frenkel::lattice::{Lattice, NeighbourRule};
-/// use frenkel::parameter::{Parameter, Source};
+/// use frenkel::parameter::Parameter;
 /// use frenkel::percolation::splitting::{estimate, SplittingConfig};
 ///
-/// let a0 = Parameter::new(1.0e-9, "m", Source::Assumed, None);
-/// let area = Parameter::new(6.4e-17, "m^2", Source::Assumed, None);
-/// let t_ox = Parameter::new(4.0e-9, "m", Source::Assumed, None);
+/// let a0 = Parameter::assumed(1.0e-9, "m");
+/// let area = Parameter::assumed(6.4e-17, "m^2");
+/// let t_ox = Parameter::assumed(4.0e-9, "m");
 /// let lattice = Lattice::from_parameters(a0, area, t_ox).unwrap(); // 8 x 8 x 4
 /// let cfg = SplittingConfig {
 ///     defects: 8,

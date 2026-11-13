@@ -15,7 +15,7 @@ use frenkel::integrator::{run, ConstantStress, Problem};
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::{Drive, GenerationRate};
 use frenkel::lattice::NeighbourRule;
-use frenkel::parameter::{Parameter, Source};
+use frenkel::parameter::Parameter;
 use frenkel::radiation::{
     initial_defects, sio2_e0, FieldYield, LayerDose, RadiationError, Yield, YIELD_UNIT,
 };
@@ -26,13 +26,7 @@ const A3: f64 = common::A0 * common::A0 * common::A0;
 const KIND: DefectKind = DefectKind::NeutralTrap;
 
 fn yield_per_gy(p_per_gy: f64) -> Yield {
-    Yield::new(Parameter::new(
-        p_per_gy / A3,
-        YIELD_UNIT,
-        Source::Assumed,
-        None,
-    ))
-    .unwrap()
+    Yield::new(Parameter::assumed(p_per_gy / A3, YIELD_UNIT)).unwrap()
 }
 
 fn layers(n: usize, dose: f64, y: Option<&Yield>) -> Vec<LayerDose> {
@@ -155,7 +149,7 @@ fn bad_input_is_refused_with_a_typed_error_not_defaulted() {
     ));
     l[1].dose_gy = f64::INFINITY;
     assert!(initial_defects(KIND, &l, 0.0).is_err());
-    let wrong_unit = Parameter::new(1.0, "m^-3", Source::Assumed, None);
+    let wrong_unit = Parameter::assumed(1.0, "m^-3");
     assert_eq!(Yield::new(wrong_unit), Err(RadiationError::BadYield));
     let table = FieldYield::new(vec![(0.0, 0.0), (1.0e8, 1.0)]).unwrap();
     let mut l = layers(1, 1.0, Some(&y.with_field(table)));
@@ -184,7 +178,7 @@ fn sio2_preset_dose_sweep_shifts_time_to_breakdown_and_reports_slope_and_low_per
     let base = Problem::new(lattice, NeighbourRule::Face, &law, &stress)
         .unwrap()
         .with_cumulative(&gamma);
-    let f_ot = Parameter::new(0.04, "1", Source::Assumed, None);
+    let f_ot = Parameter::assumed(0.04, "1");
     let y = Yield::sio2(&f_ot).unwrap();
     let study = |dose: f64| {
         let l: Vec<LayerDose> = (0..6)
@@ -212,7 +206,7 @@ fn sio2_preset_dose_sweep_shifts_time_to_breakdown_and_reports_slope_and_low_per
 
 #[test]
 fn sio2_preset_zero_dose_is_bit_identical_to_no_input() {
-    let f_ot = Parameter::new(0.04, "1", Source::Assumed, None);
+    let f_ot = Parameter::assumed(0.04, "1");
     let y = Yield::sio2(&f_ot).unwrap();
     let l = layers(6, 0.0, Some(&y));
     assert!(initial_defects(KIND, &l, 0.3).unwrap().is_empty());

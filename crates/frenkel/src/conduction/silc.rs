@@ -401,9 +401,9 @@ pub fn occupation_difference(x_c: f64, delta: f64) -> f64 {
 /// // Illustrative (assumed) values, not material data.
 /// let q = ELEMENTARY_CHARGE.value();
 /// let tat = TrapAssistedTunnelling::new(
-///     Parameter::new(1.0 * q, "J", Source::Assumed, None),
-///     Parameter::new(1e13, "1/s", Source::Assumed, None),
-///     Parameter::new(1e-9, "m", Source::Assumed, None),
+///     Parameter::assumed(1.0 * q, "J"),
+///     Parameter::assumed(1e13, "1/s"),
+///     Parameter::assumed(1e-9, "m"),
 /// )
 /// .unwrap();
 /// let layer = Layer::new(4e-9, 3.9);
