@@ -32,7 +32,7 @@
 //! \[abstract\] mark no equation number and no number is taken from that
 //! paper. Therefore:
 //!
-//! - `lambda_ref`, `E_ref` and `G` are [`Source::Assumed`] and supplied by
+//! - `lambda_ref`, `E_ref` and `G` are [`Source::Assumed`](crate::parameter::Source::Assumed) and supplied by
 //!   the caller. This module ships no value of them;
 //! - the rate has **no temperature dependence**. The 1985 paper's temperature
 //!   statement is unread (note section 2.2, \[unchecked\]), so none is
@@ -189,7 +189,7 @@ pub struct OneOverE {
 impl OneOverE {
     /// A 1/E law with rate `lambda_ref` (1/s) at the reference field `e_ref`
     /// (V/m) and field constant `g` (V/m). All three are recorded as
-    /// [`Source::Assumed`].
+    /// [`Source::Assumed`](crate::parameter::Source::Assumed).
     ///
     /// Use [`OneOverE::try_new`] for values that come from outside the crate.
     ///

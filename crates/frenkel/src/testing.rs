@@ -23,7 +23,7 @@ use crate::lattice::{Lattice, LatticeError};
 use crate::parameter::Parameter;
 
 /// `lateral x lateral` columns of `layers` cells of side `a0` (m), every
-/// parameter [`Source::Assumed`] with no reference.
+/// parameter [`Source::Assumed`](crate::parameter::Source::Assumed) with no reference.
 ///
 /// The one definition of the cubic test lattice: the validation modules, the
 /// unit tests, the integration tests and the examples all build theirs here.

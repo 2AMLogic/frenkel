@@ -28,7 +28,7 @@
 //! - **Extrinsic mode**: with probability `f_ext` a sample is extrinsic and
 //!   carries an effective thinning `τ`, a field factor `1 / (1 − τ)`.
 //!
-//! Every spread is [`Source::Assumed`]: no read source fixes a form
+//! Every spread is [`Source::Assumed`](crate::parameter::Source::Assumed): no read source fixes a form
 //! (`docs/data-provenance.md`). Nothing is clamped: a spread that could make
 //! a thickness, area or local thickness non-positive is refused at
 //! construction ([`PopulationError::SpreadTooLarge`]).
@@ -74,7 +74,7 @@ pub const fn domain_seed(seed: u64, domain: u64) -> u64 {
 }
 
 /// The stated distributions of a population. All dimensionless, all
-/// [`Source::Assumed`] (see [`PopulationSpec::parameters`]).
+/// [`Source::Assumed`](crate::parameter::Source::Assumed) (see [`PopulationSpec::parameters`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PopulationSpec {
     /// Relative standard deviation `σ_t` of the thickness (normal).
@@ -173,7 +173,7 @@ impl PopulationSpec {
             && self.extrinsic_fraction == 0.0
     }
 
-    /// Every parameter with its [`Source::Assumed`] provenance, by name.
+    /// Every parameter with its [`Source::Assumed`](crate::parameter::Source::Assumed) provenance, by name.
     #[must_use]
     pub fn parameters(&self) -> Vec<(&'static str, Parameter)> {
         let p = |v: f64| Parameter::assumed(v, "1");
