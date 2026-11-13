@@ -50,13 +50,20 @@ upgrades the mark; until then a parameter is not "literature".
   `z = L`), the metal work function measured from that reference, so the
   barrier at the `z = 0` interface is `ΔE_0 + w_0` and at `z = L` it is
   `ΔE_{n-1} + w_L`, each from the Fermi level of its own electrode. The Fermi
-  levels stay at `0` and `−qV`. The flat-band voltage `V_fb = (w_0 − w_L)/q`
-  is the built-in drop: it is shared out over the layers by the same
-  uncharged stack solve as the applied voltage (linear in the voltage) and
-  added to the profile, so the potential energy rises by `qV + (w_L − w_0)`
-  from `z = 0` to `z = L`. The cathode is still chosen by the sign of the
-  applied `V` alone, so `V = 0` still has no cathode and every current is
-  exactly `0.0`, built-in field or not. This is the textbook MIS band
+  levels stay at `0` and `−qV`. The built-in contribution is the same
+  uncharged stack solve as the applied voltage (linear in the voltage), shared
+  out over the layers for the rise `w_L − w_0` — that is, a solve at `−V_fb`
+  for the flat-band voltage `V_fb = (w_0 − w_L)/q` — and added to the
+  profile. The two solves add, so an uncharged stack carries the field of a
+  single solve at `V − V_fb`: the potential energy rises by `qV + (w_L − w_0)`
+  from `z = 0` to `z = L`, and the applied and built-in fields cancel at
+  `V = V_fb`, which is what makes it the flat-band voltage. That is zero
+  field, not a flat band edge — the built-in solve leaves the layer offsets
+  `ΔE_i` alone (each layer is raised by the same `w_L`), so steps of
+  `ΔE_i − ΔE_{i-1}` remain at the internal interfaces at `V = V_fb`.
+  The cathode is still chosen by the sign of the applied `V` alone, so
+  `V = 0` still has no cathode and every current is exactly `0.0`, built-in
+  field or not. This is the textbook MIS band
   diagram (Sze and Ng, *Physics of Semiconductor Devices*, 3rd ed., chapter
   4) **[textbook]**. With no `ElectrodeOffsets` the code path is the one
   without them and results are unchanged; the shift values themselves are
