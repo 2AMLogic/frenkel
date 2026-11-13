@@ -143,7 +143,10 @@ consumption.
 
 **Not yet.** Parameters read at run time (from TOML, M6) will need owned
 strings for the unit and the source; that is an M6 change to this type, not
-a second type.
+a second parameter type inside frenkel. The shared serialization record the
+survey proposed is not that second type either: it lives in another
+repository, and `docs/design/shared-blocks.md` section 1 declines the pinned
+reference and converts at the boundary instead.
 
 ## Physical constants
 

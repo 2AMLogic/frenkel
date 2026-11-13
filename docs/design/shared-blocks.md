@@ -78,7 +78,7 @@ unrelated reason, and should be struck in the same edit.
 
 **Answer: keep `frenkel::parameter`.** The shared record is a *serialization
 shape*, reached by a conversion written when frenkel first reads parameters
-from a file — the M6 change `docs/architecture.md:139` already names. frenkel
+from a file — the M6 change `docs/architecture.md:144-146` already names. frenkel
 does not delete `parameter` and does not take the shared type by a pinned
 reference.
 
@@ -94,20 +94,26 @@ reference.
 2. *`Parameter` is a compile-time type, not only a record.* `Parameter::new`
    (`crates/frenkel/src/parameter.rs:256`) is a `const fn` that panics on
    invalid input, so an invalid `const` parameter is a compile error — that is
-   how `constants` and `materials` are validated with no test. This is in
-   direct tension with the owned-strings proposal: a `String` cannot be built
-   in a `const` context, so one type cannot be both `const`-constructible from
-   `&'static str` literals and able to hold a unit read from a file. That is
-   not an argument against owned strings in the shared record; it is the reason
-   the two records should be two types with a conversion between them.
+   how `constants` and `materials` are validated with no test. `Parameter` is
+   also `Copy` (`parameter.rs:186`), and callers throughout the tree copy it
+   freely. A record whose shape is fixed by what deserializes from a file has
+   neither property to offer: it is built at run time, so its validation is a
+   run-time check, and it owns its strings, so it is not `Copy`. Taking it by
+   a pinned reference spends both today, on every `const` parameter in
+   `constants` and `materials`, to buy a file format frenkel does not read
+   until M6; converting at the boundary spends neither. That is not an
+   argument against owned strings in the shared record. It is the reason the
+   shared record and `frenkel::Parameter` stay *distinct types* with a
+   conversion between them — which is not a second parameter type inside
+   frenkel, the thing `docs/architecture.md:144-146` rules out.
 
 **The two changes proposed on top, answered separately.**
 
 - **Owned strings: agreed, for the shared record.** A library read at run time
-  needs them, and `docs/architecture.md:139-141` already names the same change
+  needs them, and `docs/architecture.md:144-146` already names the same change
   for frenkel at M6. One concrete cost to record now, because it is the thing
   that will make the M6 change bigger than it looks: `Parameter` derives `Copy`
-  (`parameter.rs:187-193`), and every caller in the tree copies it freely. The
+  (`parameter.rs:186`), and every caller in the tree copies it freely. The
   natural minimal form, `Cow<'static, str>` for the unit and the source key,
   keeps the `const fn` constructor working for the literal case but is not
   `Copy`. Whether M6 pays that, splits the type, or boxes the owned case is an
@@ -226,7 +232,7 @@ understates both. The call sites in the library are:
 | `dbm.rs:1163` | same | `solve_floating` |
 | `thermal/field.rs:392` | `kappa` (steady heat) | `solve` |
 | `thermal/field.rs:443` | `kappa` (transient heat) | `solve` with the diagonal `m = rho c / dt` |
-| `percolation_landing.rs:178` (`lattice_field`) | **1**, a dimensionless weight | `solve` |
+| `percolation_landing.rs:190` (in `lattice_field`) | **1**, a dimensionless weight | `solve` |
 
 So there is a **fourth** meaning of `c`: the Laplace case where `c` is a bare
 weight and the solve is of `div(grad u) = 0` with conductors pinned
