@@ -1374,8 +1374,8 @@ mod tests {
         // Same as building from SI parameters directly.
         let si = ConductionLayer::new(
             Layer::new(1e-9, 4.0),
-            Parameter::new(3.2 * Q, "J", Source::Assumed, None),
-            Parameter::new(0.42 * M0, "kg", Source::Assumed, None),
+            Parameter::assumed(3.2 * Q, "J"),
+            Parameter::assumed(0.42 * M0, "kg"),
         )
         .unwrap();
         assert_eq!(l, si);
@@ -1439,8 +1439,8 @@ mod tests {
         }
         let bad = ConductionLayer::new(
             Layer::new(1e-9, 4.0),
-            Parameter::new(1.0, "J", Source::Assumed, None),
-            Parameter::new(-1e-31, "kg", Source::Assumed, None),
+            Parameter::assumed(1.0, "J"),
+            Parameter::assumed(-1e-31, "kg"),
         );
         assert!(matches!(bad, Err(ConductionError::InvalidEffectiveMass(_))));
     }
@@ -1449,8 +1449,8 @@ mod tests {
     fn wrong_unit_is_rejected() {
         let ev = ConductionLayer::new(
             Layer::new(1e-9, 4.0),
-            Parameter::new(3.0, "eV", Source::Assumed, None),
-            Parameter::new(M0, "kg", Source::Assumed, None),
+            Parameter::assumed(3.0, "eV"),
+            Parameter::assumed(M0, "kg"),
         );
         assert_eq!(
             ev,
@@ -1462,8 +1462,8 @@ mod tests {
         );
         let ratio = ConductionLayer::new(
             Layer::new(1e-9, 4.0),
-            Parameter::new(3.0 * Q, "J", Source::Assumed, None),
-            Parameter::new(0.5, "1", Source::Assumed, None),
+            Parameter::assumed(3.0 * Q, "J"),
+            Parameter::assumed(0.5, "1"),
         );
         assert!(matches!(
             ratio,
