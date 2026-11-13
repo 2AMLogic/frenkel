@@ -16,7 +16,7 @@ pub const A0: f64 = 1.0e-9;
 
 /// An `Assumed` parameter.
 pub fn p(v: f64, unit: &'static str) -> Parameter {
-    Parameter::new(v, unit, Source::Assumed, None)
+    Parameter::assumed(v, unit)
 }
 
 #[allow(unused_imports)] // each test crate uses a subset
