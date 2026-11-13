@@ -158,16 +158,29 @@ The use of an interface energy for the layer behind it remains `unverified`
 
 ## Repeat under the two open explanations (#460)
 
-Status: written for issue #460. Test:
+Status: written for issue #460; the (a) column re-run 2026-11-13 under a
+corrected flat-band sign (#539, see finding 1). Test:
 `casperson_ratios_under_convention_and_asymmetry_placement`. Same stacks,
 bias window (5.5 to 8.8 V), mass, permittivities and pass rule as above; the
 variants and their sizes were fixed before the run and nothing was tuned.
 
-- **(a) Convention.** The bias that acts on the stack is `V_eff = V + V_fb`,
-  `V_fb = (at_origin - at_far_end) / q` (the built-in potential has the form
-  of an applied bias of `V_fb` in `PotentialProfile`). The corrected slope is
+- **(a) Convention.** The bias that acts on the stack is `V_eff = V - V_fb`,
+  `V_fb = (at_origin - at_far_end) / q`. `PotentialProfile` adds the built-in
+  contribution as an uncharged solve at `-V_fb` and the applied bias as a
+  second uncharged solve at `V`; both are linear in the voltage and add, so
+  the single bias acting on the stack is `V - V_fb`. The corrected slope is
   fitted against `V_eff` over 5.5 to 8.8 V, each point solved at
-  `V = V_eff - V_fb`. The applied slope is the #443 one.
+  `V = V_eff + V_fb`. The applied slope is the #443 one. With `V_fb = +x` the
+  corrected points are solved over `5.5 + x` to `8.8 + x` V on the positive
+  branch and `-5.5 + x` to `-8.8 + x` V on the negative one, so the two
+  branches no longer span the same *applied* window: at x = 1.6 the negative
+  branch reaches only -3.9 to -7.2 V, where the model current falls to about
+  1e-36 A. That is far below anything measurable, but it is still finite in
+  double precision, so the fit is well defined and all six ratios came out
+  finite and positive; whether the corrected negative branch is still inside
+  the Fowler-Nordheim regime the fit assumes was not checked. The asymmetry of
+  the applied window is a property of this convention and not of the stack,
+  and it is why the corrected ratio grows with x.
 - **(b) Placement.** Electrode offsets zero; the Al2O3 layer split into two
   halves of equal thickness with barriers `2.8 + d/2` (Al side) and
   `2.8 - d/2` eV, d = 0.4, 0.8, 1.6 eV, so the mean is the Table 2.1 value.
@@ -178,18 +191,38 @@ Model Al / Si slope ratio (published: 5.2 Si3N4 stack, 5.4 HfO2 stack):
 
 | Stack | Offset / d (eV) | (a) offsets, applied bias | (a) offsets, corrected bias | (b) in-layer |
 |---|---|---|---|---|
-| Si3N4 | 0.4 | 0.97 | 0.75 | 1.16 |
-| Si3N4 | 0.8 | 0.89 | 0.60 | 1.25 |
-| Si3N4 | 1.6 | 0.78 | 0.36 | 1.13 |
-| HfO2 | 0.4 | 0.93 | 0.79 | 1.08 |
-| HfO2 | 0.8 | 0.88 | 0.62 | 1.12 |
-| HfO2 | 1.6 | 0.77 | 0.37 | 1.08 |
+| Si3N4 | 0.4 | 0.97 | 1.26 | 1.16 |
+| Si3N4 | 0.8 | 0.89 | 1.45 | 1.25 |
+| Si3N4 | 1.6 | 0.78 | 1.66 | 1.13 |
+| HfO2 | 0.4 | 0.93 | 1.08 | 1.08 |
+| HfO2 | 0.8 | 0.88 | 1.22 | 1.12 |
+| HfO2 | 1.6 | 0.77 | 1.56 | 1.08 |
+
+The applied-bias and in-layer columns have `V_fb = 0` acting on them (the
+in-layer variant has no electrode offsets, and the applied slope is fitted
+against `V` directly), so they are unchanged by the 2026-11-13 re-run; only
+the corrected-bias column moved.
 
 Findings:
 
-1. **The convention is not the explanation.** Correcting for the flat-band
-   shift moves the ratio *further* below 1 (0.36 to 0.79), not toward 5. The
-   two conventions differ, as expected, but both have the wrong direction.
+1. **The convention accounts for the direction, not the magnitude.**
+   Correcting for the flat-band shift moves the ratio *above* 1 (1.08 to
+   1.66), which is the published direction, and it grows with the offset in
+   both stacks. It does not reach the published size: 1.08 to 1.66 is a factor
+   3 to 5 below 5.2 and 5.4, the same shortfall as (b) below. So the slope
+   convention explains the sign of the discrepancy and not its size, and the
+   two variants no longer separate on direction.
+
+   **Corrected 2026-11-13 (#539).** This finding previously read "the
+   convention is not the explanation: correcting for the flat-band shift moves
+   the ratio *further* below 1 (0.36 to 0.79), not toward 5", and the
+   corrected-bias column above read 0.36 to 0.79. Both came from the flat-band
+   correction applied with the wrong sign: this note and `fn_slope_eff` took
+   the acting bias to be `V + V_fb`, where `PotentialProfile` makes it
+   `V - V_fb`, so every corrected point was solved at a bias shifted the wrong
+   way. The engine was right and is unchanged; the test's convention was
+   reversed. The 0.36 to 0.79 range is withdrawn, and the refutation is
+   recorded here rather than silently overwritten.
 2. **Placing the asymmetry inside the Al2O3 layer restores the direction**
    (ratio 1.08 to 1.25, above 1 in all six cases). It does not restore the
    magnitude: the excess over 1 is 0.08 to 0.25 where the thesis has 4.2 to
