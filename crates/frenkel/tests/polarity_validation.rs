@@ -240,7 +240,7 @@ fn bilayer_defect_growth_under_one_polarity_is_positive_and_polarity_dependent()
 const SI3N4_STACK_RATIO: f64 = 8.9e9 / 1.7e9;
 const HFO2_STACK_RATIO: f64 = 8.1e9 / 1.5e9;
 
-/// Energy window of the #460 repeat below, in `k_B T` (#544).
+/// Energy window of both Casperson comparisons below, in `k_B T` (#544).
 ///
 /// Measured, not assumed. The default 40 is *not* converged for the HfO2
 /// stack: raising the window to 80 moves the applied-bias ratio at d = 1.6 eV
@@ -274,11 +274,18 @@ fn casperson_stack(nm: f64, layers: [(f64, f64); 3]) -> Vec<ConductionLayer> {
 /// **Negative result, pinned.** The pass rule of the issue is the same
 /// direction and the same order of magnitude as the thesis, i.e. a model
 /// `Al / Si` slope ratio above 1 and near 5. With the parameters above and the
-/// declared Al-side offsets the model gives 0.77 to 0.97, the wrong direction,
+/// declared Al-side offsets the model gives 0.78 to 0.97, the wrong direction,
 /// for both stacks. Nothing was tuned to change that. This test records the
 /// outcome so a change to the model or to the slope convention that alters it
 /// is noticed; if it starts to fail, re-read the validation note and update it
 /// rather than loosening the assertion.
+///
+/// The ratios are taken at `CASPERSON_WINDOW_KT`, not at the default window
+/// (#546): the default 40 kT is not converged for the HfO2 stack, so this
+/// test and the #460 repeat below now record the same quantity at the same
+/// window and their applied-bias columns agree cell for cell. The binding
+/// case for the `al_over_si < 1.0` assertion is Si3N4 at d = 0.4 eV, which
+/// the window does not move: 0.971680, a margin of 2.83 %.
 #[test]
 fn casperson_polarity_ratios_are_not_reproduced() {
     // Al-side offset relative to the Si side, eV (assumed, three values).
@@ -298,10 +305,11 @@ fn casperson_polarity_ratios_are_not_reproduced() {
     for (name, layers, published) in stacks {
         assert!(published > 1.0, "published Al/Si ratio of {name}");
         for off in offsets {
-            let iv = stack(layers.clone()).with_electrodes(
+            let iv = stack_with_window(layers.clone(), CASPERSON_WINDOW_KT).with_electrodes(
                 ElectrodeOffsets::from_ev(off, Source::Assumed, 0.0, Source::Assumed).unwrap(),
             );
             let al_over_si = 1.0 / si_over_al_slope(&iv);
+            println!("{name} x={off}: electrode/applied {al_over_si:.6}");
             assert!(
                 al_over_si.is_finite() && al_over_si > 0.0,
                 "{name} {off} eV: {al_over_si}"
@@ -400,9 +408,10 @@ fn split_al2o3(nm: f64, outer: (f64, f64), d: f64) -> Vec<ConductionLayer> {
 /// in the low-`|V_eff|` branch. The previously recorded HfO2 applied values
 /// 0.93 / 0.88 / 0.77 are therefore withdrawn in favour of
 /// 0.94 / 0.90 / 0.88; the Si3N4 stack is unchanged to six figures at every
-/// window tried. `casperson_polarity_ratios_are_not_reproduced` still fits
-/// against the applied bias at the *default* window and so still records the
-/// 0.77 figure; re-recording it at the converged window is #546.
+/// window tried. `casperson_polarity_ratios_are_not_reproduced` was
+/// re-recorded at `CASPERSON_WINDOW_KT` under #546 and now reproduces this
+/// applied-bias column exactly, so the withdrawn figures survive here as the
+/// 40 kT measurement that motivated the pin, not as a live record.
 #[test]
 fn casperson_ratios_under_convention_and_asymmetry_placement() {
     let stacks = [

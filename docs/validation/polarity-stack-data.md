@@ -77,19 +77,20 @@ Si3N4; 6.8 eV or 5.2 eV for Al2O3 by polarity) were *not* used, since the
 polarity difference in them is the quantity to be explained. Pass rule (the
 issue's): same direction, same order of magnitude, no tuning.
 
-The numbers below are taken at the **default** direct-tunnelling energy window
-(`DtQuadrature::default()`, 40 kT). #544 later measured that this window is
-not converged for the HfO2 stack on exactly this quantity — the applied-bias
-slope ratio — and that at a converged window the HfO2 row reads
-`0.94 / 0.90 / 0.88` instead. See finding 4 of the #460 section below. The
-numbers are left as measured here, and #546 tracks re-recording them; the
-conclusion does not change either way, since 0.88 is as much the wrong
+The numbers below are taken at a direct-tunnelling energy window of **120 kT**
+(`CASPERSON_WINDOW_KT`). They were first measured at the default window
+(`DtQuadrature::default()`, 40 kT); #544 then measured that the default is not
+converged for the HfO2 stack on exactly this quantity — the applied-bias slope
+ratio — where it read `0.93 / 0.88 / 0.77`. See finding 4 of the #460 section
+below. #546 re-recorded this table at the converged window, so it now agrees
+cell for cell with the `(a) offsets, applied bias` column of the #460 table.
+The conclusion does not change either way, since 0.88 is as much the wrong
 direction as 0.77.
 
 | Stack | Al-side offset | Model Al / Si | Published |
 |---|---|---|---|
 | Si3N4 | 0.4 / 0.8 / 1.6 eV | 0.97 / 0.89 / 0.78 | 5.2 |
-| HfO2 | 0.4 / 0.8 / 1.6 eV | 0.93 / 0.88 / 0.77 | 5.4 |
+| HfO2 | 0.4 / 0.8 / 1.6 eV | 0.94 / 0.90 / 0.88 | 5.4 |
 
 **The model fails the pass rule**: the direction is reversed in every case
 (the Al-injection slope comes out below the Si-injection slope) and the
@@ -180,8 +181,10 @@ of 120 kT** (`CASPERSON_WINDOW_KT` in the test, set through
 `DirectTunnelling::with_quadrature`), not at the `DtQuadrature::default()`
 value of 40 kT that the rest of this note uses. Finding 4 says why and gives
 the convergence evidence. The two windows differ only for the HfO2 stack's
-applied-bias column, so the applied-bias numbers here are **not** identical to
-the ones in "Casperson, the model" above; #546 tracks re-recording those.
+applied-bias column; since #546 re-recorded "Casperson, the model" above at
+this same 120 kT window, the applied-bias numbers here are now identical to
+the ones there, cell for cell. A disagreement between the two would mean one
+of the two tests is no longer running at `CASPERSON_WINDOW_KT`.
 
 - **(a) Convention.** The bias that acts on the stack is `V_eff = V - V_fb`,
   `V_fb = (at_origin - at_far_end) / q`. `PotentialProfile` adds the built-in
@@ -366,9 +369,9 @@ Findings:
    inheriting `DirectTunnelling::new`'s default (so #522's adaptive window
    cannot move these numbers silently), and
    `casperson_polarity_ratios_are_not_reproduced` — which fits the same
-   applied-bias quantity — still runs at the default window, so the
-   "Casperson, the model" table above still reads `0.77`. #546 tracks
-   re-recording it. The negative result is unaffected: 0.88 is still the wrong
+   applied-bias quantity — was pinned at the same window under #546, so the
+   "Casperson, the model" table above now reads `0.88` and matches this
+   column. The negative result is unaffected: 0.88 is still the wrong
    direction against a published 5.4, and nothing was tuned.
 
    The current at the lowest-`|V|` point of the corrected negative branch was
@@ -378,11 +381,11 @@ Findings:
    above the double-precision floor.
 
 `casperson_polarity_ratios_are_not_reproduced` is kept: it still pins the
-electrode-offset result, and the test itself is unchanged. It is left at the
-default energy window, so for the HfO2 stack its recorded ratios are the
-pre-#544 ones and differ from the applied-bias column above by up to 15 %;
-#546 tracks re-measuring it at the converged window. Which window each
-recorded number was taken at is stated in both sections.
+electrode-offset result. Under #546 it was re-measured at
+`CASPERSON_WINDOW_KT`, the same window as this section, so for the HfO2 stack
+its recorded ratios are no longer the pre-#544 ones and now equal the
+applied-bias column above exactly rather than differing by up to 15 %. Which
+window each recorded number was taken at is stated in both sections.
 
 ## Repeat with hole conduction (#470)
 
