@@ -1,0 +1,15 @@
+# size=1000 10 defects=1440267
+chain=hash size=1000x1000x10 cells=10000000 samples=1 defects=1440267 finds=4657618 steps=3553314 steps_per_defect_mean=2.4671 steps_per_defect_p99=6 steps_per_defect_max=13 steps_per_find_mean=0.7629 steps_per_find_p99=1 steps_per_find_max=2 finds_per_defect_mean=3.2339 rss_mib=51
+chain_hist=hash per_defect 0:10 1:12 2:1016955 3:302212 4:29554 5:71682 6:6386 7:11300 8:865 9:1173 10:65 11:50 12:2 13:1
+chain=dense size=1000x1000x10 cells=10000000 samples=1 defects=1440267 finds=4657618 steps=3553314 steps_per_defect_mean=2.4671 steps_per_defect_p99=6 steps_per_defect_max=13 steps_per_find_mean=0.7629 steps_per_find_p99=1 steps_per_find_max=2 finds_per_defect_mean=3.2339 rss_mib=64
+chain_hist=dense per_defect 0:10 1:12 2:1016955 3:302212 4:29554 5:71682 6:6386 7:11300 8:865 9:1173 10:65 11:50 12:2 13:1
+# size=1000 47 defects=13026261
+chain=hash size=1000x1000x47 cells=47000000 samples=1 defects=13026261 finds=48649462 steps=35070615 steps_per_defect_mean=2.6923 steps_per_defect_p99=7 steps_per_defect_max=17 steps_per_find_mean=0.7209 steps_per_find_p99=1 steps_per_find_max=3 finds_per_defect_mean=3.7347 rss_mib=346
+chain_hist=hash per_defect 0:68 1:46 2:8654376 3:2305345 4:627090 5:860951 6:221772 7:240595 8:52859 9:46602 10:9033 11:5818 12:1098 13:488 14:82 15:25 16:12 17:1
+chain=dense size=1000x1000x47 cells=47000000 samples=1 defects=13026261 finds=48649462 steps=35070615 steps_per_defect_mean=2.6923 steps_per_defect_p99=7 steps_per_defect_max=17 steps_per_find_mean=0.7209 steps_per_find_p99=1 steps_per_find_max=3 finds_per_defect_mean=3.7347 rss_mib=350
+chain_hist=dense per_defect 0:68 1:46 2:8654376 3:2305345 4:627090 5:860951 6:221772 7:240595 8:52859 9:46602 10:9033 11:5818 12:1098 13:488 14:82 15:25 16:12 17:1
+# size=1000 100 defects=30415158
+chain=hash size=1000x1000x100 cells=100000000 samples=1 defects=30415158 finds=117328094 steps=84869514 steps_per_defect_mean=2.7904 steps_per_defect_p99=8 steps_per_defect_max=20 steps_per_find_mean=0.7234 steps_per_find_p99=1 steps_per_find_max=4 finds_per_defect_mean=3.8576 rss_mib=1207
+chain_hist=hash per_defect 0:68 1:167 2:19526577 3:5328180 4:1619666 5:2176932 6:662303 7:679143 8:190994 9:152437 10:42819 11:24489 12:6999 13:3020 14:889 15:306 16:125 17:30 18:5 19:8 20:1
+chain=dense size=1000x1000x100 cells=100000000 samples=1 defects=30415158 finds=117328094 steps=84869514 steps_per_defect_mean=2.7904 steps_per_defect_p99=8 steps_per_defect_max=20 steps_per_find_mean=0.7234 steps_per_find_p99=1 steps_per_find_max=4 finds_per_defect_mean=3.8576 rss_mib=1207
+chain_hist=dense per_defect 0:68 1:167 2:19526577 3:5328180 4:1619666 5:2176932 6:662303 7:679143 8:190994 9:152437 10:42819 11:24489 12:6999 13:3020 14:889 15:306 16:125 17:30 18:5 19:8 20:1
