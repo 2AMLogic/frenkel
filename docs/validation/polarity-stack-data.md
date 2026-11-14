@@ -318,20 +318,39 @@ Findings:
 
    So the corrected column is insensitive to the window (under 0.35 %
    everywhere, against the 1 % criterion #544 set), and the note's causal
-   sentence about the growth with x stands on its own. The reason the
-   hypothesis fails is that the truncation error tracks the **acting** bias
-   `V_eff`, not the applied `V`, and the corrected convention is precisely the
-   one that drives both branches at the same `|V_eff|` (5.5 to 8.8 V by
-   construction). A bias-dependent error is then common-mode and cancels in
-   the ratio. The applied-bias fit is the asymmetric one in `V_eff`, so it does
-   not cancel: for HfO2 at d = 1.6 eV the whole of that move sits in the
-   positive branch, whose acting bias runs 3.9 to 7.2 V and whose slope falls
-   by 13.0 % (from `2.870023e2` at 40 kT to `2.496854e2` at the converged
-   window), while the negative branch (7.1 to 10.4 V) is unmoved at
-   `2.207034e2` to seven figures. That single branch is the ratio's
-   denominator, so a 13.0 % fall in it is exactly the 14.9 % rise in the ratio
-   tabulated above (`1 / (1 - 0.1300) - 1`); the two percentages are one
-   measurement stated twice, not two.
+   sentence about the growth with x stands on its own. What separates the two
+   conventions is the range of **acting** bias `V_eff` each drives its
+   branches at, not the applied `V` that #544 reasoned from. The corrected
+   convention holds both branches at `|V_eff|` of 5.5 to 8.8 V by
+   construction, and over that range the measured window sensitivity of the
+   *ratio* is at most 0.32 %; the applied-bias fit takes its positive branch
+   down to 3.9 V, where the slope moves 13.0 %.
+
+   That bound on the ratio is a measurement, not a cancellation, and the one
+   per-branch pair measured here shows why the distinction matters. For HfO2
+   at d = 1.6 eV the two corrected branches sit in the *same* 5.5 to 8.8 V
+   window, yet they do not move together between 40 kT and the converged
+   window: the positive branch, which is the ratio's denominator, falls
+   0.321 % (from `2.061552e2` to `2.054935e2`), while the negative branch is
+   unmoved at `3.216257e2` to seven figures. The whole of the ratio's
+   +0.322 % is that single branch's move (`3.216257e2 / 2.061552e2 =
+   1.560114` against `3.216257e2 / 2.054935e2 = 1.565138`, and
+   `1 / (1 - 0.003210) - 1 = +0.322 %`), where an error common to both
+   branches would have left the ratio fixed. So the truncation error is not a
+   function of `|V_eff|` alone: it differs between injection directions at
+   equal acting bias. For the other five cases only the ratio change was
+   recorded, which bounds that ratio's window sensitivity and not either
+   branch's separately.
+
+   The applied-bias fit is the asymmetric one in `V_eff`, and there the error
+   does not cancel in the ratio at all: for HfO2 at d = 1.6 eV the whole of
+   that move sits in the positive branch, whose acting bias runs 3.9 to 7.2 V
+   and whose slope falls by 13.0 % (from `2.870023e2` at 40 kT to
+   `2.496854e2` at the converged window), while the negative branch
+   (7.1 to 10.4 V) is unmoved at `2.207034e2` to seven figures. That single
+   branch is the ratio's denominator, so a 13.0 % fall in it is exactly the
+   14.9 % rise in the ratio tabulated above (`1 / (1 - 0.1300) - 1`); the two
+   percentages are one measurement stated twice, not two.
 
    Only the HfO2 stack is affected. Read against the barriers, the 40 kT
    cut-off is 1.03 eV at 300 K, below the 1.5 eV HfO2 face barrier and well

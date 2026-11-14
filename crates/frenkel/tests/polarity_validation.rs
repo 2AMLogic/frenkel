@@ -384,15 +384,21 @@ fn split_al2o3(nm: f64, outer: (f64, f64), d: f64) -> Vec<ConductionLayer> {
 /// two branches are solved at *applied* biases that differ by `2 V_fb`. It
 /// does not: against the converged window the six corrected ratios move by at
 /// most 0.32 %, so the growth with d is a property of the comparison and not
-/// of the quadrature. The reason is that the corrected fit is the one that
-/// drives both branches at the *same acting* bias `V_eff` (5.5 to 8.8 V by
-/// construction), so a bias-dependent truncation error is common-mode and
-/// cancels in the ratio. The applied-bias fit is the exposed one — its
-/// branches sit at `|V_eff|` of `5.5 - d` to `8.8 - d` and `5.5 + d` to
-/// `8.8 + d` — and its HfO2 column did move, by 0.95 %, 2.83 % and 14.9 %
-/// (each referred to its 40 kT value, as in the note), all of it in the
-/// low-`|V_eff|` branch. The previously recorded HfO2 applied
-/// values 0.93 / 0.88 / 0.77 are therefore withdrawn in favour of
+/// of the quadrature. What distinguishes the two conventions is the acting
+/// bias `V_eff` each holds its branches at: the corrected fit keeps both at
+/// `|V_eff|` of 5.5 to 8.8 V by construction, and the measured window
+/// sensitivity of the ratio over that range is at most 0.32 %. That is a
+/// bound on the ratio, not a cancellation — in the one per-branch pair
+/// measured (HfO2, d = 1.6 eV) the two branches sit in the same window and
+/// still do not move together, the positive one (the ratio's denominator)
+/// falling 0.321 % from `2.061552e2` to `2.054935e2` and the negative one
+/// unmoved at `3.216257e2` to seven figures, so the whole of the ratio's
+/// +0.322 % is that one branch's move. The applied-bias fit is the exposed
+/// one — its branches sit at `|V_eff|` of `5.5 - d` to `8.8 - d` and
+/// `5.5 + d` to `8.8 + d` — and its HfO2 column did move, by 0.95 %, 2.83 %
+/// and 14.9 % (each referred to its 40 kT value, as in the note), all of it
+/// in the low-`|V_eff|` branch. The previously recorded HfO2 applied values
+/// 0.93 / 0.88 / 0.77 are therefore withdrawn in favour of
 /// 0.94 / 0.90 / 0.88; the Si3N4 stack is unchanged to six figures at every
 /// window tried. `casperson_polarity_ratios_are_not_reproduced` still fits
 /// against the applied bias at the *default* window and so still records the
@@ -416,8 +422,8 @@ fn casperson_ratios_under_convention_and_asymmetry_placement() {
             let inner = stack_with_window(split_al2o3(nm, outer, x), CASPERSON_WINDOW_KT);
             let in_layer = al_over_si_corrected(&inner, 0.0);
             println!(
-                "{name} x={x}: electrode/applied {applied:.3}, electrode/corrected \
-                 {corrected:.3}, in-layer {in_layer:.3} (published {published:.1})"
+                "{name} x={x}: electrode/applied {applied:.6}, electrode/corrected \
+                 {corrected:.6}, in-layer {in_layer:.6} (published {published:.1})"
             );
             for r in [applied, corrected, in_layer] {
                 assert!(r.is_finite() && r > 0.0, "{name} {x} eV: {r}");
