@@ -1,0 +1,168 @@
+# part=none size=1000 10 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:07:07 2026
+
+113364,,cycles,30914035,100.00,,
+26176,,instructions,30914035,100.00,,
+90,,dtlb_load_misses.walk_completed,30914035,100.00,,
+41651,,cycle_activity.stalls_l2_miss,30914035,100.00,,
+# part=order size=1000 10 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:07:07 2026
+
+1002253123,,cycles,272218062,100.00,,
+1289836195,,instructions,272218062,100.00,,
+193403,,dtlb_load_misses.walk_completed,272218062,100.00,,
+70933997,,cycle_activity.stalls_l2_miss,272218062,100.00,,
+# part=add size=1000 10 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:07:08 2026
+
+898198711,,cycles,244407520,100.00,,
+1695884408,,instructions,244407520,100.00,,
+1706781,,dtlb_load_misses.walk_completed,244407520,100.00,,
+206003849,,cycle_activity.stalls_l2_miss,244407520,100.00,,
+# part=nb size=1000 10 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:07:08 2026
+
+183042573,,cycles,49635189,100.00,,
+1044693578,,instructions,49635189,100.00,,
+74,,dtlb_load_misses.walk_completed,49635189,100.00,,
+48236,,cycle_activity.stalls_l2_miss,49635189,100.00,,
+# part=hash-lookup size=1000 10 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:07:09 2026
+
+708296920,,cycles,192627577,100.00,,
+1496736630,,instructions,192627577,100.00,,
+568370,,dtlb_load_misses.walk_completed,192627577,100.00,,
+135640993,,cycle_activity.stalls_l2_miss,192627577,100.00,,
+# part=hash-full size=1000 10 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:07:09 2026
+
+889242893,,cycles,241479775,100.00,,
+1682895833,,instructions,241479775,100.00,,
+1643647,,dtlb_load_misses.walk_completed,241479775,100.00,,
+220525293,,cycle_activity.stalls_l2_miss,241479775,100.00,,
+# part=dense-lookup size=1000 10 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:07:10 2026
+
+585475021,,cycles,159346925,100.00,,
+1069681931,,instructions,159346925,100.00,,
+4312034,,dtlb_load_misses.walk_completed,159346925,100.00,,
+276037833,,cycle_activity.stalls_l2_miss,159346925,100.00,,
+# part=dense-full size=1000 10 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:07:10 2026
+
+715128090,,cycles,194336396,100.00,,
+1257653390,,instructions,194336396,100.00,,
+5547107,,dtlb_load_misses.walk_completed,194336396,100.00,,
+333147269,,cycle_activity.stalls_l2_miss,194336396,100.00,,
+# part=none size=1000 47 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:07:11 2026
+
+32712,,cycles,66697,100.00,,
+14465,,instructions,66697,100.00,,
+7,,dtlb_load_misses.walk_completed,66697,100.00,,
+10170,,cycle_activity.stalls_l2_miss,66697,100.00,,
+# part=order size=1000 47 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:07:14 2026
+
+11053317819,,cycles,3055736047,100.00,,
+11556309416,,instructions,3055736047,100.00,,
+16861422,,dtlb_load_misses.walk_completed,3055736047,100.00,,
+2354722024,,cycle_activity.stalls_l2_miss,3055736047,100.00,,
+# part=add size=1000 47 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:07:20 2026
+
+19310955602,,cycles,5242946900,100.00,,
+15670466335,,instructions,5242946900,100.00,,
+87499624,,dtlb_load_misses.walk_completed,5242946900,100.00,,
+10842191313,,cycle_activity.stalls_l2_miss,5242946900,100.00,,
+# part=nb size=1000 47 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:07:28 2026
+
+1565438650,,cycles,458289522,100.00,,
+9467197388,,instructions,458289522,100.00,,
+329,,dtlb_load_misses.walk_completed,458289522,100.00,,
+1106269,,cycle_activity.stalls_l2_miss,458289522,100.00,,
+# part=hash-lookup size=1000 47 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:07:32 2026
+
+10706244190,,cycles,2935134387,100.00,,
+13664898262,,instructions,2935134387,100.00,,
+53979198,,dtlb_load_misses.walk_completed,2935134387,100.00,,
+4529620243,,cycle_activity.stalls_l2_miss,2935134387,100.00,,
+# part=hash-full size=1000 47 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:07:38 2026
+
+18551384747,,cycles,5087853589,100.00,,
+15513324368,,instructions,5087853589,100.00,,
+86352351,,dtlb_load_misses.walk_completed,5087853589,100.00,,
+10517966086,,cycle_activity.stalls_l2_miss,5087853589,100.00,,
+# part=dense-lookup size=1000 47 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:07:46 2026
+
+10202492554,,cycles,2769051239,100.00,,
+9741851585,,instructions,2769051239,100.00,,
+49037074,,dtlb_load_misses.walk_completed,2769051239,100.00,,
+6952291322,,cycle_activity.stalls_l2_miss,2769051239,100.00,,
+# part=dense-full size=1000 47 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:07:52 2026
+
+16037580195,,cycles,4353032867,100.00,,
+11631107680,,instructions,4353032867,100.00,,
+75260851,,dtlb_load_misses.walk_completed,4353032867,100.00,,
+11609314855,,cycle_activity.stalls_l2_miss,4353032867,100.00,,
+# part=none size=1000 100 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:07:59 2026
+
+172435,,cycles,53238856,100.00,,
+40373,,instructions,53238856,100.00,,
+100,,dtlb_load_misses.walk_completed,53238856,100.00,,
+71508,,cycle_activity.stalls_l2_miss,53238856,100.00,,
+# part=order size=1000 100 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:08:07 2026
+
+28760057448,,cycles,7846747234,100.00,,
+26674164440,,instructions,7846747234,100.00,,
+54880486,,dtlb_load_misses.walk_completed,7846747234,100.00,,
+8314408887,,cycle_activity.stalls_l2_miss,7846747234,100.00,,
+# part=add size=1000 100 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:08:23 2026
+
+63763951345,,cycles,17359597037,100.00,,
+38378724268,,instructions,17359597037,100.00,,
+259783999,,dtlb_load_misses.walk_completed,17359597037,100.00,,
+41152791046,,cycle_activity.stalls_l2_miss,17359597037,100.00,,
+# part=nb size=1000 100 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:08:48 2026
+
+3625580464,,cycles,1024857390,100.00,,
+22110081089,,instructions,1024857390,100.00,,
+535,,dtlb_load_misses.walk_completed,1024857390,100.00,,
+952329,,cycle_activity.stalls_l2_miss,1024857390,100.00,,
+# part=hash-lookup size=1000 100 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:08:57 2026
+
+33145467798,,cycles,9047705264,100.00,,
+33582858881,,instructions,9047705264,100.00,,
+180331511,,dtlb_load_misses.walk_completed,9047705264,100.00,,
+16722754678,,cycle_activity.stalls_l2_miss,9047705264,100.00,,
+# part=hash-full size=1000 100 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:09:14 2026
+
+60941124909,,cycles,16532340912,100.00,,
+38023007808,,instructions,16532340912,100.00,,
+261621667,,dtlb_load_misses.walk_completed,16532340912,100.00,,
+39188471420,,cycle_activity.stalls_l2_miss,16532340912,100.00,,
+# part=dense-lookup size=1000 100 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:09:39 2026
+
+28529920592,,cycles,7745888523,100.00,,
+22670212746,,instructions,7745888523,100.00,,
+117890368,,dtlb_load_misses.walk_completed,7745888523,100.00,,
+20951187797,,cycle_activity.stalls_l2_miss,7745888523,100.00,,
+# part=dense-full size=1000 100 thp=never set=1 events=cycles,instructions,dtlb_load_misses.walk_completed,cycle_activity.stalls_l2_miss
+# started on Sat Nov 14 05:09:55 2026
+
+47524825359,,cycles,12897457993,100.00,,
+27203015345,,instructions,12897457993,100.00,,
+187944687,,dtlb_load_misses.walk_completed,12897457993,100.00,,
+36721065565,,cycle_activity.stalls_l2_miss,12897457993,100.00,,

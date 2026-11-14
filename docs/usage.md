@@ -31,6 +31,7 @@ clause of each milestone are in [`roadmap.md`](roadmap.md).
 - [`validate`: the validation report](#validate-the-validation-report)
 - [The examples](#the-examples)
 - [Python](#python)
+- [Large lattices: huge pages](#large-lattices-huge-pages)
 
 ## Build from source
 
@@ -323,6 +324,40 @@ r = frenkel.validate(format="json")
 if r["failed"]:
     raise SystemExit(r["text"])
 ```
+
+## Large lattices: huge pages
+
+On a lattice of tens of millions of cells the percolation detector spends most
+of its time waiting for memory, and a good part of that wait is the processor
+walking page tables. On Linux, **transparent huge pages set to `always` is the
+recommended configuration for large lattices**:
+
+```sh
+# as root; a host setting, not a frenkel setting
+echo always > /sys/kernel/mm/transparent_hugepage/enabled
+```
+
+Measured on a quiet 16-vCPU Sapphire Rapids instance, one thread, `Face` rule
+(`reports/m10-baseline.md`, "per-part counters and the union-find chain"):
+
+| cells | `never` | `always` | faster by |
+|---|---|---|---|
+| 4.7e7 | 7.71 s per sample | 6.72 s per sample | 12.9 % |
+| 1e8 | 21.20 s per sample | 17.84 s per sample | 15.9 % |
+
+It removes about 83 % of the page walks the detector takes per defect. Two
+things to know:
+
+- **It changes no result.** Huge pages are a property of the address space, not
+  of the computation: the defect fraction at breakdown is identical to five
+  decimal places with the setting on and off, over three passes each. It is
+  safe for any run whose output you intend to compare or reproduce.
+- **The first run after switching it on is the slowest**, while the kernel's
+  huge-page pool fills; a run measured for timing should discard it.
+
+The default on most distributions is `madvise`, which frenkel does not opt into,
+so the default behaves as `never` here. Peak resident set is unchanged (1 257
+against 1 260 MiB at 1e8 cells).
 
 ## If something goes wrong
 
