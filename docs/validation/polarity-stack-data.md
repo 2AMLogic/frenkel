@@ -312,7 +312,7 @@ Findings:
 
    | Column | Si3N4 stack | HfO2 at 40 kT (d = 0.4, 0.8, 1.6) | HfO2 change |
    |---|---|---|---|
-   | applied | unchanged to 6 figures | 0.928180, 0.877617, 0.768995 | **+0.95 %, +2.84 %, +14.9 %** |
+   | applied | unchanged to 6 figures | 0.928180, 0.877617, 0.768995 | **+0.95 %, +2.83 %, +14.9 %** |
    | corrected | unchanged to 6 figures | 1.083305, 1.221457, 1.560114 | +0.30 %, +0.32 %, +0.32 % |
    | in-layer | unchanged to 6 figures | 1.081419, 1.122460, 1.080942 | -0.12 %, -0.08 %, +0.13 % |
 
