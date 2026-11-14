@@ -682,8 +682,37 @@ here.
    reflection cannot see: the error reaches a factor 3.4e3 (8.1 in `ln`).
    So the DT channel is a prefactor-level model on stacks without a well and
    is not to be trusted at a resonance; a transfer-matrix DT channel would be
-   needed there. Stacks thinner than 3 nm in total, and above-barrier
-   energies, are still not measured.
+   needed there.
+   **Stacks under 3 nm, measured in #553** (2026-11-14, same file, method,
+   bias and `[4, 14]` exponent window): a **single 1.5 nm layer** (3.0 eV,
+   0.5 m0) is within a factor 3.5 (`max |ln(T_wkb/T_exact)|` = 1.249, 263
+   energies), and a **monotone 0.8 / 0.7 / 0.5 nm stack** (3.0, 2.0, 1.0 eV,
+   masses 0.5, 0.4, 0.3; 2.0 nm total) within a factor 2.9 (1.066, 215
+   energies). Both are monotone on purpose, so neither re-measures the
+   resonance above. Thinness alone does not degrade the channel past what the
+   3 nm cases already show: it stays **prefactor-level** below 3 nm.
+   **Above-barrier energies, measured in #553** (2026-11-14, the single
+   1.5 nm layer at 1 V, whose maximum of `U` is 3.0 eV, scanned 3.05 to
+   5 eV): WKB gives `T = 1` exactly above the maximum, so the error is
+   `|ln T_exact|`, and the exact transmission there is dominated by
+   reflection at the lead/stack interface — a potential step *and* a
+   BenDaniel-Duke mass step — which WKB omits entirely. The bound therefore
+   depends on the assumed lead. With this file's convention (free-electron
+   leads of mass m0 whose band bottoms lie **5 eV** below the Fermi levels)
+   it is a factor 2.5 (0.911, 701 energies); at a **10 eV** depth, a factor
+   3.6 (1.268). The range is **prefactor-level** at either depth, not a
+   decades-scale failure — but any single number for it is partly a property
+   of the assumed lead rather than of the stack, so the convention has to be
+   quoted with it.
+   Both #553 bounds are on `T`, not on `J`: the DT integral runs only to
+   `window_kt * k_B T` above the cathode Fermi level (default 40, about
+   1.03 eV at 300 K), while these two stacks' maxima of `U` sit 3.0 and
+   2.4 eV above it. The above-barrier inaccuracy is therefore outside the
+   integrated window for stacks like these, and becomes reachable only when
+   image-force lowering collapses a thin barrier toward the Fermi level
+   (`thin_layer_barrier_collapses_to_the_fermi_level_not_below`). **Still
+   not measured:** WKB against the exact result on the image-force-*lowered*
+   profile, which is the physically interesting thin-stack case.
 6. Sign and direction conventions for negative bias (section 1): fixed at the
    stack-I–V level (#18).
    **Resolved in #18:** the terminal current is positive for `V > 0` and
