@@ -571,6 +571,25 @@ and for the same reason: regenerating the records from scratch is about 4.5
 hours on 16 threads in a release build (9.85 instance-hours as actually run
 above), so the block is not re-derived on an ordinary `cargo test`.
 
+**Which trees grew it.** The 1300 records were grown across two trees: shards
+1 to 7 (samples 0 to 1138, 87.5 % of the runs) at a commit that is in neither
+this repository nor the forge — a pre-rebase tree the branch's history rewrite
+orphaned before the push — and shard 8 (1138 to 1300) at `1c0d1ea9`. Two
+things about the merge are checkable. The growth path is unchanged across
+every commit that *is* reachable: `dbm.rs`, `dbm_stats.rs` and `rng.rs` are
+byte-identical, and `RADIAL_RESOLVE`, `run_shard` and `radial_spec` unchanged,
+from the branch's first commit to its head, and no `main` commit merged in
+during the branch's life touches them (`dbm_validation.rs` is *not* in that
+set: `2830ffe`, the commit immediately before the eighth shard's growth tree,
+changes it — `Discrimination::verdict`'s strings and `render_resolve`'s format
+string, rendering rather than growth). And `merge_shards` refuses a shard
+whose `RadialCase` (seed, runs, window, rim radius) differs from the first's,
+while the example asserts the merged case is `RADIAL_RESOLVE`, so a shard
+grown against different case parameters could not have entered the merge. What
+cannot be closed is whether the unreachable tree's copies of the growth files
+matched the pushed history's: nothing reachable confirms it, and nothing
+reachable contradicts it.
+
 ## 4. What these checks do and do not show
 
 - The reference is an asymptotic, off-lattice value. The clusters here are
