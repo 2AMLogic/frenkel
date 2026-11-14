@@ -37,9 +37,10 @@ rewritten here.
   sign (#539, PR #542); the built-in field stated as the uncharged solve at
   −V_fb (#538, PR #540); and a CI check that refuses a new inline
   `Source::Assumed` constructor call (#541, PR #545).
-  Of these, the Unreleased section of `CHANGELOG.md` records only #468, #510,
-  #513, #516 and #541; the rest are recorded in their own issues and pull
-  requests, and the gap is tracked in #557.
+  Of these, only #538 and #539 are missing from the Unreleased section of
+  `CHANGELOG.md`; both are documentation and sign corrections, and are
+  recorded in their own issues and pull requests. Everything else in the list
+  above is in Unreleased.
 - **Cross-engine proposals answered** in
   [`design/shared-blocks.md`](design/shared-blocks.md) (#532), and the
   `Parameter::assumed` consolidation finished (#536, PR #537).
@@ -50,16 +51,19 @@ rewritten here.
 ### Now
 
 Each is one pull request's worth of work and now has an issue; #196 is in
-progress and #551–#554 were filed from this pass, so read the issue before
-starting one.
+progress, so read the issue before starting one.
+
+Keeping the table current: the PR that closes a Now item drops its row in
+that same PR. If an item's closing PR has already merged without dropping its
+row, the next PR that edits this page drops any row whose issue is closed; no
+separate issue is filed for it. The issue tracker is the authoritative list of
+open work, so where it and this table disagree, the tracker wins.
 
 | Item | Done when | Issue |
 |---|---|---|
 | M7: 1000-cell DBM ensemble of about 1300 runs | `reports/m7-dbm-statistics.md` gives `D_inf` with its error and says whether 1.712 and 1.752 are told apart at 2 sigma; bit-identical on 1, 2 and 8 threads first | #196 (in progress; dedicated instance per the 2026-11-13 ruling on the issue) |
 | M10 clause (d): streaming Weibull quantiles | a sketch in `stats` agrees with an exact sort within its stated bound, bit-identical on 1, 2 and 8 threads, and the M10 status names clause (d) | #551 |
 | M6: `frenkel.validate` in the Python binding | Python returns the same report as `frenkel-cli validate`, byte for byte in JSON | #552 |
-| M4: WKB against the exact transfer matrix below 3 nm total and above the barrier | `tests/conduction_barrier.rs` measures both cases and `design/m4-conduction.md` §9 question 5 records the factors | #553 |
-| M6: a user guide | `docs/usage.md` gives install-from-source, one command per milestone example and the validation report, and a test fails when an `examples/*.toml` is not named in it | #554 |
 
 ### Next
 
@@ -97,8 +101,9 @@ starting one.
   [`design/m3-fields.md`](design/m3-fields.md))?
 - **A transfer-matrix direct-tunnelling channel.** First: do the stacks that
   matter have a well? WKB is wrong by a factor 3.4e3 at a double-barrier
-  resonance (`design/m4-conduction.md` §9 question 5); #553 measures the
-  rest of the range.
+  resonance, and `design/m4-conduction.md` §9 question 5 records the rest of
+  the range too — prefactor-level below 3 nm and above the barrier — so a well
+  is the case that needs the channel.
 - **Dielectric between neighbouring conductors (#359, #372, #374).** First: a
   read paper with an equation number for the square-root-of-E law and for the
   impact-damage law.
