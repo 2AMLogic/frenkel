@@ -11,9 +11,132 @@ filed as issues titled with the milestone tag (`M1: …`). This page is the
 tracker: when a milestone's done-when holds, mark it done here in the PR
 that completes it.
 
+## Status as of 2026-11-14
+
+frenkel is a clean-room Rust engine for simulating dielectric breakdown.
+Status as of 2026-11-14, `main` @ `50a4958`. This section is the short
+reading; the milestone sections below keep the full record and are not
+rewritten here.
+
+### Where it stands
+
+- **M0 and M8 are done; M1–M7 and M9–M11 are partly done**, each with a named
+  open clause (table below). Three crates: `frenkel` (library), `frenkel-cli`
+  (`run`, `sweep`, `validate`) and `frenkel-py` (`frenkel.run`,
+  `frenkel.sweep`; #281, #370).
+- **Landed since the 2026-11-08 audit and not yet in the milestone text
+  below**: the hydrogen-release yield over the full energy range with a
+  per-layer branch report (#473, #475,
+  [`reports/m2-hydrogen-release-high-energy.md`](reports/m2-hydrogen-release-high-energy.md));
+  a non-ballistic energy-loss length (#476); hole conduction (#470), signed
+  potential steps at internal interfaces (#471) and a semiconductor electrode
+  with band-correct carrier supply (#472, #474, #510–#520); a graded film or
+  stack on one lattice (#468, PR #489); the polarity comparison against read
+  stack data ([`validation/polarity-stack-data.md`](validation/polarity-stack-data.md)),
+  whose corrected-bias column and finding 1 are regenerated at the corrected
+  sign (#539, PR #542); the built-in field stated as the uncharged solve at
+  −V_fb (#538, PR #540); and a CI check that refuses a new inline
+  `Source::Assumed` constructor call (#541, PR #545).
+  Of these, the Unreleased section of `CHANGELOG.md` records only #468, #510,
+  #513, #516 and #541; the rest are recorded in their own issues and pull
+  requests, and the gap is tracked in #557.
+- **Cross-engine proposals answered** in
+  [`design/shared-blocks.md`](design/shared-blocks.md) (#532), and the
+  `Parameter::assumed` consolidation finished (#536, PR #537).
+- **What limits progress is reading, not code.** Most open clauses wait on a
+  paper nobody could fetch (#289) or on a run larger than a shared worker
+  (#196, #317). The code-only queue is short; the Now list below is all of it.
+
+### Now
+
+Each is one pull request's worth of work and now has an issue; #196 is in
+progress and #551–#554 were filed from this pass, so read the issue before
+starting one.
+
+| Item | Done when | Issue |
+|---|---|---|
+| M7: 1000-cell DBM ensemble of about 1300 runs | `reports/m7-dbm-statistics.md` gives `D_inf` with its error and says whether 1.712 and 1.752 are told apart at 2 sigma; bit-identical on 1, 2 and 8 threads first | #196 (in progress; dedicated instance per the 2026-11-13 ruling on the issue) |
+| M10 clause (d): streaming Weibull quantiles | a sketch in `stats` agrees with an exact sort within its stated bound, bit-identical on 1, 2 and 8 threads, and the M10 status names clause (d) | #551 |
+| M6: `frenkel.validate` in the Python binding | Python returns the same report as `frenkel-cli validate`, byte for byte in JSON | #552 |
+| M4: WKB against the exact transfer matrix below 3 nm total and above the barrier | `tests/conduction_barrier.rs` measures both cases and `design/m4-conduction.md` §9 question 5 records the factors | #553 |
+| M6: a user guide | `docs/usage.md` gives install-from-source, one command per milestone example and the validation report, and a test fails when an `examples/*.toml` is not named in it | #554 |
+
+### Next
+
+- **Close M7 or record the negative result**, once #196 reports. If the
+  dimension criterion of #188 holds, mark M7 done in the table; if not, the
+  milestone text says so and #64 is closed against the written result. #64 and
+  item 4 of #190 (one release run of the ignored `dbm_stats` report tests)
+  ride the same instance.
+- **Wall-time cost of the adaptive direct-tunnelling window** (#524), once
+  PR #522 lands.
+- **Tagged release** (#318): PR #326 is approved and conflicts with `main`;
+  after a rebase the workflow builds CLI binaries and Python wheels on a `v*`
+  tag. The operator cuts the tag.
+- **M10 clause (a) tuning**, only after the measurement study of #317
+  (slope with an error bar and `perf` counters on a dedicated instance, no
+  change to `src/`) says where the 0.07 to 0.10 gap comes from.
+- **Bring the M2, M4 and M8 milestone text below up to the list above.** #539
+  has settled what the polarity comparison shows — the flat-band convention
+  explains the direction and not the magnitude (finding 1 of
+  [`validation/polarity-stack-data.md`](validation/polarity-stack-data.md)) —
+  so this is now an ordinary documentation pass with nothing left to wait on.
+- **Streaming quantiles in the CLI output** for runs too large to keep every
+  sample, once the sketch (#551) is in.
+
+### Later
+
+- **Calibrated `λ_ref` on measured data (M11 clause c, #343).** First: which
+  read dataset lists per-device breakdown times? None in
+  `docs/data-provenance.md` does.
+- **Leakage and trends in magnitude (M4 #360, M5).** First: a read measured
+  I–V curve for SiO2 and one high-k film, and a gate-oxide measurement at
+  several compliance currents.
+- **Trapped-charge feedback on the field (M3, M9).** First: can geode-fem
+  reuse a factorization across solves (upstream gap 3 of
+  [`design/m3-fields.md`](design/m3-fields.md))?
+- **A transfer-matrix direct-tunnelling channel.** First: do the stacks that
+  matter have a well? WKB is wrong by a factor 3.4e3 at a double-barrier
+  resonance (`design/m4-conduction.md` §9 question 5); #553 measures the
+  rest of the range.
+- **Dielectric between neighbouring conductors (#359, #372, #374).** First: a
+  read paper with an equation number for the square-root-of-E law and for the
+  impact-damage law.
+- **The heat solve, re-argued.** First: does the next geode-fem pin export a
+  conduction assembly? `design/shared-blocks.md` section B names the check owed
+  at that pin bump.
+- **Going public under MIT, and registry publishing.** First: an operator
+  decision; #318 keeps a release to a tagged GitHub release until then.
+
+### Blocked and waiting
+
+- **Papers (#289).** Full texts the agents cannot fetch hold M1 (Suñé 2001),
+  M2's 1/E `t_BD` constant (Chen, Holland and Hu 1985), M5 magnitude (Linder
+  2000, Lombardo 2005), M9 clause (c) (Rosenbaum 1993, Nafría 1996), #343,
+  #360 and #372. A person supplies the PDF; PDFs never enter the repo.
+- **Operator decisions.** Close or keep the delivered trackers #342 and #344
+  (#345 is still blocked on #344, whose children are all closed); remove, wire
+  in or keep the unused lumped-spot transient (#534).
+- **PR #522 (for #521)** is held on unresolved maintainer findings: the
+  truncation flag reads clear on two truncated cases, and the new default
+  window shifts an existing study. Someone must say whether the fixes belong in
+  this PR or a follow-up.
+- **PR #465** (long CI jobs on other runners) is held.
+- **Compute larger than a shared worker:** #317 is ruled (2026-11-09) and
+  not yet drawn; its labels are in a contradictory state.
+
+### Not planned
+
+- Restating M10 clause (a) as a per-defect time: not accepted (2026-11-08).
+  The swap-table defect order: declined (#317).
+- crates.io or PyPI publishing before the repository is public (#318).
+- Reference data computed by a closed or copyleft simulator, ever
+  (`CONTRIBUTING.md`).
+- Trapped-charge feedback is out of scope for now (#285).
+
 ## Status at a glance
 
-Audited against main on 2026-11-08, after the first M6–M11 slices. "Partly" means the code is in place
+Audited against main on 2026-11-08, after the first M6–M11 slices; the M6, M7 and M10 rows were corrected on 2026-11-14 (Python sweep binding landed, #196 ruled and in progress, #317 ruled, clause (d) named). "Partly" means the code is in place
 and a named clause of the done-when is still open; the status line under
 each milestone says which.
 
@@ -25,11 +148,11 @@ each milestone says which.
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (waits on geode-fem) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
 | M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
-| M6 Interfaces and release | partly | CLI v1 in (#211, #216), with the M8/M9 sections (#241); sweep driver with manifests, resume and replay (#364); Python bindings in (#281; wheels not yet); the validation report carries the M8–M11 rows; release workflow open (#318) |
-| M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
+| M6 Interfaces and release | partly | CLI v1 in (#211, #216), with the M8/M9 sections (#241); sweep driver with manifests, resume and replay (#364); Python bindings in (#281, sweep #370; wheels not yet); the validation report carries the M8–M11 rows; release workflow open (#318, PR #326 approved and held) |
+| M7 DBM growth | partly | Fractal dimension not discriminated; the larger run is ruled and in progress (#196) |
 | M8 Stacks and materials | **done** | Clauses (a) (#212), (b) (#283) and (c) (#240, qualitative) hold |
 | M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); clause (c) open by operator ruling until Rosenbaum 1993 and Nafría 1996 are read (#289); recovery alone shortens lifetime and bipolar is shorter under McPherson 2023 Eq. (11) as printed (#259); stress schedules gain repeats, per-segment temperature and failure by segment (#341, `docs/design/m9-schedule.md`) |
-| M10 Scale and performance | partly | Baseline measured (#214); operator ruling 2026-11-08 keeps clause (a) at 1.00 ± 0.05, the proposed restatement is not accepted, follow-up #317; sparse neighbour prefetch landed in the library for lattices of 4e6 cells or more (#334, `branches` dependency): whole-sample slope 1e5 to 4.7e7 cells 1.123 and 1.145 against 1.180 and 1.196 before, no size slower, clause (a) still open; state-dependent per-cell hazards O(K) per event by default; composition–rejection over static temperature bins decided (`docs/design/m10-events.md`, #238) and built as an opt-in (#243): within 20 % of its 1e3 cost to 1e6 cells, 1.8–2.0× at 1e7; memory 2–3× estimate (#239) |
+| M10 Scale and performance | partly | Baseline measured (#214); operator ruling 2026-11-08 keeps clause (a) at 1.00 ± 0.05, the proposed restatement is not accepted, follow-up #317; sparse neighbour prefetch landed in the library for lattices of 4e6 cells or more (#334, `branches` dependency): whole-sample slope 1e5 to 4.7e7 cells 1.123 and 1.145 against 1.180 and 1.196 before, no size slower, clause (a) still open; state-dependent per-cell hazards O(K) per event by default; composition–rejection over static temperature bins decided (`docs/design/m10-events.md`, #238) and built as an opt-in (#243): within 20 % of its 1e3 cost to 1e6 cells, 1.8–2.0× at 1e7; memory 2–3× estimate (#239); clause (d), streaming quantiles, not built; ruling 2026-11-09 on #317: measure on a dedicated instance before more tuning |
 | M11 Calibration and inference | partly | Clause (a) holds on cells with ≥ 30 failures (#215); small-sample shortfall (#237); clause (b) met on synthetic data (#236); calibration (c) open, first slice on synthetic data (#261); parameter uncertainty of the low-tail result in, reported apart from the sampling interval (#404, [`reports/m11-parameter-uncertainty.md`](reports/m11-parameter-uncertainty.md)) |
 
 **Order.** M6 starts now on the modules that are stable (M1, M2, M4) and
