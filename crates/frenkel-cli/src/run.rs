@@ -1825,17 +1825,30 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
     let mut circuit_summary = None;
     let mut closed_loop_summary = None;
 
-    if let (Some(l), Some(r), Some(s), Some(i)) = (
-        &input.lattice,
-        &input.rate_law,
-        &input.stress,
-        &input.integrator,
-    ) {
-        let (lattice, reported) = build_lattice(l)?;
-        parameters.extend(reported);
-        let rule = l
-            .neighbour_rule
-            .unwrap_or(crate::input::NeighbourRule::Face);
+    // The lattice is built, and its parameters reported, exactly once — here,
+    // above every branch that samples it. With one build site the report-once
+    // rule holds by construction; it used to be four hand-written guards that
+    // had drifted into three policies, and an inactive `[circuit]` fell
+    // through all of them and dropped the `lattice.*` provenance rows
+    // (issue #549). `Input::validate` accepts a `[lattice]` only alongside a
+    // section that uses it, so building it here reports nothing extra.
+    // `Lattice` is `Copy` (dimensions and parameters, no per-cell state), so
+    // each branch takes a copy and nothing is allocated.
+    let lattice = match &input.lattice {
+        Some(l) => {
+            let (lattice, reported) = build_lattice(l)?;
+            parameters.extend(reported);
+            let rule = l
+                .neighbour_rule
+                .unwrap_or(crate::input::NeighbourRule::Face);
+            Some((lattice, rule))
+        }
+        None => None,
+    };
+
+    if let (Some((lattice, rule)), Some(r), Some(s), Some(i)) =
+        (lattice, &input.rate_law, &input.stress, &input.integrator)
+    {
         if s.mode_name() == StressMode::ClosedLoop {
             let c = input.circuit.as_ref().expect("checked by Input::parse");
             let (summary, reported, cols) = run_loop(lattice, rule, r, s, i, c)?;
@@ -1858,12 +1871,7 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
         }
     }
 
-    if let (Some(l), Some(p)) = (&input.lattice, &input.percolation) {
-        let (lattice, reported) = build_lattice(l)?;
-        parameters.extend(reported);
-        let rule = l
-            .neighbour_rule
-            .unwrap_or(crate::input::NeighbourRule::Face);
+    if let (Some((lattice, rule)), Some(p)) = (lattice, &input.percolation) {
         let first = p.first_sample.unwrap_or(0);
         let results = percolation::run(&lattice, rule.to_library(), p.seed, first, p.samples)
             .map_err(|e| CliError::Run(format!("[percolation]: {e}")))?;
@@ -1892,20 +1900,13 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
         columns.push(("N_BD".into(), Column::Float(n_bd.clone())));
     }
 
-    if let (Some(l), Some(lt)) = (
-        &input.lattice,
+    if let (Some((lattice, rule)), Some(lt)) = (
+        lattice,
         input
             .low_tail
             .as_ref()
             .filter(|l| l.method() == LowTailMethod::MultilevelSplitting),
     ) {
-        let (lattice, reported) = build_lattice(l)?;
-        if input.percolation.is_none() && input.integrator.is_none() && input.circuit.is_none() {
-            parameters.extend(reported);
-        }
-        let rule = l
-            .neighbour_rule
-            .unwrap_or(crate::input::NeighbourRule::Face);
         low_tail_summary_out = Some(run_splitting(&lattice, rule, lt)?);
     }
 
@@ -1987,20 +1988,14 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
         columns = cols;
     }
 
-    if let (Some(l), Some(c)) = (&input.lattice, &input.circuit) {
-        if c.is_active() {
-            let (lattice, mut lattice_reported) = build_lattice(l)?;
-            // The lattice is reported once, by the section that samples it.
-            if input.percolation.is_none() && input.integrator.is_none() {
-                parameters.append(&mut lattice_reported);
-            }
-            let rule = l
-                .neighbour_rule
-                .unwrap_or(crate::input::NeighbourRule::Face);
-            let (summary, reported) = run_circuit(c, lattice, rule)?;
-            parameters.extend(reported);
-            circuit_summary = Some(summary);
-        }
+    if let (Some((lattice, rule)), Some(c)) = (
+        lattice,
+        // An inactive circuit grows no spot: there is nothing to run.
+        input.circuit.as_ref().filter(|c| c.is_active()),
+    ) {
+        let (summary, reported) = run_circuit(c, lattice, rule)?;
+        parameters.extend(reported);
+        circuit_summary = Some(summary);
     }
 
     if let Some(st) = &input.stack {

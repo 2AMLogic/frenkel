@@ -10,6 +10,15 @@ The library covers milestones M0 to M11 of the plan in
 with the open clause of each named there. The rules for contributing, above
 all the clean-room license tiers, are in [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
+## Using it
+
+[`docs/usage.md`](docs/usage.md) is the user guide: building from source with
+the pinned toolchain, the three `frenkel-cli` subcommands (`run`, `sweep` and
+`validate`) with a runnable command each, a table of every input under
+[`examples/`](examples) with the milestone it demonstrates, and the Python
+bindings. There is no release artifact yet, so building from source is the only
+way to install.
+
 ## Scope
 
 frenkel implements published physics of insulator wear-out and breakdown:

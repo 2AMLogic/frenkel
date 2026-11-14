@@ -287,14 +287,53 @@ fn transfer_matrix_matches_the_rectangular_barrier_formula() {
     assert!(rel(t, want) < 1e-9, "{t} {want}");
 }
 
-/// Max `|ln(T_wkb / T_exact)|` over the energies (J, `U` scale) where the WKB
-/// exponent is in `[4, 14]` (below 4 WKB is not a deep-tunnelling claim; above
-/// 14 the transfer matrix loses `e^{wkb} * 1e-16` to cancellation), and how
-/// many energies that was.
-fn wkb_vs_transfer(ls: &[ConductionLayer], v: f64, e_lo_ev: f64, e_hi_ev: f64) -> (usize, f64) {
+/// Exponent window of a deep-tunnelling scan, as used by the #442 cases.
+const DEEP: (f64, f64) = (4.0, 14.0);
+
+/// Exponent window that selects the above-barrier energies, and only those.
+///
+/// `wkb::sqrt_g_integral` returns `0.0` whenever `U - E <= 0` at both ends of
+/// a segment, `U` is linear inside a segment, and `kappa_integral` sums the
+/// segments, so `DirectTunnelling::wkb_exponent` is **exactly** `0.0` when
+/// and only when `E >= max(U)`. The window is therefore an exact selector,
+/// not a tolerance, and `T_wkb` is then exactly 1
+/// (`src/conduction/direct_tunnelling.rs`, module docs).
+const ABOVE_BARRIER: (f64, f64) = (0.0, 0.0);
+
+/// Maximum of `U` over the profile, in eV. `U` is linear in each segment, so
+/// the segment ends are the only candidates.
+fn profile_max_ev(p: &PotentialProfile) -> f64 {
+    p.segments()
+        .iter()
+        .map(|s| s.u_start.max(s.u_end))
+        .fold(f64::NEG_INFINITY, f64::max)
+        / Q
+}
+
+/// Max `|ln(T_wkb / T_exact)|` over the energies (J, `U` scale) whose WKB
+/// exponent lies in the closed window `win`, and how many energies that was.
+///
+/// `win` is `(4.0, 14.0)` for a deep-tunnelling scan (below 4 WKB is not a
+/// deep-tunnelling claim; above 14 the transfer matrix loses `e^{wkb} * 1e-16`
+/// to cancellation) and `(0.0, 0.0)` for an above-barrier scan, where the
+/// exponent is *exactly* zero (see [`ABOVE_BARRIER`]).
+///
+/// `lead_ev` is how far the lead band bottoms lie below their Fermi levels
+/// (eV): the leads are free-electron bands of mass `m0`, and above the barrier
+/// the exact transmission is dominated by reflection at the lead/stack
+/// interface, so this convention is load-bearing there. `n_per` is the number
+/// of constant slices per profile segment.
+fn wkb_vs_transfer(
+    ls: &[ConductionLayer],
+    v: f64,
+    e_lo_ev: f64,
+    e_hi_ev: f64,
+    win: (f64, f64),
+    lead_ev: f64,
+    n_per: usize,
+) -> (usize, f64) {
     let p = profile(ls, v);
     let mech = dt();
-    let n_per = 400;
     let mut slices = Vec::new();
     for s in p.segments() {
         let h = (s.z_end - s.z_start) / n_per as f64;
@@ -303,15 +342,15 @@ fn wkb_vs_transfer(ls: &[ConductionLayer], v: f64, e_lo_ev: f64, e_hi_ev: f64) -
             slices.push((h, s.value(zc), s.effective_mass));
         }
     }
-    // Leads: free-electron bands whose bottoms lie 5 eV below the Fermi
+    // Leads: free-electron bands whose bottoms lie `lead_ev` below the Fermi
     // levels (0 at z = L, -qV at z = 0).
-    let (u_left, u_right) = (-(v + 5.0) * Q, -5.0 * Q);
+    let (u_left, u_right) = (-(v + lead_ev) * Q, -lead_ev * Q);
     let (mut worst, mut n): (f64, usize) = (0.0, 0);
     let steps = 700;
     for i in 0..=steps {
         let e = (e_lo_ev + (e_hi_ev - e_lo_ev) * i as f64 / steps as f64) * Q;
         let wkb = mech.wkb_exponent(&p, e);
-        if !(4.0..=14.0).contains(&wkb) {
+        if !(win.0..=win.1).contains(&wkb) {
             continue;
         }
         let exact = transfer_t(&slices, u_left, u_right, e);
@@ -335,7 +374,7 @@ fn wkb_error_against_transfer_matrix_on_three_layers() {
         layer(1e-9, 2.0, 0.4),
         layer(1e-9, 1.0, 0.3),
     ];
-    let (n, worst) = wkb_vs_transfer(&mono, 1.0, -1.0, 3.0);
+    let (n, worst) = wkb_vs_transfer(&mono, 1.0, -1.0, 3.0, DEEP, 5.0, 400);
     eprintln!(
         "WKB vs transfer matrix, monotone three layers: {n} energies, \
          max |ln(T_wkb/T_exact)| = {worst:.3} (factor {:.2})",
@@ -349,7 +388,7 @@ fn wkb_error_against_transfer_matrix_on_three_layers() {
         layer(1.5e-9, 1.5, 0.3),
         layer(1.0e-9, 3.0, 0.5),
     ];
-    let (n, worst) = wkb_vs_transfer(&dbl, 1.0, -1.0, 2.5);
+    let (n, worst) = wkb_vs_transfer(&dbl, 1.0, -1.0, 2.5, DEEP, 5.0, 400);
     eprintln!(
         "WKB vs transfer matrix, double barrier: {n} energies, \
          max |ln(T_wkb/T_exact)| = {worst:.3} (factor {:.2})",
@@ -359,6 +398,108 @@ fn wkb_error_against_transfer_matrix_on_three_layers() {
     // Resonant tunnelling: the exact transmission exceeds WKB by orders of
     // magnitude at the well's level. A bound, not a claim of accuracy.
     assert!(worst > 3.0 && worst < 12.0, "{worst}");
+}
+
+/// WKB against the transfer matrix on stacks **thinner than 3 nm** in total
+/// (#553). The numbers are written into `docs/design/m4-conduction.md`
+/// (open question 5).
+///
+/// Both stacks are monotone, deliberately: a sub-3 nm double barrier would
+/// re-measure the #442 resonance (which already has its decades-scale
+/// number) instead of isolating what thinness alone does.
+#[test]
+fn wkb_error_against_transfer_matrix_under_three_nm() {
+    // Single layer, 1.5 nm. The barrier maximum must sit where the
+    // above-barrier case below assumes it does, so a profile-convention
+    // change cannot quietly move the scan off the barrier top.
+    let single = [layer(1.5e-9, 3.0, 0.5)];
+    assert!(
+        (profile_max_ev(&profile(&single, 1.0)) - 3.0).abs() < 1e-12,
+        "{}",
+        profile_max_ev(&profile(&single, 1.0))
+    );
+    let (n, worst) = wkb_vs_transfer(&single, 1.0, -1.0, 3.0, DEEP, 5.0, 400);
+    eprintln!(
+        "WKB vs transfer matrix, single 1.5 nm layer: {n} energies, \
+         max |ln(T_wkb/T_exact)| = {worst:.3} (factor {:.2})",
+        worst.exp()
+    );
+    assert!(n > 20, "{n}");
+    assert!(worst < 2.0, "{worst}");
+
+    // The bound is a physics bound, not a discretization artifact: doubling
+    // the slices per segment must not break it.
+    let (n2, worst2) = wkb_vs_transfer(&single, 1.0, -1.0, 3.0, DEEP, 5.0, 800);
+    eprintln!("  at 800 slices per layer: {n2} energies, {worst2:.3}");
+    assert_eq!(n, n2);
+    assert!(worst2 < 2.0, "{worst2}");
+    assert!((worst - worst2).abs() < 0.05, "{worst} {worst2}");
+
+    // Monotone multilayer, 2.0 nm total.
+    let multi = [
+        layer(0.8e-9, 3.0, 0.5),
+        layer(0.7e-9, 2.0, 0.4),
+        layer(0.5e-9, 1.0, 0.3),
+    ];
+    assert!(multi.iter().map(|l| l.layer().thickness).sum::<f64>() < 3e-9);
+    let (n, worst) = wkb_vs_transfer(&multi, 1.0, -1.0, 3.0, DEEP, 5.0, 400);
+    eprintln!(
+        "WKB vs transfer matrix, monotone 0.8/0.7/0.5 nm stack: {n} energies, \
+         max |ln(T_wkb/T_exact)| = {worst:.3} (factor {:.2})",
+        worst.exp()
+    );
+    assert!(n > 20, "{n}");
+    assert!(worst < 2.0, "{worst}");
+}
+
+/// WKB against the transfer matrix **above the barrier maximum** (#553),
+/// where `T_wkb` is exactly 1 so the error is `|ln T_exact|`.
+///
+/// There the exact transmission is dominated by reflection at the lead/stack
+/// interface — a potential step *and* a BenDaniel-Duke mass step (lead `m0`
+/// against the layer's 0.5 m0) — which WKB omits entirely. The bound
+/// therefore moves with the assumed lead band bottom, so it is measured at
+/// two depths and both are recorded.
+#[test]
+fn wkb_error_against_transfer_matrix_above_the_barrier() {
+    let single = [layer(1.5e-9, 3.0, 0.5)];
+    let u_max = profile_max_ev(&profile(&single, 1.0));
+    assert!((u_max - 3.0).abs() < 1e-12, "{u_max}");
+
+    // Just above the maximum, where the over-barrier reflection is largest,
+    // up to 5 eV. `ABOVE_BARRIER` admits an energy only if the WKB exponent
+    // is exactly 0, so an `n` in the hundreds is also the check that the
+    // scan did not start below the barrier top.
+    let mut bounds = Vec::new();
+    for lead_ev in [5.0, 10.0] {
+        let (n, worst) =
+            wkb_vs_transfer(&single, 1.0, u_max + 0.05, 5.0, ABOVE_BARRIER, lead_ev, 400);
+        eprintln!(
+            "WKB vs transfer matrix, single 1.5 nm layer above the barrier \
+             ({lead_ev} eV lead depth): {n} energies, \
+             max |ln(T_wkb/T_exact)| = {worst:.3} (factor {:.2})",
+            worst.exp()
+        );
+        // Every energy in the scan is above the maximum, so all 701 are in
+        // window; `> 20` would not catch a scan that slipped below the top.
+        assert!(n > 500, "{n}");
+        assert!(worst < 2.0, "{worst}");
+        // Not a decades-scale failure like the #442 resonance.
+        assert!(worst > 0.1, "{worst}");
+        bounds.push(worst);
+    }
+    let (at_five, at_ten) = (bounds[0], bounds[1]);
+    // The error is the lead/stack interface reflection, so a deeper lead —
+    // a larger potential step at the same mass step — must make it worse.
+    // This is why a single number would be partly an artifact of the lead.
+    assert!(at_ten > at_five, "{at_five} {at_ten}");
+
+    // The same discretization check as the sub-3 nm case: above the barrier
+    // the transfer matrix is oscillatory rather than exponential, and
+    // `k * h` is small, so doubling the slices must change nothing.
+    let (n, worst) = wkb_vs_transfer(&single, 1.0, u_max + 0.05, 5.0, ABOVE_BARRIER, 5.0, 800);
+    eprintln!("  at 800 slices per layer: {n} energies, {worst:.3}");
+    assert!((worst - at_five).abs() < 1e-3, "{worst} {at_five}");
 }
 
 /// Brewer et al., Appl. Phys. Lett. 85, 4133 (2004), Fig. 3 \[read\]: the
