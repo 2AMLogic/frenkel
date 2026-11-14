@@ -174,15 +174,20 @@ impl std::error::Error for StreamingQuantileError {}
 
 /// The stated worst-case rank error of the deterministic compactor hierarchy
 /// of capacity `k` on a stream of `n` values:
-/// `n (⌊log₂(n / k)⌋ + 1) / k`, and `0` while `n <= k` (nothing has been
+/// `n (⌊log₂(n / k)⌋ + 1) / k`, and `0` while `n < k` (nothing has been
 /// compacted yet, so the sketch is exact).
+///
+/// The boundary is `n < k`, not `n <= k`: [`StreamingQuantile::push`] compacts
+/// a level once it holds `k` items, so the `k`-th value already compacts level
+/// 0 and the sketch is no longer exact. The closed form is correct there —
+/// `k (⌊log₂ 1⌋ + 1) / k = 1` — so only values below the capacity short-circuit.
 ///
 /// Karnin, Lang and Liberty 2016, §1.2, re-derived in the module
 /// documentation. [`StreamingQuantile::rank_error_bound`] is the realised
 /// error bound of a particular history and never exceeds this.
 #[must_use]
 pub fn stated_rank_error_bound(n: u64, k: usize) -> f64 {
-    if k == 0 || n <= k as u64 {
+    if k == 0 || n < k as u64 {
         return 0.0;
     }
     let n = n as f64;
@@ -675,8 +680,13 @@ mod tests {
 
     #[test]
     fn the_realised_bound_never_exceeds_the_stated_one() {
-        for n in [100u32, 1000, 10_000] {
-            for k in [4usize, 16, 64] {
+        for k in [4usize, 16, 64] {
+            // `n == k` is where the first compaction lands (level 0 fills on
+            // the `k`-th push), and `n == k + 1` is the first stream the closed
+            // form covers; both are swept per `k` because a bound that is only
+            // checked well above the capacity cannot catch an error at it.
+            let boundary = [k as u32, k as u32 + 1];
+            for n in boundary.into_iter().chain([100u32, 1000, 10_000]) {
                 let s = ramp(k, n);
                 assert!(
                     s.rank_error_bound() as f64 <= stated_rank_error_bound(u64::from(n), k),
@@ -810,9 +820,14 @@ mod tests {
     }
 
     #[test]
-    fn the_stated_bound_is_zero_while_nothing_has_compacted() {
+    fn the_stated_bound_is_zero_only_below_the_capacity() {
         assert_eq!(stated_rank_error_bound(0, 16), 0.0);
-        assert_eq!(stated_rank_error_bound(16, 16), 0.0);
+        // `n < k`: no level can hold `k` items yet, so nothing has compacted.
+        assert_eq!(stated_rank_error_bound(15, 16), 0.0);
+        // `n == k`: the `k`-th push compacts level 0, which shifts a rank by
+        // `2^0 = 1`. The closed form gives `k (⌊log₂ 1⌋ + 1) / k = 1`.
+        assert_eq!(stated_rank_error_bound(16, 16), 1.0);
+        assert_eq!(ramp(16, 16).rank_error_bound(), 1);
         assert!(stated_rank_error_bound(1_000_000, 16) > 0.0);
     }
 }
