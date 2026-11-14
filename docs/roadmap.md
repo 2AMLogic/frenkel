@@ -11,10 +11,10 @@ filed as issues titled with the milestone tag (`M1: …`). This page is the
 tracker: when a milestone's done-when holds, mark it done here in the PR
 that completes it.
 
-## Status as of 2026-11-13
+## Status as of 2026-11-14
 
 frenkel is a clean-room Rust engine for simulating dielectric breakdown.
-Status as of 2026-11-13, `main` @ `9988f8f`. This section is the short
+Status as of 2026-11-14, `main` @ `50a4958`. This section is the short
 reading; the milestone sections below keep the full record and are not
 rewritten here.
 
@@ -25,15 +25,21 @@ rewritten here.
   (`run`, `sweep`, `validate`) and `frenkel-py` (`frenkel.run`,
   `frenkel.sweep`; #281, #370).
 - **Landed since the 2026-11-08 audit and not yet in the milestone text
-  below** (see `CHANGELOG.md`, Unreleased): the hydrogen-release yield over the
-  full energy range with a per-layer branch report (#473, #475,
+  below**: the hydrogen-release yield over the full energy range with a
+  per-layer branch report (#473, #475,
   [`reports/m2-hydrogen-release-high-energy.md`](reports/m2-hydrogen-release-high-energy.md));
   a non-ballistic energy-loss length (#476); hole conduction (#470), signed
   potential steps at internal interfaces (#471) and a semiconductor electrode
   with band-correct carrier supply (#472, #474, #510–#520); a graded film or
   stack on one lattice (#468, PR #489); the polarity comparison against read
-  stack data ([`validation/polarity-stack-data.md`](validation/polarity-stack-data.md),
-  whose corrected-bias column is under correction in #539).
+  stack data ([`validation/polarity-stack-data.md`](validation/polarity-stack-data.md)),
+  whose corrected-bias column and finding 1 are regenerated at the corrected
+  sign (#539, PR #542); the built-in field stated as the uncharged solve at
+  −V_fb (#538, PR #540); and a CI check that refuses a new inline
+  `Source::Assumed` constructor call (#541, PR #545).
+  Of these, the Unreleased section of `CHANGELOG.md` records only #468, #510,
+  #513, #516 and #541; the rest are recorded in their own issues and pull
+  requests, and the gap is tracked in #557.
 - **Cross-engine proposals answered** in
   [`design/shared-blocks.md`](design/shared-blocks.md) (#532), and the
   `Parameter::assumed` consolidation finished (#536, PR #537).
@@ -43,18 +49,17 @@ rewritten here.
 
 ### Now
 
-Each can start today and is one pull request.
+Each is one pull request's worth of work and now has an issue; #196 is in
+progress and #551–#554 were filed from this pass, so read the issue before
+starting one.
 
 | Item | Done when | Issue |
 |---|---|---|
-| Fix the sign of the flat-band correction in the Casperson comparison | `tests/polarity_validation.rs` drives the fit at the corrected bias, and the corrected-bias column and finding 1 of `validation/polarity-stack-data.md` are regenerated | #539 (PR #542 in review) |
-| State the built-in field as the uncharged solve at −V_fb | the four documentation passages agree with `PotentialProfile::build` | #538 (PR #540 in review) |
 | M7: 1000-cell DBM ensemble of about 1300 runs | `reports/m7-dbm-statistics.md` gives `D_inf` with its error and says whether 1.712 and 1.752 are told apart at 2 sigma; bit-identical on 1, 2 and 8 threads first | #196 (in progress; dedicated instance per the 2026-11-13 ruling on the issue) |
-| CI check that refuses a new inline `Source::Assumed` constructor call | the check fails on a planted call and passes on `main` | #541 |
-| M10 clause (d): streaming Weibull quantiles | a sketch in `stats` agrees with an exact sort within its stated bound, bit-identical on 1, 2 and 8 threads, and the M10 status names clause (d) | none yet (seed 1) |
-| M6: `frenkel.validate` in the Python binding | Python returns the same report as `frenkel-cli validate`, byte for byte in JSON | none yet (seed 2) |
-| M4: WKB against the exact transfer matrix below 3 nm total and above the barrier | `tests/conduction_barrier.rs` measures both cases and `design/m4-conduction.md` §9 question 5 records the factors | none yet (seed 3) |
-| M6: a user guide | `docs/usage.md` gives install-from-source, one command per milestone example and the validation report, and a test fails when an `examples/*.toml` is not named in it | none yet (seed 4) |
+| M10 clause (d): streaming Weibull quantiles | a sketch in `stats` agrees with an exact sort within its stated bound, bit-identical on 1, 2 and 8 threads, and the M10 status names clause (d) | #551 |
+| M6: `frenkel.validate` in the Python binding | Python returns the same report as `frenkel-cli validate`, byte for byte in JSON | #552 |
+| M4: WKB against the exact transfer matrix below 3 nm total and above the barrier | `tests/conduction_barrier.rs` measures both cases and `design/m4-conduction.md` §9 question 5 records the factors | #553 |
+| M6: a user guide | `docs/usage.md` gives install-from-source, one command per milestone example and the validation report, and a test fails when an `examples/*.toml` is not named in it | #554 |
 
 ### Next
 
@@ -71,10 +76,13 @@ Each can start today and is one pull request.
 - **M10 clause (a) tuning**, only after the measurement study of #317
   (slope with an error bar and `perf` counters on a dedicated instance, no
   change to `src/`) says where the 0.07 to 0.10 gap comes from.
-- **Bring the M2, M4 and M8 milestone text below up to the list above**, once
-  #539 settles what the polarity comparison shows.
+- **Bring the M2, M4 and M8 milestone text below up to the list above.** #539
+  has settled what the polarity comparison shows — the flat-band convention
+  explains the direction and not the magnitude (finding 1 of
+  [`validation/polarity-stack-data.md`](validation/polarity-stack-data.md)) —
+  so this is now an ordinary documentation pass with nothing left to wait on.
 - **Streaming quantiles in the CLI output** for runs too large to keep every
-  sample, once the sketch (seed 1) is in.
+  sample, once the sketch (#551) is in.
 
 ### Later
 
@@ -89,7 +97,7 @@ Each can start today and is one pull request.
   [`design/m3-fields.md`](design/m3-fields.md))?
 - **A transfer-matrix direct-tunnelling channel.** First: do the stacks that
   matter have a well? WKB is wrong by a factor 3.4e3 at a double-barrier
-  resonance (`design/m4-conduction.md` §9 question 5); seed 3 measures the
+  resonance (`design/m4-conduction.md` §9 question 5); #553 measures the
   rest of the range.
 - **Dielectric between neighbouring conductors (#359, #372, #374).** First: a
   read paper with an equation number for the square-root-of-E law and for the
@@ -128,7 +136,7 @@ Each can start today and is one pull request.
 
 ## Status at a glance
 
-Audited against main on 2026-11-08, after the first M6–M11 slices; the M6, M7 and M10 rows were corrected on 2026-11-13 (Python sweep binding landed, #196 ruled and in progress, #317 ruled, clause (d) named). "Partly" means the code is in place
+Audited against main on 2026-11-08, after the first M6–M11 slices; the M6, M7 and M10 rows were corrected on 2026-11-14 (Python sweep binding landed, #196 ruled and in progress, #317 ruled, clause (d) named). "Partly" means the code is in place
 and a named clause of the done-when is still open; the status line under
 each milestone says which.
 
