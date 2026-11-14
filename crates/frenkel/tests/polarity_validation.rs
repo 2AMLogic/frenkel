@@ -389,8 +389,9 @@ fn split_al2o3(nm: f64, outer: (f64, f64), d: f64) -> Vec<ConductionLayer> {
 /// construction), so a bias-dependent truncation error is common-mode and
 /// cancels in the ratio. The applied-bias fit is the exposed one — its
 /// branches sit at `|V_eff|` of `5.5 - d` to `8.8 - d` and `5.5 + d` to
-/// `8.8 + d` — and its HfO2 column did move, by 0.9 %, 2.8 % and 14.9 %, all
-/// of it in the low-`|V_eff|` branch. The previously recorded HfO2 applied
+/// `8.8 + d` — and its HfO2 column did move, by 0.95 %, 2.84 % and 14.9 %
+/// (each referred to its 40 kT value, as in the note), all of it in the
+/// low-`|V_eff|` branch. The previously recorded HfO2 applied
 /// values 0.93 / 0.88 / 0.77 are therefore withdrawn in favour of
 /// 0.94 / 0.90 / 0.88; the Si3N4 stack is unchanged to six figures at every
 /// window tried. `casperson_polarity_ratios_are_not_reproduced` still fits

@@ -305,13 +305,16 @@ Findings:
    identical to six significant figures at 80 kT and above, so the grid is
    converged there; 120 kT is what the test commits
    (`CASPERSON_WINDOW_KT`), and it is also the value #521 reports as
-   converged. Against that converged window, moving down to the 40 kT default:
+   converged. Moving up from the 40 kT default to that converged window —
+   every percentage in this finding is referred to its 40 kT value, so it can
+   be re-derived from the six-figure 40 kT column below against the 120 kT
+   table above:
 
-   | Column | Si3N4 stack | HfO2 stack |
-   |---|---|---|
-   | applied | unchanged to 6 figures | **-0.9 %, -2.8 %, -14.9 %** (d = 0.4, 0.8, 1.6) |
-   | corrected | unchanged to 6 figures | -0.30 %, -0.32 %, -0.32 % |
-   | in-layer | unchanged to 6 figures | +0.12 %, +0.08 %, -0.13 % |
+   | Column | Si3N4 stack | HfO2 at 40 kT (d = 0.4, 0.8, 1.6) | HfO2 change |
+   |---|---|---|---|
+   | applied | unchanged to 6 figures | 0.928180, 0.877617, 0.768995 | **+0.95 %, +2.84 %, +14.9 %** |
+   | corrected | unchanged to 6 figures | 1.083305, 1.221457, 1.560114 | +0.30 %, +0.32 %, +0.32 % |
+   | in-layer | unchanged to 6 figures | 1.081419, 1.122460, 1.080942 | -0.12 %, -0.08 %, +0.13 % |
 
    So the corrected column is insensitive to the window (under 0.35 %
    everywhere, against the 1 % criterion #544 set), and the note's causal
@@ -321,10 +324,14 @@ Findings:
    one that drives both branches at the same `|V_eff|` (5.5 to 8.8 V by
    construction). A bias-dependent error is then common-mode and cancels in
    the ratio. The applied-bias fit is the asymmetric one in `V_eff`, so it does
-   not cancel: for HfO2 at d = 1.6 eV the whole 14.9 % sits in the positive
-   branch, whose acting bias runs 3.9 to 7.2 V and whose slope moves from
-   `2.870023e2` to `2.496854e2`, while the negative branch (7.1 to 10.4 V) is
-   unmoved at `2.207034e2` to seven figures.
+   not cancel: for HfO2 at d = 1.6 eV the whole of that move sits in the
+   positive branch, whose acting bias runs 3.9 to 7.2 V and whose slope falls
+   by 13.0 % (from `2.870023e2` at 40 kT to `2.496854e2` at the converged
+   window), while the negative branch (7.1 to 10.4 V) is unmoved at
+   `2.207034e2` to seven figures. That single branch is the ratio's
+   denominator, so a 13.0 % fall in it is exactly the 14.9 % rise in the ratio
+   tabulated above (`1 / (1 - 0.1300) - 1`); the two percentages are one
+   measurement stated twice, not two.
 
    Only the HfO2 stack is affected. Read against the barriers, the 40 kT
    cut-off is 1.03 eV at 300 K, below the 1.5 eV HfO2 face barrier and well
