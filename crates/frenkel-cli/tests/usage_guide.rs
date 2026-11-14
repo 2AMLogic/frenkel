@@ -33,15 +33,36 @@ fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-/// The names of every entry of the repository-root `examples/`, whatever the
+/// The names of every file of the repository-root `examples/`, whatever the
 /// extension: a non-TOML file added there must be documented too.
+///
+/// The tree is required to be flat. The guide documents `examples/` as TOML
+/// inputs handed to the CLI by path, and names each one as `examples/<file>`,
+/// so a subdirectory is not something any wording of the guide could satisfy
+/// — it is reported as a breach of the flat-tree contract rather than
+/// silently dropped, which would let an undocumented subtree in unremarked.
 fn committed_examples() -> BTreeSet<String> {
     let dir = repo_root().join("examples");
     let entries = std::fs::read_dir(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
-    let names: BTreeSet<String> = entries
-        .map(|e| e.expect("a readable directory entry"))
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
+    let mut names = BTreeSet::new();
+    let mut nested = BTreeSet::new();
+    for entry in entries {
+        let entry = entry.expect("a readable directory entry");
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if entry.file_type().expect("a readable entry type").is_dir() {
+            nested.insert(name);
+        } else {
+            names.insert(name);
+        }
+    }
+    assert!(
+        nested.is_empty(),
+        "{} must be a flat directory of files: docs/usage.md names each example \
+         as `examples/<file>`, which no subdirectory can satisfy. These are \
+         directories: {nested:?}. Documenting a subtree takes a wider guide \
+         and a wider check, not a deeper examples/.",
+        dir.display()
+    );
     assert!(
         !names.is_empty(),
         "{} has no entries; the check would pass vacuously",
@@ -56,13 +77,27 @@ fn guide() -> String {
 
 /// The file names the guide mentions as `examples/<name>`, with an extension.
 ///
-/// An occurrence preceded by `/` is skipped, so `crates/frenkel/examples/`
-/// contributes nothing. A prefix followed by no name char — `` `examples/` ``
-/// in prose, or `examples/*.toml` as a glob — contributes nothing either.
+/// An occurrence whose prefix is a *path segment* is skipped, so
+/// `crates/frenkel/examples/` contributes nothing. Leading `./` and `../`
+/// segments are not such a prefix: they are how a Markdown link in `docs/`
+/// points back at the repository root, so `[…](../examples/sweep.toml)` names
+/// `sweep.toml` exactly as the link text `` `examples/sweep.toml` `` does. The
+/// names are collected into a set, so the two forms of one table row collapse.
+/// A prefix followed by no name char — `` `examples/` `` in prose, or
+/// `examples/*.toml` as a glob — contributes nothing either.
 fn examples_named_in(text: &str) -> BTreeSet<String> {
     let mut named = BTreeSet::new();
     for (at, _) in text.match_indices("examples/") {
-        if text[..at].ends_with('/') {
+        // Relative segments are transparent, so `a/b/../examples/` is still
+        // read as a longer path and skipped, while a bare `../examples/` is not.
+        let mut before = &text[..at];
+        while let Some(shorter) = before
+            .strip_suffix("../")
+            .or_else(|| before.strip_suffix("./"))
+        {
+            before = shorter;
+        }
+        if before.ends_with('/') {
             continue;
         }
         let name: String = text[at + "examples/".len()..]
@@ -122,16 +157,44 @@ fn every_example_has_a_row_in_the_guides_table() {
 }
 
 /// The extraction itself, so a change to it cannot quietly stop biting.
+///
+/// `sweep.toml` is carried in all three forms the guide's table uses — link
+/// text, `../` target and `./` target — and must still appear once, which is
+/// the set doing the deduplication.
 #[test]
 fn the_scan_reads_prefixed_names_and_ignores_the_other_tree() {
     let named = examples_named_in(
         "run `examples/percolation.toml`, see crates/frenkel/examples/m2_rating.rs,\n\
          every file in `examples/` and the glob examples/*.toml, plus\n\
-         | examples/sweep.toml | M6 |",
+         | [`examples/sweep.toml`](../examples/sweep.toml) | M6 |\n\
+         and once more as [sweep](./examples/sweep.toml)",
     );
     assert_eq!(
         named,
         ["percolation.toml", "sweep.toml"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect::<BTreeSet<String>>()
+    );
+}
+
+/// A relative link target is the only place the guide names the *file* a table
+/// row links to, so the scan must read it — while a relative segment in the
+/// middle of a longer path must stay as skipped as any other longer path.
+///
+/// Each accepted name here appears in exactly one form, so the test fails if
+/// either relative prefix stops being read: `circuit.toml` only as a `../`
+/// target, `schedule.toml` only as a `./` target.
+#[test]
+fn the_scan_reads_relative_link_targets_but_not_a_longer_path() {
+    let named = examples_named_in(
+        "[`examples/sweep.toml`](../examples/sweep.toml), [circuit](../examples/circuit.toml),\n\
+         [schedule](./examples/schedule.toml), but not a/b/../examples/elsewhere.toml\n\
+         nor ./crates/frenkel/examples/m2_rating.rs nor ../crates/frenkel/examples/m6.rs",
+    );
+    assert_eq!(
+        named,
+        ["circuit.toml", "schedule.toml", "sweep.toml"]
             .iter()
             .map(|s| (*s).to_owned())
             .collect::<BTreeSet<String>>()
