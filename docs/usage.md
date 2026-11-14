@@ -1,0 +1,364 @@
+# Using frenkel
+
+How to build frenkel from source, run each of the committed examples, and get
+the validation report. This is the user-facing counterpart of
+[`design/m6-cli.md`](design/m6-cli.md), which is the schema and behaviour
+contract: when the two disagree, the design note is right and this page is a
+bug.
+
+**What the numbers here mean.** frenkel implements published physics, and the
+committed examples are *illustrative inputs*, not measurements. Every example's
+leading comment says so, and several of the library's defaults are marked
+`assumed` (they appear in each run's `summary.json` under `parameters`, each
+with its `source`). In particular, every example that *computes* a time to
+breakdown reports `time_calibrated = false`: the rate law's `lambda_ref` is an
+`assumed` default, so **absolute `t_BD` and `Q_BD` carry no calibration and
+only ratios between conditions mean anything**. (The examples that instead
+*fit* breakdown data you supply carry no such flag — the calibration of that
+data is yours.) Read an example's output as a demonstration that the pipeline
+runs, not as a prediction about a device.
+
+**Status.** Pre-alpha; no interface is stable. There is no release artifact and
+no package on any registry yet, so building from source is the only way to
+install (the release workflow is tracked separately). The roadmap and the open
+clause of each milestone are in [`roadmap.md`](roadmap.md).
+
+## Contents
+
+- [Build from source](#build-from-source)
+- [`run`: one input, one report](#run-one-input-one-report)
+- [`sweep`: a grid of runs](#sweep-a-grid-of-runs)
+- [`validate`: the validation report](#validate-the-validation-report)
+- [The examples](#the-examples)
+- [Python](#python)
+- [Large lattices: huge pages](#large-lattices-huge-pages)
+
+## Build from source
+
+You need a Rust toolchain and network access to two git dependencies.
+
+- **Toolchain.** `rust-toolchain.toml` pins channel **1.99.0** (with `rustfmt`
+  and `clippy`). If you use `rustup`, it installs that channel on the first
+  cargo command in the repository, so you do not have to select it yourself.
+  This is a different number from the workspace's **MSRV of 1.96**
+  (`rust-version` in the root `Cargo.toml`), which is the oldest compiler the
+  workspace is built against in CI. Build with the pin unless you are
+  deliberately testing the MSRV.
+- **Network.** Two dependencies are pinned by git revision rather than taken
+  from a registry: `lindhard` (<https://github.com/2AMLogic/lindhard>, the
+  random-number streams and physical constants) and `geode-core`
+  (<https://github.com/rjwalters/geode-fem>, the electrostatic solve). Cargo
+  clones both on the first build, so that build needs to reach GitHub. Both are
+  public.
+
+```sh
+git clone https://github.com/2AMLogic/frenkel
+cd frenkel
+cargo build --release --locked -p frenkel-cli
+```
+
+`--locked` builds the exact dependency graph in `Cargo.lock`, which is what CI
+builds; drop it only if you mean to update dependencies. The binary lands at
+`target/release/frenkel-cli`.
+
+The commands below are written as `cargo run`, so they work from a checkout
+with no further setup:
+
+```sh
+cargo run --release -p frenkel-cli -- --version
+```
+
+Everything after `--` is passed to the binary. To use the built binary
+directly, replace `cargo run --release -p frenkel-cli --` with
+`target/release/frenkel-cli` and the commands are otherwise identical. Paths
+such as `examples/percolation.toml` are relative to the repository root, so run
+these from there.
+
+The subcommands, verbatim from the binary's own usage string:
+
+```
+frenkel-cli run <input.toml> [-o DIR] [--threads N]
+frenkel-cli sweep <sweep.toml> -o DIR [--threads N]
+frenkel-cli sweep --from-manifest DIR/manifest.json -o NEW_DIR [--threads N]
+frenkel-cli validate [-o DIR] [--threads N] [--format md|json]
+frenkel-cli --version
+```
+
+`--threads N` sets the worker count. It never changes a result: every random
+draw comes from a counter-based stream keyed on `(seed, index)`, so a run is
+bit-identical on 1 thread or 64. Use it to trade cores for wall time, not to
+change an answer.
+
+## `run`: one input, one report
+
+`run` takes one TOML input file, runs whichever sections it contains, and
+writes a report into `-o DIR` (default: the current directory).
+
+```sh
+cargo run --release -p frenkel-cli -- run examples/percolation.toml -o /tmp/percolation
+```
+
+It writes:
+
+- **`summary.json`** — the frenkel version, the input's `schema_version`, a
+  `parameters` list (every value the run used, with its unit and its `source`:
+  `user` for a value you supplied, `assumed` for a library default), and one
+  block per section that ran. For `examples/percolation.toml` those blocks are
+  `percolation` (cell counts, mean defects at breakdown, mean `N_BD`) and
+  `weibull` (the fit of `N_BD`: `beta`, `eta`, their 95 % bounds, and the log
+  likelihood).
+- **`samples.csv`** — a header and one row per sample. For this input the
+  columns are `sample,defects,N_BD`. An input whose sections produce no
+  per-sample rows writes no `samples.csv` at all; of the examples below,
+  `circuit.toml`, `low_tail_splitting.toml` and `stack.toml` are the three that
+  write only `summary.json`.
+
+Columns a section does not produce are absent rather than blank, and a sample
+stopped before breakdown is a row with `censored = true` rather than a dropped
+row. The full output contract, column by column, is
+[`design/m6-cli.md`](design/m6-cli.md), "Output"; the input contract — every
+key, its unit and its meaning — is the table in the same file under "Input
+contract".
+
+Any other example runs the same way; substitute its file name. All of them
+finish in seconds: the slowest, [`examples/pulsed.toml`](../examples/pulsed.toml),
+took about 2 s on eight cores and about 6 s on one when this page was written.
+
+## `sweep`: a grid of runs
+
+`sweep` takes a *sweep file* — a base input plus named axes — expands it to a
+grid, runs every point through the same code path as `run`, and collects the
+results into one table.
+
+```sh
+cargo run --release -p frenkel-cli -- sweep examples/sweep.toml -o /tmp/sweep
+```
+
+[`examples/sweep.toml`](../examples/sweep.toml) is the whole schema:
+`schema_version`, `base` (the input every run starts from, resolved **relative
+to the sweep file's own directory**), and one `[[axis]]` table per axis, each
+with a dotted `key` into the base input and the `values` to put there. The
+committed file sweeps `stress.voltage` over three values of
+`examples/integrator.toml`, so it is three runs and takes well under a second.
+
+It writes into `-o DIR`:
+
+- **`runs/<id>/`** — one directory per grid point, holding exactly the
+  `summary.json` and `samples.csv` that `run` would have written. `<id>` is the
+  first 12 hex digits of the SHA-256 of that run's resolved input, so it is
+  content-addressed: the same input always has the same id.
+- **`results.csv`** and **`results.json`** — one row per run: `id`, `index`,
+  one column per axis key, and every scalar leaf of that run's `summary.json`.
+  This is the table to plot. Note that it collects *summary* leaves, so
+  per-sample quantities such as `t_BD` stay in `runs/<id>/samples.csv`; for the
+  committed sweep, the medians of those columns are what show the voltage
+  acceleration of the rate law (and, per the caveat at the top, their ratios
+  are the only part that means anything).
+- **`manifest.json`** — the engine version and commit, each run's resolved
+  input text and seeds, SHA-256 hashes of its outputs, and wall and CPU times.
+
+Two things follow from the manifest. Re-running the same sweep into the same
+`-o DIR` **resumes**: a run whose recorded output hashes still verify is
+skipped, so a killed sweep picks up where it stopped.
+
+```sh
+cargo run --release -p frenkel-cli -- sweep examples/sweep.toml -o /tmp/sweep
+# [1/3] 6f2cd316e5f1 skipped (outputs verified)
+```
+
+And `--from-manifest` **replays** a sweep from the manifest alone — it needs no
+sweep file, because the manifest carries each resolved input — and fails if any
+output hash differs:
+
+```sh
+cargo run --release -p frenkel-cli -- sweep --from-manifest /tmp/sweep/manifest.json -o /tmp/replay
+# replay reproduces every recorded output hash
+```
+
+## `validate`: the validation report
+
+`validate` takes **no input file**. It runs the library's validation registry
+at a CI-sized budget and writes one report:
+
+```sh
+cargo run --release -p frenkel-cli -- validate -o /tmp/validation --format md
+```
+
+That writes `/tmp/validation/validation-report.md`; `--format json` writes
+`validation-report.json` instead, with the same content as data. The command
+exits non-zero if any check failed, after writing the report, so you always
+have the report to read.
+
+Each row of the report is one check: its `id`, the milestone it belongs to, the
+clause being checked, the observed and reference values, the tolerance, the
+rule being applied, the verdict, and the `docs/data-provenance.md` row the
+reference comes from together with that row's standing. The standing is the
+part to read carefully: **a `PASS` on a row whose standing is `assumed` or
+`unchecked` is a pass of the check, not of its reference.** Only a `cited` row
+is backed by published measured data. The report ends by naming any milestone
+with no row yet.
+
+Every tolerance in the report is the same constant the corresponding test
+asserts against, so a test and a report row cannot disagree, and the thread
+count changes no byte of the report. The design of the registry is
+[`design/m6-cli.md`](design/m6-cli.md), "`validate`"; the data provenance rows
+are [`data-provenance.md`](data-provenance.md).
+
+## The examples
+
+Fifteen inputs are committed under [`examples/`](../examples). Fourteen are
+`run` inputs, one is the `sweep` file above. Each file's leading comment names
+the milestone it demonstrates and what its numbers do and do not mean; the
+table is the short form of those comments.
+
+The examples cover milestones M1, M2, M3, M5, M6, M8, M9 and M11 — not every
+milestone has one, and the examples are not a milestone checklist. The
+`summary.json` sections column names the top-level blocks that input's report
+contains.
+
+| example | milestone | what the output shows | `summary.json` sections |
+|---|---|---|---|
+| [`examples/percolation.toml`](../examples/percolation.toml) | M1 | Cell percolation on an 8×8×4 lattice, then a Weibull fit of the critical defect density `N_BD` of those samples. | `percolation`, `weibull` |
+| [`examples/weibull.toml`](../examples/weibull.toml) | M1 | A maximum-likelihood Weibull fit of breakdown data you supply, with censored values marked. No simulation: the fit alone. | `weibull` |
+| [`examples/integrator.toml`](../examples/integrator.toml) | M2 | Time to breakdown under constant-voltage stress, by the power-law voltage acceleration of Wu et al. (2002). `time_calibrated = false`. | `integrator` |
+| [`examples/stack.toml`](../examples/stack.toml) | M3 | The field in each layer of a planar two-layer stack, solved in 1-D from continuity of the normal displacement field. One solve, no samples. | `stack` |
+| [`examples/circuit.toml`](../examples/circuit.toml) | M5/M6 | A breakdown spot grown through a current limit (compliance), reported at the stop of its growth. The lower the limit, the higher the final spot resistance. | `circuit` |
+| [`examples/pulsed.toml`](../examples/pulsed.toml) | M8 | Time to breakdown under a unipolar pulsed stress: `v_on` for `duty × period` of each period, `v_off` for the rest, until `horizon`. `time_calibrated = false`. | `integrator` |
+| [`examples/stack_mc.toml`](../examples/stack_mc.toml) | M8 | Breakdown of a two-layer stack at constant voltage: each layer runs its own Monte Carlo under its own field, and the stack breaks down when its first layer does. `samples.csv` says which layer that was. | `stack_mc` |
+| [`examples/stack_mc_polarity.toml`](../examples/stack_mc_polarity.toml) | M8 + M6 | The polarity-dependent breakdown of an asymmetric stack, through the conduction solve: one call gives the current density, each layer's field and the carrier energy, and the injection-energy law turns them into a rate. Flip the sign of `voltage` to swap cathode and anode. | `stack_mc` |
+| [`examples/schedule.toml`](../examples/schedule.toml) | M9 | A piecewise-constant stress schedule — a train of high-voltage pulses, then a long dwell at a lower voltage — with the failure fraction reported at the end of every segment. | `integrator` |
+| [`examples/schedule_reversed.toml`](../examples/schedule_reversed.toml) | M9 | The same two stresses as `schedule.toml` in the other order, so the two together show whether the order matters for the law in use. | `integrator` |
+| [`examples/closed_loop.toml`](../examples/closed_loop.toml) | M9 | Closed-loop pulsed stress: pulse, read the current at a low bias, stop or step the voltage, repeat. Reports pulses to detection, the undetected fraction with its 95 % Wilson interval, and the energy delivered. | `circuit`, `closed_loop` |
+| [`examples/low_tail.toml`](../examples/low_tail.toml) | M1/M11 | The failure probability of a small device at a stated time and area, extrapolated from the Weibull fit of your own data by weakest-link area scaling. | `weibull`, `low_tail` |
+| [`examples/low_tail_splitting.toml`](../examples/low_tail_splitting.toml) | M11 | The same low-tail probability by multilevel splitting instead of the analytic route, on a case whose exact value is known: 64 / C(256, 4) = 3.66e-7. | `low_tail` |
+| [`examples/low_tail_uncertainty.toml`](../examples/low_tail_uncertainty.toml) | M11 | The low-tail probability of `low_tail.toml` with the uncertainty of the extension slope stated: sampling, parameter and combined intervals, the dominant input, and the sensitivity rows. | `weibull`, `low_tail` |
+| [`examples/sweep.toml`](../examples/sweep.toml) | M6 | Not a `run` input: the `sweep` file used above, sweeping `stress.voltage` over three values of `examples/integrator.toml`. | — (writes `results.csv`) |
+
+Every `run` input in this table is also exercised by the test suite
+(`crates/frenkel-cli/tests/examples.rs`), and
+`crates/frenkel-cli/tests/usage_guide.rs` fails if a file is added to
+`examples/` without a row here, or if a row here names a file that does not
+exist.
+
+## Python
+
+The Python bindings expose the same two entry points over the same input
+format. They are built from source with
+[maturin](https://www.maturin.rs/); there is no wheel on PyPI yet.
+
+```sh
+python3 -m venv .venv && . .venv/bin/activate
+pip install 'maturin>=1.7,<2'
+cd crates/frenkel-py && maturin develop
+```
+
+That builds the extension module and installs it into the active virtual
+environment as `frenkel` (`requires-python = ">=3.9"`). Details are in
+[`../crates/frenkel-py/README.md`](../crates/frenkel-py/README.md).
+
+Two functions are registered:
+
+```python
+frenkel.run(input, threads=None)
+# -> {"summary": {...}, "samples": {...}}
+
+frenkel.sweep(spec=None, out_dir=None, threads=None, from_manifest=None)
+# -> (table, manifest)
+```
+
+`run` takes either a TOML string or a dict in the same shape, and returns a
+dict with `summary` (what `summary.json` holds) and `samples` (the columns of
+`samples.csv`, as lists) — in memory, with no files written:
+
+```python
+import frenkel
+
+out = frenkel.run(open("examples/percolation.toml").read())
+print(out["summary"]["weibull"]["beta"], out["summary"]["weibull"]["eta"])
+print(len(out["samples"]["N_BD"]))
+```
+
+`sweep` writes the same directory `frenkel-cli sweep` does and returns
+`(table, manifest)` read back from it, so `out_dir` is required in practice —
+omitting it raises `sweep needs out_dir`. Pass `spec` for a new sweep or
+`from_manifest` for a replay, never both.
+
+**One difference from the CLI:** in `frenkel.sweep`, `base` is resolved
+relative to the **process's current directory**, not relative to a sweep file,
+because `spec` is passed as text and has no directory of its own. So give
+`base` as a path from wherever Python is running — from the repository root,
+that is `examples/integrator.toml`:
+
+```python
+import frenkel
+
+spec = """
+schema_version = 1
+base = "examples/integrator.toml"
+
+[[axis]]
+key = "stress.voltage"
+values = [4.0, 4.5, 5.0]
+"""
+table, manifest = frenkel.sweep(spec=spec, out_dir="/tmp/sweep-py")
+print(table["stress.voltage"], manifest["engine"]["version"])
+```
+
+`threads` behaves as `--threads` does, and changes no result. The binding's
+contract is [`design/m6-cli.md`](design/m6-cli.md), "Python bindings".
+`frenkel.validate` does not exist yet; use `frenkel-cli validate` for the
+validation report.
+
+## Large lattices: huge pages
+
+On a lattice of tens of millions of cells the percolation detector spends most
+of its time waiting for memory, and a good part of that wait is the processor
+walking page tables. On Linux, **transparent huge pages set to `always` is the
+recommended configuration for large lattices**:
+
+```sh
+# as root; a host setting, not a frenkel setting
+echo always > /sys/kernel/mm/transparent_hugepage/enabled
+```
+
+Measured on a quiet 16-vCPU Sapphire Rapids instance, one thread, `Face` rule
+(`reports/m10-baseline.md`, "per-part counters and the union-find chain"):
+
+| cells | `never` | `always` | faster by |
+|---|---|---|---|
+| 4.7e7 | 7.71 s per sample | 6.72 s per sample | 12.9 % |
+| 1e8 | 21.20 s per sample | 17.84 s per sample | 15.9 % |
+
+It removes about 83 % of the page walks the detector takes per defect. Two
+things to know:
+
+- **It changes no result.** Huge pages are a property of the address space, not
+  of the computation: the defect fraction at breakdown is identical to five
+  decimal places with the setting on and off, over three passes each. It is
+  safe for any run whose output you intend to compare or reproduce.
+- **The first run after switching it on is the slowest**, while the kernel's
+  huge-page pool fills; a run measured for timing should discard it.
+
+The default on most distributions is `madvise`, which frenkel does not opt into,
+so the default behaves as `never` here. Peak resident set is unchanged (1 257
+against 1 260 MiB at 1e8 cells).
+
+## If something goes wrong
+
+- **A TOML key is rejected.** Unknown keys are refused rather than ignored, so
+  a typo is an error naming the key. Check it against the input contract table
+  in [`design/m6-cli.md`](design/m6-cli.md).
+- **`schema_version` is not supported.** Inputs are versioned; a milestone may
+  add optional sections to version 1 but not change what an existing key means.
+  The examples in this repository always match the code in the same commit.
+- **A sweep says a base input cannot be read.** `base` is relative to the sweep
+  file for `frenkel-cli sweep`, and relative to the process's directory for
+  `frenkel.sweep`. See the note in [Python](#python) above.
+- **`validate` exits non-zero.** A check failed; the report was written first,
+  so read it and find the row whose verdict is not `PASS`.
+- **A result differs between two thread counts.** That is a bug, not a
+  tolerance: determinism across thread counts is a tested invariant. Please
+  file an issue.
+
+Contributing — above all the clean-room license tiers, which govern what may
+enter this repository at all — is [`../CONTRIBUTING.md`](../CONTRIBUTING.md).

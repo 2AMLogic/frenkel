@@ -1,6 +1,12 @@
 //! Statistics of breakdown samples.
 //!
 //! - [`summary`]: sample mean and standard error of the mean.
+//! - [`streaming_quantile`]: quantiles of a run too large to keep every
+//!   sample, in bounded memory (M10 clause (d)) — a deterministic compactor
+//!   hierarchy whose rank error is bounded for every stream and every thread
+//!   count, answering on the same type-7 convention as
+//!   [`crate::compliance::quantile`]. Not an input to the fits below: those
+//!   need the whole sample.
 //! - [`weibull`]: maximum-likelihood Weibull fit of a (possibly right-censored)
 //!   sample with profile-likelihood confidence bounds, Weibull-plot positions
 //!   and CSV output, and weakest-link area scaling. Method and sources:
@@ -35,6 +41,7 @@ pub mod mixture;
 pub mod model_selection;
 pub mod projection;
 pub mod projection_uncertainty;
+pub mod streaming_quantile;
 pub mod summary;
 pub mod uncertainty;
 pub mod weibull;

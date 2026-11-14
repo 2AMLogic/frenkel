@@ -704,15 +704,36 @@ here.
    decades-scale failure — but any single number for it is partly a property
    of the assumed lead rather than of the stack, so the convention has to be
    quoted with it.
-   Both #553 bounds are on `T`, not on `J`: the DT integral runs only to
-   `window_kt * k_B T` above the cathode Fermi level (default 40, about
-   1.03 eV at 300 K), while these two stacks' maxima of `U` sit 3.0 and
-   2.4 eV above it. The above-barrier inaccuracy is therefore outside the
-   integrated window for stacks like these, and becomes reachable only when
-   image-force lowering collapses a thin barrier toward the Fermi level
-   (`thin_layer_barrier_collapses_to_the_fermi_level_not_below`). **Still
-   not measured:** WKB against the exact result on the image-force-*lowered*
-   profile, which is the physically interesting thin-stack case.
+   Both #553 bounds are on `T`, not on `J`: with the **current default**
+   quadrature the DT integral runs only to `window_kt * k_B T` above the
+   cathode Fermi level (`window_kt = 40`, about 1.03 eV at 300 K), while
+   these two stacks' maxima of `U` sit 3.0 and 2.4 eV above it. That cut-off
+   is a property of the default quadrature and not of the model — #521 is
+   replacing it with an adaptive window that extends to the profile maximum —
+   so the above-barrier inaccuracy sits outside the *integrated* window for
+   unlowered stacks like these only for as long as that default holds. It
+   becomes reachable regardless once image-force lowering collapses a thin
+   barrier toward the Fermi level.
+   **The image-force-lowered profile, measured in #565** (2026-11-14, same
+   file and method, `PotentialProfile::with_image_force` at 100 pieces): a
+   **0.8 nm layer** (1.5 eV, 0.5 m0, `ε_opt` 2.5) at 0.5 V is lowered from a
+   maximum of `U` of 1.500 eV to **0.702 eV**, which — unlike either #553
+   stack — is *inside* the 1.034 eV integrated window, so this bound is one
+   that does reach the integrand. It stays **prefactor-level**: a factor 3.3
+   (`max |ln(T_wkb/T_exact)|` = 1.197, 319 energies) in the `[4, 14]`
+   exponent window, and above the lowered maximum a factor 3.4 (1.231, 701
+   energies) at the 5 eV lead depth and 5.7 (1.746) at 10 eV — the same
+   lead-depth dependence, and the same order, as the unlowered above-barrier
+   case. Lowering does not degrade the channel: the *same* stack unlowered is
+   slightly worse in the deep window (a factor 4.0, 1.380, 494 energies),
+   because lowering thins the barrier the exponent integrates over. The
+   figures are unchanged at 200 pieces and from `n_per` 4 to 32, so they are
+   WKB-vs-exact statements rather than discretisation artefacts.
+   **Every range named in this question is now measured.** The DT channel is
+   prefactor-level on stacks without a well — three-layer, sub-3 nm,
+   above-barrier and image-force-lowered alike — and the #442 double-barrier
+   resonance remains the only decades-scale failure found, for which a
+   transfer-matrix DT channel would still be needed.
 6. Sign and direction conventions for negative bias (section 1): fixed at the
    stack-I–V level (#18).
    **Resolved in #18:** the terminal current is positive for `V > 0` and

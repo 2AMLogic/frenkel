@@ -1,0 +1,119 @@
+## uname
+Linux ip-172-31-18-120 7.0.0-1014-aws #14~24.04.1-Ubuntu SMP PREEMPT Fri Sep 18 21:24:59 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+## lscpu
+Architecture:                            x86_64
+CPU op-mode(s):                          32-bit, 64-bit
+Address sizes:                           46 bits physical, 48 bits virtual
+Byte Order:                              Little Endian
+CPU(s):                                  16
+On-line CPU(s) list:                     0-15
+Vendor ID:                               GenuineIntel
+BIOS Vendor ID:                          Intel(R) Corporation
+Model name:                              Intel(R) Xeon(R) Platinum 8488C
+BIOS Model name:                         Intel(R) Xeon(R) Platinum 8488C  CPU @ 2.4GHz
+BIOS CPU family:                         179
+CPU family:                              6
+Model:                                   143
+Thread(s) per core:                      2
+Core(s) per socket:                      8
+Socket(s):                               1
+Stepping:                                8
+BogoMIPS:                                4800.00
+Flags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ss ht syscall nx pdpe1gb rdtscp lm constant_tsc arch_perfmon rep_good nopl xtopology nonstop_tsc cpuid aperfmperf tsc_known_freq pni pclmulqdq monitor ssse3 fma cx16 pdcm pcid sse4_1 sse4_2 x2apic movbe popcnt tsc_deadline_timer aes xsave avx f16c rdrand hypervisor lahf_lm abm 3dnowprefetch cpuid_fault ssbd ibrs ibpb stibp ibrs_enhanced fsgsbase tsc_adjust bmi1 avx2 smep bmi2 erms invpcid avx512f avx512dq rdseed adx smap avx512ifma clflushopt clwb avx512cd sha_ni avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves avx_vnni avx512_bf16 wbnoinvd ida arat avx512vbmi umip pku ospke waitpkg avx512_vbmi2 gfni vaes vpclmulqdq avx512_vnni avx512_bitalg tme avx512_vpopcntdq rdpid cldemote movdiri movdir64b md_clear serialize amx_bf16 avx512_fp16 amx_tile amx_int8 flush_l1d arch_capabilities
+Hypervisor vendor:                       KVM
+Virtualization type:                     full
+L1d cache:                               384 KiB (8 instances)
+L1i cache:                               256 KiB (8 instances)
+L2 cache:                                16 MiB (8 instances)
+L3 cache:                                105 MiB (1 instance)
+NUMA node(s):                            1
+NUMA node0 CPU(s):                       0-15
+Vulnerability Gather data sampling:      Not affected
+Vulnerability Ghostwrite:                Not affected
+Vulnerability Indirect target selection: Not affected
+Vulnerability Itlb multihit:             Not affected
+Vulnerability L1tf:                      Not affected
+Vulnerability Mds:                       Not affected
+Vulnerability Meltdown:                  Not affected
+Vulnerability Mmio stale data:           Not affected
+Vulnerability Old microcode:             Not affected
+Vulnerability Reg file data sampling:    Not affected
+Vulnerability Retbleed:                  Not affected
+Vulnerability Spec rstack overflow:      Not affected
+Vulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl
+Vulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization
+Vulnerability Spectre v2:                Mitigation; Enhanced / Automatic IBRS; IBPB conditional; PBRSB-eIBRS SW sequence; BHI BHI_DIS_S
+Vulnerability Srbds:                     Not affected
+Vulnerability Tsa:                       Not affected
+Vulnerability Tsx async abort:           Not affected
+Vulnerability Vmscape:                   Not affected
+## meminfo
+MemTotal:       64771508 kB
+Hugepagesize:       2048 kB
+## id
+uid=0(root) gid=0(root) groups=0(root)
+## perf_event_paranoid
+4
+## thp enabled
+always [madvise] never
+## thp writable?
+yes
+## paranoid writable?
+yes
+## tools
+perf: /usr/bin/perf
+cargo: missing
+rustc: missing
+rustup: missing
+gcc: missing
+cc: missing
+objdump: missing
+git: /usr/bin/git
+curl: /usr/bin/curl
+python3: /usr/bin/python3
+## perf stat smoke
+
+ Performance counter stats for 'true':
+
+           1102359      cycles                                                                
+            688018      instructions                                                          
+   <not supported>      LLC-load-misses                                                       
+               383      dTLB-load-misses                                                      
+
+       0.030241739 seconds time elapsed
+
+       0.000000000 seconds user
+       0.029623000 seconds sys
+
+
+## perf --control fifo handshake
+# gated (counters only between enable and disable)
+Events disabled
+Events enabled
+Events disabled
+child: ack1=ack ack2=ack counted_loop=2000000
+18309321683,,cycles,4841996913,100.00,,
+65084375274,,instructions,4841968928,100.00,,
+# gated rc=0  (124 = timed out, so --control blocked: the stage must fall back)
+# ungated whole process, for the comparison
+/tmp/probe_gate.sh: line 3: : No such file or directory
+/tmp/probe_gate.sh: line 4: : No such file or directory
+/tmp/probe_gate.sh: line 5: "$c": Bad file descriptor
+/tmp/probe_gate.sh: line 5: read: : invalid file descriptor specification
+/tmp/probe_gate.sh: line 7: "$c": Bad file descriptor
+/tmp/probe_gate.sh: line 7: read: : invalid file descriptor specification
+child: ack1=NONE ack2=NONE counted_loop=2000000
+18161889555,,cycles,4803502142,100.00,,
+65000125209,,instructions,4803502142,100.00,,
+# ungated rc=0
+## egress
+https://static.rust-lang.org/dist/channel-rust-stable.toml -> 200
+https://index.crates.io/config.json -> 200
+https://pypi.org/simple/pip/ -> 200
+## toolchain pin
+[toolchain]
+channel = "1.99.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
+## dmesg virt
+amazon
