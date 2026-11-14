@@ -344,3 +344,78 @@ mod sweep_tests {
         assert!(want.starts_with("1 of 2 run(s) failed: "), "{want}");
     }
 }
+
+// --- validate (#552) ---
+
+mod validate_tests {
+    use frenkel::testing::DEFAULT_THREAD_COUNTS;
+    use frenkel_cli::validate::{validate as cli_validate, Format};
+    use frenkel_py::core;
+
+    /// The report the binding returns is the CLI's, byte for byte, on each of
+    /// 1, 2 and 8 threads, and it carries the same failed-check count. One
+    /// CLI call plus one per thread count: each runs the whole registry at
+    /// `Budget::Ci`, so the count is kept to the CLI test's own four.
+    #[test]
+    fn validate_json_is_byte_identical_to_the_cli_on_1_2_and_8_threads() {
+        let want = cli_validate(Format::Json).expect("cli validate");
+        for n in DEFAULT_THREAD_COUNTS {
+            let got = core::validate(Format::Json, Some(n)).expect("binding validate");
+            assert_eq!(got.text, want.text, "json report text, {n} threads");
+            assert_eq!(got.failed, want.failed, "failed count, {n} threads");
+        }
+        // The report parses and its own `failed` field agrees with the count.
+        let json: serde_json::Value = serde_json::from_str(&want.text).expect("report is json");
+        assert_eq!(json["failed"], want.failed);
+    }
+
+    /// `format` reaches the renderer: `"markdown"` gives the Markdown report,
+    /// not the JSON one. One registry run.
+    #[test]
+    fn markdown_format_renders_the_markdown_report() {
+        let v = core::validate(Format::Markdown, Some(2)).expect("binding validate");
+        assert!(
+            v.text.starts_with('#'),
+            "{}",
+            &v.text[..v.text.len().min(80)]
+        );
+        assert!(v.text.contains("| M1 |"), "no M1 row");
+        assert!(
+            serde_json::from_str::<serde_json::Value>(&v.text).is_err(),
+            "markdown parsed as json"
+        );
+    }
+
+    /// The format string is the binding's own spelling, and the error names
+    /// the values this function accepts rather than the CLI's `md`. Costs no
+    /// registry run.
+    #[test]
+    fn format_strings_are_markdown_and_json_and_nothing_else() {
+        assert_eq!(core::format_from_str("markdown").unwrap(), Format::Markdown);
+        assert_eq!(core::format_from_str("json").unwrap(), Format::Json);
+        for bad in ["md", "MARKDOWN", "Json", "", "toml"] {
+            let e = core::format_from_str(bad).unwrap_err().to_string();
+            assert!(e.contains("\"markdown\""), "{bad}: {e}");
+            assert!(e.contains("\"json\""), "{bad}: {e}");
+            assert!(
+                !e.contains("md or json"),
+                "{bad} echoes the CLI wording: {e}"
+            );
+        }
+    }
+
+    /// `threads = 0` is refused with the CLI's wording, before any check
+    /// runs. Costs no registry run.
+    #[test]
+    fn zero_threads_is_refused_with_the_cli_message() {
+        let e = core::validate(Format::Json, Some(0)).unwrap_err();
+        assert!(e.to_string().contains("threads must be"), "{e}");
+        assert_eq!(
+            e.to_string(),
+            frenkel_cli::run::run_text_threads("", Some(0))
+                .unwrap_err()
+                .to_string(),
+            "validate and run disagree on the zero-thread message"
+        );
+    }
+}

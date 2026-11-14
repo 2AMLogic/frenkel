@@ -1,11 +1,14 @@
 //! The pyo3-free half of the bindings: input normalisation and the
 //! `Report` -> plain value tree conversion. The input is parsed and run by
-//! `frenkel-cli` (`run_text_threads`); nothing here re-implements it.
+//! `frenkel-cli` (`run_text_threads`); nothing here re-implements it. The
+//! validation registry is likewise `frenkel-cli`'s (`validate_threads`), at
+//! the same `Budget::Ci` the command line uses.
 
 use std::path::Path;
 
 use frenkel_cli::output::{Column, Report};
 use frenkel_cli::run::run_text_threads;
+use frenkel_cli::validate::{validate_threads, Format, Validation};
 use frenkel_cli::{sweep as cli_sweep, CliError};
 
 /// A plain value tree, the common ground between Rust and Python objects.
@@ -229,4 +232,48 @@ fn collect(out_dir: &Path) -> Result<SweepOutput, CliError> {
         table: table_from_results(&read_json(&out_dir.join("results.json"))?)?,
         manifest: from_json(&read_json(&out_dir.join("manifest.json"))?),
     })
+}
+
+// --- validate (#552) ---
+
+/// Maps the binding's `format` string to a [`Format`].
+///
+/// The binding spells the formats in full (`"markdown"`, `"json"`) where the
+/// command line takes `md`; the error names the values accepted here rather
+/// than the CLI's, so it cannot suggest a spelling this function refuses.
+///
+/// # Errors
+///
+/// [`CliError::Usage`] for any other string.
+pub fn format_from_str(format: &str) -> Result<Format, CliError> {
+    match format {
+        "markdown" => Ok(Format::Markdown),
+        "json" => Ok(Format::Json),
+        other => Err(CliError::Usage(format!(
+            "format must be \"markdown\" or \"json\", not {other:?}"
+        ))),
+    }
+}
+
+/// Runs the validation registry like `frenkel-cli validate`, at the same
+/// CI-sized budget, and returns the rendered report with the number of
+/// failed checks.
+///
+/// The registry, the budget and the renderers are `frenkel-cli`'s
+/// ([`validate_threads`]); nothing here re-implements them, so the text is
+/// byte-identical to the report the command line writes for the same build.
+/// The thread count changes no byte of it.
+///
+/// Unlike [`sweep`], a failing check is **not** an error: the command line
+/// writes the report to disk before it exits non-zero, and this function has
+/// nowhere to write it, so the verdict is carried back in
+/// [`Validation::failed`] instead of being raised. A caller checks
+/// `failed > 0`.
+///
+/// # Errors
+///
+/// [`CliError::Run`] if a library call fails, if the pool cannot be built,
+/// or if `threads == Some(0)`.
+pub fn validate(format: Format, threads: Option<usize>) -> Result<Validation, CliError> {
+    validate_threads(format, threads)
 }

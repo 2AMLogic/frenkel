@@ -570,7 +570,9 @@ a regression check on the pipeline: the full case in
 row's clause says so. The M1 Monte Carlo column agreement is not a row: it is
 a per-point 5 % test and no test asserts it across the grid. Milestones with no
 row yet are listed in the report. The thread count changes no byte of the
-report; `crates/frenkel-cli/tests/validate.rs` checks it on 1, 2 and 8.
+report; `crates/frenkel-cli/tests/validate.rs` checks it on 1, 2 and 8. The
+pool install is `validate::validate_threads`, shared with the Python binding
+("`frenkel.validate`" below) so `main.rs` only parses arguments.
 
 ## Crates
 
@@ -673,7 +675,8 @@ DIR/manifest.json -o NEW_DIR [--threads N]` replays a finished sweep.
 ## Python bindings (#281)
 
 `crates/frenkel-py` (pyo3, packaged by maturin) exposes
-`frenkel.run(input, threads=None)`. `input` is the schema above as a `dict`
+`frenkel.run(input, threads=None)`, and the `frenkel.sweep` and
+`frenkel.validate` subsections below. `input` is the schema above as a `dict`
 or a TOML `str`; the result is `{"summary": dict, "samples": {column: list}}`
 with the content of `summary.json` and `samples.csv` (absent optional cells
 are `None`, `inf` stays `float('inf')`, TOML integers and floats stay
@@ -710,9 +713,45 @@ through `serde_json`'s default parser for the grids tested natively
 (`tests/binding.rs` compares against the CLI's `results.json` and the
 in-memory summaries); the `float_roundtrip` feature was not needed.
 
+### `frenkel.validate` (#552)
+
+`frenkel.validate(format="markdown", threads=None)` exposes the validation
+report (`validate` above) and returns `{"text": str, "failed": int}`: the
+rendered report and how many checks failed. `format` is `"markdown"` (the
+default, matching the command line's) or `"json"`. The budget stays
+`Budget::Ci`, so the text is byte-identical to the report `frenkel-cli
+validate` writes for the same build, and the thread count changes no byte of
+it. `threads=0` is refused as on the command line.
+
+Decision: **a failing check is not a `RuntimeError`.** The third criterion of
+#552 asks for two things at once — the verdict is in the returned report, and
+the function does not silently succeed — and returning the report while
+raising on `failed > 0` cannot give both. The command line can afford to exit
+non-zero because `write_validation` has already put the report on disk
+(`main.rs`); this function takes no `out_dir`, so raising would discard the
+one artefact the caller asked for. The `failed` count makes a failing run
+explicit and machine-checkable without parsing the report. Rejected: a bare
+`str` return (the verdict is then only in the prose); raising like
+`frenkel.sweep` does (`sweep`'s artefacts survive in `out_dir`, this one's
+would not).
+
+Decision: the thread-pool install moved out of `main.rs` into
+`frenkel_cli::validate::validate_threads`, shared by the command line and the
+binding, exactly as `run_text_threads` was moved for #281. Rejected:
+rebuilding the pool in `frenkel-py` (it would make `rayon` a direct
+dependency of the binding crate and write the same block twice, which
+`CLAUDE.md`'s "a block is designed once" forbids without a written decision).
+The `format` string mapping lives in the pyo3-free `core` module
+(`format_from_str`), so it is tested natively; it names `"markdown"` and
+`"json"` in its own error rather than echoing the CLI's `--format must be md
+or json`, which would suggest a spelling the binding refuses.
+
 Manual check (`maturin` is not provisioned in CI here): in `crates/frenkel-py`,
 `maturin develop`, then
 `python -c "import frenkel; print(frenkel.run(open('../../examples/weibull.toml').read())['summary'])"`
 and compare with `frenkel-cli run ../../examples/weibull.toml`.
 For `sweep`: `maturin develop`, call `frenkel.sweep` on a 2x2 spec and
 compare the table with `results.json` from `frenkel-cli sweep`.
+For `validate`: `maturin develop`, then
+`python -c "import frenkel; print(frenkel.validate(format='json')['text'])" > a.json`,
+`frenkel-cli validate --format json -o .` and `diff a.json validation-report.json`.
