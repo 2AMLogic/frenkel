@@ -9,23 +9,19 @@ use frenkel::dbm_landing::{
     PERMITTIVITY, THIRD,
 };
 use frenkel::numerics::stencil::{solve, solve_floating, Problem, Settings};
-use frenkel::parameter::{unit, Parameter, Source};
+use frenkel::parameter::{unit, Parameter};
 use frenkel::testing::{assert_identical_across_threads, DEFAULT_THREAD_COUNTS};
-
-fn p(v: f64, u: &'static str) -> Parameter {
-    Parameter::new(v, u, Source::Assumed, None)
-}
 
 fn floating(q: f64) -> Option<Floating> {
     Some(Floating {
         conductor: THIRD as usize,
-        charge: p(q, unit::CHARGE),
+        charge: Parameter::assumed(q, unit::CHARGE),
     })
 }
 
 fn options(q: f64) -> DbmOptions {
     DbmOptions {
-        permittivity: Some(p(PERMITTIVITY, unit::PERMITTIVITY)),
+        permittivity: Some(Parameter::assumed(PERMITTIVITY, unit::PERMITTIVITY)),
         floating: floating(q),
         ..DbmOptions::default()
     }
@@ -183,7 +179,7 @@ fn invalid_floating_inputs_are_refused() {
         run(DbmOptions {
             floating: Some(Floating {
                 conductor: ORIGIN as usize,
-                charge: p(0.0, unit::CHARGE),
+                charge: Parameter::assumed(0.0, unit::CHARGE),
             }),
             ..options(0.0)
         }),

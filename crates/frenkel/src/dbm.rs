@@ -1538,12 +1538,11 @@ pub fn candidate_fields(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parameter::Source;
 
     // Test inputs only, all assumed (`docs/data-provenance.md`, "dbm test
     // inputs" and "dbm slice-2 test inputs").
     fn volts(v: f64) -> Parameter {
-        Parameter::new(v, unit::VOLTAGE, Source::Assumed, None)
+        Parameter::assumed(v, unit::VOLTAGE)
     }
 
     fn line_spec(len: usize) -> DbmSpec {
@@ -1561,7 +1560,7 @@ mod tests {
                 },
             ],
             origin: 0,
-            eta: Parameter::new(1.0, unit::DIMENSIONLESS, Source::Assumed, None),
+            eta: Parameter::assumed(1.0, unit::DIMENSIONLESS),
             threshold: None,
             max_steps: 100,
             stop_on: StopSet::AllButOrigin,
@@ -1595,25 +1594,15 @@ mod tests {
     #[test]
     fn units_are_checked() {
         let mut spec = line_spec(4);
-        spec.eta = Parameter::new(1.0, "V", Source::Assumed, None);
+        spec.eta = Parameter::assumed(1.0, "V");
         assert!(matches!(run(&spec, 0, 0), Err(DbmError::WrongUnit(_))));
     }
 
     fn finite(ratio: f64) -> DbmOptions {
         DbmOptions {
             channel: Channel::Finite {
-                channel: Parameter::new(
-                    ratio * 1e-6,
-                    unit::ELECTRICAL_CONDUCTIVITY,
-                    Source::Assumed,
-                    None,
-                ),
-                dielectric: Parameter::new(
-                    1e-6,
-                    unit::ELECTRICAL_CONDUCTIVITY,
-                    Source::Assumed,
-                    None,
-                ),
+                channel: Parameter::assumed(ratio * 1e-6, unit::ELECTRICAL_CONDUCTIVITY),
+                dielectric: Parameter::assumed(1e-6, unit::ELECTRICAL_CONDUCTIVITY),
             },
             ..DbmOptions::default()
         }

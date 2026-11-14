@@ -39,7 +39,7 @@ use crate::dbm_stats::Z_95;
 use crate::dbm_validation::{self, D_DLA, RADIAL_CI, RADIAL_CI_MAX_SE};
 use crate::edge_validation as edge;
 use crate::integrator_validation as integ;
-use crate::parameter::{Parameter, Source};
+use crate::parameter::Parameter;
 use crate::pulsed_validation as pulsed;
 use crate::rating::{rate, Rating, Request, TEST_HYDROGEN_REL_TOL, TEST_REFERENCE, TEST_REL_TOL};
 use crate::stack_validation as stack;
@@ -494,7 +494,7 @@ fn m4(out: &mut Vec<Check>) -> Result<(), ReportError> {
     let mut dev: f64 = 0.0;
     for n in ZERO_BIAS_MODES {
         for x in ZERO_BIAS_X {
-            let a = |val: f64, unit: &'static str| Parameter::new(val, unit, Source::Assumed, None);
+            let a = |val: f64, unit: &'static str| Parameter::assumed(val, unit);
             let c = QuantumPointContact::new(a(n, "1"), a(-x / alpha, "J"), a(alpha, "1/J"))
                 .map_err(|e| lib_err("M4 contact", format!("{e:?}")))?;
             let i = c

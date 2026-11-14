@@ -218,9 +218,9 @@ mod tests {
     // Illustrative (assumed) values for tests only, not material data.
     fn pf(lowering: Lowering) -> PooleFrenkel {
         PooleFrenkel::new(
-            Parameter::new(1.0 * Q, "J", Source::Assumed, None),
-            Parameter::new(4.0, "1", Source::Assumed, None),
-            Parameter::new(1e20, "1/(V m s)", Source::Assumed, None),
+            Parameter::assumed(1.0 * Q, "J"),
+            Parameter::assumed(4.0, "1"),
+            Parameter::assumed(1e20, "1/(V m s)"),
             lowering,
         )
         .unwrap()
@@ -228,11 +228,11 @@ mod tests {
 
     #[test]
     fn parameters_are_validated() {
-        let ok = Parameter::new(1.0, "1", Source::Assumed, None);
+        let ok = Parameter::assumed(1.0, "1");
         let bad_unit = PooleFrenkel::new(
-            Parameter::new(1.0, "eV", Source::Assumed, None),
+            Parameter::assumed(1.0, "eV"),
             ok,
-            Parameter::new(1.0, "1/(V m s)", Source::Assumed, None),
+            Parameter::assumed(1.0, "1/(V m s)"),
             Lowering::CoulombCentre,
         );
         assert!(matches!(
@@ -243,9 +243,9 @@ mod tests {
             }))
         ));
         let bad_value = PooleFrenkel::new(
-            Parameter::new(1e-19, "J", Source::Assumed, None),
-            Parameter::new(0.0, "1", Source::Assumed, None),
-            Parameter::new(1.0, "1/(V m s)", Source::Assumed, None),
+            Parameter::assumed(1e-19, "J"),
+            Parameter::assumed(0.0, "1"),
+            Parameter::assumed(1.0, "1/(V m s)"),
             Lowering::CoulombCentre,
         );
         assert!(matches!(

@@ -42,7 +42,7 @@ use crate::dbm_landing::{
 use crate::dbm_stats::Proportion;
 use crate::lattice::{Lattice, NeighbourRule};
 use crate::numerics::stencil::{solve, Problem, Settings};
-use crate::parameter::{Parameter, Source};
+use crate::parameter::Parameter;
 use crate::percolation::{Detector, WeightedOrder};
 use crate::rng::run_samples;
 
@@ -114,7 +114,7 @@ impl Setup {
             u32::try_from(nx).map_err(|_| dim(nx))?,
             u32::try_from(ny).map_err(|_| dim(ny))?,
             u32::try_from(nz).map_err(|_| dim(nz))?,
-            Parameter::new(CELL_EDGE, "m", Source::Assumed, None),
+            Parameter::assumed(CELL_EDGE, "m"),
         )
         .map_err(|e| LandingError::Geometry(e.to_string()))?;
         let conductors: Vec<Vec<u32>> = spec.conductors.iter().map(|c| c.cells.clone()).collect();

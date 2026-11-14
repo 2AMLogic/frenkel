@@ -5,20 +5,19 @@
 //! the invariant `CLAUDE.md` asks every deterministic module to keep.
 
 use frenkel::growth::{GrowthLaw, OhmicDivider, SpotHeating, ValidityLimits};
-use frenkel::parameter::{Parameter, Source};
+use frenkel::parameter::Parameter;
 use frenkel::testing::assert_f64_bits_identical_across_threads;
 
 // Test inputs only, all assumed (see the unit tests in `growth.rs`).
 fn trajectory(v: f64) -> Vec<f64> {
     let law = GrowthLaw::new(
-        Parameter::new(3.3e-15, "m^2/s", Source::Assumed, None),
-        Parameter::new(0.5 * 1.602_176_634e-19, "J", Source::Assumed, None),
-        Parameter::new(1.0, "1", Source::Assumed, None),
+        Parameter::assumed(3.3e-15, "m^2/s"),
+        Parameter::assumed(0.5 * 1.602_176_634e-19, "J"),
+        Parameter::assumed(1.0, "1"),
         2e-9,
     )
     .unwrap();
-    let heating =
-        SpotHeating::new(300.0, 2e8, Parameter::new(0.5, "1", Source::Assumed, None)).unwrap();
+    let heating = SpotHeating::new(300.0, 2e8, Parameter::assumed(0.5, "1")).unwrap();
     let limits = ValidityLimits::new(1500.0, 1e-5, 1e-9).unwrap();
     let div = OhmicDivider::new(v, 1e-5, 1e-9).unwrap();
     let tr = law

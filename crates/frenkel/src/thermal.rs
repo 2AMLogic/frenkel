@@ -70,9 +70,9 @@
 //! // HfO2, Palumbo et al. 2014, Table I. Not known to be a thin-film value.
 //! let kappa = Parameter::new(1.1, "W/(m K)", Source::Citation("doi:10.1063/1.4882116"), None);
 //! // Illustrative, unsourced values.
-//! let b = Parameter::new(5.0e-9, "m", Source::Assumed, None);
-//! let kappa_el = Parameter::new(100.0, "W/(m K)", Source::Assumed, None);
-//! let c_th = Parameter::new(1.0e-18, "J/K", Source::Assumed, None);
+//! let b = Parameter::assumed(5.0e-9, "m");
+//! let kappa_el = Parameter::assumed(100.0, "W/(m K)");
+//! let c_th = Parameter::assumed(1.0e-18, "J/K");
 //!
 //! let spot = LumpedSpot::new(
 //!     kappa,
@@ -712,12 +712,9 @@ mod tests {
     );
 
     // Illustrative values, not material data.
-    const KAPPA_EL_ASSUMED: Parameter =
-        Parameter::new(100.0, unit::THERMAL_CONDUCTIVITY, Source::Assumed, None);
-    const OUTER_RADIUS_ASSUMED: Parameter =
-        Parameter::new(5.0e-9, unit::LENGTH, Source::Assumed, None);
-    const HEAT_CAPACITY_ASSUMED: Parameter =
-        Parameter::new(1.0e-18, unit::HEAT_CAPACITY, Source::Assumed, None);
+    const KAPPA_EL_ASSUMED: Parameter = Parameter::assumed(100.0, unit::THERMAL_CONDUCTIVITY);
+    const OUTER_RADIUS_ASSUMED: Parameter = Parameter::assumed(5.0e-9, unit::LENGTH);
+    const HEAT_CAPACITY_ASSUMED: Parameter = Parameter::assumed(1.0e-18, unit::HEAT_CAPACITY);
 
     /// Every test parameter with the name of its row in
     /// `docs/data-provenance.md`.
@@ -1066,7 +1063,7 @@ mod tests {
 
     #[test]
     fn parameters_are_checked() {
-        let wrong = Parameter::new(1.1, "W/mK", Source::Assumed, None);
+        let wrong = Parameter::assumed(1.1, "W/mK");
         assert_eq!(
             LumpedSpot::new(wrong, FilmPath::Spherical, None, HEAT_CAPACITY_ASSUMED, 0.5),
             Err(ThermalError::WrongUnit(UnitMismatch {
@@ -1075,7 +1072,7 @@ mod tests {
                 found: "W/mK"
             }))
         );
-        let b_wrong = Parameter::new(5.0, "nm", Source::Assumed, None);
+        let b_wrong = Parameter::assumed(5.0, "nm");
         assert!(matches!(
             LumpedSpot::new(
                 KAPPA_HFO2,
@@ -1088,13 +1085,13 @@ mod tests {
             ),
             Err(ThermalError::WrongUnit(UnitMismatch { name: "b", .. }))
         ));
-        let neg_c = Parameter::new(-1.0, unit::HEAT_CAPACITY, Source::Assumed, None);
+        let neg_c = Parameter::assumed(-1.0, unit::HEAT_CAPACITY);
         assert_eq!(
             LumpedSpot::new(KAPPA_HFO2, FilmPath::Spherical, None, neg_c, 0.5),
             Err(ThermalError::NotPositive("c_th"))
         );
         let el_wrong = Electrodes {
-            kappa_el: Parameter::new(0.0, unit::THERMAL_CONDUCTIVITY, Source::Assumed, None),
+            kappa_el: Parameter::assumed(0.0, unit::THERMAL_CONDUCTIVITY),
             count: ElectrodeCount::One,
         };
         assert_eq!(

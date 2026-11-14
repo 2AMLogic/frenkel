@@ -69,7 +69,7 @@
 //! // SiO2 conductivity, Palumbo et al. 2014, Table I (not known to be a
 //! // thin-film value); an assumed, illustrative heat capacity.
 //! let kappa = Parameter::new(1.4, "W/(m K)", Source::Citation("doi:10.1063/1.4882116"), None);
-//! let rho_c = Parameter::new(2.0e6, "J/(m^3 K)", Source::Assumed, None);
+//! let rho_c = Parameter::assumed(2.0e6, "J/(m^3 K)");
 //! let film = Material::new(kappa, rho_c).unwrap();
 //!
 //! // 9 x 9 x 9 cells of 0.5 nm, the outer layer a 300 K sink.

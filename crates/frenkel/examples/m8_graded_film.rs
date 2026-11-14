@@ -48,12 +48,8 @@ const SEED: u64 = 468_001;
 const VOLTAGE: f64 = 2.0;
 const FLUX: f64 = 1.0e19;
 
-fn assumed(v: f64, unit: &'static str) -> Parameter {
-    Parameter::new(v, unit, Source::Assumed, None)
-}
-
 fn lattice(layers: u32) -> Lattice {
-    Lattice::from_cells(SIDE, SIDE, layers, assumed(A0, "m")).unwrap()
+    Lattice::from_cells(SIDE, SIDE, layers, Parameter::assumed(A0, "m")).unwrap()
 }
 
 /// The median of `times` over all samples, a censored sample counting as
@@ -116,10 +112,14 @@ fn graded_drives_at(n: usize, v: f64) -> (Vec<Drive>, Vec<f64>) {
     let field = solve_stack_uncharged(&fields_in, v).unwrap().field;
 
     let q = ELEMENTARY_CHARGE.value();
-    let dt =
-        DirectTunnelling::new(assumed(5.0 * q, "J"), assumed(ELECTRON_MASS.value(), "kg")).unwrap();
+    let dt = DirectTunnelling::new(
+        Parameter::assumed(5.0 * q, "J"),
+        Parameter::assumed(ELECTRON_MASS.value(), "kg"),
+    )
+    .unwrap();
     let mechanisms: Vec<Box<dyn Conduction>> = vec![Box::new(dt)];
-    let circuit = SeriesCircuit::new(assumed(0.0, "ohm"), assumed(0.0, "S")).unwrap();
+    let circuit =
+        SeriesCircuit::new(Parameter::assumed(0.0, "ohm"), Parameter::assumed(0.0, "S")).unwrap();
     let iv = StackIv::new(layers, lattice(CELL_LAYERS), mechanisms, T_K, circuit).unwrap();
     let inj = iv
         .injection(

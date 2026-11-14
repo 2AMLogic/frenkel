@@ -3452,7 +3452,7 @@ pub fn run(
 mod tests {
     use super::*;
     use crate::kinetics::{Bounds, DriveKind, NamedParameter, Quantity};
-    use crate::parameter::{Parameter, Source};
+    use crate::parameter::Parameter;
 
     fn reported_quantities(result: &SampleResult) -> Vec<Quantity> {
         result.out_of_range.iter().map(|o| o.quantity).collect()
@@ -3476,7 +3476,7 @@ mod tests {
                 separable,
                 params: [NamedParameter {
                     name: "lambda_ref",
-                    parameter: Parameter::new(lambda, "1/s", Source::Assumed, None),
+                    parameter: Parameter::assumed(lambda, "1/s"),
                 }],
             }
         }
@@ -3829,7 +3829,7 @@ mod tests {
     /// (`assumed`, `docs/data-provenance.md`).
     fn thermochemical() -> crate::kinetics::thermochemical_e::ThermochemicalE {
         let k = crate::constants::BOLTZMANN.value();
-        let a = |v: f64, u: &'static str| Parameter::new(v, u, Source::Assumed, None);
+        let a = |v: f64, u: &'static str| Parameter::assumed(v, u);
         crate::kinetics::thermochemical_e::ThermochemicalE::new(
             a(1.0, "1/s"),
             a(5.0e8, "V/m"),

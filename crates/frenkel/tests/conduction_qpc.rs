@@ -15,7 +15,7 @@ use frenkel::conduction::qpc::{
     ZERO_BIAS_U, ZERO_BIAS_X,
 };
 use frenkel::constants::{ELEMENTARY_CHARGE, HBAR};
-use frenkel::parameter::{Parameter, Source, UnitMismatch};
+use frenkel::parameter::{Parameter, UnitMismatch};
 
 fn q() -> f64 {
     ELEMENTARY_CHARGE.value()
@@ -36,9 +36,9 @@ fn sigma(x: f64) -> f64 {
 fn contact(n: f64, alpha_per_ev: f64, x: f64) -> QuantumPointContact {
     let alpha = alpha_per_ev / q();
     QuantumPointContact::new(
-        Parameter::new(n, "1", Source::Assumed, None),
-        Parameter::new(-x / alpha, "J", Source::Assumed, None),
-        Parameter::new(alpha, "1/J", Source::Assumed, None),
+        Parameter::assumed(n, "1"),
+        Parameter::assumed(-x / alpha, "J"),
+        Parameter::assumed(alpha, "1/J"),
     )
     .unwrap()
 }
@@ -94,9 +94,9 @@ fn qpc_conductance_staircase_steps_by_g0_per_mode() {
     let v = volts_for_u(alpha_ev, 1e-7);
     let g_over_g0 = |n: f64, phi_rel: f64| {
         let c = QuantumPointContact::new(
-            Parameter::new(n, "1", Source::Assumed, None),
-            Parameter::new(phi_rel, "J", Source::Assumed, None),
-            Parameter::new(alpha, "1/J", Source::Assumed, None),
+            Parameter::assumed(n, "1"),
+            Parameter::assumed(phi_rel, "J"),
+            Parameter::assumed(alpha, "1/J"),
         )
         .unwrap();
         c.current(v).unwrap() / v / g0()
@@ -275,7 +275,7 @@ fn qpc_edge_cases() {
 
 #[test]
 fn qpc_parameters_are_validated() {
-    let p = |v, u| Parameter::new(v, u, Source::Assumed, None);
+    let p = Parameter::assumed;
     let ok = QuantumPointContact::new(p(1.0, "1"), p(0.0, "J"), p(1e20, "1/J")).unwrap();
     assert!(ok.modes().is_assumed() && ok.phi_rel().is_assumed() && ok.alpha().is_assumed());
     assert!(matches!(
@@ -304,7 +304,7 @@ fn qpc_parameters_are_validated() {
 #[test]
 fn qpc_branch_selector_at_the_cutoff() {
     for &g_c in &[0.5, 1.0, 3.7] {
-        let cut = BranchThreshold::new(Parameter::new(g_c, "1", Source::Assumed, None)).unwrap();
+        let cut = BranchThreshold::new(Parameter::assumed(g_c, "1")).unwrap();
         assert!(cut.g_c().is_assumed());
         let threshold = cut.conductance();
         assert!((threshold / (g_c * g0()) - 1.0).abs() < 1e-15);
@@ -323,12 +323,12 @@ fn qpc_branch_selector_at_the_cutoff() {
     }
     for bad in [0.0, -1.0] {
         assert!(matches!(
-            BranchThreshold::new(Parameter::new(bad, "1", Source::Assumed, None)),
+            BranchThreshold::new(Parameter::assumed(bad, "1")),
             Err(QpcError::InvalidCutoff(_))
         ));
     }
     assert!(matches!(
-        BranchThreshold::new(Parameter::new(1.0, "S", Source::Assumed, None)),
+        BranchThreshold::new(Parameter::assumed(1.0, "S")),
         Err(QpcError::WrongUnit(UnitMismatch { name: "g_c", .. }))
     ));
 }

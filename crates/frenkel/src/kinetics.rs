@@ -817,7 +817,6 @@ impl std::error::Error for InvalidParameter {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parameter::Source;
 
     // A stub power law in the local field: rate = λ_ref (E / E_ref)^n. Not a
     // physics model; every constant is assumed. It reads no current density,
@@ -834,15 +833,15 @@ mod tests {
                 params: [
                     NamedParameter {
                         name: "lambda_ref",
-                        parameter: Parameter::new(2.0, "1/s", Source::Assumed, None),
+                        parameter: Parameter::assumed(2.0, "1/s"),
                     },
                     NamedParameter {
                         name: "E_ref",
-                        parameter: Parameter::new(1.0e9, "V/m", Source::Assumed, None),
+                        parameter: Parameter::assumed(1.0e9, "V/m"),
                     },
                     NamedParameter {
                         name: "n",
-                        parameter: Parameter::new(3.0, "1", Source::Assumed, None),
+                        parameter: Parameter::assumed(3.0, "1"),
                     },
                 ],
             }

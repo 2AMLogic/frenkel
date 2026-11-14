@@ -28,7 +28,7 @@ use frenkel::testing::lattice_with;
 
 fn main() {
     let q = ELEMENTARY_CHARGE.value();
-    let p = |v, u| Parameter::new(v, u, Source::Assumed, None);
+    let p = Parameter::assumed;
     let layer = |eps, phi_ev, m| {
         ConductionLayer::from_ev(
             Layer::new(2e-9, eps),

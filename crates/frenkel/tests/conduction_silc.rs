@@ -49,9 +49,9 @@ fn profile(layers: &[L4], v: f64) -> PotentialProfile {
 
 fn tat(depth_ev: f64) -> TrapAssistedTunnelling {
     TrapAssistedTunnelling::new(
-        Parameter::new(depth_ev * Q, "J", Source::Assumed, None),
-        Parameter::new(NU0, "1/s", Source::Assumed, None),
-        Parameter::new(A0, "m", Source::Assumed, None),
+        Parameter::assumed(depth_ev * Q, "J"),
+        Parameter::assumed(NU0, "1/s"),
+        Parameter::assumed(A0, "m"),
     )
     .unwrap()
 }
@@ -322,9 +322,9 @@ fn sample_currents(
 fn silc_mean_leakage_is_linear_in_defect_count_and_thread_independent() {
     // 10 x 10 x 5 cells of 1 nm: 500 cells; k = 5, 10, 20 is small against it.
     let lattice = Lattice::from_parameters(
-        Parameter::new(A0, "m", Source::Assumed, None),
-        Parameter::new(100e-18, "m^2", Source::Assumed, None),
-        Parameter::new(5e-9, "m", Source::Assumed, None),
+        Parameter::assumed(A0, "m"),
+        Parameter::assumed(100e-18, "m^2"),
+        Parameter::assumed(5e-9, "m"),
     )
     .unwrap();
     let nz = lattice.layers();
@@ -473,10 +473,10 @@ fn silc_edge_cases() {
 
 #[test]
 fn silc_parameters_are_validated() {
-    let ok_e = Parameter::new(Q, "J", Source::Assumed, None);
-    let ok_f = Parameter::new(NU0, "1/s", Source::Assumed, None);
-    let ok_a = Parameter::new(A0, "m", Source::Assumed, None);
-    let ev = Parameter::new(1.0, "eV", Source::Assumed, None);
+    let ok_e = Parameter::assumed(Q, "J");
+    let ok_f = Parameter::assumed(NU0, "1/s");
+    let ok_a = Parameter::assumed(A0, "m");
+    let ev = Parameter::assumed(1.0, "eV");
     assert_eq!(
         TrapAssistedTunnelling::new(ev, ok_f, ok_a),
         Err(ConductionError::WrongUnit(UnitMismatch {
@@ -486,7 +486,7 @@ fn silc_parameters_are_validated() {
         }))
     );
     for bad in [0.0, -1.0] {
-        let e = Parameter::new(bad, "J", Source::Assumed, None);
+        let e = Parameter::assumed(bad, "J");
         assert!(matches!(
             TrapAssistedTunnelling::new(e, ok_f, ok_a),
             Err(ConductionError::InvalidParameter {
@@ -494,7 +494,7 @@ fn silc_parameters_are_validated() {
                 ..
             })
         ));
-        let f = Parameter::new(bad, "1/s", Source::Assumed, None);
+        let f = Parameter::assumed(bad, "1/s");
         assert!(matches!(
             TrapAssistedTunnelling::new(ok_e, f, ok_a),
             Err(ConductionError::InvalidParameter {
@@ -502,7 +502,7 @@ fn silc_parameters_are_validated() {
                 ..
             })
         ));
-        let a = Parameter::new(bad, "m", Source::Assumed, None);
+        let a = Parameter::assumed(bad, "m");
         assert!(matches!(
             TrapAssistedTunnelling::new(ok_e, ok_f, a),
             Err(ConductionError::InvalidParameter {

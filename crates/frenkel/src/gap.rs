@@ -50,7 +50,7 @@ use crate::integrator::{
 };
 use crate::kinetics::{Drive, GenerationRate};
 use crate::lattice::{Lattice, LatticeError, NeighbourRule, INTEGER_TOLERANCE};
-use crate::parameter::{Parameter, Source};
+use crate::parameter::Parameter;
 use crate::rng::{mix64, run_samples, standard_normal, stream, TooManySamples};
 use crate::stack::layer_seed;
 
@@ -276,16 +276,12 @@ fn cells_of(x: f64) -> u32 {
     }
 }
 
-fn assumed(v: f64, unit: &'static str) -> Parameter {
-    Parameter::new(v, unit, Source::Assumed, None)
-}
-
 /// The tile lattice for `thickness` (m) of spacing.
 fn mean_lattice(a0: f64, side: f64, thickness: f64) -> Result<Lattice, LatticeError> {
     Lattice::from_parameters(
-        assumed(a0, "m"),
-        assumed(side * side, "m^2"),
-        assumed(thickness, "m"),
+        Parameter::assumed(a0, "m"),
+        Parameter::assumed(side * side, "m^2"),
+        Parameter::assumed(thickness, "m"),
     )
 }
 

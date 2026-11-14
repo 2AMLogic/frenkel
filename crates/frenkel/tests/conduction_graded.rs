@@ -23,8 +23,8 @@ const T: f64 = 300.0;
 
 fn dt() -> DirectTunnelling {
     DirectTunnelling::new(
-        Parameter::new(5.0 * Q, "J", Source::Assumed, None),
-        Parameter::new(M0, "kg", Source::Assumed, None),
+        Parameter::assumed(5.0 * Q, "J"),
+        Parameter::assumed(M0, "kg"),
     )
     .unwrap()
     .with_quadrature(DtQuadrature {
@@ -192,9 +192,9 @@ fn crested_barriers_steepen_in_order() {
 #[ignore = "prints the numbers of docs/reports/m4-graded-barriers.md"]
 fn print_report() {
     let tat = TrapAssistedTunnelling::new(
-        Parameter::new(1.0 * Q, "J", Source::Assumed, None),
-        Parameter::new(1e13, "1/s", Source::Assumed, None),
-        Parameter::new(1e-9, "m", Source::Assumed, None),
+        Parameter::assumed(1.0 * Q, "J"),
+        Parameter::assumed(1e13, "1/s"),
+        Parameter::assumed(1e-9, "m"),
     )
     .unwrap();
     for (name, s) in four_stacks() {
@@ -314,8 +314,8 @@ fn print_casperson_rebuild() {
 /// parameter the Casperson report names as untested (#458).
 fn dt_with_fermi(ef_ev: f64) -> DirectTunnelling {
     DirectTunnelling::new(
-        Parameter::new(ef_ev * Q, "J", Source::Assumed, None),
-        Parameter::new(M0, "kg", Source::Assumed, None),
+        Parameter::assumed(ef_ev * Q, "J"),
+        Parameter::assumed(M0, "kg"),
     )
     .unwrap()
     .with_quadrature(DtQuadrature {

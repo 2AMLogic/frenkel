@@ -465,8 +465,8 @@ mod tests {
     fn power_law_inputs(sigma_n: Option<f64>) -> Vec<Input> {
         vec![
             Input::new("n", Parameter::new(44.0, "1", SRC, sigma_n)),
-            Input::new("V1", Parameter::new(V1, "V", Source::Assumed, None)).log_scale(),
-            Input::new("V2", Parameter::new(V2, "V", Source::Assumed, None)).log_scale(),
+            Input::new("V1", Parameter::assumed(V1, "V")).log_scale(),
+            Input::new("V2", Parameter::assumed(V2, "V")).log_scale(),
         ]
     }
 
