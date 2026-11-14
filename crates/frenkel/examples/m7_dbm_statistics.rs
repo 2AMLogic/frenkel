@@ -109,6 +109,11 @@ fn merge(args: &[String]) {
         })
         .collect();
     let (case, records) = merge_shards(shards).expect("merge the shards");
+    assert_eq!(
+        case, RADIAL_RESOLVE,
+        "merge reduces the discriminating case through SIZE_FULL's windows; \
+         these shards are of another case"
+    );
     eprintln!(
         "merged {} shard(s) into {} runs of seed {}",
         files.len(),

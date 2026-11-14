@@ -408,8 +408,12 @@ const RADIAL_SPLIT: RadialCase = RadialCase {
 /// and simply concatenated the files in the order given.
 const SPLIT: [(u32, u64); 3] = [(0, 2), (2, 3), (5, 4)];
 
-/// The shard length of the live campaign (`scripts/m7-dimension-shard.sh`):
-/// 1300 runs in 8 shards is 4 of 163 and 4 of 162.
+/// The shard length the `#[ignore]`d regeneration below uses: 1300 runs in
+/// seven of 163 and a last of 159. The live campaign split the same 1300 into
+/// four of 163 and four of 162 (`docs/reports/m7-dbm-statistics.md`, section
+/// 3.3). Deliberately a *different* split: the reduction may not depend on it,
+/// which is what `merged_shards_reduce_exactly_as_one_contiguous_ensemble`
+/// proves on a case small enough to check on every `cargo test`.
 const RESOLVE_SHARD: u64 = 163;
 
 const fn win(n_min: u32, n_max: u32, points: u32) -> GyrationWindow {
