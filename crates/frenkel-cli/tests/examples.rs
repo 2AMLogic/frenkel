@@ -13,6 +13,7 @@ use frenkel::stack::{self, Stack, StackLayer};
 use frenkel::stats::weibull;
 use frenkel::stress::{ConstantVoltage, PulsedStress};
 use frenkel::testing::{assert_identical_across_threads, on_threads, DEFAULT_THREAD_COUNTS};
+use frenkel_cli::output::ReportedParameter;
 use frenkel_cli::run::{run_text, write_report};
 use frenkel_cli::CliError;
 
@@ -211,6 +212,47 @@ fn low_tail_splitting_example_matches_the_library() {
         (s.probability.to_bits(), s.interval_95.upper.to_bits())
     });
     assert_eq!(bits.0, lt.probability.to_bits());
+}
+
+/// Issue #549: the `lattice.*` provenance rows survive an inert `[circuit]`.
+///
+/// `[lattice]` was built, and its parameters reported, at four call sites in
+/// `run::execute`, each with its own hand-written "report once" guard. The
+/// splitting branch suppressed its report whenever a `[circuit]` *section*
+/// existed, while the circuit branch reported only when the circuit was
+/// *active* (`CircuitSection::is_active`: `series_resistance` or
+/// `compliance_current`). An inactive `[circuit]` fell through both and
+/// emptied the `parameters` array, which `docs/data-provenance.md` makes a
+/// first-class output.
+#[test]
+fn an_inert_circuit_keeps_the_lattice_parameters() {
+    let text = example("low_tail_splitting.toml").replace("20000", "500");
+    // `voltage` alone leaves the circuit inactive: no spot is grown, so the
+    // run computes exactly what it does without the section.
+    let with_circuit = format!("{text}\n[circuit]\nvoltage = 5.0\n");
+
+    let lattice_rows = |text: &str| -> Vec<ReportedParameter> {
+        run_text(text)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .summary
+            .parameters
+            .into_iter()
+            .filter(|p| p.name.starts_with("lattice."))
+            .collect()
+    };
+    let plain = lattice_rows(&text);
+    let inert = lattice_rows(&with_circuit);
+
+    assert_eq!(
+        plain.iter().map(|p| p.name.as_str()).collect::<Vec<&str>>(),
+        ["lattice.a0", "lattice.area", "lattice.thickness"],
+        "the example itself must report the lattice"
+    );
+    assert_eq!(
+        inert, plain,
+        "an inactive [circuit] changes no physics and must not drop the \
+         lattice provenance rows"
+    );
 }
 
 #[test]
