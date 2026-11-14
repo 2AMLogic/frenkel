@@ -62,7 +62,6 @@ open work, so where it and this table disagree, the tracker wins.
 | Item | Done when | Issue |
 |---|---|---|
 | M7: 1000-cell DBM ensemble of about 1300 runs | `reports/m7-dbm-statistics.md` gives `D_inf` with its error and says whether 1.712 and 1.752 are told apart at 2 sigma; bit-identical on 1, 2 and 8 threads first | #196 (in progress; dedicated instance per the 2026-11-13 ruling on the issue) |
-| M10 clause (d): streaming Weibull quantiles | a sketch in `stats` agrees with an exact sort within its stated bound, bit-identical on 1, 2 and 8 threads, and the M10 status names clause (d) | #551 |
 | M6: `frenkel.validate` in the Python binding | Python returns the same report as `frenkel-cli validate`, byte for byte in JSON | #552 |
 
 ### Next
@@ -86,7 +85,8 @@ open work, so where it and this table disagree, the tracker wins.
   [`validation/polarity-stack-data.md`](validation/polarity-stack-data.md)) —
   so this is now an ordinary documentation pass with nothing left to wait on.
 - **Streaming quantiles in the CLI output** for runs too large to keep every
-  sample, once the sketch (#551) is in.
+  sample. The sketch is in (`stats::streaming_quantile`), so nothing is left to
+  wait on; what remains is carrying it through to the CLI output.
 
 ### Later
 
