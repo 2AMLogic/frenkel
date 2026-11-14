@@ -280,12 +280,18 @@ fn casperson_polarity_ratios_are_not_reproduced() {
 // Repeat of the Casperson comparison under the two open explanations (#460).
 //
 // (a) Slope convention. `V_fb = (at_origin - at_far_end) / q` is the
-//     flat-band shift of `ElectrodeOffsets`, so the bias that acts on the
-//     stack is `V_eff = V + V_fb` (the built-in potential energy of
-//     `PotentialProfile` has the form of an applied bias of `V_fb`). The
-//     "corrected" slope is fitted against `V_eff` over the same 5.5 to 8.8 V
-//     window, i.e. each point is solved at `V = V_eff - V_fb`; the "applied"
-//     slope is the one of the test above (fitted against `V`).
+//     flat-band shift of `ElectrodeOffsets`. `PotentialProfile::build` adds
+//     the built-in part as a separate uncharged solve at `-V_fb`
+//     (`rise_bi / q` with `rise_bi = at_far_end - at_origin` and no interface
+//     steps), and the applied part is the uncharged solve at `V`; both are
+//     linear in the voltage and add, so the bias that acts on the stack is
+//     `V_eff = V - V_fb`. The "corrected" slope is fitted against `V_eff`
+//     over the same 5.5 to 8.8 V window, i.e. each point is solved at
+//     `V = V_eff + V_fb`; the "applied" slope is the one of the test above
+//     (fitted against `V`). The sum is pinned by
+//     `electrode_offsets_set_the_interface_barriers_and_keep_the_fermi_levels`
+//     (`crates/frenkel/tests/conduction_stack.rs`), which has `V_fb = -0.5 V`
+//     at `V = 1 V` and asserts a rise of `q(V - V_fb)` = 1.5 eV.
 // (b) Where the asymmetry sits. Electrode offsets are zero and the Al2O3
 //     layer is split into two halves of equal thickness whose barriers differ:
 //     the half at the Al gate (`z = 0`) is `2.8 + d / 2` eV and the other
@@ -298,9 +304,10 @@ fn casperson_polarity_ratios_are_not_reproduced() {
 // ---------------------------------------------------------------------------
 
 /// Slope of `-ln(I / V_eff^2)` against `1 / |V_eff|` between `|V_eff|` of `v1`
-/// and `v2`, the stack being driven at `V = V_eff - v_fb`.
+/// and `v2`, the stack being driven at `V = V_eff + v_fb`, so that the bias
+/// acting on the stack (`V - V_fb`, see above) is `V_eff`.
 fn fn_slope_eff(iv: &StackIv, v_fb: f64, v1: f64, v2: f64) -> f64 {
-    let y = |v_eff: f64| (current(iv, v_eff - v_fb) / (v_eff * v_eff)).abs().ln();
+    let y = |v_eff: f64| (current(iv, v_eff + v_fb) / (v_eff * v_eff)).abs().ln();
     -(y(v2) - y(v1)) / (1.0 / v2.abs() - 1.0 / v1.abs())
 }
 
@@ -320,12 +327,13 @@ fn split_al2o3(nm: f64, outer: (f64, f64), d: f64) -> Vec<ConductionLayer> {
     ]
 }
 
-/// The 2x2 result, as measured (see the validation note), pinned: the
-/// electrode offsets give a ratio below 1 under either convention, and the
-/// corrected-bias convention is further from the thesis than the applied one;
-/// the in-layer asymmetry gives the published direction (above 1) but a ratio
-/// of 1.08 to 1.25, far below the published 5.2 and 5.4. If this fails, update
-/// the note rather than loosening the bounds.
+/// The 2x2 result, as measured (see the validation note), pinned: with the
+/// electrode offsets the applied-bias convention gives a ratio below 1 (the
+/// wrong direction) while the flat-band-corrected one gives 1.08 to 1.66, the
+/// published direction; the in-layer asymmetry also gives the published
+/// direction with a ratio of 1.08 to 1.25. Neither reaches the published 5.2
+/// and 5.4, so both corrected ratios are bounded below half of it. If this
+/// fails, update the note rather than loosening the bounds.
 #[test]
 fn casperson_ratios_under_convention_and_asymmetry_placement() {
     let stacks = [
@@ -351,7 +359,10 @@ fn casperson_ratios_under_convention_and_asymmetry_placement() {
             for r in [applied, corrected, in_layer] {
                 assert!(r.is_finite() && r > 0.0, "{name} {x} eV: {r}");
             }
-            assert!(corrected < applied && applied < 1.0, "{name} {x} eV");
+            assert!(
+                applied < 1.0 && corrected > 1.0 && corrected < 0.5 * published,
+                "{name} {x} eV: applied {applied}, corrected {corrected}, published {published}"
+            );
             assert!(
                 in_layer > 1.0 && in_layer < 0.5 * published,
                 "{name} {x} eV: in-layer {in_layer}, published {published}"
