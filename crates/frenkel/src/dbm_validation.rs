@@ -1344,9 +1344,9 @@ impl Discrimination {
                  a resolved error"
             }
             Self::Inconclusive => {
-                "neither is excluded: the ensemble does not tell 1.712 from 1.752"
+                "neither is excluded, so the ensemble does not tell 1.712 from 1.752"
             }
-            Self::Neither => "both are excluded: D_inf agrees with neither value",
+            Self::Neither => "both are excluded, so D_inf agrees with neither value",
         }
     }
 }
@@ -1480,15 +1480,17 @@ pub fn render_resolve(result: &RadialResult, a: &SizeAnalysis) -> String {
     };
     writeln!(
         s,
-        "**Discrimination at 2 sigma.** {D_DLA} +- {D_DLA_UNCERTAINTY} (2-D DLA, \
-         Somfai et al. 2003): |D_inf - {D_DLA}| = {:.3}, bound 2 sqrt(SE^2 + \
-         sigma^2) = {:.3}: {}. {D_EFFECTIVE_LATTICE} +- \
-         {D_EFFECTIVE_LATTICE_UNCERTAINTY} (the lattice model's full-window \
-         effective value at 50 to 1000 cells, section 3): |D_inf - \
-         {D_EFFECTIVE_LATTICE}| = {:.3}, bound {:.3}: {}. Verdict: {}.\n",
+        "**Discrimination at 2 sigma.** {D_DLA} +- {:.3} (2-D DLA, Somfai et al. \
+         2003): |D_inf - {D_DLA}| = {:.3}, bound 2 sqrt(SE^2 + sigma^2) = \
+         {:.3}: {}. {D_EFFECTIVE_LATTICE} +- {:.3} (the lattice model's \
+         full-window effective value at 50 to 1000 cells, section 3): \
+         |D_inf - {D_EFFECTIVE_LATTICE}| = {:.3}, bound {:.3}: {}. \
+         Verdict: {}.\n",
+        D_DLA_UNCERTAINTY,
         t.dla.0,
         t.dla.1,
         say(t.dla),
+        D_EFFECTIVE_LATTICE_UNCERTAINTY,
         t.effective.0,
         t.effective.1,
         say(t.effective),
