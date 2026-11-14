@@ -652,7 +652,7 @@ Running at the design size, with determinism kept.
 - The faster per-sample solve deferred in `m2-kinetics.md` §5.4
   (incremental Γ or a Newton step).
 - Streaming Weibull quantiles for runs too large to keep every sample
-  (Karnin, Lang and Liberty 2016, open; Dunning 2021, open).
+  (Karnin, Lang and Liberty 2016, [read], open; Dunning 2021, open).
 
 **Done when:** (a) a full occupation sweep scales near-linearly from 1e5
 to 5e7 cells (log–log slope 1.00 ± 0.05) and its peak memory stays within
@@ -695,7 +695,22 @@ from 1e3 to 1e6 cells, within `log K` and within 20 % of its cost at
 times the 1e3 cost with the operation count flat, so the 20 % clause
 fails there on memory latency, most of it the detector's
 ([`reports/m10-baseline.md`](reports/m10-baseline.md), "Binned
-selection"; another host). It is not the default. Peak memory
+selection"; another host). It is not the default. Clause (d) holds
+(#551): `stats::streaming_quantile` is the deterministic compactor hierarchy
+of Karnin, Lang and Liberty 2016 ([read]; the scheme of its section 1.2,
+which it attributes to Manku, Rajagopalan and Lindsay), whose worst-case
+rank error `n (⌊log₂(n/k)⌋ + 1) / k` holds for every stream rather than with
+probability 1 − δ, which is why the paper's own randomized hierarchy
+(Theorem 1) was not built — clause (d) asserts a bound, and a probabilistic
+one cannot be asserted. At capacity `k` = 1024 on 1e6 Weibull draws the
+sketch retains 3136 `f64`s in 11 levels, its realised bound is 8976 ranks
+(0.90 % of `n`, against the 9766 the closed form allows), and the largest
+rank error measured against an exact sort through `compliance::quantile` at
+eleven probability levels is 953 ranks for a rank query and 1014 for a
+quantile query. Answers are bit-identical on 1, 2 and 8 threads when the
+shard count is a caller constant; the guarantee is on rank, not value, so
+the value difference is reported and not asserted (0.2 % at the median,
+44 % at `p` = 1, where the sample maximum is not retained). Peak memory
 is 2 to 3 times the design note's estimate (#239). Nothing is optimised
 yet.
 
@@ -879,10 +894,19 @@ entry can become [read].
   networks," *J. Chem. Phys.* 128, 205101 (2008). doi:10.1063/1.2919546.
 - Z. Karnin, K. Lang and E. Liberty, "Optimal quantile approximation in
   streams," FOCS 2016, 71. doi:10.1109/FOCS.2016.17. Open
-  (arXiv 1603.05346).
+  (arXiv 1603.05346). [read] (issue #551), arXiv v2 of 5 Apr 2016: section
+  1.2 (the deterministic compactor scheme it attributes to Manku,
+  Rajagopalan and Lindsay, and its `n log(n/k)/k` rank error), section 2
+  (the compactor, and the claim that one compaction of a weight-`w`
+  compactor moves any rank by at most `w`), and Theorems 1 to 6 with
+  Eqs. (3) and (4). The PDF is not in the tree. The implementation takes the
+  deterministic scheme and its bound, not the randomized hierarchy of
+  Theorem 1, whose `εn` holds only with probability 1 − δ.
 - T. Dunning, "The t-digest: efficient estimates of distributions,"
   *Software Impacts* 7, 100049 (2021). doi:10.1016/j.simpa.2020.100049.
-  Open.
+  Open. Not read. Issue #551 read Karnin, Lang and Liberty first, found the
+  stated bound M10 clause (d) needs, and stopped there, so nothing here is
+  a claim about t-digest's accuracy guarantee either way.
 - J. F. Lawless, *Statistical Models and Methods for Lifetime Data*, 2nd
   ed., Wiley (2002). doi:10.1002/9781118033005.
 - M. C. Kennedy and A. O'Hagan, "Bayesian calibration of computer models,"
