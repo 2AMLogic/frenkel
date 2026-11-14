@@ -46,31 +46,37 @@ rewritten here.
   `Parameter::assumed` consolidation finished (#536, PR #537).
 - **What limits progress is reading, not code.** Most open clauses wait on a
   paper nobody could fetch (#289) or on a run larger than a shared worker
-  (#196, #317). The code-only queue is short; the Now list below is all of it.
+  (#317; #196's run has since been made on the Spot batch fleet, and its
+  result closed the question against the criterion rather than for it). The
+  code-only queue has emptied: **Now** is empty as of this pull request, and
+  what remains is in **Next**.
 
 ### Now
 
-Each is one pull request's worth of work and now has an issue; #196 is in
-progress, so read the issue before starting one.
+Nothing. Both items this table carried have closed issues: #196 has reported
+(see **Next** below), and #552 is closed as completed, though its pull request
+#561 is still open and awaiting merge. The next code-only item gets a row here
+when its issue is filed.
 
 Keeping the table current: the PR that closes a Now item drops its row in
 that same PR. If an item's closing PR has already merged without dropping its
 row, the next PR that edits this page drops any row whose issue is closed; no
-separate issue is filed for it. The issue tracker is the authoritative list of
-open work, so where it and this table disagree, the tracker wins.
-
-| Item | Done when | Issue |
-|---|---|---|
-| M7: 1000-cell DBM ensemble of about 1300 runs | `reports/m7-dbm-statistics.md` gives `D_inf` with its error and says whether 1.712 and 1.752 are told apart at 2 sigma; bit-identical on 1, 2 and 8 threads first | #196 (in progress; dedicated instance per the 2026-11-13 ruling on the issue) |
-| M6: `frenkel.validate` in the Python binding | Python returns the same report as `frenkel-cli validate`, byte for byte in JSON | #552 |
+separate issue is filed for it. An empty table is a legitimate state and means
+what it says — it is not a sign the page is stale. The issue tracker is the
+authoritative list of open work, so where it and this table disagree, the
+tracker wins.
 
 ### Next
 
-- **Close M7 or record the negative result**, once #196 reports. If the
-  dimension criterion of #188 holds, mark M7 done in the table; if not, the
-  milestone text says so and #64 is closed against the written result. #64 and
-  item 4 of #190 (one release run of the ignored `dbm_stats` report tests)
-  ride the same instance.
+- **M7's negative result is recorded** (#196, 2026-11-14): the 1300-run
+  ensemble gives `D_inf = 1.740 ± 0.008`, which **excludes** 1.712 at the
+  criterion's bound and supports the full-window effective 1.752
+  (`reports/m7-dbm-statistics.md` section 3.3). The dimension criterion of
+  #188 does not hold, so M7 is **not** marked done; what is left of M7 is to
+  close #64 against that written result and to decide whether the unexplained
+  equal-size excess is worth another issue. Item 4 of #190 (one release run of
+  the ignored `dbm_stats` report tests) no longer waits on this run: the
+  `radial-resolve` block is the output of a real release-build ensemble.
 - **Wall-time cost of the adaptive direct-tunnelling window** (#524), once
   PR #522 lands.
 - **Tagged release** (#318): PR #326 is approved and conflicts with `main`;
@@ -141,7 +147,7 @@ open work, so where it and this table disagree, the tracker wins.
 
 ## Status at a glance
 
-Audited against main on 2026-11-08, after the first M6–M11 slices; the M6, M7 and M10 rows were corrected on 2026-11-14 (Python sweep binding landed, #196 ruled and in progress, #317 ruled, clause (d) named). "Partly" means the code is in place
+Audited against main on 2026-11-08, after the first M6–M11 slices; the M6, M7 and M10 rows were corrected on 2026-11-14 (Python sweep binding landed, #196 run and reported, #317 ruled, clause (d) named). "Partly" means the code is in place
 and a named clause of the done-when is still open; the status line under
 each milestone says which.
 
@@ -154,7 +160,7 @@ each milestone says which.
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
 | M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
 | M6 Interfaces and release | partly | CLI v1 in (#211, #216), with the M8/M9 sections (#241); sweep driver with manifests, resume and replay (#364); Python bindings in (#281, sweep #370; wheels not yet); the validation report carries the M8–M11 rows; the user guide is in ([`usage.md`](usage.md), #554); release workflow open (#318, PR #326 approved and held) |
-| M7 DBM growth | partly | Fractal dimension not discriminated; the larger run is ruled and in progress (#196) |
+| M7 DBM growth | partly | Fractal dimension **discriminated and the criterion fails**: `D_inf = 1.740 ± 0.008` at 1300 runs excludes 1.712 and supports 1.752 (#196, report section 3.3); the equal-size excess is unexplained |
 | M8 Stacks and materials | **done** | Clauses (a) (#212), (b) (#283) and (c) (#240, qualitative) hold |
 | M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); clause (c) open by operator ruling until Rosenbaum 1993 and Nafría 1996 are read (#289); recovery alone shortens lifetime and bipolar is shorter under McPherson 2023 Eq. (11) as printed (#259); stress schedules gain repeats, per-segment temperature and failure by segment (#341, `docs/design/m9-schedule.md`) |
 | M10 Scale and performance | partly | Baseline measured (#214); operator ruling 2026-11-08 keeps clause (a) at 1.00 ± 0.05, the proposed restatement is not accepted, follow-up #317; sparse neighbour prefetch landed in the library for lattices of 4e6 cells or more (#334, `branches` dependency): whole-sample slope 1e5 to 4.7e7 cells 1.123 and 1.145 against 1.180 and 1.196 before, no size slower, clause (a) still open; state-dependent per-cell hazards O(K) per event by default; composition–rejection over static temperature bins decided (`docs/design/m10-events.md`, #238) and built as an opt-in (#243): within 20 % of its 1e3 cost to 1e6 cells, 1.8–2.0× at 1e7; memory 2–3× estimate (#239); clause (d), streaming quantiles, not built; ruling 2026-11-09 on #317: measure on a dedicated instance before more tuning |
@@ -448,27 +454,40 @@ is not compared with it directly. Instead:
   section 3.1). The asymptotic dimension is the quantity "the published
   fractal dimension" names.
 
-**Result.** `D_inf = 1.723 ± 0.046` is consistent with 1.712 within its
-uncertainty. That uncertainty is too large to tell 1.712 from 1.752, so
-**agreement is not demonstrated**. The value also depends on fixing `x` at
-DLA's 0.33; with `x` free it is undetermined. The effective dimension 1.752
-stands 0.04 above the matched off-lattice expectation 1.713, a 4-standard-error
-excess at equal size. It is real and specific to the lattice model at these
-sizes; the fit window, the rim and the lattice anisotropy are not its cause,
-and the gap itself is unexplained. **M7 stays open pending #196.**
+**Result.** At 64 runs `D_inf = 1.723 ± 0.046` was consistent with 1.712, but
+too imprecise to tell 1.712 from 1.752, so agreement was not demonstrated.
+The 1300-run ensemble of #196 settles it: `D_inf = 1.740 ± 0.008`
+(report section 3.3). That is 0.028 from 1.712 against a bound of 0.017, so
+**1.712 is excluded**, and 0.012 from the full-window effective 1.752 ± 0.010
+against a bound of 0.026, so **1.752 is supported**. The **dimension criterion
+fails, at a resolved error** — a result, not a missing measurement. The value
+still depends on fixing `x` at DLA's 0.33; with `x` free it stays undetermined
+even at 1300 runs. The effective dimension at equal size stands about 0.04
+above the matched off-lattice expectation 1.713, and that excess survives the
+twentyfold ensemble: the fit window, the rim and the lattice anisotropy are not
+its cause, and the gap itself is still unexplained. **M7 stays open on that
+negative result, not on a missing run.**
 
-**Limit of the check.** At 64 runs the extrapolation cannot tell 1.712
-from 1.752, so it shows consistency, not agreement to the reference's
-precision. A test that could tell them apart needs about 20 times the
-runs. #192 did the cheap steps: no read square-lattice source gives `D` at
-these sizes, and a bond-counting growth weight screened on 32 runs of 100
-cells does not move the model towards DLA (report section 3.2). The 20-fold
-run needs an operator-approved compute budget and is #196; M7 waits on it.
+**Limit of the check.** The 20-fold run has been made (#196, 2026-11-14), so
+the limit is no longer the error. What the check shows is an **effective**
+`D_inf` of this lattice model, extrapolated from 25-to-1000-cell sub-windows at
+a correction exponent fixed to DLA's 0.33; it is not a measurement of the
+asymptotic dimension of lattice DBM, and it does not contradict the
+reference's own off-lattice measurement. #192 had already closed the cheap
+alternatives: no read square-lattice source gives `D` at these sizes, and a
+bond-counting growth weight screened on 32 runs of 100 cells does not move the
+model towards DLA (report section 3.2). What remains open is **why** the
+lattice model sits above DLA at these sizes, which this run measures and does
+not explain. Two distinct excesses are quoted above, both real: the
+extrapolated `D_inf` − `D_DLA` = 1.740 − 1.712 = 0.028, and the equal-size
+**effective** dimension's excess of about 0.04 over the matched off-lattice
+expectation 1.713.
 
-**Status (issue #188): open.** The three-conductor sweep meets its
-criterion. The dimension criterion is restated but not shown to hold, so M7
-stays open until #196 resolves it. The floating third conductor runs
-since #365 (below).
+**Status (issue #188): open, with the dimension clause resolved against the
+criterion.** The three-conductor sweep meets its criterion. The dimension
+criterion is restated, measured at a resolved error by #196, and **does not
+hold** (`D_inf = 1.740 ± 0.008` excludes 1.712), so M7 stays open on that
+result. The floating third conductor runs since #365 (below).
 
 **Status (issue #355): three-conductor landing.** The three-conductor clause
 now has landing statistics on the DBM model with a third conductor at a fixed
@@ -482,7 +501,7 @@ the geometries swept, and the leading-order estimate of the design note
 too flat). A film/surrounding permittivity contrast is not expressible (one
 stencil). The floating third conductor (issue #365) runs
 through the same sweep, with the zero-net-charge constraint added to
-`numerics::stencil` (`solve_floating`); the percolation model is #368. M7 itself stays open (#196).
+`numerics::stencil` (`solve_floating`); the percolation model is #368. M7 itself stays open on the dimension result of #196 (report section 3.3).
 
 ## M8 — Gate stacks and materials
 
