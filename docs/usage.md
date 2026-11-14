@@ -242,7 +242,7 @@ exist.
 
 ## Python
 
-The Python bindings expose the same two entry points over the same input
+The Python bindings expose the same three entry points over the same input
 format. They are built from source with
 [maturin](https://www.maturin.rs/); there is no wheel on PyPI yet.
 
@@ -256,7 +256,7 @@ That builds the extension module and installs it into the active virtual
 environment as `frenkel` (`requires-python = ">=3.9"`). Details are in
 [`../crates/frenkel-py/README.md`](../crates/frenkel-py/README.md).
 
-Two functions are registered:
+Three functions are registered:
 
 ```python
 frenkel.run(input, threads=None)
@@ -264,6 +264,9 @@ frenkel.run(input, threads=None)
 
 frenkel.sweep(spec=None, out_dir=None, threads=None, from_manifest=None)
 # -> (table, manifest)
+
+frenkel.validate(format="markdown", threads=None)
+# -> {"text": str, "failed": int}
 ```
 
 `run` takes either a TOML string or a dict in the same shape, and returns a
@@ -306,8 +309,21 @@ print(table["stress.voltage"], manifest["engine"]["version"])
 
 `threads` behaves as `--threads` does, and changes no result. The binding's
 contract is [`design/m6-cli.md`](design/m6-cli.md), "Python bindings".
-`frenkel.validate` does not exist yet; use `frenkel-cli validate` for the
-validation report.
+`frenkel.validate` runs the validation registry at the same CI-sized budget as
+`frenkel-cli validate` and returns `{"text": str, "failed": int}`. `format` is
+`"markdown"` or `"json"`, and `text` is byte-identical to the report the command
+line writes for the same build. **A failing check is not an exception**: the
+command line writes the report to disk before it exits non-zero, and this
+function has nowhere to write it, so the verdict comes back in the report
+instead. Treat `failed > 0` as a failing run:
+
+```python
+import frenkel
+
+r = frenkel.validate(format="json")
+if r["failed"]:
+    raise SystemExit(r["text"])
+```
 
 ## Large lattices: huge pages
 

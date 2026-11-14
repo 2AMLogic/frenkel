@@ -23,7 +23,7 @@ rewritten here.
 - **M0 and M8 are done; M1–M7 and M9–M11 are partly done**, each with a named
   open clause (table below). Three crates: `frenkel` (library), `frenkel-cli`
   (`run`, `sweep`, `validate`) and `frenkel-py` (`frenkel.run`,
-  `frenkel.sweep`; #281, #370).
+  `frenkel.sweep`, `frenkel.validate`; #281, #370, #552).
 - **Landed since the 2026-11-08 audit and not yet in the milestone text
   below**: the hydrogen-release yield over the full energy range with a
   per-layer branch report (#473, #475,
@@ -159,7 +159,7 @@ each milestone says which.
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (waits on geode-fem) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
 | M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
-| M6 Interfaces and release | partly | CLI v1 in (#211, #216), with the M8/M9 sections (#241); sweep driver with manifests, resume and replay (#364); Python bindings in (#281, sweep #370; wheels not yet); the validation report carries the M8–M11 rows; the user guide is in ([`usage.md`](usage.md), #554); release workflow open (#318, PR #326 approved and held) |
+| M6 Interfaces and release | partly | CLI v1 in (#211, #216), with the M8/M9 sections (#241); sweep driver with manifests, resume and replay (#364); Python bindings in (#281, sweep #370; `frenkel.validate` in #552; wheels not yet); the validation report carries the M8–M11 rows; the user guide is in ([`usage.md`](usage.md), #554); release workflow open (#318, PR #326 approved and held) |
 | M7 DBM growth | partly | Fractal dimension **discriminated and the criterion fails**: `D_inf = 1.740 ± 0.008` at 1300 runs excludes 1.712 and supports 1.752 (#196, report section 3.3); the equal-size excess is unexplained |
 | M8 Stacks and materials | **done** | Clauses (a) (#212), (b) (#283) and (c) (#240, qualitative) hold |
 | M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); clause (c) open by operator ruling until Rosenbaum 1993 and Nafría 1996 are read (#289); recovery alone shortens lifetime and bipolar is shorter under McPherson 2023 Eq. (11) as printed (#259); stress schedules gain repeats, per-segment temperature and failure by segment (#341, `docs/design/m9-schedule.md`) |
@@ -363,8 +363,8 @@ frenkel as a tool others can run.
 - A sweep driver in the CLI (#364: `frenkel-cli sweep`): a grid of runs with
   a manifest of inputs, seeds, hashes and timings, resume, replay and a
   collected table; the Python half is #370.
-- Python bindings (#281: `crates/frenkel-py`, `frenkel.run`; wheels and
-  publishing follow).
+- Python bindings (#281: `crates/frenkel-py`, `frenkel.run`; `frenkel.sweep`
+  is #370 and `frenkel.validate` #552; wheels and publishing follow).
 - A validation suite against published measured data, each dataset with a
   provenance row, plus oracle comparisons that commit summary metrics only.
 - User documentation and a release workflow (releases are cut by the
@@ -386,12 +386,16 @@ one without bumping it.
 and writes JSON and CSV, bit-identical to the library on 1, 2 and 8
 threads ([`design/m6-cli.md`](design/m6-cli.md)), with the M8 stack Monte
 Carlo and M9 pulsed stress sections (#241, closed). Python bindings are in
-(#281; wheels and publishing not yet). The user documentation is in
-([`usage.md`](usage.md), #554): building from source with the pinned
-toolchain, `run`, `sweep` and `validate` with a runnable command each, a table
-of every input under `examples/` with the milestone it demonstrates and the
-Python bindings, kept in step with that directory by
-`crates/frenkel-cli/tests/usage_guide.rs`. Open: the release workflow (#318).
+(#281; wheels and publishing not yet): `frenkel.run`, `frenkel.sweep` (#370)
+and `frenkel.validate` (#552), which returns the report below as
+`{"text", "failed"}` byte-identical to the command line's for the same build,
+so the milestone's report is reachable without the binary. The user
+documentation is in ([`usage.md`](usage.md), #554): building from source
+with the pinned toolchain, `run`, `sweep` and `validate` with a runnable
+command each, a table of every input under `examples/` with the milestone
+it demonstrates and the Python bindings, kept in step with that directory
+by `crates/frenkel-cli/tests/usage_guide.rs`. Open: the release workflow
+(#318).
 `frenkel-cli validate` writes one Markdown or JSON validation report at a
 CI-sized budget (`frenkel::validation_report`): the M1 column-model bounds,
 the M2 rate-law comparison, the M3 edge localisation, the M4 quantum point
