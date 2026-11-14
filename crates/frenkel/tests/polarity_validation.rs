@@ -17,7 +17,9 @@ mod common;
 
 use common::{lattice, p, rel};
 use frenkel::conduction::stack::{Drive, SeriesCircuit, StackIv, StackState};
-use frenkel::conduction::{Conduction, ConductionLayer, DirectTunnelling, ElectrodeOffsets};
+use frenkel::conduction::{
+    Conduction, ConductionLayer, DirectTunnelling, DtQuadrature, ElectrodeOffsets,
+};
 use frenkel::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE};
 use frenkel::fields::Layer;
 use frenkel::kinetics::injection_energy::InjectionEnergy;
@@ -41,10 +43,27 @@ fn layer(nm: f64, eps: f64, phi: f64, m: f64) -> ConductionLayer {
     .unwrap()
 }
 
-fn stack(layers: Vec<ConductionLayer>) -> StackIv {
+/// The stack of `layers` with one [`DirectTunnelling`] mechanism whose energy
+/// window is `window_kt` (in units of `k_B T` above the cathode Fermi level).
+///
+/// The window is the quadrature cut-off of #521, not a physical parameter. It
+/// is settable here because the Casperson comparison below fits slopes from
+/// two branches driven at different acting bias, and the 40 kT truncation
+/// error grows as the acting bias falls, so it does not cancel in the ratio:
+/// #544 measured a 15 % effect on one column of one stack. Passing the window
+/// explicitly also pins the recorded numbers against a future change of
+/// `DirectTunnelling::new`'s default (#521, PR #522). See
+/// `CASPERSON_WINDOW_KT` for which columns move and by how much.
+fn stack_with_window(layers: Vec<ConductionLayer>, window_kt: f64) -> StackIv {
     let nz = layers.iter().map(|l| l.layer().thickness).sum::<f64>() / 1e-9;
     let mechanisms: Vec<Box<dyn Conduction>> = vec![Box::new(
-        DirectTunnelling::new(p(5.0 * Q, "J"), p(M0, "kg")).unwrap(),
+        DirectTunnelling::new(p(5.0 * Q, "J"), p(M0, "kg"))
+            .unwrap()
+            .with_quadrature(DtQuadrature {
+                window_kt,
+                ..DtQuadrature::default()
+            })
+            .unwrap(),
     )];
     let circuit = SeriesCircuit::new(p(0.0, "ohm"), p(0.0, "S")).unwrap();
     StackIv::new(
@@ -55,6 +74,11 @@ fn stack(layers: Vec<ConductionLayer>) -> StackIv {
         circuit,
     )
     .unwrap()
+}
+
+/// The stack of `layers` at the default energy window of [`DtQuadrature`].
+fn stack(layers: Vec<ConductionLayer>) -> StackIv {
+    stack_with_window(layers, DtQuadrature::default().window_kt)
 }
 
 const FRESH: StackState<'static> = StackState {
@@ -216,6 +240,22 @@ fn bilayer_defect_growth_under_one_polarity_is_positive_and_polarity_dependent()
 const SI3N4_STACK_RATIO: f64 = 8.9e9 / 1.7e9;
 const HFO2_STACK_RATIO: f64 = 8.1e9 / 1.5e9;
 
+/// Energy window of the #460 repeat below, in `k_B T` (#544).
+///
+/// Measured, not assumed. The default 40 is *not* converged for the HfO2
+/// stack: raising the window to 80 moves the applied-bias ratio at d = 1.6 eV
+/// by 15 % (0.769 to 0.884), because that fit drives its two branches at
+/// unequal acting bias and the low-`|V_eff|` branch reaches 3.9 V, where the
+/// 40 kT cut-off (1.03 eV at 300 K) truncates the supply below the 1.5 eV
+/// HfO2 face barrier. All 18 recorded values are identical to six significant
+/// figures at 80, 120, 240 and 480 kT, so this is converged with margin; 120
+/// is #521's converged value. The Si3N4 stack is already converged at 40.
+///
+/// `docs/validation/polarity-stack-data.md` records the comparison. Setting
+/// it here through `with_quadrature` also pins these numbers against a change
+/// to `DirectTunnelling::new`'s default window (#521, PR #522).
+const CASPERSON_WINDOW_KT: f64 = 120.0;
+
 /// Slope for injection from the electrode at `z = L` over the slope for
 /// injection from the `z = 0` electrode. The `z = 0` electrode is the Al
 /// gate; positive `V` puts it at the higher potential, so electrons come
@@ -299,8 +339,10 @@ fn casperson_polarity_ratios_are_not_reproduced() {
 //     value. The fitted 6.8 / 5.2 eV of Fig. 4.9 are not used (their
 //     polarity difference is what is being explained). With `V_fb = 0` the
 //     two conventions coincide, and only one slope is computed.
-// Inputs, windows and the pass rule are those of the test above and were
-// fixed before the run; nothing is tuned.
+// Inputs, the bias window and the pass rule are those of the test above and
+// were fixed before the run; nothing is tuned. The quadrature energy window
+// is not the one above: it is `CASPERSON_WINDOW_KT`, set because the default
+// is not converged for the HfO2 stack (#544).
 // ---------------------------------------------------------------------------
 
 /// Slope of `-ln(I / V_eff^2)` against `1 / |V_eff|` between `|V_eff|` of `v1`
@@ -329,11 +371,38 @@ fn split_al2o3(nm: f64, outer: (f64, f64), d: f64) -> Vec<ConductionLayer> {
 
 /// The 2x2 result, as measured (see the validation note), pinned: with the
 /// electrode offsets the applied-bias convention gives a ratio below 1 (the
-/// wrong direction) while the flat-band-corrected one gives 1.08 to 1.66, the
+/// wrong direction) while the flat-band-corrected one gives 1.09 to 1.66, the
 /// published direction; the in-layer asymmetry also gives the published
 /// direction with a ratio of 1.08 to 1.25. Neither reaches the published 5.2
 /// and 5.4, so both corrected ratios are bounded below half of it. If this
 /// fails, update the note rather than loosening the bounds.
+///
+/// All numbers are taken at `CASPERSON_WINDOW_KT`, not at the default window.
+///
+/// **Measured 2026-11-14 (#544).** The corrected column was suspected of
+/// carrying a 40 kT truncation artifact, because under this convention the
+/// two branches are solved at *applied* biases that differ by `2 V_fb`. It
+/// does not: against the converged window the six corrected ratios move by at
+/// most 0.32 %, so the growth with d is a property of the comparison and not
+/// of the quadrature. What distinguishes the two conventions is the acting
+/// bias `V_eff` each holds its branches at: the corrected fit keeps both at
+/// `|V_eff|` of 5.5 to 8.8 V by construction, and the measured window
+/// sensitivity of the ratio over that range is at most 0.32 %. That is a
+/// bound on the ratio, not a cancellation — in the one per-branch pair
+/// measured (HfO2, d = 1.6 eV) the two branches sit in the same window and
+/// still do not move together, the positive one (the ratio's denominator)
+/// falling 0.321 % from `2.061552e2` to `2.054935e2` and the negative one
+/// unmoved at `3.216257e2` to seven figures, so the whole of the ratio's
+/// +0.322 % is that one branch's move. The applied-bias fit is the exposed
+/// one — its branches sit at `|V_eff|` of `5.5 - d` to `8.8 - d` and
+/// `5.5 + d` to `8.8 + d` — and its HfO2 column did move, by 0.95 %, 2.83 %
+/// and 14.9 % (each referred to its 40 kT value, as in the note), all of it
+/// in the low-`|V_eff|` branch. The previously recorded HfO2 applied values
+/// 0.93 / 0.88 / 0.77 are therefore withdrawn in favour of
+/// 0.94 / 0.90 / 0.88; the Si3N4 stack is unchanged to six figures at every
+/// window tried. `casperson_polarity_ratios_are_not_reproduced` still fits
+/// against the applied bias at the *default* window and so still records the
+/// 0.77 figure; re-recording it at the converged window is #546.
 #[test]
 fn casperson_ratios_under_convention_and_asymmetry_placement() {
     let stacks = [
@@ -344,17 +413,17 @@ fn casperson_ratios_under_convention_and_asymmetry_placement() {
         for x in [0.4, 0.8, 1.6] {
             // Offsets at the electrode, both conventions.
             let layers = casperson_stack(nm, [(outer.0, outer.1), (9.0, 2.8), (outer.0, outer.1)]);
-            let iv = stack(layers).with_electrodes(
+            let iv = stack_with_window(layers, CASPERSON_WINDOW_KT).with_electrodes(
                 ElectrodeOffsets::from_ev(x, Source::Assumed, 0.0, Source::Assumed).unwrap(),
             );
             let applied = 1.0 / si_over_al_slope(&iv);
             let corrected = al_over_si_corrected(&iv, x);
             // Asymmetry inside the Al2O3 layer; no offsets, V_fb = 0.
-            let inner = stack(split_al2o3(nm, outer, x));
+            let inner = stack_with_window(split_al2o3(nm, outer, x), CASPERSON_WINDOW_KT);
             let in_layer = al_over_si_corrected(&inner, 0.0);
             println!(
-                "{name} x={x}: electrode/applied {applied:.3}, electrode/corrected \
-                 {corrected:.3}, in-layer {in_layer:.3} (published {published:.1})"
+                "{name} x={x}: electrode/applied {applied:.6}, electrode/corrected \
+                 {corrected:.6}, in-layer {in_layer:.6} (published {published:.1})"
             );
             for r in [applied, corrected, in_layer] {
                 assert!(r.is_finite() && r > 0.0, "{name} {x} eV: {r}");
