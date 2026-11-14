@@ -179,8 +179,12 @@ tuned.
 **Every number in this section is taken at a direct-tunnelling energy window
 of 120 kT** (`CASPERSON_WINDOW_KT` in the test, set through
 `DirectTunnelling::with_quadrature`), not at the `DtQuadrature::default()`
-value of 40 kT that the rest of this note uses. Finding 4 says why and gives
-the convergence evidence. The two windows differ only for the HfO2 stack's
+value of 40 kT. Finding 4 says why and gives the convergence evidence. This
+section and `## Casperson, the model` above are the only two taken at 120 kT;
+every other modelled section of this note still takes its numbers at the 40 kT
+default, through `stack()` in `polarity_validation.rs` or
+`DirectTunnelling::new` in `semiconductor_electrode.rs`, neither of which
+replaces `DtQuadrature::default()`. The two windows differ only for the HfO2 stack's
 applied-bias column; since #546 re-recorded "Casperson, the model" above at
 this same 120 kT window, the applied-bias numbers here are now identical to
 the ones there, cell for cell. A disagreement between the two would mean one
