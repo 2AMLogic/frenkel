@@ -26,10 +26,12 @@ use frenkel::dbm_stats::{
     GyrationWindow, Proportion, StatsError, Z_95,
 };
 use frenkel::dbm_validation::{
-    radial_spec, render_radial, render_rim_check, render_size, render_sweep, run_radial,
-    run_radial_with_size, run_sweep, sweep_case, three_conductor_spec, RadialCase, RadialResult,
-    SweepResult, D_DLA, FLOATING_IN_LANDING, RADIAL_CI, RADIAL_CI_MAX_SE, RADIAL_FULL, RIM_CHECK,
-    SIZE_FULL,
+    discriminate, merge_shards, parse_shard, radial_spec, reduce_radial_with_size, render_radial,
+    render_resolve, render_rim_check, render_shard, render_size, render_sweep, run_radial,
+    run_radial_with_size, run_shard, run_sweep, sweep_case, three_conductor_spec, Discrimination,
+    RadialCase, RadialResult, ShardError, ShardRecords, SizeAnalysis, SizeCase, SweepResult, D_DLA,
+    D_EFFECTIVE_LATTICE, FLOATING_IN_LANDING, RADIAL_CI, RADIAL_CI_MAX_SE, RADIAL_FULL,
+    RADIAL_RESOLVE, RIM_CHECK, SIZE_FULL,
 };
 use frenkel::testing::{
     assert_embedded_block, assert_identical_across_threads, embedded_block, DEFAULT_THREAD_COUNTS,
@@ -382,4 +384,358 @@ fn radial_full_and_size_blocks_of_the_report_are_the_library_output() {
 fn rim_check_block_of_the_report_is_the_library_output() {
     let results: Vec<RadialResult> = RIM_CHECK.iter().map(|c| run_radial(c).unwrap()).collect();
     assert_block("rim-check", &render_rim_check(&results));
+}
+
+// ---------------------------------------------------------------------------
+// Issue #196: the sharded ensemble that tells D_inf = 1.712 from 1.752.
+// ---------------------------------------------------------------------------
+
+/// A small radial case for the shard tests: the same shape as the real one,
+/// sized so a whole ensemble runs in a CI test rather than in hours.
+const RADIAL_SPLIT: RadialCase = RadialCase {
+    outer_radius: 12,
+    window: GyrationWindow {
+        n_min: 5,
+        n_max: 30,
+        points: 6,
+    },
+    seed: 196_900,
+    runs: 9,
+};
+
+/// Three **unequal** shards covering `RADIAL_SPLIT` exactly once. Unequal on
+/// purpose: an equal split would still pass if the merge ignored the headers
+/// and simply concatenated the files in the order given.
+const SPLIT: [(u32, u64); 3] = [(0, 2), (2, 3), (5, 4)];
+
+/// The shard length of the live campaign (`scripts/m7-dimension-shard.sh`):
+/// 1300 runs in 8 shards is 4 of 163 and 4 of 162.
+const RESOLVE_SHARD: u64 = 163;
+
+const fn win(n_min: u32, n_max: u32, points: u32) -> GyrationWindow {
+    GyrationWindow {
+        n_min,
+        n_max,
+        points,
+    }
+}
+
+/// The size analysis of `RADIAL_SPLIT`, shaped like `SIZE_FULL` but inside a
+/// 5-to-30-cell window.
+const SIZE_SPLIT: SizeCase = SizeCase {
+    cutoffs: &[win(5, 15, 4), win(10, 30, 4)],
+    ladder: &[win(5, 10, 4), win(7, 14, 4), win(10, 20, 4), win(15, 30, 4)],
+    harmonic_masses: &[15, 30],
+    offset_masses: &[10, 20, 30],
+};
+
+/// Runs `SPLIT` and parses the shards back.
+fn split_shards() -> Vec<ShardRecords> {
+    SPLIT
+        .iter()
+        .map(|&(first, count)| {
+            parse_shard(&run_shard(&RADIAL_SPLIT, first, count).unwrap()).unwrap()
+        })
+        .collect()
+}
+
+/// The same ensemble run in one piece, for the shards to be compared against.
+fn contiguous_split() -> Vec<DbmRecord> {
+    let spec = radial_spec(&RADIAL_SPLIT);
+    run_ensemble(&spec, RADIAL_SPLIT.seed, 0, RADIAL_SPLIT.runs).unwrap()
+}
+
+/// Records carrying only the grown cells, as `merge_shards` reconstructs them.
+fn records_from_grown(grown: &[Vec<u32>]) -> Vec<DbmRecord> {
+    grown
+        .iter()
+        .map(|g| DbmRecord {
+            stop: StopReason::StepLimit,
+            steps: g.len() as u32,
+            grown: g.clone(),
+            chosen_field: Vec::new(),
+            contacts: Vec::new(),
+            path_resistance: Vec::new(),
+            terminal_charge: Vec::new(),
+            energy: None,
+        })
+        .collect()
+}
+
+/// The claim the whole sharded campaign rests on: a set of sample sub-ranges,
+/// merged in sample order, is the same ensemble as one contiguous run — in
+/// the grown cells, and in every number the reduction prints.
+#[test]
+fn merged_shards_reduce_exactly_as_one_contiguous_ensemble() {
+    let (case, merged) = merge_shards(split_shards()).unwrap();
+    assert_eq!(case, RADIAL_SPLIT);
+    let whole = contiguous_split();
+    assert_eq!(merged.len(), whole.len());
+    assert_eq!(merged.len() as u64, RADIAL_SPLIT.runs);
+    for (m, w) in merged.iter().zip(&whole) {
+        assert_eq!(m.grown, w.grown);
+        assert_eq!(m.steps as usize, w.grown.len());
+    }
+    let from_shards = reduce_radial_with_size(&case, &SIZE_SPLIT, &merged).unwrap();
+    let from_whole = reduce_radial_with_size(&RADIAL_SPLIT, &SIZE_SPLIT, &whole).unwrap();
+    // The rendered block rounds, so it is checked byte for byte AND the
+    // numbers behind it are compared by bits: either alone could pass while
+    // the other differs.
+    assert_eq!(
+        render_resolve(&from_shards.0, &from_shards.1),
+        render_resolve(&from_whole.0, &from_whole.1)
+    );
+    let bits = |x: &(RadialResult, SizeAnalysis)| {
+        let mut v: Vec<u64> =
+            x.0.estimate
+                .nu_per_run
+                .iter()
+                .map(|f| f.to_bits())
+                .collect();
+        v.extend(
+            [
+                x.0.estimate.nu,
+                x.0.estimate.dimension,
+                x.0.estimate.dimension_standard_error,
+                x.1.fixed.dimension,
+                x.1.fixed.dimension_standard_error,
+                x.1.free.dimension,
+                x.1.seed_rms.dimension,
+                x.1.centre_rms.dimension,
+                x.1.extent,
+            ]
+            .map(f64::to_bits),
+        );
+        v
+    };
+    assert_eq!(bits(&from_shards), bits(&from_whole));
+}
+
+/// The ruling's gate: the shard-and-merge path, end to end, is bit-identical
+/// on 1, 2 and 8 threads — the records a shard writes and the block the merge
+/// prints.
+#[test]
+fn shard_and_merge_are_bit_identical_on_1_2_and_8_threads() {
+    let out = assert_identical_across_threads(&DEFAULT_THREAD_COUNTS, || {
+        let texts: Vec<String> = SPLIT
+            .iter()
+            .map(|&(first, count)| run_shard(&RADIAL_SPLIT, first, count).unwrap())
+            .collect();
+        let shards = texts.iter().map(|t| parse_shard(t).unwrap()).collect();
+        let (case, records) = merge_shards(shards).unwrap();
+        let (r, size) = reduce_radial_with_size(&case, &SIZE_SPLIT, &records).unwrap();
+        (texts, render_resolve(&r, &size))
+    });
+    assert_eq!(out.0.len(), SPLIT.len());
+    assert!(
+        out.1.contains("**Discrimination at 2 sigma.**"),
+        "{}",
+        out.1
+    );
+}
+
+/// A shard set that is not an exact cover of `0 .. runs` is refused, rather
+/// than reduced as a smaller ensemble nobody asked for.
+#[test]
+fn a_shard_cover_that_is_not_exact_is_refused() {
+    let shards = split_shards();
+    // A gap in the middle.
+    let mut gapped = shards.clone();
+    gapped.remove(1);
+    assert_eq!(merge_shards(gapped), Err(ShardError::Gap(2)));
+    // Short: the cover stops before `runs`.
+    let mut short = shards.clone();
+    short.pop();
+    assert_eq!(merge_shards(short), Err(ShardError::Gap(5)));
+    // The same shard twice.
+    let mut doubled = shards.clone();
+    doubled.push(shards[1].clone());
+    assert_eq!(merge_shards(doubled), Err(ShardError::Overlap(2)));
+    // Shards of two different cases.
+    let mut other = shards.clone();
+    other[0].case.seed += 1;
+    assert_eq!(merge_shards(other), Err(ShardError::CaseMismatch));
+    // Order does not matter, so long as the cover is exact.
+    let mut shuffled = shards.clone();
+    shuffled.reverse();
+    assert_eq!(
+        merge_shards(shuffled).unwrap().1.len() as u64,
+        RADIAL_SPLIT.runs
+    );
+}
+
+/// An empty or out-of-range sample range is refused at the shard, before any
+/// growth runs, so a mis-sharded campaign cannot burn an instance producing
+/// records that will not merge.
+#[test]
+fn an_empty_or_out_of_range_shard_is_refused() {
+    for (first, count) in [(0, 0), (0, RADIAL_SPLIT.runs + 1), (8, 2), (9, 1)] {
+        assert_eq!(
+            run_shard(&RADIAL_SPLIT, first, count),
+            Err(ShardError::Range {
+                first,
+                count,
+                runs: RADIAL_SPLIT.runs,
+            }),
+            "({first}, {count}) should be refused"
+        );
+    }
+}
+
+/// Shard records survive the round trip, and text that is not shard records
+/// is refused rather than half-read.
+#[test]
+fn shard_records_round_trip_and_bad_text_is_refused() {
+    let text = run_shard(&RADIAL_SPLIT, 2, 3).unwrap();
+    let parsed = parse_shard(&text).unwrap();
+    assert_eq!(parsed.case, RADIAL_SPLIT);
+    assert_eq!(parsed.first, 2);
+    assert_eq!(parsed.grown.len(), 3);
+    assert_eq!(
+        render_shard(&RADIAL_SPLIT, 2, &records_from_grown(&parsed.grown)).unwrap(),
+        text
+    );
+    assert_eq!(parse_shard("nonsense"), Err(ShardError::NotShardRecords));
+    assert_eq!(parse_shard(""), Err(ShardError::NotShardRecords));
+    // Truncated: the header promises three runs and one follows.
+    let truncated: String = text.lines().take(10).map(|l| format!("{l}\n")).collect();
+    assert!(matches!(parse_shard(&truncated), Err(ShardError::Line(_))));
+    // A record line out of sample order.
+    let scrambled = text.replace("\n3 ", "\n7 ");
+    assert!(matches!(parse_shard(&scrambled), Err(ShardError::Line(_))));
+    // A header that is not an integer.
+    let bad_header = text.replace("\nseed 196900\n", "\nseed many\n");
+    assert_eq!(parse_shard(&bad_header), Err(ShardError::Line(6)));
+}
+
+/// A run whose path reached the rim is an error naming its sample, not a
+/// dropped sample (report section 3).
+#[test]
+fn a_run_that_reached_the_rim_is_refused_by_name() {
+    // A rim so close that the cluster cannot reach the window's largest mass.
+    let tight = RadialCase {
+        outer_radius: 4,
+        window: win(5, 30, 6),
+        seed: 196_901,
+        runs: 3,
+    };
+    match run_shard(&tight, 1, 2) {
+        Err(ShardError::StoppedEarly {
+            sample,
+            grown,
+            needed,
+        }) => {
+            assert!((1..3).contains(&sample), "{sample}");
+            assert!(grown < needed as usize, "{grown} vs {needed}");
+            assert_eq!(needed, tight.window.n_max - 1);
+        }
+        other => panic!("expected StoppedEarly, got {other:?}"),
+    }
+}
+
+/// The discriminating case is `RADIAL_FULL`'s geometry at a fresh seed, its
+/// run count resolves the 0.040 gap, and each verdict is reachable.
+#[test]
+fn the_discriminating_case_resolves_1_712_from_1_752() {
+    assert_eq!(RADIAL_RESOLVE.outer_radius, RADIAL_FULL.outer_radius);
+    assert_eq!(RADIAL_RESOLVE.window, RADIAL_FULL.window);
+    assert_eq!(RADIAL_RESOLVE.runs, 1300);
+    for used in [
+        RADIAL_CI.seed,
+        RADIAL_FULL.seed,
+        RIM_CHECK[0].seed,
+        RIM_CHECK[1].seed,
+        RADIAL_TINY.seed,
+        RADIAL_SPLIT.seed,
+        sweep_case().seed,
+        192_001,
+        64_300,
+        64_400,
+    ] {
+        assert_ne!(RADIAL_RESOLVE.seed, used);
+    }
+    // 64 runs gave SE 0.046 and the error falls as 1 / sqrt(runs), so 1300
+    // runs land near the 0.010 that a 2-sigma test of a 0.040 gap needs.
+    let projected = 0.046 * (64.0 / RADIAL_RESOLVE.runs as f64).sqrt();
+    assert!((0.009..0.011).contains(&projected), "{projected}");
+    // The three outcomes the issue names, plus the fourth that the arithmetic
+    // allows. Only `DlaOnly` closes M7's dimension clause.
+    for (d_inf, want) in [
+        (D_DLA, Discrimination::DlaOnly),
+        (D_EFFECTIVE_LATTICE, Discrimination::EffectiveOnly),
+        (
+            0.5 * (D_DLA + D_EFFECTIVE_LATTICE),
+            Discrimination::Inconclusive,
+        ),
+        (1.3, Discrimination::Neither),
+    ] {
+        assert_eq!(
+            discriminate(d_inf, projected).outcome,
+            want,
+            "D_inf = {d_inf}"
+        );
+    }
+    // At 64 runs' error nothing is resolved: that is why this issue exists.
+    assert_eq!(
+        discriminate(1.723, 0.046).outcome,
+        Discrimination::Inconclusive
+    );
+}
+
+/// The `radial-resolve` block of the report, from the 1300-run ensemble, run
+/// through the same shard and merge path the live campaign used.
+///
+/// `#[ignore]`d like `radial-full`'s check, and for the same reason: the
+/// ensemble is about 4.5 hours on 16 threads in a release build (the live run
+/// took it in parallel shards on a batch fleet; see the report).
+#[test]
+#[ignore = "the 1300-run ensemble: about 4.5 hours on 16 threads in a release build"]
+fn radial_resolve_block_of_the_report_is_the_library_output() {
+    let shards: Vec<ShardRecords> = (0..RADIAL_RESOLVE.runs)
+        .step_by(RESOLVE_SHARD as usize)
+        .map(|first| {
+            let first = first as u32;
+            let count = RESOLVE_SHARD.min(RADIAL_RESOLVE.runs - u64::from(first));
+            parse_shard(&run_shard(&RADIAL_RESOLVE, first, count).unwrap()).unwrap()
+        })
+        .collect();
+    let (case, records) = merge_shards(shards).unwrap();
+    let (r, size) = reduce_radial_with_size(&case, &SIZE_FULL, &records).unwrap();
+    let t = size.discrimination();
+    eprintln!(
+        "D_inf = {} +- {}; {:?}",
+        size.fixed.dimension, size.fixed.dimension_standard_error, t
+    );
+    for v in [
+        r.estimate.nu,
+        r.estimate.nu_standard_error,
+        r.estimate.dimension,
+        r.estimate.dimension_standard_error,
+        size.fixed.dimension,
+        size.fixed.dimension_standard_error,
+        size.fixed.amplitude,
+        size.fixed.amplitude_standard_error,
+        size.free.dimension,
+        size.free.dimension_standard_error,
+        t.dla.0,
+        t.dla.1,
+        t.effective.0,
+        t.effective.1,
+    ] {
+        assert_clear_of_rounding(v, 3);
+    }
+    assert_clear_of_rounding(r.estimate.nu, 4);
+    assert_clear_of_rounding(r.estimate.nu_standard_error, 4);
+    for (d, se) in size.local.dimensions() {
+        assert_clear_of_rounding(d, 3);
+        assert_clear_of_rounding(se, 3);
+    }
+    // No run reached the rim; a run that did would already have been refused
+    // by `run_shard`, naming its sample.
+    assert!(
+        size.extent < RADIAL_RESOLVE.outer_radius as f64,
+        "{}",
+        size.extent
+    );
+    assert_block("radial-resolve", &render_resolve(&r, &size));
 }
