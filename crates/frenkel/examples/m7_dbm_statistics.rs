@@ -30,7 +30,9 @@
 //! `(seed, s)` — so a merged set of shards reduces bit-identically to one
 //! contiguous ensemble, which `crates/frenkel/tests/dbm_stats.rs` checks.
 //! `<case>` is `resolve` (the 1300-run case) or `ci` (the reduced case, for a
-//! seconds-long end-to-end check of the shard path). A shard computes no
+//! seconds-long end-to-end check of the shard path). Only `resolve` shards can
+//! be merged — `merge` asserts the case, so `ci` shards exist to prove the
+//! grow-and-write path and are grown but never merged. A shard computes no
 //! statistic: it only grows clusters.
 
 use std::path::{Path, PathBuf};

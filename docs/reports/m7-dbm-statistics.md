@@ -493,20 +493,31 @@ Three further readings of the same block, none of which change that verdict:
   to test, `D_EFFECTIVE_LATTICE` = 1.752 ± 0.010, is the **64-run** figure
   that #188 left open, and it is the one quoted in the discrimination above;
   it is not re-fitted from this ensemble, because a hypothesis refitted on the
-  data it is tested against is not a test. `D_inf` = 1.740 lies between the
-  two, below the better-resolved full-window value and above 1.752, which is
-  what the falling local dimensions below already say.
+  data it is tested against is not a test. `D_inf` = 1.740 lies between
+  `D_DLA` = 1.712 and the better-resolved full-window 1.769: below that
+  full-window value and above 1.712. It is also just below the 64-run
+  full-window 1.752 it is tested against, by 0.012. An extrapolated `D_inf`
+  below both full-window figures is what the falling local dimensions below
+  already say.
 - **The local dimensions fall monotonically over the top half of the window**
   (1.792 at 70 to 140 cells down to 1.744 at 500 to 1000) and the amplitude
   `a` = 0.147 ± 0.045 is resolved away from zero, so a finite-size correction
   is present and measured, not assumed. It is simply not large enough to carry
   `D_inf` to 1.712.
-- **The `x`-free fit is still degenerate.** It runs to the bottom of the
-  0.05-to-2.00 grid and returns `D_inf` = 1.556 ± 0.055, exactly as at 64 runs
-  (section 3.1). Twenty times the runs does not determine the correction
-  exponent from this window; the fixed-`x` fit at DLA's 0.33 remains the only
-  one with a meaning here, and the verdict above is conditional on that choice
-  as section 3.1's was.
+- **The `x`-free fit is still degenerate, but its degeneracy changed
+  character.** At 64 runs (section 3.1) it sat mid-grid and unresolved:
+  `x` = 0.36 ± 2.10, `D_inf` = 1.725 ± 0.521, with no end-of-range marker. At
+  1300 runs it instead runs to the bottom of the 0.05-to-2.00 grid
+  (`x` = 0.05 ± 0.00, at an end of the range) and returns `D_inf` =
+  1.556 ± 0.055 — the central value moved 1.725 → 1.556 and the quoted error
+  shrank about tenfold. That ± 0.055 is **not** a resolved uncertainty on
+  `D_inf`: it is the error of a fit pinned against the grid boundary, where the
+  likelihood is cut off rather than turning over, so taken at face value it
+  would exclude both candidate dimensions at about 2.8 sigma. Twenty times the
+  runs therefore still does not determine the correction exponent from this
+  window; the fixed-`x` fit at DLA's 0.33 remains the only one with a meaning
+  here, and the verdict above is conditional on that choice as section 3.1's
+  was.
 
 The equal-size excess of section 3.1 is therefore **not** explained away by
 resolution: it survives a twentyfold ensemble and is now resolved rather than

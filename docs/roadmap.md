@@ -48,22 +48,23 @@ rewritten here.
   paper nobody could fetch (#289) or on a run larger than a shared worker
   (#317; #196's run has since been made on the Spot batch fleet, and its
   result closed the question against the criterion rather than for it). The
-  code-only queue is short; the Now list below is all of it.
+  code-only queue has emptied: **Now** is empty as of this pull request, and
+  what remains is in **Next**.
 
 ### Now
 
-Each is one pull request's worth of work and now has an issue, so read the
-issue before starting one. (#196 has reported: see **Next** below.)
+Nothing. Both items this table carried have closed issues: #196 has reported
+(see **Next** below), and #552 is closed as completed, though its pull request
+#561 is still open and awaiting merge. The next code-only item gets a row here
+when its issue is filed.
 
 Keeping the table current: the PR that closes a Now item drops its row in
 that same PR. If an item's closing PR has already merged without dropping its
 row, the next PR that edits this page drops any row whose issue is closed; no
-separate issue is filed for it. The issue tracker is the authoritative list of
-open work, so where it and this table disagree, the tracker wins.
-
-| Item | Done when | Issue |
-|---|---|---|
-| M6: `frenkel.validate` in the Python binding | Python returns the same report as `frenkel-cli validate`, byte for byte in JSON | #552 |
+separate issue is filed for it. An empty table is a legitimate state and means
+what it says — it is not a sign the page is stale. The issue tracker is the
+authoritative list of open work, so where it and this table disagree, the
+tracker wins.
 
 ### Next
 
@@ -476,8 +477,11 @@ reference's own off-lattice measurement. #192 had already closed the cheap
 alternatives: no read square-lattice source gives `D` at these sizes, and a
 bond-counting growth weight screened on 32 runs of 100 cells does not move the
 model towards DLA (report section 3.2). What remains open is **why** the
-lattice model sits 0.03 above DLA at these sizes, which this run measures and
-does not explain.
+lattice model sits above DLA at these sizes, which this run measures and does
+not explain. Two distinct excesses are quoted above, both real: the
+extrapolated `D_inf` − `D_DLA` = 1.740 − 1.712 = 0.028, and the equal-size
+**effective** dimension's excess of about 0.04 over the matched off-lattice
+expectation 1.713.
 
 **Status (issue #188): open, with the dimension clause resolved against the
 criterion.** The three-conductor sweep meets its criterion. The dimension
