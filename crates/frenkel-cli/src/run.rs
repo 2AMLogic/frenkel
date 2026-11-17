@@ -1432,17 +1432,17 @@ fn run_stack_mc(r: &RateLawSection, m: &StackMcSection) -> Result<StackMcOutput,
         Some(c) => {
             let (solve, windows) =
                 solve_stack_conduction(c, m, &layers, voltage, temperature, &mut reported)?;
-            if let Some((j, w)) = windows
+            for (j, w) in windows
                 .iter()
                 .enumerate()
-                .find(|(_, w)| w.is_some_and(|w| w.truncated))
+                .filter_map(|(j, w)| w.as_ref().map(|w| (j, w)))
+                .filter(|(_, w)| w.truncated)
             {
                 eprintln!(
                     "warning: [stack_mc.conduction] mechanism {j} (kind = \"{}\") integrated to \
                      {} k_B T above the cathode Fermi level with the part above it not shown \
                      negligible; its current is a lower bound, not a result",
-                    c.mechanisms[j].kind,
-                    w.map_or(f64::NAN, |w| w.window_kt_used)
+                    c.mechanisms[j].kind, w.window_kt_used
                 );
             }
             let stack = stack.with_conduction(&solve).map_err(|e| stack_error(&e))?;
