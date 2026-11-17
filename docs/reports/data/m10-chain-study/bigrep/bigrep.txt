@@ -1,0 +1,42 @@
+pass=1 thp=never vmstat-before: thp_fault_alloc 0 thp_fault_fallback 0 thp_fault_fallback_charge 0 thp_collapse_alloc 0 thp_collapse_alloc_failed 0 
+| 1000 x 1000 x 47 | 47000000 | Face | 3 | 7.5215 | 7.1357 | 7.9228 | 0.27859 | 624 |
+rc47=0
+| 1000 x 1000 x 100 | 100000000 | Face | 2 | 20.8987 | 20.8762 | 20.9211 | 0.30452 | 1257 |
+rc100=0
+vmstat-after: thp_fault_alloc 0 thp_fault_fallback 0 thp_fault_fallback_charge 0 thp_collapse_alloc 0 thp_collapse_alloc_failed 0 
+ 05:29:00 up 3 min,  0 user,  load average: 2.03, 1.51, 0.65
+pass=1 thp=always vmstat-before: thp_fault_alloc 0 thp_fault_fallback 0 thp_fault_fallback_charge 0 thp_collapse_alloc 0 thp_collapse_alloc_failed 0 
+| 1000 x 1000 x 47 | 47000000 | Face | 3 | 6.5596 | 6.0783 | 6.9054 | 0.27859 | 625 |
+rc47=0
+| 1000 x 1000 x 100 | 100000000 | Face | 2 | 18.4151 | 18.4013 | 18.4289 | 0.30452 | 1260 |
+rc100=0
+vmstat-after: thp_fault_alloc 3608 thp_fault_fallback 0 thp_fault_fallback_charge 0 thp_collapse_alloc 7 thp_collapse_alloc_failed 0 
+ 05:29:56 up 4 min,  0 user,  load average: 1.68, 1.49, 0.70
+pass=2 thp=never vmstat-before: thp_fault_alloc 3608 thp_fault_fallback 0 thp_fault_fallback_charge 0 thp_collapse_alloc 7 thp_collapse_alloc_failed 0 
+| 1000 x 1000 x 47 | 47000000 | Face | 3 | 7.9554 | 7.6267 | 8.5428 | 0.27859 | 624 |
+rc47=0
+| 1000 x 1000 x 100 | 100000000 | Face | 2 | 22.0571 | 21.9745 | 22.1396 | 0.30452 | 1257 |
+rc100=0
+vmstat-after: thp_fault_alloc 3608 thp_fault_fallback 0 thp_fault_fallback_charge 0 thp_collapse_alloc 7 thp_collapse_alloc_failed 0 
+ 05:31:04 up 5 min,  0 user,  load average: 1.23, 1.39, 0.72
+pass=2 thp=always vmstat-before: thp_fault_alloc 3608 thp_fault_fallback 0 thp_fault_fallback_charge 0 thp_collapse_alloc 7 thp_collapse_alloc_failed 0 
+| 1000 x 1000 x 47 | 47000000 | Face | 3 | 6.9694 | 6.6260 | 7.3607 | 0.27859 | 625 |
+rc47=0
+| 1000 x 1000 x 100 | 100000000 | Face | 2 | 17.8928 | 17.8386 | 17.9470 | 0.30452 | 1260 |
+rc100=0
+vmstat-after: thp_fault_alloc 6966 thp_fault_fallback 0 thp_fault_fallback_charge 0 thp_collapse_alloc 19 thp_collapse_alloc_failed 0 
+ 05:32:01 up 6 min,  0 user,  load average: 1.08, 1.32, 0.74
+pass=3 thp=never vmstat-before: thp_fault_alloc 6966 thp_fault_fallback 0 thp_fault_fallback_charge 0 thp_collapse_alloc 19 thp_collapse_alloc_failed 0 
+| 1000 x 1000 x 47 | 47000000 | Face | 3 | 7.6675 | 7.2431 | 8.0631 | 0.27859 | 625 |
+rc47=0
+| 1000 x 1000 x 100 | 100000000 | Face | 2 | 20.6480 | 20.4395 | 20.8565 | 0.30452 | 1257 |
+rc100=0
+vmstat-after: thp_fault_alloc 6966 thp_fault_fallback 0 thp_fault_fallback_charge 0 thp_collapse_alloc 19 thp_collapse_alloc_failed 0 
+ 05:33:05 up 8 min,  0 user,  load average: 1.03, 1.25, 0.76
+pass=3 thp=always vmstat-before: thp_fault_alloc 6966 thp_fault_fallback 0 thp_fault_fallback_charge 0 thp_collapse_alloc 19 thp_collapse_alloc_failed 0 
+| 1000 x 1000 x 47 | 47000000 | Face | 3 | 6.6329 | 6.2904 | 7.0656 | 0.27859 | 625 |
+rc47=0
+| 1000 x 1000 x 100 | 100000000 | Face | 2 | 17.2094 | 17.1633 | 17.2555 | 0.30452 | 1260 |
+rc100=0
+vmstat-after: thp_fault_alloc 10324 thp_fault_fallback 0 thp_fault_fallback_charge 0 thp_collapse_alloc 26 thp_collapse_alloc_failed 0 
+ 05:33:59 up 8 min,  0 user,  load average: 1.01, 1.21, 0.78

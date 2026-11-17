@@ -40,7 +40,15 @@ pub fn stack(law: &TestLaw, eps_0: f64, thick_cells: u32, end: f64) -> Stack<'_>
             eps_r: EPS_THICK,
         },
     ];
-    Stack::new(&layers, NeighbourRule::Face, law, VOLTAGE, TEMPERATURE, end).unwrap()
+    Stack::new(
+        &layers,
+        NeighbourRule::Face,
+        &[law, law],
+        VOLTAGE,
+        TEMPERATURE,
+        end,
+    )
+    .unwrap()
 }
 
 /// `N g` of the thin layer: its survival is exactly `exp(-lambda_0 t)`.

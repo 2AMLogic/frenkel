@@ -74,9 +74,9 @@
 //! ```
 //! use frenkel::fieldmap::conducting::{conducting_map, ConductingSpec, Terminal};
 //! use frenkel::lattice::Lattice;
-//! use frenkel::parameter::{Parameter, Source};
+//! use frenkel::parameter::Parameter;
 //!
-//! let p = |v, u| Parameter::new(v, u, Source::Assumed, None);
+//! let p = Parameter::assumed;
 //! let lattice = Lattice::from_parameters(p(1.0e-9, "m"), p(1.0e-18, "m^2"), p(2.0e-9, "m"))
 //!     .unwrap();
 //! // One column of two cells, both at 1 S/m: a resistor of 2 nm / (1 S/m * 1 nm^2).
@@ -366,6 +366,16 @@ pub fn conducting_map(spec: &ConductingSpec) -> Result<ConductingSolution, Condu
 
     // Galerkin residual of every node, in the scaled conductivity (serial,
     // fixed order, so the sum is the same at any thread count).
+    //
+    // This re-applies the element operator rather than reading
+    // `ElectrostaticSystem::k_full`, which carries the same operator up to
+    // `eps0` and which `multi_electrode::reaction_charges` does read. The
+    // difference is deliberate, not an oversight: at an electrode the channel
+    // touches the terminal current is cancellation-limited, and summing
+    // element by element keeps digits the scaled-matrix read loses (measured,
+    // the two disagree by order unity at a conductivity ratio of `1e16`).
+    // The measurement and its caveats are in
+    // `docs/design/m3-conducting-path.md`, "Usable ratio range".
     let mut residual = vec![0.0; mesh.n_nodes()];
     for (tet, &s) in mesh.tets.iter().zip(&sigma_tet) {
         let coords = tet.map(|n| mesh.nodes[n as usize]);

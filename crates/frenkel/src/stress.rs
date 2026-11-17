@@ -97,6 +97,8 @@
 //! random numbers, so sharing one across sample threads cannot change a
 //! result (`crates/frenkel/tests/stress_modes.rs` checks 1, 2 and 8 threads).
 
+pub mod capacitive;
+pub mod closed_loop;
 pub mod schedule;
 
 use std::fmt;
@@ -1326,7 +1328,7 @@ mod tests {
                 Ok(1e16 * profile.applied_voltage().abs())
             }
         }
-        let p = |v, u| Parameter::new(v, u, Source::Assumed, None);
+        let p = Parameter::assumed;
         let lattice =
             Lattice::from_parameters(p(1e-9, "m"), p(4e-18, "m^2"), p(2e-9, "m")).unwrap();
         let layer = ConductionLayer::from_ev(

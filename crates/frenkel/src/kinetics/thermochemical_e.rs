@@ -91,10 +91,10 @@
 //! use frenkel::constants::BOLTZMANN;
 //! use frenkel::kinetics::thermochemical_e::{ThermochemicalE, FIGS_9_10_VALIDITY};
 //! use frenkel::kinetics::{Drive, GenerationRate};
-//! use frenkel::parameter::{Parameter, Source};
+//! use frenkel::parameter::Parameter;
 //!
 //! let k = BOLTZMANN.value();
-//! let p = |v, unit| Parameter::new(v, unit, Source::Assumed, None);
+//! let p = Parameter::assumed;
 //! // Illustrative numbers, not material data.
 //! let law = ThermochemicalE::new(
 //!     p(1.0e-6, "1/s"),      // lambda_ref
@@ -148,6 +148,8 @@ pub const FIGS_9_10_VALIDITY: Validity = Validity {
     voltage: Bounds::UNBOUNDED,
     current_density: Bounds::UNBOUNDED,
     temperature: Bounds::new(Some(298.0), Some(398.0)),
+    injected_flux: Bounds::UNBOUNDED,
+    carrier_energy: Bounds::UNBOUNDED,
     oxide_thickness: Bounds::UNBOUNDED,
 };
 
@@ -403,6 +405,7 @@ mod tests {
     use super::*;
     use crate::kinetics::Quantity;
     use crate::parameter::Source;
+    use crate::testing::within_ref as close;
 
     // Illustrative numbers, not material data (all `Assumed`). They are
     // chosen as multiples of k_B so the expected values can be worked by
@@ -435,10 +438,6 @@ mod tests {
         let drive = Drive::new(t).with_field(e);
         law.drive_kind().check(&drive).unwrap();
         (law.rate(&drive) / LAMBDA_REF).ln()
-    }
-
-    fn close(a: f64, b: f64, rel: f64) -> bool {
-        (a - b).abs() <= rel * b.abs().max(1e-300)
     }
 
     #[test]

@@ -44,6 +44,31 @@ upgrades the mark; until then a parameter is not "literature".
   unchanged swaps the cathode and anode for `V > 0`. This is the convention of
   the `conduction.rs` module doc, "Coordinate and sign convention"; there is
   no third one.
+- **Unequal electrodes (#441).** By default both electrodes are the same metal
+  and the layer barrier offsets `ΔE_i` are quoted for it. `ElectrodeOffsets`
+  gives each electrode a barrier shift `w_0` (at `z = 0`) and `w_L` (at
+  `z = L`), the metal work function measured from that reference, so the
+  barrier at the `z = 0` interface is `ΔE_0 + w_0` and at `z = L` it is
+  `ΔE_{n-1} + w_L`, each from the Fermi level of its own electrode. The Fermi
+  levels stay at `0` and `−qV`. The built-in contribution is the same
+  uncharged stack solve as the applied voltage (linear in the voltage), shared
+  out over the layers for the rise `w_L − w_0` — that is, a solve at `−V_fb`
+  for the flat-band voltage `V_fb = (w_0 − w_L)/q` — and added to the
+  profile. The two solves add, so an uncharged stack carries the field of a
+  single solve at `V − V_fb`: the potential energy rises by `qV + (w_L − w_0)`
+  from `z = 0` to `z = L`, and the applied and built-in fields cancel at
+  `V = V_fb`, which is what makes it the flat-band voltage. That is zero
+  field, not a flat band edge — the built-in solve leaves the layer offsets
+  `ΔE_i` alone (each layer is raised by the same `w_L`), so steps of
+  `ΔE_i − ΔE_{i-1}` remain at the internal interfaces at `V = V_fb`.
+  The cathode is still chosen by the sign of the applied `V` alone, so
+  `V = 0` still has no cathode and every current is exactly `0.0`, built-in
+  field or not. This is the textbook MIS band
+  diagram (Sze and Ng, *Physics of Semiconductor Devices*, 3rd ed., chapter
+  4) **[textbook]**. With no `ElectrodeOffsets` the code path is the one
+  without them and results are unchanged; the shift values themselves are
+  `assumed` until a sourced work function is added (`docs/data-provenance.md`).
+  Image-force lowering and graded layers are #440, not this.
 - One **column** is the stack along `z` over one lateral cell of area `a0²`
   (cell size `a0` from M1). Conduction is computed per column and columns are
   independent in parallel (no lateral current in M4). This is the same grid as
@@ -91,7 +116,8 @@ where the `m0 / m_ox` placement comes from: `m_ox` enters the exponent, `m0`
 the supply. A numerical integral of that limit is within 3% of the closed form
 at `B/F ≈ 29` (the residual is the linearisation, which vanishes as `B/F`
 grows). The form omits image-force lowering and the temperature correction,
-and the papers' own treatment of them was not read. A fit of measured
+and the papers' own treatment of them was not read. (Image-force lowering
+of the tunnelling barrier is now an option, section 2.2a.) A fit of measured
 slopes therefore gives an `m_ox` that depends on whether those corrections
 are applied; the implementing issue must say which it uses.
 
@@ -295,6 +321,48 @@ as an open question (section 9).
 No source was readable for the two-rate form in #15. The net-current form
 was checked in #131 against Campera, Iannaccone and Crupi (above, [read]),
 whose Eq. 8 it matches for a spinless level.
+
+### 2.2a Image-force lowering of the tunnelling barrier (#442)
+
+An option on the profile handed to the WKB integrand, off by default (a
+profile without it is bit-identical to before). `PotentialProfile::with_image_force`
+adds Simmons' insulator-between-two-electrodes form [read: J. Appl. Phys. 34, 1793, Eqs. 31-34]
+
+```text
+V_i(x) = −1.15 λ s² / (x (s − x)),    λ = e² ln 2 / (16 π ε_0 ε_opt s)
+```
+
+as a piecewise-linear refinement (Chebyshev-spaced nodes, so the WKB integral
+and trap-assisted tunnelling share it unchanged), and
+`ImageForce::barrier_heights` returns the barrier maximum seen from each
+electrode, `max U − E_F`, from the stationary point of each layer.
+
+**The `λ` prefactor.** Simmons' paper prints `8π` (Eq. 34), as the issue
+does; it follows from his Eq. 31, whose single-plane limit is `−e²/(8πεx)`,
+twice the classical image energy `−e²/(16πεx)` that the exact image series
+[re-derived] gives (equal to `−e² ln 2/(4π ε s)` at `x = s/2`). `16π` puts the
+1.15 form within 15 % of that series for `0.1 s ≤ x ≤ 0.9 s` (tested) and is
+used. Against Brewer's Fig. 3 the `8π` form fits better (below), but that
+figure is read by eye and includes an unstated field solution, so it is not
+independent evidence. **Decided in #458: `16π` stays the default**, because it
+is the image energy of the stated problem (the exact series) and picking `8π`
+to fit a figure would be tuning. `ε_opt` halved reproduces the printed form;
+see `docs/literature/image-force-barrier.md`, "Decision (#458)".
+
+Modelling choices not from the paper: one optical permittivity for the whole
+stack and `s = L`; the lowered `U` is not allowed below the Fermi level of the
+nearer electrode (the divergence at the electrodes is cut there), so a layer
+thinner than the lowering collapses its barrier to the Fermi level and no
+further. At a **fixed** `x` the form does not vanish as `s → ∞` (it tends to
+the single-plane value); the midpoint lowering `−4.6 λ` does, as `1/s`.
+
+Brewer et al., Appl. Phys. Lett. 85, 4133 (2004), Fig. 3 [read]: 15 nm SiO2,
+`ε_opt` 2.5, flat band 0.7 V. The simulated silicon-side barrier falls by
+0.22 eV (0.8 to 2 V) and 0.31 eV (0.8 to 3 V), read off the plot (about
+±0.02 eV). The engine with the offset fixed at 3.0 eV (illustrative) falls by
+0.142 and 0.208 eV with `16π`, and by 0.197 and 0.290 eV with the `8π` form.
+Only the fall is compared, not the absolute value. See
+`docs/literature/image-force-barrier.md`.
 
 ## 3. Post-breakdown conduction
 
@@ -587,12 +655,14 @@ here.
    low-bias dip was measured: the jump at `V = 0` is gone, a dip at higher
    bias survives and is documented (section 2.4).
 2. Double counting between PF and TAT in a defect-containing column (section 4).
+   **Restated in #360:** not measured; needs a read source that separates the
+   two channels in one film (`docs/validation/conduction-leakage.md`).
 3. The QPC logistic-transmission form and the `sinh` form: **settled in
    #37**. They do not coincide; `sinh` is the deep-tunnelling limit of the
    logistic form (section 3.1), so #16 implements the logistic form and tests
    the `sinh` limit. Still open: whether the paper gives a better criterion for
    the QPC/ohmic cut-off than a conductance threshold (section 3.2). Decided in
-   #16.
+   #16. **Restated in #360:** no such paper has been read.
 4. Interface from M1: how to read the defect set at an arbitrary time
    (section 5). Needs agreement when #5 lands.
    **Resolved in #18:** the defect set at a time is a prefix of the insertion
@@ -601,7 +671,69 @@ here.
    item 1).
 5. Whether WKB is accurate enough for the thinnest stacks of interest, or the
    exact transfer-matrix result is needed for the DT channel (section 2.2).
-   The verification plan measures it.
+   The verification plan measures it. **Closed in #360 for a 3 nm one-mass
+   barrier:** WKB is within a factor 3.94 of the exact Airy transmission
+   (prefactor only). **Multilayer, measured in #442** (`tests/conduction_barrier.rs`,
+   transfer matrix with BenDaniel–Duke matching, energies where the WKB
+   exponent is 4 to 14, 1 V): a monotone three-layer stack (barriers 3.0,
+   2.0, 1.0 eV, 1 nm each, masses 0.5, 0.4, 0.3) is within a factor 5.2
+   (`max |ln(T_wkb/T_exact)|` = 1.64, 174 energies). A **double barrier**
+   (3.0, 1.5, 3.0 eV) has a resonance in its well that WKB without
+   reflection cannot see: the error reaches a factor 3.4e3 (8.1 in `ln`).
+   So the DT channel is a prefactor-level model on stacks without a well and
+   is not to be trusted at a resonance; a transfer-matrix DT channel would be
+   needed there.
+   **Stacks under 3 nm, measured in #553** (2026-11-14, same file, method,
+   bias and `[4, 14]` exponent window): a **single 1.5 nm layer** (3.0 eV,
+   0.5 m0) is within a factor 3.5 (`max |ln(T_wkb/T_exact)|` = 1.249, 263
+   energies), and a **monotone 0.8 / 0.7 / 0.5 nm stack** (3.0, 2.0, 1.0 eV,
+   masses 0.5, 0.4, 0.3; 2.0 nm total) within a factor 2.9 (1.066, 215
+   energies). Both are monotone on purpose, so neither re-measures the
+   resonance above. Thinness alone does not degrade the channel past what the
+   3 nm cases already show: it stays **prefactor-level** below 3 nm.
+   **Above-barrier energies, measured in #553** (2026-11-14, the single
+   1.5 nm layer at 1 V, whose maximum of `U` is 3.0 eV, scanned 3.05 to
+   5 eV): WKB gives `T = 1` exactly above the maximum, so the error is
+   `|ln T_exact|`, and the exact transmission there is dominated by
+   reflection at the lead/stack interface — a potential step *and* a
+   BenDaniel-Duke mass step — which WKB omits entirely. The bound therefore
+   depends on the assumed lead. With this file's convention (free-electron
+   leads of mass m0 whose band bottoms lie **5 eV** below the Fermi levels)
+   it is a factor 2.5 (0.911, 701 energies); at a **10 eV** depth, a factor
+   3.6 (1.268). The range is **prefactor-level** at either depth, not a
+   decades-scale failure — but any single number for it is partly a property
+   of the assumed lead rather than of the stack, so the convention has to be
+   quoted with it.
+   Both #553 bounds are on `T`, not on `J`: with the **current default**
+   quadrature the DT integral runs only to `window_kt * k_B T` above the
+   cathode Fermi level (`window_kt = 40`, about 1.03 eV at 300 K), while
+   these two stacks' maxima of `U` sit 3.0 and 2.4 eV above it. That cut-off
+   is a property of the default quadrature and not of the model — #521 is
+   replacing it with an adaptive window that extends to the profile maximum —
+   so the above-barrier inaccuracy sits outside the *integrated* window for
+   unlowered stacks like these only for as long as that default holds. It
+   becomes reachable regardless once image-force lowering collapses a thin
+   barrier toward the Fermi level.
+   **The image-force-lowered profile, measured in #565** (2026-11-14, same
+   file and method, `PotentialProfile::with_image_force` at 100 pieces): a
+   **0.8 nm layer** (1.5 eV, 0.5 m0, `ε_opt` 2.5) at 0.5 V is lowered from a
+   maximum of `U` of 1.500 eV to **0.702 eV**, which — unlike either #553
+   stack — is *inside* the 1.034 eV integrated window, so this bound is one
+   that does reach the integrand. It stays **prefactor-level**: a factor 3.3
+   (`max |ln(T_wkb/T_exact)|` = 1.197, 319 energies) in the `[4, 14]`
+   exponent window, and above the lowered maximum a factor 3.4 (1.231, 701
+   energies) at the 5 eV lead depth and 5.7 (1.746) at 10 eV — the same
+   lead-depth dependence, and the same order, as the unlowered above-barrier
+   case. Lowering does not degrade the channel: the *same* stack unlowered is
+   slightly worse in the deep window (a factor 4.0, 1.380, 494 energies),
+   because lowering thins the barrier the exponent integrates over. The
+   figures are unchanged at 200 pieces and from `n_per` 4 to 32, so they are
+   WKB-vs-exact statements rather than discretisation artefacts.
+   **Every range named in this question is now measured.** The DT channel is
+   prefactor-level on stacks without a well — three-layer, sub-3 nm,
+   above-barrier and image-force-lowered alike — and the #442 double-barrier
+   resonance remains the only decades-scale failure found, for which a
+   transfer-matrix DT channel would still be needed.
 6. Sign and direction conventions for negative bias (section 1): fixed at the
    stack-I–V level (#18).
    **Resolved in #18:** the terminal current is positive for `V > 0` and
@@ -652,3 +784,188 @@ form for trapped charge). That relation has one owner.
 
 Check: the field relation is derived only in the M3 note (the owner); this
 note refers to it and does not restate the derivation.
+
+## 12. External network of the stress (#346)
+
+A stressed film often shares its supply node with other conducting elements.
+`frenkel::network` adds the smallest model of that: a ladder of nodes fed
+through the source resistance of `SeriesCircuit` (reused, not redefined),
+joined by line segments of resistance `r_seg`, each node carrying one shunt
+(a linear conductance, an ohmic or QPC broken spot from §3, or any intact-film
+leakage law). The delivered voltage at the sample node is the constant drive
+of the integrator.
+
+- **Solve.** Linear lumped (`r_seg = 0`): the closed-form divider. Nonlinear
+  lumped: one scalar `bisect_rel` on `[0, V_src]`. With line resistance: Newton
+  on the node-voltage vector, one tridiagonal solve per step. The Thomas solve
+  lives in `numerics::linear` (the only linear algebra added). Non-convergence
+  is an error.
+- **Largest N.** The segment resistance is fixed, so adding a spot extends the
+  line and the delivered fraction falls monotonically (Rayleigh monotonicity,
+  [textbook]). Doubling then integer bisection finds the largest `N`; a target
+  still met at the caller's bound is refused, not capped.
+- **Checks.** The lumped divider; the discrete ladder's cosh recurrence
+  (≤ 1e-10); the continuous cable solution, approached at second order
+  (observed order in (1.8, 2.2), cell-centred nodes with a half-cell source
+  resistance); `N_max = floor((1/f - 1)/(R_s g))` in the lumped case.
+  Citation mark: the cable equation is [textbook]; no paper was read.
+- **Not included.** The `[circuit]` CLI section and summary fields (shared
+  with the series-element request, M6); the spot-resistance distribution as a
+  function of compliance; transient or capacitive line behaviour; feedback of
+  the sample's own leakage growth during stress. The sample is evaluated at its
+  pre-breakdown state.
+- **Spot resistances** come from a caller list, drawn with the crate's seeded
+  streams; no new random stream is introduced.
+
+## 13. Graded layers (#445)
+
+A graded layer (affinity offset, mass and permittivity varying with position)
+is expanded by `conduction::graded::GradedLayer::expand` into `n` thin uniform
+`ConductionLayer`s sampled at their midpoints. The stack solve of section 11
+then enforces `D = eps0 eps_r(z) E` across them, so `fields.rs` is unchanged,
+and WKB, the Tsu-Esaki supply and the quadrature are reused (no second
+solver; Airy-type closed forms for parabolic grading were rejected). The
+quantity profile is `start + (end - start) s + 4 bow s (1 - s)`; the choice of
+grading is the caller's and is not a published law. The discretisation is a
+staircase, first-order convergent near turning points. Results and the
+trap-assisted comparison: `docs/reports/m4-graded-barriers.md`.
+
+## 14. Interface steps (#471)
+
+`InterfaceSteps` gives each internal interface a signed potential step `s_j`
+(eV in the constructor, J inside), `j = 0 .. n-2` between layer `j` and
+`j + 1`, each a `Parameter` with its own source, no default and no fit. It
+describes a band-lineup deviation at the interface (an interface dipole) that
+the bulk `ΔE_i` do not. A step at an electrode interface is the
+`ElectrodeOffsets` of section 1 and is not a second type. **[textbook]**: the
+dipole at a heterointerface as a jump in the vacuum level, e.g. Sze and Ng,
+*Physics of Semiconductor Devices*, 3rd ed., chapter 4.
+
+**Convention.** `U` just on the far-end side of interface `j` exceeds `U` just
+on the near side by `ΔE_{j+1} − ΔE_j + s_j` (plus the field terms, which are
+continuous in `φ`). A positive step raises the barrier an electron meets
+going towards increasing `z`.
+
+**Derivation of where the steps go.** Requirements: the electrode barriers
+stay `ΔE_0 + w_0` and `ΔE_{n-1} + w_L` (each is a measured input of its own),
+and the Fermi levels stay at `0` and `−qV`. Let `c_i = s_0 + … + s_{i-1}`
+(`c_0 = 0`) and `S` the sum of all steps. Raise layer `i` by `c_i + (w_L − S)`
+and add the built-in potential for the rise `w_L − w_0 − S` (the same
+uncharged solve as for `ElectrodeOffsets`, whose `U_bi(L) = 0`). Then
+`U(L) = ΔE_{n-1} + S + w_L − S = ΔE_{n-1} + w_L` and
+`U(0) + qV = ΔE_0 + w_L − S + (w_0 − w_L + S) = ΔE_0 + w_0`. So the sum of
+the steps cannot be absorbed in the layer edges; it enters the built-in
+potential, and a step shifts the built-in field in every layer.
+
+**Equivalence.** Steps `[s]` with shifts `(w_0, w_L)` are the same stack as
+no steps, layer 1 raised by `s` and the far shift lowered to `w_L − s`
+(tested). The type exists for the provenance of the number, not for new
+physics. **Mirror:** reversing the layers, the order of the steps, their signs,
+the electrode shifts and `V` reproduces the run (tested). All-zero or absent
+steps take the path of section 1 bit for bit. `injection.rs` reads the same
+segment edges as the conduction integral, so the cathode barrier and the
+delivered energy see the step (tested).
+
+## 15. Semiconductor electrode (#472)
+
+`conduction::semiconductor` holds the electrostatics of a doped electrode:
+the charge-sheet (Brews) surface field, with Boltzmann statistics and complete
+ionisation, in a 1-D Poisson solution (Sze and Ng, *Physics of Semiconductor
+Devices*, 3rd ed., ch. 4 [textbook]). The gate equation
+`V - V_fb = psi_s + eps_s E_s / C_ox` is solved for `psi_s` with
+`numerics::bisect_rel` (bracketed by `[0, V - V_fb]`); `V_fb = (Phi_M -
+Phi_S) / q` with a mid-gap intrinsic level. `StackIv::with_semiconductor`
+builds the profile at the voltage that leaves `V_ox = V - V_fb - psi_s` across
+the dielectric and sets the electrode offsets from the two work functions, so
+the stack solve itself is unchanged and a stack without the call is
+bit-identical. The profile's Fermi level at the semiconductor is the one that
+keeps the surface conduction-band edge at its flat-band distance from it, which
+is the electron supply from the conduction band; the energy delivered when the
+semiconductor is the anode is referred to that band edge (`q|V_ox|` less
+`E_c - E_F`, floored at 0). Not modelled: carrier transport in the semiconductor, poly-gate depletion, quantum
+confinement, interface charge. For `0 < |V| < |V_fb|` the sign of the profile drive parameter `V - psi_s`
+can differ from the sign of `V`. The profile's own cathode then is not the
+electron source of the contacts; the hole source is fixed by the sign of `V`
+(#520), with the supply separation taken from the contacts. The drive
+parameter is not the dielectric drop `V - V_fb - psi_s`.
+
+## 16. Hole conduction (#470)
+
+**What it adds.** An optional valence-band profile per layer and the hole
+tunnelling current through it, reported beside the electron one by
+`StackIv::hole_current_density` and by `Injection::hole_flux` and
+`Injection::hole_layer_energy`. Direct tunnelling only: Fowler–Nordheim and
+Poole–Frenkel for holes are not built.
+
+**Formulation (own derivation, no paper read for it).** A hole's potential
+energy is minus an electron's. A layer whose valence-band edge lies `φ_h`
+below the electrode Fermi level at zero field presents a hole barrier `φ_h`
+exactly as a conduction-band offset `ΔE` presents an electron barrier, and the
+potential `-qφ(z)` of the applied bias enters with the opposite sign. So the
+hole problem under bias `V` is the electron problem of the layers' *hole view*
+(`φ_h` as the offset, the hole mass as the mass) under bias `-V`: the source of
+holes is the anode, and the profile, the Tsu–Esaki supply function and the
+WKB quadrature of section 2.2 are used unchanged. This is the one
+implementation of the integral (section 8), not a second one. The barrier
+relation `φ_h = E_g - ΔE` for electrodes of one metal and the WKB exponent are
+**\[textbook\]**: S. M. Sze and K. K. Ng, *Physics of Semiconductor Devices*,
+3rd ed. (Wiley, 2007), chapter 4 (not re-read for this section).
+
+**Consequences, tested** (`tests/conduction_holes.rs`): with valence inputs
+equal to the conduction ones the hole current at `-V` equals the electron
+current at `+V` to rounding; the hole current of a stack at `+V` equals that
+of the reversed stack at `-V`; for one SiO2 film in the triangular regime
+`ln(J_h / J_e) = -(S_h - S_e)` to within 0.3, with `S = 4 sqrt(2 m) /
+(3 q ħ F) [φ^{3/2} - max(φ - qFt, 0)^{3/2}]` the WKB exponent at the Fermi
+level; electron results are bit-identical with or without valence inputs.
+
+**Energy delivered.** `Injection::hole_layer_energy` applies the convention of
+`layer_energy` (ballistic carriers; `q|V|` at the layer touching the sink, the
+kinetic energy above the band edge behind an internal interface) to the hole
+problem. As for electrons, the use of an internal interface is `unverified`.
+The hole energy is measured on the profile's own scale, as the signed
+separation of the electrodes' Fermi levels, clipped at zero
+(`max(q(ψ_s − V), 0)` for a metal receiver at the origin with the semiconductor
+at the far end), on both sides of the zero-profile-drive point `V*`, so it is
+continuous there. The previous head applied the contact shifts on one side of
+`V*` only, which jumped the reference by `qψ_s`. The quantity is a
+profile-reference separation, not the separation of the true contact chemical
+potentials.
+`injection` reports the hole flux at `V*` too: the electron profile has no
+cathode there, but the hole source is still fixed by the sign of `V`. This is
+the existing Fermi-referenced proxy made consistent, not a validated mean
+arrival energy (#520).
+
+**Not covered.** The hole channel is not added to the terminal current
+`IvPoint::i_total` (so no electron result changes). Electrode offsets shift
+conduction-band barriers only; a hole solve on a stack with them is refused,
+because how a work function enters the hole barrier is not modelled (a
+semiconductor electrode is the exception, section 17); the
+interface steps of section 14 shift conduction-band edges only and are refused
+for the same reason. A semiconductor electrode (section 15), whose carrier supply differs
+per sign, takes the valence-band supply of section 17 (#474); the former
+refusal, `HolesWithSemiconductor`, is no longer returned. The 1/E law
+stays field-only (`docs/design/m2-kinetics.md` section 2.2).
+
+## 17. Valence-band supply at a semiconductor electrode (#474)
+
+`with_holes` and `with_semiconductor` compose. The hole problem is built as in
+section 16 (the layers' hole view under the reversed voltage, no second
+quadrature or supply function), at the dielectric voltage `-V_ox` of section
+15. A barrier is measured from an electrode Fermi level to a band edge, so an
+electrode work-function shift `s` raises the electron barrier by `s` and
+lowers the hole barrier by `s` (Sze and Ng, *Physics of Semiconductor
+Devices*, 3rd ed., ch. 4 [textbook]); the hole view therefore takes the
+`ElectrodeOffsets` of the semiconductor stack with the sign reversed. The hole
+supply at the semiconductor is the one at its Fermi level, whose distance to
+the valence edge `E_F - E_v = E_g - (E_c - E_F)` is the band-edge reference of
+the hole energy delivered when the semiconductor is the destination of the
+holes (floored at 0), as `E_c - E_F` is for electrons. Electron results are
+unchanged bit for bit by the hole channel. `HolesWithSemiconductor` is no
+longer returned; electrode offsets without a semiconductor, and interface
+steps, are still refused for holes. Not modelled: hole transport in the
+semiconductor, minority-carrier supply limits in inversion (the supply is the
+Fermi-level supply, as for electrons), poly-gate depletion. The sign
+convention of the hole-side shift is derived here from the band picture and is
+`unverified` against a published hole-barrier table for a metal-oxide-silicon
+stack.

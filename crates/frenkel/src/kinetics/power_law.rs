@@ -86,16 +86,16 @@ const THICKNESS_FORMULA: &str =
 
 /// Absolute rate scale at the reference condition, 1/s. Assumed: no
 /// acceleration paper supplies it; calibrated in M6 (note, section 3).
-pub const LAMBDA_REF: Parameter = Parameter::new(1.0, "1/s", Source::Assumed, None);
+pub const LAMBDA_REF: Parameter = Parameter::assumed(1.0, "1/s");
 
 /// Reference voltage `V_ref`, V. Assumed: a point inside the validated
 /// voltage range, at which `AF = 1`.
-pub const V_REF: Parameter = Parameter::new(4.0, "V", Source::Assumed, None);
+pub const V_REF: Parameter = Parameter::assumed(4.0, "V");
 
 /// Reference temperature `T_ref`, K. Assumed: 140 °C, the temperature at
 /// which [`N_REF`] was read (Wu et al. 2002, Fig. 7), so `AF` at `T_ref`
 /// uses `n` at the temperature it was measured.
-pub const T_REF: Parameter = Parameter::new(413.15, "K", Source::Assumed, None);
+pub const T_REF: Parameter = Parameter::assumed(413.15, "K");
 
 /// Oxide thickness `t_ox,ref` at which [`N_REF`] was read, m. Wu et al.
 /// (2002), Fig. 7 caption: "2.67-nm oxides".
@@ -116,8 +116,7 @@ pub const DN_DTOX: Parameter = Parameter::new(0.0, "1/m", Source::Citation(WU200
 /// the caller's own value. Assumed: a placeholder. Wu et al. (2002) give no activation energy (Eq. (6) is
 /// non-Arrhenius, with unstated voltage-dependent coefficients); only the
 /// sign, `T_BD` shorter at higher `T` (Fig. 8), is taken from the paper.
-pub const E_A_REF: Parameter =
-    Parameter::new(ELEMENTARY_CHARGE.value(), "J", Source::Assumed, None);
+pub const E_A_REF: Parameter = Parameter::assumed(ELEMENTARY_CHARGE.value(), "J");
 
 /// Thickness slope `dE_a/dt_ox`, J/m. Zero: Wu et al. (2002), section 6
 /// (p. 293), the strong temperature dependence of thin oxides is due to
@@ -137,6 +136,8 @@ pub const VALIDITY: Validity = Validity {
     voltage: Bounds::new(Some(1.9), Some(6.0)),
     current_density: Bounds::UNBOUNDED,
     temperature: Bounds::new(Some(303.15), Some(473.15)),
+    injected_flux: Bounds::UNBOUNDED,
+    carrier_energy: Bounds::UNBOUNDED,
     oxide_thickness: Bounds::new(Some(1.2e-9), Some(5.0e-9)),
 };
 
@@ -328,6 +329,7 @@ impl GenerationRate for PowerLaw {
 mod tests {
     use super::*;
     use crate::kinetics::Quantity;
+    use crate::testing::within_ref as close;
 
     // Expected values below are computed from Wu et al. (2002), Eq. (4)
     // (power law in V) and the Arrhenius factor of note section 2.3.
@@ -336,10 +338,6 @@ mod tests {
 
     fn law() -> PowerLaw {
         PowerLaw::new(T_OX).unwrap()
-    }
-
-    fn close(a: f64, b: f64, rel: f64) -> bool {
-        (a - b).abs() <= rel * b.abs().max(f64::MIN_POSITIVE)
     }
 
     #[test]
@@ -490,24 +488,21 @@ mod tests {
         let ev = ELEMENTARY_CHARGE.value();
         // `Parameter` itself refuses NaN and infinities.
         for v in [0.0, -ev] {
-            let err = PowerLaw::with_activation_energy(
-                T_OX,
-                Parameter::new(v, "J", Source::Assumed, None),
-            )
-            .unwrap_err();
+            let err =
+                PowerLaw::with_activation_energy(T_OX, Parameter::assumed(v, "J")).unwrap_err();
             assert!(
                 matches!(err, PowerLawError::ActivationEnergy(e) if e.name == "E_a_ref"),
                 "{v}"
             );
         }
         // An eV-labelled value is refused, not misread.
-        let in_ev = Parameter::new(1.0, "eV", Source::Assumed, None);
+        let in_ev = Parameter::assumed(1.0, "eV");
         assert!(matches!(
             PowerLaw::with_activation_energy(T_OX, in_ev),
             Err(PowerLawError::ActivationEnergy(_))
         ));
         // Thickness still checked, at both ends with an override.
-        let ok = Parameter::new(ev, "J", Source::Assumed, None);
+        let ok = Parameter::assumed(ev, "J");
         for t in [1.2e-9, 5.0e-9] {
             assert!(PowerLaw::with_activation_energy(t, ok).is_ok());
         }

@@ -36,11 +36,11 @@
 //! use frenkel::kinetics::power_law::PowerLaw;
 //! use frenkel::lattice::Lattice;
 //! use frenkel::numerics::stencil::Grid;
-//! use frenkel::parameter::{Parameter, Source};
+//! use frenkel::parameter::Parameter;
 //! use frenkel::thermal::coupling::LatticeOnGrid;
 //! use frenkel::thermal::field::{Cell, HeatField, Material};
 //!
-//! let p = |v, u| Parameter::new(v, u, Source::Assumed, None);
+//! let p = Parameter::assumed;
 //! // A 3 x 3 x 4 film of 0.5 nm cells between two electrode layers at 300 K.
 //! let lattice = Lattice::from_parameters(p(0.5e-9, "m"), p(2.25e-18, "m^2"), p(2.0e-9, "m"))
 //!     .unwrap();

@@ -30,7 +30,7 @@ use frenkel::integrator::{
     run, run_sample_with_events, variate, ConstantStress, IntegratorError, JouleFeedback, Path,
     Problem, Stress, StressFailure,
 };
-use frenkel::integrator_validation::thermochemical;
+use frenkel::integrator_validation::{thermochemical, FieldFeedback, FieldRamp, Step};
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::{
     Bounds, Drive, DriveKind, FieldScaling, GenerationRate, NamedParameter, Quantity,
@@ -38,7 +38,7 @@ use frenkel::kinetics::{
 };
 use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::percolation::Detector;
-use frenkel::testing::assert_f64_bits_identical_across_threads;
+use frenkel::testing::{assert_f64_bits_identical_across_threads, within_ref as close};
 
 const A0: f64 = 0.5e-9;
 const T_REF: f64 = 400.0;
@@ -153,59 +153,13 @@ fn temperature_profile(l: &Lattice) -> Vec<f64> {
         .collect()
 }
 
-/// Constant drive `a` until `at`, then `b`.
-struct Step {
-    a: Drive,
-    b: Drive,
-    at: [f64; 1],
-}
-
-impl Stress for Step {
-    fn drive(&self, t: f64, _: u32) -> Drive {
-        if t < self.at[0] {
-            self.a
-        } else {
-            self.b
-        }
-    }
-    fn is_piecewise_constant(&self) -> bool {
-        true
-    }
-    fn breakpoints(&self) -> &[f64] {
-        &self.at
-    }
-}
-
-/// The field rises with the defect count: `E = E_ref (1 + 0.2 n / K)`.
-struct Feedback {
-    cells: u32,
-}
-
-impl Stress for Feedback {
-    fn drive(&self, _t: f64, n: u32) -> Drive {
-        Drive::new(T_REF)
-            .with_field(E_REF * (1.0 + 0.2 * f64::from(n) / f64::from(self.cells)))
-            .with_current_density(1.0)
-    }
-    fn is_state_dependent(&self) -> bool {
-        true
-    }
-    fn is_piecewise_constant(&self) -> bool {
-        true
-    }
-}
-
 /// A linear field ramp: not piecewise constant.
-struct Ramp;
-
-impl Stress for Ramp {
-    fn drive(&self, t: f64, _: u32) -> Drive {
-        Drive::new(T_REF).with_field(E_REF * (1.0 + t))
-    }
-    fn is_piecewise_constant(&self) -> bool {
-        false
-    }
-}
+const RAMP: FieldRamp = FieldRamp {
+    temperature: T_REF,
+    e0: E_REF,
+    slope: E_REF,
+    j: None,
+};
 
 fn constant() -> ConstantStress {
     ConstantStress(
@@ -285,10 +239,6 @@ fn brute_force(
     }
 }
 
-fn close(a: f64, b: f64, rel: f64) -> bool {
-    (a - b).abs() <= rel * b.abs()
-}
-
 fn check_against_brute_force(
     p: &Problem<'_>,
     law: &dyn GenerationRate,
@@ -352,9 +302,7 @@ fn uniform_field_at_the_reference_is_bit_identical_to_no_field() {
         b: c.0.with_field(1.1 * E_REF).with_current_density(2.0),
         at: [0.3],
     };
-    let fb = Feedback {
-        cells: l.cell_count(),
-    };
+    let fb = FieldFeedback::new(l.cell_count(), E_REF, 0.2 * E_REF);
     let g = stub.rate(&c.0);
     let gamma = move |t: f64| g * t;
     let temps = temperature_profile(&l);
@@ -462,9 +410,7 @@ fn power_law_field_matches_brute_force_on_both_shared_clock_paths() {
         b: c.0.with_field(1.15 * E_REF).with_current_density(3.0),
         at: [0.5 * typical_t_bd(&p0)],
     };
-    let fb = Feedback {
-        cells: l.cell_count(),
-    };
+    let fb = FieldFeedback::new(l.cell_count(), E_REF, 0.2 * E_REF);
     for (s, path) in [
         (&c as &dyn Stress, Path::TimeChange),
         (&step, Path::TimeChange),
@@ -543,10 +489,8 @@ fn general_field_law_takes_per_cell_hazards_or_is_refused() {
     }
     // A ramp or a state-dependent stress is refused under a non-uniform field.
     for s in [
-        &Ramp as &dyn Stress,
-        &Feedback {
-            cells: l.cell_count(),
-        },
+        &RAMP as &dyn Stress,
+        &FieldFeedback::new(l.cell_count(), E_REF, 0.2 * E_REF),
     ] {
         let refused = Problem::new(l, NeighbourRule::Face, &general, s)
             .unwrap()
@@ -556,7 +500,7 @@ fn general_field_law_takes_per_cell_hazards_or_is_refused() {
     // A uniform dielectric field is always accepted, conductors included:
     // every dielectric cell shares one clock and a conductor has weight 0.
     let masked: Vec<Option<f64>> = fields.iter().map(|f| f.map(|_| E_REF)).collect();
-    let p = Problem::new(l, NeighbourRule::Face, &general, &Ramp)
+    let p = Problem::new(l, NeighbourRule::Face, &general, &RAMP)
         .unwrap()
         .with_fields(&masked)
         .unwrap();
@@ -624,7 +568,7 @@ fn per_cell_time_change_takes_only_a_no_op_field_map() {
     // The bit-identity runs use the stub only (the thermochemical law is
     // checked for the path choice).
     for (law, run_it) in [(&general as &dyn GenerationRate, true), (&em, false)] {
-        let thermal = Problem::new(l, face, law, &Ramp)
+        let thermal = Problem::new(l, face, law, &RAMP)
             .unwrap()
             .with_temperatures(&temps)
             .unwrap();
@@ -637,7 +581,7 @@ fn per_cell_time_change_takes_only_a_no_op_field_map() {
                 thermal.with_fields(map).unwrap_err(),
                 IntegratorError::FieldOnPerCellTimeChange
             );
-            let fields_first = Problem::new(l, face, law, &Ramp)
+            let fields_first = Problem::new(l, face, law, &RAMP)
                 .unwrap()
                 .with_fields(map)
                 .unwrap();
@@ -655,7 +599,7 @@ fn per_cell_time_change_takes_only_a_no_op_field_map() {
             IntegratorError::NonUniformField
         );
         assert_eq!(
-            Problem::new(l, face, law, &Ramp)
+            Problem::new(l, face, law, &RAMP)
                 .unwrap()
                 .with_fields(&fields)
                 .unwrap_err(),
@@ -664,7 +608,7 @@ fn per_cell_time_change_takes_only_a_no_op_field_map() {
         // A uniform map at E_ref with no conductor is accepted in both
         // orders and changes nothing.
         let after = thermal.with_fields(&at_ref).unwrap();
-        let before = Problem::new(l, face, law, &Ramp)
+        let before = Problem::new(l, face, law, &RAMP)
             .unwrap()
             .with_fields(&at_ref)
             .unwrap()
@@ -685,7 +629,7 @@ fn per_cell_time_change_takes_only_a_no_op_field_map() {
     // unaffected: the same conductor map under a uniform temperature (the
     // shared clock) is accepted, and its conductors never fire.
     let warm = vec![T_REF; k];
-    let p = Problem::new(l, face, &general, &Ramp)
+    let p = Problem::new(l, face, &general, &RAMP)
         .unwrap()
         .with_fields(&masked)
         .unwrap()
@@ -749,20 +693,8 @@ fn conductor_cells_never_fire_and_are_not_defects() {
     assert!(total_defects > 0);
     // A stress that stops early: the defects counted at the end are
     // dielectric cells whose key was reached, never a conductor.
-    struct Until(ConstantStress, f64);
-    impl Stress for Until {
-        fn drive(&self, t: f64, n: u32) -> Drive {
-            self.0.drive(t, n)
-        }
-        fn is_piecewise_constant(&self) -> bool {
-            true
-        }
-        fn end_time(&self) -> f64 {
-            self.1
-        }
-    }
     let t_typ = typical_t_bd(&p);
-    let early = Until(c, 0.2 * t_typ);
+    let early = c.until(0.2 * t_typ);
     let p = Problem::new(lat, NeighbourRule::Face, &stub, &early)
         .unwrap()
         .with_fields(fields)
@@ -917,7 +849,7 @@ fn field_weighted_runs_are_bit_identical_on_1_2_and_8_threads() {
     let stub = Stub::new(4.0);
     let general = Stub::new(4.0).general();
     let c = constant();
-    let fb = Feedback { cells: 6 * 6 * 6 };
+    let fb = FieldFeedback::new(6 * 6 * 6, E_REF, 0.2 * E_REF);
     let cases: [(&dyn GenerationRate, &dyn Stress, Path); 3] = [
         (&stub, &c, Path::TimeChange),
         (&stub, &fb, Path::NextReaction),
@@ -1126,9 +1058,7 @@ fn state_dependent_refresh_with_a_field_map_matches_brute_force() {
     let l = lattice_with(A0, 4, 3);
     let temps = temperature_profile(&l);
     let general = Stub::new(4.0).general();
-    let fb = Feedback {
-        cells: l.cell_count(),
-    };
+    let fb = FieldFeedback::new(l.cell_count(), E_REF, 0.2 * E_REF);
     // At E_ref and off it: the map is uniform, so off E_ref every cell sees
     // the same scaled field, and the stress's own field at t = 0 is E_ref.
     for scale in [1.0, 0.85, 1.1] {
@@ -1187,9 +1117,7 @@ fn refresh_workload(delta: f64, seed: u64) -> Vec<f64> {
     let fields = masked_uniform(&l, 0.9);
     let temps = temperature_profile(&l);
     let general = Stub::new(4.0).general();
-    let fb = Feedback {
-        cells: l.cell_count(),
-    };
+    let fb = FieldFeedback::new(l.cell_count(), E_REF, 0.2 * E_REF);
     let p = Problem::new(l, NeighbourRule::Face, &general, &fb)
         .unwrap()
         .with_fields(&fields)

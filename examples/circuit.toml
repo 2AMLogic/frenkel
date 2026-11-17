@@ -1,0 +1,51 @@
+# M5/M6: a spot grown through a current limit (compliance), reported at the
+# stop of its growth (frenkel::compliance::final_spot). The lattice is the
+# film; the spot is the column of cells at (0, 0). Every number below is
+# illustrative (`assumed`), not a dataset: the magnitude of the final
+# resistance against the compliance waits on a read source
+# (docs/literature/m5-compliance-trend.md). Replace `compliance_current` by
+# `series_resistance` (and keep `voltage`) for a voltage drive through a
+# resistor. Run it with two compliance values to see the direction: the lower
+# the limit, the higher the final spot resistance.
+schema_version = 1
+
+[lattice]
+a0 = 1.0e-9           # m
+area = 4.0e-18        # m^2, 2 x 2 columns
+thickness = 2.0e-9    # m, 2 cells
+
+[circuit]
+compliance_current = 1.0e-5   # A, the limit; the drive is this current
+voltage = 100.0               # V, bound on the voltage across the film
+temperature = 300.0           # K
+eps_r = 3.9
+barrier_offset = 3.0          # eV
+mass_ratio = 0.5
+D0 = 3.310465701425233e-15    # m^2/s, so D(1000 K) = 1e-17 m^2/s at E_a
+E_a = 8.01088317e-20          # J, 0.5 eV
+f1 = 1.0
+r_th = 2.0e7                  # K/W, spot thermal resistance
+f2 = 0.5                      # heat fraction
+qpc_modes = 1.0
+qpc_phi = 1.602176634e-20     # J, 0.1 eV
+qpc_alpha = 1.2483018148921526e20   # 1/J, 20 per eV
+branch_cutoff = 1.0e-4        # in units of the conductance quantum
+g_initial = 1.0e-6            # S
+dt = 5.0e-4                   # s
+steps = 20000                 # 10 s
+t_obs = 1.0                   # s
+stop_eps = 5.0e-2
+i_fail = 1.0e-5               # A
+hard_fraction = 0.1
+t_warn = 1500.0               # K
+i_runaway = 1.0e-3            # A
+max_radius = 1.0e-9           # m
+
+# Optional ensemble (issue #351): 8 spots, member i grown on the breakdown
+# path of percolation sample i of this seed. Only that path differs between
+# members; no measured spread is reproduced. The I-V of the median member's
+# final spot is read at a low and a high terminal voltage.
+ensemble_samples = 8
+ensemble_seed = 7
+read_voltage_low = 0.1        # V
+read_voltage_high = 2.0       # V

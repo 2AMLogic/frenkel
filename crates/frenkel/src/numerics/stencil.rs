@@ -51,6 +51,24 @@
 //!
 //! Cells are numbered `index = x + nx (y + ny z)`, the numbering of the M1
 //! cell lattice.
+//!
+//! # Floating conductor
+//!
+//! [`solve_floating`] holds one set of pinned cells at a common unknown
+//! potential `V_F` fixed by its net charge, the lattice analogue of
+//! `V_F = C_FF^-1 (Q_F - C_FD V_D)` of the field-map solve
+//! (`crate::fieldmap::conductors`; one floating set, so `C_FF` is a scalar).
+//! The operator is linear, so the solution is the superposition
+//! `u = u0 + V_F w`: `u0` solves the problem with the floating cells at 0 and
+//! the given sources and pins, `w` the homogeneous problem with every other
+//! pin at 0 and the floating cells at 1. The charge of the set is the face
+//! flux out of it, `Q(u) = sum c_j h (V_F - u_j)` over its faces to free
+//! cells `j` (the face coefficient of a pinned neighbour is the free cell's,
+//! as in the solve), so `Q(u) = Q(u0) + V_F Q(w)` and
+//! `V_F = (Q_F - Q(u0)) / Q(w)`, with `Q(w) > 0` the self-capacitance of the
+//! set in the units of `c h`. Multiplying by the permittivity gives coulombs
+//! when `c = 1` is the relative weight of a uniform dielectric. Two
+//! sequential solves, so the result is as deterministic as [`solve`].
 
 use std::fmt;
 
@@ -93,6 +111,10 @@ pub enum StencilError {
     /// No cell is pinned and no shift is positive, so the operator has the
     /// constants in its null space and the solution is not unique.
     Singular,
+    /// A floating set is empty, names a cell outside the grid or a free cell,
+    /// has no free face neighbour, or its net charge is not finite
+    /// ([`solve_floating`]).
+    InvalidFloating,
     /// The iteration stopped at the iteration limit above the tolerance.
     NotConverged {
         /// Iterations performed.
@@ -117,6 +139,10 @@ impl fmt::Display for StencilError {
             }
             Self::Negative { name, cell } => write!(f, "{name} at cell {cell} is negative"),
             Self::Singular => f.write_str("no pinned cell and no positive shift: singular"),
+            Self::InvalidFloating => f.write_str(
+                "floating set must be non-empty pinned cells of the grid with a free neighbour, \
+                 and its charge finite",
+            ),
             Self::NotConverged {
                 iterations,
                 relative_residual,
@@ -486,6 +512,126 @@ pub fn solve(
     Ok(finish(u, iterations, residual))
 }
 
+/// The result of [`solve_floating`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct FloatingSolution {
+    /// `u` on every cell; fixed pins hold their value, the floating cells
+    /// hold `potential`.
+    pub solution: Solution,
+    /// The solved potential `V_F` of the floating set.
+    pub potential: f64,
+}
+
+/// The face flux `sum c_j h (V_F - u_j)` out of the `floating` cells into
+/// free cells, in the order of `floating`.
+fn floating_flux(grid: &Grid, problem: &Problem<'_>, floating: &[usize], u: &[f64]) -> f64 {
+    let h = grid.h;
+    let mut q = 0.0;
+    for &f in floating {
+        for j in grid.neighbours(f) {
+            if problem.pinned[j].is_none() {
+                q += problem.coefficient[j] * h * (u[f] - u[j]);
+            }
+        }
+    }
+    q
+}
+
+/// Solves as [`solve`], with the pinned cells listed in `floating` held at
+/// one common potential `V_F` chosen so that the net charge of the set is
+/// `charge` (module documentation, "Floating conductor"). The pinned values
+/// of the floating cells in `problem` are not read; every other pin is a
+/// fixed potential.
+///
+/// `charge` is in the unit of `c h` times the potential (`c = 1`: cell edge
+/// times volts). `initial` warm-starts the solve of `u0` only.
+///
+/// # Errors
+///
+/// [`StencilError::InvalidFloating`] for an empty set, a cell outside the
+/// grid or not pinned, a set with no free neighbour, or a non-finite
+/// `charge`; otherwise those of [`solve`].
+pub fn solve_floating(
+    grid: &Grid,
+    problem: &Problem<'_>,
+    floating: &[usize],
+    charge: f64,
+    initial: Option<&[f64]>,
+    settings: Settings,
+) -> Result<FloatingSolution, StencilError> {
+    let n = grid.cell_count();
+    check_len("pinned", n, problem.pinned.len())?;
+    check_len("coefficient", n, problem.coefficient.len())?;
+    if floating.is_empty()
+        || !charge.is_finite()
+        || floating
+            .iter()
+            .any(|&f| f >= n || problem.pinned[f].is_none())
+        || !floating
+            .iter()
+            .any(|&f| grid.neighbours(f).any(|j| problem.pinned[j].is_none()))
+    {
+        return Err(StencilError::InvalidFloating);
+    }
+
+    let mut pinned0 = problem.pinned.to_vec();
+    for &f in floating {
+        pinned0[f] = Some(0.0);
+    }
+    let first = solve(
+        grid,
+        &Problem {
+            pinned: &pinned0,
+            ..*problem
+        },
+        initial,
+        settings,
+    )?;
+
+    let mut pinned_w: Vec<Option<f64>> = problem.pinned.iter().map(|p| p.map(|_| 0.0)).collect();
+    for &f in floating {
+        pinned_w[f] = Some(1.0);
+    }
+    let zero = vec![0.0; n];
+    let unit = solve(
+        grid,
+        &Problem {
+            shift: problem.shift,
+            source: &zero,
+            pinned: &pinned_w,
+            coefficient: problem.coefficient,
+        },
+        None,
+        settings,
+    )?;
+
+    let q0 = floating_flux(grid, problem, floating, &first.values);
+    let qw = floating_flux(grid, problem, floating, &unit.values);
+    if !(qw.is_finite() && qw > 0.0) {
+        return Err(StencilError::InvalidFloating);
+    }
+    let potential = (charge - q0) / qw;
+    let values: Vec<f64> = (0..n)
+        .map(|i| {
+            if problem.pinned[i].is_none() {
+                first.values[i] + potential * unit.values[i]
+            } else if floating.contains(&i) {
+                potential
+            } else {
+                first.values[i]
+            }
+        })
+        .collect();
+    Ok(FloatingSolution {
+        solution: Solution {
+            values,
+            iterations: first.iterations + unit.iterations,
+            relative_residual: first.relative_residual.max(unit.relative_residual),
+        },
+        potential,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -684,5 +830,59 @@ mod tests {
             err,
             StencilError::NotConverged { iterations: 2, .. }
         ));
+    }
+
+    #[test]
+    fn floating_cell_on_a_line_sits_at_the_capacitive_divider_value() {
+        // 0 V -- 4 free cells -- F -- 2 free cells -- 1 V, unit c, h = 1:
+        // the faces are resistances 5 and 3 (centre distances), so a
+        // floating node with zero charge sits at 5 / (5 + 3)... measured from
+        // the 0 V end: V_F = 5 / 8.
+        let g = line(9, 1.0);
+        let mut pinned = vec![None; 9];
+        pinned[0] = Some(0.0);
+        pinned[5] = Some(123.0); // floating: value not read
+        pinned[8] = Some(1.0);
+        let c = vec![1.0; 9];
+        let s = vec![0.0; 9];
+        let p = Problem {
+            coefficient: &c,
+            shift: None,
+            source: &s,
+            pinned: &pinned,
+        };
+        let sol = solve_floating(&g, &p, &[5], 0.0, None, Settings::default()).unwrap();
+        assert!(
+            (sol.potential - 5.0 / 8.0).abs() < 1e-10,
+            "{}",
+            sol.potential
+        );
+        assert_eq!(sol.solution.values[5], sol.potential);
+        // Net charge: flux out through the two faces is zero.
+        let q = floating_flux(&g, &p, &[5], &sol.solution.values);
+        assert!(q.abs() < 1e-10, "{q}");
+        // A charge Q raises V_F by Q / Q(w) = Q / (1/5 + 1/3) .. in units of c h.
+        let charged = solve_floating(&g, &p, &[5], 0.2, None, Settings::default()).unwrap();
+        let cw = 1.0 / 5.0 + 1.0 / 3.0;
+        assert!((charged.potential - (5.0 / 8.0 + 0.2 / cw)).abs() < 1e-10);
+    }
+
+    #[test]
+    fn floating_set_is_validated() {
+        let g = line(4, 1.0);
+        let c = vec![1.0; 4];
+        let s = vec![0.0; 4];
+        let pinned = vec![Some(0.0), None, None, Some(1.0)];
+        let p = Problem {
+            coefficient: &c,
+            shift: None,
+            source: &s,
+            pinned: &pinned,
+        };
+        let go = |f: &[usize], q: f64| solve_floating(&g, &p, f, q, None, Settings::default());
+        assert_eq!(go(&[], 0.0), Err(StencilError::InvalidFloating));
+        assert_eq!(go(&[1], 0.0), Err(StencilError::InvalidFloating));
+        assert_eq!(go(&[9], 0.0), Err(StencilError::InvalidFloating));
+        assert_eq!(go(&[0], f64::NAN), Err(StencilError::InvalidFloating));
     }
 }

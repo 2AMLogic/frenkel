@@ -1,0 +1,10 @@
+# `branches` is confined to `crates/frenkel/src/mem.rs` (CONTRIBUTING.md,
+# "Everything else"): only `prefetch_read_data`, and only inside the wrapper.
+disallowed-methods = [
+    { path = "branches::likely", reason = "branch hints are out of scope; see crates/frenkel/src/mem.rs" },
+    { path = "branches::unlikely", reason = "branch hints are out of scope; see crates/frenkel/src/mem.rs" },
+    { path = "branches::mark_unlikely", reason = "branch hints are out of scope; see crates/frenkel/src/mem.rs" },
+    { path = "branches::assume", reason = "unsafe, and forbidden by #![forbid(unsafe_code)]" },
+    { path = "branches::prefetch_write_data", reason = "only read prefetch is used; see crates/frenkel/src/mem.rs" },
+    { path = "branches::prefetch_read_data", reason = "call frenkel::mem::prefetch_read instead" },
+]

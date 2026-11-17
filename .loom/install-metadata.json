@@ -1,6 +1,6 @@
 {
-  "loom_version": "0.19.1275",
-  "loom_commit": "fd229189401ab93f132973ad08f23d424270f1aa",
+  "loom_version": "0.19.1306",
+  "loom_commit": "e7af83ea29897351d216cdfd4036ecf628cb96cc",
   "requires_daemon": "0.19.1146",
   "install_date": "2026-11-04",
   "loom_source_remote": "git@github.com:rjwalters/loom.git",
@@ -780,7 +780,10 @@
     ".loom/hooks/guard-destructive-generic.sh",
     ".loom/hooks/guard-worktree-paths.sh",
     ".claude/commands/loom/accelerate.md",
-    ".loom/scripts/tests/test-guide-split-parent-unblock.sh"
+    ".loom/scripts/tests/test-guide-split-parent-unblock.sh",
+    ".loom/docs/guard-confinement-evidence.md",
+    ".agents/skills/loom-doctor/SKILL.md",
+    ".agents/skills/loom-judge/SKILL.md"
   ],
-  "last_resync": "2026-11-07"
+  "last_resync": "2026-11-17"
 }

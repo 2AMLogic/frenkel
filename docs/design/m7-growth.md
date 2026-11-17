@@ -408,6 +408,162 @@ Records per run, as in #59: which conductors the path connects, its
 resistance, and the step at which each contact formed. Stopping: contact with
 any conductor, or a step, charge or energy limit.
 
+## 6. Landing on a third conductor: the estimate (issue #355)
+
+The question: a path grows from the origin conductor `O` (potential `V_O`)
+between a counter electrode `C` (`V_C`) and a third conductor `T` (`V_3`).
+Which one does it touch first? The outcome of a run is its **first contact**:
+`T` alone, `C` alone, or both in the same step. Runs stop on the first
+contact (`StopSet::AllButOrigin`), so the touched set of the record is the
+first-contact set. DBM carries no time axis, so no time to contact is
+defined; the cost reported is the step count and the terminal charge
+(section 4, "Terminal charge and energy").
+
+**Estimate (derived here, before the check that uses it is coded).** Take
+the base model of section 4, `p_i = E_i^eta / sum_j E_j^eta`. Idealise the
+first stage of growth as a competition between two channels leaving `O`,
+one towards `T`, one towards `C`. Let `d_k` be the distance from `O` to
+conductor `k` (the nearest pair of cells, in cells) and `Delta V_k =
+|V_O - V_k|`. For a uniform gap the field is exactly `Delta V_k / d_k`, and a
+tip that has not yet grown sees, to leading order, that value in the
+direction of `k`. With the field ratio
+
+`r = (Delta V_3 / d_3) / (Delta V_C / d_C)`
+
+a step goes towards `T` with probability `r^eta / (1 + r^eta)`. Taking that
+as the probability that the path ends on `T`:
+
+`P_3 ~ r^eta / (1 + r^eta)`.
+
+What follows from the formula, without data:
+
+- `r = 1` gives 1/2. In a mirrored geometry with `V_3 = V_C` this is exact
+  by symmetry (`P_3 = P_C`), and it is tested as such.
+- `r > 1` (the third conductor nearer than the counter electrode along the
+  field lines, or at a higher bias) gives `P_3 > 1/2`; `r -> 0` gives
+  `P_3 -> 0`, so a distant third conductor leaves the two-electrode
+  outcome.
+- A larger `eta` sharpens the dependence: `eta -> infinity` is a step at
+  `r = 1`.
+- `eta = 0` (Eden-like, field independent) is **outside** the formula: the
+  weights no longer depend on the field, so the estimate does not apply and
+  is reported as not applicable.
+
+What it neglects, so it is an estimate and **not** a prediction whose
+agreement is claimed: the finite extent and orientation of the conductors,
+the bending of a path that must go sideways to reach `T`, and the feedback
+of growth (a channel that advances raises its own tip field and suppresses
+the other, which moves the observed probability away from 1/2). No closed
+form for the contact probability of the non-linear stochastic process was
+obtained, and no source read for this project gives one. The report
+therefore prints the estimate beside the observed probability and its
+Wilson interval, and says whether the estimate lies inside the interval; a
+disagreement is a result, not a defect to tune away. The estimate cites no source, so it carries no citation mark; the base-model form it starts from stays **[unchecked]** (section 4).
+
+**Permittivity.** `DbmSpec` carries no permittivity per region: the lattice
+stencil is uniform (coefficient 1 for every dielectric cell) and the single
+`DbmOptions::permittivity` only scales the terminal charges, not the growth.
+A sweep over film and surrounding permittivities is therefore not
+expressible on `main`; the report shows that the outcomes do not depend on
+the one permittivity and that the charges scale with it, and says that a
+contrast between film and surroundings needs a per-region coefficient in the
+stencil (not designed here).
+
+## 7. Landing statistics for the percolation model, and a second path (issue #368)
+
+Two questions that section 6 (first contact of DBM growth) does not answer.
+Each element below is marked **standard** (a textbook construction),
+**modelling choice** (made here, no source read for this project gives it)
+or **[unchecked]** (named after a paper whose full text was not read; nothing
+is taken from it). No rate law from a paper is used.
+
+### 7.1 Percolation with several conductors and a per-cell field
+
+`percolation.rs` draws defects in a uniformly random order and detects a
+cluster joining a top and a bottom layer. The three-conductor geometry of
+section 6 has an origin `O`, a counter electrode `C` and a third conductor
+`T`, none of them a layer. The definition:
+
+- **Conductors are metal (modelling choice).** Their cells are never
+  defective: defects are generated in the oxide cells only. A cell of the
+  oxide lattice is every grid cell outside the three conductors.
+- **Touching (modelling choice).** A defective cell touches conductor `k`
+  when a face neighbour of it is a cell of `k` (the `Face` neighbour rule;
+  the same rule that joins defective cells to each other). A defective
+  cluster touches `k` when any of its cells does.
+- **Outcome (modelling choice).** Defects are added one at a time. The run
+  ends at the first defect after which a defective cluster touches `O` and
+  `T`, `O` and `C`, or `O`, `T` and `C`. The outcome is `T` alone, `C` alone,
+  or both (the same defect closes both chains: the tie of section 6). A
+  cluster that joins `T` to `C` without touching `O` is not an outcome: the
+  stressed origin is the end of the chain, as in the DBM growth. If every
+  oxide cell with a positive weight is defective and no chain exists, the
+  outcome is "neither".
+- **Connectivity (standard).** Incremental union-find (Tarjan 1975,
+  `percolation.rs`) with one node per conductor instead of the two electrode
+  nodes: `Detector::with_conductors`. There is no second detector.
+- **Per-cell field (modelling choice).** The field enters the order of
+  generation, not the geometry. Defect `i` is drawn with probability
+  proportional to the weight `w_i = (E_i / E_max)^eta` among the cells not yet
+  defective, `E_i` the field magnitude at oxide cell `i`. `eta = 0` or a
+  constant field gives `w_i = 1`: the uniform order, so with a uniform field
+  the outcome follows the geometry alone, which is the limit check. The
+  power-law form is the form of the DBM growth weight (section 4), so one
+  exponent serves both models; it is not a rate law of a paper. The E-model
+  (rate exponential in `E`) and the power-law model of the time to
+  breakdown in the literature are **[unchecked]** and are not used; a run with
+  either form is a different weight function, not a different method.
+- **The field `E_i` (standard discretisation).** The Laplace solution of the
+  lattice stencil of section 2 (`numerics::stencil`, coefficient 1, the three
+  conductors pinned at their potentials, no flux through the outer faces,
+  no grown path), differentiated by the central difference over face
+  neighbours, `E = |grad u|`. The field of the *grown* path is not part of
+  it: the percolation model has no growth, so the defects do not feed back
+  on the field. That omission is the main difference from the DBM model.
+- **Draw (standard, modelling choice for the use).** Sequential sampling
+  without replacement with probability proportional to weight, by one
+  uniform variate of `(seed, sample, draw)` descending a binary sum tree
+  (`percolation::WeightedOrder`); no new random-number stream
+  (`docs/architecture.md`). A cell with weight 0 is never drawn.
+
+### 7.2 A second path after a first one
+
+A first DBM path grows from `O` until it touches `T` or `C`. The question is
+whether a later growth from the same grown set reaches the other one.
+
+- **No new growth routine.** The second run is `dbm::run_with` on a spec whose
+  origin conductor is the original origin cells plus the first path's cells
+  (`DbmRecord::grown`), stopping on contact with the other conductor only
+  (`StopSet::Only`). Confirmed by a small run
+  (`tests/landing_percolation_second_path.rs`): the landed conductor is
+  touched at step 0 and does not stop the run, and no second-path cell is a
+  first-path cell.
+- **The rule for the first path's conductivity (modelling choice).** The
+  first path is an *ideal* conductor at `V_O` (the origin's potential). Its
+  contact with the conductor it landed on is **not** a short: that conductor
+  keeps its own potential. A short would put the origin net and the landed
+  conductor at one potential, and with `V_O != V_C` no bias would be left to
+  grow in. The result is therefore the limit of a first path far more
+  conductive than the dielectric.
+- **Finite first path: not expressible.** `Channel::Finite` applies to cells
+  grown by the run; `dbm::run_with` takes no pre-grown set, so a resistive
+  first path would need a new input to the growth loop. It is not added here
+  (the loop is designed once). The report states the result for the ideal
+  rule only; no claim is made for a resistive first path.
+- **Second seed.** The second run uses `derived_seed(seed)` (`mix64` of
+  `seed` xor a constant), because streams carry no purpose field
+  (`crate::rng`, "Keying").
+- **Same event or a pulse.** The model has no time axis, so "a later growth
+  from the same event" and "a growth in a later pulse" are the same
+  construction: a fresh growth with independent draws from the grown set. No
+  difference between the two is modelled.
+
+### 7.3 What the results mean
+
+Observed probabilities are outputs of the lattice models on assumed
+geometries (`docs/data-provenance.md`). No published value is compared with
+them; nothing here is a prediction for a device.
+
 ## Open questions
 
 - Whether the lattice solve needs a multigrid or a Krylov method at the lattice

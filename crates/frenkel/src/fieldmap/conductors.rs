@@ -62,6 +62,8 @@
 
 use std::fmt;
 
+use crate::numerics::solve_spd;
+
 /// Which constraint fixes a conductor.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ConductorKind {
@@ -139,6 +141,179 @@ impl Conductor {
     pub fn with_plane(mut self, plane: Plane) -> Self {
         self.planes.push(plane);
         self
+    }
+}
+
+/// A conductor tied to a fixed potential through a finite resistance, with a
+/// capacitance to ground: the transient lumped network of a floating
+/// conductor that is not quite floating.
+///
+/// The conductor is solved as a floating one (the capacitances `C_FF` and
+/// `C_FD` come from the field solve, [`super::multi_electrode`]); this type
+/// carries the three network elements and integrates the node equation.
+/// A tie is not a [`ConductorKind`] because its DC limit is a driven
+/// conductor at `potential`, while its transient needs the capacitances of the
+/// floating solve.
+///
+/// # Network
+///
+/// Node `F` has the field capacitances of the solve, `Q_F = C_FF V + sum_j
+/// C_Fj V_j` over the driven conductors `j` (Maxwell convention, so the
+/// off-diagonal `C_Fj` are `<= 0`), a capacitance `C_g` to ground (0 V, the
+/// reference of the driven potentials) and a resistor `R` to the fixed
+/// potential `V_t`. Charge conservation on `F` gives
+///
+/// ```text
+/// d/dt (Q_F + C_g V) = (V_t - V) / R
+/// C_tot dV/dt = (V_t - V) / R - sum_j C_Fj dV_j/dt,    C_tot = C_FF + C_g.
+/// ```
+///
+/// The last term is the capacitive coupling `+ |C_Fj| dV_j/dt` of the drive
+/// into the node. With `tau = R C_tot`, `k_j = -C_Fj / C_tot` and `x = V -
+/// V_t` this is `dx/dt = -x / tau + k dV_D/dt`, and a drive that is
+/// piecewise linear in time integrates exactly: over a segment of slope `m`
+/// and length `d`,
+///
+/// ```text
+/// x(t + d) = x(t) e^(-d/tau) + k m tau (1 - e^(-d/tau)),
+/// ```
+///
+/// and a step `dV` adds `k dV` at once (the capacitive divider). A step
+/// therefore gives `V(t) = V_t + k dV e^(-t/tau)`.
+///
+/// Before the first waveform point the node rests at `V_t` (no DC current
+/// flows through the capacitors). Only one driven conductor may change in
+/// time; the others are constants and do not enter the transient.
+///
+/// **\[textbook\]**: the first-order RC network and the charge-conservation
+/// node equation, for example P. Horowitz and W. Hill, *The Art of
+/// Electronics*, 3rd ed. (Cambridge University Press, 2015), the chapter on
+/// capacitors and RC circuits; the section number was not checked against a
+/// copy **\[unchecked\]**. The equations are derived above from charge
+/// conservation, not taken from the book.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ResistiveTie {
+    /// The potential the conductor is tied to, V.
+    pub potential: f64,
+    /// The tie resistance, ohm; finite and positive.
+    pub resistance: f64,
+    /// The capacitance to ground, F; finite and non-negative.
+    pub ground_capacitance: f64,
+}
+
+/// Why a tie response could not be computed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TieError {
+    /// The resistance is not finite and positive.
+    BadResistance,
+    /// The ground capacitance is negative or not finite, or `C_FF + C_g` is
+    /// not positive.
+    BadCapacitance,
+    /// The waveform has no point, a non-finite value, or times that are not
+    /// non-decreasing.
+    BadWaveform,
+    /// The requested time is before the first waveform point or not finite.
+    BadTime,
+}
+
+impl fmt::Display for TieError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BadResistance => write!(f, "tie resistance must be finite and positive"),
+            Self::BadCapacitance => write!(f, "tie capacitances must be finite and positive"),
+            Self::BadWaveform => write!(
+                f,
+                "drive waveform needs finite points with non-decreasing times"
+            ),
+            Self::BadTime => write!(f, "time is before the waveform start or not finite"),
+        }
+    }
+}
+
+impl std::error::Error for TieError {}
+
+impl ResistiveTie {
+    /// The time constant `R (C_FF + C_g)`, s, for the field self-capacitance
+    /// `c_ff` (F).
+    ///
+    /// # Errors
+    ///
+    /// [`TieError`] for a bad resistance or capacitance.
+    pub fn time_constant(&self, c_ff: f64) -> Result<f64, TieError> {
+        if !(self.resistance.is_finite() && self.resistance > 0.0) {
+            return Err(TieError::BadResistance);
+        }
+        let c_tot = c_ff + self.ground_capacitance;
+        if !(self.ground_capacitance.is_finite()
+            && self.ground_capacitance >= 0.0
+            && c_tot.is_finite()
+            && c_tot > 0.0)
+        {
+            return Err(TieError::BadCapacitance);
+        }
+        Ok(self.resistance * c_tot)
+    }
+
+    /// The potential of the conductor at time `t` (s), for the drive
+    /// `waveform` of one driven conductor given as `(time, potential)` points
+    /// joined by straight lines (two points at one time make a step), held
+    /// constant after the last point. A step takes effect for times after its
+    /// own time, so `t` at the step reads the value just before it.
+    ///
+    /// `c_ff` is the self-capacitance `C_FF` and `c_fd` the Maxwell entry
+    /// `C_Fj` to the driven conductor (`<= 0`), both in F (type
+    /// documentation).
+    ///
+    /// # Errors
+    ///
+    /// [`TieError`] for a bad network element, waveform or time.
+    pub fn response(
+        &self,
+        c_ff: f64,
+        c_fd: f64,
+        waveform: &[(f64, f64)],
+        t: f64,
+    ) -> Result<f64, TieError> {
+        let tau = self.time_constant(c_ff)?;
+        let k = -c_fd / (c_ff + self.ground_capacitance);
+        if !k.is_finite() {
+            return Err(TieError::BadCapacitance);
+        }
+        let ordered = waveform
+            .windows(2)
+            .all(|w| w[1].0 >= w[0].0 && w[1].0.is_finite());
+        if waveform.is_empty()
+            || !ordered
+            || waveform
+                .iter()
+                .any(|&(a, b)| !(a.is_finite() && b.is_finite()))
+        {
+            return Err(TieError::BadWaveform);
+        }
+        if !t.is_finite() || t < waveform[0].0 {
+            return Err(TieError::BadTime);
+        }
+        let mut x = 0.0;
+        for w in waveform.windows(2) {
+            let ((t0, v0), (t1, v1)) = (w[0], w[1]);
+            if t0 >= t {
+                break;
+            }
+            if t1 == t0 {
+                x += k * (v1 - v0);
+                continue;
+            }
+            let d = t1.min(t) - t0;
+            let slope = (v1 - v0) / (t1 - t0);
+            let decay = (-d / tau).exp();
+            x = x * decay + k * slope * tau * -(-d / tau).exp_m1();
+        }
+        // After the last point the drive is constant and `x` relaxes.
+        let (t_last, _) = waveform[waveform.len() - 1];
+        if t > t_last {
+            x *= (-(t - t_last) / tau).exp();
+        }
+        Ok(self.potential + x)
     }
 }
 
@@ -238,37 +413,16 @@ pub fn solve_floating_potentials(
         })
         .collect();
 
-    // Cholesky factorisation C_FF = L L^T, row by row.
-    let m = floating.len();
+    // C_FF x = rhs by the shared Cholesky solve, with a relative pivot floor.
     let scale = floating.iter().map(|&f| c[f][f].abs()).fold(0.0, f64::max);
-    let mut l = vec![vec![0.0; m]; m];
-    for i in 0..m {
-        for j in 0..=i {
-            let dot: f64 = l[i][..j].iter().zip(&l[j][..j]).map(|(a, b)| a * b).sum();
-            let s = c[floating[i]][floating[j]] - dot;
-            if i == j {
-                if s.is_nan() || s <= PIVOT_FLOOR * scale {
-                    return Err(FloatingSolveError::Singular {
-                        conductor: floating[i],
-                    });
-                }
-                l[i][i] = s.sqrt();
-            } else {
-                l[i][j] = s / l[j][j];
-            }
-        }
-    }
-    // Forward then back substitution.
-    let mut y = vec![0.0; m];
-    for i in 0..m {
-        let s: f64 = (0..i).map(|k| l[i][k] * y[k]).sum();
-        y[i] = (rhs[i] - s) / l[i][i];
-    }
-    let mut x = vec![0.0; m];
-    for i in (0..m).rev() {
-        let s: f64 = (i + 1..m).map(|k| l[k][i] * x[k]).sum();
-        x[i] = (y[i] - s) / l[i][i];
-    }
+    let x = solve_spd(
+        &rhs,
+        |i, j| c[floating[i]][floating[j]],
+        PIVOT_FLOOR * scale,
+    )
+    .map_err(|i| FloatingSolveError::Singular {
+        conductor: floating[i],
+    })?;
     for (k, &f) in floating.iter().enumerate() {
         potentials[f] = x[k];
     }
@@ -278,10 +432,7 @@ pub fn solve_floating_potentials(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn close(a: f64, b: f64) -> bool {
-        (a - b).abs() <= 1e-12 * b.abs().max(1.0)
-    }
+    use crate::testing::within_ref;
 
     #[test]
     fn series_capacitors_by_hand() {
@@ -299,7 +450,7 @@ mod tests {
             ConductorKind::Driven { potential: 0.0 },
         ];
         let v = solve_floating_potentials(&c, &kinds).unwrap();
-        assert!(close(v[1], (0.5 + ct * 2.0) / (ct + cb)));
+        assert!(within_ref(v[1], (0.5 + ct * 2.0) / (ct + cb), 1e-12));
         assert_eq!((v[0], v[2]), (2.0, 0.0));
     }
 
@@ -321,7 +472,7 @@ mod tests {
         let v = solve_floating_potentials(&c, &kinds).unwrap();
         for (k, i) in [1, 2].into_iter().enumerate() {
             let got: f64 = (0..4).map(|j| c[i][j] * v[j]).sum();
-            assert!(close(got, q[k]), "{got} vs {}", q[k]);
+            assert!(within_ref(got, q[k], 1e-12), "{got} vs {}", q[k]);
         }
     }
 

@@ -367,7 +367,85 @@ The method stays opt-in. Making it the default for case (b) changes the
 bits of every existing result on that path and needs its own written
 decision (note section 7).
 
-### Reproducing (#243)
+### Percolation slope: the sparse prefetch landed in the library (issue #334)
+
+Issue #334 ports the #317 `sparse low pfn4` variant into `src/`
+(`frenkel::percolation`, "Detector paths") through the pinned `branches`
+dependency (safe prefetch, `#![forbid(unsafe_code)]` kept), selected by cell
+count. Only the detector half is landed: the swap-table defect order of the
+second pass is **not** (see the question at the end). `m10_percolation_sweep
+-- landed LATERAL LAYERS SAMPLES` times the two paths that `run_sample`
+chooses between, each as a whole sample (order, detector, breakdown path),
+alternating which runs first, and asserts that their results are identical.
+
+**Host.** Intel Xeon (x86_64, 16 vCPUs), Linux, a shared worker: the 1, 5 and
+15 min load averages were 7.0 / 6.7 / 7.2 at the start of pass 1 and 6.7 /
+6.9 / 7.2 at the start of pass 2 for the first batch, and 11.0 / 8.5 / 7.8
+and 12.1 / 8.9 / 7.9 for the second. Not the M3 Ultra of the second pass
+above, so absolute times and the crossover are for this host. `rustc 1.99.0`,
+release build, `RAYON_NUM_THREADS=1`, `nice`, `Face` rule, seed 1, one
+process per size, two passes back to back. Wall clock, no hardware counters.
+Frenkel base `735c852` plus this change. Cells are `pass 1 / pass 2`, whole
+samples, in microseconds per defect.
+
+| Lattice | Cells | Samples | Defects | Library | Prefetch | Prefetch / Library |
+|---|---|---|---|---|---|---|
+| 100 x 100 x 10 | 1.00e5 | 10 | 215 573 | 0.3465 / 0.2988 | 0.4395 / 0.3546 | 1.268 / 1.187 |
+| 316 x 316 x 10 | 9.99e5 | 5 | 902 592 | 0.4102 / 0.3501 | 0.4493 / 0.3835 | 1.095 / 1.095 |
+| 400 x 400 x 10 | 1.60e6 | 8 | 2 204 930 | 0.3711 / 0.4085 | 0.4123 / 0.4451 | 1.111 / 1.090 |
+| 560 x 560 x 10 | 3.14e6 | 6 | 3 089 434 | 0.5375 / 0.4639 | 0.4496 / 0.4498 | 0.837 / 0.970 |
+| 750 x 750 x 10 | 5.63e6 | 4 | 3 793 057 | 0.5315 / 0.5837 | 0.4815 / 0.5580 | 0.906 / 0.956 |
+| 866 x 866 x 10 | 7.50e6 | 4 | 4 857 168 | 0.5655 / 0.5986 | 0.5158 / 0.5419 | 0.912 / 0.905 |
+| 1000 x 1000 x 10 | 1.00e7 | 3 | 4 731 980 | 0.6073 / 0.5901 | 0.5483 / 0.5066 | 0.903 / 0.859 |
+| 1000 x 1000 x 20 | 2.00e7 | 3 | 14 528 026 | 1.0179 / 0.8946 | 0.7591 / 0.6993 | 0.746 / 0.782 |
+| 1000 x 1000 x 30 | 3.00e7 | 2 | 16 001 001 | 1.0279 / 1.0333 | 0.7391 / 0.6966 | 0.719 / 0.674 |
+| 1000 x 1000 x 47 | 4.70e7 | 2 | 26 603 933 | 1.0997 / 1.0494 | 0.7658 / 0.7574 | 0.696 / 0.722 |
+
+(The defect totals at 1e5, 1e6, 1e7 and 4.7e7 cells equal those of the
+sections above.)
+
+**Crossover.** The prefetch path is 9 to 27 % slower up to 1.6e6 cells, ahead
+at 3.1e6 cells in both passes (0.837 and 0.970, the second inside the noise),
+and 4 to 16 % faster from 5.6e6 cells up. `PREFETCH_MIN_CELLS` is
+**4 000 000**: above the last size where it lost, inside the range where the
+first pass already won. Below it `run_sample` runs exactly the code it ran
+before, so no size is slower than the current library. This is one
+loaded host with two passes (pass-to-pass scatter at 1e5 cells is 16 %); the
+constant is a measured default, deterministic in the lattice, and a different
+cache hierarchy (the M3 Ultra measured a crossover between 1e7 and 4.7e7
+cells for the bench variant, without the order and path in the sum) may want
+another value. It is not a tested threshold.
+
+**Slope, 1e5 to 4.7e7 cells** (`1 + ln(cost ratio) / ln 617.05`, whole
+samples):
+
+| Quantity | Pass 1 | Pass 2 |
+|---|---|---|
+| library path at every size | 1.180 | 1.196 |
+| landed (library below 4e6 cells, prefetch above) | **1.123** | **1.145** |
+| prefetch path at every size (not landed) | 1.086 | 1.118 |
+
+The landed slope is outside 1.00 +/- 0.05, **so roadmap clause (a) stays
+open**, and its text is not edited. It is not comparable with the 1.08 of the
+second pass above: that figure was the cheapest pair on a different host, a
+replay without the breakdown path, and it needed the prefetched swap-table
+order, which is not landed.
+
+**Codegen.** `objdump -d` of the release example on x86_64 shows `prefetcht0`
+(16 in the binary; three inside `run_sample_on`, the defect's bucket and its
+neighbours' buckets in the look-ahead). No aarch64 host was available in this
+session, so `prfm pldl1keep` is **not** verified here: on aarch64 the
+expected instruction is that of `branches` 0.5.1's `asm!` path (read in the
+dependency review in `CONTRIBUTING.md`), but a no-op fallback would silently
+remove the speedup, so check it on an aarch64 host:
+`objdump -d target/release/examples/m10_percolation_sweep | grep -c prfm`.
+
+**Question for the operator.** The 1.08 of the second pass also needed the
+open-addressing swap-table defect order (`2k` slots up front, 256 MiB at 4.7e7
+cells; a growable table was not measured). It is not landed. Land it as well
+(the memory trade), or stop at the detector slope above?
+
+## Reproducing (#243)
 
 ```text
 CARGO_TARGET_DIR=... cargo build --release -p frenkel --example m10_integrator_cost
@@ -818,6 +896,184 @@ give and is not measured.
 **The roadmap clause stays open.** Its text is not edited here; the operator
 is asked again, with these measurements.
 
+## Percolation slope: neighbour prefetch on the sparse node map (issue #317, second pass)
+
+The operator's ruling of 2026-11-08 asked for one more bounded experiment:
+prefetch the neighbours' node-map entries along the known defect order, on the
+**sparse** map, so that the memory contract of `Detector` holds (its maps grow
+with the defects drawn, not with the lattice). The section above left this
+unmeasured because `hashbrown` gives no bucket address. Nothing in `src/`
+changed. The variants were bench-local in
+`m10_percolation_sweep -- sparse LATERAL LAYERS SAMPLES [D1,D2,D3]`, a
+subcommand that no longer exists at `HEAD`: issue #334 ported the winning
+variant into the library and issue #493 then removed the bench-local copy, so
+that the node map is designed once. **This pass reproduces from the pinned
+commit `6219682`**, which still carries the subcommand (`git checkout
+6219682`); see "Reproducing" below. The variants replay the library's own
+`DefectOrder`, assert that every detector variant breaks down at the same
+defect as `Detector`, and assert that every order variant equals `DefectOrder`
+element for element. The assertions held on every run below and on debug runs
+at 30 x 30 x 10, at 31 x 31 x 7 with D = 1, 5, 33, and at 1 x 1 x 1.
+
+**Different host.** This pass ran on an Apple M3 Ultra (28 cores, 96 GiB,
+macOS 27), not the Xeon Platinum 8488C used above, so absolute times and
+slopes are not comparable with the section above. The library pair is
+re-measured here as the baseline. Frenkel commit `553df96` (the example),
+`rustc 1.99.0 (b940084d7 2026-09-28)`. The protocol is otherwise as in #260
+and the section above: release build, `RAYON_NUM_THREADS=1`, `Face` rule,
+seed 1, one process per size, samples 10, 5, 3 and 2 at 1e5, 1e6, 1e7 and
+4.7e7 cells (the same defect totals), `nice`, two passes back to back. The
+host was shared with other work: the 1, 5 and 15 min load averages at the
+start of each run were 13.7 to 14.1, 11.5 to 11.6 and 10.4 to 10.5 in pass
+1, and 11.1 to 12.0, 11.7 to 11.9 and 10.7 to 10.8 in pass 2, on 28 cores.
+Timing only, with no hardware counters. Each cell is `pass 1 / pass 2`, in
+microseconds per defect.
+
+| Column | What is timed |
+|---|---|
+| order, order table pfD, lib add | as in the section above (library order; the open-addressing swap table with its buckets prefetched `D` draws early; library `Detector::add`) |
+| sparse fib | the library's sparse detector (cell -> node map, node ids in insertion order, union by size, path halving), with `parent` and `size` interleaved and the map on a bench-local open-addressing table: linear probing, the library's Fibonacci hash, 16 buckets at the start, doubled and rehashed inside the timer whenever an insert would take the load factor above 1/2. Like the library's map, it grows with the defects |
+| sparse low | the same, with bucket = low bits of the cell index (`cell mod capacity`). Defects are a uniformly random subset of the cells, so the buckets stay evenly loaded, and the `x` neighbours of a cell share a cache line |
+| ... pfnD | at defect `i`, prefetch the home buckets of defect `i + D` and of its face neighbours |
+| ... pfnuD | `pfnD`, and also, at defect `i`, look up the neighbours of defect `i + D/2` in the map (their buckets were prefetched `D/2` defects earlier) and prefetch the union-find entries of those that are already defective |
+
+The prefetch is `_mm_prefetch` (`T0`) on x86_64 and `PRFM PLDL1KEEP` (inline
+assembly, since the stable `core::arch::aarch64` has no prefetch intrinsic)
+on aarch64, so it is a real non-binding prefetch on this host too.
+
+Order and library detector:
+
+| Cells | Defects | order | order table pf4 | order table pf16 | order table pf64 | lib add |
+|---|---|---|---|---|---|---|
+| 1.00e5 | 215 573 | 0.1690 / 0.1614 | 0.1451 / 0.1444 | 0.1450 / 0.1447 | 0.1467 / 0.1450 | 0.0817 / 0.0760 |
+| 9.99e5 | 902 592 | 0.1730 / 0.1686 | 0.1498 / 0.1447 | 0.1484 / 0.1443 | 0.1497 / 0.1434 | 0.0850 / 0.0787 |
+| 1.00e7 | 4 731 980 | 0.1862 / 0.1768 | 0.1498 / 0.1486 | 0.1500 / 0.1485 | 0.1497 / 0.1482 | 0.1125 / 0.1110 |
+| 4.70e7 | 26 603 933 | 0.2440 / 0.2446 | 0.1558 / 0.1560 | 0.1554 / 0.1552 | 0.1547 / 0.1551 | 0.3307 / 0.3410 |
+
+Sparse detector, Fibonacci buckets:
+
+| Cells | Defects | sparse fib | pfn4 | pfn16 | pfn64 | pfnu4 | pfnu16 | pfnu64 |
+|---|---|---|---|---|---|---|---|---|
+| 1.00e5 | 215 573 | 0.1020 / 0.0939 | 0.1194 / 0.1116 | 0.1167 / 0.1076 | 0.1174 / 0.1094 | 0.1793 / 0.1696 | 0.1770 / 0.1679 | 0.1760 / 0.1648 |
+| 9.99e5 | 902 592 | 0.1047 / 0.0969 | 0.1187 / 0.1097 | 0.1181 / 0.1101 | 0.1225 / 0.1120 | 0.1814 / 0.1647 | 0.1804 / 0.1648 | 0.1842 / 0.1685 |
+| 1.00e7 | 4 731 980 | 0.1725 / 0.1550 | 0.1300 / 0.1291 | 0.1355 / 0.1321 | 0.1357 / 0.1342 | 0.1835 / 0.1755 | 0.1867 / 0.1818 | 0.1891 / 0.1831 |
+| 4.70e7 | 26 603 933 | 0.3493 / 0.3530 | 0.2250 / 0.2339 | 0.2331 / 0.2338 | 0.2366 / 0.2407 | 0.2327 / 0.2296 | 0.2352 / 0.2341 | 0.2375 / 0.2342 |
+
+Sparse detector, low-bits buckets:
+
+| Cells | Defects | sparse low | pfn4 | pfn16 | pfn64 | pfnu4 | pfnu16 | pfnu64 |
+|---|---|---|---|---|---|---|---|---|
+| 1.00e5 | 215 573 | 0.0965 / 0.0898 | 0.1146 / 0.1121 | 0.1132 / 0.1084 | 0.1141 / 0.1111 | 0.1752 / 0.1655 | 0.1738 / 0.1642 | 0.1725 / 0.1649 |
+| 9.99e5 | 902 592 | 0.1028 / 0.0931 | 0.1172 / 0.1092 | 0.1174 / 0.1093 | 0.1171 / 0.1105 | 0.1755 / 0.1661 | 0.1737 / 0.1684 | 0.1738 / 0.1678 |
+| 1.00e7 | 4 731 980 | 0.1536 / 0.1427 | 0.1313 / 0.1237 | 0.1344 / 0.1266 | 0.1400 / 0.1292 | 0.1823 / 0.1720 | 0.1806 / 0.1765 | 0.1846 / 0.1819 |
+| 4.70e7 | 26 603 933 | 0.3358 / 0.3356 | 0.2235 / 0.2289 | 0.2263 / 0.2296 | 0.2324 / 0.2376 | 0.2271 / 0.2285 | 0.2241 / 0.2356 | 0.2263 / 0.2407 |
+
+Slopes, 1e5 to 4.7e7 cells, computed as `1 + ln(cost ratio) / ln 617.05`
+(the per-sample defect ratio, as above). The two values are pass 1 and pass
+2. A sum of two columns is a replay without the breakdown path.
+
+| Quantity | Slope |
+|---|---|
+| order (library) | 1.057, 1.065 |
+| order table pf4 / pf16 / pf64 | 1.011 / 1.011 / 1.008, 1.012 / 1.011 / 1.010 |
+| lib add | 1.218, 1.234 |
+| sparse fib / sparse low (no prefetch) | 1.192 / 1.194, 1.206 / 1.205 |
+| sparse fib pfn4 / pfn16 / pfn64 | 1.099 / 1.108 / 1.109, 1.115 / 1.121 / 1.123 |
+| sparse low pfn4 / pfn16 / pfn64 | 1.104 / 1.108 / 1.111, 1.111 / 1.117 / 1.118 |
+| sparse fib pfnu4 / pfnu16 / pfnu64 | 1.041 / 1.044 / 1.047, 1.047 / 1.052 / 1.055 |
+| sparse low pfnu4 / pfnu16 / pfnu64 | 1.040 / 1.040 / 1.042, 1.050 / 1.056 / 1.059 |
+
+| Quantity (sum of the two columns) | Slope | Cost at 1e5 cells | Cost at 4.7e7 cells |
+|---|---|---|---|
+| order + lib add (the library) | 1.129, 1.141 | 0.2507 / 0.2374 | 0.5747 / 0.5856 |
+| order table pf16 + lib add | 1.119, 1.126 | 0.2267 / 0.2207 | 0.4861 / 0.4962 |
+| order table pf16 + sparse low | 1.111, 1.115 | 0.2415 / 0.2345 | 0.4912 / 0.4908 |
+| order table pf16 + sparse low pfn4 | 1.059, 1.063 | 0.2596 / 0.2568 | 0.3789 / 0.3841 |
+| order table pf16 + sparse fib pfn4 | 1.057, 1.065 | 0.2644 / 0.2563 | 0.3804 / 0.3891 |
+| order table pf16 + sparse low pfnu4 | 1.028, 1.033 | 0.3202 / 0.3102 | 0.3825 / 0.3837 |
+| order table pf16 + sparse low pfnu16 | 1.027, 1.037 | 0.3188 / 0.3089 | 0.3795 / 0.3908 |
+| order table pf16 + sparse fib pfnu4 | 1.028, 1.031 | 0.3243 / 0.3143 | 0.3881 / 0.3848 |
+| order + sparse low pfnu16 (library order) | 1.048, 1.060 | 0.3428 / 0.3256 | 0.4681 / 0.4802 |
+| cheapest measured pair at each size | 1.080, 1.086 | 0.2267 / 0.2207 | 0.3789 / 0.3837 |
+
+The last row takes, at each size, the cheapest of all the measured
+order + detector pairs: `order table pf16 + lib add` up to 1e7 cells, and
+`order table pf16 + sparse low pfn4` (pass 1) or `pfnu4` (pass 2) at 4.7e7
+cells.
+
+### What the prefetch does
+
+- **The bucket prefetch works on the sparse map.** At 4.7e7 cells it takes
+  the sparse detector from 0.3493 / 0.3530 us (Fibonacci) and 0.3358 /
+  0.3356 us (low bits) to 0.2235 to 0.2407 us per defect, roughly a third
+  cheaper. The detector slope falls from 1.19 to 1.21 to 1.10 to 1.12.
+  D = 4, 16 and 64 differ by about one pass-to-pass scatter, with D = 4
+  slightly the best, so the lead is not critical. The map lookup, not only
+  the dense array of the section above, carries the neighbour misses.
+- **The second stage (`pfnu`) adds no speed where it matters.** At 4.7e7
+  cells `pfnu` costs the same as `pfn` (0.2241 to 0.2407 us against 0.2235
+  to 0.2407 us). Up to 1e7 cells its extra map lookup of six neighbours
+  costs about 0.045 to 0.065 us per defect over `pfn`, so it is 73 to 83 %
+  dearer than `sparse` at 1e5 cells (0.1738 / 0.1642 against 0.0965 /
+  0.0898 us, low bits). At 4.7e7 cells the union-find misses it removes pay
+  for that lookup, and it is no dearer than `pfn`, but no cheaper either.
+- **Low bits against Fibonacci.** The low-bits buckets are 2 to 11 %
+  cheaper with no prefetch (the most at 1e7 cells), and within about 5 % of
+  Fibonacci with it. Their
+  effect is small.
+- **The open-addressing map alone** is no gain over the library's
+  `hashbrown` map (sparse fib 0.3493 / 0.3530 against lib add 0.3307 /
+  0.3410 us at 4.7e7 cells, and dearer at every size). Only the prefetch it
+  makes possible helps.
+
+### Result
+
+**The best bit-identical sparse pairs have slopes of 1.027 to 1.037, which is
+inside 1.00 +/- 0.05. But this is not a scaling improvement, and it is not
+landed.** Three reasons:
+
+1. **The low slope comes from slowing the small end.** `order table pf16 +
+   sparse low pfnu16` costs 0.3188 / 0.3089 us per defect at 1e5 cells
+   against 0.2507 / 0.2374 us for the library, 27 to 30 % more. It is dearer
+   than the library at 1e6 and 1e7 cells too (0.3221 / 0.3127 and 0.3306 /
+   0.3250 against 0.2580 / 0.2473 and 0.2987 / 0.2878 us). It is cheaper only
+   at 4.7e7 cells (0.3795 / 0.3908 against 0.5747 / 0.5856 us). A fixed cost
+   added at every size lowers `1 + ln(cost ratio) / ln 617` without making
+   the large size any cheaper: `pfnu` and `pfn` cost the same at 4.7e7
+   cells, yet their slopes differ by 0.03. With the cheapest measured pair at
+   each size, which is what a size-gated prefetch could achieve at best, the
+   slope is **1.080 / 1.086**, outside the band. The bucket prefetch alone
+   (`pfn4`), with no overhead from the second stage, gives 1.057 to 1.065.
+2. **The prefetch needs `unsafe`.** Both instructions are reached only through
+   `core::arch` intrinsics or inline assembly, and `src/` is
+   `#![forbid(unsafe_code)]` (`crates/frenkel/src/lib.rs`). Stable Rust has
+   no safe prefetch. A demand load is not a substitute: the section above
+   measured it as slower than nothing. Landing it would need a decision to
+   lift `forbid(unsafe_code)` for one module, or a dependency that wraps the
+   instruction. Neither was taken here. Without the prefetch, the
+   open-addressing map and the low-bits buckets (slope 1.111 / 1.115 with
+   the prefetched order) are no better than the library.
+3. **The order half still needs its own table.** In the best pairs the
+   prefetched order is the open-addressing swap table of the section above,
+   sized for the draws up front (`2k` slots, rounded up to a power of two).
+   That size grows with the defects, not the cells, so it is sparse, but it
+   needs `k` in advance or a growable table, which was not measured. With the
+   library's order, the best sparse pairs are 1.048 to 1.060.
+
+The library's own slope on this host is 1.129 / 1.141 (`order + lib add`,
+replay without the breakdown path), against 1.17 to 1.18 on the Xeon above.
+The memory contract and the clause text are unchanged. **The clause stays
+open, and it goes back to the operator** with these results. Under the slope
+metric, a bit-identical sparse variant can get inside the band, but only by
+paying a fixed cost at the small sizes. A variant that is no dearer than the
+library anywhere reaches 1.08 at best, and either way the prefetch needs
+`unsafe` code.
+
+Not tried within this pass's two-hour bound: a growable swap table with the
+order prefetch; prefetching the union-find entries of the neighbours'
+*roots*, which would need a third stage; and transparent or explicit huge
+pages for the sparse tables.
+
 ## Reproducing
 
 ```text
@@ -825,6 +1081,12 @@ cargo build --release --examples -j2
 for s in "100 10 20" "316 10 10" "1000 10 5" "1000 20 3" "1000 47 3"; do
   target/release/examples/m10_percolation_sweep sweep $s; done
 target/release/examples/m10_percolation_sweep variants 1000 47 2    # issue #317, column names on stderr; likewise 100 10 10, 316 10 5, 1000 10 3
+# `sparse` (issue #317 second pass) was removed from the example in issue #493,
+# after #334 landed the winning variant in the library. Reproduce that section
+# from the pinned commit that still contains the subcommand:
+#   git checkout 6219682 && cargo build --release --examples -j2
+#   target/release/examples/m10_percolation_sweep sparse 1000 47 2   # likewise 100 10 10, 316 10 5, 1000 10 3
+target/release/examples/m10_percolation_sweep landed 1000 47 2     # issue #334; likewise 100 10 10, 316 10 5, 1000 10 3, 1000 20 3, 560 10 6, 750 10 4
 target/release/examples/m10_percolation_sweep breakdown 1000 47 2   # issue #260; likewise 100 10 10, 316 10 5, 1000 10 3
 target/release/examples/m10_percolation_sweep threshold 2000 32 64 128 256 512 1024
 target/release/examples/m10_integrator_cost timechange 1000 47 1   # likewise nrm, hazards
@@ -833,3 +1095,505 @@ target/release/examples/m10_memory_accounting hazards 1000 47      # likewise ti
 
 `timeout 100` was used on the per-cell runs; a run that hit it is marked not
 measured above.
+
+## Percolation slope: measurement on a dedicated instance (issue #317)
+
+Operator ruling of 2026-11-09: measure the clause (a) slope on a quiet host
+with hardware counters before any more tuning. This section is that study.
+**No file under `crates/*/src` changed.** The raw outputs and the analysis
+scripts are in `docs/reports/data/m10-slope-study/`; the driver that produced
+them is `scripts/m10-study/run.sh` (`timing`, `perf`, `big`, `arch` stages).
+
+### Host and settings
+
+The study ran on dedicated Spot instances, one instance per stage, each stage
+alone on its instance and run as root. The instance image has `perf` but no C
+compiler or Rust, so the driver installs `gcc`, `binutils` and the pinned Rust
+through apt and rustup.
+
+| | |
+|---|---|
+| Instance type | `m7i.4xlarge` (the `timing`, `perf` and `big` stages; `arch` landed on a `c7i.8xlarge`, which does not matter for a disassembly count) |
+| CPU | Intel Xeon Platinum 8488C (Sapphire Rapids), 16 vCPUs = 8 cores x 2 threads, KVM guest |
+| Caches | L1d 384 KiB and L2 16 MiB (both totals over 8 cores), **L3 105 MiB** (one instance) |
+| DRAM | 61.8 GiB (`MemTotal` 64 771 520 kB) |
+| Kernel | Linux 7.0.0-1014-aws |
+| THP, as found | `madvise` (defrag `madvise`); set to `never` or `always` by the driver as root |
+| `perf_event_paranoid` | 4 as found; set to 0 by the driver as root (writable) |
+| Toolchain | `rustc 1.99.0 (b940084d7 2026-09-28)`, release build, `-j8` |
+| Code | `main` at `5738f8c` (the landed sparse prefetch of #335), plus only the study scripts |
+| Load | 1 / 5 / 15 min load averages 0.1 / 0.0 / 0.0 at the start, 1.7 to 2.4 at the end of a pass (the one process, plus `perf` and the build) |
+
+Protocol as in the sections above: `RAYON_NUM_THREADS=1`, `Face` rule, seed 1,
+one process per lattice size, `percolation::run_sample` through
+`m10_percolation_sweep sweep`. Sample counts are larger than the baseline's:
+20, 10, 8, 4 and 6 for 1e5, 1e6, 1e7, 2e7 and 4.7e7 cells. Three passes per
+THP setting, the two settings interleaved within each pass; one further pass
+with the as-found `madvise`.
+
+### Slope with an error bar
+
+Slope of the wall clock per sample against the defects at breakdown
+(`ln(t_4.7e7 / t_1e5) / ln(defects_4.7e7 / defects_1e5)`, which is the
+`1 + ln(cost ratio) / ln 617` of the #334 section, since 617 is the ratio of
+the defect counts), and, as a second measure, `1 + ln(cost per defect ratio) /
+ln(cells ratio)` against cells, ratio 470. A five-point least-squares fit of
+`ln t` on `ln defects` is the third column.
+
+| THP | Pass | Endpoints, against defects | Endpoints, against cells | Fit, 5 sizes |
+|---|---|---|---|---|
+| never | 1 / 2 / 3 | 1.123 / 1.121 / 1.121 | 1.128 / 1.126 / 1.126 | 1.123 / 1.122 / 1.121 |
+| **never, mean** | | **1.122 +/- 0.001** (sd, n = 3) | 1.127 +/- 0.001 | 1.122 +/- 0.001 |
+| always | 1 / 2 / 3 | 1.098 / 1.098 / 1.099 | 1.102 / 1.102 / 1.103 | 1.096 / 1.096 / 1.096 |
+| **always, mean** | | **1.098 +/- 0.000** | 1.102 +/- 0.000 | 1.096 +/- 0.000 |
+| madvise (as found) | 1 | 1.121 | 1.126 | 1.121 |
+
+The pass-to-pass scatter is 0.001 to 0.002, against the 0.07 gap between the
+slope and the edge of the band (1.05): the earlier 0.02 scatter and the
+unexplained 0.04 difference between two baselines were host contention, not
+the code. The slope on a quiet host (1.122) is the same as on the loaded
+worker (1.123 / 1.145 in the #334 section), so contention did not inflate
+the figure. The as-found `madvise` setting gives the same slope as `never`
+because the program does not call `madvise`: `thp_fault_alloc` stayed at its
+earlier count over that pass. The absolute cost is lower than on the worker,
+0.25 us per defect at 1e5 cells and 0.55 us at 4.7e7 (the worker: 0.30 to 0.35
+and 1.0 to 1.1).
+
+Microseconds per defect, mean of three passes:
+
+| Cells | Defects per sample | THP never | THP always | Peak MiB (never / always) |
+|---|---|---|---|---|
+| 1.0e5 | 2.19e4 | 0.2514 | 0.2514 | 4 / 4 |
+| 1.0e6 | 1.88e5 | 0.2876 | 0.2877 | 12 / 12 |
+| 1.0e7 | 1.54e6 | 0.3681 | 0.3355 | 103 / 103 |
+| 2.0e7 | 4.85e6 | 0.4584 | 0.4029 | 325 / 329 |
+| 4.7e7 | 1.32e7 | 0.5485 | 0.4718 | 624 / 625 |
+
+### Huge pages
+
+THP `always` against `never`, same code, same sweep: **the slope falls from
+1.122 to 1.098** (0.024), and the cost per defect at 4.7e7 cells by 14 %.
+Below 1e6 cells there is no difference (the arrays are too small to get a
+huge page). Peak memory is unchanged (4.7e7 cells: 624 against 625 MiB).
+`thp_fault_alloc` rose by 3 893 in the first `always` pass and not at all
+under `never` or `madvise`, so the setting did take effect.
+
+**Bit-identical.** The defect fractions at breakdown (the 5-digit column of
+the sweep row) are equal between `never`, `always` and `madvise` in every
+pass and across all 7 passes, for all 5 sizes. That column is a mean over
+samples at five digits, not a per-event comparison; the setting changes
+only page sizes and the code path is the same, so equal results are expected,
+and the determinism tests are not touched because no code changed.
+
+The effect is an operating-system setting. It cannot be selected from the
+library (`madvise` would need `unsafe` or a dependency, as the prefetch did),
+and the consumer's host sets it. THP `always` alone does not bring the
+slope inside 1.00 +/- 0.05: 1.098 is 0.048 above the upper edge of 1.05.
+
+### Attribution, from `perf stat`
+
+Counters are per defect, summed over the samples of one size (defects =
+`cells x fraction x samples`), one `perf stat` run per event set so nothing
+is multiplexed. The lattice build is inside the counts. `perf` could count
+cycles, instructions and the events below on this KVM guest; the generic
+`cache-references` / `cache-misses`, `LLC-*`, `longest_lat_cache.*`,
+`mem_load_retired.l3_miss` and `cycle_activity.stalls_l3_miss` returned 0 or
+were refused, so **L3 misses were not measured**, and the DRAM-bound share is
+inferred (below). `cycle_activity.stalls_mem_any` is not defined on this
+PMU.
+
+THP `never`, counts per defect:
+
+| Event | 1e5 | 1e6 | 1e7 | 2e7 | 4.7e7 |
+|---|---|---|---|---|---|
+| cycles | 957 | 1085 | 1385 | 1727 | 2058 |
+| instructions | 2246 | 2213 | 2723 | 2781 | 2683 |
+| `dTLB-load-misses` (walks completed) | 0.008 | 0.024 | 4.12 | 6.67 | 8.02 |
+| `dtlb_load_misses.walk_active` (cycles) | 0.46 | 1.68 | 145 | 274 | 433 |
+| `cycle_activity.stalls_l2_miss` (cycles) | 1.3 | 67 | 147 | 396 | 738 |
+| `mem_load_retired.l1_miss` | 5.55 | 9.55 | 3.59 | 4.17 | 4.19 |
+| `mem_load_retired.l2_miss` | 0.016 | 1.23 | 2.22 | 3.11 | 3.48 |
+
+THP `always`:
+
+| Event | 1e5 | 1e6 | 1e7 | 2e7 | 4.7e7 |
+|---|---|---|---|---|---|
+| cycles | 958 | 1079 | 1277 | 1529 | 1783 |
+| `dTLB-load-misses` | 0.007 | 0.018 | 0.068 | 0.373 | 0.706 |
+| `dtlb_load_misses.walk_active` (cycles) | 0.44 | 1.20 | 4.9 | 18 | 45 |
+| `cycle_activity.stalls_l2_miss` (cycles) | 1.2 | 64 | 121 | 296 | 571 |
+
+(The `mem_load_retired.l1_miss` counts fall from 1e6 to 1e7 cells because the
+cell arrays leave L1/L2 and the work moves to the prefetcher, whose loads are
+not retired loads; read them as a shape, not as a miss rate.)
+
+Of the 1 101 cycles per defect added between 1e5 and 4.7e7 cells (THP
+`never`):
+
+- **TLB walks: 433 cycles (39 %)** of page-walk activity at 4.7e7 cells, from
+  0.46 at 1e5 cells; 8 walks per defect against 0.008. THP `always` removes
+  almost all of it (45 cycles left), and total cycles fall by 275, less than
+  the 388 walk cycles removed because a walk overlaps a data-cache stall.
+- **Cycles stalled with an L2 miss outstanding: 737 cycles (67 %)**, from
+  1.3. This overlaps the TLB share (a walk's own loads miss L2). After THP
+  `always` it is 570, and that is the part which stays: **about 570 of the
+  825 cycles that remain** (69 %) are cycles stalled on L2 misses, i.e. on L3
+  or DRAM. Whether those are L3 hits or DRAM was not resolved, because the L3
+  counters are not exposed on this guest. The working set (624 MiB peak) is
+  6 times the 105 MiB L3, so most are DRAM, but that is an inference.
+- **Union-find `find` chains and other work: the instruction count rises only
+  from 2246 to 2683 per defect (+20 %).** At the 1e5 cell rate (2.3
+  instructions per cycle) the extra 437 instructions are at most about 190
+  cycles, i.e. under a fifth of the growth. The rest of the growth is
+  waiting, not computing: instructions per cycle fall from 2.35 to 1.30 (THP
+  `never`), 1.45 with `always`. The counters cannot separate a `find` that
+  walks a longer chain from a first touch of the same size, because both end
+  in a load that misses; the 21x rise of the `find` cost between 1e5 and 4.7e7
+  cells seen with timing in the #260 section is therefore most likely a rise in
+  the miss latency paid on each chain step rather than in the number of steps
+  (an inference from the instruction count; chain length was not measured).
+
+What the study could not resolve: the L3-versus-DRAM split of the L2-stall
+share; the share of it that belongs to the union-find chain rather than the
+node map or the defect order (that needs a per-part `perf` on the #260
+`breakdown` replay, which was not run); and whether the prefetch distance,
+tuned on other hosts, is right for a Sapphire Rapids guest.
+
+### One size above 4.7e7 cells
+
+`1000 x 1000 x 100` = 1e8 cells (under the `u32::MAX - 1` cap), 2 samples
+each, 3.05e7 defects per sample: 21.87 s per sample under `never` (0.718 us
+per defect), 18.61 s under `always` (0.611 us per defect); peak 1 257 / 1 261
+MiB; same defect fraction (0.30452) in both. The local slope between 4.7e7 and
+1e8 cells is **1.32 (`never`) and 1.31 (`always`)**, not lower than the
+1.12 over the whole range. **The inference that the cost per defect flattens
+once the run is DRAM-bound is not supported**: it keeps rising, and faster. Two
+samples, one pass, so this is an indication, not a slope with an error bar.
+
+### aarch64
+
+`prfm` is emitted. The `arch` stage cross-compiled the library
+(`cargo build --release -p frenkel --lib --target aarch64-unknown-linux-gnu`)
+and disassembled it with `llvm-objdump`: **2 `prfm`** instructions in
+`libfrenkel`, against **2 `prefetcht0`** in the same library on x86_64. The
+x86_64 binary of the example has 16 `prefetcht0` (the figure of the #334
+section); the library is where `run_sample_on` lives, so the like-for-like
+count is 2 and 2. The `branches` `asm!` path is therefore not a no-op fallback
+on aarch64.
+
+**Not measured: the aarch64 slope.** No arm64 instance was available to the
+study, which ran on x86_64 instance types only.
+
+### Cost
+
+Five Spot runs (the capability probe, the three-shard group, the `arch` run) on
+`m7i.4xlarge` or `c7i.8xlarge`, 4 s + 600 s + 612 s + 212 s + 192 s of wall
+clock: about 0.5 instance-hours, far under the 24-hour bound. All instances
+were terminated at the end of each run.
+
+### Conclusion on clause (a)
+
+On a quiet dedicated host the slope is **1.122 +/- 0.001**, outside
+1.00 +/- 0.05 by 0.072, and **THP `always` lowers it to 1.098**, still 0.048
+outside. The growth in cost per defect is waiting on memory: about 39 % of it
+is page walks (removable by huge pages, an OS setting) and most of the rest is
+L2-miss stalls on L3 or DRAM; extra instructions explain under a fifth. The
+cost per defect does not flatten at 1e8 cells. **The clause stays open and its
+text is not edited**; it goes back to the operator with these numbers. No
+detector change is proposed on this evidence. The open choices are the
+operator's: keep the band and treat the remaining 0.048 as a memory-latency
+floor of this algorithm on this hardware, restate the clause (the operator has
+declined that twice), or fund the swap-table order, whose expected gain (about
+0.03) is smaller than what remains.
+
+### Reproducing this section
+
+```text
+# on a dedicated instance, one stage at a time, from a frenkel checkout
+sudo scripts/m10-study/run.sh timing
+sudo scripts/m10-study/run.sh perf
+sudo scripts/m10-study/run.sh big
+sudo scripts/m10-study/run.sh arch
+python3 -I docs/reports/data/m10-slope-study/slope.py     # slopes, per-defect cost, bit-identity
+python3 -I docs/reports/data/m10-slope-study/perf.py      # counts per defect
+```
+
+## Percolation slope: per-part counters and the union-find chain (issue #317)
+
+Operator ruling of 2026-11-10, on the preceding section's study: one targeted
+follow-up measurement, on the same terms — a dedicated instance through
+`repo-script`, **no change under `crates/*/src`**, the result returned to the
+operator. The four items were per-part `perf stat` attribution, the union-find
+`find` steps per defect, the 1e8-cell point with an error bar, and a
+recommendation on huge pages. This section is that measurement. The raw outputs
+and the three analysis scripts are in `docs/reports/data/m10-chain-study/`; the
+driver is `scripts/m10-study/run.sh` (`perfparts`, `chain` and `bigrep` stages).
+
+### Why the parts needed a new subcommand
+
+`perf stat` counts a whole process, and `breakdown` does its setup and then all
+seven parts in one process, so no counter it could report is attributable to a
+part. The example therefore gained `part`, which runs **one** part alone in its
+process and gates the counters to the measured region: `perf stat --delay=-1`
+starts them disabled and the program enables and disables them over a FIFO pair
+(`--control`), so the defect order and the `run_sample` that precedes the
+measured region are not counted.
+
+Two checks say the gate did what it claims, rather than silently counting
+nothing:
+
+- The extra **`none`** part runs the same setup with an empty gated region. It
+  reports **0.0000 to 0.08 cycles per defect** at every size and setting, against
+  600 to 2100 for the real parts. A gate that never armed would have put every
+  part at that floor.
+- `perf`'s own counter-enabled time matches the program's measured seconds: 17.36
+  and 17.63 s for the two event sets of `add` at 1e8 cells, against the program's
+  own 0.5785 us x 3.0415e7 defects = 17.60 s.
+
+Each run also prints `gated=yes|no`, and all 96 runs reported `yes`.
+
+### Host and settings
+
+| | |
+|---|---|
+| Instance type | `m7i.4xlarge` for all three stages, one stage per instance, each alone on its instance and run as root |
+| CPU | Intel Xeon Platinum 8488C (Sapphire Rapids), 16 vCPUs = 8 cores x 2 threads, KVM guest |
+| Caches | L1d 384 KiB, L2 16 MiB (both totals over 8 cores), **L3 105 MiB** (one instance) |
+| DRAM | 61.8 GiB (`MemTotal` 64 771 520 kB) |
+| Kernel | Linux 7.0.0-1014-aws |
+| THP / `perf_event_paranoid` | `madvise` / 4 as found; set by the driver as root (both writable) |
+| Toolchain | `rustc 1.99.0 (b940084d7 2026-09-28)`, release build, `-j8` |
+| Code | `main` at `d075aa9` plus this section's example subcommands and driver stages; nothing under `crates/*/src` |
+| Load | 1-min load average 0.7 to 2.5 at instance start (the build), 1.0 to 2.0 during the runs |
+
+This is the same instance type, CPU and cache geometry as the preceding
+section's study, so the two sets of numbers are directly comparable. Protocol
+as throughout: `RAYON_NUM_THREADS=1`, `Face` rule, seed 1, one process per
+lattice size. The per-part and chain stages use one sample per size (1.44e6,
+1.30e7 and 3.04e7 defects, which is ample for a per-defect ratio); the 1e8 stage
+uses three passes of several samples, below.
+
+Sizes are 1e7 (`1000 x 1000 x 10`), 4.7e7 (`1000 x 1000 x 47`) and 1e8
+(`1000 x 1000 x 100`) cells, as the ruling names.
+
+### What the counters cannot resolve, again
+
+`cache-references` and `cache-misses` were accepted by `perf` and then counted a
+hard **0** with 100 % of the interval enabled, exactly as the L3 counters did in
+the preceding section: they are not wired on this KVM guest. `LLC-load-misses`
+is reported `<not supported>`. So **the split of a memory stall between L3 and
+DRAM is still inferred and not measured.** The memory-stall figures below are
+`cycle_activity.stalls_l2_miss` (cycles with no execution while an L2 miss is
+outstanding) and the page-walk figures are
+`dtlb_load_misses.walk_completed`; both counted cleanly.
+
+### Item 1: the cost per defect, by part, with counters
+
+Per defect, THP `never`, one sample per size. "union-find" is `hash-full` minus
+`hash-lookup`: the same node map and the same inserts, with the unions and the
+spanning test switched on — the split the #260 section already uses.
+
+| part | cycles 1e7 | 4.7e7 | 1e8 | instructions 1e7 | 4.7e7 | 1e8 | L2-miss stalls 1e7 | 4.7e7 | 1e8 | page walks 1e7 | 4.7e7 | 1e8 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `order` | 695.9 | 848.5 | 945.6 | 895.6 | 887.2 | 877.0 | 49.3 | 180.8 | 273.4 | 0.134 | 1.294 | 1.804 |
+| `add` (the library detector) | 623.6 | 1482.5 | 2096.5 | 1177.5 | 1203.0 | 1261.8 | 143.0 | 832.3 | 1353.0 | 1.185 | 6.717 | 8.541 |
+| `nb` (neighbours only) | 127.1 | 120.2 | 119.2 | 725.3 | 726.8 | 726.9 | 0.0 | 0.1 | 0.0 | 0.000 | 0.000 | 0.000 |
+| `hash-lookup` (node map) | 491.8 | 821.9 | 1089.8 | 1039.2 | 1049.0 | 1104.1 | 94.2 | 347.7 | 549.8 | 0.395 | 4.144 | 5.929 |
+| `hash-full` | 617.4 | 1424.2 | 2003.6 | 1168.5 | 1190.9 | 1250.1 | 153.1 | 807.4 | 1288.5 | 1.141 | 6.629 | 8.602 |
+| union-find (full - lookup) | 125.6 | 602.3 | 913.9 | 129.3 | 141.9 | 146.0 | 58.9 | 459.7 | 738.6 | 0.747 | 2.485 | 2.673 |
+
+Four things follow, and the first is the answer the ruling asked for.
+
+**The growth is stalls, not work.** `add` grows by **1 473 cycles per defect**
+between 1e7 and 1e8 cells. Of that, **1 210 (82 %) is the growth in L2-miss
+stall cycles** and **84 (6 %) is extra instructions**. Instructions per defect
+move by 7 % across a tenfold lattice (1 177 to 1 262) while cycles rise by
+3.4x. The algorithm does the same work per defect at every size; it waits
+longer for memory. The same split holds under THP `always` (82 % stalls, 4 %
+instructions).
+
+**The stall share belongs mostly to the node map, the page-walk share entirely
+to it and the union-find.** At 1e8 cells, of `add`'s 1 353 stall cycles, the node
+map accounts for 550 and the union-find for 739. Of its 8.54 page walks per
+defect, the node map takes 5.93 and the union-find 2.67; `order` adds a further
+1.80, so one defect costs about **10.3 page walks** end to end.
+
+**Neighbour enumeration is free.** `nb` is flat at 119 to 127 cycles per defect
+with **zero** page walks and zero stalls, on 727 instructions — it is index
+arithmetic on three small tables, and it does not grow. No locality work on the
+lattice indexing can pay, because there is nothing there to pay for. This
+retires, with a measurement, the remaining hope in approach 1 of the original
+issue.
+
+**The bench replica is a faithful stand-in for the library.** `hash-full` sits
+within **1.0 to 4.4 %** of `add` under `never` (within 6.8 % under `always`), so
+attributing `add`'s cost through the replica's parts is sound rather than
+convenient.
+
+### Item 2: the union-find chain does not lengthen
+
+`chain` replays the same defect order through the bench-local detector and counts
+the parent hops each `find` walks. The hops, the path-halving writes and the
+union order are the replay's own, so counting changes nothing. Because a chain
+length follows from the union order — which the defect order and the lattice
+fix — and not from the node map, the counts must be identical on both node maps;
+they are, to the last hop, at all three sizes, so this is measured rather than
+argued.
+
+| cells | defects | `find` calls per defect | hops per defect, mean | p99 | max | hops per `find`, mean | p99 | max |
+|---|---|---|---|---|---|---|---|---|
+| 1e7 | 1 440 267 | 3.2339 | **2.4671** | 6 | 13 | 0.7629 | 1 | 2 |
+| 4.7e7 | 13 026 261 | 3.7347 | **2.6923** | 7 | 17 | 0.7209 | 1 | 3 |
+| 1e8 | 30 415 158 | 3.8576 | **2.7904** | 8 | 20 | 0.7234 | 1 | 4 |
+
+The chains are short and they stay short. Over a tenfold lattice the mean hops
+per defect rise by **13 %** (2.47 to 2.79) and the p99 by two hops (6 to 8);
+hops per `find` call are flat at about 0.72, and the median `find` walks either
+zero or one hop. What little growth there is comes from more `find` calls per
+defect (3.23 to 3.86), which is the rising defect fraction (0.144, 0.277, 0.304)
+putting more already-defective neighbours around each new defect — more unions,
+not deeper trees. Path halving is doing its job.
+
+Set beside item 1, this is decisive:
+
+| | 1e7 | 4.7e7 | 1e8 | growth |
+|---|---|---|---|---|
+| union-find cycles per defect | 125.6 | 602.3 | 913.9 | **7.3x** |
+| hops per defect (measured) | 2.4671 | 2.6923 | 2.7904 | 1.13x |
+| **cycles per hop** | **50.9** | **223.7** | **327.5** | **6.4x** |
+
+The union-find's cost grows 7.3x while the pointer chasing it does grows 13 %.
+**Essentially all of it is the latency of one hop**, which rises 6.4x as the
+`parent` array outgrows the caches. Under THP `always` the same figures are 48.2,
+181.3 and 262.0 cycles per hop — lower, and still a 5.4x rise. Shortening the
+chains cannot help: at 0.72 hops per `find` there is almost nothing left to
+shorten. Only moving the hops to nearer memory, or making fewer of them, could.
+
+### Item 3: the 1e8 point with an error bar
+
+Three passes under each THP setting, with 4.7e7 cells measured **inside the same
+pass** as 1e8, so the local slope between them never spans two passes. 3 samples
+at 4.7e7 and 2 at 1e8 per pass. Both slope measures of the preceding sections are
+reported: against defects at breakdown, and `1 + ln(cost-per-defect ratio) /
+ln(cells ratio)`.
+
+| THP | pass | s per sample, 4.7e7 | s per sample, 1e8 | us/defect, 4.7e7 | us/defect, 1e8 | slope (defects) | slope (cells) |
+|---|---|---|---|---|---|---|---|
+| `never` | 1 | 7.5215 | 20.8987 | 0.5744 | 0.6863 | 1.2108 | 1.2356 |
+| `never` | 2 | 7.9554 | 22.0571 | 0.6076 | 0.7243 | 1.2082 | 1.2328 |
+| `never` | 3 | 7.6675 | 20.6480 | 0.5856 | 0.6781 | 1.1737 | 1.1942 |
+| `always` | 1 | 6.5596 | 18.4151 | 0.5010 | 0.6047 | 1.2230 | 1.2493 |
+| `always` | 2 | 6.9694 | 17.8928 | 0.5323 | 0.5876 | 1.1171 | 1.1309 |
+| `always` | 3 | 6.6329 | 17.2094 | 0.5066 | 0.5651 | 1.1296 | 1.1449 |
+
+Local slope, 4.7e7 to 1e8 cells, mean over the three passes:
+
+| THP | against defects | against cells |
+|---|---|---|
+| `never` | **1.198 +/- 0.021** | 1.221 +/- 0.023 |
+| `always` | **1.157 +/- 0.058** | 1.175 +/- 0.065 |
+
+**This corrects the preceding section.** That study put the local slope at 1.32
+(`never`) and 1.31 (`always`) from two samples in a single pass, and read it as
+the cost per defect rising *faster* at the top end. With three passes the figure
+is **1.198 +/- 0.021**, about 0.12 lower, and the earlier number lies outside
+the spread of these six passes. The conclusion survives in weakened form: the
+local slope is still above the whole-range 1.122, so the cost per defect does
+keep rising and does not flatten once the run is DRAM-bound — but by
+appreciably less than 1.32 implied. A single-pass two-sample point was not a
+sound basis for the comparison, which is why the ruling asked for this one.
+
+`always` is the noisier of the two (+/- 0.058) because its first pass is also
+its coldest: `thp_fault_alloc` in `/proc/vmstat` goes from 0 to 3 608 during
+pass 1 and the 1e8 time falls from 18.42 s to 17.89 and 17.21 s over the three
+passes, as the huge-page pool warms. The `never` passes show no such trend.
+
+Results are unchanged by any of it: the defect fraction is **0.27859 at 4.7e7
+and 0.30452 at 1e8 in all six runs**, identical to five decimal places across
+both THP settings and all three passes. Peak resident set is 624 to 625 MiB at
+4.7e7 and 1 257 MiB (`never`) / 1 260 MiB (`always`) at 1e8, well inside the
+memory budget of `docs/design/m10-events.md`.
+
+### Item 4: huge pages are the recommended configuration
+
+THP `always` is worth having, it costs nothing, and it changes no result.
+
+| | 4.7e7 cells | 1e8 cells |
+|---|---|---|
+| `never`, s per sample | 7.7148 +/- 0.2208 | 21.2013 +/- 0.7517 |
+| `always`, s per sample | 6.7206 +/- 0.2185 | 17.8391 +/- 0.6046 |
+| `always` is faster by | **12.9 %** | **15.9 %** |
+
+The counters say why. At 1e8 cells `always` removes **7.05 of `add`'s 8.54 page
+walks per defect** (83 %) and saves 353 cycles per defect, about 50 cycles per
+walk removed — and 16.9 % of the part's cycles. The effect is concentrated
+exactly where item 1 found the walks: the node map's walks fall from 5.93 to
+0.001 per defect and the union-find's from 2.67 to 1.36.
+
+It is an operating-system setting, applied to whole-process address space; the
+defect fractions above are identical with it on and off, so **results are
+bit-identical by construction**. The recommendation is recorded for users in
+[`../usage.md`](../usage.md), "Large lattices: huge pages".
+
+### Cost
+
+Four Spot runs on `m7i.4xlarge`: the capability probe (17 s), `perfparts`
+(870 s), `chain` (233 s) and `bigrep` (499 s) — about **0.45 instance-hours**,
+inside the ruling's expectation of about one and far under its stop-at-six
+bound. A fifth shard was refused at launch (the heavy slice's 64-vCPU budget was
+full) and was resubmitted as its own group rather than run locally. Every
+instance was terminated at the end of its job.
+
+### Conclusion on clause (a)
+
+The four items are measured. Nothing under `crates/*/src` changed and no
+detector change is proposed on this evidence.
+
+What the follow-up establishes:
+
+- **The remaining gap is memory latency, and it is not an algorithmic
+  inefficiency anyone has yet found a handle on.** Per defect the detector
+  executes a near-constant number of instructions (+7 % over a tenfold lattice)
+  and walks a near-constant number of union-find hops (+13 %). Its cycles rise
+  3.4x, and 82 % of that rise is stall cycles on L2 misses.
+- **Two of the three original approaches are now closed by measurement rather
+  than by argument.** Neighbour enumeration and lattice indexing (approach 1)
+  cost 119 cycles per defect, flat, with zero page walks — there is nothing
+  there to win. Union-find chain shortening (approach 3) cannot pay either, at
+  0.72 hops per `find` call.
+- **The 1.32 local slope of the preceding section was an artefact of two samples
+  in one pass**; the measured figure is 1.198 +/- 0.021. The cost per defect
+  still does not flatten at 1e8 cells.
+- **Huge pages are worth 12.9 to 15.9 % of wall clock** at these sizes, free and
+  result-preserving, and the preceding section's quiet-host slope of 1.098 under
+  `always` against 1.122 under `never` is consistent with that.
+
+Clause (a) asks for 1.00 +/- 0.05. The best measured whole-range figure remains
+the preceding section's **1.098** (THP `always`), 0.048 outside the band, and
+this study found no part of the cost that a layout or chain-length change could
+take out: what is left is the per-hop latency of a working set several times the
+L3, on hardware. **The clause stays open, its text is not edited, and it returns
+to the operator with these numbers.** The choices remain the operator's — keep
+the band and treat the residue as this algorithm's memory-latency floor on this
+hardware, restate the clause (declined twice), or fund a change that reduces the
+*number* of far accesses per defect rather than their cost, which is the only
+lever these counters leave.
+
+### Reproducing this section
+
+```text
+# on a dedicated instance, one stage at a time, from a frenkel checkout
+sudo scripts/m10-study/probe.sh                # includes the --control gate check
+sudo scripts/m10-study/run.sh perfparts
+sudo scripts/m10-study/run.sh chain
+sudo scripts/m10-study/run.sh bigrep
+python3 -I docs/reports/data/m10-chain-study/perfparts.py    # raw per-part counter tables
+python3 -I docs/reports/data/m10-chain-study/attribution.py  # every derived number above
+python3 -I docs/reports/data/m10-chain-study/bigslope.py     # the 1e8 slopes and the THP A/B
+```
+
+The subcommands the stages drive are `m10_percolation_sweep defects`, `part` and
+`chain`; `part` and `chain` take the per-sample defect counts so they need not
+run a full sample first, and the parts that reach breakdown assert the count
+they are handed, so a stale number fails the run rather than quietly shortening
+the order.

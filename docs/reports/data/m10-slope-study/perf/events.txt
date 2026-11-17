@@ -1,0 +1,18 @@
+available: cycles
+available: instructions
+available: cache-references
+available: cache-misses
+available: dTLB-loads
+available: dTLB-load-misses
+available: dtlb_load_misses.walk_completed
+available: dtlb_load_misses.walk_active
+unavailable: cycle_activity.stalls_mem_any :: event syntax error: 'cycle_activity.stalls_mem_any'
+available: cycle_activity.stalls_l3_miss
+available: cycle_activity.stalls_l2_miss
+available: mem_load_retired.l1_miss
+available: mem_load_retired.l2_miss
+available: mem_load_retired.l3_miss
+available: longest_lat_cache.miss
+available: longest_lat_cache.reference
+available: LLC-loads
+available: LLC-load-misses

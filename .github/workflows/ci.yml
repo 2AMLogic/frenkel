@@ -72,3 +72,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Fail on copyleft license notices (copied files, not paraphrase)
         run: .github/scripts/clean-room.sh
+
+  assumed-one-spelling:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fail on long-form assumed Parameter construction
+        run: .github/scripts/assumed-one-spelling.sh

@@ -71,9 +71,9 @@
 //! use frenkel::fieldmap::conductors::{Conductor, Plane};
 //! use frenkel::fieldmap::multi_electrode::{multi_electrode_map, MultiElectrodeSpec};
 //! use frenkel::lattice::Lattice;
-//! use frenkel::parameter::{Parameter, Source};
+//! use frenkel::parameter::Parameter;
 //!
-//! let p = |v, u| Parameter::new(v, u, Source::Assumed, None);
+//! let p = Parameter::assumed;
 //! // 2 x 2 columns, 3 layers of 1 nm; layer 1 is a neutral floating plate.
 //! let lattice = Lattice::from_parameters(p(1.0e-9, "m"), p(4.0e-18, "m^2"), p(3.0e-9, "m"))
 //!     .unwrap();
@@ -96,7 +96,8 @@ use geode_core::assembly::electrostatic::{
 };
 
 use super::conductors::{
-    solve_floating_potentials, Conductor, ConductorKind, FloatingSolveError, Plane,
+    solve_floating_potentials, Conductor, ConductorKind, FloatingSolveError, Plane, ResistiveTie,
+    TieError,
 };
 use super::{
     check_mesh_size, deterministic, lattice_mesh, magnitude, CellFields, FieldMapError, LatticeMesh,
@@ -193,6 +194,22 @@ pub enum MultiElectrodeError {
     NoStackVoltage,
     /// The one-thread pool for the solves could not be built.
     ThreadPool(String),
+    /// A tie response was asked of a conductor that is not floating.
+    NotFloating {
+        /// Conductor index.
+        conductor: usize,
+    },
+    /// A tie response was asked for a drive that is not a driven conductor.
+    NotDriven {
+        /// Conductor index.
+        conductor: usize,
+    },
+    /// A tie response needs exactly one floating conductor; with several, the
+    /// others' potentials follow the tied one and the single-node network of
+    /// [`ResistiveTie`] no longer applies.
+    SeveralFloating,
+    /// The tie network or its drive waveform is invalid.
+    Tie(TieError),
 }
 
 impl fmt::Display for MultiElectrodeError {
@@ -224,6 +241,12 @@ impl fmt::Display for MultiElectrodeError {
                 "floating conductor {conductor}: charge {computed} C from the solve, {requested} C requested"
             ),
             Self::ThreadPool(e) => write!(f, "could not build the solver thread pool: {e}"),
+            Self::NotFloating { conductor } => write!(f, "conductor {conductor} is not floating"),
+            Self::NotDriven { conductor } => write!(f, "conductor {conductor} is not driven"),
+            Self::SeveralFloating => {
+                write!(f, "a tie response needs exactly one floating conductor")
+            }
+            Self::Tie(e) => e.fmt(f),
             Self::NoStackVoltage => write!(
                 f,
                 "a multi-terminal map has no single stack voltage for a voltage-driven law"
@@ -237,6 +260,12 @@ impl std::error::Error for MultiElectrodeError {}
 impl From<FieldMapError> for MultiElectrodeError {
     fn from(e: FieldMapError) -> Self {
         Self::Map(e)
+    }
+}
+
+impl From<TieError> for MultiElectrodeError {
+    fn from(e: TieError) -> Self {
+        Self::Tie(e)
     }
 }
 
@@ -254,9 +283,78 @@ impl From<FloatingSolveError> for MultiElectrodeError {
 /// which is an error of order one.
 pub const CHARGE_TOLERANCE: f64 = 1.0e-8;
 
+/// A face of a lattice cell, named by the lattice-index step to the neighbour
+/// across it: `NegZ` is toward layer `z - 1` (up), `PosZ` toward `z + 1`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Face {
+    /// Neighbour at `x - 1`.
+    NegX,
+    /// Neighbour at `x + 1`.
+    PosX,
+    /// Neighbour at `y - 1`.
+    NegY,
+    /// Neighbour at `y + 1`.
+    PosY,
+    /// Neighbour at `z - 1`.
+    NegZ,
+    /// Neighbour at `z + 1`.
+    PosZ,
+}
+
+const FACES: [Face; 6] = [
+    Face::NegX,
+    Face::PosX,
+    Face::NegY,
+    Face::PosY,
+    Face::NegZ,
+    Face::PosZ,
+];
+
+/// One gap around a floating conductor: the dielectric cells that share a
+/// face with the conductor on one side.
+///
+/// Adjacency is by cell faces of the lattice (6-neighbourhood). A conductor
+/// cell contributes its neighbour across each face that is a dielectric
+/// cell; a covered boundary plane contributes the layer under
+/// [`Plane::Top`] (face [`Face::PosZ`]) or over [`Plane::Bottom`] (face
+/// [`Face::NegZ`]). Cells are grouped by the face they touch, so a plate in
+/// the middle of a stack has a [`Face::NegZ`] gap (the layer above it, whose
+/// cells lie at `z - 1`) and a [`Face::PosZ`] gap (the layer below).
+#[derive(Debug, Clone, PartialEq)]
+pub struct GapField {
+    /// The conductor face the gap cells touch.
+    pub face: Face,
+    /// Number of dielectric cells in the gap.
+    pub cells: usize,
+    /// The largest cell-averaged `|E|` in the gap, V/m.
+    pub peak_field: f64,
+    /// The lattice index of the cell with the peak (the lowest index on a
+    /// tie).
+    pub peak_cell: u32,
+}
+
+/// What a floating conductor settled at: its potential, its row of the
+/// capacitance matrix and the field in the gaps around it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FloatingReport {
+    /// Conductor index, in specification order.
+    pub conductor: usize,
+    /// The conductor's name.
+    pub name: String,
+    /// The solved potential, V.
+    pub potential: f64,
+    /// The Maxwell entries `C_Fj` of its capacitance-matrix row to each
+    /// driven conductor `j`, as `(j, F)`. Coupling entries are `<= 0`.
+    pub capacitance_to_driven: Vec<(usize, f64)>,
+    /// The gaps, in [`Face`] order; faces with no dielectric neighbour are
+    /// absent.
+    pub gaps: Vec<GapField>,
+}
+
 /// The solved map: per-cell fields, conductor potentials and charges.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MultiElectrodeMap {
+    conductors: Vec<Conductor>,
     cells: CellFields,
     potentials: Vec<f64>,
     charges: Vec<f64>,
@@ -344,6 +442,164 @@ impl MultiElectrodeMap {
     #[must_use]
     pub fn capacitance(&self) -> Option<&[Vec<f64>]> {
         self.capacitance.as_deref()
+    }
+
+    /// One [`FloatingReport`] per floating conductor, in specification order:
+    /// potential, capacitance-matrix row to the driven conductors and the
+    /// peak field in each surrounding gap ([`GapField`]). Empty when no
+    /// conductor floats.
+    #[must_use]
+    pub fn floating_reports(&self) -> Vec<FloatingReport> {
+        let Some(cap) = &self.capacitance else {
+            return Vec::new();
+        };
+        let lattice = self.cells.lattice();
+        let (nx, ny, nz) = lattice.dims();
+        let mut reports = Vec::new();
+        for (i, c) in self.conductors.iter().enumerate() {
+            if !matches!(c.kind, ConductorKind::Floating { .. }) {
+                continue;
+            }
+            let capacitance_to_driven = self
+                .conductors
+                .iter()
+                .enumerate()
+                .filter(|(_, d)| matches!(d.kind, ConductorKind::Driven { .. }))
+                .map(|(j, _)| (j, cap[i][j]))
+                .collect();
+            // (face, dielectric cell) pairs, from the conductor's cells and
+            // planes; cells sorted so the peak tie-break is deterministic.
+            let mut touched: Vec<(Face, u32)> = Vec::new();
+            let mut own = c.cells.clone();
+            own.sort_unstable();
+            own.dedup();
+            for &cell in &own {
+                let (x, y, z) = lattice.coords(cell);
+                for face in FACES {
+                    let nb = match face {
+                        Face::NegX => x.checked_sub(1).map(|x| (x, y, z)),
+                        Face::PosX => Some((x + 1, y, z)),
+                        Face::NegY => y.checked_sub(1).map(|y| (x, y, z)),
+                        Face::PosY => Some((x, y + 1, z)),
+                        Face::NegZ => z.checked_sub(1).map(|z| (x, y, z)),
+                        Face::PosZ => Some((x, y, z + 1)),
+                    };
+                    if let Some((x, y, z)) = nb {
+                        if x < nx && y < ny && z < nz {
+                            touched.push((face, lattice.index(x, y, z).expect("in range")));
+                        }
+                    }
+                }
+            }
+            for plane in &c.planes {
+                let (z, face) = match plane {
+                    Plane::Top => (0, Face::PosZ),
+                    Plane::Bottom => (nz - 1, Face::NegZ),
+                };
+                for y in 0..ny {
+                    for x in 0..nx {
+                        touched.push((face, lattice.index(x, y, z).expect("in range")));
+                    }
+                }
+            }
+            let mut gaps = Vec::new();
+            for face in FACES {
+                let mut gap: Option<GapField> = None;
+                let mut cells: Vec<u32> = touched
+                    .iter()
+                    .filter(|(f, _)| *f == face)
+                    .map(|&(_, cell)| cell)
+                    .collect();
+                cells.sort_unstable();
+                cells.dedup();
+                for cell in cells {
+                    let Some(e) = self.cells.get(cell) else {
+                        continue; // a conductor cell is not a gap
+                    };
+                    match &mut gap {
+                        None => {
+                            gap = Some(GapField {
+                                face,
+                                cells: 1,
+                                peak_field: e,
+                                peak_cell: cell,
+                            });
+                        }
+                        Some(g) => {
+                            g.cells += 1;
+                            if e > g.peak_field {
+                                g.peak_field = e;
+                                g.peak_cell = cell;
+                            }
+                        }
+                    }
+                }
+                gaps.extend(gap);
+            }
+            reports.push(FloatingReport {
+                conductor: i,
+                name: c.name.clone(),
+                potential: self.potentials[i],
+                capacitance_to_driven,
+                gaps,
+            });
+        }
+        reports
+    }
+
+    /// The potential at time `t` (s) of the one floating conductor, when it
+    /// is tied to a fixed potential through `tie` (resistance and capacitance
+    /// to ground), while the driven conductor `drive` follows `waveform`
+    /// (`(time, V)` points joined by lines; see [`ResistiveTie::response`]).
+    ///
+    /// The field capacitances are those of this map's solve, so no field is
+    /// re-solved in time: the geometry is fixed and the dielectrics are
+    /// linear, and the transient is the lumped network of [`ResistiveTie`].
+    /// The charge requested for the floating conductor in the specification
+    /// plays no part (the tie sets the DC level). Other driven conductors
+    /// are constants.
+    ///
+    /// # Errors
+    ///
+    /// [`MultiElectrodeError::NotFloating`] if `conductor` is not the
+    /// floating conductor, [`MultiElectrodeError::SeveralFloating`] if more
+    /// than one floats, [`MultiElectrodeError::NotDriven`] if `drive` is not
+    /// driven, and [`MultiElectrodeError::Tie`] for a bad network, waveform
+    /// or time.
+    pub fn tie_response(
+        &self,
+        conductor: usize,
+        tie: &ResistiveTie,
+        drive: usize,
+        waveform: &[(f64, f64)],
+        t: f64,
+    ) -> Result<f64, MultiElectrodeError> {
+        let kind = |i: usize| self.conductors.get(i).map(|c| c.kind);
+        if !matches!(kind(conductor), Some(ConductorKind::Floating { .. })) {
+            return Err(MultiElectrodeError::NotFloating { conductor });
+        }
+        if self
+            .conductors
+            .iter()
+            .filter(|c| matches!(c.kind, ConductorKind::Floating { .. }))
+            .count()
+            > 1
+        {
+            return Err(MultiElectrodeError::SeveralFloating);
+        }
+        if !matches!(kind(drive), Some(ConductorKind::Driven { .. })) {
+            return Err(MultiElectrodeError::NotDriven { conductor: drive });
+        }
+        let cap = self
+            .capacitance
+            .as_ref()
+            .expect("a floating conductor implies a capacitance matrix");
+        Ok(tie.response(
+            cap[conductor][conductor],
+            cap[conductor][drive],
+            waveform,
+            t,
+        )?)
     }
 
     /// One [`Drive`] per cell at `temperature` (K), carrying the cell field.
@@ -615,6 +871,7 @@ fn solve(spec: &MultiElectrodeSpec) -> Result<MultiElectrodeMap, MultiElectrodeE
     let max_tet_field = e.iter().map(magnitude).fold(0.0, f64::max);
     let fields = mesh.cell_mean_magnitude(&e);
     Ok(MultiElectrodeMap {
+        conductors: spec.conductors.clone(),
         cells: CellFields {
             lattice,
             // Never read: `MultiElectrodeMap` offers no voltage-carrying

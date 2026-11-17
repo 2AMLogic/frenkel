@@ -55,6 +55,30 @@ pub fn validate(format: Format) -> Result<Validation, CliError> {
     Ok(Validation { text, failed })
 }
 
+/// Like [`validate`], on a dedicated thread pool of `threads` workers
+/// (`None`: the global pool). The thread count changes no byte of the report
+/// (`docs/design/m6-cli.md`, "`validate`"); this is the shared entry point of
+/// `main.rs` and the Python binding, as [`crate::run::run_text_threads`] is
+/// for `run`.
+///
+/// # Errors
+///
+/// Any [`CliError`] from [`validate`]; [`CliError::Run`] if the pool cannot
+/// be built or `threads == Some(0)`.
+pub fn validate_threads(format: Format, threads: Option<usize>) -> Result<Validation, CliError> {
+    match threads {
+        None => validate(format),
+        Some(0) => Err(CliError::Run(
+            "threads must be a positive integer".to_owned(),
+        )),
+        Some(n) => rayon::ThreadPoolBuilder::new()
+            .num_threads(n)
+            .build()
+            .map_err(|e| CliError::Run(format!("thread pool: {e}")))?
+            .install(|| validate(format)),
+    }
+}
+
 /// Writes the report to `dir` (created if missing).
 ///
 /// # Errors

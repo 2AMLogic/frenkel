@@ -44,36 +44,50 @@ pub(crate) struct Cathode {
 impl Cathode {
     /// The cathode of `profile`, or `None` when the applied voltage is zero.
     ///
-    /// The sign of `V` is that of the potential-energy rise `Σ (u_end -
-    /// u_start)` from `z = 0` to `z = L`, which is `qV`
-    /// ([`PotentialProfile::applied_voltage`] divides the same sum by `q`).
+    /// The sign of `V` is that of the potential-energy rise from `z = 0` to
+    /// `z = L` caused by the applied voltage, which is `qV`
+    /// ([`PotentialProfile::bias_energy`]). The built-in field of unequal
+    /// electrodes is not part of it, so `V = 0` has no cathode.
     pub(crate) fn of(profile: &PotentialProfile) -> Option<Self> {
-        let segs = profile.segments();
-        let rise: f64 = segs.iter().map(|s| s.u_end - s.u_start).sum();
+        let rise = profile.bias_energy();
         if rise == 0.0 {
             return None;
         }
+        // V > 0: cathode at z = L, Fermi level 0. V < 0: cathode at z = 0,
+        // Fermi level -qV = q|V| = -rise.
+        Some(Self::at_side(profile, rise > 0.0))
+    }
+
+    /// The electrode at `z = L` (`at_far_end`) or `z = 0` taken as the source
+    /// of the carriers, whatever the sign of the profile's applied voltage.
+    ///
+    /// For the side [`Self::of`] picks this is that value exactly. For the
+    /// other side `bias_energy` is the Fermi level of the source minus that of
+    /// the destination on the profile's `U` scale, which is not positive: it
+    /// is for a caller that fixes the source from the contacts' chemical
+    /// potentials and corrects the separation by shifts (issue #520).
+    pub(crate) fn at_side(profile: &PotentialProfile, at_far_end: bool) -> Self {
+        let segs = profile.segments();
+        let rise = profile.bias_energy();
         let first = segs[0];
         let last = segs[segs.len() - 1];
-        if rise > 0.0 {
-            // V > 0: cathode at z = L, Fermi level 0.
-            Some(Self {
+        if at_far_end {
+            Self {
                 at_far_end: true,
                 fermi_level: 0.0,
                 bias_energy: rise,
                 barrier: last.u_end,
                 anode_side_barrier: first.u_start,
-            })
+            }
         } else {
-            // V < 0: cathode at z = 0, Fermi level -qV = q|V| = -rise.
             let ef = -rise;
-            Some(Self {
+            Self {
                 at_far_end: false,
                 fermi_level: ef,
                 bias_energy: ef,
                 barrier: first.u_start - ef,
                 anode_side_barrier: last.u_end - ef,
-            })
+            }
         }
     }
 }
@@ -85,6 +99,7 @@ mod tests {
     use crate::constants::ELEMENTARY_CHARGE;
     use crate::fields::{solve_stack_uncharged, Layer};
     use crate::parameter::Source;
+    use crate::testing::rel_err;
 
     const Q: f64 = ELEMENTARY_CHARGE.value();
 
@@ -108,10 +123,6 @@ mod tests {
         PotentialProfile::new(&layers, &sol).unwrap()
     }
 
-    fn close(a: f64, b: f64) -> bool {
-        (a - b).abs() <= 1e-12 * a.abs().max(b.abs()).max(Q)
-    }
-
     #[test]
     fn zero_bias_has_no_cathode() {
         assert_eq!(Cathode::of(&profile(&[(3e-9, 3.0)], 0.0)), None);
@@ -123,25 +134,25 @@ mod tests {
         let c = Cathode::of(&profile(&[(2e-9, 1.0), (2e-9, 2.0)], 1.5)).unwrap();
         assert!(c.at_far_end);
         assert_eq!(c.fermi_level, 0.0);
-        assert!(close(c.bias_energy, 1.5 * Q));
-        assert!(close(c.barrier, 2.0 * Q));
+        assert!(rel_err(c.bias_energy, 1.5 * Q) <= 1e-12);
+        assert!(rel_err(c.barrier, 2.0 * Q) <= 1e-12);
     }
 
     #[test]
     fn negative_bias_injects_from_z_equal_zero() {
         let c = Cathode::of(&profile(&[(2e-9, 1.0), (2e-9, 2.0)], -1.5)).unwrap();
         assert!(!c.at_far_end);
-        assert!(close(c.fermi_level, 1.5 * Q));
-        assert!(close(c.bias_energy, 1.5 * Q));
-        assert!(close(c.barrier, 1.0 * Q));
+        assert!(rel_err(c.fermi_level, 1.5 * Q) <= 1e-12);
+        assert!(rel_err(c.bias_energy, 1.5 * Q) <= 1e-12);
+        assert!(rel_err(c.barrier, 1.0 * Q) <= 1e-12);
     }
 
     #[test]
     fn single_layer_anode_side_drops_by_the_bias() {
         for v in [2.0, -2.0] {
             let c = Cathode::of(&profile(&[(4e-9, 3.0)], v)).unwrap();
-            assert!(close(c.barrier, 3.0 * Q));
-            assert!(close(c.anode_side_barrier, 1.0 * Q));
+            assert!(rel_err(c.barrier, 3.0 * Q) <= 1e-12);
+            assert!(rel_err(c.anode_side_barrier, 1.0 * Q) <= 1e-12);
         }
     }
 }

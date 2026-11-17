@@ -126,8 +126,10 @@ pub fn power_law() -> TestLaw {
     TestLaw::power_law(EXPONENT, 1.0e9, 1.0).undeclared_scaling()
 }
 
-/// A thin layer of 1 cell (permittivity 8) on a layer of 4 cells (4).
-fn bilayer() -> [StackLayer; 2] {
+/// A thin layer of 1 cell (permittivity 8) on a layer of 4 cells (4): the
+/// bilayer of [`bilayer_result`].
+#[must_use]
+pub fn bilayer() -> [StackLayer; 2] {
     [
         StackLayer {
             lattice: lattice(SIDE, 1),
@@ -140,12 +142,16 @@ fn bilayer() -> [StackLayer; 2] {
     ]
 }
 
-fn survival(sorted: &[f64], t: f64) -> f64 {
+/// Empirical survival `P(T > t)` of the ascending `sorted` times.
+#[must_use]
+pub fn survival(sorted: &[f64], t: f64) -> f64 {
     let below = sorted.partition_point(|&x| x <= t);
     1.0 - below as f64 / sorted.len() as f64
 }
 
-fn se(s: f64, n: usize) -> f64 {
+/// Binomial standard error of a survival estimate `s` from `n` samples.
+#[must_use]
+pub fn se(s: f64, n: usize) -> f64 {
     (s * (1.0 - s) / n as f64).sqrt()
 }
 
@@ -190,7 +196,7 @@ pub fn bilayer_result() -> Result<BilayerResult, StackCheckError> {
     let stack = Stack::new(
         &layers,
         NeighbourRule::Face,
-        &law,
+        &[&law, &law],
         VOLTAGE,
         TEMPERATURE,
         f64::INFINITY,
@@ -285,7 +291,7 @@ fn sweep_stack(law: &TestLaw, eps_0: f64, thick_cells: u32) -> Result<Stack<'_>,
     Stack::new(
         &layers,
         NeighbourRule::Face,
-        law,
+        &[law, law],
         VOLTAGE,
         TEMPERATURE,
         f64::INFINITY,
@@ -401,7 +407,7 @@ pub fn determinism_differences() -> Result<usize, StackCheckError> {
     let stack = Stack::new(
         &layers,
         NeighbourRule::Face,
-        &law,
+        &[&law, &law],
         VOLTAGE,
         TEMPERATURE,
         f64::INFINITY,

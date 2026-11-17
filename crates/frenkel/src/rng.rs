@@ -82,6 +82,30 @@ pub fn uniform(rng: &mut ParticleRng) -> f64 {
     lindhard::rng::uniform(rng)
 }
 
+/// Uniform draw on the open interval `(0, 1)`: [`uniform`] shifted to the
+/// midpoint of its `2^-53` grid cell (`+ ε/4`, with `ε = 2^-52`), so the result
+/// is never 0 or 1 and is safe for an inverse transform. Consumes one word.
+pub fn open_unit_uniform(rng: &mut ParticleRng) -> f64 {
+    uniform(rng) + f64::EPSILON / 4.0
+}
+
+/// Largest `|z|` a [`standard_normal`] draw from two 53-bit uniforms can
+/// take: `√(−2 ln 2⁻⁵³) = 8.58…`, rounded up. A spread `σ` with `σ · Z_MAX ≥ 1`
+/// could make `1 − σ|z|` non-positive.
+pub const Z_MAX: f64 = 8.6;
+
+/// Standard normal `z = √(−2 ln u₁) cos(2π u₂)` from two uniforms of `rng`
+/// (Box and Muller 1958, **\[textbook\]**), with `u₁ = 1 − uniform` in
+/// `(0, 1]` so the logarithm is finite. `|z| ≤` [`Z_MAX`].
+///
+/// Consumes `u₁` then `u₂`, in that order; every seeded result that uses a
+/// normal draw depends on this order.
+pub fn standard_normal(rng: &mut ParticleRng) -> f64 {
+    let u1 = 1.0 - uniform(rng);
+    let u2 = uniform(rng);
+    (-2.0 * u1.ln()).sqrt() * (std::f64::consts::TAU * u2).cos()
+}
+
 /// The sample indices `first .. first + count` go past `u32::MAX`, the last
 /// sample index [`stream_index`] can key (2^32 samples per seed).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,7 +155,9 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{mix64, run_samples, stream, stream_index, uniform, TooManySamples};
+    use super::{
+        mix64, run_samples, standard_normal, stream, stream_index, uniform, TooManySamples, Z_MAX,
+    };
 
     #[test]
     fn mix_is_not_the_identity() {
@@ -211,6 +237,19 @@ mod tests {
         for _ in 0..10_000 {
             let u = uniform(&mut rng);
             assert!((0.0..1.0).contains(&u));
+        }
+    }
+
+    #[test]
+    fn standard_normal_is_finite_and_bounded_by_z_max() {
+        // The extreme u1 is 1 - uniform = 2^-53 (uniform = 1 - 2^-53), where
+        // the modulus is largest and cos = 1.
+        let extreme = (-2.0 * (-53.0 * std::f64::consts::LN_2)).sqrt();
+        assert!(extreme < Z_MAX);
+        let mut rng = stream(7, 0, 0);
+        for _ in 0..10_000 {
+            let z = standard_normal(&mut rng);
+            assert!(z.is_finite() && z.abs() <= Z_MAX);
         }
     }
 }

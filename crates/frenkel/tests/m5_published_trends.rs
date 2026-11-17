@@ -35,12 +35,11 @@ use frenkel::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE};
 use frenkel::fields::Layer;
 use frenkel::growth::{classify, OhmicDivider, RegimeCriteria, Trajectory, ValidityLimits};
 use frenkel::lattice::Lattice;
-use frenkel::parameter::{Parameter, Source};
+use frenkel::parameter::Source;
 use frenkel::testing::assert_f64_bits_identical_across_threads;
-use frenkel::thermal::{FilmPath, LumpedSpot};
 use frenkel::trend_validation::{
-    heating, kappa, law, E_A_EV, KAPPA_AL2O3, KAPPA_HFO2, KAPPA_SI3N4, KAPPA_SIO2, PALUMBO_2014,
-    SPOT_RADIUS, T_GRID, T_OX, V_GRID,
+    conductivity_rate, heating, law, CONDUCTIVITY_I, CONDUCTIVITY_T_MAX, CONDUCTIVITY_V, E_A_EV,
+    KAPPA_AL2O3, KAPPA_HFO2, KAPPA_SI3N4, KAPPA_SIO2, PALUMBO_2014, T_GRID, T_OX, V_GRID,
 };
 
 const Q: f64 = ELEMENTARY_CHARGE.value();
@@ -145,7 +144,10 @@ fn clamp_run(i_c: f64) -> (Trajectory, FinalSpot, Vec<f64>) {
 
 /// Growth rate against film thermal conductivity, through the whole chain:
 /// `LumpedSpot` (Palumbo et al. 2014, Eq. (6), the spherical film path) ->
-/// `SpotHeating` (`T_spot = T0 + f2 V I R_th`) -> `GrowthLaw::alpha`.
+/// `SpotHeating` (`T_spot = T0 + f2 V I R_th`) -> `GrowthLaw::alpha`. The
+/// chain and its grids are `frenkel::trend_validation`'s
+/// `conductivity_rate`, `CONDUCTIVITY_V` and `CONDUCTIVITY_I`, the same case
+/// the validation report reads, so the two cannot drift apart.
 ///
 /// Published trend: Palumbo et al. 2014, Fig. 4 and its text. Al2O3 and
 /// Si3N4 (`kappa` about 30 W/m K) give the same growth rate, and HfO2
@@ -156,25 +158,14 @@ fn clamp_run(i_c: f64) -> (Trajectory, FinalSpot, Vec<f64>) {
 /// the paper's Table I.
 #[test]
 fn lower_film_conductivity_grows_faster_and_equal_conductivity_grows_equally() {
-    let spot = |k: f64| {
-        LumpedSpot::new(
-            kappa(k),
-            FilmPath::Spherical,
-            None,
-            Parameter::new(1e-18, "J/K", Source::Assumed, None),
-            0.5,
-        )
-        .unwrap()
-    };
     let rate = |k: f64, v: f64, i: f64| {
-        let (r_th, _) = spot(k).resistance(SPOT_RADIUS, T_OX).unwrap();
-        let t = heating(r_th).t_spot(v, i).unwrap();
-        assert!(t < 1500.0, "kappa {k}, V {v}, I {i}: T {t}");
-        law(0.5).alpha(t, v).unwrap()
+        conductivity_rate(k, v, i)
+            .unwrap()
+            .unwrap_or_else(|| panic!("kappa {k}, V {v}, I {i}: T reached {CONDUCTIVITY_T_MAX}"))
     };
     let (al2o3, si3n4, hfo2, sio2) = (KAPPA_AL2O3, KAPPA_SI3N4, KAPPA_HFO2, KAPPA_SIO2);
-    for v in [1.0, 2.0, 3.0] {
-        for i in [1e-7, 1e-6, 5e-6] {
+    for v in CONDUCTIVITY_V {
+        for i in CONDUCTIVITY_I {
             let a_al = rate(al2o3, v, i);
             assert_eq!(a_al.to_bits(), rate(si3n4, v, i).to_bits(), "V {v}, I {i}");
             let (a_hf, a_si) = (rate(hfo2, v, i), rate(sio2, v, i));

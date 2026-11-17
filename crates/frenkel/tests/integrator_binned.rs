@@ -15,7 +15,7 @@
 //! - the guard against a false monotonicity declaration, and every refusal
 //!   of `Problem::with_binned_selection`.
 //!
-//! Two edge cases are tested on their helpers in `src/integrator.rs`, not
+//! Two edge cases are tested on their helpers in `src/integrator/binned.rs`, not
 //! here: the one-ulp move of a tied event and its refusal at a breakpoint
 //! (forcing a tie through a full run is impractical), and the unbiased
 //! integer draw of the cell. Every significance level below is that of one
@@ -33,8 +33,8 @@ use frenkel::integrator::{
     IntegratorError, JouleFeedback, Path, Problem, SampleResult, Stress, StressFailure,
 };
 use frenkel::integrator_validation::{
-    self as case, hot_spot, ks_critical, quartic, thermochemical, FirstEvents, Rising, TestLaw, A0,
-    CHI_SQUARE_7_CRITICAL, KS_SAMPLES, T_REF, Z_CRITICAL,
+    self as case, hot_spot, ks_critical, quartic, thermochemical, FieldRamp, FirstEvents, Rising,
+    TestLaw, A0, CHI_SQUARE_7_CRITICAL, KS_SAMPLES, T_REF, Z_CRITICAL,
 };
 use frenkel::kinetics::power_law::PowerLaw;
 use frenkel::kinetics::{Drive, GenerationRate};
@@ -42,16 +42,12 @@ use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::testing::assert_f64_bits_identical_across_threads;
 
 /// A linear field ramp: not piecewise constant.
-struct Ramp;
-
-impl Stress for Ramp {
-    fn drive(&self, t: f64, _: u32) -> Drive {
-        Drive::new(T_REF).with_field(6.0e8 * (1.0 + t))
-    }
-    fn is_piecewise_constant(&self) -> bool {
-        false
-    }
-}
+const RAMP: FieldRamp = FieldRamp {
+    temperature: T_REF,
+    e0: 6.0e8,
+    slope: 6.0e8,
+    j: None,
+};
 
 /// A narrow peak at 304 K: not monotone in `T`.
 fn peak_304(t: f64) -> f64 {
@@ -310,7 +306,7 @@ fn binned_refuses_ramp_stress() {
     let l = lattice_with(A0, 3, 2);
     let temps = hot_spot(&l);
     let law = thermochemical();
-    let p = case_b(l, &law, &Ramp).with_temperatures(&temps).unwrap();
+    let p = case_b(l, &law, &RAMP).with_temperatures(&temps).unwrap();
     assert_eq!(p.path(), Path::PerCellTimeChange);
     assert_eq!(
         refusal(p.with_binned_selection()),

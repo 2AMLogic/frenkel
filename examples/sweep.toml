@@ -1,0 +1,23 @@
+# M6: a sweep over one axis of `integrator.toml`, the input this file names as
+# its base. Each of the three stress voltages becomes its own run, under its
+# own content-addressed id, and `results.csv` collects the summaries of all
+# three into one table (`frenkel-cli sweep`, docs/design/m6-cli.md, "Sweep").
+#
+# `base` resolves relative to this file's own directory, so this sweep works
+# from anywhere: `frenkel-cli sweep examples/sweep.toml -o /tmp/sweep`.
+#
+# What the three runs show: the voltage acceleration of the power law of Wu et
+# al. (2002). The values are illustrative, not measurements, and the law's
+# lambda_ref is the library's `assumed` default, so absolute t_BD is
+# uncalibrated (`time_calibrated = false` in each summary.json) and only the
+# ratios between the three voltages mean anything.
+schema_version = 1
+
+# The base input every run starts from, relative to this file.
+base = "integrator.toml"
+
+# One axis per `[[axis]]` table. `key` is a dotted path into the base input;
+# each value in `values` replaces it in one run of the grid.
+[[axis]]
+key = "stress.voltage"     # V
+values = [4.0, 4.5, 5.0]

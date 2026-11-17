@@ -21,146 +21,32 @@ mod common;
 use common::lattice;
 use frenkel::integrator;
 use frenkel::lattice::NeighbourRule;
-use frenkel::numerics::linear::line_fit;
 use frenkel::stack::{run, Stack, StackLayer};
 use frenkel::stack_validation::{
-    power_law, rate_of, CURVATURE_MIN, LAYER_SEED, SAMPLES, SIDE, SLOPE_TOL, STACK_SEED,
-    TEMPERATURE, VOLTAGE, Z_MAX,
+    bilayer, bilayer_result, power_law, rate_of, CURVATURE_MIN, SAMPLES, SIDE, SLOPE_TOL,
+    STACK_SEED, TEMPERATURE, VOLTAGE, Z_MAX,
 };
-use frenkel::stats::weibull::{fit, weibull_plot};
-
-/// A thin layer of 1 cell (permittivity 8) on a layer of 4 cells (4).
-fn bilayer() -> [StackLayer; 2] {
-    [
-        StackLayer {
-            lattice: lattice(SIDE, 1),
-            eps_r: 8.0,
-        },
-        StackLayer {
-            lattice: lattice(SIDE, 4),
-            eps_r: 4.0,
-        },
-    ]
-}
-
-fn survival(sorted: &[f64], t: f64) -> f64 {
-    let below = sorted.partition_point(|&x| x <= t);
-    1.0 - below as f64 / sorted.len() as f64
-}
-
-fn se(s: f64, n: usize) -> f64 {
-    (s * (1.0 - s) / n as f64).sqrt()
-}
-
-/// Least-squares slope of `y` on `x`.
-fn slope(pts: &[(f64, f64)]) -> f64 {
-    let (x, y): (Vec<f64>, Vec<f64>) = pts.iter().copied().unzip();
-    line_fit(&x, &y).unwrap().slope
-}
-
-struct Bilayer {
-    /// Sorted stack `t_BD`.
-    stack: Vec<f64>,
-    /// Sorted `t_BD` of the second, independent run of the thick layer.
-    thick: Vec<f64>,
-    /// `N g` of the thin layer: its survival is `exp(-lambda_a t)`.
-    lambda_a: f64,
-}
-
-fn bilayer_run() -> Bilayer {
-    let law = power_law();
-    let layers = bilayer();
-    let stack = Stack::new(
-        &layers,
-        NeighbourRule::Face,
-        &law,
-        VOLTAGE,
-        TEMPERATURE,
-        f64::INFINITY,
-    )
-    .unwrap();
-    let lambda_a = f64::from(SIDE * SIDE) * rate_of(stack.layer_fields()[0]);
-    let mut t_stack: Vec<f64> = run(&stack, STACK_SEED, 0, SAMPLES)
-        .unwrap()
-        .into_iter()
-        .map(|s| s.t_bd.expect("no end time: every sample breaks down"))
-        .collect();
-    t_stack.sort_by(f64::total_cmp);
-    let problems = stack.problems().unwrap();
-    let mut t_thick: Vec<f64> = integrator::run(&problems[1], LAYER_SEED, 0, SAMPLES)
-        .unwrap()
-        .into_iter()
-        .map(|s| s.t_bd.expect("breaks down"))
-        .collect();
-    t_thick.sort_by(f64::total_cmp);
-    Bilayer {
-        stack: t_stack,
-        thick: t_thick,
-        lambda_a,
-    }
-}
+use frenkel::stats::weibull::fit;
 
 #[test]
 fn stack_survival_is_the_product_of_the_layer_survivals() {
-    let b = bilayer_run();
-    let n = SAMPLES as usize;
-    for q in [0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95] {
-        let t = b.stack[(q * n as f64) as usize];
-        let s_stack = survival(&b.stack, t);
-        let s_a = (-b.lambda_a * t).exp();
-        let s_b = survival(&b.thick, t);
-        let predicted = s_a * s_b;
-        // The thin layer is exact; the thick one carries its own error.
-        let err = (se(s_stack, n).powi(2) + (s_a * se(s_b, n)).powi(2)).sqrt();
-        let z = (s_stack - predicted) / err;
-        assert!(
-            z.abs() < Z_MAX,
-            "q = {q}: stack {s_stack}, product {predicted}, z = {z}"
-        );
-    }
+    let r = bilayer_result().unwrap();
+    assert!(r.max_z < Z_MAX, "max |z| = {}", r.max_z);
 }
 
 #[test]
 fn the_bilayer_weibull_plot_is_curved_as_the_product_rule_says() {
-    let b = bilayer_run();
-    let n = SAMPLES as usize;
-    let plot = weibull_plot(&b.stack, &[]).unwrap();
-    // y = ln(-ln(1 - F)) at the plotted points, and the product-rule
-    // prediction at the same times: ln Lambda_a + Lambda_b combined as
-    // ln(-ln(S_a S_b)) = ln(lambda_a t - ln S_b).
-    let mut low = Vec::new();
-    let mut high = Vec::new();
-    let mut low_pred = Vec::new();
-    let mut high_pred = Vec::new();
-    for pt in &plot {
-        let (f, y) = (pt.f.unwrap(), pt.ln_neg_ln_1mf.unwrap());
-        let s_b = survival(&b.thick, pt.x);
-        if s_b <= 0.0 {
-            continue;
-        }
-        let y_pred = (b.lambda_a * pt.x - s_b.ln()).ln();
-        if (0.02..=0.2).contains(&f) {
-            low.push((pt.ln_x, y));
-            low_pred.push((pt.ln_x, y_pred));
-        } else if (0.8..=0.98).contains(&f) {
-            high.push((pt.ln_x, y));
-            high_pred.push((pt.ln_x, y_pred));
-        }
-    }
-    assert!(low.len() > n / 10 && high.len() > n / 10);
-    let (s_lo, s_hi) = (slope(&low), slope(&high));
-    let (p_lo, p_hi) = (slope(&low_pred), slope(&high_pred));
-    println!("slopes: low {s_lo} (pred {p_lo}), high {s_hi} (pred {p_hi})");
+    let r = bilayer_result().unwrap();
     // Curvature: a straight Weibull line would have equal slopes. The thin
     // layer alone has slope 1; the thick layer is steeper, and the stack
     // goes from one towards the other.
-    assert!(s_hi - s_lo > CURVATURE_MIN, "low {s_lo}, high {s_hi}");
+    assert!(r.slope_rise > CURVATURE_MIN, "rise {}", r.slope_rise);
     assert!(
-        p_hi - p_lo > CURVATURE_MIN,
-        "predicted low {p_lo}, high {p_hi}"
+        r.predicted_slope_rise > CURVATURE_MIN,
+        "predicted rise {}",
+        r.predicted_slope_rise
     );
-    assert!((s_lo - p_lo).abs() < SLOPE_TOL, "low {s_lo} vs {p_lo}");
-    assert!((s_hi - p_hi).abs() < SLOPE_TOL, "high {s_hi} vs {p_hi}");
+    assert!(r.slope_gap < SLOPE_TOL, "slope gap {}", r.slope_gap);
 }
 
 #[test]
@@ -176,7 +62,7 @@ fn equal_layers_keep_the_slope_and_scale_eta_by_the_product_rule() {
     let stack = Stack::new(
         &[one, one],
         NeighbourRule::Face,
-        &law,
+        &[&law, &law],
         VOLTAGE,
         TEMPERATURE,
         f64::INFINITY,
@@ -211,7 +97,7 @@ fn a_layer_that_does_not_break_down_censors_correctly() {
     let stack = Stack::new(
         &layers,
         NeighbourRule::Face,
-        &law,
+        &[&law, &law],
         VOLTAGE,
         TEMPERATURE,
         end,
@@ -257,7 +143,7 @@ fn a_one_layer_stack_is_the_plain_integrator_run() {
     let stack = Stack::new(
         &layers,
         NeighbourRule::Face,
-        &law,
+        &[&law],
         VOLTAGE,
         TEMPERATURE,
         f64::INFINITY,

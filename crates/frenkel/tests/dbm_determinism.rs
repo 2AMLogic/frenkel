@@ -10,7 +10,7 @@ use frenkel::dbm::{
     run, run_with, Channel, Conductor, Contact, DbmOptions, DbmRecord, DbmSpec, StopReason, StopSet,
 };
 use frenkel::numerics::stencil::{Grid, Settings};
-use frenkel::parameter::{unit, Parameter, Source};
+use frenkel::parameter::{unit, Parameter};
 use frenkel::rng::run_samples;
 use frenkel::testing::{
     assert_f64_bits_identical_across_threads, assert_identical_across_threads,
@@ -33,7 +33,7 @@ fn radial() -> DbmSpec {
         })
         .map(|i| i as u32)
         .collect();
-    let volts = |v| Parameter::new(v, unit::VOLTAGE, Source::Assumed, None);
+    let volts = |v| Parameter::assumed(v, unit::VOLTAGE);
     DbmSpec {
         grid,
         conductors: vec![
@@ -47,7 +47,7 @@ fn radial() -> DbmSpec {
             },
         ],
         origin: 0,
-        eta: Parameter::new(1.0, unit::DIMENSIONLESS, Source::Assumed, None),
+        eta: Parameter::assumed(1.0, unit::DIMENSIONLESS),
         threshold: None,
         max_steps: 30,
         stop_on: StopSet::AllButOrigin,
@@ -161,7 +161,7 @@ fn slice_2_bits(options: &DbmOptions) -> Vec<f64> {
 
 #[test]
 fn slice_2_records_are_bit_identical_on_1_2_and_8_threads() {
-    let p = |v, unit| Parameter::new(v, unit, Source::Assumed, None);
+    let p = Parameter::assumed;
     let finite = DbmOptions {
         channel: Channel::Finite {
             channel: p(1e-5, unit::ELECTRICAL_CONDUCTIVITY),

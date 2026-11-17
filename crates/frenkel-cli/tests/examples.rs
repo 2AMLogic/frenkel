@@ -8,11 +8,12 @@ use frenkel::integrator::{self, Problem};
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::power_law::PowerLaw;
 use frenkel::lattice::{Lattice, NeighbourRule};
-use frenkel::parameter::{Parameter, Source};
+use frenkel::parameter::Parameter;
 use frenkel::stack::{self, Stack, StackLayer};
 use frenkel::stats::weibull;
 use frenkel::stress::{ConstantVoltage, PulsedStress};
 use frenkel::testing::{assert_identical_across_threads, on_threads, DEFAULT_THREAD_COUNTS};
+use frenkel_cli::output::ReportedParameter;
 use frenkel_cli::run::{run_text, write_report};
 use frenkel_cli::CliError;
 
@@ -71,9 +72,9 @@ fn n_bd_from_csv(csv: &str) -> Vec<u64> {
 fn percolation_matches_the_library_bit_for_bit() {
     let report = run_text(&example("percolation.toml")).unwrap();
     let lattice = Lattice::from_parameters(
-        Parameter::new(1.0e-9, "m", Source::Assumed, None),
-        Parameter::new(6.4e-17, "m^2", Source::Assumed, None),
-        Parameter::new(4.0e-9, "m", Source::Assumed, None),
+        Parameter::assumed(1.0e-9, "m"),
+        Parameter::assumed(6.4e-17, "m^2"),
+        Parameter::assumed(4.0e-9, "m"),
     )
     .unwrap();
     let lib = frenkel::percolation::run(&lattice, NeighbourRule::Face, 1, 0, 64).unwrap();
@@ -104,6 +105,308 @@ fn weibull_example_matches_the_library_fit() {
         csv.trim_end().ends_with(",true"),
         "censored sample is explicit"
     );
+}
+
+#[test]
+fn low_tail_example_matches_the_library() {
+    use frenkel::stats::low_tail::{low_tail, IntervalBasis, Query};
+    let report = run_text(&example("low_tail.toml")).unwrap();
+    let x = [12.0, 15.5, 18.2, 21.0, 24.4, 30.1, 36.8, 50.0];
+    let c = [false, false, false, false, false, false, false, true];
+    let query = Query {
+        time: 0.5,
+        area_ratio: 0.01,
+        t_ox: Some(1.5e-9),
+        layers: Some(1),
+    };
+    let lt = low_tail(&x, &c, &query, IntervalBasis::Profile).unwrap();
+    let s = report.summary.low_tail.as_ref().unwrap();
+    assert_eq!(s.probability.to_bits(), lt.probability.to_bits());
+    assert_eq!(s.interval_95.lower.to_bits(), lt.interval.lower.to_bits());
+    assert_eq!(s.interval_95.upper.to_bits(), lt.interval.upper.to_bits());
+    assert_eq!(s.method, "weibull-analytic");
+    assert_eq!(s.effective_samples, 8.0);
+    assert!(s.extrapolated, "F = {} is below 1/8", s.probability);
+    let codes: Vec<&str> = s.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert_eq!(codes, ["thin-oxide"]);
+
+    let dir = tmp("low-tail");
+    write_report(&report, &dir).unwrap();
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("summary.json")).unwrap()).unwrap();
+    let l = &json["low_tail"];
+    for key in [
+        "time",
+        "area_ratio",
+        "probability",
+        "interval_95",
+        "method",
+        "effective_samples",
+        "extrapolated",
+        "warnings",
+    ] {
+        assert!(!l[key].is_null(), "summary.json low_tail.{key}");
+    }
+    assert_eq!(l["warnings"][0]["code"], "thin-oxide");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn low_tail_splitting_example_matches_the_library() {
+    use frenkel::percolation::splitting::{estimate, SplittingConfig};
+    // Fewer particles than the committed example, for test time; the keys
+    // are the same.
+    let text = example("low_tail_splitting.toml").replace("20000", "500");
+    let report = run_text(&text).unwrap();
+    let a0 = Parameter::assumed(1.0e-9, "m");
+    let area = Parameter::assumed(6.4e-17, "m^2");
+    let t_ox = Parameter::assumed(4.0e-9, "m");
+    let lattice = Lattice::from_parameters(a0, area, t_ox).unwrap();
+    let config = SplittingConfig {
+        defects: 4,
+        roots: 40,
+        particles: 500,
+        levels: SplittingConfig::default_levels(&lattice),
+    };
+    let lt = estimate(&lattice, NeighbourRule::Face, 11, &config).unwrap();
+    let s = report.summary.low_tail.as_ref().unwrap();
+    assert_eq!(s.probability.to_bits(), lt.probability.to_bits());
+    assert_eq!(s.interval_95.lower.to_bits(), lt.interval.lower.to_bits());
+    assert_eq!(s.interval_95.upper.to_bits(), lt.interval.upper.to_bits());
+    assert_eq!(
+        s.effective_samples.to_bits(),
+        lt.effective_samples.to_bits()
+    );
+    assert_eq!(s.method, "multilevel-splitting");
+    assert_eq!(
+        (s.defects, s.roots, s.particles),
+        (Some(4), Some(40), Some(500))
+    );
+    assert!(s.time.is_none() && s.area_ratio.is_none());
+
+    let dir = tmp("low-tail-splitting");
+    write_report(&report, &dir).unwrap();
+    let json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("summary.json")).unwrap()).unwrap();
+    let l = &json["low_tail"];
+    for key in [
+        "probability",
+        "interval_95",
+        "method",
+        "effective_samples",
+        "extrapolated",
+        "warnings",
+        "defects",
+        "roots",
+        "particles",
+    ] {
+        assert!(!l[key].is_null(), "summary.json low_tail.{key}");
+    }
+    assert!(l["time"].is_null() && l["area_ratio"].is_null());
+    let _ = std::fs::remove_dir_all(dir);
+
+    // Bit-identical on 1, 2 and 8 threads, through the CLI front end.
+    let bits = assert_identical_across_threads(&DEFAULT_THREAD_COUNTS, || {
+        let r = run_text(&text).unwrap();
+        let s = r.summary.low_tail.unwrap();
+        (s.probability.to_bits(), s.interval_95.upper.to_bits())
+    });
+    assert_eq!(bits.0, lt.probability.to_bits());
+}
+
+/// Issue #549: the `lattice.*` provenance rows survive an inert `[circuit]`.
+///
+/// `[lattice]` was built, and its parameters reported, at four call sites in
+/// `run::execute`, each with its own hand-written "report once" guard. The
+/// splitting branch suppressed its report whenever a `[circuit]` *section*
+/// existed, while the circuit branch reported only when the circuit was
+/// *active* (`CircuitSection::is_active`: `series_resistance` or
+/// `compliance_current`). An inactive `[circuit]` fell through both and
+/// emptied the `parameters` array, which `docs/data-provenance.md` makes a
+/// first-class output.
+#[test]
+fn an_inert_circuit_keeps_the_lattice_parameters() {
+    let text = example("low_tail_splitting.toml").replace("20000", "500");
+    // `voltage` alone leaves the circuit inactive: no spot is grown, so the
+    // run computes exactly what it does without the section.
+    let with_circuit = format!("{text}\n[circuit]\nvoltage = 5.0\n");
+
+    let lattice_rows = |text: &str| -> Vec<ReportedParameter> {
+        run_text(text)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .summary
+            .parameters
+            .into_iter()
+            .filter(|p| p.name.starts_with("lattice."))
+            .collect()
+    };
+    let plain = lattice_rows(&text);
+    let inert = lattice_rows(&with_circuit);
+
+    assert_eq!(
+        plain.iter().map(|p| p.name.as_str()).collect::<Vec<&str>>(),
+        ["lattice.a0", "lattice.area", "lattice.thickness"],
+        "the example itself must report the lattice"
+    );
+    assert_eq!(
+        inert, plain,
+        "an inactive [circuit] changes no physics and must not drop the \
+         lattice provenance rows"
+    );
+}
+
+#[test]
+fn low_tail_splitting_input_errors() {
+    let base = example("low_tail_splitting.toml");
+    let e = err(&base.replace("defects = 4 ", "#"));
+    assert!(e.contains("low_tail.defects"), "{e}");
+    let e = err(&base.replace(
+        "seed = 11",
+        "time = 1.0
+seed = 11",
+    ));
+    assert!(e.contains("low_tail.time"), "{e}");
+    let e = err(&base.replace("roots = 40 ", "roots = 1 #"));
+    assert!(e.contains("roots"), "{e}");
+    let e = err(&base.replace("particles = 20000 ", "levels = [3, 2] #"));
+    assert!(e.contains("levels"), "{e}");
+    // The splitting keys do not apply to the analytic route.
+    let e = err(
+        "schema_version = 1\n[weibull]\nsamples=[1.0,2.0,3.0]\n[low_tail]\ntime=1.0\ndefects=3\n",
+    );
+    assert!(e.contains("low_tail.defects"), "{e}");
+    // No [lattice]: the section cannot run.
+    let e = err(
+        "schema_version = 1\n[low_tail]\nmethod = \"multilevel-splitting\"\nseed=1\ndefects=3\n",
+    );
+    assert!(e.contains("go together") || e.contains("[lattice]"), "{e}");
+}
+
+#[test]
+fn low_tail_input_errors() {
+    let base = "schema_version = 1\n[weibull]\nsamples=[1.0,2.0,3.0]\n";
+    let e = err("schema_version = 1\n[weibull]\nsamples=[1.0,2.0]\n[low_tail]\ntime=-1.0\n");
+    assert!(e.contains("low_tail.time"), "{e}");
+    let e = err(&format!("{base}[low_tail]\ntime=1.0\narea_ratio=0.0\n"));
+    assert!(e.contains("low_tail.area_ratio"), "{e}");
+    let e = err(&format!("{base}[low_tail]\ntime=1.0\nlayers=0\n"));
+    assert!(e.contains("low_tail.layers"), "{e}");
+    let e = err(
+        "schema_version = 1\n[weibull]\nquantity=\"Q_BD\"\nsamples=[1.0,2.0,3.0]\n[low_tail]\ntime=1.0\n"
+    );
+    assert!(e.contains("t_BD"), "{e}");
+}
+
+#[test]
+fn low_tail_without_declarations_only_gains_the_exact_statement() {
+    use frenkel::stats::low_tail::{low_tail, IntervalBasis, Query};
+    let report = run_text(&example("low_tail.toml")).unwrap();
+    let s = report.summary.low_tail.as_ref().unwrap();
+    let u = s.uncertainty.as_ref().unwrap();
+    assert_eq!(u.treated_exact, ["extension-slope", "area-ratio", "time"]);
+    assert!(u.parameter_interval_95.is_none() && u.combined_interval_95.is_none());
+    // Every existing field is the library's, bit for bit.
+    let x = [12.0, 15.5, 18.2, 21.0, 24.4, 30.1, 36.8, 50.0];
+    let c = [false, false, false, false, false, false, false, true];
+    let q = Query {
+        time: 0.5,
+        area_ratio: 0.01,
+        t_ox: Some(1.5e-9),
+        layers: Some(1),
+    };
+    let lt = low_tail(&x, &c, &q, IntervalBasis::Profile).unwrap();
+    assert_eq!(s.probability.to_bits(), lt.probability.to_bits());
+    // The JSON: the block holds only the two statement keys.
+    let json: serde_json::Value = serde_json::from_str(&report.summary_json()).unwrap();
+    let keys: Vec<&String> = json["low_tail"]["uncertainty"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .collect();
+    assert_eq!(keys, ["statement", "treated_exact"]);
+}
+
+#[test]
+fn low_tail_uncertainty_example_has_three_intervals_and_a_dominant_input() {
+    let plain = run_text(&example("low_tail.toml")).unwrap();
+    let report = run_text(&example("low_tail_uncertainty.toml")).unwrap();
+    let s = report.summary.low_tail.as_ref().unwrap();
+    let u = s.uncertainty.as_ref().unwrap();
+    let sampling = u.sampling_interval_95.unwrap();
+    let param = u.parameter_interval_95.unwrap();
+    let comb = u.combined_interval_95.unwrap();
+    assert_eq!(sampling.lower.to_bits(), s.interval_95.lower.to_bits());
+    assert_eq!(sampling.upper.to_bits(), s.interval_95.upper.to_bits());
+    assert!(param.upper > param.lower);
+    assert!(comb.lower <= sampling.lower && comb.upper >= sampling.upper);
+    assert_eq!(u.dominant_input.as_deref(), Some("extension-slope"));
+    let alt = u.alternatives.as_ref().unwrap();
+    assert!(alt.low.probability <= alt.high.probability);
+    assert_eq!(u.inputs.len(), 3);
+    assert_eq!(u.treated_exact, ["time"]);
+    assert!(plain.summary.low_tail.is_some());
+}
+
+#[test]
+fn uncertainty_declarations_are_refused_naming_the_key() {
+    let base = "schema_version = 1\n[weibull]\nsamples=[1.0,2.0,3.0,4.0]\n\
+                [low_tail]\ntime=1.0\n";
+    for (decl, key) in [
+        ("[uncertainty]\nbogus=1\n", "bogus"),
+        (
+            "[uncertainty.extension-slope]\nsigma=-0.1\n",
+            "extension-slope.sigma",
+        ),
+        (
+            "[uncertainty.extension-slope]\nsigma=nan\n",
+            "extension-slope.sigma",
+        ),
+        ("[uncertainty.extension-slope]\n", "extension-slope"),
+        (
+            "[uncertainty.extension-slope]\nalternatives=[]\n",
+            "extension-slope.alternatives",
+        ),
+        (
+            "[uncertainty.extension-slope]\nalternatives=[{value=1.0}]\n",
+            "alternatives[0] needs a non-empty source",
+        ),
+        (
+            "[uncertainty.extension-slope]\nalternatives=[{value=1.0, source=\" \"}]\n",
+            "alternatives[0] needs a non-empty source",
+        ),
+        (
+            "[uncertainty.area-ratio]\nrelative_sigma=-1.0\n",
+            "area-ratio.relative_sigma",
+        ),
+        (
+            "[uncertainty.time]\n",
+            "uncertainty.time needs relative_sigma",
+        ),
+        (
+            "[uncertainty]\nanchor_quantile=1.5\n",
+            "uncertainty.anchor_quantile",
+        ),
+        ("[uncertainty.tau]\nsigma=1.0\n", "tau"),
+    ] {
+        let e = err(&format!("{base}{decl}"));
+        assert!(e.contains(key), "{decl:?}: {e}");
+    }
+}
+
+#[test]
+fn zero_sigma_is_exact_and_an_unused_declaration_does_not_fail() {
+    let base = "schema_version = 1\n[weibull]\nsamples=[12.0,15.5,18.2,21.0,24.4,30.1]\n\
+                [low_tail]\ntime=0.5\narea_ratio=0.5\n";
+    let r = run_text(&format!("{base}[uncertainty.extension-slope]\nsigma=0.0\n")).unwrap();
+    let u = r.summary.low_tail.unwrap().uncertainty.unwrap();
+    assert!(u.treated_exact.contains(&"extension-slope".to_owned()));
+    // [uncertainty] with no analytic [low_tail]: warned about, not refused.
+    let r = run_text(
+        "schema_version = 1\n[weibull]\nsamples=[1.0,2.0,3.0]\n\
+         [uncertainty.time]\nrelative_sigma=0.1\n",
+    )
+    .unwrap();
+    assert!(r.summary.low_tail.is_none());
 }
 
 #[test]
@@ -330,9 +633,9 @@ fn new_examples_run_and_write_parseable_output() {
 /// The library problem of `examples/integrator.toml`, run directly.
 fn integrator_example_on_the_library() -> Vec<integrator::SampleResult> {
     let lattice = Lattice::from_parameters(
-        Parameter::new(1.0e-9, "m", Source::Assumed, None),
-        Parameter::new(6.4e-17, "m^2", Source::Assumed, None),
-        Parameter::new(3.0e-9, "m", Source::Assumed, None),
+        Parameter::assumed(1.0e-9, "m"),
+        Parameter::assumed(6.4e-17, "m^2"),
+        Parameter::assumed(3.0e-9, "m"),
     )
     .unwrap();
     let law = PowerLaw::new(3.0e-9).unwrap();
@@ -350,9 +653,9 @@ fn integrator_cli_matches_library_bit_for_bit() {
     let q_bd: Vec<u64> = lib.iter().map(|r| r.q_bd.unwrap().to_bits()).collect();
     // N_BD = defects / volume, as frenkel::percolation reports it.
     let lattice_volume = Lattice::from_parameters(
-        Parameter::new(1.0e-9, "m", Source::Assumed, None),
-        Parameter::new(6.4e-17, "m^2", Source::Assumed, None),
-        Parameter::new(3.0e-9, "m", Source::Assumed, None),
+        Parameter::assumed(1.0e-9, "m"),
+        Parameter::assumed(6.4e-17, "m^2"),
+        Parameter::assumed(3.0e-9, "m"),
     )
     .unwrap()
     .volume();
@@ -812,9 +1115,9 @@ fn inputs_from_211_still_parse_and_add_no_new_output() {
 /// The library run of `examples/pulsed.toml`.
 fn pulsed_example_on_the_library() -> (Vec<integrator::SampleResult>, f64) {
     let lattice = Lattice::from_parameters(
-        Parameter::new(1.0e-9, "m", Source::Assumed, None),
-        Parameter::new(6.4e-17, "m^2", Source::Assumed, None),
-        Parameter::new(3.0e-9, "m", Source::Assumed, None),
+        Parameter::assumed(1.0e-9, "m"),
+        Parameter::assumed(6.4e-17, "m^2"),
+        Parameter::assumed(3.0e-9, "m"),
     )
     .unwrap();
     let law = PowerLaw::new(3.0e-9).unwrap();
@@ -898,16 +1201,24 @@ fn pulsed_cli_is_identical_on_1_2_and_8_threads() {
 fn stack_mc_example_on_the_library() -> Vec<stack::StackSample> {
     let layer = |t: f64, eps_r: f64| StackLayer {
         lattice: Lattice::from_parameters(
-            Parameter::new(1.0e-9, "m", Source::Assumed, None),
-            Parameter::new(6.4e-17, "m^2", Source::Assumed, None),
-            Parameter::new(t, "m", Source::Assumed, None),
+            Parameter::assumed(1.0e-9, "m"),
+            Parameter::assumed(6.4e-17, "m^2"),
+            Parameter::assumed(t, "m"),
         )
         .unwrap(),
         eps_r,
     };
     let layers = [layer(2.0e-9, 5.0), layer(3.0e-9, 3.9)];
     let law = OneOverE::try_new(1.0e-3, 5.0e8, 3.0e9).unwrap();
-    let s = Stack::new(&layers, NeighbourRule::Face, &law, 2.0, 398.15, 1.0e6).unwrap();
+    let s = Stack::new(
+        &layers,
+        NeighbourRule::Face,
+        &[&law, &law],
+        2.0,
+        398.15,
+        1.0e6,
+    )
+    .unwrap();
     stack::run(&s, 1, 0, 64).unwrap()
 }
 
@@ -997,6 +1308,146 @@ fn stack_mc_censored_samples_have_no_layer() {
     assert!(column(&csv, "layer").iter().all(String::is_empty), "{csv}");
 }
 
+/// Two layers where layer 1 has its own rate law, 1000 times slower than
+/// the top-level one that layer 0 inherits.
+const OWN_LAW_LAYERS: &str = "{ area = 6.4e-17, thickness = 2.0e-9, eps_r = 5.0 }, \
+     { area = 6.4e-17, thickness = 3.0e-9, eps_r = 3.9, rate_law = { law = \"one_over_e\", \
+     lambda_ref = 1.0e-6, E_ref = 5.0e8, G = 3.0e9 } }";
+
+#[test]
+fn stack_mc_layer_with_its_own_law_matches_the_library_per_layer_laws() {
+    let head = "voltage = 2.0\ntemperature = 398.15";
+    let text = stack_mc_text(head, OWN_LAW_LAYERS);
+    let csv = run_text(&text).unwrap().samples_csv();
+    let layer = |t: f64, eps_r: f64| StackLayer {
+        lattice: Lattice::from_parameters(
+            Parameter::assumed(1.0e-9, "m"),
+            Parameter::assumed(6.4e-17, "m^2"),
+            Parameter::assumed(t, "m"),
+        )
+        .unwrap(),
+        eps_r,
+    };
+    let layers = [layer(2.0e-9, 5.0), layer(3.0e-9, 3.9)];
+    let top = OneOverE::try_new(1.0e-3, 5.0e8, 3.0e9).unwrap();
+    let own = OneOverE::try_new(1.0e-6, 5.0e8, 3.0e9).unwrap();
+    let s = Stack::new(
+        &layers,
+        NeighbourRule::Face,
+        &[&top, &own],
+        2.0,
+        398.15,
+        f64::INFINITY,
+    )
+    .unwrap();
+    let lib = stack::run(&s, 1, 0, 4).unwrap();
+    let t_bd: Vec<u64> = lib.iter().map(|r| r.t_bd.unwrap().to_bits()).collect();
+    assert_eq!(bits(&column(&csv, "t_BD")), t_bd);
+    // The slow layer 1 essentially never fails first.
+    assert!(column(&csv, "layer").iter().all(|l| l == "0"));
+
+    let json = summary(&text);
+    assert_eq!(
+        json["stack_mc"]["failing_layer_counts"],
+        serde_json::json!([4, 0])
+    );
+    assert_eq!(
+        json["stack_mc"]["failing_layer_fractions"],
+        serde_json::json!([1.0, 0.0])
+    );
+    assert_eq!(
+        json["stack_mc"]["failing_layer_fractions_of_broken_down"],
+        serde_json::json!([1.0, 0.0])
+    );
+    assert_eq!(
+        json["stack_mc"]["layer_laws"],
+        serde_json::json!(["one_over_e", "one_over_e"])
+    );
+    let p = param(&json, "stack_mc.layers[1].rate_law.lambda_ref");
+    assert_eq!(p["source"], "user");
+    // The top-level law is still reported, for the layer that inherits it.
+    assert_eq!(param(&json, "rate_law.lambda_ref")["source"], "user");
+    assert_summary_has_no_non_finite_number(&json, "summary");
+
+    // Identical across threads, with a per-layer law.
+    assert_identical_across_threads(&DEFAULT_THREAD_COUNTS, || {
+        let r = run_text(&text).unwrap();
+        (r.summary_json(), r.samples_csv())
+    });
+}
+
+#[test]
+fn stack_mc_fractions_of_a_run_with_no_breakdown_are_zero() {
+    let text = stack_mc_text(
+        "voltage = 0.5\ntemperature = 300.0\nend_time = 1.0e-3",
+        TWO_LAYERS,
+    );
+    let json = summary(&text);
+    assert_eq!(
+        json["stack_mc"]["failing_layer_fractions"],
+        serde_json::json!([0.0, 0.0])
+    );
+    assert_eq!(
+        json["stack_mc"]["failing_layer_fractions_of_broken_down"],
+        serde_json::json!([0.0, 0.0])
+    );
+}
+
+#[test]
+fn stack_mc_refuses_a_negative_voltage_naming_the_key() {
+    let e = err(&stack_mc_text(
+        "voltage = -2.0\ntemperature = 300.0",
+        TWO_LAYERS,
+    ));
+    assert!(
+        e.contains("stack_mc.voltage") && e.contains("negative"),
+        "{e}"
+    );
+    // The magnitude of the same voltage still runs.
+    run_text(&stack_mc_text(
+        "voltage = 2.0\ntemperature = 300.0",
+        TWO_LAYERS,
+    ))
+    .unwrap();
+}
+
+#[test]
+fn stack_mc_power_law_refusal_names_only_laws_that_run_there() {
+    let e = err(
+        &stack_mc_text("voltage = 2.0\ntemperature = 300.0", TWO_LAYERS)
+            .replace("law = \"one_over_e\"", "law = \"power_law\""),
+    );
+    assert!(
+        e.contains("power_law") && !e.contains("hydrogen_release"),
+        "{e}"
+    );
+}
+
+#[test]
+fn stack_mc_layer_law_errors_name_the_layer_key() {
+    let head = "voltage = 2.0\ntemperature = 300.0";
+    let layers = |law: &str| {
+        format!("{{ area = 6.4e-17, thickness = 2.0e-9, eps_r = 5.0, rate_law = {{ {law} }} }}")
+    };
+    let e = err(&stack_mc_text(head, &layers("law = \"power_law\"")));
+    assert!(
+        e.contains("stack_mc.layers[0].rate_law.law") && e.contains("power_law"),
+        "{e}"
+    );
+    let e = err(&stack_mc_text(
+        head,
+        &layers("law = \"one_over_e\", lambda_ref = 1.0e-3"),
+    ));
+    assert!(e.contains("stack_mc.layers[0].rate_law.E_ref"), "{e}");
+    let e = err(&stack_mc_text(
+        head,
+        &layers("law = \"hydrogen_release\", G = 1.0e9"),
+    ));
+    assert!(e.contains("stack_mc.layers[0].rate_law.G"), "{e}");
+    let e = err(&stack_mc_text(head, &layers("lambda_ref = 1.0e-3")));
+    assert!(e.contains("stack_mc.layers[0].rate_law.law"), "{e}");
+}
+
 #[test]
 fn a_one_layer_stack_mc_is_the_integrator_run_of_that_layer() {
     let text = stack_mc_text(
@@ -1005,9 +1456,9 @@ fn a_one_layer_stack_mc_is_the_integrator_run_of_that_layer() {
     );
     let csv = run_text(&text).unwrap().samples_csv();
     let lattice = Lattice::from_parameters(
-        Parameter::new(1.0e-9, "m", Source::Assumed, None),
-        Parameter::new(6.4e-17, "m^2", Source::Assumed, None),
-        Parameter::new(3.0e-9, "m", Source::Assumed, None),
+        Parameter::assumed(1.0e-9, "m"),
+        Parameter::assumed(6.4e-17, "m^2"),
+        Parameter::assumed(3.0e-9, "m"),
     )
     .unwrap();
     let law = OneOverE::try_new(1.0e-3, 5.0e8, 3.0e9).unwrap();
@@ -1087,4 +1538,481 @@ fn stack_mc_errors_name_the_key_path() {
     // Unknown key.
     let e = err(&stack_mc_text(&format!("{head}\nvolts = 1.0"), TWO_LAYERS));
     assert!(e.contains("volts"), "{e}");
+}
+
+/// `examples/integrator.toml` with an `[initial_defects]` section appended.
+fn integrator_with(section: &str) -> String {
+    format!("{}\n{section}\n", example("integrator.toml"))
+}
+
+#[test]
+fn initial_defects_section_empty_is_bit_identical_and_a_density_shifts_the_run() {
+    let plain = run_text(&example("integrator.toml")).unwrap().samples_csv();
+    for section in [
+        "[initial_defects]\ncells = []",
+        "[initial_defects]\ndensity = 0.0",
+        "[initial_defects]\nlayer_density = [0.0, 0.0, 0.0]",
+    ] {
+        let csv = run_text(&integrator_with(section)).unwrap().samples_csv();
+        assert_eq!(csv, plain, "{section}");
+    }
+    // 1e-3 defects per cell (a0 = 1 nm; assumed, illustrative).
+    let seeded = run_text(&integrator_with(
+        "[initial_defects]\nkind = \"trapped_charge\"\ndensity = 1.0e24",
+    ))
+    .unwrap();
+    assert_ne!(seeded.samples_csv(), plain);
+    let json = seeded.summary_json();
+    assert!(json.contains("initial_defects.density"), "{json}");
+}
+
+#[test]
+fn initial_defects_section_is_checked() {
+    for section in [
+        "[initial_defects]",
+        "[initial_defects]\ndensity = 1.0e24\ncells = [1]",
+        "[initial_defects]\nkind = \"charged\"\ndensity = 1.0e24",
+        "[initial_defects]\ndensity = -1.0",
+        "[initial_defects]\ndensity = 1.0e28",
+        "[initial_defects]\nlayer_density = [0.0]",
+        "[initial_defects]\ncells = [0, 0]",
+        "[initial_defects]\ncells = [99999]",
+    ] {
+        assert!(run_text(&integrator_with(section)).is_err(), "{section}");
+    }
+    // It goes with [integrator].
+    let alone = "schema_version = 1\n[initial_defects]\ndensity = 1.0e24\n";
+    assert!(run_text(alone).is_err());
+}
+
+#[test]
+fn radiation_section_zero_dose_is_bit_identical_and_a_dose_shifts_the_run() {
+    let plain = run_text(&example("integrator.toml")).unwrap().samples_csv();
+    // Zero dose, with or without an anneal: no radiation input.
+    for section in [
+        "[radiation]\ndose_gy = [0.0, 0.0, 0.0]\nyield_per_gy = 1.0e21",
+        "[radiation]\ndose_gy = [0.0, 0.0, 0.0]\nyield_per_gy = 1.0e21\nanneal_fraction = 0.5",
+        // A full anneal removes everything generated.
+        "[radiation]\ndose_gy = [5.0, 5.0, 5.0]\nyield_per_gy = 1.0e21\nanneal_fraction = 1.0",
+    ] {
+        let csv = run_text(&integrator_with(section)).unwrap().samples_csv();
+        assert_eq!(csv, plain, "{section}");
+    }
+    // 1e-3 per cell per Gy at 10 Gy (a0 = 1 nm; assumed, illustrative).
+    let dosed = run_text(&integrator_with(
+        "[radiation]\ndose_gy = [10.0, 10.0, 10.0]\nyield_per_gy = 1.0e24",
+    ))
+    .unwrap();
+    assert_ne!(dosed.samples_csv(), plain);
+    assert!(dosed.summary_json().contains("radiation.yield_per_gy"));
+}
+
+#[test]
+fn radiation_section_is_checked() {
+    for section in [
+        "[radiation]\ndose_gy = [1.0, 1.0, 1.0]",
+        "[radiation]\ndose_gy = [-1.0, 0.0, 0.0]\nyield_per_gy = 1.0e21",
+        "[radiation]\ndose_gy = [1.0]\nyield_per_gy = 1.0e21",
+        "[radiation]\ndose_gy = [1.0, 1.0, 1.0]\nyield_per_gy = -1.0",
+        "[radiation]\ndose_gy = [1.0, 1.0, 1.0]\nyield_per_gy = 1.0e21\nanneal_fraction = 1.5",
+        "[radiation]\nkind = \"charged\"\ndose_gy = [1.0, 1.0, 1.0]\nyield_per_gy = 1.0e21",
+        // Two starting populations at once.
+        "[radiation]\ndose_gy = [1.0, 1.0, 1.0]\nyield_per_gy = 1.0e21\n[initial_defects]\ndensity = 1.0e24",
+    ] {
+        assert!(run_text(&integrator_with(section)).is_err(), "{section}");
+    }
+    let alone = "schema_version = 1\n[radiation]\ndose_gy = [1.0]\nyield_per_gy = 1.0e21\n";
+    assert!(run_text(alone).is_err());
+}
+
+// ---- #341: schedule repeats, per-segment temperature, failure by segment ----
+
+/// The `integrator.schedule.segments` rows of a summary as
+/// `(failed, samples)`.
+fn schedule_rows(json: &serde_json::Value) -> Vec<(u64, u64)> {
+    json["integrator"]["schedule"]["segments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["failed"].as_u64().unwrap(),
+                s["samples"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn schedule_examples_report_both_orders_side_by_side() {
+    let a = summary(&example("schedule.toml"));
+    let b = summary(&example("schedule_reversed.toml"));
+    let (ra, rb) = (schedule_rows(&a), schedule_rows(&b));
+    // Three pulses are six segments, plus the dwell, in either order.
+    assert_eq!((ra.len(), rb.len()), (7, 7));
+    // Same seed, no recovery: the same samples have failed at the end.
+    assert_eq!(ra[6], rb[6]);
+    assert!(ra[6].0 > 0 && ra[6].0 < ra[6].1, "informative end: {ra:?}");
+    // Not at the boundaries: the dwell first has failed far fewer by its end
+    // than the pulses first have by theirs.
+    assert!(ra[0].0 < rb[0].0 || ra[5].0 != rb[5].0);
+    assert_ne!(ra, rb);
+    // Fractions are non-decreasing and carry an interval that contains them.
+    for json in [&a, &b] {
+        let segs = json["integrator"]["schedule"]["segments"]
+            .as_array()
+            .unwrap();
+        let mut last = 0.0;
+        for s in segs {
+            let f = s["fraction"].as_f64().unwrap();
+            assert!(f >= last);
+            last = f;
+            assert!(s["lower"].as_f64().unwrap() <= f && f <= s["upper"].as_f64().unwrap());
+        }
+        assert_eq!(json["integrator"]["schedule"]["interval"], "wilson_95");
+        assert!(
+            json["integrator"]["schedule"]["censored_at"]
+                .as_f64()
+                .unwrap()
+                > 40.0
+        );
+        // The segment 6 end is the end of the schedule: censored there.
+        assert!(segs[6]["end"].as_f64().unwrap() > 40.0);
+    }
+    // Per-sample failing segment: empty only for a censored sample.
+    let report = run_text(&example("schedule.toml")).unwrap();
+    let csv = report.samples_csv();
+    let (seg, cens) = (column(&csv, "segment"), column(&csv, "censored"));
+    for (s, c) in seg.iter().zip(&cens) {
+        assert_eq!(s.is_empty(), c == "true");
+        if let Ok(k) = s.parse::<usize>() {
+            assert!(k < 7);
+        }
+    }
+    // Segments reported per source key: the group is reported once.
+    assert_eq!(param(&a, "stress.segments[1].temperature")["unit"], "K");
+    assert_eq!(param(&a, "stress.segments[0].repeat")["value"], 3.0);
+}
+
+#[test]
+fn schedule_examples_are_identical_on_1_2_and_8_threads() {
+    for name in ["schedule.toml", "schedule_reversed.toml"] {
+        let text = example(name);
+        assert_identical_across_threads(&DEFAULT_THREAD_COUNTS, || {
+            let r = run_text(&text).unwrap();
+            (r.summary_json(), r.samples_csv())
+        });
+    }
+}
+
+#[test]
+fn schedule_repeat_equals_the_segments_written_out() {
+    let sched =
+        |segs: &str| format!("mode = \"schedule\"\ntemperature = 398.15\nsegments = [{segs}]");
+    let law = "law = \"power_law\"";
+    let pulse = "{ duration = 1.0e-3, start = 4.5 }, { duration = 1.0e-3, start = 0.0 }";
+    let grouped = sched(&format!(
+        "{{ repeat = 2, segments = [{pulse}] }}, {{ duration = 1.0, start = 3.5 }}"
+    ));
+    let written = sched(&format!(
+        "{pulse}, {pulse}, {{ duration = 1.0, start = 3.5 }}"
+    ));
+    let a = run_text(&with_law_and_stress(law, &grouped)).unwrap();
+    let b = run_text(&with_law_and_stress(law, &written)).unwrap();
+    assert_eq!(a.samples_csv(), b.samples_csv());
+    // A repeated single segment.
+    let single = sched("{ repeat = 3, duration = 1.0e-3, start = 4.5 }");
+    let single3 = sched(
+        "{ duration = 1.0e-3, start = 4.5 }, { duration = 1.0e-3, start = 4.5 }, \
+                         { duration = 1.0e-3, start = 4.5 }",
+    );
+    let a = run_text(&with_law_and_stress(law, &single)).unwrap();
+    let b = run_text(&with_law_and_stress(law, &single3)).unwrap();
+    assert_eq!(a.samples_csv(), b.samples_csv());
+}
+
+#[test]
+fn schedule_refusals_are_clear() {
+    let law = "law = \"power_law\"";
+    let sched = |segs: &str| {
+        with_law_and_stress(
+            law,
+            &format!("mode = \"schedule\"\ntemperature = 398.15\nsegments = [{segs}]"),
+        )
+    };
+    let seg = "{ duration = 1.0e-3, start = 3.0 }";
+    for repeat in ["0", "-1", "1.5", "nan"] {
+        let e = err(&sched(&format!(
+            "{{ repeat = {repeat}, duration = 1.0e-3, start = 3.0 }}"
+        )));
+        assert!(e.contains("segments[0].repeat"), "{repeat}: {e}");
+    }
+    // Over the expanded-segment cap.
+    let e = err(&sched(&format!(
+        "{{ repeat = 1000000, segments = [{seg}] }}"
+    )));
+    assert!(e.contains("more than") && e.contains("segments"), "{e}");
+    // An open-ended segment cannot be repeated.
+    let e = err(&sched("{ repeat = 2, start = 3.0 }"));
+    assert!(e.contains("stress.segments"), "{e}");
+    // A bad per-segment temperature.
+    let e = err(&sched(
+        "{ duration = 1.0e-3, start = 3.0, temperature = -5.0 }, { start = 3.0 }",
+    ));
+    assert!(e.contains("temperature must be finite and positive"), "{e}");
+    // A group takes no segment keys, and needs entries.
+    let e = err(&sched(&format!("{{ start = 3.0, segments = [{seg}] }}")));
+    assert!(e.contains("does not apply to a group"), "{e}");
+    let e = err(&sched("{ segments = [] }"));
+    assert!(e.contains("at least one segment"), "{e}");
+    // A segment still needs `start`; only the last may omit its duration,
+    // and the last of a nested group counts only if its group is last.
+    let e = err(&sched("{ duration = 1.0 }"));
+    assert!(e.contains("start"), "{e}");
+    let e = err(&sched(&format!(
+        "{{ segments = [{seg}, {{ start = 3.0 }}] }}, {seg}"
+    )));
+    assert!(e.contains("duration"), "{e}");
+    // The frequency term and recovery do not compose with a schedule.
+    for key in ["frequency", "recovery", "period"] {
+        let text = with_law_and_stress(
+            law,
+            &format!("mode = \"schedule\"\ntemperature = 398.15\n{key} = 1.0\nsegments = [{seg}]"),
+        );
+        let e = err(&text);
+        assert!(e.contains(key), "{key}: {e}");
+    }
+}
+
+// ---- stress.mode = "closed_loop" (#414) --------------------------------
+
+/// `closed_loop.toml` with `key = value` replaced in the first table that
+/// holds `key` at the start of a line, or with `extra` added to `[stress]`.
+fn loop_with(key: &str, value: &str) -> String {
+    let prefix = format!("{key} = ");
+    let text = example("closed_loop.toml");
+    let mut found = false;
+    let out = text
+        .lines()
+        .map(|l| {
+            if !found && l.starts_with(&prefix) {
+                found = true;
+                format!("{key} = {value}")
+            } else {
+                l.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(found, "no `{key}` in closed_loop.toml");
+    out
+}
+
+/// The `[stress]` key added after `mode`.
+fn loop_adding(line: &str) -> String {
+    example("closed_loop.toml").replace(
+        "mode = \"closed_loop\"\n",
+        &format!("mode = \"closed_loop\"\n{line}\n"),
+    )
+}
+
+#[test]
+fn closed_loop_example_reports_every_summary_field() {
+    let j = summary(&example("closed_loop.toml"));
+    let c = &j["closed_loop"];
+    assert_eq!(c["samples"], 24);
+    assert_eq!(c["cap"], 12);
+    assert_eq!(c["interval"], "wilson_95");
+    assert_eq!(c["termination"], "end_of_pulse");
+    // Pulses to detection: one per detected sample, ascending.
+    let pulses: Vec<u64> = c["pulses_to_detection"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p.as_u64().unwrap())
+        .collect();
+    assert_eq!(pulses.len() as u64, c["detected"].as_u64().unwrap());
+    assert!(pulses.windows(2).all(|w| w[0] <= w[1]));
+    assert!(pulses.iter().all(|&k| (1..=12).contains(&k)));
+    // The fraction undetected with its Wilson interval.
+    let f = c["undetected_fraction"].as_f64().unwrap();
+    let (lo, hi) = (
+        c["undetected_lower"].as_f64().unwrap(),
+        c["undetected_upper"].as_f64().unwrap(),
+    );
+    assert!(lo <= f && f <= hi, "{lo} {f} {hi}");
+    // Read-resistance quantiles, and the delivered energy.
+    assert_eq!(c["resistance_quantiles"].as_array().unwrap().len(), 3);
+    assert!(c["mean_delivered_energy"].as_f64().unwrap() > 0.0);
+    // No sample used the full cap here, so there is no such stress time.
+    assert!(c.get("full_cap_stress_time").is_none());
+    // The section is a loop run, not an integrator run, and the circuit
+    // section is reported beside it.
+    assert!(j.get("integrator").is_none());
+    assert!(j["circuit"]["final_spot_resistance"].as_f64().unwrap() > 0.0);
+    // The loop's values are the user's.
+    let params = j["parameters"].as_array().unwrap();
+    for key in [
+        "stress.on",
+        "stress.v_first",
+        "stress.threshold",
+        "stress.v_read",
+    ] {
+        assert!(
+            params
+                .iter()
+                .any(|p| p["name"] == key && p["source"] == "user"),
+            "{key}"
+        );
+    }
+}
+
+#[test]
+fn inputs_without_loop_keys_report_without_a_loop() {
+    for name in ["schedule.toml", "pulsed.toml", "circuit.toml"] {
+        let j = summary(&example(name));
+        assert!(j.get("closed_loop").is_none(), "{name}");
+    }
+}
+
+#[test]
+fn an_unreachable_threshold_reproduces_the_open_loop_schedule() {
+    let closed = run_text(&loop_with("threshold", "1.0e6")).unwrap();
+    let j: serde_json::Value = serde_json::from_str(&closed.summary_json()).unwrap();
+    let c = &j["closed_loop"];
+    assert_eq!(c["detected"], 0);
+    assert_eq!(c["undetected_fraction"].as_f64().unwrap(), 1.0);
+    // 12 pulses of 0.1 s on, 0.1 s off.
+    assert!((c["full_cap_stress_time"].as_f64().unwrap() - 1.2).abs() < 1e-12);
+
+    let open = example("closed_loop.toml")
+        .replace("mode = \"closed_loop\"", "mode = \"schedule\"")
+        .lines()
+        .filter(|l| {
+            ![
+                "on = ",
+                "off = ",
+                "v_first = ",
+                "v_step = ",
+                "v_max = ",
+                "v_read = ",
+                "threshold = ",
+                "cap = ",
+                "termination = ",
+            ]
+            .iter()
+            .any(|p| l.starts_with(p))
+        })
+        .map(str::to_owned)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace(
+            "temperature = 413.15  # K",
+            "temperature = 413.15  # K\nsegments = [{ repeat = 12, segments = [\
+             { duration = 0.1, start = 4.0 }, { duration = 0.1, start = 0.0 }] }]",
+        );
+    let open = run_text(&open).unwrap();
+    // The first five columns (sample, defects, N_BD, t_BD, censored) are
+    // those of the open-loop schedule report, bit for bit.
+    let take = |csv: String| -> Vec<String> {
+        csv.lines()
+            .map(|l| l.split(',').take(5).collect::<Vec<_>>().join(","))
+            .collect()
+    };
+    let a = take(closed.samples_csv());
+    let b = take(open.samples_csv());
+    assert_eq!(a.len(), 25);
+    assert_eq!(a, b);
+}
+
+#[test]
+fn closed_loop_is_identical_on_1_2_and_8_threads() {
+    // Detected, undetected and a stepped voltage all in one ensemble.
+    for text in [
+        example("closed_loop.toml"),
+        loop_with("threshold", "1.0e6"),
+        loop_with("v_step", "0.1"),
+        loop_with("termination", "\"after_crossing\"")
+            .replace("[integrator]", "delay = 0.0\n\n[integrator]"),
+    ] {
+        let out = assert_identical_across_threads(&DEFAULT_THREAD_COUNTS, || {
+            let r = run_text(&text).unwrap();
+            (r.summary_json(), r.samples_csv())
+        });
+        assert!(out.0.contains("\"closed_loop\""));
+    }
+}
+
+#[test]
+fn a_cut_pulse_stops_sooner_and_delivers_less() {
+    let end = summary(&example("closed_loop.toml"));
+    let cut = summary(
+        &loop_with("termination", "\"after_crossing\"")
+            .replace("[integrator]", "delay = 0.0\n\n[integrator]"),
+    );
+    let (e, c) = (&end["closed_loop"], &cut["closed_loop"]);
+    assert_eq!(c["termination"], "after_crossing");
+    // Same samples, same pulses to detection; the cut spares the rest of the
+    // detecting pulse at the post-breakdown current.
+    assert_eq!(e["pulses_to_detection"], c["pulses_to_detection"]);
+    assert!(
+        c["mean_delivered_energy"].as_f64().unwrap() < e["mean_delivered_energy"].as_f64().unwrap()
+    );
+}
+
+#[test]
+fn closed_loop_refusals_name_the_key() {
+    // A missing required key, and a key of another mode.
+    let text = example("closed_loop.toml")
+        .lines()
+        .filter(|l| !l.starts_with("v_read = "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let e = err(&text);
+    assert!(e.contains("stress.v_read") && e.contains("required"), "{e}");
+    let e = err(&loop_adding("duty = 0.5"));
+    assert!(
+        e.contains("stress.duty") && e.contains("closed_loop"),
+        "{e}"
+    );
+    let e = err(&loop_adding("current_density = 1.0"));
+    assert!(e.contains("stress.current_density"), "{e}");
+    // The termination rule and its delay go together.
+    let e = err(&loop_with("termination", "\"after_crossing\""));
+    assert!(e.contains("stress.delay") && e.contains("required"), "{e}");
+    let e = err(&loop_adding("delay = 0.01"));
+    assert!(e.contains("stress.delay"), "{e}");
+    let e = err(&loop_with("termination", "\"sometime\""));
+    assert!(e.contains("stress.termination"), "{e}");
+    // The cap: zero, and one the sample table cannot hold.
+    let e = err(&loop_with("cap", "0"));
+    assert!(e.contains("stress.cap"), "{e}");
+    let e = err(&loop_with("cap", "5000000000"));
+    assert!(e.contains("stress.cap"), "{e}");
+    // Out-of-range values come back from the library named by their key.
+    for (key, value) in [
+        ("on", "0.0"),
+        ("off", "-0.1"),
+        ("v_first", "0.0"),
+        ("v_read", "0.0"),
+        ("threshold", "0.0"),
+    ] {
+        let e = err(&loop_with(key, value));
+        assert!(e.contains(&format!("stress.{key}")), "{key}: {e}");
+    }
+    let e = err(&loop_with("v_max", "3.0"));
+    assert!(e.contains("stress.v_max"), "{e}");
+    // A step past the ceiling is an error, not a clamp.
+    let e = err(&loop_with("v_step", "3.0"));
+    assert!(e.contains("stress.v_max") && e.contains("pulse"), "{e}");
+    let e = err(&loop_with("v_step", "-4.0"));
+    assert!(e.contains("stress.v_max"), "{e}");
+    // The read current needs the [circuit] stack.
+    let text = example("closed_loop.toml")
+        .split("# The conduction model")
+        .next()
+        .unwrap()
+        .to_owned();
+    let e = err(&text);
+    assert!(e.contains("[circuit]"), "{e}");
 }

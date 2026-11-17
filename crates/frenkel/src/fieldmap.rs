@@ -43,9 +43,9 @@
 //! ```
 //! use frenkel::fieldmap::{FieldMapSpec, field_map};
 //! use frenkel::lattice::Lattice;
-//! use frenkel::parameter::{Parameter, Source};
+//! use frenkel::parameter::Parameter;
 //!
-//! let p = |v, u| Parameter::new(v, u, Source::Assumed, None);
+//! let p = Parameter::assumed;
 //! let lattice = Lattice::from_parameters(p(1.0e-9, "m"), p(9.0e-18, "m^2"), p(2.0e-9, "m"))
 //!     .unwrap();
 //! let map = field_map(&FieldMapSpec::new(lattice, vec![3.9, 3.9], 1.0)).unwrap();
@@ -55,6 +55,7 @@
 //! ```
 
 pub mod conductors;
+pub mod crossed_strips;
 pub mod multi_electrode;
 
 use std::fmt;
@@ -247,8 +248,11 @@ impl CellFields {
             .collect()
     }
 
-    /// As [`CellFields::drives`], and each drive also carries the applied
-    /// voltage.
+    /// As [`CellFields::drives`], and each drive also carries the magnitude
+    /// `|V|` of the applied voltage, like the cell field `|E|`: no
+    /// polarity-dependent input enters the map, so the sign of the voltage
+    /// carries no physics, and a law that reads the voltage as a magnitude
+    /// (`PowerLaw` rates `V <= 0` as zero) must not see it (#466).
     #[must_use]
     pub fn drives_with_voltage(&self, temperature: f64) -> Vec<Option<Drive>> {
         self.fields
@@ -257,7 +261,7 @@ impl CellFields {
                 f.map(|e| {
                     Drive::new(temperature)
                         .with_field(e)
-                        .with_voltage(self.voltage)
+                        .with_voltage(self.voltage.abs())
                 })
             })
             .collect()

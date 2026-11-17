@@ -13,41 +13,22 @@ use frenkel::parameter::Parameter;
 // The fixtures shared with the library validation cases and the thermal
 // tests: one copy of each (`frenkel::integrator_validation`).
 pub use frenkel::integrator_validation::{hot_spot, thermochemical as law, A0, T_REF};
-
-pub const SEED: u64 = 31;
+use frenkel::integrator_validation::{FieldFeedback, FieldRamp};
 
 /// The field rises with the defect count: `E = 6e8 + 0.8e8 n / K` V/m.
-pub struct Rising {
-    pub cells: u32,
+pub fn rising(cells: u32) -> FieldFeedback {
+    FieldFeedback::new(cells, 6.0e8, 0.8e8)
 }
 
-impl Stress for Rising {
-    fn drive(&self, _t: f64, n: u32) -> Drive {
-        Drive::new(T_REF)
-            .with_field(6.0e8 + 0.8e8 * f64::from(n) / f64::from(self.cells))
-            .with_current_density(1.0)
-    }
-    fn is_state_dependent(&self) -> bool {
-        true
-    }
-    fn is_piecewise_constant(&self) -> bool {
-        true
+/// A linear field ramp, `E = 6e8 + 1e8 t` V/m: not piecewise constant.
+pub fn ramp() -> FieldRamp {
+    FieldRamp {
+        j: Some(1.0),
+        ..FieldRamp::new(6.0e8, 1.0e8)
     }
 }
 
-/// A linear field ramp: not piecewise constant.
-pub struct Ramp;
-
-impl Stress for Ramp {
-    fn drive(&self, t: f64, _: u32) -> Drive {
-        Drive::new(T_REF)
-            .with_field(6.0e8 + 1.0e8 * t)
-            .with_current_density(1.0)
-    }
-    fn is_piecewise_constant(&self) -> bool {
-        false
-    }
-}
+pub const SEED: u64 = 31;
 
 pub fn peak_rss_mib() -> Option<f64> {
     let s = std::fs::read_to_string("/proc/self/status").ok()?;

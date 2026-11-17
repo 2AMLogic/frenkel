@@ -32,7 +32,7 @@
 //! \[abstract\] mark no equation number and no number is taken from that
 //! paper. Therefore:
 //!
-//! - `lambda_ref`, `E_ref` and `G` are [`Source::Assumed`] and supplied by
+//! - `lambda_ref`, `E_ref` and `G` are [`Source::Assumed`](crate::parameter::Source::Assumed) and supplied by
 //!   the caller. This module ships no value of them;
 //! - the rate has **no temperature dependence**. The 1985 paper's temperature
 //!   statement is unread (note section 2.2, \[unchecked\]), so none is
@@ -93,7 +93,7 @@ use super::{
     Bounds, Drive, DriveKind, GenerationRate, InvalidParameter, NamedParameter, TemperatureScaling,
     Validity,
 };
-use crate::parameter::{Parameter, Source};
+use crate::parameter::Parameter;
 
 /// Sourced reference values of the 1/E hole-generation law, from Chen,
 /// Holland and Hu, "Hole trapping and breakdown in thin SiO2," IEEE Electron
@@ -189,7 +189,7 @@ pub struct OneOverE {
 impl OneOverE {
     /// A 1/E law with rate `lambda_ref` (1/s) at the reference field `e_ref`
     /// (V/m) and field constant `g` (V/m). All three are recorded as
-    /// [`Source::Assumed`].
+    /// [`Source::Assumed`](crate::parameter::Source::Assumed).
     ///
     /// Use [`OneOverE::try_new`] for values that come from outside the crate.
     ///
@@ -242,15 +242,15 @@ impl OneOverE {
             params: [
                 NamedParameter {
                     name: "lambda_ref",
-                    parameter: Parameter::new(lambda_ref, "1/s", Source::Assumed, None),
+                    parameter: Parameter::assumed(lambda_ref, "1/s"),
                 },
                 NamedParameter {
                     name: "E_ref",
-                    parameter: Parameter::new(e_ref, "V/m", Source::Assumed, None),
+                    parameter: Parameter::assumed(e_ref, "V/m"),
                 },
                 NamedParameter {
                     name: "G",
-                    parameter: Parameter::new(g, "V/m", Source::Assumed, None),
+                    parameter: Parameter::assumed(g, "V/m"),
                 },
             ],
         })
@@ -325,6 +325,7 @@ impl GenerationRate for OneOverE {
 mod tests {
     use super::*;
     use crate::kinetics::Quantity;
+    use crate::parameter::Source;
 
     // Illustrative values for checking the closed form; assumed, not taken
     // from any paper (row in docs/data-provenance.md).

@@ -39,7 +39,8 @@
 //! E model:           γ E_s = 44,  so  p_eff = 44 k T / E_s
 //! 1/E:               G / E_s = 44, so G = 44 E_s
 //! power law:         n = 44 (as shipped)
-//! hydrogen release:  m + k = 44 with m = 38 (as shipped) and J ∝ V^k, k = 6
+//! hydrogen release:  m + k = 44 with m = 38 (the power-law branch only,
+//!                    `HydrogenRelease::low_energy_only`) and J ∝ V^k, k = 6
 //! ```
 //!
 //! with the uniform field `E = V / t_ox` of M2. The E-model and 1/E
@@ -79,7 +80,7 @@ use crate::kinetics::one_over_e::OneOverE;
 use crate::kinetics::power_law::{self, PowerLaw};
 use crate::kinetics::thermochemical_e::ThermochemicalE;
 use crate::kinetics::{Drive, GenerationRate, OutOfRange};
-use crate::parameter::{Parameter, Source};
+use crate::parameter::Parameter;
 
 /// Oxide thickness of the grid, m: the thickness at which `n = 44` was read
 /// (Wu et al. 2002, Fig. 7 caption; [`power_law::T_OX_REF`]). It lies inside
@@ -90,10 +91,11 @@ pub const OXIDE_THICKNESS: Parameter = power_law::T_OX_REF;
 /// (Wu et al. 2002, Fig. 7) and of every hydrogen-release datum (Suñé and Wu
 /// 2004), the one temperature at which that law is in range. The grid is
 /// isothermal, so no activation energy or `ΔH₀` thermal term enters a ratio.
-pub const TEMPERATURE: Parameter = Parameter::new(413.15, "K", Source::Assumed, None);
+pub const TEMPERATURE: Parameter = Parameter::assumed(413.15, "K");
 
 /// Stress voltages `V_s`, V. Assumed. 4.5 V is above the hydrogen-release
-/// range (1.9–3.5 V), so its stress point is flagged for that law.
+/// power-law range (1.9–3.5 V, [`HydrogenRelease::low_energy_only`]), so its
+/// stress point is flagged for that law.
 pub const STRESS_VOLTAGES: [f64; 3] = [3.0, 3.5, 4.5];
 
 /// Use voltages `V_u`, V. Assumed. Every value below 1.9 V is outside the
@@ -108,29 +110,28 @@ pub const ANCHOR_SLOPE: Parameter = power_law::N_REF;
 /// Assumed: `k = 44 − 38`, the design note's own reading (section 2.4) of
 /// the paper's `T_BD ∼ V_G^−44` against `ζ ∼ E_max^38`; the paper does not
 /// state it.
-pub const CURRENT_EXPONENT: Parameter = Parameter::new(6.0, "1", Source::Assumed, None);
+pub const CURRENT_EXPONENT: Parameter = Parameter::assumed(6.0, "1");
 
 /// Current density `J₀` at [`CURRENT_ANCHOR_VOLTAGE`], A/m². Assumed: chosen
 /// inside the hydrogen-release range (6e1–3e6 A/m²) so that the current
 /// bound is exercised; it cancels in every ratio. Not a conduction model.
-pub const CURRENT_ANCHOR: Parameter = Parameter::new(1.0e4, "A/m^2", Source::Assumed, None);
+pub const CURRENT_ANCHOR: Parameter = Parameter::assumed(1.0e4, "A/m^2");
 
 /// Voltage `V₀` at which `J = J₀`, V. Assumed: the hydrogen-release
 /// `V_ref` (2.5 V), a point inside the law's range.
-pub const CURRENT_ANCHOR_VOLTAGE: Parameter = Parameter::new(2.5, "V", Source::Assumed, None);
+pub const CURRENT_ANCHOR_VOLTAGE: Parameter = Parameter::assumed(2.5, "V");
 
 /// Zero-field activation enthalpy `ΔH₀` of the anchored E model, J (2.0 eV).
 /// Assumed. It cancels in every isothermal ratio, but it sets the model's
 /// own field limit `ΔH₀ / p_eff` ([`ThermochemicalE::model_validity`]); the
 /// anchor gives `p_eff E_s = 44 k T ≈ 1.567 eV`, so any `ΔH₀` above that
 /// keeps every grid field inside the limit.
-pub const DH0: Parameter =
-    Parameter::new(2.0 * ELEMENTARY_CHARGE.value(), "J", Source::Assumed, None);
+pub const DH0: Parameter = Parameter::assumed(2.0 * ELEMENTARY_CHARGE.value(), "J");
 
 /// Local-field factor `L` of the anchored E model, dimensionless. Assumed:
 /// only `p_eff = p₀ L` enters the rate, so `L = 1` puts all of `p_eff` in
 /// `p₀`.
-pub const LOCAL_FIELD_FACTOR: Parameter = Parameter::new(1.0, "1", Source::Assumed, None);
+pub const LOCAL_FIELD_FACTOR: Parameter = Parameter::assumed(1.0, "1");
 
 /// Relative step `h` of the central difference in [`local_log_slope`]:
 /// `V e^(±h)`. Numerical parameter, assumed.
@@ -257,8 +258,10 @@ pub struct AnchoredLaws {
 impl AnchoredLaws {
     /// The laws anchored at `stress_voltage` (V): `λ_ref = 1` 1/s at the
     /// stress field for the E model and 1/E (so their rate at `V_s` is 1),
-    /// `p_eff = 44 k T / E_s`, `G = 44 E_s`; the power law and hydrogen
-    /// release as shipped.
+    /// `p_eff = 44 k T / E_s`, `G = 44 E_s`; the power law as shipped and
+    /// hydrogen release on its exponent-38 branch only
+    /// ([`HydrogenRelease::low_energy_only`]: the comparison is of the
+    /// functional forms, and the tabulated branch above 3.5 V is not one).
     ///
     /// # Panics
     ///
@@ -271,7 +274,7 @@ impl AnchoredLaws {
         );
         let field = stress_voltage / OXIDE_THICKNESS.value();
         let slope = ANCHOR_SLOPE.value();
-        let assumed = |v, unit| Parameter::new(v, unit, Source::Assumed, None);
+        let assumed = Parameter::assumed;
         let e_model = ThermochemicalE::new(
             assumed(1.0, "1/s"),
             assumed(field, "V/m"),
@@ -287,7 +290,7 @@ impl AnchoredLaws {
             one_over_e: OneOverE::new(1.0, field, slope * field),
             power_law: PowerLaw::new(OXIDE_THICKNESS.value())
                 .expect("2.67 nm is inside the power-law range"),
-            hydrogen_release: HydrogenRelease::new(),
+            hydrogen_release: HydrogenRelease::low_energy_only(),
         }
     }
 
@@ -583,7 +586,7 @@ mod tests {
 
     #[test]
     fn current_exponent_closes_the_hydrogen_slope() {
-        let m = HydrogenRelease::new()
+        let m = HydrogenRelease::low_energy_only()
             .parameters()
             .iter()
             .find(|p| p.name == "m")

@@ -22,18 +22,17 @@
 
 mod common;
 
-use common::rel;
+use common::{layer, profile, rel};
 use frenkel::conduction::direct_tunnelling::DtQuadrature;
 use frenkel::conduction::fowler_nordheim::{prefactor_a, slope_b};
 use frenkel::conduction::{
-    Conduction, ConductionError, ConductionLayer, DirectTunnelling, FowlerNordheim, Lowering,
-    PooleFrenkel, PotentialProfile,
+    Conduction, ConductionError, DirectTunnelling, FowlerNordheim, Lowering, PooleFrenkel,
+    PotentialProfile,
 };
 use frenkel::constants::{BOLTZMANN, ELECTRON_MASS, ELEMENTARY_CHARGE, HBAR};
-use frenkel::fields::{solve_stack_uncharged, Layer};
 use frenkel::numerics::linear::{line_fit, LineFit};
 use frenkel::numerics::GaussLegendre;
-use frenkel::parameter::{Parameter, Source, UnitMismatch};
+use frenkel::parameter::{Parameter, UnitMismatch};
 
 const Q: f64 = ELEMENTARY_CHARGE.value();
 const M0: f64 = ELECTRON_MASS.value();
@@ -46,23 +45,6 @@ const PI: f64 = std::f64::consts::PI;
 // ---------------------------------------------------------------------------
 
 /// One conduction layer: thickness (m), barrier offset (eV), mass (m0).
-fn layer(t: f64, phi_ev: f64, m: f64) -> ConductionLayer {
-    ConductionLayer::from_ev(
-        Layer::new(t, 3.9),
-        phi_ev,
-        Source::Assumed,
-        m,
-        Source::Assumed,
-    )
-    .unwrap()
-}
-
-fn profile(layers: &[ConductionLayer], v: f64) -> PotentialProfile {
-    let geo: Vec<Layer> = layers.iter().map(ConductionLayer::layer).collect();
-    let sol = solve_stack_uncharged(&geo, v).unwrap();
-    PotentialProfile::new(layers, &sol).unwrap()
-}
-
 fn single(t: f64, phi_ev: f64, m: f64, v: f64) -> PotentialProfile {
     profile(&[layer(t, phi_ev, m)], v)
 }
@@ -70,8 +52,8 @@ fn single(t: f64, phi_ev: f64, m: f64, v: f64) -> PotentialProfile {
 /// DT with an assumed electrode: `E_F` in eV, `m_t` in m0.
 fn dt(ef_ev: f64, mt: f64) -> DirectTunnelling {
     DirectTunnelling::new(
-        Parameter::new(ef_ev * Q, "J", Source::Assumed, None),
-        Parameter::new(mt * M0, "kg", Source::Assumed, None),
+        Parameter::assumed(ef_ev * Q, "J"),
+        Parameter::assumed(mt * M0, "kg"),
     )
     .unwrap()
 }
@@ -79,9 +61,9 @@ fn dt(ef_ev: f64, mt: f64) -> DirectTunnelling {
 /// PF with an assumed trap depth (eV), optical permittivity and prefactor.
 fn pf(phi_t_ev: f64, eps_opt: f64, mu_nc: f64, lowering: Lowering) -> PooleFrenkel {
     PooleFrenkel::new(
-        Parameter::new(phi_t_ev * Q, "J", Source::Assumed, None),
-        Parameter::new(eps_opt, "1", Source::Assumed, None),
-        Parameter::new(mu_nc, "1/(V m s)", Source::Assumed, None),
+        Parameter::assumed(phi_t_ev * Q, "J"),
+        Parameter::assumed(eps_opt, "1"),
+        Parameter::assumed(mu_nc, "1/(V m s)"),
         lowering,
     )
     .unwrap()
@@ -875,13 +857,13 @@ fn dt_edge_cases() {
 
 #[test]
 fn bad_parameters_are_refused() {
-    let ok_m = Parameter::new(M0, "kg", Source::Assumed, None);
+    let ok_m = Parameter::assumed(M0, "kg");
     assert!(matches!(
-        DirectTunnelling::new(Parameter::new(5.0, "eV", Source::Assumed, None), ok_m),
+        DirectTunnelling::new(Parameter::assumed(5.0, "eV"), ok_m),
         Err(ConductionError::WrongUnit(UnitMismatch { .. }))
     ));
     assert!(matches!(
-        DirectTunnelling::new(Parameter::new(-1e-19, "J", Source::Assumed, None), ok_m),
+        DirectTunnelling::new(Parameter::assumed(-1e-19, "J"), ok_m),
         Err(ConductionError::InvalidParameter { .. })
     ));
     let q0 = dt(5.0, 1.0).quadrature();

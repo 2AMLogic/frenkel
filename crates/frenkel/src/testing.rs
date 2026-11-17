@@ -20,10 +20,10 @@
 use std::fmt::Debug;
 
 use crate::lattice::{Lattice, LatticeError};
-use crate::parameter::{Parameter, Source};
+use crate::parameter::Parameter;
 
 /// `lateral x lateral` columns of `layers` cells of side `a0` (m), every
-/// parameter [`Source::Assumed`] with no reference.
+/// parameter [`Source::Assumed`](crate::parameter::Source::Assumed) with no reference.
 ///
 /// The one definition of the cubic test lattice: the validation modules, the
 /// unit tests, the integration tests and the examples all build theirs here.
@@ -32,7 +32,7 @@ use crate::parameter::{Parameter, Source};
 ///
 /// [`LatticeError`] if the lattice is refused.
 pub fn lattice_with(a0: f64, lateral: u32, layers: u32) -> Result<Lattice, LatticeError> {
-    let assumed = |v: f64, unit: &'static str| Parameter::new(v, unit, Source::Assumed, None);
+    let assumed = |v: f64, unit: &'static str| Parameter::assumed(v, unit);
     let side = f64::from(lateral) * a0;
     Lattice::from_parameters(
         assumed(a0, "m"),

@@ -1,6 +1,6 @@
 # M8 design note: multilayer stacks, first slice
 
-Status: written for issue #212; section 6 added for issue #240. Roadmap: `docs/roadmap.md`, milestone M8.
+Status: written for issue #212; section 6 added for issue #240; section 10 for issue #438. Roadmap: `docs/roadmap.md`, milestone M8.
 
 M3 solves the field in each layer of a 1-D stack (`fields::solve_stack`).
 M1 and M2 simulate one lattice with one cell size and one rate law. This
@@ -113,8 +113,9 @@ keying every consumer relies on.
 
 ## 6. Weakening the interlayer (clause c)
 
-**Knob.** `Stack::new` takes one rate law for all layers, so the knob it has
-is the field share. Layer 0 is a one-cell **thin layer** in the interlayer's
+**Knob.** In #240 `Stack::new` took one rate law for all layers, so the knob
+it had was the field share (since #438 each layer has its own law, section
+10; this section still uses one law for both). Layer 0 is a one-cell **thin layer** in the interlayer's
 place, layer 1 a four-cell **thick layer** with `eps_r` 8, both `6 x 6`
 columns under the stub `(E / 1 GV/m)^4`. The sweep lowers the thin layer's
 relative permittivity `eps_0` through `Stack::new`. For the uncharged stack
@@ -184,8 +185,8 @@ denominator):
 - `stack_determinism.rs`: the sweep's bilayer at `eps_0` = 32, 16 and 9 is
   bit-identical on 1, 2 and 8 threads, with and without an end time.
 
-A per-layer rate prefactor is not a knob of `Stack` (it would need a per-layer
-law) and is not used.
+A per-layer rate prefactor was not a knob of `Stack` here (it needed a
+per-layer law, which section 10 adds) and is not used by this sweep.
 
 **Source: Bersuker et al. (2008), [abstract].** Only the abstract was seen:
 the SiO2 interfacial layer controls the overall degradation and breakdown of
@@ -208,8 +209,321 @@ compared with the paper.
   not read (section 6). Direction only, no equation or number.
 - SplitMix64 finalizer (section 5): **[unchecked]**.
 
+## 9. Populations of stacks (#390)
+
+`stack::StackPopulation` runs the per-sample draws of
+`population::PopulationSpec::draw` (the one draw; see
+`docs/design/m1-m8-population.md`) through the layered weakest link. It adds
+no physics and no constant.
+
+- **Thickness.** The draw scales every layer by `s = r (1 - tau)` (`tau`
+  only for an extrinsic sample) at the constant stack voltage. Because the
+  scale is common to all layers the divider `t_i/eps_i : t_j/eps_j` does not
+  change, and `fields::solve_stack_uncharged` on the scaled thicknesses gives
+  `E_i / s` with `E_i` the nominal layer fields. The runner computes `E_i / s`
+  rather than a second solve: a one-layer population is then bit-identical to
+  `Population::run` (which divides the nominal field by `s`), and a solve's
+  different rounding would break that. A test checks the two agree to `1e-12`.
+  Each layer keeps its nominal voltage drop.
+- **Area, edge, roughness.** The same `sample_lattice` and `cell_fields`
+  code as the one-layer runner; the one drawn area ratio applies to every
+  layer. A layer rounds to its own whole number of lateral cells
+  (`n = round(n_0 sqrt(a))`), so the realised area ratios differ between
+  layers. They are reported per layer (`StackPopulationSample::realised`), not
+  traced. `StackPopulationSample::draw` carries layer 0's realisation. A layer
+  of one lateral cell stays one cell for any admissible spread; a drawn area
+  that rounds to no cell is `BelowOneCell`.
+- **Roughness stream.** Layer `i` uses the roughness domain of
+  `layer_seed(seed, i)`; layer 0 has the one-layer stream.
+- **Checked.** One layer equals `Population::run` bit for bit with every
+  spread and `f_ext` non-zero; zero variation equals `stack::run`; 1, 2 and 8
+  threads agree bit for bit. `failure_fractions` takes the same statistics
+  over the stack `t_BD` through `population::failure_fractions_by`.
+
+## 10. A rate law per layer (#438)
+
+`Stack::new` and `StackPopulation::new` take `laws: &[&dyn GenerationRate]`,
+one per layer in layer order; a count other than the layer count is
+`StackError::LawCount`. Nothing else changes: `Problem::new` already takes a
+law, the seed scheme is the same, and a slice of one law repeated is
+bit-identical to the former single law (the existing tests pass with only
+the constructor call changed).
+
+In `[stack_mc]` a layer may carry a `rate_law` table with the keys and checks
+of the top-level `[rate_law]` (`power_law` is refused there for the reason
+it is refused at the top level). A layer without one inherits the top-level
+`[rate_law]`. Parameters of a layer's own law are reported as
+`stack_mc.layers[i].rate_law.<key>`, with the source of the top-level ones.
+`summary.json` gains `failing_layer_fractions` (`count / samples`),
+`failing_layer_fractions_of_broken_down` (`count / broken_down`, 0 for every
+layer when nothing broke down) and `layer_laws`.
+`stack::layer_fractions` gives the same for library results of `run` and
+`StackPopulation::run`.
+
+**Checked** (`crates/frenkel/tests/stack_layer_laws.rs`):
+
+- Separate law objects with equal parameters equal the shared law bit for
+  bit; two identical one-cell layers with their own laws are exponential with
+  `eta = 1 / (2 N g)` (the product rule of section 3).
+- A layer whose rate prefactor is 0 never fails: every sample fails in the
+  other layer, exponential with that layer's `1 / (N g)`.
+- Two one-cell layers with prefactors `p_0`, `p_1`: the fraction failing
+  first in layer 0 is `p_0 g(E_0) / (p_0 g(E_0) + p_1 g(E_1))` (competing
+  exponentials, [textbook]), within 4 standard errors, and rises with `p_0`.
+
+**What is not a published reproduction.** The bilayer sweep
+(`bilayer_interlayer_sweep_matches_the_analytic_field_division`) is a
+**consistency check** with explicit per-layer laws: SiO2 (permittivity 3.9)
+of 1 to 4 cells under one high-k cell (21), the layer fields against the
+analytic division `E_1 = V / [d1 + d2 (eps1/eps2)]`, the one-cell case
+against competing exponentials, and the fraction failing first in the SiO2
+layer falling with its thickness and crossing 1/2 (0.81, 0.32, 0.14, 0.08 measured). The high-k prefactor is
+`assumed`. A bounded search for a published result is recorded in
+`docs/literature/sio2-high-k-bilayer.md`: Padovani and La Torraca 2023 is
+[read] for the Gauss-law division and the degradation index (arithmetic
+checked in a test); its simulated first-failing layers come from a closed
+simulator and are not reference data, and no published sweep against
+interlayer thickness was found. The Casperson thesis
+(doi:10.7907/D90P-6821) text stays unavailable (#289). The published
+comparison stays open under the record of section 6.
+
+## 11. One lattice for the whole film (#468)
+
+**Problem.** A graded film cut into `N` thin layers is `N` independent films
+under section 2: each breaks when a path crosses only its own thickness and
+the stack takes the minimum. The answer depends on `N`. Measured here with
+`examples/m8_graded_film.rs` (6 nm, barrier, mass and permittivity graded
+linearly, injection-energy law, +2 V, drives from the conduction solve), the
+independent-layers median moves with the slicing: log10 t = 15.16, 15.50,
+15.61, 15.65, 15.57, 15.38, 14.54 for 2, 3, 4, 6, 8, 12, 24 steps. Times are
+uncalibrated (the law's `lambda_ref` is `assumed`): only differences count.
+
+**Method.** `Problem::with_cell_drives` gives every cell of one lattice its
+own static drive (field, voltage, current density, injected flux, carrier
+energy), generalising `with_fields` (which scales the field only) to the
+polarity-dependent law. A non-uniform map selects `Path::PerCellHazards`
+(cells independent, each with its own rate); a uniform map changes nothing, so
+a film whose grading has start equal to end is the uniform layer bit for bit
+(test `graded_start_equal_to_end_is_the_uniform_film`). `OneLattice` builds
+the film from per-depth drives; `Stack::one_lattice` builds the same from a
+stack of uniform layers of a common cell size and lateral size, so both models
+run from the same inputs. `run_one_lattice` also returns the depth histogram
+of the spanning cluster: the connected defects touching both electrodes at
+`t_BD`, which holds the completed path and any dead-end branches on it.
+Determinism across thread counts is tested (1 and 2 threads here, as for the
+other stack runs: each sample is one task). The per-depth *law* (different law
+parameters per depth) is out of scope: one law, depth-varying drives.
+
+**Result 1: with the conduction solve's drives the graded film never breaks
+down on one lattice.** At +2 V the solve delivers 2.0 eV to the layer next to
+the anode and 0 eV to every other step (the energy above the band edge is
+floored at 0, `Injection`), for every grading tried (barrier rising or falling,
+offsets 1.5 to 6 eV). A cell with rate 0 never fires, so no path can cross the
+film: every sample is censored at every `N`. The independent-layers number is
+finite only because it is the minimum over layers and one layer, the thin one
+at the anode, is active; its drift with `N` above is consistent with that layer's
+thickness `6 nm / N` shrinking (not separately tested). This is a property of the ballistic energy picture, not
+of the integrator. Whether a zero-energy cathode-side region should block the
+path or be bridged is decided in section 12 (#490): it blocks.
+
+**Result 2: convergence with depth steps, for a strictly positive profile.**
+With the delivered energy set linear in depth from 2.2 to 2.8 eV at a constant
+flux (illustrative, not from the conduction solve; the `N = 24` lattice and the
+variates are shared by every `N`), 192 samples, one seed:
+
+| steps `N` | one lattice, log10 median t | independent layers |
+|---|---|---|
+| 2 | 4.536 | 2.561 |
+| 3 | 4.843 | 2.177 |
+| 4 | 4.970 | 2.013 |
+| 6 | 5.078 | 1.752 |
+| 8 | 5.067 | 1.556 |
+| 12 | 5.093 | 1.147 |
+| 24 | 5.106 | -0.356 |
+
+The one-lattice median converges: it moves 0.235 decades from 3 to 6 steps,
+then 0.015 and 0.013 decades for 6 to 12 and 12 to 24 (the independent-layers
+median keeps falling, by 1.5 decades from 12 to 24). Successive halvings give
+an observed order `p = log2(|d1| / |d2|)` of 4.0 (3, 6, 12) and 2.2 (2, 4, 8):
+second order or better, as expected of a midpoint sampling of a smooth drive.
+Beyond about 6 steps the differences (0.01 to 0.015 decades) are at the scale
+of the sampling noise of 192 samples, so no order is claimed from the last
+pair (0.24). The mean spanning-cluster share per cell layer rises with depth
+from the electrode at the applied voltage, where the rate is lowest.
+
+**Result 3: two layers, a range of rate ratios** (two layers of 12 cells,
+`r = rate(layer 1) / rate(layer 0)`, equal permittivity; log10 median t):
+
+| `r` | one lattice | independent | path share in layer 1 |
+|---|---|---|---|
+| 1e-4 | 8.187 | 4.189 | 0.239 |
+| 1e-2 | 6.187 | 4.189 | 0.239 |
+| 1 | 4.238 | 4.145 | 0.498 |
+| 1e2 | 4.189 | 2.196 | 0.758 |
+| 1e4 | 4.189 | 0.196 | 0.758 |
+
+The one-lattice time follows the **slower** layer (it moves one decade per
+decade of `r` below 1 and is flat above), because a path has to cross both
+layers; the independent-layers time follows the **faster** one. They agree
+only near `r = 1`, to about 0.1 decade (4.238 against 4.145). So the
+independent-layers model is not a good approximation for a *series* stack
+where one layer's rate dominates, which is the opposite of the expectation
+stated when the issue was filed: the minimum over layers describes a stack in
+which the breakdown of any one layer ends the device's life, and a stack in
+which the path must cross every layer is described by the one-lattice run. The
+test `one_lattice_time_follows_the_slower_layer_independent_layers_the_faster`
+checks it for `r = 100`.
+
+**Result 4: the limit** of four layers of 6 cells, rate 1 in layer 0 and `eps`
+in the others (single film of layer 0 alone: 4.087):
+
+| `eps` | one lattice | difference from the single layer, decades |
+|---|---|---|
+| 0 | censored | n/a |
+| 1e-6 | 10.217 | 6.130 |
+| 1e-4 | 8.217 | 4.130 |
+| 1e-2 | 6.217 | 2.130 |
+| 1 | 4.238 | 0.150 |
+
+With rate zero in all but one layer no path crosses the film: the run never
+breaks down, where the single film of thickness `t` does (test
+`a_layer_with_zero_rate_blocks_the_one_lattice`). For `eps > 0` the time is
+the time of the slow layers, `-log10 eps` decades above the single layer's
+(one decade per decade of `eps` in the rows 1e-6 to 1e-2). At `eps = 1` the difference of
+0.15 decades is the cost of crossing `T = 4t` instead of `t` at equal rates.
+
+**Reference.** Percolation across layers with different defect-generation
+rates is the standard picture for two-layer gate stacks; Nigam, Kerber and
+Peumans, IRPS 2009, "Accurate model for time-dependent dielectric breakdown of
+high-k metal gate stacks", was named in the issue and is cited from memory:
+**unverified, not read**. Nothing here is taken from it.
+
+## 12. A cathode-side step with no kinetic energy blocks the path (#490)
+
+**Question.** On one lattice (section 11) a step that is delivered 0 eV has
+rate 0 and never fires, so no path crosses the film. Should that region block
+the path, or be bridged (a rate floor, tunnelling through it, a different
+treatment of the layer next to the cathode)?
+
+**Decision: it blocks. `StackIv::injection` and the law are unchanged.** The
+graded film at +2 V does not break down on one lattice under the
+injection-energy law, and the note below says why it must not.
+
+**Why.** The delivered energy of a step is `E_F,c - U` at its anode-side
+interface (floored at 0), `E_F,c` the cathode Fermi level and `U` the band edge
+there ([textbook]: the kinetic energy of a ballistic carrier is its energy
+above the local band edge). With a graded barrier of 1.5 to 3 eV and 2 V over
+6 nm the carrier crosses the film under the barrier (direct tunnelling) and
+has kinetic energy only where it emerges at the anode, where it has `q|V|`
+(the `E_max = qV` regime of Suñé and Wu 2004, [read], already used by
+`HydrogenRelease`; the paper guarantees it only for oxides below about 3 nm, so
+for a 6 nm film it is the model's assumption, not a measured fact). So the zero is the law's input, not an artefact: the
+energy-driven mechanism it describes acts at the anode side. The path-crossing
+requirement of one lattice then asks that same mechanism to degrade a region
+in which it does not act. Any bridge would add a *second* mechanism for the
+cathode side (a rate floor, a thermochemical or field term, tunnelling-assisted
+generation): a new model with its own parameters, not a treatment of the same
+one. No source for the size of such a floor was read, and an unsourced floor
+would be `assumed` and would set the breakdown time by itself, because the
+slowest step of a series path sets it (section 11, results 3 and 4). That is
+the reverse of a conservative choice, so none is adopted.
+
+**Measured** (`examples/m8_graded_film.rs`, section 1c: the film of section 1a
+with six steps against voltage, same lattice and variates; the run takes about
+30 s):
+
+| V [V] | smallest delivered energy over the steps [eV] | one-lattice median |
+|---|---|---|
+| 2.0, 3.0, 4.0, 5.0, 6.0, 6.5 | 0.000 at each | censored at each |
+
+6.5 V is the upper limit of the law (`docs/data-provenance.md`). The step next
+to the cathode has its anode-side interface `d/N` from the cathode, where the
+band edge is still about the barrier height above `E_F,c` unless `qV` exceeds
+about `N` times the barrier, so the zero persists over the whole range of the
+law. Section 1a (the convergence with depth steps, +2 V) is re-run and is
+unchanged: every one-lattice sample censored at `N` = 2 to 24, the
+independent-layers median at 15.16, 15.50, 15.61, 15.65, 15.57, 15.38, 14.54.
+There is no convergence order to state for the graded film: a quantity that is
+censored at every `N` has none. The order measured for a strictly positive
+profile stays that of section 11, result 2.
+
+**Consequence for use.** The one-lattice run needs a drive that is positive in
+every step. Under this law that holds only when the stack voltage is high
+against the barriers, or when the grading leaves no step above the cathode
+Fermi level. For a film that must break down below that, the injection-energy
+law is not the model and another one has to be chosen and sourced; the
+independent-layers minimum hides the problem by reading only the active step.
+
+**Sources.** Suñé and Wu 2004 as in `docs/data-provenance.md` (HydrogenRelease
+rows), [read]. Padovani et al. 2023 (full text of the 5-page manuscript, [read];
+`docs/literature/m8-cathode-side-treatment.md`) writes the generation rate as a
+single field- and temperature-dependent form (thermochemical) whose prefactor,
+in the carrier-injection reading, holds the probability that a precursor holds
+two electrons. It is nonzero at every position and has no kinetic-energy gate,
+and the paper states no rate floor and no tunnelling bridge for a
+kinetic-energy law. So the published treatment of the cathode side is a
+different law, not a bridge for this one: this confirms that any bridge is a
+second mechanism, and the decision (**blocks**) stands. No number is taken from
+the paper, so `docs/data-provenance.md` has no new row, and any floor stays
+`assumed`. No other full text on the cathode side was found (search terms and
+the sources only seen as abstracts are in the note); the tunnelling-assisted
+route of `docs/design/m4-conduction.md` remains the in-tree candidate if a
+bridge is wanted. A film that must break down below the voltage where every
+step gets energy needs the effective-energy law instead, with parameters
+sourced from read papers (a separate issue).
+
+**Test.** `a_step_behind_a_band_edge_above_the_cathode_fermi_level_gets_zero_energy`
+(`tests/conduction_stack.rs`): two 3 eV layers at +2 V and -2 V, with energy
+loss on and off, give the anode step `q|V|` and the other step exactly 0, the
+law's rate is exactly 0 there, and `V = 0` gives zero everywhere.
+
+## 13. One solve for the fields and the injection (#467)
+
+`Stack::new` solves the uncharged stack: it sees thickness and permittivity
+only, so electrode offsets and the built-in field (#441) never reach the
+Monte Carlo's drive, and `with_injection` only adds flux and energy. The
+polarity-dependent run needs both halves from one solve, so:
+
+- `StackIv::injection` also returns each layer's signed field (the slope of
+  the potential-energy profile over `q`: the built-in field is in it), the
+  current density and the cathode side.
+- `StackIv::injection_by_group(state, v_c, groups)` aggregates them over user
+  layers (a `GradedLayer` expands to sub-layers): the mean field over the
+  group, and the energy at the group's anode-side interface.
+- `Stack::with_conduction(&GroupInjection)` replaces the layers' fields and
+  drives with those of the solve, as magnitudes for the laws (`layer_fields`
+  stays signed).
+
+Decided, not a second field solver: the conduction profile is the field
+solve; `Stack::new` stays for runs without conduction. The fallback of
+stating that the fields exclude the built-in field is not needed. Rejected:
+`Stack::new` taking a `StackIv` (it would couple the Monte Carlo module to
+the conduction module for every caller). The image-force lowering is applied
+to the profile the mechanisms integrate over only (`StackIv::with_image_force`);
+fields and energies come from the profile without it.
+
+**Checked** (`crates/frenkel/tests/stack_conduction.rs`,
+`crates/frenkel-cli/tests/stack_polarity.rs`): the built-in field of a 0.6 V
+electrode difference over a layer appears in its field at both signs; a
+mirror-symmetric stack is bit-identical at both signs; reversing the layer
+order and the sign reproduces the currents, energies and rates (and the
+medians within sampling); a graded layer with equal ends reproduces the
+uniform layer (rates to 1e-4, the quadrature panels differ); the CLI run
+reproduces the rows of `examples/m8_polarity.rs`. The stack, geometry,
+barriers, masses and Fermi energy of the example are `assumed`; no dataset is
+added (`docs/data-provenance.md` unchanged).
+
+**Not modelled** (reported in the output as `not_in_effect`): graded film as
+one percolating film, non-ballistic delivery, hole conduction, an interface
+step, a semiconductor electrode. The list is derived from the models the run
+used; the yield above 3.5 eV is in use and is reported per layer as
+`yield_branch`.
+
 ## 8. Out of scope
 
-Material parameter sets (HfO2, Al2O3, SiN), interface-trap physics and
+Rate-law parameters taken from `materials.rs` (it holds no reference rate,
+acceleration or activation energy; deriving them from `TrapDepth` is a
+modelling claim needing its own paper), interface-trap physics and
 cross-interface clustering, trapped-charge feedback on the stack field,
-conduction and I-V of the stack (M4), and CLI exposure (#211).
+and conduction and I-V of the stack (M4). Per-layer laws are in scope since
+#438; CLI exposure is `[stack_mc]` (#211).

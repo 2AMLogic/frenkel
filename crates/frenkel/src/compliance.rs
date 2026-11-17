@@ -92,10 +92,38 @@
 //! introduces no physical constant; `t_obs` and `eps` are caller inputs (note
 //! section 7).
 //!
+//! # Ensembles: quantiles, regime fractions, read-out (issue #351)
+//!
+//! [`summarise`] reduces an ensemble of seeded runs ([`EnsembleMember`]) to
+//! quantiles of `R_spot,final` ([`quantile`], Hyndman and Fan type 7) and the
+//! fractions of the three regimes of [`crate::growth::classify`].
+//! [`read_out`] gives M4's operating point of a final spot at a low (read)
+//! and a high (re-stress) bias, from the existing
+//! [`SpotModel`](crate::conduction::stack::SpotModel) on either branch.
+//!
+//! **Source of the spread.** No source read gives a width or a shape for the
+//! distribution of the final resistance (`docs/literature/m5-compliance-trend.md`,
+//! "Search for magnitude and spread"; Alam2000 is the unread candidate). The
+//! spread of an ensemble is therefore only what the model itself varies from
+//! run to run: the caller's choice of what differs between members (for the
+//! CLI, the M1 breakdown path of each seeded percolation sample, so the
+//! number of columns the spot replaces). It is not calibrated to any
+//! measured distribution.
+//!
+//! # Capacitive discharge through a growing spot (issue #371)
+//!
+//! [`discharge`] steps a [`CapacitiveSource`] and `ln G_BD` together, with the
+//! spot as the loop's load; see [`discharge_with`] for the model and what is
+//! assumed. [`governing_limit`] compares `R C` with `1 / alpha`. Every result
+//! is labelled [`MODEL_PREDICTION`].
+//!
 //! # Determinism
 //!
-//! No random numbers. [`StackIv::solve`] is bit-identical on any thread
-//! count, and everything here is sequential, so equal inputs give equal bits.
+//! This module draws no random numbers. [`StackIv::solve`] is bit-identical
+//! on any thread count, and everything here is sequential, so equal inputs
+//! give equal bits. An ensemble is thread-count independent when its members
+//! come from [`crate::rng::run_samples`] (a per-run seed from the run index)
+//! and are reduced in index order, as [`summarise`] does.
 
 use core::fmt;
 
@@ -103,7 +131,10 @@ use crate::conduction::qpc::SpotBranch;
 use crate::conduction::stack::{
     Drive, IvPoint, SeriesCircuit, Spot, StackError, StackIv, StackState,
 };
-use crate::growth::{CircuitState, GrowthError, Trajectory};
+use crate::growth::{
+    CircuitState, GrowthError, GrowthLaw, SpotHeating, Trajectory, ValidityLimits,
+};
+use crate::stress::capacitive::{CapacitiveError, CapacitiveSource};
 
 /// M4's stack circuit, held at one defect set, breakdown path and drive, as
 /// a function of the spot conductance.
@@ -338,4 +369,589 @@ pub fn final_spot(
         point,
         r_spot,
     }))
+}
+
+// ---------------------------------------------------------------------------
+// Ensemble statistics (issue #351)
+// ---------------------------------------------------------------------------
+
+/// The outcome of one member of an ensemble of seeded spot runs: its regime
+/// ([`crate::growth::classify`]) and, if growth stopped within the run, its
+/// final spot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EnsembleMember {
+    /// The regime of the run.
+    pub regime: crate::growth::Regime,
+    /// The final spot, `None` if growth had not stopped within the run.
+    pub spot: Option<FinalSpot>,
+}
+
+/// The quantile levels of [`summarise`]'s default report: 5, 50 and 95 %.
+pub const DEFAULT_QUANTILES: [f64; 3] = [0.05, 0.5, 0.95];
+
+/// The quantile of probability `p` of `sorted` (ascending, finite), by
+/// linear interpolation between order statistics: the sample quantile of
+/// type 7 in R. J. Hyndman and Y. Fan, Am. Stat. 50, 361 (1996), Eq. 1
+/// (`h = (n − 1) p`, `Q = x_⌊h⌋ + (h − ⌊h⌋)(x_⌊h⌋+1 − x_⌊h⌋)`).
+///
+/// Returns `None` for an empty slice or `p` outside `[0, 1]`.
+#[must_use]
+pub fn quantile(sorted: &[f64], p: f64) -> Option<f64> {
+    if sorted.is_empty() || !(0.0..=1.0).contains(&p) {
+        return None;
+    }
+    let h = (sorted.len() - 1) as f64 * p;
+    let lo = h.floor();
+    // `h` is in [0, n − 1], so the casts are exact.
+    let i = lo as usize;
+    let frac = h - lo;
+    let hi = sorted[(i + 1).min(sorted.len() - 1)];
+    Some(frac.mul_add(hi - sorted[i], sorted[i]))
+}
+
+/// The statistics of an ensemble of final-spot resistances.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EnsembleSummary {
+    /// Members in the ensemble.
+    pub runs: usize,
+    /// Members whose growth stopped (they have a final resistance).
+    pub stopped: usize,
+    /// `(p, R_spot,final quantile)` for each requested level, over the
+    /// stopped members; empty if none stopped.
+    pub resistance_quantiles: Vec<(f64, f64)>,
+    /// Fraction of all members in [`crate::growth::Regime::StableSoft`].
+    pub fraction_soft: f64,
+    /// Fraction in [`crate::growth::Regime::Progressive`].
+    pub fraction_progressive: f64,
+    /// Fraction in [`crate::growth::Regime::Hard`].
+    pub fraction_hard: f64,
+    /// Index of the member whose resistance is the median of the stopped
+    /// members (the lower middle one for an even count; ties by index), the
+    /// one whose spot a read-out I–V is taken from. `None` if none stopped.
+    pub median_member: Option<usize>,
+}
+
+/// Reduces `members` (in index order) to an [`EnsembleSummary`] with
+/// quantiles at `levels`.
+///
+/// Everything here is sequential and sorts by `(resistance, index)`, so the
+/// result depends on the members and their order only: with members produced
+/// by [`crate::rng::run_samples`] (per-run seeds derived from the run index,
+/// results returned in index order) it is bit-identical on any thread count.
+///
+/// # Errors
+///
+/// [`GrowthError::TrajectoryTooShort`] for an empty ensemble;
+/// [`GrowthError::NotFinite`] (`"quantile level"`) for a level outside
+/// `[0, 1]`.
+pub fn summarise(
+    members: &[EnsembleMember],
+    levels: &[f64],
+) -> Result<EnsembleSummary, GrowthError> {
+    use crate::growth::Regime;
+
+    if members.is_empty() {
+        return Err(GrowthError::TrajectoryTooShort);
+    }
+    if levels.iter().any(|p| !(0.0..=1.0).contains(p)) {
+        return Err(GrowthError::NotFinite("quantile level"));
+    }
+    let n = members.len();
+    let count = |r: Regime| members.iter().filter(|m| m.regime == r).count() as f64 / n as f64;
+    let mut ranked: Vec<(f64, usize)> = members
+        .iter()
+        .enumerate()
+        .filter_map(|(i, m)| m.spot.map(|s| (s.r_spot, i)))
+        .collect();
+    ranked.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let sorted: Vec<f64> = ranked.iter().map(|r| r.0).collect();
+    let resistance_quantiles = levels
+        .iter()
+        .filter_map(|&p| quantile(&sorted, p).map(|q| (p, q)))
+        .collect();
+    Ok(EnsembleSummary {
+        runs: n,
+        stopped: ranked.len(),
+        resistance_quantiles,
+        fraction_soft: count(Regime::StableSoft),
+        fraction_progressive: count(Regime::Progressive),
+        fraction_hard: count(Regime::Hard),
+        median_member: ranked.get(ranked.len().saturating_sub(1) / 2).map(|r| r.1),
+    })
+}
+
+/// M4's operating point of the final spot at each bias in `voltages`: the
+/// spot of conductance `g_bd` on `path`, driven at each terminal voltage.
+///
+/// This is the read-out of a broken spot: a low bias for the read and a high
+/// bias for a re-stress. It calls [`StackIv::solve`] and so uses M4's
+/// [`SpotModel`](crate::conduction::stack::SpotModel) on whichever branch
+/// (QPC or ohmic) it selects at `g_bd`; no conduction is modelled here.
+///
+/// # Errors
+///
+/// Whatever [`StackIv::solve`] returns, unchanged.
+pub fn read_out(
+    stack: &StackIv,
+    defects: &[u32],
+    path: &[u32],
+    g_bd: f64,
+    voltages: &[f64],
+) -> Result<Vec<IvPoint>, StackError> {
+    voltages
+        .iter()
+        .map(|&v| StackCircuit::new(stack, defects, path, Drive::Voltage(v)).point(g_bd))
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Capacitive discharge through a growing spot (issue #371)
+// ---------------------------------------------------------------------------
+
+/// Why a coupled discharge was refused.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CoupledError {
+    /// The growth law, heating model or stop criterion refused an input.
+    Growth(GrowthError),
+    /// The capacitive source refused an input.
+    Capacitive(CapacitiveError),
+}
+
+impl fmt::Display for CoupledError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Growth(e) => write!(f, "{e}"),
+            Self::Capacitive(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for CoupledError {}
+
+impl From<GrowthError> for CoupledError {
+    fn from(e: GrowthError) -> Self {
+        Self::Growth(e)
+    }
+}
+
+impl From<CapacitiveError> for CoupledError {
+    fn from(e: CapacitiveError) -> Self {
+        Self::Capacitive(e)
+    }
+}
+
+/// The coupled transient of a capacitive source discharging through a spot
+/// whose conductance `G_BD` evolves under the growth law.
+///
+/// # The model
+///
+/// The spot is an ohmic resistance `R_spot = 1 / G_BD` in the loop of
+/// [`CapacitiveSource`], in series with its `R` and `L` (`R_t = R + 1 /
+/// G_BD`; the module docs of [`crate::stress::capacitive`] give the loop
+/// equations, **\[textbook\]**). `ln G_BD` is advanced together with the
+/// capacitor voltage, the loop current and the energy accumulators in **one**
+/// RK4 step ([`crate::numerics::ode::integrate_rk4`]), so the capacitor state
+/// is advanced inside every RK4 stage and `R_t` follows `G_BD` at every
+/// stage. The growth law is the one of [`crate::growth`]: `d ln G_BD / dt =
+/// alpha(T_spot, |V_spot|)` with `V_spot = i / G_BD` and `T_spot` from
+/// [`SpotHeating::t_spot`] at `|V_spot|` and `|i|`; there is no second law.
+///
+/// [`crate::growth::simulate_with`] is not wrapped because its `circuit(G_BD)`
+/// closure is stateless: the capacitor state would have to live in captured
+/// mutable state, outside the RK4 stages.
+///
+/// # What is assumed
+///
+/// - The growth law is evaluated at `|V_spot|`, so a ringing (underdamped)
+///   loop that reverses the current keeps growing the spot in both
+///   polarities. This is the model's choice, not a sourced result.
+/// - The spot is on its ohmic branch for the whole run: M4's QPC branch
+///   ([`crate::conduction::stack`]) is not consulted, and there is no parallel
+///   leakage `G_P`. [`CoupledReport::r_spot_final`] is `1 / G_BD`.
+/// - `C`, `R`, `L` and `V0` are caller inputs; no source read fixes them
+///   (`docs/literature/m5-compliance-trend.md`, "Model inputs").
+///
+/// # Time step
+///
+/// RK4 is explicit, so `dt` must resolve the fastest time scale of the loop
+/// over the whole run: `(R + 1/G_BD) C` at the largest `G_BD` reached,
+/// `L / (R + 1/G_BD)` at the smallest (the start, `G_BD0`: a high spot
+/// resistance makes the inductive time constant short) and `sqrt(L C)`; and
+/// keep `dt * alpha` well below 1. A step that is too large shows up as a
+/// large [`CoupledDischarge::energy_residual`] or as an error (a
+/// non-finite state, or [`crate::thermal::ThermalError`] through
+/// [`GrowthError::Thermal`]).
+///
+/// # Errors
+///
+/// [`CoupledError::Growth`] for `g_bd0` or `dt` not positive and finite,
+/// whatever `rate` returns, and a non-finite state;
+/// [`CoupledError::Capacitive`] if `V0` is not positive.
+pub fn discharge_with<R>(
+    source: &CapacitiveSource,
+    mut rate: R,
+    heating: &SpotHeating,
+    g_bd0: f64,
+    dt: f64,
+    steps: usize,
+    limits: &ValidityLimits,
+) -> Result<CoupledDischarge, CoupledError>
+where
+    R: FnMut(f64, f64) -> Result<f64, GrowthError>,
+{
+    use crate::numerics::ode::{integrate_rk4, OdeError};
+    use crate::stress::capacitive as cap;
+
+    for (name, x) in [("G_BD0", g_bd0), ("dt", dt)] {
+        if !x.is_finite() {
+            return Err(GrowthError::NotFinite(name).into());
+        }
+        if x <= 0.0 {
+            return Err(GrowthError::NotPositive(name).into());
+        }
+    }
+    if source.v0().value() <= 0.0 {
+        return Err(
+            CapacitiveError::Parameter(crate::kinetics::InvalidParameter {
+                name: "V0",
+                reason: "must be positive for a coupled discharge",
+            })
+            .into(),
+        );
+    }
+
+    // Combined state: [ln G_BD, v, i, E_load, E_R, E_supply, E_R_charge].
+    const M: usize = cap::N + 1;
+    let r_series = source.r().value();
+    let split = |y: &[f64; M]| -> (f64, [f64; cap::N]) {
+        let mut s = [0.0; cap::N];
+        s.copy_from_slice(&y[1..]);
+        (y[0], s)
+    };
+    // The loop's total resistance at ln G_BD, or `None` if G_BD over/underflows.
+    let loop_rt = |ln_g: f64| -> Option<(f64, f64)> {
+        let r_spot = (-ln_g).exp();
+        let rt = r_series + r_spot;
+        (r_spot.is_finite() && rt.is_finite()).then_some((r_spot, rt))
+    };
+    // (i, V_spot, T_spot, alpha) of a state.
+    let mut eval = |y: &[f64; M]| -> Result<(f64, f64, f64, f64), GrowthError> {
+        let (ln_g, s) = split(y);
+        let (r_spot, rt) = loop_rt(ln_g).ok_or(GrowthError::Ode(OdeError::NonFinite))?;
+        let i = source.current(Some(rt), &s);
+        let v_spot = i * r_spot;
+        let t_spot = heating.t_spot(v_spot.abs(), i.abs())?;
+        let alpha = rate(t_spot, v_spot.abs())?;
+        Ok((i, v_spot, t_spot, alpha))
+    };
+
+    let mut first_error: Option<GrowthError> = None;
+    let mut y0 = [0.0; M];
+    y0[0] = g_bd0.ln();
+    y0[1 + cap::V] = source.v0().value();
+    let states = integrate_rk4(
+        |_, y: &[f64; M]| {
+            let mut d = [f64::NAN; M];
+            match eval(y) {
+                Ok((_, _, _, alpha)) => {
+                    let (ln_g, s) = split(y);
+                    // `eval` succeeded, so the loop resistance is finite.
+                    let (_, rt) = loop_rt(ln_g).unwrap_or((f64::NAN, f64::NAN));
+                    d[0] = alpha;
+                    d[1..].copy_from_slice(&source.state_derivative(Some(rt), &s));
+                }
+                Err(e) => {
+                    first_error.get_or_insert(e);
+                }
+            }
+            d
+        },
+        0.0,
+        y0,
+        dt,
+        steps,
+    );
+    let states = match states {
+        Ok(s) => s,
+        Err(e) => return Err(first_error.unwrap_or(GrowthError::Ode(e)).into()),
+    };
+
+    let mut samples = Vec::with_capacity(states.len());
+    let mut cap_voltage = Vec::with_capacity(states.len());
+    let mut peak_current = 0.0_f64;
+    for (k, y) in states.iter().enumerate() {
+        let (i, v_spot, t_spot, alpha) = eval(y)?;
+        peak_current = peak_current.max(i.abs());
+        cap_voltage.push(y[1 + cap::V]);
+        samples.push(crate::growth::Sample {
+            t: (k as f64) * dt,
+            g_bd: y[0].exp(),
+            i_bd: i,
+            v_spot,
+            t_spot,
+            alpha,
+            flags: crate::growth::Flags {
+                near_melting: t_spot >= limits.t_warn,
+                over_runaway: i.abs() >= limits.i_runaway,
+                radius_near_t_ox: false,
+            },
+        });
+    }
+    let last = states[steps];
+    let (i_end, ..) = eval(&last)?;
+    let c = source.c().value();
+    Ok(CoupledDischarge {
+        trajectory: Trajectory { samples },
+        cap_voltage,
+        peak_current,
+        delivered_energy: last[1 + cap::E_LOAD],
+        series_dissipation: last[1 + cap::E_SERIES],
+        supplied_energy: last[1 + cap::E_SUPPLY],
+        charge_dissipation: last[1 + cap::E_CHARGE],
+        remaining_energy: 0.5 * c * last[1 + cap::V] * last[1 + cap::V],
+        inductor_energy: 0.5 * source.l().value() * i_end * i_end,
+        initial_energy: source.initial_energy(),
+    })
+}
+
+/// [`discharge_with`] with the growth rate of `law`, [`GrowthLaw::alpha`].
+///
+/// # Errors
+///
+/// As [`discharge_with`].
+pub fn discharge(
+    source: &CapacitiveSource,
+    law: &GrowthLaw,
+    heating: &SpotHeating,
+    g_bd0: f64,
+    dt: f64,
+    steps: usize,
+    limits: &ValidityLimits,
+) -> Result<CoupledDischarge, CoupledError> {
+    discharge_with(
+        source,
+        |t, v| law.alpha(t, v),
+        heating,
+        g_bd0,
+        dt,
+        steps,
+        limits,
+    )
+}
+
+/// The result of [`discharge`]: the spot trajectory and the energy account.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CoupledDischarge {
+    /// The spot at `t = k dt`: `i_bd` is the loop current (signed),
+    /// `v_spot = i_bd / G_BD`. Usable with [`crate::growth::classify`] and
+    /// [`stop_index`].
+    pub trajectory: Trajectory,
+    /// The capacitor voltage at each sample, V.
+    pub cap_voltage: Vec<f64>,
+    /// Largest `|i|` over the samples, A.
+    pub peak_current: f64,
+    /// Energy delivered to the spot, J.
+    pub delivered_energy: f64,
+    /// Energy dissipated in the series resistance `R`, J.
+    pub series_dissipation: f64,
+    /// Energy drawn from the recharge supply (zero with the recharge off), J.
+    pub supplied_energy: f64,
+    /// Energy dissipated in `R_charge` (zero with the recharge off), J.
+    pub charge_dissipation: f64,
+    /// Energy left in the capacitor at the end, J.
+    pub remaining_energy: f64,
+    /// Energy left in the inductor at the end, J.
+    pub inductor_energy: f64,
+    /// The initial stored energy `C V0^2 / 2`, J.
+    pub initial_energy: f64,
+}
+
+impl CoupledDischarge {
+    /// `initial + supplied - (delivered + series + charge + remaining +
+    /// inductor)`, J: zero in exact arithmetic. The delivered energy is
+    /// integrated as its own state (`i^2 R_spot`), so this is a check on the
+    /// integration, not true by construction.
+    #[must_use]
+    pub fn energy_residual(&self) -> f64 {
+        self.initial_energy + self.supplied_energy
+            - (self.delivered_energy
+                + self.series_dissipation
+                + self.charge_dissipation
+                + self.remaining_energy
+                + self.inductor_energy)
+    }
+
+    /// Delivered energy as a fraction of the initial stored energy.
+    #[must_use]
+    pub fn delivered_fraction(&self) -> f64 {
+        self.delivered_energy / self.initial_energy
+    }
+
+    /// The reduction to the quantities #357 asks for: delivered energy, peak
+    /// current, final spot resistance and regime.
+    ///
+    /// The final resistance is `1 / G_BD` at the first stopped sample
+    /// ([`stop_index`], the same criterion as [`final_spot`]); it is `None` if
+    /// growth has not stopped within the run. The regime is
+    /// [`crate::growth::classify`] on the trajectory, with the loop current
+    /// as the spot current.
+    ///
+    /// # Errors
+    ///
+    /// Whatever [`stop_index`] and [`crate::growth::classify`] return.
+    pub fn report(
+        &self,
+        stop: &StopCriterion,
+        criteria: &crate::growth::RegimeCriteria,
+    ) -> Result<CoupledReport, GrowthError> {
+        let class = crate::growth::classify(&self.trajectory, criteria)?;
+        let r_spot_final =
+            stop_index(&self.trajectory, stop)?.map(|k| 1.0 / self.trajectory.samples[k].g_bd);
+        Ok(CoupledReport {
+            delivered_energy: self.delivered_energy,
+            peak_current: self.peak_current,
+            r_spot_final,
+            regime: class.regime,
+            t_fail: class.t_fail,
+            label: MODEL_PREDICTION,
+        })
+    }
+}
+
+/// The label every result of the coupled discharge carries: no source read
+/// gives a magnitude for the final resistance against the stored energy
+/// (`docs/literature/m5-compliance-trend.md`, "Model inputs: fixed by sources
+/// and assumed (#366)"). Only the direction is published (Tomita1999).
+pub const MODEL_PREDICTION: &str = "model prediction";
+
+/// The reduction of a [`CoupledDischarge`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CoupledReport {
+    /// Energy delivered to the spot, J.
+    pub delivered_energy: f64,
+    /// Largest `|i|`, A.
+    pub peak_current: f64,
+    /// Final spot resistance `1 / G_BD` at the stop, ohm; `None` if growth
+    /// has not stopped within the run.
+    pub r_spot_final: Option<f64>,
+    /// Soft, progressive or hard ([`crate::growth::classify`]).
+    pub regime: crate::growth::Regime,
+    /// Time at which the spot current first reaches `I_fail`, s.
+    pub t_fail: Option<f64>,
+    /// Always [`MODEL_PREDICTION`]: this is not a reproduction of data.
+    pub label: &'static str,
+}
+
+/// Which limit sets the final spot of a capacitive discharge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoverningLimit {
+    /// The capacitor is drained before the spot has grown to the point where
+    /// the current limit would act: the final resistance is set by the stored
+    /// energy.
+    StoredEnergy,
+    /// The capacitor holds its charge over the growth time: it is an ideal
+    /// source and the current limit (a series resistance `R`, the ceiling
+    /// `V0 / R` of [`crate::growth::OhmicDivider::i_inf`]) governs.
+    CurrentLimit,
+}
+
+/// The comparison that decides [`GoverningLimit`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LimitComparison {
+    /// The discharge time constant `tau_C = R C`, s.
+    pub tau_c: f64,
+    /// The growth time scale `1 / alpha`, s.
+    pub tau_growth: f64,
+    /// `tau_C / tau_growth = R C alpha`.
+    pub ratio: f64,
+    /// The limit that governs.
+    pub governing: GoverningLimit,
+}
+
+/// Which limit governs, from the time-constant ratio `R C alpha`.
+///
+/// Growth changes `G_BD` on the time scale `1 / alpha` (`d ln G_BD / dt =
+/// alpha`). The current limit is the series resistance `R`: it acts once the
+/// spot resistance has fallen to about `R`, and from then on the capacitor
+/// discharges through a loop of resistance of order `R`, with time constant
+/// `tau_C = R C`. (The loop resistance at the start, `R + 1 / G_BD0`, is not
+/// the relevant one: it is the spot's, and the spot is about to fall away.)
+///
+/// - `tau_C < 1 / alpha`: the capacitor is drained before the spot reaches the
+///   current limit, so the stored energy sets where growth stops
+///   ([`GoverningLimit::StoredEnergy`]).
+/// - `tau_C > 1 / alpha`: the capacitor holds its voltage while the spot
+///   grows, the source is effectively ideal, and the series resistance (the
+///   ceiling `V0 / R` of [`crate::growth::OhmicDivider::i_inf`]) governs
+///   ([`GoverningLimit::CurrentLimit`]).
+///
+/// The threshold, a ratio of 1, is an order-of-magnitude statement of this
+/// two-time-scale argument, not a fitted value. A ratio within a factor of a
+/// few of 1 is a crossover: read the result from the transient. `alpha` is
+/// the growth rate at the start of the run (for example
+/// `trajectory.samples[0].alpha`). This is the model's own argument: no source
+/// read gives it (`docs/literature/m5-compliance-trend.md`).
+///
+/// # Errors
+///
+/// [`GrowthError::NotPositive`] / [`GrowthError::NotFinite`] for `r_series`,
+/// `c` or `alpha` that is not positive and finite. With `R = 0` there is no
+/// current limit to compare with.
+pub fn governing_limit(r_series: f64, c: f64, alpha: f64) -> Result<LimitComparison, GrowthError> {
+    for (name, x) in [("R", r_series), ("C", c), ("alpha", alpha)] {
+        if !x.is_finite() {
+            return Err(GrowthError::NotFinite(name));
+        }
+        if x <= 0.0 {
+            return Err(GrowthError::NotPositive(name));
+        }
+    }
+    let tau_c = r_series * c;
+    let tau_growth = 1.0 / alpha;
+    let ratio = tau_c / tau_growth;
+    Ok(LimitComparison {
+        tau_c,
+        tau_growth,
+        ratio,
+        governing: if ratio < 1.0 {
+            GoverningLimit::StoredEnergy
+        } else {
+            GoverningLimit::CurrentLimit
+        },
+    })
+}
+
+#[cfg(test)]
+mod ensemble_tests {
+    use super::{quantile, summarise, EnsembleMember};
+    use crate::growth::Regime;
+
+    #[test]
+    fn quantile_interpolates_type_7() {
+        let x = [1.0, 2.0, 3.0, 4.0, 5.0];
+        assert_eq!(quantile(&x, 0.0), Some(1.0));
+        assert_eq!(quantile(&x, 0.5), Some(3.0));
+        assert_eq!(quantile(&x, 1.0), Some(5.0));
+        assert!((quantile(&x, 0.25).unwrap() - 2.0).abs() < 1e-15);
+        assert!((quantile(&x, 0.1).unwrap() - 1.4).abs() < 1e-12);
+        assert_eq!(quantile(&[], 0.5), None);
+        assert_eq!(quantile(&x, 1.5), None);
+    }
+
+    #[test]
+    fn regime_fractions_sum_to_one_without_spots() {
+        let m = |regime| EnsembleMember { regime, spot: None };
+        let s = summarise(
+            &[m(Regime::Hard), m(Regime::StableSoft), m(Regime::Hard)],
+            &[0.5],
+        )
+        .unwrap();
+        assert_eq!(s.stopped, 0);
+        assert!(s.resistance_quantiles.is_empty());
+        assert!(s.median_member.is_none());
+        let sum = s.fraction_soft + s.fraction_progressive + s.fraction_hard;
+        assert!((sum - 1.0).abs() < 1e-15);
+        assert!(summarise(&[], &[0.5]).is_err());
+        assert!(summarise(&[m(Regime::Hard)], &[1.5]).is_err());
+    }
 }

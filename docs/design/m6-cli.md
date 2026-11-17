@@ -31,14 +31,67 @@ A number is a bare value or `{ value = ..., uncertainty = ... }`.
 | `[weibull].samples` | array of positive numbers | Your data, in the unit of `quantity`. |
 | `[weibull].censored` | array of booleans, same length | `true`: stopped before breakdown. Default none. |
 | `[weibull].quantity` | `t_BD` (s, default), `Q_BD` (C/m^2), `N_BD` (m^-3) | What `samples` are. |
+| `[low_tail].method` | `weibull-analytic` (default), `multilevel-splitting` | The route (#352, #353). |
+| `[low_tail].time` | number, s, > 0 | `weibull-analytic`, required: time at which the failure probability is wanted. |
+| `[low_tail].area_ratio` | number, > 0, default 1 | `A2/A1`, the device area over the area of the fitted samples (weakest-link scaling). |
+| `[low_tail].thickness` | number, m, > 0, optional | Oxide thickness; only selects the regime warnings. |
+| `[low_tail].layers` | integer, >= 1, optional | Stack layer count; only selects the regime warnings. |
+| `[low_tail].seed` | integer, 0 to 2^63-1 | `multilevel-splitting`, required: random seed. |
+| `[low_tail].defects` | integer, 1 to the cell count | `multilevel-splitting`, required: `k`; the probability is of breakdown within the first `k` defects. |
+| `[low_tail].roots` | integer, >= 2, default 40 | `multilevel-splitting`: independent replicates; the interval comes from their spread. |
+| `[low_tail].particles` | integer, >= 1, default 1000 | `multilevel-splitting`: trajectories per level per replicate. |
+| `[low_tail].levels` | array of integers, optional | `multilevel-splitting`: extent thresholds of the intermediate levels, strictly increasing in `2 .. nz`. Default every extent `2 .. nz`. Empty: one level, which is brute force. |
+
+`[low_tail]` (#352) extrapolates the fit of your own data, so it needs
+`[weibull]` with `samples` and `quantity = "t_BD"` (the default); anything else
+is refused. Method: `docs/weibull-statistics.md`, section 7.
+
+### `[uncertainty]` (#406)
+
+Optional, and only for `[low_tail]` with `method = "weibull-analytic"`. It
+declares the uncertainty of the inputs of the extrapolation, which
+`frenkel::stats::low_tail_uncertainty` propagates. It is additive under
+`schema_version = 1`: no meaning, unit or default of an existing key changes,
+so no version bump. **One table, one subtable per named input** was chosen
+over per-parameter keys in `[low_tail]`: the declarations stay apart from the
+question asked, and a later section (a projection, a rating) can add its own
+subtables. Rejected: `sigma` and `relative_sigma` keys inside `[low_tail]`.
+The projection and rating results of the library (`projection_uncertainty`,
+`rating_uncertainty`) have no CLI section yet, so they have no input table;
+`[uncertainty.tau]` and the like are refused as unknown keys.
+
+| Key | Type / unit | Meaning |
+|---|---|---|
+| `[uncertainty].anchor_quantile` | number in (0, 1), default 0.1 | Anchor quantile of the extension (assumed convention). |
+| `[uncertainty.extension-slope].sigma` | number >= 0, absolute, dimensionless | 1-sigma of the Weibull slope used to extend to the target area and time. `0` declares it exact. |
+| `[uncertainty.extension-slope].alternatives` | array of `{ value, source }`, not empty | Alternative sourced slopes. `value` > 0 and finite; `source` is a citation key, required and not empty (`CONTRIBUTING.md`, "Data"). |
+| `[uncertainty.area-ratio].relative_sigma` | number >= 0, **relative** (a fraction of `low_tail.area_ratio`) | 1-sigma of the area ratio. |
+| `[uncertainty.time].relative_sigma` | number >= 0, **relative** (a fraction of `low_tail.time`) | 1-sigma of the time. |
+
+A subtable needs at least one of its keys. A refusal names the key, for
+example `uncertainty.extension-slope.sigma`. The inputs are taken as
+independent. An `[uncertainty]` with no analytic `[low_tail]` is ignored and
+warned about on stderr, not refused. Example:
+`examples/low_tail_uncertainty.toml`.
+
+`[low_tail]` with `method = "multilevel-splitting"` (#353) estimates, by
+`frenkel::percolation::splitting`, the probability that the `[lattice]` has
+broken down within its first `defects` defects, at probabilities far below what
+`[percolation]` can sample (validated to 1e-7, `docs/validation/splitting.md`).
+It needs `[lattice]` and takes no `[weibull]`; `time`, `area_ratio`,
+`thickness` and `layers` do not apply to it, and the splitting keys do not
+apply to `weibull-analytic`. It works in defects, not time: the mapping from
+time or stress to `k` is the caller's (through the rate law). It can be
+combined with `[percolation]` (one `[lattice]` serves both). Example:
+`examples/low_tail_splitting.toml`.
 
 `[lattice]` goes together with `[percolation]` or `[integrator]`. A
 `[weibull]` without `samples` fits the `N_BD` of the percolation run; with
 `samples` it fits your data and cannot be combined with `[percolation]` or
 `[integrator]` (the CSV has one table, one row per sample, so it cannot hold
 both). For the same reason `[percolation]` and `[integrator]` cannot be
-combined. A run needs at least one of `[percolation]`, `[integrator]`,
-`[weibull]` and `[stack]`. A thread count is not an input key: `--threads N`
+combined. `[lattice]` also goes with `[circuit]`. A run needs at least one of
+`[percolation]`, `[integrator]`, `[weibull]`, `[circuit]` and `[stack]`. A thread count is not an input key: `--threads N`
 sets only the rayon pool size and cannot change results.
 
 ### `[rate_law]`, `[stress]` and `[integrator]` (M2, #216)
@@ -51,13 +104,33 @@ is `[lattice].thickness`: there is one oxide, so it is given once.
 
 | Key | Type / unit | Meaning |
 |---|---|---|
-| `[rate_law].law` | `power_law`, `thermochemical_e`, `one_over_e`, `hydrogen_release`; required | The law. |
+| `[rate_law].law` | `power_law`, `thermochemical_e`, `one_over_e`, `hydrogen_release`, `injection_energy` (`[stack_mc]` with `[stack_mc.conduction]` only); required | The law. |
 | `[integrator].seed` | integer, 0 to 2^63-1 | Random seed. |
 | `[integrator].samples` | integer, at least 1 | Number of samples. |
 | `[integrator].first_sample` | integer, default 0 | Index of the first sample. |
-| `[stress].mode` | `constant_voltage`, `voltage_ramp`, `schedule`, `pulsed`; required | The stress. |
+| `[stress].mode` | `constant_voltage`, `voltage_ramp`, `schedule`, `pulsed`, `closed_loop`; required | The stress. |
 | `[stress].temperature` | number, K, required | Stress temperature. |
 | `[stress].current_density` | number, A/m^2, optional | Static current density at every `t`. Needed by `hydrogen_release`; gives the `Q_BD` column. |
+
+`[initial_defects]` (#398) is optional and goes with `[integrator]` (not
+`[stack_mc]`). It starts every sample from a defect population
+(`frenkel::initial_defects`). Give exactly one of:
+
+| Key | Type / unit | Meaning |
+|---|---|---|
+| `[initial_defects].density` | number, m^-3 | The same density in every cell; each cell is defective with probability `density a0^3`, at most 1. |
+| `[initial_defects].layer_density` | array of numbers, m^-3, one per layer | A depth profile, layer 0 at the top electrode. |
+| `[initial_defects].cells` | array of integers | Defective cells, as lattice indices (no repeats). |
+| `[initial_defects].kind` | `neutral_trap` (default), `trapped_charge` | The defect kind; carried, with no effect on the run in this version. |
+
+Seeded cells count toward the connected-path test and never generate again,
+so the `defects` column is seeded plus generated cells. A sample whose seeded
+cells already connect the electrodes has `t_BD = 0`. A zero density, an
+all-zero profile or an empty `cells` array gives the same CSV as no section.
+Only the time-change and next-reaction integration paths start from seeded
+cells; a per-cell temperature or field map is refused with this section.
+The density is reported in `summary.json` as `initial_defects.density`, source
+`user`.
 
 The keys of each law are the parameter names the library law reports
 (`GenerationRate::parameters`), so a key in the input and a name in
@@ -69,6 +142,7 @@ The keys of each law are the parameter names the library law reports
 | `thermochemical_e` | `lambda_ref` (1/s), `E_ref` (V/m), `T_ref` (K), `dH0` (J), `p0` (C m), `L` (1), all required | `ThermochemicalE::new`, with its model validity. |
 | `one_over_e` | `lambda_ref` (1/s), `E_ref` (V/m), `G` (V/m), all required | `OneOverE::try_new`. |
 | `hydrogen_release` | none | `HydrogenRelease::new()`. |
+| `injection_energy` | none | `InjectionEnergy::new()`; runs in `[stack_mc]` with `[stack_mc.conduction]` only, which supplies its flux and energy. |
 
 The keys of each stress mode, besides `temperature` and `current_density`:
 
@@ -76,8 +150,35 @@ The keys of each stress mode, besides `temperature` and `current_density`:
 |---|---|---|
 | `constant_voltage` | `voltage` (V) | `stress::ConstantVoltage` |
 | `voltage_ramp` | `v0` (V), `ramp_rate` (V/s) | `stress::VoltageRamp` |
-| `schedule` | `segments`, an array of `{ duration, start, end }` or `{ duration, start, rate }` | `stress::schedule::ScheduledStress` |
+| `schedule` | `segments`, an array of `{ duration, start, end }` or `{ duration, start, rate }`, each with optional `temperature` (K) and `repeat` (positive integer), or a group `{ repeat, segments = [...] }` (#341, additive under `schema_version = 1`) | `stress::schedule::ScheduledStress` |
 | `pulsed` | `period` (s), `duty` (1, in (0, 1]), `v_on` (V), `v_off` (V), `horizon` (s), all required | `stress::PulsedStress::new` (#213) |
+| `closed_loop` | `on` (s, > 0), `off` (s, >= 0), `v_first` (V, > 0), `v_max` (V, > 0), `v_read` (V, > 0), `threshold` (A, > 0), `cap` (integer, 1 to 2^32-1), all required; `v_step` (V, default 0); `termination` (`end_of_pulse`, the default, or `after_crossing`) with `delay` (s, >= 0), required with `after_crossing` and refused otherwise (#414, additive under `schema_version = 1`) | `stress::closed_loop::run_closed_loop` (#361) |
+
+A `closed_loop` stress maps its keys one for one onto `LoopConfig`
+(`docs/design/m9-closed-loop.md`) and emits its own schedule, so it takes no
+`segments` and no `current_density`. It needs `[integrator]`, `[rate_law]`,
+`[lattice]` and an active `[circuit]` (with `series_resistance` or
+`compliance_current`). The read current is that of the `[circuit]` stack
+(`StackIv::at_stack_voltage` at `v_read`) for the defects present, and once
+they percolate, with the breakdown spot on `Detector::breakdown_path` at
+conductance `circuit.g_initial`; the delivered energy is the stack's terminal
+current at each pulse voltage through `circuit.series_resistance`
+(`StackIv::solve`). The stack and its contact are built by one function for
+`[circuit]` and the loop, so they cannot differ. As `[circuit]` sets no
+conduction mechanism for the film, the read current is zero until the spot
+forms: the threshold detects the breakdown, and `ThresholdBelowBackground`
+cannot occur from an input. The report adds `closed_loop` to `summary.json`
+(pulses to detection of every detected sample, the fraction undetected at the
+cap with its 95 % Wilson interval, read-resistance quantiles over the detected
+samples, the stress time of a full-cap sample, the mean delivered energy) and
+`samples.csv` holds `sample, defects, N_BD, t_BD, censored` as for an
+integrator run, then `pulses, stress_time, read_resistance,
+delivered_energy`. A `threshold` above any reachable current detects nothing,
+and the first five columns are then those of the open-loop schedule
+`repeat([on, off], cap)` (tested). Each `LoopError` is a `CliError::Invalid`
+naming `stress.<key>`, except a failed read (`CliError::Run`). The growth keys
+of `[circuit]` are required by its own validation and the spot growth is run
+and reported beside the loop. Output is the same on any thread count.
 
 A schedule segment drives conductor 0 against conductor 1 held at 0 V, the
 two-conductor stack M2 runs. `start` is the bias (V) at the segment start;
@@ -87,7 +188,7 @@ every segment but the last, which without it runs until breakdown (the
 library's open-ended segment). Writing "open-ended" as an absent key, not
 `inf`, keeps every input value finite; the one non-finite output is the
 `t_BD = inf` of a sample that never breaks down (Output, below). Current compliance is not an input
-key: the library carries it inert in M2.
+key: the library carries it inert in M2. A segment's `temperature` replaces `stress.temperature` for that segment; `repeat` writes a segment, or a group of segments, several times in a row. A schedule reports the failure fraction at each segment boundary and the failing segment of each sample (`docs/design/m9-schedule.md`); the frequency term and recovery do not apply to a schedule.
 
 A key that belongs to another law or mode is refused, and so is a missing
 one, with the key path in the message (`` `stress.ramp_rate` is required when
@@ -97,6 +198,19 @@ key it came from (`stress.voltage: must be finite and non-negative`). The
 library's own errors from `Problem::new` and `integrator::run` (a law under a
 stress it cannot run on, such as hydrogen release without a current density
 or under a ramp) are printed after `[integrator]:`.
+
+Sign of a voltage (#466, with `stack_mc.voltage` below). No input has an
+electrode work function, charge or polarity-dependent law, so the sign carries
+no physics, and a value either gives the same result at both signs or is
+refused naming its key; nothing returns a different number with exit 0. A
+negative `stress.voltage`, `stress.v0`, `stress.v_on`, `stress.v_off`,
+`stress.v_first`, `stress.v_max` or `stress.v_read` is refused. A closed-loop
+`v_step` that takes a pulse outside (0, `v_max`] is refused. A `schedule`
+segment folds its sign to a magnitude (`docs/design/m9-schedule.md`, polarity
+convention), so `-V` is bit-identical to `+V`, and a segment that crosses 0 V
+is refused. Per-cell field maps have no input key; in the library,
+`CellFields::drives_with_voltage` carries `|V|`, as the map carries `|E|`.
+Tests: `crates/frenkel-cli/tests/sign.rs`, `crates/frenkel/tests/fieldmap.rs`.
 
 Decision: the CLI does not set a closed-form `Γ`
 (`Problem::with_cumulative`); every separable run uses the integrator's
@@ -132,12 +246,12 @@ under that constant field, and a sample's `t_BD` is the earliest layer's.
 
 | Key | Type / unit | Meaning |
 |---|---|---|
-| `[stack_mc].voltage` | number, V, required | Applied on the electrode before the first layer; the last electrode is at 0 V. |
+| `[stack_mc].voltage` | number, V, required, not negative | Applied on the electrode before the first layer; the last electrode is at 0 V. A negative value is refused with an error naming the key (see below). |
 | `[stack_mc].temperature` | number, K, required | Temperature of every layer. |
 | `[stack_mc].end_time` | number, s, positive, optional | Censoring time. Absent: no end (`f64::INFINITY`, as `Stack::new`). |
 | `[stack_mc].seed`, `samples`, `first_sample` | as `[integrator]` | |
 | `[stack_mc].neighbour_rule` | as `[lattice]`, default `face` | One rule for every layer. |
-| `[stack_mc].layers` | array of `{ a0, area, thickness, eps_r }` | Each builds one `StackLayer` with its own `Lattice`. `a0` is optional (default `SWEEP_A0`, `assumed`); `area` m^2, `thickness` m, `eps_r` dimensionless. |
+| `[stack_mc].layers` | array of `{ a0, area, thickness, eps_r, rate_law }` | Each builds one `StackLayer` with its own `Lattice`. `a0` is optional (default `SWEEP_A0`, `assumed`); `area` m^2, `thickness` m, `eps_r` dimensionless. `rate_law` is optional: a table with the keys of `[rate_law]` (not `power_law`) for this layer's own law; without it the layer uses `[rate_law]` (#438). |
 
 `[stack_mc]` needs `[rate_law]` and takes its lattices from its own
 `layers`, so it has no `[lattice]` and no `[stress]`. It cannot be combined
@@ -159,6 +273,14 @@ Decision: one rate law for the whole stack. `Stack::new` takes a single
 file's `[rate_law]` and `neighbour_rule`. Rejected: a rate law per layer (a
 library change, out of scope here).
 
+Decision: a negative `stack_mc.voltage` is refused. `Stack::new` puts the
+signed layer field into each layer's drive and the field-driven laws read it
+as a magnitude, so the two signs of the same symmetric stack gave different
+results with exit 0. The stack has no electrodes, charge or polarity-dependent
+law in this path, so the sign carries no physics; the message asks for the
+magnitude. Rejected: taking `abs` silently (hides a sign the user typed).
+Signed-voltage stack runs are #467.
+
 Decision: `law = "power_law"` is refused with `[stack_mc]`, with a message
 naming `rate_law.law`. `PowerLaw::new(t_ox)` evaluates its thickness-dependent
 parameters and checks its validated range at one oxide thickness, and a
@@ -168,6 +290,73 @@ layer's thickness, or at the total thickness (the CLI would invent a
 thickness for the law that no layer has). `hydrogen_release` needs a current
 density, which `Stack` does not set, so the library refuses it and the error
 is printed after `[stack_mc]:`.
+
+#### `[stack_mc.conduction]`: the signed-voltage run (#467)
+
+Without it the section is as above and its output is unchanged (a test pins
+it). With it the run solves the conduction stack of `frenkel::conduction` at
+the signed `stack_mc.voltage` **once** (`StackIv::injection_by_group`) and
+hands the result to the laws and the Monte Carlo (`Stack::with_conduction`):
+the injected flux, the energy delivered at each layer's anode-side interface,
+each layer's field and the current density all come from that one solve, so
+a sweep over voltage and sign is an ordinary sweep.
+
+| Key | Type / unit | Meaning |
+|---|---|---|
+| `[stack_mc.conduction].mechanisms` | array of tables, at least one | `kind = "direct_tunnelling"` (`fermi_energy` J, `transverse_mass` kg, optional `window_kt` in `k_B T`: given, the energy window is exact and the summary reports whether the part above it was shown negligible; absent, the window extends until it is — issue #521), `"poole_frenkel"` (`trap_depth` J, `optical_permittivity` 1, `mobility_dos` 1/(V m s), `lowering` = `coulomb_centre` (default) or `schottky`) or `"trap_assisted_tunnelling"` (`trap_depth` J, `attempt_frequency` 1/s; its cell size is the stack's `a0`). Not Fowler-Nordheim (`conduction/stack.rs`, "Which mechanisms"). |
+| `[stack_mc.conduction].electrodes` | `[origin, far]`, eV, default `[0, 0]` | Barrier shift of the electrode at `voltage` and of the grounded one (`ElectrodeOffsets`). |
+| `[stack_mc.conduction].image_force` | `{ optical_permittivity, pieces }` | Image-force lowering of the barrier the mechanisms see (`ImageForce`); `pieces` (default 120, the order of the library's convergence tests, a numerical setting) is the piecewise-linear resolution. Absent: off. |
+| `layers[i].barrier_offset` (eV), `.mass_ratio` (of `m0`) | numbers | The layer's conduction input; each is needed, uniform here or graded below. |
+| `layers[i].grading` | `{ sub_pieces, barrier_offset, mass_ratio, eps_r }`, each of the three `{ start, end, bow }` | `GradedLayer`: `sub_pieces` uniform sub-layers; a quantity not graded is the layer's uniform one. `eps_r` defaults to the layer's `eps_r`. |
+
+Every layer needs the same `a0` and `area` (one column lattice), the flux
+is `|I| / (q A)` over that area, and there is no series resistance or shunt:
+`voltage` is the voltage across the stack.
+
+Decision: the fields the Monte Carlo reads are those of the conduction
+profile, which include the built-in field of unequal electrodes (#441), not
+those of the uncharged stack of `Stack::new`. One field solve serves both
+halves. A graded layer's field is the mean over its sub-layers (the drop over
+the thickness) and its delivered energy is that of its sub-layer at the
+anode side. Image-force lowering does not enter the field.
+
+Decision: the laws get magnitudes. `Stack::with_conduction` puts `|E_i|` and
+`|E_i| t_i` in each `Drive`; the sign of the voltage enters only through the
+flux and the energies, so a magnitude law cannot see it (the defect of #466
+is not reintroduced on this path). `summary.json` keeps the signed field.
+
+Decision: a stack that is its own mirror image (equal layers read from either
+end, equal electrodes, a palindromic grouping) is evaluated at `-V` as its
+mirror at `+V`, so the two signs are bit-identical rather than equal to the
+rounding of the profile arithmetic.
+
+`summary.json` gains `stack_mc.conduction`: `current_density`, `injected_flux`,
+`median_t_bd` and `failing_layer` (the entry `n/2` of the sorted times and the
+modal first-failing layer), `layers.layer_<i>.{field, energy, rate,
+yield_branch, out_of_range_count, out_of_range}` (`yield_branch` is
+`power_law` or `tabulated_high_energy`, the branch of the hydrogen-release
+yield at the layer's delivered energy, and is absent for a law with one form;
+the out-of-range entries are the drive quantities outside the layer's law's
+validated range), `mechanism_windows.mechanism_<j>.{window_kt_used,
+truncated}` for each `direct_tunnelling` mechanism (the energy window it
+integrated to, in `k_B T` above the cathode Fermi level, and whether the part
+above it was not shown negligible — a set flag makes that mechanism's share
+of the current a lower bound, not a result, and prints a warning line;
+issue #521) and `not_in_effect`, the physics the run does not include,
+derived from the models the run used (so a model that reaches `[stack_mc]`
+leaves the list without an edit to it). Today it holds
+`graded_film_as_one_percolating_film`, `non_ballistic_delivery`,
+`hole_conduction`, `interface_step` and `semiconductor_electrode`. The yield
+above 3.5 eV is in use and is not listed. Four of them are library-only, by
+these calls: `frenkel::stack::OneLattice` (graded film as one percolating
+film), and, on `frenkel::conduction::stack::StackIv`,
+`with_holes` (hole conduction), `with_interface_steps` (interface step) and
+`with_semiconductor` (semiconductor electrode, tracked in #474). No library call delivers
+non-ballistic carriers, so that entry has no command-line or library route
+yet. Every leaf is a scalar, so a sweep's `results.csv` has a column for each; `samples.csv` keeps `sample, layer, t_BD, censored`
+and `defects_<i>`. `hydrogen_release` in a stack takes its current density
+from the same solve. Example: `examples/stack_mc_polarity.toml`, which
+reproduces the two rows of `crates/frenkel/examples/m8_polarity.rs`.
 
 Decision: no pulsed stress inside `[stack_mc]`. `Stack` builds a constant
 drive per layer and takes no `PulsedStress`; `stress.mode = "pulsed"` works
@@ -186,6 +375,57 @@ The stack is solved by `frenkel::fields::solve_stack`. It is independent of
 the other sections and may run alone or beside them. It is not yet the field
 of `[integrator]`: the integrator's uniform field is `V / t_ox` of
 `[stress]`. Joining the two is a later schema addition.
+
+### `[circuit]` (M5, #350)
+
+The stress delivered through a source resistance or a current limit
+(compliance). The section grows one spot in the `[lattice]` film, in column
+(0, 0), with `frenkel::growth::GrowthLaw::simulate` through M4's circuit
+(`compliance::StackCircuit`), stops it at `alpha t_obs < stop_eps`, and
+reports `compliance::final_spot` and `growth::classify`. The film has no
+pre-breakdown channel and no other defect, so the resistance is the spot's
+alone. It needs `[lattice]` and cannot be combined with `[stack_mc]`. It adds
+a section and no `schema_version` meaning change.
+
+Every key is a number you state, a source or `assumed`: the library has no
+default for any of them, and each is reported as `user` in `parameters`. The
+section shares its name with the shunt network of #346, which adds its own
+keys and takes none of these.
+
+| Key | Unit | Meaning |
+|---|---|---|
+| `series_resistance` | ohm, > 0, optional | `R_s` of `SeriesCircuit`. Absent: none. |
+| `compliance_current` | A, > 0, optional | Drive is `Drive::Current` at this value, with `voltage` as the bound on `V_c`. Absent: `Drive::Voltage(voltage)`. |
+| `voltage` | V | The drive, or the bound with a compliance. |
+| `temperature`, `eps_r`, `barrier_offset` (eV), `mass_ratio` | K, 1, eV, 1 | The film (`ConductionLayer::from_ev`; the thickness is `[lattice].thickness`). |
+| `D0`, `E_a`, `f1` | m^2/s, J, 1 | `GrowthLaw`. |
+| `r_th`, `f2` | K/W, 1 | `SpotHeating` (ambient is `temperature`). |
+| `qpc_modes`, `qpc_phi`, `qpc_alpha`, `branch_cutoff` | 1, J, 1/J, 1 | `QuantumPointContact` and `BranchThreshold`. |
+| `g_initial`, `dt`, `steps` | S, s, integer | Growth stepping, `steps` at least 1. |
+| `t_obs`, `stop_eps` | s, 1 | `StopCriterion` and the regime window. |
+| `i_fail`, `hard_fraction` | A, (0, 1) | `RegimeCriteria`. |
+| `t_warn`, `i_runaway`, `max_radius` | K, A, m | `ValidityLimits`; a set flag shows as `out_of_range`. |
+
+With neither `series_resistance` nor `compliance_current` the source is ideal:
+the section does nothing and the output is unchanged. Otherwise every other
+key is required, and a zero or negative `series_resistance` or
+`compliance_current` is refused. The run must last at least `t_obs`
+(`steps * dt`).
+
+`summary.json` has a `circuit` block: `drive` (`voltage` or `compliance`),
+`series_resistance`, `compliance_current`, `regime` (`stable_soft`,
+`progressive`, `hard`), `t_fail` (when `I_BD` reaches `I_fail` inside
+`t_obs`), `stopped`, and, if growth stopped within the steps,
+`t_stop`, `final_spot_conductance`, `final_spot_resistance`
+(`V_spot / I_BD`), `final_spot_current`, `final_spot_voltage`, `branch`
+(`qpc` or `ohmic`), plus `steps` and `out_of_range`. A field that does not
+apply is absent, not `null`. If growth has not stopped, `stopped` is
+`false` and no resistance is reported. No magnitude is claimed: the
+direction (a lower compliance gives a higher final resistance) is the
+model's own and is tested; the magnitude waits on a read source
+(`docs/literature/m5-compliance-trend.md`). `examples/circuit.toml` runs it.
+Out of scope: resistance quantiles over many runs, I-V of the broken spot,
+shunt networks (#346), continued stress (#345).
 
 ### Versioning policy
 
@@ -244,7 +484,8 @@ Columns a section does not produce are absent, not blank.
 `voltage`, `layer_field` (V/m, from `Stack::layer_fields`), `paths` (the
 integration path of each layer), seed, `first_sample`, `samples`,
 `neighbour_rule`, `cells` per layer, `broken_down`, `failing_layer_counts`
-(per layer, summing to `broken_down`), `time_calibrated` and
+(per layer, summing to `broken_down`), `failing_layer_fractions` (over
+`samples`), `failing_layer_fractions_of_broken_down` and `layer_laws`, `time_calibrated` and
 `out_of_range`. Every number in it is finite. `summary.json` has an
 `integrator` block (law, stress mode, the path the
 library chose, seed, samples, cells, how many samples broke down,
@@ -257,6 +498,21 @@ library (next section), so it is reported `false` too: a value the user
 typed is not a calibration the library can vouch for. `out_of_range` lists
 each quantity the library found outside the law's validated range in any
 sample, once, as the library's message.
+
+`summary.json` has a `low_tail` block when `[low_tail]` ran (#352, #353), the
+one shape every low-percentile route reports:
+
+| Key | Meaning |
+|---|---|
+| `time`, `area_ratio` | `weibull-analytic` only: the question, as run (`area_ratio` 1 when omitted). Absent for splitting. |
+| `defects`, `roots`, `particles` | `multilevel-splitting` only: `k` and the effort, as run. Absent for the analytic route. |
+| `probability` | Failure probability, in `[0, 1]`: `F(time, A2)`, or `P(N_BD <= defects)`. |
+| `interval_95` | `{lower, upper}`: the 95 % profile-likelihood interval (analytic), or the normal interval of the mean of the replicates (splitting). When no replicate reaches breakdown it is `[0, 1]`: no information. |
+| `method` | `weibull-analytic` or `multilevel-splitting`. |
+| `effective_samples` | Analytic: the fit's `n` (censored included). Splitting: `p (1 - p) / se^2`, the size of the plain binomial sample with the same standard error. |
+| `extrapolated` | Analytic: `true` when `probability < 1/n`, the value rests on the Weibull form alone. Splitting: `true` when some level of some replicate kept fewer than 5 survivors, the target lies beyond the support of the levels. |
+| `warnings` | Array of `{code, message}`; empty when none apply. Codes: `thin-oxide`, `thick-oxide`, `multilayer-stack`, `beta-below-measured`, `beta-above-measured`, `sparse-levels` (splitting). |
+| `uncertainty` | `weibull-analytic` only (#406, additive). Always present with `treated_exact` (the inputs counted as exact: none declared, or declared zero) and `statement` (the same as a sentence). With `[uncertainty]` declared it adds `independence`, `anchor_quantile`, `sampling_interval_95` (equal to `interval_95`), `parameter_interval_95` (the declared parameter uncertainty alone), `combined_interval_95`, `dominant_input`, `alternatives` (`low` and `high`, each `{probability, value, source}`, when slope alternatives are declared), `inputs` (one row per input: `name`, `status` of `declared`, `exact` or `assumed-no-uncertainty`, `scale`, `sensitivity`, `variance`, `curvature_ratio`) and `first_order_adequate`. Without `[uncertainty]` every other field of `low_tail` is as before. |
 
 `summary.json` carries no per-sample values, so no `t_BD`: a sample that
 never breaks down shows there only as the gap between `broken_down` and
@@ -319,7 +575,9 @@ a regression check on the pipeline: the full case in
 row's clause says so. The M1 Monte Carlo column agreement is not a row: it is
 a per-point 5 % test and no test asserts it across the grid. Milestones with no
 row yet are listed in the report. The thread count changes no byte of the
-report; `crates/frenkel-cli/tests/validate.rs` checks it on 1, 2 and 8.
+report; `crates/frenkel-cli/tests/validate.rs` checks it on 1, 2 and 8. The
+pool install is `validate::validate_threads`, shared with the Python binding
+("`frenkel.validate`" below) so `main.rs` only parses arguments.
 
 ## Crates
 
@@ -352,10 +610,78 @@ identical on 1, 2 and 8 threads (`frenkel::testing::on_threads`, and
 library's `N_BD`, `t_BD` and `Q_BD` bit for bit. The Weibull fit draws no random numbers; its
 `beta` and `eta` are checked equal to `stats::weibull::fit` by `f64::to_bits`.
 
+## Sweep (#364)
+
+`frenkel-cli sweep <sweep.toml> -o DIR [--threads N]` runs a grid of inputs and
+records what produced each result. `frenkel-cli sweep --from-manifest
+DIR/manifest.json -o NEW_DIR [--threads N]` replays a finished sweep.
+
+- **Sweep file.** `schema_version = 1`, `base = "input.toml"` (relative to the
+  sweep file) and axes as `[[axis]] key = "stress.voltage"; values = [...]`.
+  `key` is a dotted path into the base input; the value replaces the one
+  there, or creates it if absent. A path that crosses a non-table is refused,
+  naming the key. The grid is the Cartesian product in declared axis order,
+  last axis fastest; a seed is just an axis (`percolation.seed`). With no
+  axis the grid is the base alone. Rejected: zip or derived axes and a second
+  input format (new optional keys can add them later).
+- **Run id.** The first 12 hex digits of the SHA-256 of the resolved input
+  text (the base with the axis values applied, written by `toml`, whose key
+  order is deterministic here). Content-addressed, so it is stable when axes
+  are reordered or values added; the manifest also records the grid `index`.
+  Two grid points with the same input are refused. Rejected: the grid index
+  as the id (it changes when the grid does).
+- **Execution.** Runs go one after another, each through
+  `run_text_threads(resolved_text, threads)`, the path of `run`, so a run is
+  bit-identical alone or in a sweep and on any thread count. Rejected:
+  running grid points concurrently (a second level of parallelism; the
+  per-run result does not depend on it).
+- **Outputs.** `DIR/runs/<id>/summary.json` and `samples.csv` (absent for a
+  run with no per-sample rows), written by `write_report`.
+- **Manifest.** `DIR/manifest.json`, `manifest_version = 1`: `engine`
+  (`version`, and `commit` embedded by `build.rs` from `git rev-parse HEAD`,
+  else `FRENKEL_COMMIT`, else `unknown`), `sweep_hash` (SHA-256 of the base and
+  the axes), `threads` (as passed, else `null`), `axis_keys`, and per run `id`,
+  `index`, `axes`, `input_hash`, the resolved `input` inline, `seeds` (`seed`,
+  `first_sample`, `samples` of `percolation`, `integrator` and `stack_mc`),
+  `status` (`ok` or `failed`, with `error`), `output_hashes` (SHA-256 of each
+  output file), `wall_s` and `cpu_s`. Timings and `threads` appear only here,
+  never in a run's outputs, so the output hashes do not depend on the thread
+  count or the machine. `cpu_s` is the process CPU time (user plus system,
+  all threads) around the run, read from `/proc/self/stat`: the crate forbids
+  `unsafe`, so there is no syscall wrapper, and off Linux it is `null`.
+  Rejected: a CPU-time crate (one more dependency for a diagnostic number).
+- **Resume.** The manifest is written atomically (temporary file and rename)
+  after every run. Rerunning into an existing `DIR` with a different
+  `sweep_hash` is refused, naming both hashes. Otherwise a run is skipped only
+  when its entry is `ok`, its `input_hash` matches and the files on disk hash
+  to the recorded `output_hashes`; anything else, a failed run included, is
+  recomputed. Rejected: trusting that the files exist (a torn write passes).
+- **Failures.** A run the CLI refuses or that errors is recorded as `failed`
+  with the message, the sweep goes on, and the command exits non-zero at the
+  end.
+- **Replay.** `--from-manifest` runs every recorded `input` into a new
+  directory (one that already holds a manifest is refused, since a resume
+  would skip the very runs being checked), compares each output hash and
+  status with the manifest, prints each difference and exits non-zero if any.
+  A replay at a different engine commit is allowed: a difference is then the
+  finding.
+- **Collected table.** `DIR/results.csv` and `results.json`: columns `id`,
+  `index`, the axis keys, then every scalar leaf (number, bool, string) of
+  each run's `summary.json` under its dotted path, keys sorted within a
+  summary; arrays are not flattened. Columns are the union over runs in
+  first-seen order. An absent cell is empty in CSV and `null` in JSON, and a
+  failed run has only its id, index and axes. A summary leaf with the name of
+  an axis column is skipped (the axis column wins). Floats are
+  shortest-round-trip, as in "Output" above (`{:e}` in the CSV). The files
+  are rewritten after every run from the run directories, so a resumed sweep
+  gives the same table as an uninterrupted one. Rejected: appending rows (a
+  resume would duplicate or reorder them).
+
 ## Python bindings (#281)
 
 `crates/frenkel-py` (pyo3, packaged by maturin) exposes
-`frenkel.run(input, threads=None)`. `input` is the schema above as a `dict`
+`frenkel.run(input, threads=None)`, and the `frenkel.sweep` and
+`frenkel.validate` subsections below. `input` is the schema above as a `dict`
 or a TOML `str`; the result is `{"summary": dict, "samples": {column: list}}`
 with the content of `summary.json` and `samples.csv` (absent optional cells
 are `None`, `inf` stays `float('inf')`, TOML integers and floats stay
@@ -368,7 +694,69 @@ including bit-identity with the CLI at 1, 2 and 8 threads. Rejected:
 re-implementing parsing in the binding; `pythonize` and numpy (new
 dependencies; numpy is a separate decision).
 
+### `frenkel.sweep` (#370)
+
+`frenkel.sweep(spec=None, out_dir=..., threads=None, from_manifest=None)`
+exposes the sweep driver (#364) and returns `(table, manifest)`: the table
+as `{column: list}` (the content of `results.json`, column-major) and the
+manifest as a `dict`. Give exactly one of `spec` (the sweep file as a `dict`
+or TOML `str`; its `base` is read relative to the current directory) and
+`from_manifest` (a path, replayed into `out_dir`). Resume is the driver's:
+runs whose outputs verify are skipped. Anything the CLI exits non-zero on
+(usage errors, an invalid spec, an `out_dir` holding a different sweep,
+failed runs, a replay that differs) is a `RuntimeError` with the CLI's
+message; after failed runs the table and manifest are still in `out_dir`.
+Progress lines are not streamed.
+
+Decision: the binding calls `sweep::plan_from_text` (the body of
+`plan_from_file`, which now delegates to it) and the shared
+`sweep::failure_message` / `sweep::mismatch_message`, so the planner and the
+error texts exist once. Rejected: parsing the sweep file again in
+`frenkel-py`; a temporary sweep file for the `str` form (it would make the
+`base` path depend on a temp directory). Floats round-trip bit for bit
+through `serde_json`'s default parser for the grids tested natively
+(`tests/binding.rs` compares against the CLI's `results.json` and the
+in-memory summaries); the `float_roundtrip` feature was not needed.
+
+### `frenkel.validate` (#552)
+
+`frenkel.validate(format="markdown", threads=None)` exposes the validation
+report (`validate` above) and returns `{"text": str, "failed": int}`: the
+rendered report and how many checks failed. `format` is `"markdown"` (the
+default, matching the command line's) or `"json"`. The budget stays
+`Budget::Ci`, so the text is byte-identical to the report `frenkel-cli
+validate` writes for the same build, and the thread count changes no byte of
+it. `threads=0` is refused as on the command line.
+
+Decision: **a failing check is not a `RuntimeError`.** The third criterion of
+#552 asks for two things at once — the verdict is in the returned report, and
+the function does not silently succeed — and returning the report while
+raising on `failed > 0` cannot give both. The command line can afford to exit
+non-zero because `write_validation` has already put the report on disk
+(`main.rs`); this function takes no `out_dir`, so raising would discard the
+one artefact the caller asked for. The `failed` count makes a failing run
+explicit and machine-checkable without parsing the report. Rejected: a bare
+`str` return (the verdict is then only in the prose); raising like
+`frenkel.sweep` does (`sweep`'s artefacts survive in `out_dir`, this one's
+would not).
+
+Decision: the thread-pool install moved out of `main.rs` into
+`frenkel_cli::validate::validate_threads`, shared by the command line and the
+binding, exactly as `run_text_threads` was moved for #281. Rejected:
+rebuilding the pool in `frenkel-py` (it would make `rayon` a direct
+dependency of the binding crate and write the same block twice, which
+`CLAUDE.md`'s "a block is designed once" forbids without a written decision).
+The `format` string mapping lives in the pyo3-free `core` module
+(`format_from_str`), so it is tested natively; it names `"markdown"` and
+`"json"` in its own error rather than echoing the CLI's `--format must be md
+or json`, which would suggest a spelling the binding refuses.
+
 Manual check (`maturin` is not provisioned in CI here): in `crates/frenkel-py`,
 `maturin develop`, then
 `python -c "import frenkel; print(frenkel.run(open('../../examples/weibull.toml').read())['summary'])"`
 and compare with `frenkel-cli run ../../examples/weibull.toml`.
+For `sweep`: `maturin develop`, call `frenkel.sweep` on a 2x2 spec and
+compare the table with `results.json` from `frenkel-cli sweep`.
+For `validate`: `maturin develop`, then
+`python -c "import frenkel; print(frenkel.validate(format='json')['text'])" > a.json`,
+`frenkel-cli validate --format json -o .` and `diff a.json validation-report.json`.

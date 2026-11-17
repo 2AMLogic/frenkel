@@ -178,10 +178,7 @@ fn legendre_and_derivative(n: usize, x: f64) -> (f64, f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn close(a: f64, b: f64, rel: f64) -> bool {
-        (a - b).abs() <= rel * b.abs().max(1.0)
-    }
+    use crate::testing::within_ref as close;
 
     #[test]
     fn zero_order_is_rejected() {

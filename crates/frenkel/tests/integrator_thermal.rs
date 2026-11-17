@@ -21,7 +21,9 @@ use frenkel::integrator::{
     run, run_sample, run_sample_with_events, variate, ConstantStress, IntegratorError, Path,
     Problem, Stress, BOUND_BINS, CUMULATIVE_REL_TOL,
 };
-use frenkel::integrator_validation::{hot_spot, thermochemical, TestLaw};
+use frenkel::integrator_validation::{
+    hot_spot, thermochemical, FieldFeedback, FieldRamp, Step, TestLaw,
+};
 use frenkel::kinetics::hydrogen_release::HydrogenRelease;
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::power_law::PowerLaw;
@@ -38,30 +40,6 @@ const SEED: u64 = 31;
 
 fn power_law() -> PowerLaw {
     PowerLaw::new(2.0e-9).unwrap()
-}
-
-/// Constant drive `a` until `at`, then `b`: a piecewise-constant stress
-/// with one breakpoint.
-struct Step {
-    a: Drive,
-    b: Drive,
-    at: [f64; 1],
-}
-
-impl Stress for Step {
-    fn drive(&self, t: f64, _: u32) -> Drive {
-        if t < self.at[0] {
-            self.a
-        } else {
-            self.b
-        }
-    }
-    fn is_piecewise_constant(&self) -> bool {
-        true
-    }
-    fn breakpoints(&self) -> &[f64] {
-        &self.at
-    }
 }
 
 /// The voltage rises with the defect count: `V = 3.4 + 0.4 n / K`.
@@ -83,38 +61,13 @@ impl Stress for Feedback {
     }
 }
 
-/// The field rises with the defect count: `E = 6e8 + 0.8e8 n / K` V/m.
-/// State-dependent, and read by the thermochemical E model (which needs a
-/// field, not a voltage).
-struct FieldFeedback {
-    cells: u32,
-}
-
-impl Stress for FieldFeedback {
-    fn drive(&self, _t: f64, n: u32) -> Drive {
-        Drive::new(T_REF)
-            .with_field(6.0e8 + 0.8e8 * f64::from(n) / f64::from(self.cells))
-            .with_current_density(1.0)
-    }
-    fn is_state_dependent(&self) -> bool {
-        true
-    }
-    fn is_piecewise_constant(&self) -> bool {
-        true
-    }
-}
-
-/// A linear voltage ramp: not piecewise constant.
-struct Ramp;
-
-impl Stress for Ramp {
-    fn drive(&self, t: f64, _: u32) -> Drive {
-        Drive::new(T_REF).with_field(1.0e8 * (1.0 + t))
-    }
-    fn is_piecewise_constant(&self) -> bool {
-        false
-    }
-}
+/// A linear field ramp: not piecewise constant.
+const RAMP: FieldRamp = FieldRamp {
+    temperature: T_REF,
+    e0: 1.0e8,
+    slope: 1.0e8,
+    j: None,
+};
 
 /// Brute force: every vacant cell has its own rate at its own temperature
 /// and its own unconsumed hazard; all are advanced to the next event or
@@ -309,9 +262,7 @@ fn per_cell_hazards_under_a_state_dependent_stress_match_brute_force() {
     let l = lattice_with(A0, 4, 3);
     let temps = hot_spot(&l);
     let law = thermochemical();
-    let fb = FieldFeedback {
-        cells: l.cell_count(),
-    };
+    let fb = FieldFeedback::new(l.cell_count(), 6.0e8, 0.8e8);
     // delta = 0 (the default): the exact per-event update.
     let p = Problem::new(l, NeighbourRule::Face, &law, &fb)
         .unwrap()
@@ -352,9 +303,7 @@ fn lagged_refresh_error_shrinks_with_the_tolerance() {
     let l = lattice_with(A0, 4, 3);
     let temps = hot_spot(&l);
     let law = thermochemical();
-    let fb = FieldFeedback {
-        cells: l.cell_count(),
-    };
+    let fb = FieldFeedback::new(l.cell_count(), 6.0e8, 0.8e8);
     let base = Problem::new(l, NeighbourRule::Face, &law, &fb)
         .unwrap()
         .with_temperatures(&temps)
@@ -384,9 +333,7 @@ fn lagged_refresh_error_shrinks_with_the_tolerance() {
 fn refresh_tolerance_is_validated() {
     let l = lattice_with(A0, 4, 3);
     let law = thermochemical();
-    let fb = FieldFeedback {
-        cells: l.cell_count(),
-    };
+    let fb = FieldFeedback::new(l.cell_count(), 6.0e8, 0.8e8);
     let p = Problem::new(l, NeighbourRule::Face, &law, &fb).unwrap();
     for bad in [-1.0, f64::NAN, f64::INFINITY] {
         assert!(matches!(
@@ -403,7 +350,7 @@ fn general_law_runs_a_state_dependent_stress_and_a_ramp() {
     let temps = hot_spot(&l);
     let law = thermochemical();
     // A ramp runs on the per-cell time change (#173), behind the bound.
-    let p = Problem::new(l, NeighbourRule::Face, &law, &Ramp)
+    let p = Problem::new(l, NeighbourRule::Face, &law, &RAMP)
         .unwrap()
         .with_temperatures(&temps)
         .unwrap();
@@ -411,7 +358,7 @@ fn general_law_runs_a_state_dependent_stress_and_a_ramp() {
     assert!(p.early_exit());
     assert_eq!(p.weights(), None);
     // A state-dependent stress runs on the per-cell hazards (#180).
-    let fb = FieldFeedback { cells: 12 };
+    let fb = FieldFeedback::new(12, 6.0e8, 0.8e8);
     let p = Problem::new(l, NeighbourRule::Face, &law, &fb)
         .unwrap()
         .with_temperatures(&temps)
@@ -419,7 +366,7 @@ fn general_law_runs_a_state_dependent_stress_and_a_ramp() {
     assert_eq!(p.path(), Path::PerCellHazards);
     // A uniform field is always accepted: every cell shares one clock.
     let warm = vec![450.0; l.cell_count() as usize];
-    let p = Problem::new(l, NeighbourRule::Face, &law, &Ramp)
+    let p = Problem::new(l, NeighbourRule::Face, &law, &RAMP)
         .unwrap()
         .with_temperatures(&warm)
         .unwrap();
@@ -1018,9 +965,7 @@ fn lagged_refresh_cost_and_error() {
         let l = lattice_with(A0, side, layers);
         let temps = hot_spot(&l);
         let law = thermochemical();
-        let fb = FieldFeedback {
-            cells: l.cell_count(),
-        };
+        let fb = FieldFeedback::new(l.cell_count(), 6.0e8, 0.8e8);
         let base = Problem::new(l, NeighbourRule::Face, &law, &fb)
             .unwrap()
             .with_temperatures(&temps)

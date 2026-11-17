@@ -1,14 +1,17 @@
-//! Command-line front end for frenkel: `frenkel-cli run <input.toml>` and
-//! `frenkel-cli validate`.
+//! Command-line front end for frenkel: `frenkel-cli run <input.toml>`,
+//! `frenkel-cli sweep` and `frenkel-cli validate`.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use frenkel_cli::run::{run_text_threads, write_report};
-use frenkel_cli::validate::{validate, write_validation, Format};
+use frenkel_cli::sweep;
+use frenkel_cli::validate::{validate_threads, write_validation, Format};
 use frenkel_cli::CliError;
 
 const USAGE: &str = "usage: frenkel-cli run <input.toml> [-o DIR] [--threads N]\n       \
+                     frenkel-cli sweep <sweep.toml> -o DIR [--threads N]\n       \
+                     frenkel-cli sweep --from-manifest DIR/manifest.json -o NEW_DIR [--threads N]\n       \
                      frenkel-cli validate [-o DIR] [--threads N] [--format md|json]\n       \
                      frenkel-cli --version";
 
@@ -70,6 +73,69 @@ fn parse_args(args: &[String], validating: bool) -> Result<RunArgs, CliError> {
     })
 }
 
+/// `frenkel-cli sweep`: a sweep file, or `--from-manifest` for a replay.
+fn sweep_command(args: &[String]) -> Result<(), CliError> {
+    let usage = |m: &str| CliError::Usage(format!("{m}\n{USAGE}"));
+    let mut file = None;
+    let mut manifest = None;
+    let mut out = None;
+    let mut threads = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "-o" | "--out" => {
+                out = Some(PathBuf::from(
+                    it.next().ok_or_else(|| usage("-o needs a directory"))?,
+                ));
+            }
+            "--from-manifest" => {
+                manifest = Some(PathBuf::from(
+                    it.next()
+                        .ok_or_else(|| usage("--from-manifest needs a path"))?,
+                ));
+            }
+            "--threads" => {
+                let v = it.next().ok_or_else(|| usage("--threads needs a number"))?;
+                threads = Some(
+                    v.parse::<usize>()
+                        .ok()
+                        .filter(|n| *n > 0)
+                        .ok_or_else(|| usage("--threads must be a positive integer"))?,
+                );
+            }
+            s if s.starts_with('-') => return Err(usage(&format!("unknown option `{s}`"))),
+            s => {
+                if file.replace(PathBuf::from(s)).is_some() {
+                    return Err(usage("more than one sweep file"));
+                }
+            }
+        }
+    }
+    let out = out.ok_or_else(|| usage("sweep needs -o DIR"))?;
+    let mut progress = |line: &str| eprintln!("{line}");
+    match (file, manifest) {
+        (Some(_), Some(_)) => Err(usage("give a sweep file or --from-manifest, not both")),
+        (None, None) => Err(usage("missing sweep file")),
+        (Some(f), None) => {
+            let plan = sweep::plan_from_file(&f)?;
+            let (_, outcome) = sweep::execute(&plan, &out, threads, &mut progress)?;
+            sweep::failure_message(&plan, &outcome).map_or(Ok(()), |m| Err(CliError::Run(m)))
+        }
+        (None, Some(m)) => {
+            let r = sweep::replay(&m, &out, threads, &mut progress)?;
+            for line in &r.mismatches {
+                eprintln!("mismatch: {line}");
+            }
+            if let Some(m) = sweep::mismatch_message(&r) {
+                Err(CliError::Run(m))
+            } else {
+                eprintln!("replay reproduces every recorded output hash");
+                Ok(())
+            }
+        }
+    }
+}
+
 fn run(args: &[String]) -> Result<(), CliError> {
     match args.first().map(String::as_str) {
         Some("--version" | "-V") => {
@@ -84,16 +150,10 @@ fn run(args: &[String]) -> Result<(), CliError> {
             let report = run_text_threads(&text, a.threads)?;
             write_report(&report, &a.out)
         }
+        Some("sweep") => sweep_command(&args[1..]),
         Some("validate") => {
             let a = parse_args(&args[1..], true)?;
-            let v = match a.threads {
-                None => validate(a.format)?,
-                Some(n) => rayon::ThreadPoolBuilder::new()
-                    .num_threads(n)
-                    .build()
-                    .map_err(|e| CliError::Run(format!("thread pool: {e}")))?
-                    .install(|| validate(a.format))?,
-            };
+            let v = validate_threads(a.format, a.threads)?;
             write_validation(&v, a.format, &a.out)?;
             if v.failed > 0 {
                 return Err(CliError::Run(format!(

@@ -10,17 +10,17 @@
 
 mod common;
 
-use common::{lattice, p, rel};
+use common::{lattice, p, profile, rel};
 use frenkel::conduction::qpc::{
     BranchThreshold, QpcError, QuantumPointContact, SpotBranch, CONDUCTANCE_QUANTUM,
 };
 use frenkel::conduction::stack::{
-    cell_column_defect, Drive, IvPoint, SeriesCircuit, Spot, SpotModel, StackError, StackIv,
-    StackState,
+    cell_column_defect, Drive, EnergyLoss, IvPoint, SeriesCircuit, Spot, SpotModel, StackError,
+    StackIv, StackState,
 };
 use frenkel::conduction::{
     ColumnDefect, Conduction, ConductionError, ConductionLayer, DirectTunnelling, DtQuadrature,
-    Lowering, PooleFrenkel, PotentialProfile, TrapAssistedTunnelling,
+    ElectrodeOffsets, Lowering, PooleFrenkel, PotentialProfile, TrapAssistedTunnelling,
 };
 use frenkel::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE};
 use frenkel::fields::{solve_stack_uncharged, Layer};
@@ -139,11 +139,6 @@ fn stack(
     StackIv::new(layers, lat, mechanisms, T, circuit(r, g))
         .unwrap()
         .with_spot_model(spot_model(1.0))
-}
-
-fn profile(layers: &[ConductionLayer], v: f64) -> PotentialProfile {
-    let geo: Vec<Layer> = layers.iter().map(ConductionLayer::layer).collect();
-    PotentialProfile::new(layers, &solve_stack_uncharged(&geo, v).unwrap()).unwrap()
 }
 
 fn none(defects: &[u32]) -> StackState<'_> {
@@ -974,4 +969,397 @@ fn bridge_matches_the_documented_convention() {
     let top = lat.index(0, 0, 0).unwrap();
     assert!(lat.touches_top(top));
     assert_eq!(cell_column_defect(&lat, top).unwrap().1.z, 0.5 * A0);
+}
+
+// ---- Electrode offsets (#441) ------------------------------------------
+// All offsets below are illustrative (`Source::Assumed`), not material data.
+
+fn offsets(origin_ev: f64, far_ev: f64) -> ElectrodeOffsets {
+    ElectrodeOffsets::from_ev(origin_ev, Source::Assumed, far_ev, Source::Assumed).unwrap()
+}
+
+fn electrode_profile(layers: &[ConductionLayer], v: f64, e: &ElectrodeOffsets) -> PotentialProfile {
+    let geo: Vec<Layer> = layers.iter().map(ConductionLayer::layer).collect();
+    let sol = solve_stack_uncharged(&geo, v).unwrap();
+    PotentialProfile::with_electrodes(layers, &sol, e).unwrap()
+}
+
+fn dt_only() -> Vec<Box<dyn Conduction>> {
+    vec![Box::new(dt())]
+}
+
+#[test]
+fn zero_electrode_offsets_reproduce_the_default_profile() {
+    for layers in [single(4), asymmetric()] {
+        for v in [-2.0, 0.0, 1.5] {
+            assert_eq!(
+                electrode_profile(&layers, v, &offsets(0.0, 0.0)),
+                profile(&layers, v)
+            );
+        }
+    }
+    let lat = lattice(4, 4);
+    let plain = stack(single(4), lat, dt_only(), 0.0, 0.0);
+    let zero = stack(single(4), lat, dt_only(), 0.0, 0.0).with_electrodes(offsets(0.0, 0.0));
+    for v in [-2.0, 1.0] {
+        let a = volt(&plain, &none(&[]), v).i_total;
+        let b = volt(&zero, &none(&[]), v).i_total;
+        assert_eq!(a.to_bits(), b.to_bits());
+    }
+}
+
+#[test]
+fn electrode_offsets_set_the_interface_barriers_and_keep_the_fermi_levels() {
+    // Barrier 3 eV; electrode at z = 0 shifted by 0.2 eV, at z = L by 0.7 eV.
+    let e = offsets(0.2, 0.7);
+    let (v, t) = (1.0, 4e-9);
+    let pro = electrode_profile(&single(4), v, &e);
+    let seg = pro.segments()[0];
+    // Barrier at each interface, from the Fermi level of its own electrode.
+    assert!(rel(seg.u_end, 3.7 * Q) <= 1e-12);
+    assert!(rel(seg.u_start + v * Q, 3.2 * Q) <= 1e-12);
+    // The terminal voltage is unchanged by the built-in field.
+    assert!(rel(pro.applied_voltage(), v) <= 1e-12);
+    // The built-in field tilts U by (w_far - w_origin) on top of qV.
+    let rise = seg.u_end - seg.u_start;
+    assert!(rel(rise, v * Q + 0.5 * Q) <= 1e-12);
+    assert!(rel(seg.slope(), rise / t) <= 1e-12);
+}
+
+#[test]
+fn equal_electrodes_give_the_same_current_at_plus_and_minus_v() {
+    let lat = lattice(4, 4);
+    let s = stack(single(4), lat, dt_only(), 0.0, 0.0).with_electrodes(offsets(0.4, 0.4));
+    for v in [0.8, 2.0] {
+        let pos = volt(&s, &none(&[]), v).i_total;
+        let neg = volt(&s, &none(&[]), -v).i_total;
+        assert!(pos > 0.0);
+        // Same bound as `polarity_symmetric_and_asymmetric`: the mirrored
+        // arithmetic of the two cathodes agrees to a few ulp, not bit for bit,
+        // with or without electrode offsets.
+        assert!(rel(neg, -pos) <= 1e-12, "{neg:e} vs {:e}", -pos);
+    }
+}
+
+#[test]
+fn unequal_electrodes_make_the_current_depend_on_polarity() {
+    let lat = lattice(4, 4);
+    // Same single layer; the z = L electrode has the higher barrier. The
+    // built-in field then points the way a V > 0 field does (the potential
+    // energy rises from z = 0 to z = L), so at V > 0 it adds to the applied
+    // field and at V < 0 it opposes it. The larger net field at V > 0 wins
+    // over the higher cathode barrier there (3.8 eV against 3.0 eV).
+    let high_far = stack(single(4), lat, dt_only(), 0.0, 0.0).with_electrodes(offsets(0.0, 0.8));
+    for v in [1.0, 2.0] {
+        let pos = volt(&high_far, &none(&[]), v).i_total;
+        let neg = volt(&high_far, &none(&[]), -v).i_total;
+        assert!(pos > 0.0 && neg < 0.0);
+        assert!(pos > -neg, "{pos:e} vs {neg:e}");
+    }
+    // Swapping the electrodes swaps the polarity (mirror of the single layer).
+    let high_origin = stack(single(4), lat, dt_only(), 0.0, 0.0).with_electrodes(offsets(0.8, 0.0));
+    for v in [1.0, 2.0] {
+        let a = volt(&high_far, &none(&[]), v).i_total;
+        let b = volt(&high_origin, &none(&[]), -v).i_total;
+        assert!(rel(a, -b) <= 1e-12, "{a:e} vs {b:e}");
+    }
+}
+
+#[test]
+fn zero_bias_returns_exactly_zero_with_a_built_in_field() {
+    let lat = lattice(4, 4);
+    let s = stack(single(4), lat, dt_only(), 0.0, 0.0).with_electrodes(offsets(0.0, 0.8));
+    let z = volt(&s, &none(&[]), 0.0);
+    assert_eq!((z.i_total, z.i_columns), (0.0, 0.0));
+    // And at the mechanism level: no cathode at V = 0, so exactly 0.0.
+    let pro = electrode_profile(&single(4), 0.0, &offsets(0.0, 0.8));
+    assert_eq!(dt().current_density(&pro, &[], T).unwrap(), 0.0);
+}
+
+#[test]
+fn electrode_offsets_reject_a_wrong_unit() {
+    let ok = p(Q, "J");
+    let bad = p(1.0, "kg");
+    assert!(matches!(
+        ElectrodeOffsets::new(ok, bad),
+        Err(ConductionError::WrongUnit(_))
+    ));
+}
+
+// ---- Polarity-dependent injection (#444) ----
+
+use frenkel::kinetics::injection_energy::InjectionEnergy;
+use frenkel::kinetics::GenerationRate;
+use frenkel::stack::{Stack, StackLayer};
+
+fn clean() -> StackState<'static> {
+    none(&[])
+}
+
+#[test]
+fn injection_is_identical_for_both_signs_of_a_symmetric_layer() {
+    let s = stack(single(4), lattice(4, 4), vec![Box::new(dt())], 0.0, 0.0);
+    for v in [0.8, 2.0] {
+        let up = s.injection(&clean(), v).unwrap();
+        let down = s.injection(&clean(), -v).unwrap();
+        assert!(up.flux > 0.0);
+        assert!(
+            rel(up.flux, down.flux) <= 1e-12,
+            "{} vs {}",
+            up.flux,
+            down.flux
+        );
+        assert_eq!(up.layer_energy.len(), 1);
+        assert!(rel(up.layer_energy[0], v * Q) <= 1e-12);
+        assert!(rel(up.layer_energy[0], down.layer_energy[0]) <= 1e-12);
+    }
+    let zero = s.injection(&clean(), 0.0).unwrap();
+    assert_eq!((zero.flux, zero.layer_energy), (0.0, vec![0.0]));
+}
+
+#[test]
+fn injection_depends_on_polarity_for_an_asymmetric_stack() {
+    let s = stack(asymmetric(), lattice(4, 4), vec![Box::new(dt())], 0.0, 0.0);
+    let (up, down) = (
+        s.injection(&clean(), 2.0).unwrap(),
+        s.injection(&clean(), -2.0).unwrap(),
+    );
+    // Flux: the cathode and its barrier differ between the signs.
+    assert!(
+        rel(up.flux, down.flux) > 1e-3,
+        "{} vs {}",
+        up.flux,
+        down.flux
+    );
+    // The layer touching the anode gets q|V| (layer 0 for V > 0, layer 1 for
+    // V < 0); the other layer's energy is set by the band edge it enters.
+    assert!(rel(up.layer_energy[0], 2.0 * Q) <= 1e-12);
+    assert!(rel(down.layer_energy[1], 2.0 * Q) <= 1e-12);
+    assert!(rel(up.layer_energy[1], down.layer_energy[0]) > 1e-3);
+    // Direct check of the internal interface for V > 0: the carriers enter
+    // layer 0 at z = 2 nm, with kinetic energy E_F,c - U_0(z_end), E_F,c = 0.
+    let prof = profile(&asymmetric(), 2.0);
+    let expected = (-prof.segments()[0].u_end).max(0.0);
+    assert!(rel(up.layer_energy[1], expected) <= 1e-12);
+}
+
+#[test]
+fn polarity_law_changes_rate_and_failing_layer_with_the_sign() {
+    // Two layers of 2 nm, as `asymmetric()`; 4 x 4 columns each.
+    let layer = |eps_r| StackLayer {
+        lattice: lattice(4, 2),
+        eps_r,
+    };
+    let layers = [layer(3.9), layer(20.0)];
+    let s = stack(asymmetric(), lattice(4, 4), vec![Box::new(dt())], 0.0, 0.0);
+    let law = InjectionEnergy::new();
+    let laws: [&dyn GenerationRate; 2] = [&law, &law];
+    let rates = |v: f64| -> Vec<f64> {
+        let inj = s.injection(&clean(), v).unwrap();
+        let st = Stack::new(&layers, NeighbourRule::Face, &laws, v, T, f64::INFINITY)
+            .unwrap()
+            .with_injection(inj.flux, &inj.layer_energy)
+            .unwrap();
+        st.problems().unwrap();
+        inj.layer_energy
+            .iter()
+            .map(|&e| {
+                law.rate(
+                    &frenkel::kinetics::Drive::new(413.15)
+                        .with_carrier_energy(e)
+                        .with_injected_flux(inj.flux),
+                )
+            })
+            .collect()
+    };
+    let (up, down) = (rates(2.0), rates(-2.0));
+    let argmax = |r: &[f64]| usize::from(r[1] > r[0]);
+    assert_ne!(argmax(&up), argmax(&down), "{up:?} vs {down:?}");
+    assert!(up != down);
+    // A wrong length is refused.
+    let st = Stack::new(&layers, NeighbourRule::Face, &laws, 2.0, T, 1.0).unwrap();
+    assert!(matches!(
+        st.with_injection(1.0, &[0.0]),
+        Err(frenkel::stack::StackError::InjectionCount { .. })
+    ));
+}
+
+#[test]
+fn abs_v_laws_are_bit_identical_with_and_without_injection_entries() {
+    use frenkel::kinetics::one_over_e::OneOverE;
+    let layer = |eps_r| StackLayer {
+        lattice: lattice(3, 2),
+        eps_r,
+    };
+    let layers = [layer(3.9), layer(20.0)];
+    let law = OneOverE::new(1.0e-3, 5.0e8, 3.0e9);
+    let laws: [&dyn GenerationRate; 2] = [&law, &law];
+    let run = |inject: bool, v: f64| {
+        let mut st = Stack::new(&layers, NeighbourRule::Face, &laws, v, 398.15, 1.0e6).unwrap();
+        if inject {
+            st = st.with_injection(1.0e20, &[1.0 * Q, 2.0 * Q]).unwrap();
+        }
+        frenkel::stack::run(&st, 7, 0, 8)
+            .unwrap()
+            .iter()
+            .map(|s| (s.t_bd.map(f64::to_bits), s.layer))
+            .collect::<Vec<_>>()
+    };
+    for v in [2.0, -2.0] {
+        assert_eq!(run(false, v), run(true, v));
+    }
+}
+
+// Energy loss of the injected carriers (issue #476).
+
+fn loss(lengths: &[f64], e_inf_ev: f64) -> EnergyLoss {
+    EnergyLoss::new(
+        lengths.iter().map(|&l| p(l, "m")).collect(),
+        p(e_inf_ev * Q, "J"),
+    )
+    .unwrap()
+}
+
+#[test]
+fn energy_loss_off_is_bit_identical_to_ballistic() {
+    for layers in [single(4), asymmetric()] {
+        let s = stack(layers, lattice(4, 4), vec![Box::new(dt())], 0.0, 0.0);
+        for v in [-2.0, 0.0, 1.5] {
+            let inj = s.injection(&clean(), v).unwrap();
+            assert_eq!(inj.layer_energy, inj.ballistic_energy);
+        }
+    }
+}
+
+#[test]
+fn film_thin_against_the_loss_length_is_ballistic() {
+    let off = stack(single(4), lattice(4, 4), vec![Box::new(dt())], 0.0, 0.0);
+    // d / l = 4e-9 / 4e-3 = 1e-6.
+    let on = stack(single(4), lattice(4, 4), vec![Box::new(dt())], 0.0, 0.0)
+        .with_energy_loss(loss(&[4e-3], 0.5))
+        .unwrap();
+    for v in [-2.0, 1.0, 2.0] {
+        let a = off.injection(&clean(), v).unwrap();
+        let b = on.injection(&clean(), v).unwrap();
+        assert_eq!(a.layer_energy, b.ballistic_energy);
+        assert!(rel(a.layer_energy[0], b.layer_energy[0]) <= 1e-5);
+    }
+}
+
+#[test]
+fn film_thick_against_the_loss_length_delivers_a_bias_independent_energy() {
+    // d / l = 40 and E_inf = 0.5 eV, below every q|V| used.
+    let s = stack(single(4), lattice(4, 4), vec![Box::new(dt())], 0.0, 0.0)
+        .with_energy_loss(loss(&[1e-10], 0.5))
+        .unwrap();
+    for v in [1.0, 2.0, 3.0, -3.0] {
+        let inj = s.injection(&clean(), v).unwrap();
+        assert!(rel(inj.layer_energy[0], 0.5 * Q) <= 1e-12, "{v}");
+        assert!(inj.ballistic_energy[0] > inj.layer_energy[0]);
+    }
+    // Loss never raises the energy: below E_inf the ballistic value stays.
+    let inj = s.injection(&clean(), 0.3).unwrap();
+    assert_eq!(inj.layer_energy, inj.ballistic_energy);
+    // Zero bias delivers nothing.
+    let zero = s.injection(&clean(), 0.0).unwrap();
+    assert_eq!(zero.layer_energy, vec![0.0]);
+}
+
+#[test]
+fn energy_loss_is_validated_and_accumulates_along_the_path() {
+    let s = stack(asymmetric(), lattice(4, 4), vec![Box::new(dt())], 0.0, 0.0);
+    assert!(matches!(
+        s.with_energy_loss(loss(&[1e-9], 0.0)),
+        Err(StackError::EnergyLossLayerCount {
+            given: 1,
+            layers: 2
+        })
+    ));
+    assert!(EnergyLoss::new(vec![p(0.0, "m")], p(0.0, "J")).is_err());
+    assert!(EnergyLoss::new(vec![p(1e-9, "J")], p(0.0, "J")).is_err());
+    assert!(EnergyLoss::new(vec![p(1e-9, "m")], p(-Q, "J")).is_err());
+    // Two layers of 2 nm, l = 2 nm each, E_inf = 0: V > 0 anodes at layer 0,
+    // which is behind both layers (tau = 2 for the cathode-side layer 1 first).
+    let s = stack(asymmetric(), lattice(4, 4), vec![Box::new(dt())], 0.0, 0.0)
+        .with_energy_loss(loss(&[2e-9, 2e-9], 0.0))
+        .unwrap();
+    let inj = s.injection(&clean(), 2.0).unwrap();
+    // V > 0: cathode at z = L; layer 0's anode interface is crossed after
+    // both layers (tau = 2), layer 1's interface after layer 1 only (tau = 1).
+    assert!(
+        rel(
+            inj.layer_energy[0],
+            inj.ballistic_energy[0] * (-2.0f64).exp()
+        ) <= 1e-12
+    );
+    assert!(
+        rel(
+            inj.layer_energy[1],
+            inj.ballistic_energy[1] * (-1.0f64).exp()
+        ) <= 1e-12
+    );
+}
+
+/// Two equal 2 nm layers with a 3 eV barrier each: below the barrier the
+/// carriers cross the cathode-side layer under it.
+fn two_equal_barriers() -> Vec<ConductionLayer> {
+    (0..2)
+        .map(|_| {
+            ConductionLayer::from_ev(
+                Layer::new(2e-9, 3.9),
+                3.0,
+                Source::Assumed,
+                0.5,
+                Source::Assumed,
+            )
+            .unwrap()
+        })
+        .collect()
+}
+
+/// Issue #490, `docs/design/m8-stacks.md` section 12: a step whose
+/// anode-side interface lies above the cathode Fermi level receives no
+/// kinetic energy, so its rate is exactly zero. This is the ballistic picture,
+/// not a bug, and it holds for both polarities, with energy loss on or off.
+#[test]
+fn a_step_behind_a_band_edge_above_the_cathode_fermi_level_gets_zero_energy() {
+    let law = InjectionEnergy::new();
+    let plain = stack(
+        two_equal_barriers(),
+        lattice(4, 4),
+        vec![Box::new(dt())],
+        0.0,
+        0.0,
+    );
+    let lossy = stack(
+        two_equal_barriers(),
+        lattice(4, 4),
+        vec![Box::new(dt())],
+        0.0,
+        0.0,
+    )
+    .with_energy_loss(loss(&[2e-9, 2e-9], 0.0))
+    .unwrap();
+    for (s, lossy) in [(&plain, false), (&lossy, true)] {
+        // V > 0: the anode is layer 0; V < 0: layer 1.
+        for (v, anode, other) in [(2.0, 0, 1), (-2.0, 1, 0)] {
+            let inj = s.injection(&clean(), v).unwrap();
+            assert!(inj.flux > 0.0);
+            assert!(rel(inj.ballistic_energy[anode], 2.0 * Q) <= 1e-12);
+            assert_eq!(inj.ballistic_energy[other], 0.0, "v={v}");
+            assert_eq!(inj.layer_energy[other], 0.0, "v={v} loss={lossy}");
+            // The law gives the zero-energy step no generation, not a floor.
+            let d = |e: f64| {
+                frenkel::kinetics::Drive::new(T)
+                    .with_field(v.abs() / 4e-9)
+                    .with_voltage(v.abs() / 2.0)
+                    .with_injected_flux(inj.flux)
+                    .with_carrier_energy(e)
+            };
+            assert_eq!(law.rate(&d(inj.layer_energy[other])), 0.0);
+            assert!(law.rate(&d(inj.layer_energy[anode])) > 0.0);
+        }
+        let zero = s.injection(&clean(), 0.0).unwrap();
+        assert_eq!(zero.layer_energy, vec![0.0, 0.0]);
+    }
 }

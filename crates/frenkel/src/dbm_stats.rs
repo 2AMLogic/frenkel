@@ -134,7 +134,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use crate::dbm::{self, DbmError, DbmRecord, DbmSpec};
+use crate::dbm::{self, DbmError, DbmOptions, DbmRecord, DbmSpec};
 use crate::numerics::line_fit;
 use crate::numerics::stencil::Grid;
 use crate::rng::{self, TooManySamples};
@@ -245,7 +245,24 @@ pub fn run_ensemble(
     first: u32,
     count: u64,
 ) -> Result<Vec<DbmRecord>, StatsError> {
-    let results = rng::run_samples(first, count, |s| (s, dbm::run(spec, seed, s)))?;
+    run_ensemble_with(spec, &DbmOptions::default(), seed, first, count)
+}
+
+/// As [`run_ensemble`], with the slice-2 `options` (channel, budgets and
+/// permittivity) of [`dbm::run_with`]. With the default options it is
+/// [`run_ensemble`], bit for bit.
+///
+/// # Errors
+///
+/// As [`run_ensemble`].
+pub fn run_ensemble_with(
+    spec: &DbmSpec,
+    options: &DbmOptions,
+    seed: u64,
+    first: u32,
+    count: u64,
+) -> Result<Vec<DbmRecord>, StatsError> {
+    let results = rng::run_samples(first, count, |s| (s, dbm::run_with(spec, options, seed, s)))?;
     results
         .into_iter()
         .map(|(sample, r)| r.map_err(|error| StatsError::Run { sample, error }))
@@ -323,6 +340,19 @@ impl Proportion {
             (centre + half).min(1.0)
         };
         Some(Interval { lower, upper })
+    }
+
+    /// The estimate and its Wilson interval at [`Z_95`] as report text,
+    /// `"{estimate}{separator}[{lower}, {upper}]"` with `precision` decimals;
+    /// `None` with no trials, so a caller picks its own zero-trial policy.
+    #[must_use]
+    pub fn wilson_cell(&self, precision: usize, separator: &str) -> Option<String> {
+        let estimate = self.estimate()?;
+        let i = self.wilson(Z_95)?;
+        Some(format!(
+            "{estimate:.precision$}{separator}[{:.precision$}, {:.precision$}]",
+            i.lower, i.upper
+        ))
     }
 
     /// Compares the Wilson half-width at `z` with `requested`.

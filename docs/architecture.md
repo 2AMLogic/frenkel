@@ -90,7 +90,7 @@ rename one and updates this table when it does.
 | M2 kinetics | `kinetics` (one rate-law interface; E, 1/E, power law; time integration) | M1 lattice, `constants` (`k_B`), M3 local field | `t_BD`, `Q_BD` distributions (`docs/design/m2-kinetics.md`) |
 | M3 fields | `fields` (1-D stack); `fieldmap` (two-electrode 2-D/3-D map on the lattice, through the pinned `geode-fem` `geode-core`, cell-averaged, feeds `GenerationRate`; `fieldmap::conducting`, the same solve with a per-cell conductivity for a finite-conductivity path, `docs/design/m3-conducting-path.md`; `fieldmap::multi_electrode`: N driven or floating conductors, floating potentials from the Maxwell capacitance matrix) | `parameter`, `constants` (`ε0`), `lattice`, `kinetics` | Per-cell field for M2, per-layer field for M4 (`docs/design/m3-fields.md`) |
 | M4 conduction | `conduction` (FN, direct, Poole-Frenkel, TAT; QPC after breakdown) | `fields`, `numerics`, `constants` (`q`, `ħ`, `m0`) | I-V before, during and after breakdown (`docs/design/m4-conduction.md`) |
-| M5 thermal | `thermal` (Joule heating of the spot), `growth` (progressive growth law, regime rule), `compliance` (stop criterion and final spot resistance on M4's `StackIv`, decision #41) | M4 current and `conduction::stack` circuit, `numerics`, `constants` (`k_B`, `q`) | Spot growth and final resistance (`docs/design/m5-thermal.md`) |
+| M5 thermal | `thermal` (Joule heating of the spot), `growth` (progressive growth law, regime rule), `compliance` (stop criterion and final spot resistance on M4's `StackIv`, decision #41); `stress::capacitive` (energy-limited source: charged `C` with series `R`, `L` and optional recharge, discharged into a fixed load on `numerics::ode`, issue #369) | M4 current and `conduction::stack` circuit, `numerics`, `constants` (`k_B`, `q`) | Spot growth and final resistance (`docs/design/m5-thermal.md`) |
 
 Dependencies point one way: a later milestone reads an earlier one's types,
 never the reverse, and every physical number reaches a module as a
@@ -134,11 +134,19 @@ provenance as strings in its CLI's TOML files. `geode-fem`'s `Provenance`
 struct (`geode-util/src/fixture.rs`) describes where a test fixture's golden
 values came from. It is serde-based fixture metadata with no value, unit or
 uncertainty, and `geode-fem` is not a dependency of frenkel. So this type is
-frenkel's own, built once here.
+frenkel's own, built once here. A cross-engine survey later proposed moving it
+to a shared repository; `docs/design/shared-blocks.md` section 1 is the written
+answer (keep it here; the shared record is a serialization shape reached by a
+conversion), and that note holds frenkel's answer on every other shared block
+the survey named, including `numerics::stencil` and the `geode-fem` field-solve
+consumption.
 
 **Not yet.** Parameters read at run time (from TOML, M6) will need owned
 strings for the unit and the source; that is an M6 change to this type, not
-a second type.
+a second parameter type inside frenkel. The shared serialization record the
+survey proposed is not that second type either: it lives in another
+repository, and `docs/design/shared-blocks.md` section 1 declines the pinned
+reference and converts at the boundary instead.
 
 ## Physical constants
 
@@ -147,6 +155,18 @@ CODATA 2022 source and standard uncertainty, one provenance row each. M2 to
 M5 import from it and define no constants of their own; `fields::EPS0` is an
 `f64` alias of `constants::VACUUM_PERMITTIVITY`. The decision and the
 reasons not to keep a second table are in `docs/design/m0-constants.md`.
+
+## Prefetch hints: `branches`, confined to `frenkel::mem`
+
+The library is `#![forbid(unsafe_code)]`, and stable Rust has no safe
+prefetch. `frenkel::mem::prefetch_read(&T)` wraps the safe
+`branches::prefetch_read_data` (pinned `=0.5.1`, reviewed in
+`CONTRIBUTING.md`, "Everything else") and is its only caller, enforced by
+`clippy.toml`. A prefetch is a hint that cannot fault or change a value, so
+it does not touch determinism. Its one user is the large-lattice percolation
+detector (`frenkel::percolation`, "Detector paths"). Rejected: lifting
+`forbid(unsafe_code)` for one module; a demand load as a stand-in (measured
+slower than nothing, `docs/reports/m10-baseline.md`).
 
 ## Parallelism model
 

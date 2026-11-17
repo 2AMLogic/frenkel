@@ -70,9 +70,9 @@
 //! // HfO2, Palumbo et al. 2014, Table I. Not known to be a thin-film value.
 //! let kappa = Parameter::new(1.1, "W/(m K)", Source::Citation("doi:10.1063/1.4882116"), None);
 //! // Illustrative, unsourced values.
-//! let b = Parameter::new(5.0e-9, "m", Source::Assumed, None);
-//! let kappa_el = Parameter::new(100.0, "W/(m K)", Source::Assumed, None);
-//! let c_th = Parameter::new(1.0e-18, "J/K", Source::Assumed, None);
+//! let b = Parameter::assumed(5.0e-9, "m");
+//! let kappa_el = Parameter::assumed(100.0, "W/(m K)");
+//! let c_th = Parameter::assumed(1.0e-18, "J/K");
 //!
 //! let spot = LumpedSpot::new(
 //!     kappa,
@@ -91,6 +91,7 @@
 //! ```
 
 pub mod coupling;
+pub mod damage;
 pub mod field;
 
 use crate::parameter::{unit, Parameter, Source, UnitMismatch};
@@ -676,6 +677,7 @@ impl LumpedSpot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::rel_err;
     use std::f64::consts::E;
 
     /// Citation key of Palumbo, Lombardo and Eizenberg 2014, as in
@@ -710,12 +712,9 @@ mod tests {
     );
 
     // Illustrative values, not material data.
-    const KAPPA_EL_ASSUMED: Parameter =
-        Parameter::new(100.0, unit::THERMAL_CONDUCTIVITY, Source::Assumed, None);
-    const OUTER_RADIUS_ASSUMED: Parameter =
-        Parameter::new(5.0e-9, unit::LENGTH, Source::Assumed, None);
-    const HEAT_CAPACITY_ASSUMED: Parameter =
-        Parameter::new(1.0e-18, unit::HEAT_CAPACITY, Source::Assumed, None);
+    const KAPPA_EL_ASSUMED: Parameter = Parameter::assumed(100.0, unit::THERMAL_CONDUCTIVITY);
+    const OUTER_RADIUS_ASSUMED: Parameter = Parameter::assumed(5.0e-9, unit::LENGTH);
+    const HEAT_CAPACITY_ASSUMED: Parameter = Parameter::assumed(1.0e-18, unit::HEAT_CAPACITY);
 
     /// Every test parameter with the name of its row in
     /// `docs/data-provenance.md`.
@@ -731,10 +730,6 @@ mod tests {
 
     const T_OX: f64 = 5.0e-9;
     const A: f64 = 0.5e-9;
-
-    fn close(x: f64, y: f64, rel: f64) -> bool {
-        (x - y).abs() <= rel * y.abs().max(x.abs())
-    }
 
     fn model(electrodes: Option<ElectrodeCount>) -> LumpedSpot {
         LumpedSpot::new(
@@ -758,11 +753,11 @@ mod tests {
         // ln(10) / (2 pi 1.1 5e-9) and 1 / (4 100 0.5e-9).
         let r_film = film_resistance(1.1, T_OX, A, 10.0 * A).unwrap();
         let expected_film = std::f64::consts::LN_10 / (2.0 * PI * 1.1 * 5.0e-9);
-        assert!(close(r_film, expected_film, 1e-12), "{r_film}");
-        assert!(close(r_film, 6.662_8e7, 1e-4), "{r_film}");
+        assert!(rel_err(r_film, expected_film) <= 1e-12, "{r_film}");
+        assert!(rel_err(r_film, 6.662_8e7) <= 1e-4, "{r_film}");
 
         let r_disc = disc_resistance(100.0, A).unwrap();
-        assert!(close(r_disc, 5.0e6, 1e-12), "{r_disc}");
+        assert!(rel_err(r_disc, 5.0e6) <= 1e-12, "{r_disc}");
     }
 
     /// Test plan item 2: the parallel combination and its two limits.
@@ -772,19 +767,19 @@ mod tests {
         let r_disc = disc_resistance(100.0, A).unwrap();
         for (n, count) in [(1.0, ElectrodeCount::One), (2.0, ElectrodeCount::Two)] {
             let r = parallel_resistance(r_film, r_disc, count).unwrap();
-            assert!(close(r, 1.0 / (1.0 / r_film + n / r_disc), 1e-12));
+            assert!(rel_err(r, 1.0 / (1.0 / r_film + n / r_disc)) <= 1e-12);
             assert!(r < r_film && r < r_disc / n);
         }
 
         // Electrode path negligible: kappa_el -> 0, R_disc -> inf, R_th -> R_film.
         let r_disc_tiny = disc_resistance(1e-12, A).unwrap();
         let r = parallel_resistance(r_film, r_disc_tiny, ElectrodeCount::Two).unwrap();
-        assert!(close(r, r_film, 1e-9), "{r} vs {r_film}");
+        assert!(rel_err(r, r_film) <= 1e-9, "{r} vs {r_film}");
 
         // Film path negligible: kappa -> 0, R_th -> R_disc / n_el.
         let r_film_tiny = film_resistance(1e-12, T_OX, A, 10.0 * A).unwrap();
         let r = parallel_resistance(r_film_tiny, r_disc, ElectrodeCount::Two).unwrap();
-        assert!(close(r, r_disc / 2.0, 1e-9), "{r}");
+        assert!(rel_err(r, r_disc / 2.0) <= 1e-9, "{r}");
     }
 
     /// Test plan item 3: the spherical form is R_film at b = a e, and does
@@ -796,9 +791,9 @@ mod tests {
             let r_sph = spherical_resistance(k, T_OX).unwrap();
             for a in [0.1e-9, A, 1.0e-9] {
                 let r_film = film_resistance(k, T_OX, a, a * E).unwrap();
-                assert!(close(r_sph, r_film, 1e-12), "{r_sph} vs {r_film}");
+                assert!(rel_err(r_sph, r_film) <= 1e-12, "{r_sph} vs {r_film}");
             }
-            assert!(close(r_sph, 1.0 / (2.0 * PI * k * T_OX), 1e-15));
+            assert!(rel_err(r_sph, 1.0 / (2.0 * PI * k * T_OX)) <= 1e-15);
         }
         // Independent of the filament radius in the model too.
         let spot = LumpedSpot::new(
@@ -829,7 +824,7 @@ mod tests {
         let (f2, v, i, t_amb, t_ox) = (0.25, 4.0, 1.0e-6, 300.0, 2.0e-9);
         let s = spot.steady(0.1e-9, t_ox, f2 * v * i, t_amb).unwrap();
         let eq6 = f2 * v * i / (2.0 * PI * t_ox * 1.4) + t_amb;
-        assert!(close(s.temperature, eq6, 1e-12), "{}", s.temperature);
+        assert!(rel_err(s.temperature, eq6) <= 1e-12, "{}", s.temperature);
     }
 
     /// Thermal-conductivity trend (design note section 8): at matched
@@ -864,15 +859,11 @@ mod tests {
         let spot = model(Some(ElectrodeCount::Two));
         let (r_th, _) = spot.resistance(A, T_OX).unwrap();
         let s = spot.steady(A, T_OX, 2.0e-6, 300.0).unwrap();
-        assert!(close(s.temperature - 300.0, 2.0e-6 * r_th, 1e-12));
+        assert!(rel_err(s.temperature - 300.0, 2.0e-6 * r_th) <= 1e-12);
         let s2 = spot.steady(A, T_OX, 4.0e-6, 300.0).unwrap();
-        assert!(close(
-            s2.temperature - 300.0,
-            2.0 * (s.temperature - 300.0),
-            1e-12
-        ));
+        assert!(rel_err(s2.temperature - 300.0, 2.0 * (s.temperature - 300.0)) <= 1e-12);
         assert_eq!(spot.steady(A, T_OX, 0.0, 300.0).unwrap().temperature, 300.0);
-        assert!(close(s.time_constant, r_th * 1.0e-18, 1e-15));
+        assert!(rel_err(s.time_constant, r_th * 1.0e-18) <= 1e-15);
     }
 
     /// The model's R_th is the hand-built parallel combination.
@@ -880,14 +871,10 @@ mod tests {
     fn model_resistance_matches_free_functions() {
         let r_film = film_resistance(1.1, T_OX, A, 5.0e-9).unwrap();
         let r_disc = disc_resistance(100.0, A).unwrap();
-        assert!(close(
-            model(None).resistance(A, T_OX).unwrap().0,
-            r_film,
-            1e-15
-        ));
+        assert!(rel_err(model(None).resistance(A, T_OX).unwrap().0, r_film) <= 1e-15);
         for (n, count) in [(1.0, ElectrodeCount::One), (2.0, ElectrodeCount::Two)] {
             let r = model(Some(count)).resistance(A, T_OX).unwrap().0;
-            assert!(close(r, 1.0 / (1.0 / r_film + n / r_disc), 1e-12));
+            assert!(rel_err(r, 1.0 / (1.0 / r_film + n / r_disc)) <= 1e-12);
         }
     }
 
@@ -902,10 +889,10 @@ mod tests {
         assert_eq!(at0, ti);
 
         let (late, _) = spot.transient(A, T_OX, p, t0, ti, 1.0e3 * tau).unwrap();
-        assert!(close(late, s.temperature, 1e-14), "{late}");
+        assert!(rel_err(late, s.temperature) <= 1e-14, "{late}");
 
         let (one, _) = spot.transient(A, T_OX, p, t0, ti, tau).unwrap();
-        assert!(close(one - s.temperature, (ti - s.temperature) / E, 1e-12));
+        assert!(rel_err(one - s.temperature, (ti - s.temperature) / E) <= 1e-12);
 
         // C_th dT/dt = P - (T - T0) / R_th by central difference at t = tau/2.
         let c_th = HEAT_CAPACITY_ASSUMED.value();
@@ -914,7 +901,7 @@ mod tests {
         let t_mid = 0.5 * tau;
         let lhs = c_th * (at(t_mid + h) - at(t_mid - h)) / (2.0 * h);
         let rhs = p - (at(t_mid) - t0) / s.resistance;
-        assert!(close(lhs, rhs, 1e-6), "{lhs} vs {rhs}");
+        assert!(rel_err(lhs, rhs) <= 1e-6, "{lhs} vs {rhs}");
 
         // From ambient with zero power nothing changes.
         let (flat, _) = spot.transient(A, T_OX, 0.0, t0, t0, tau).unwrap();
@@ -954,7 +941,7 @@ mod tests {
             Validity::SlowTransient
         );
         let v = slow_transient(0.5 * t_diff, T_OX, 1.0e-6, 10.0).unwrap();
-        assert!(matches!(v, Validity::TransientTooFast { ratio } if close(ratio, 0.5, 1e-12)));
+        assert!(matches!(v, Validity::TransientTooFast { ratio } if rel_err(ratio, 0.5) <= 1e-12));
         assert!(!v.is_valid());
         // Exactly at the threshold is valid.
         assert_eq!(
@@ -1076,7 +1063,7 @@ mod tests {
 
     #[test]
     fn parameters_are_checked() {
-        let wrong = Parameter::new(1.1, "W/mK", Source::Assumed, None);
+        let wrong = Parameter::assumed(1.1, "W/mK");
         assert_eq!(
             LumpedSpot::new(wrong, FilmPath::Spherical, None, HEAT_CAPACITY_ASSUMED, 0.5),
             Err(ThermalError::WrongUnit(UnitMismatch {
@@ -1085,7 +1072,7 @@ mod tests {
                 found: "W/mK"
             }))
         );
-        let b_wrong = Parameter::new(5.0, "nm", Source::Assumed, None);
+        let b_wrong = Parameter::assumed(5.0, "nm");
         assert!(matches!(
             LumpedSpot::new(
                 KAPPA_HFO2,
@@ -1098,13 +1085,13 @@ mod tests {
             ),
             Err(ThermalError::WrongUnit(UnitMismatch { name: "b", .. }))
         ));
-        let neg_c = Parameter::new(-1.0, unit::HEAT_CAPACITY, Source::Assumed, None);
+        let neg_c = Parameter::assumed(-1.0, unit::HEAT_CAPACITY);
         assert_eq!(
             LumpedSpot::new(KAPPA_HFO2, FilmPath::Spherical, None, neg_c, 0.5),
             Err(ThermalError::NotPositive("c_th"))
         );
         let el_wrong = Electrodes {
-            kappa_el: Parameter::new(0.0, unit::THERMAL_CONDUCTIVITY, Source::Assumed, None),
+            kappa_el: Parameter::assumed(0.0, unit::THERMAL_CONDUCTIVITY),
             count: ElectrodeCount::One,
         };
         assert_eq!(

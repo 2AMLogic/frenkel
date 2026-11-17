@@ -43,6 +43,16 @@
 //!   co-workers, none of which was read. The lattice form below is
 //!   frenkel's.
 //!
+//! # Floating conductor (issue #365)
+//!
+//! [`DbmOptions::floating`] leaves one non-origin conductor unpinned: at
+//! every step its cells share the potential `V_F` for which the face flux
+//! out of the conductor equals its net charge `Q_F` (zero for an isolated
+//! conductor), found by [`crate::numerics::stencil::solve_floating`]. The
+//! grown path is pinned at the origin voltage as before, so `V_F` moves as
+//! the path grows. It needs [`Channel::Ideal`]; the record's terminal charge
+//! of that conductor equals `Q_F`. No growth or random-number code changes.
+//!
 //! # Lattice form (frenkel's model choices, not the papers')
 //!
 //! - The **grown set** is the origin conductor's cells plus every grown cell.
@@ -493,6 +503,18 @@ pub enum DbmError {
         /// The first offending cell, in the order given.
         cell: u32,
     },
+    /// [`DbmOptions::floating`] names the origin or no conductor.
+    InvalidFloatingConductor {
+        /// The conductor named.
+        conductor: usize,
+    },
+    /// [`DbmOptions::floating`] needs [`Channel::Ideal`].
+    FloatingNeedsIdealPath,
+    /// A floating conductor with a non-zero net charge needs a permittivity
+    /// (the charge is in coulombs).
+    FloatingChargeNeedsPermittivity,
+    /// The net charge of the floating conductor is not finite.
+    NonFiniteFloatingCharge(f64),
 }
 
 impl fmt::Display for DbmError {
@@ -561,6 +583,19 @@ impl fmt::Display for DbmError {
             }
             Self::PermittivityNeedsIdealPath => {
                 f.write_str("terminal charge (permittivity) needs Channel::Ideal")
+            }
+            Self::InvalidFloatingConductor { conductor } => write!(
+                f,
+                "floating conductor {conductor} is not a conductor other than the origin"
+            ),
+            Self::FloatingNeedsIdealPath => {
+                f.write_str("a floating conductor needs Channel::Ideal")
+            }
+            Self::FloatingChargeNeedsPermittivity => {
+                f.write_str("a non-zero floating charge needs a permittivity")
+            }
+            Self::NonFiniteFloatingCharge(q) => {
+                write!(f, "floating charge {q} C is not finite")
             }
             Self::InvalidGrownSet { cell } => write!(
                 f,
@@ -675,6 +710,21 @@ pub struct DbmOptions {
     /// finite, or `None`. When set (ideal mode only) the record carries the
     /// terminal charges and the energy.
     pub permittivity: Option<Parameter>,
+    /// A conductor left floating, or `None` (module documentation, "Floating
+    /// conductor"). Needs [`Channel::Ideal`].
+    pub floating: Option<Floating>,
+}
+
+/// A floating conductor (issue #365): held at the common potential that
+/// gives it a net charge, instead of a fixed voltage.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Floating {
+    /// Index into [`DbmSpec::conductors`]; not the origin. The `voltage` of
+    /// that conductor is not read.
+    pub conductor: usize,
+    /// The net charge `Q_F` (C), unit [`unit::CHARGE`]; zero for an isolated
+    /// conductor. A non-zero value needs a permittivity in the options.
+    pub charge: Parameter,
 }
 
 /// Why a run ended.
@@ -750,6 +800,16 @@ struct Checked {
     permittivity: Option<f64>,
     charge_budget: Option<f64>,
     energy_budget: Option<f64>,
+    floating: Option<FloatingChecked>,
+}
+
+/// The floating conductor, checked.
+struct FloatingChecked {
+    conductor: usize,
+    cells: Vec<usize>,
+    /// The net charge in the stencil's unit (`h` times volts; coulombs over
+    /// the permittivity).
+    charge: f64,
 }
 
 fn check(spec: &DbmSpec, options: &DbmOptions) -> Result<Checked, DbmError> {
@@ -887,7 +947,36 @@ fn check(spec: &DbmSpec, options: &DbmOptions) -> Result<Checked, DbmError> {
     if any_budget && permittivity.is_none() {
         return Err(DbmError::BudgetNeedsPermittivity);
     }
+    let floating = match options.floating {
+        None => None,
+        Some(f) => {
+            if f.conductor >= count || f.conductor == spec.origin {
+                return Err(DbmError::InvalidFloatingConductor {
+                    conductor: f.conductor,
+                });
+            }
+            if let Mode::Finite { .. } = mode {
+                return Err(DbmError::FloatingNeedsIdealPath);
+            }
+            let q = f.charge.expect_unit("floating charge", unit::CHARGE)?;
+            if !q.is_finite() {
+                return Err(DbmError::NonFiniteFloatingCharge(q));
+            }
+            let charge = match permittivity {
+                Some(eps) => q / eps,
+                None if q == 0.0 => 0.0,
+                None => return Err(DbmError::FloatingChargeNeedsPermittivity),
+            };
+            let cells: Vec<usize> = (0..n).filter(|&i| owner[i] == Some(f.conductor)).collect();
+            Some(FloatingChecked {
+                conductor: f.conductor,
+                cells,
+                charge,
+            })
+        }
+    };
     Ok(Checked {
+        floating,
         owner,
         voltages,
         stops,
@@ -1042,6 +1131,8 @@ struct Candidate {
 struct Scored {
     potential: Vec<f64>,
     e_max: f64,
+    /// The solved potential of the floating conductor, if any.
+    floating_potential: Option<f64>,
 }
 
 /// Solves the potential of the current state and fills `candidates` with
@@ -1057,20 +1148,33 @@ fn score(
     let n = grid.cell_count();
     let h = grid.spacing();
     let v_max = checked.voltages.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
-    let solution = stencil::solve(
-        grid,
-        &Problem {
-            coefficient: &lattice.coefficient,
-            shift: None,
-            source: &lattice.source,
-            pinned: &lattice.pinned,
-        },
-        initial,
-        settings,
-    )?;
+    let problem = Problem {
+        coefficient: &lattice.coefficient,
+        shift: None,
+        source: &lattice.source,
+        pinned: &lattice.pinned,
+    };
+    let mut v_max = v_max;
+    let mut cutoff_pinned: Option<Vec<Option<f64>>> = None;
+    let (solution, floating_potential) = match &checked.floating {
+        None => (stencil::solve(grid, &problem, initial, settings)?, None),
+        Some(f) => {
+            let sol =
+                stencil::solve_floating(grid, &problem, &f.cells, f.charge, initial, settings)?;
+            // The cutoff reads the pinned values: the floating cells hold
+            // the solved potential, not the placeholder.
+            let mut pinned = lattice.pinned.clone();
+            for &c in &f.cells {
+                pinned[c] = Some(sol.potential);
+            }
+            cutoff_pinned = Some(pinned);
+            v_max = v_max.max(sol.potential.abs());
+            (sol.solution, Some(sol.potential))
+        }
+    };
     let e_cut = field_cutoff(
         grid,
-        &lattice.pinned,
+        cutoff_pinned.as_deref().unwrap_or(&lattice.pinned),
         &lattice.coefficient,
         face_floor(checked.mode),
         v_max,
@@ -1131,6 +1235,7 @@ fn score(
     Ok(Scored {
         potential: u,
         e_max,
+        floating_potential,
     })
 }
 
@@ -1143,6 +1248,7 @@ fn terminal_charges(
     lattice: &Lattice,
     origin: usize,
     u: &[f64],
+    voltages: &[f64],
     eps: f64,
 ) -> (Vec<f64>, f64) {
     let mut q = vec![0.0_f64; checked.voltages.len()];
@@ -1165,13 +1271,7 @@ fn terminal_charges(
     for qk in &mut q {
         *qk *= scale;
     }
-    let w = 0.5
-        * checked
-            .voltages
-            .iter()
-            .zip(&q)
-            .map(|(v, qk)| v * qk)
-            .sum::<f64>();
+    let w = 0.5 * voltages.iter().zip(&q).map(|(v, qk)| v * qk).sum::<f64>();
     (q, w)
 }
 
@@ -1289,6 +1389,7 @@ pub fn run_with(
         let Scored {
             potential: u,
             e_max,
+            floating_potential,
         } = score(
             grid,
             &checked,
@@ -1299,7 +1400,11 @@ pub fn run_with(
         )?;
 
         if let Some(eps) = checked.permittivity {
-            let (q, w) = terminal_charges(grid, &checked, &lattice, origin, &u, eps);
+            let mut voltages = checked.voltages.clone();
+            if let (Some(f), Some(v)) = (&checked.floating, floating_potential) {
+                voltages[f.conductor] = v;
+            }
+            let (q, w) = terminal_charges(grid, &checked, &lattice, origin, &u, &voltages, eps);
             let q_origin = q[origin].abs();
             record.terminal_charge = q;
             record.energy = Some(w);
@@ -1433,12 +1538,11 @@ pub fn candidate_fields(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parameter::Source;
 
     // Test inputs only, all assumed (`docs/data-provenance.md`, "dbm test
     // inputs" and "dbm slice-2 test inputs").
     fn volts(v: f64) -> Parameter {
-        Parameter::new(v, unit::VOLTAGE, Source::Assumed, None)
+        Parameter::assumed(v, unit::VOLTAGE)
     }
 
     fn line_spec(len: usize) -> DbmSpec {
@@ -1456,7 +1560,7 @@ mod tests {
                 },
             ],
             origin: 0,
-            eta: Parameter::new(1.0, unit::DIMENSIONLESS, Source::Assumed, None),
+            eta: Parameter::assumed(1.0, unit::DIMENSIONLESS),
             threshold: None,
             max_steps: 100,
             stop_on: StopSet::AllButOrigin,
@@ -1490,25 +1594,15 @@ mod tests {
     #[test]
     fn units_are_checked() {
         let mut spec = line_spec(4);
-        spec.eta = Parameter::new(1.0, "V", Source::Assumed, None);
+        spec.eta = Parameter::assumed(1.0, "V");
         assert!(matches!(run(&spec, 0, 0), Err(DbmError::WrongUnit(_))));
     }
 
     fn finite(ratio: f64) -> DbmOptions {
         DbmOptions {
             channel: Channel::Finite {
-                channel: Parameter::new(
-                    ratio * 1e-6,
-                    unit::ELECTRICAL_CONDUCTIVITY,
-                    Source::Assumed,
-                    None,
-                ),
-                dielectric: Parameter::new(
-                    1e-6,
-                    unit::ELECTRICAL_CONDUCTIVITY,
-                    Source::Assumed,
-                    None,
-                ),
+                channel: Parameter::assumed(ratio * 1e-6, unit::ELECTRICAL_CONDUCTIVITY),
+                dielectric: Parameter::assumed(1e-6, unit::ELECTRICAL_CONDUCTIVITY),
             },
             ..DbmOptions::default()
         }
