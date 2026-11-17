@@ -200,7 +200,7 @@ use crate::conduction::qpc::{
 use crate::conduction::semiconductor::{SemiconductorElectrode, SemiconductorError, SurfaceState};
 use crate::conduction::{
     check_temperature, ColumnDefect, Conduction, ConductionError, ConductionLayer,
-    DirectTunnelling, ElectrodeOffsets, ImageForce, InterfaceSteps, PotentialProfile,
+    DirectTunnelling, DtWindow, ElectrodeOffsets, ImageForce, InterfaceSteps, PotentialProfile,
     SupplyContacts,
 };
 use crate::constants::{ELEMENTARY_CHARGE, VACUUM_PERMITTIVITY};
@@ -1304,6 +1304,60 @@ impl StackIv {
             field,
             energy,
         })
+    }
+
+    /// The energy-window report of each pre-breakdown mechanism for the
+    /// defect-free column at the stack voltage `v_c`, in mechanism order
+    /// (`None` for a mechanism without an energy window; issue #521). The
+    /// same profile, contacts and mirror-symmetry rule as
+    /// [`Self::injection_by_group`] run, so these are the windows behind the
+    /// current density that solve reports. The I–V sweep itself does not
+    /// call this: the operating-point search has no reader for the report,
+    /// and each call would cost one extra evaluation per mechanism per
+    /// point.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::GroupMismatch`] for counts that do not add up, and as
+    /// [`Conduction::current_density_contacts_with_window`].
+    pub fn mechanism_windows(
+        &self,
+        v_c: f64,
+        groups: &[usize],
+    ) -> Result<Vec<Option<DtWindow>>, StackError> {
+        if groups.contains(&0) || groups.iter().sum::<usize>() != self.layers.len() {
+            return Err(StackError::GroupMismatch {
+                groups: groups.iter().sum(),
+                layers: self.layers.len(),
+            });
+        }
+        // The mirror rule of `injection_by_group`, so a symmetric stack at
+        // `-V` reports the windows of the `+V` evaluation it actually runs.
+        let v = if v_c < 0.0 && self.is_mirror_symmetric() && groups.iter().eq(groups.iter().rev())
+        {
+            -v_c
+        } else {
+            v_c
+        };
+        let profile = self.current_profile(v)?;
+        let contacts = match Cathode::of(&profile) {
+            Some(c) => self
+                .supply_contacts(c.at_far_end, v, false)?
+                .unwrap_or_default(),
+            None => SupplyContacts::default(),
+        };
+        self.mechanisms
+            .iter()
+            .map(|m| {
+                Ok(m.current_density_contacts_with_window(
+                    &profile,
+                    &[],
+                    self.temperature,
+                    &contacts,
+                )?
+                .1)
+            })
+            .collect()
     }
 
     /// The hole problem's profile at stack voltage `v_c`, and its tunnelling

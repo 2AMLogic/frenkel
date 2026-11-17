@@ -278,3 +278,82 @@ fn terminal_equilibrium_is_zero_with_a_clear_flag() {
     assert_eq!(jf, 0.0);
     assert!(!wf.truncated, "{wf:?}");
 }
+
+#[test]
+fn the_reporting_trait_method_matches_the_plain_one() {
+    // The trait report the stack and the CLI read (issue #521): the same
+    // current bit for bit, plus the window.
+    use frenkel::conduction::{Conduction, Lowering, PooleFrenkel};
+    let layers = rectangular_4ev();
+    let p = profile(&layers, -0.1);
+    let contacts = SupplyContacts::default();
+    let dt = base();
+    let (j, w) = dt
+        .current_density_contacts_with_window(&p, &[], T, &contacts)
+        .unwrap();
+    let plain = dt.current_density_contacts(&p, &[], T, &contacts).unwrap();
+    assert_eq!(j.to_bits(), plain.to_bits());
+    let w = w.expect("direct tunnelling has a window");
+    assert!(w.window_kt_used > 40.0 && !w.truncated, "{w:?}");
+    // A mechanism without an energy window reports none.
+    let pf = PooleFrenkel::new(
+        Parameter::assumed(1.5 * Q, "J"),
+        Parameter::assumed(4.0, "1"),
+        Parameter::assumed(1e20, "1/(V m s)"),
+        Lowering::CoulombCentre,
+    )
+    .unwrap();
+    let (jp, wp) = pf
+        .current_density_contacts_with_window(&p, &[], T, &contacts)
+        .unwrap();
+    assert_eq!(
+        jp.to_bits(),
+        pf.current_density_contacts(&p, &[], T, &contacts)
+            .unwrap()
+            .to_bits()
+    );
+    assert!(wp.is_none());
+}
+
+#[test]
+fn the_stack_reports_the_windows_of_its_mechanisms() {
+    // The CLI summary reads StackIv::mechanism_windows (issue #521); it must
+    // see the windows of the mechanisms behind the reported current, on the
+    // same profile the solve ran.
+    use frenkel::conduction::stack::{SeriesCircuit, StackIv, StackState};
+    use frenkel::conduction::Conduction;
+    use frenkel::lattice::Lattice;
+    let layers = rectangular_4ev();
+    let p = Parameter::assumed;
+    let lattice = Lattice::from_parameters(p(1e-9, "m"), p(4e-18, "m^2"), p(20e-9, "m")).unwrap();
+    let mechanisms: Vec<Box<dyn Conduction>> = vec![Box::new(base())];
+    let circuit = SeriesCircuit::new(p(0.0, "ohm"), p(0.0, "S")).unwrap();
+    let stack = StackIv::new(layers.clone(), lattice, mechanisms, T, circuit).unwrap();
+    let fresh = StackState {
+        defects: &[],
+        spot: None,
+    };
+    let solve = stack.injection_by_group(&fresh, -0.1, &[1]).unwrap();
+    let w =
+        &stack.mechanism_windows(-0.1, &[1]).unwrap()[0].expect("direct tunnelling has a window");
+    // The adaptive window of the rectangular fixture (see the test above).
+    assert_eq!(w.window_kt_used, 320.0);
+    assert!(!w.truncated, "{w:?}");
+    assert!(solve.current_density > 0.0);
+    // At zero drive the solve is the zero operating point and the window is
+    // the initial one, clear.
+    let w0 = &stack.mechanism_windows(0.0, &[1]).unwrap()[0].unwrap();
+    assert_eq!(w0.window_kt_used, 40.0);
+    assert!(!w0.truncated);
+    // A mirror-symmetric stack at -V reports the windows of the +V
+    // evaluation injection_by_group actually runs, bit for bit.
+    let sym = symmetric(1.0);
+    let mechanisms: Vec<Box<dyn Conduction>> = vec![Box::new(base())];
+    let lattice = Lattice::from_parameters(p(1e-9, "m"), p(4e-18, "m^2"), p(20e-9, "m")).unwrap();
+    let stack = StackIv::new(sym, lattice, mechanisms, T, circuit).unwrap();
+    let plus = stack.mechanism_windows(1.0, &[80, 80]).unwrap();
+    let minus = stack.mechanism_windows(-1.0, &[80, 80]).unwrap();
+    let (a, b) = (plus[0].unwrap(), minus[0].unwrap());
+    assert_eq!(a.window_kt_used.to_bits(), b.window_kt_used.to_bits());
+    assert_eq!(a.truncated, b.truncated);
+}
