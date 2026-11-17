@@ -1,8 +1,8 @@
-//! M12 (issue #524): wall-time cost of the adaptive direct-tunnelling
+//! M4 (issue #524): wall-time cost of the adaptive direct-tunnelling
 //! window on converged cases.
 //!
 //! ```text
-//! cargo run --release --example m12_direct_tunnelling_window_cost
+//! cargo run --release --example m4_direct_tunnelling_window_cost
 //! ```
 //!
 //! Times one plain Tsu–Esaki evaluation — `Conduction::current_density_checked`,
@@ -49,7 +49,9 @@ const V: f64 = 1.0;
 const REPEATS: usize = 7;
 
 /// Flat 5 nm film, 3 eV barrier (`Source::Assumed`), mass 0.3 `m_0`,
-/// permittivity 10 — the fixture shape of `tests/conduction_dt_window.rs`.
+/// permittivity 10 — a new illustrative fixture of this example, not one
+/// of `tests/conduction_dt_window.rs`'s flat cases (those are 20 nm /
+/// 4.0 eV and 200 nm / 3 eV, different geometries).
 fn flat_3ev_5nm() -> Vec<ConductionLayer> {
     [ConductionLayer::from_ev(
         Layer::new(5e-9, 10.0),
@@ -92,13 +94,16 @@ fn profile(layers: &[ConductionLayer], v: f64) -> PotentialProfile {
 
 fn median(secs: &mut [f64]) -> f64 {
     secs.sort_by(f64::total_cmp);
-    secs[REPEATS / 2]
+    secs[secs.len() / 2]
 }
 
-/// Extra slabs the adaptive loop integrated beyond the 40 `k_B T` base
-/// window, derived from the documented rule and the reported window (see
-/// the module docs of `conduction::direct_tunnelling`). The case must be
-/// converged: a truncated window leaves the count undefined.
+/// Extra slabs the adaptive loop integrated beyond the base window, derived
+/// from the documented rule and the reported window (see the module docs of
+/// `conduction::direct_tunnelling`). The case must be converged: a truncated
+/// window leaves the count undefined. The count also assumes the
+/// non-negligible slabs are consecutive from the base window: the library
+/// loop stops at its first negligible slab, so a negligible slab followed by
+/// a non-negligible one would make this an undercount.
 fn extra_slabs(win: &DtWindow, base_kt: f64, reach_kt: f64) -> usize {
     assert!(!win.truncated, "adaptive window truncated; count undefined");
     if win.window_kt_used > base_kt {
@@ -125,12 +130,13 @@ fn main() {
         Parameter::assumed(m0, "kg"),
     )
     .unwrap();
-    let fixed = adaptive
-        .clone()
-        .with_quadrature(DtQuadrature::default())
-        .unwrap();
+    // One quadrature shared by the fixed mechanism, the table header and
+    // `extra_slabs`, so all three name the same base window.
+    let quadrature = DtQuadrature::default();
+    let base_kt = quadrature.window_kt;
+    let fixed = adaptive.clone().with_quadrature(quadrature).unwrap();
     println!(
-        "| case | adaptive median (ms) | fixed 40 k_B T median (ms) | ratio | window (k_B T) | extra slabs | J adaptive (A/m^2) | J fixed (A/m^2) |"
+        "| case | adaptive median (ms) | fixed {base_kt} k_B T median (ms) | ratio | window (k_B T) | extra slabs | J adaptive (A/m^2) | J fixed (A/m^2) |"
     );
     println!("|---|---|---|---|---|---|---|---|");
     for (name, layers) in [
@@ -164,7 +170,11 @@ fn main() {
         let (a, f) = (median(&mut t_adaptive), median(&mut t_fixed));
         // Reach of the adaptive rule: profile maximum above the cathode
         // Fermi level (0 on the profile scale at V > 0) + the 20 k_B T
-        // margin of the module docs.
+        // margin of the module docs. The library subtracts `source_fermi`
+        // from the same quantity; that is 0 here because `Cathode::at_side`
+        // pins the Fermi level to 0 at V > 0 and `SupplyContacts::default()`
+        // applies no shifts — so this derivation assumes default contacts
+        // and V > 0.
         let kt = BOLTZMANN.value() * T;
         let top = prof
             .segments()
@@ -172,7 +182,7 @@ fn main() {
             .map(|s| s.u_start.max(s.u_end))
             .fold(f64::NEG_INFINITY, f64::max);
         let reach_kt = top / kt + 20.0;
-        let slabs = extra_slabs(&win, 40.0, reach_kt);
+        let slabs = extra_slabs(&win, base_kt, reach_kt);
         println!(
             "| {name} | {:.3} | {:.3} | {:.2} | {} | {slabs} | {j_adaptive:.3e} | {j_fixed:.3e} |",
             a * 1e3,
