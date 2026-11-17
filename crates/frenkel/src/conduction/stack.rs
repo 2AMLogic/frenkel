@@ -1952,8 +1952,15 @@ mod tests {
         // Issue #583: the summary's guarantee is that `mechanism_windows`
         // reports the windows behind the current the solve reports. Both
         // halves derive the profile and the contacts through one helper and
-        // apply one mirror rule; this pins the agreement bit for bit, so
-        // un-sharing either half fails here instead of drifting silently.
+        // apply one mirror rule; this pins the profile half of the pair bit
+        // for bit, so un-sharing the profile fails here instead of drifting
+        // silently. The contacts half is pinned separately on a
+        // semiconductor stack (see
+        // `the_solve_and_the_report_share_the_contacts`), and the mirror
+        // rule is shared structurally but not discriminated by this test:
+        // `window_kt_used` is a doubling-quantized multiple of `w0` and
+        // `truncated` a bool, so the rounding difference the mirror rule
+        // exists to remove cannot move either.
         // The fixture mirrors `tests/conduction_dt_window.rs`: one flat
         // 20 nm layer of 4 eV barrier, mass 0.3, permittivity 10 —
         // illustrative values (`Source::Assumed`), not material data.
@@ -2012,7 +2019,9 @@ mod tests {
         assert_eq!(solve.current_density.to_bits(), expected.to_bits());
 
         // And the window the report hands back at `-V` is the one computed
-        // on the `+V` evaluation above, bit for bit.
+        // on the `+V` evaluation above, bit for bit. These two fields are
+        // quantized (see the comment at the top), so this pins the pairing
+        // but does not by itself discriminate the mirror rule.
         let reported =
             &stack.mechanism_windows(-v, &[1]).unwrap()[0].expect("direct tunnelling has a window");
         assert_eq!(
@@ -2020,5 +2029,78 @@ mod tests {
             reported.window_kt_used.to_bits()
         );
         assert_eq!(w.truncated, reported.truncated);
+    }
+
+    #[test]
+    fn the_solve_and_the_report_share_the_contacts() {
+        // The contacts half of the pair: without a semiconductor electrode
+        // `supply_contacts` returns `None` and both sides of the equality
+        // above fall back to `SupplyContacts::default()`, so a change to the
+        // contacts derivation could not move it. On this stack — a
+        // semiconductor electrode makes `current_profile_and_contacts`
+        // return real `SupplyContacts` — the solve at `+V` must be the
+        // current of the shared pair, scaled exactly as `point` and
+        // `injection` scale it. A semiconductor stack is not
+        // mirror-symmetric, so there is no mirror half here and `+V` is
+        // evaluated as-is. The fixture follows
+        // `tests/stack_conduction.rs`'s semiconductor electrode: silicon,
+        // illustrative values (`Source::Assumed`), not material data.
+        use crate::conduction::semiconductor::{Doping, DENSITY_UNIT};
+        use crate::constants::ELECTRON_MASS;
+        use crate::parameter::Source;
+
+        let q = ELEMENTARY_CHARGE.value();
+        let si = SemiconductorElectrode::new(
+            Parameter::assumed(1.12 * q, "J"),
+            Parameter::assumed(4.05 * q, "J"),
+            Doping::P,
+            Parameter::assumed(1e21, DENSITY_UNIT), // non-degenerate at 413 K: the Fermi level is >= 3 kT inside the gap
+            Parameter::assumed(11.7, "1"),
+            Parameter::assumed(1.0e16, DENSITY_UNIT),
+        )
+        .unwrap();
+        let gate = Parameter::assumed(si.work_function(413.15), "J");
+        let p = Parameter::assumed;
+        let dt =
+            DirectTunnelling::new(p(4.0 * q, "J"), p(0.3 * ELECTRON_MASS.value(), "kg")).unwrap();
+        let layers = vec![ConductionLayer::from_ev(
+            Layer::new(20e-9, 10.0),
+            4.0,
+            Source::Assumed,
+            0.3,
+            Source::Assumed,
+        )
+        .unwrap()];
+        let mechanisms: Vec<Box<dyn Conduction>> = vec![Box::new(dt)];
+        let circuit = SeriesCircuit::new(p(0.0, "ohm"), p(0.0, "S")).unwrap();
+        let stack = StackIv::new(
+            layers,
+            crate::testing::lattice_with(1e-9, 3, 20).unwrap(),
+            mechanisms,
+            413.15,
+            circuit,
+        )
+        .unwrap()
+        .with_semiconductor(si, SemiconductorSide::AtFarEnd, gate, gate)
+        .unwrap();
+        let fresh = StackState {
+            defects: &[],
+            spot: None,
+        };
+
+        let v = 2.0;
+        let (profile, contacts) = stack.current_profile_and_contacts(v).unwrap();
+        let (j, _) = stack.mechanisms[0]
+            .current_density_contacts_with_window(&profile, &[], stack.temperature, &contacts)
+            .unwrap();
+        assert!(j > 0.0, "{j}");
+        let a0 = stack.lattice.a0().value();
+        let (nx, ny, _) = stack.lattice.dims();
+        let area = a0 * a0 * f64::from(nx) * f64::from(ny);
+        // `point` sums `clean * j_clean` over the columns; a fresh state
+        // leaves every one of the `nx * ny` columns clean.
+        let expected = a0 * a0 * (f64::from(nx) * f64::from(ny) * j) / area;
+        let solve = stack.injection_by_group(&fresh, v, &[1]).unwrap();
+        assert_eq!(solve.current_density.to_bits(), expected.to_bits());
     }
 }
