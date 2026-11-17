@@ -1216,6 +1216,32 @@ impl StackIv {
         equal_electrodes && self.layers.iter().eq(self.layers.iter().rev())
     }
 
+    /// The stack-side half of the mirror shortcut that
+    /// [`Self::injection_by_group`] and [`Self::mechanism_windows`] apply: a
+    /// negative drive on a stack that is its own mirror image under the same
+    /// `groups` partition is evaluated at `-v_c` and read from the other
+    /// electrode, which makes the two signs bit-identical instead of equal
+    /// to the rounding of the profile arithmetic. Callers add the state-side
+    /// conditions they can see: `injection_by_group` also requires a
+    /// defect-free, spot-free state (defects break the symmetry), while the
+    /// defect-free report of `mechanism_windows` has no state to check.
+    fn mirror_shortcut(&self, v_c: f64, groups: &[usize]) -> bool {
+        v_c < 0.0 && self.is_mirror_symmetric() && groups.iter().eq(groups.iter().rev())
+    }
+
+    /// The `groups` partition check of [`Self::injection_by_group`] and
+    /// [`Self::mechanism_windows`]: no zero counts, and the counts add up
+    /// to the number of conduction layers.
+    fn check_groups(&self, groups: &[usize]) -> Result<(), StackError> {
+        if groups.contains(&0) || groups.iter().sum::<usize>() != self.layers.len() {
+            return Err(StackError::GroupMismatch {
+                groups: groups.iter().sum(),
+                layers: self.layers.len(),
+            });
+        }
+        Ok(())
+    }
+
     /// The profile the conduction mechanisms integrate over: [`Self::profile`]
     /// with the image-force lowering if one is set.
     fn current_profile(&self, v_c: f64) -> Result<PotentialProfile, StackError> {
@@ -1224,6 +1250,26 @@ impl StackIv {
             Some((model, pieces)) => profile.with_image_force(model, *pieces)?,
             None => profile,
         })
+    }
+
+    /// The profile and supply contacts the conduction mechanisms see at
+    /// stack voltage `v_c`: [`Self::current_profile`] plus the contacts the
+    /// cathode side selects (`hole = false`). One definition of the pair,
+    /// shared by [`Self::point`]'s solve and [`Self::mechanism_windows`]'s
+    /// report, so the reported windows are always the windows behind the
+    /// current the solve computed on the same pair.
+    fn current_profile_and_contacts(
+        &self,
+        v_c: f64,
+    ) -> Result<(PotentialProfile, SupplyContacts), StackError> {
+        let profile = self.current_profile(v_c)?;
+        let contacts = match Cathode::of(&profile) {
+            Some(c) => self
+                .supply_contacts(c.at_far_end, v_c, false)?
+                .unwrap_or_default(),
+            None => SupplyContacts::default(),
+        };
+        Ok((profile, contacts))
     }
 
     /// [`Self::injection`] aggregated over user layers. `groups[g]` is the
@@ -1245,22 +1291,12 @@ impl StackIv {
         v_c: f64,
         groups: &[usize],
     ) -> Result<GroupInjection, StackError> {
-        if groups.contains(&0) || groups.iter().sum::<usize>() != self.layers.len() {
-            return Err(StackError::GroupMismatch {
-                groups: groups.iter().sum(),
-                layers: self.layers.len(),
-            });
-        }
+        self.check_groups(groups)?;
         // A stack that is its own mirror image, with no defects, gives at
         // `-V` the result at `+V` read from the other electrode. Evaluating
         // it so makes the two signs bit-identical instead of equal to the
         // rounding of the profile arithmetic.
-        if v_c < 0.0
-            && state.defects.is_empty()
-            && state.spot.is_none()
-            && self.is_mirror_symmetric()
-            && groups.iter().eq(groups.iter().rev())
-        {
+        if self.mirror_shortcut(v_c, groups) && state.defects.is_empty() && state.spot.is_none() {
             let mut g = self.injection_by_group(state, -v_c, groups)?;
             g.v_c = v_c;
             g.field.reverse();
@@ -1316,6 +1352,13 @@ impl StackIv {
     /// and each call would cost one extra evaluation per mechanism per
     /// point.
     ///
+    /// The report is always the defect-free column: it takes no
+    /// [`StackState`], and its mirror rule has no defects/spot condition. A
+    /// [`Self::injection_by_group`] solve that ran with defects (or a spot)
+    /// at a negative voltage on a mirror-symmetric stack skips the shortcut
+    /// and evaluates at `-|V|`, while this report still mirrors to `+|V|`:
+    /// pair the two only on a fresh state, as the CLI does.
+    ///
     /// # Errors
     ///
     /// [`StackError::GroupMismatch`] for counts that do not add up, and as
@@ -1325,27 +1368,15 @@ impl StackIv {
         v_c: f64,
         groups: &[usize],
     ) -> Result<Vec<Option<DtWindow>>, StackError> {
-        if groups.contains(&0) || groups.iter().sum::<usize>() != self.layers.len() {
-            return Err(StackError::GroupMismatch {
-                groups: groups.iter().sum(),
-                layers: self.layers.len(),
-            });
-        }
+        self.check_groups(groups)?;
         // The mirror rule of `injection_by_group`, so a symmetric stack at
         // `-V` reports the windows of the `+V` evaluation it actually runs.
-        let v = if v_c < 0.0 && self.is_mirror_symmetric() && groups.iter().eq(groups.iter().rev())
-        {
+        let v = if self.mirror_shortcut(v_c, groups) {
             -v_c
         } else {
             v_c
         };
-        let profile = self.current_profile(v)?;
-        let contacts = match Cathode::of(&profile) {
-            Some(c) => self
-                .supply_contacts(c.at_far_end, v, false)?
-                .unwrap_or_default(),
-            None => SupplyContacts::default(),
-        };
+        let (profile, contacts) = self.current_profile_and_contacts(v)?;
         self.mechanisms
             .iter()
             .map(|m| {
@@ -1679,13 +1710,7 @@ impl StackIv {
         let i_columns = if self.mechanisms.is_empty() {
             0.0
         } else {
-            let profile = self.current_profile(v_c)?;
-            let contacts = match Cathode::of(&profile) {
-                Some(c) => self
-                    .supply_contacts(c.at_far_end, v_c, false)?
-                    .unwrap_or_default(),
-                None => SupplyContacts::default(),
-            };
+            let (profile, contacts) = self.current_profile_and_contacts(v_c)?;
             let j_clean = if prep.clean > 0 {
                 self.column_density(&profile, &[], &contacts)?
             } else {
@@ -1920,5 +1945,80 @@ mod tests {
         assert!(StackError::NoSpotModel.to_string().contains("spot model"));
         let e = StackError::Conduction(ConductionError::InvalidTemperature(-1.0));
         assert!(e.to_string().contains("temperature"));
+    }
+
+    #[test]
+    fn mechanism_windows_report_the_solve_clean_column() {
+        // Issue #583: the summary's guarantee is that `mechanism_windows`
+        // reports the windows behind the current the solve reports. Both
+        // halves derive the profile and the contacts through one helper and
+        // apply one mirror rule; this pins the agreement bit for bit, so
+        // un-sharing either half fails here instead of drifting silently.
+        // The fixture mirrors `tests/conduction_dt_window.rs`: one flat
+        // 20 nm layer of 4 eV barrier, mass 0.3, permittivity 10 —
+        // illustrative values (`Source::Assumed`), not material data.
+        use crate::constants::ELECTRON_MASS;
+        use crate::parameter::Source;
+
+        let p = Parameter::assumed;
+        let dt = DirectTunnelling::new(
+            p(4.0 * ELEMENTARY_CHARGE.value(), "J"),
+            p(0.3 * ELECTRON_MASS.value(), "kg"),
+        )
+        .unwrap();
+        let layers = vec![ConductionLayer::from_ev(
+            Layer::new(20e-9, 10.0),
+            4.0,
+            Source::Assumed,
+            0.3,
+            Source::Assumed,
+        )
+        .unwrap()];
+        let mechanisms: Vec<Box<dyn Conduction>> = vec![Box::new(dt)];
+        let circuit = SeriesCircuit::new(p(0.0, "ohm"), p(0.0, "S")).unwrap();
+        let stack = StackIv::new(
+            layers,
+            crate::testing::lattice_with(1e-9, 3, 20).unwrap(),
+            mechanisms,
+            300.0,
+            circuit,
+        )
+        .unwrap();
+        let fresh = StackState {
+            defects: &[],
+            spot: None,
+        };
+
+        // At `-V` on this symmetric stack both halves evaluate the mirrored
+        // `+V`: the solve through `injection_by_group`'s shortcut, the
+        // report through `mechanism_windows`'s. The mechanism current of
+        // that evaluation on the shared pair, scaled by the cell area
+        // exactly as `point` and `injection` scale it, is the solve's
+        // clean-column current density bit for bit.
+        let v = 0.1;
+        let (profile, contacts) = stack.current_profile_and_contacts(v).unwrap();
+        let (j, w) = stack.mechanisms[0]
+            .current_density_contacts_with_window(&profile, &[], stack.temperature, &contacts)
+            .unwrap();
+        assert!(j > 0.0, "{j}");
+        let w = w.expect("direct tunnelling has a window");
+        let a0 = stack.lattice.a0().value();
+        let (nx, ny, _) = stack.lattice.dims();
+        let area = a0 * a0 * f64::from(nx) * f64::from(ny);
+        // `point` sums `clean * j_clean` over the columns; a fresh state
+        // leaves every one of the `nx * ny` columns clean.
+        let expected = a0 * a0 * (f64::from(nx) * f64::from(ny) * j) / area;
+        let solve = stack.injection_by_group(&fresh, -v, &[1]).unwrap();
+        assert_eq!(solve.current_density.to_bits(), expected.to_bits());
+
+        // And the window the report hands back at `-V` is the one computed
+        // on the `+V` evaluation above, bit for bit.
+        let reported =
+            &stack.mechanism_windows(-v, &[1]).unwrap()[0].expect("direct tunnelling has a window");
+        assert_eq!(
+            w.window_kt_used.to_bits(),
+            reported.window_kt_used.to_bits()
+        );
+        assert_eq!(w.truncated, reported.truncated);
     }
 }
