@@ -33,8 +33,8 @@ const T: f64 = 300.0;
 
 fn base() -> DirectTunnelling {
     DirectTunnelling::new(
-        Parameter::new(5.0 * Q, "J", Source::Assumed, None),
-        Parameter::new(M0, "kg", Source::Assumed, None),
+        Parameter::assumed(5.0 * Q, "J"),
+        Parameter::assumed(M0, "kg"),
     )
     .unwrap()
 }
