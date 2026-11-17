@@ -14,9 +14,10 @@
 //! alone would call it converged. The rectangular second-maximum fixture
 //! (review of #522, from #521 comment 6818430284) is constructed too: a flat
 //! 4 eV barrier whose integrand falls below the cut and rises again towards
-//! the barrier top, where `T` steps to 1. The profile-maximum stop in the
-//! adaptive rule is exercised by the zero-face film at 4 V (negligible slabs
-//! all the way to the maximum).
+//! the barrier top, where `T` steps to 1. The tail bound (`T ≤ 1` above the
+//! window top closes the supply-function estimate) is what clears the
+//! adaptive window; the zero-face film at 4 V exercises a case where every
+//! slab is negligible but the bound needs the larger windows to say so.
 
 mod common;
 
@@ -165,8 +166,16 @@ fn ramp_with_falling_permittivity_is_converged_or_flagged() {
 }
 
 #[test]
-fn underflowing_window_stays_zero_and_is_flagged() {
-    // 200 nm of 3 eV barrier: T underflows over the whole 40 kT window.
+fn underflowing_first_window_is_extended_and_a_fixed_zero_stays() {
+    // Issue #521, review of 2026-11-13, criterion 2: a 200 nm / 3 eV barrier
+    // underflows over the whole 40 kT window, and the window logic this
+    // replaces kept that 0, flagged. The bound on the omitted tail is
+    // strictly positive at a positive separation, so a zero integral can
+    // never pass: the window extends over the underflowing slabs, adds the
+    // over-barrier one and returns the converged current (the review's
+    // 6.38913e-40 A/m², against 6.38911e-40 by its refined quadrature; the
+    // window stops at the first doubling past the 3 eV barrier top,
+    // 116 kT at 300 K). A fixed window keeps its exact 0, flagged.
     let layers = [ConductionLayer::from_ev(
         frenkel::fields::Layer::new(200e-9, 5.0),
         3.0,
@@ -176,8 +185,61 @@ fn underflowing_window_stays_zero_and_is_flagged() {
     )
     .unwrap()];
     let (j, w) = run(&base(), &layers, 1.0);
-    assert_eq!(j, 0.0);
-    assert!(w.truncated);
+    assert!(rel(j, 6.389131666580572e-40) < 1e-12, "{j:e} {w:?}");
+    assert!(!w.truncated, "{w:?}");
+    assert_eq!(w.window_kt_used, 160.0, "{w:?}");
+    // The same value as the code's own fixed window past the bound's
+    // clearing point: the extension past 160 kT contributes 7e-8 relative
+    // here, nothing more.
+    let (jw, ww) = run(&fixed(400.0), &layers, 1.0);
+    assert!(rel(j, jw) < 1e-6, "{j:e} vs {jw:e}");
+    assert!(!ww.truncated, "{ww:?}");
+    // The fixed default window underflows: exactly 0, flagged.
+    let (j40, w40) = run(&fixed(40.0), &layers, 1.0);
+    assert_eq!(j40, 0.0);
+    assert!(w40.truncated, "{w40:?}");
+    assert_eq!(w40.window_kt_used, 40.0);
+}
+
+#[test]
+fn adaptive_cap_exit_is_an_error_and_a_fixed_window_stays_a_value() {
+    // Issue #521, review of 2026-11-13, criterion 2: an adaptive result that
+    // reaches the cap without meeting the tail tolerance is an error the
+    // caller sees, not a zero. At 50 K a supply floor 2 eV above the source
+    // Fermi level lies beyond the cap (464 kT), so the adaptive window
+    // cannot reach the carriers: both entry points fail with the named
+    // error. The fixed 40 kT window keeps its exact 0 and is flagged.
+    let layers = rectangular_4ev();
+    let p = profile(&layers, -0.1);
+    let contacts = SupplyContacts {
+        floor: Some(2.0 * Q),
+        ..SupplyContacts::default()
+    };
+    let dt = base();
+    let plain = dt.current_density_with_contacts(&p, 50.0, &contacts);
+    assert!(
+        matches!(
+            &plain,
+            Err(frenkel::conduction::ConductionError::EnergyWindow { window_kt })
+                if (window_kt - 400.0).abs() < 1e-12
+        ),
+        "{plain:?}"
+    );
+    let report = dt.current_density_with_window(&p, 50.0, &contacts);
+    assert!(
+        matches!(
+            &report,
+            Err(frenkel::conduction::ConductionError::EnergyWindow { window_kt })
+                if (window_kt - 400.0).abs() < 1e-12
+        ),
+        "{report:?}"
+    );
+    let (j40, w40) = fixed(40.0)
+        .current_density_with_window(&p, 50.0, &contacts)
+        .unwrap();
+    assert_eq!(j40, 0.0);
+    assert!(w40.truncated, "{w40:?}");
+    assert_eq!(w40.window_kt_used, 40.0);
 }
 
 #[test]
@@ -185,9 +247,10 @@ fn fixed_window_is_not_cleared_by_one_small_slab_above_the_cut() {
     // Review of #522, finding 1: on the rectangular fixture the 40 -> 80 kT
     // slab is 2.9e-4 of the sum, but the integrand rises again towards the
     // barrier top at 4 eV (155 kT), so the fixed 40 kT result is low by a
-    // factor 1.36e29. One doubling was compared before; the check now keeps
-    // doubling (the current untouched) until the profile maximum plus margin
-    // is passed, so the flag is set.
+    // factor 1.36e29. One slab was compared before; the tail bound
+    // (T <= 1 above the window top, issue #521) is what sets the flag now:
+    // above 40 kT the supply-function bound is astronomically larger than
+    // the integral, whatever each slab does.
     let layers = rectangular_4ev();
     let p = profile(&layers, -0.1);
     let contacts = SupplyContacts::default();
@@ -203,8 +266,8 @@ fn fixed_window_is_not_cleared_by_one_small_slab_above_the_cut() {
     assert_eq!(w40.window_kt_used, 40.0);
     // 160 kT still misses most of the barrier-top maximum: flagged.
     assert!(run(&fixed(160.0), &layers, -0.1).1.truncated);
-    // 240 kT lies above the profile maximum plus margin and its slab is
-    // genuinely negligible: not flagged, value unchanged.
+    // 240 kT is past the barrier top and its tail bound is genuinely
+    // negligible against the integral: not flagged, value unchanged.
     let (j240, w240) = run(&fixed(240.0), &layers, -0.1);
     assert!(rel(j240, 1.076_057_003_450_337_2e-56) < 1e-12, "{j240}");
     assert!(!w240.truncated, "{w240:?}");

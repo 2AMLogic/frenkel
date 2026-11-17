@@ -228,6 +228,16 @@ pub enum ConductionError {
         /// Number of steps given.
         steps: usize,
     },
+    /// An adaptive energy window reached its hard cap without the omitted
+    /// tail being shown negligible (issue #521): the value the integral
+    /// would return there is a lower bound of unknown depth, not a result.
+    /// An exact window (`DirectTunnelling::with_quadrature`) never raises
+    /// this — it reports the truncation through its window flag instead.
+    EnergyWindow {
+        /// The window the integral had reached when it gave up, in units of
+        /// `k_B T` above the cathode Fermi level.
+        window_kt: f64,
+    },
 }
 
 impl fmt::Display for ConductionError {
@@ -288,6 +298,12 @@ impl fmt::Display for ConductionError {
             Self::InterfaceStepCount { interfaces, steps } => write!(
                 f,
                 "{steps} interface steps for {interfaces} internal interfaces"
+            ),
+            Self::EnergyWindow { window_kt } => write!(
+                f,
+                "the energy window reached its cap of {window_kt} k_B T with the \
+                 omitted tail not shown negligible: the value would be a lower \
+                 bound, not a result (give an explicit window to accept it)"
             ),
         }
     }
