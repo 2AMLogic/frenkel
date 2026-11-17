@@ -78,7 +78,12 @@
 //!   (without touching the current) until a slab above the tolerance
 //!   appears or the window passes the profile maximum plus 20 `k_B T`, so
 //!   one small slab above the cut never clears the flag (review of #522).
-//!   A truncated current is a lower bound, not a result. The anode band
+//!   A truncated current is a lower bound, not a result: the flag bounds
+//!   the omitted tail of the energy integral only, not the quadrature
+//!   inside the window. Through
+//!   [`Conduction::current_density_contacts_with_window`] the same report
+//!   reaches a caller that sums mechanisms, and so the `[stack_mc]`
+//!   summary of the CLI (`crates/frenkel-cli`). The anode band
 //!   bottom lies `q|V|` below the cathode's, so every window energy
 //!   propagates in the anode.
 //! - **Semiconductor cathode.** [`DirectTunnelling::current_density_with_floor`]
@@ -145,7 +150,8 @@
 use crate::conduction::injection::Cathode;
 use crate::conduction::wkb;
 use crate::conduction::{
-    positive_parameter, softplus, ColumnDefect, Conduction, ConductionError, PotentialProfile,
+    check_defects, check_temperature, positive_parameter, softplus, ColumnDefect, Conduction,
+    ConductionError, PotentialProfile,
 };
 use crate::constants;
 use crate::numerics::GaussLegendre;
@@ -182,7 +188,11 @@ pub struct DtWindow {
     /// slab above it or did not pass the profile maximum plus margin (the
     /// check keeps doubling without extending the current, so one small
     /// slab above the cut never clears the flag). The current is then a
-    /// lower bound, not a result.
+    /// lower bound, not a result. The flag bounds the omitted tail of the
+    /// energy integral only: a clear flag says the tail above the window is
+    /// negligible, not that the quadrature inside the window has converged
+    /// (that is [`DtQuadrature`]'s business, tested in
+    /// `tests/conduction_pre_breakdown.rs`).
     pub truncated: bool,
 }
 
@@ -699,6 +709,29 @@ impl Conduction for DirectTunnelling {
         contacts: &SupplyContacts,
     ) -> Result<f64, ConductionError> {
         self.current_density_with_contacts(profile, temperature, contacts)
+    }
+
+    /// The Tsu–Esaki current density with its energy-window report (issue
+    /// #521): the current is the value
+    /// [`Conduction::current_density_contacts`] returns, the window the one
+    /// [`DirectTunnelling::current_density_with_window`] reports (a fixed
+    /// window is checked here, not extended). Defects are ignored, as
+    /// everywhere in this mechanism.
+    fn current_density_contacts_with_window(
+        &self,
+        profile: &PotentialProfile,
+        defects: &[ColumnDefect],
+        temperature: f64,
+        contacts: &SupplyContacts,
+    ) -> Result<(f64, Option<DtWindow>), ConductionError> {
+        check_temperature(temperature)?;
+        check_defects(profile, defects)?;
+        let (j, w) = self.current_density_with_window(profile, temperature, contacts)?;
+        if j.is_finite() {
+            Ok((j, Some(w)))
+        } else {
+            Err(ConductionError::NonFiniteResult)
+        }
     }
 }
 

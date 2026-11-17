@@ -1253,6 +1253,29 @@ pub trait Conduction: Sync {
         }
     }
 
+    /// [`Conduction::current_density_contacts`] together with the
+    /// energy-window report of [`DirectTunnelling`] (issue #521): the window
+    /// the mechanism integrated over, in the [`DtWindow`] of
+    /// `DirectTunnelling::current_density_with_window`, and whether the
+    /// omitted part of the integral was not shown negligible. The current is
+    /// the same value [`Conduction::current_density_contacts`] returns. The
+    /// default reports no window: only [`DirectTunnelling`] integrates over
+    /// an energy window.
+    ///
+    /// # Errors
+    ///
+    /// As [`Conduction::current_density_contacts`].
+    fn current_density_contacts_with_window(
+        &self,
+        profile: &PotentialProfile,
+        defects: &[ColumnDefect],
+        temperature: f64,
+        contacts: &SupplyContacts,
+    ) -> Result<(f64, Option<DtWindow>), ConductionError> {
+        let j = self.current_density_contacts(profile, defects, temperature, contacts)?;
+        Ok((j, None))
+    }
+
     /// [`Conduction::current_density`] with a supply floor, see
     /// [`Conduction::current_density_checked_floored`]. `None` is
     /// bit-identical to [`Conduction::current_density`].
