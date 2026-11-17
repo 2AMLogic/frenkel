@@ -12,8 +12,8 @@ use frenkel::conduction::stack::{
     Drive, GroupInjection, SeriesCircuit, Spot, SpotModel, StackIv, StackState,
 };
 use frenkel::conduction::{
-    Conduction, ConductionLayer, DirectTunnelling, ElectrodeOffsets, GradedLayer, Grading,
-    ImageForce, Lowering, PooleFrenkel, TrapAssistedTunnelling,
+    Conduction, ConductionLayer, DirectTunnelling, DtQuadrature, DtWindow, ElectrodeOffsets,
+    GradedLayer, Grading, ImageForce, Lowering, PooleFrenkel, TrapAssistedTunnelling,
 };
 use frenkel::fields::{self, Layer};
 use frenkel::growth::{classify, GrowthLaw, Regime, RegimeCriteria, SpotHeating, ValidityLimits};
@@ -55,8 +55,8 @@ use crate::output::{
     EnsembleSummary, IntegratorSummary, InterfaceField, LowTailSummary, Origin, PercolationSummary,
     Quantile, ReadOut, ReadOutPoint, Report, ReportedParameter, SampleTable, ScheduleSummary,
     SegmentFailureSummary, StackConductionSummary, StackLayerConduction, StackMcSummary,
-    StackSummary, Summary, UncertainInputSummary, UncertaintySummary, WarningSummary,
-    WeibullSummary,
+    StackMechanismWindow, StackSummary, Summary, UncertainInputSummary, UncertaintySummary,
+    WarningSummary, WeibullSummary,
 };
 
 /// A user number as a library parameter. The library `Source` has no user
@@ -1159,7 +1159,7 @@ fn solve_stack_conduction(
     voltage: f64,
     temperature: f64,
     reported: &mut Vec<ReportedParameter>,
-) -> Result<GroupInjection, CliError> {
+) -> Result<(GroupInjection, Vec<Option<DtWindow>>), CliError> {
     let invalid = |what: &str, e: &dyn std::fmt::Display| {
         CliError::Invalid(format!("[stack_mc.conduction] {what}: {e}"))
     };
@@ -1269,13 +1269,26 @@ fn solve_stack_conduction(
             )
         };
         let built: Box<dyn Conduction> = match mech.kind.as_str() {
-            "direct_tunnelling" => Box::new(
-                DirectTunnelling::new(
+            "direct_tunnelling" => {
+                let dt = DirectTunnelling::new(
                     get("fermi_energy", "J", mech.fermi_energy)?,
                     get("transverse_mass", "kg", mech.transverse_mass)?,
                 )
-                .map_err(|e| invalid(&base, &e))?,
-            ),
+                .map_err(|e| invalid(&base, &e))?;
+                // A `window_kt` in the input makes the window exact
+                // (`with_quadrature`, issue #521); without one the window
+                // adapts. Finite and positive: checked by `Input::parse`.
+                let dt = match mech.window_kt {
+                    Some(n) => dt
+                        .with_quadrature(DtQuadrature {
+                            window_kt: n.value,
+                            ..DtQuadrature::default()
+                        })
+                        .map_err(|e| invalid(&base, &e))?,
+                    None => dt,
+                };
+                Box::new(dt)
+            }
             "poole_frenkel" => {
                 let lowering = match mech.lowering.as_deref() {
                     Some("schottky") => Lowering::Schottky,
@@ -1340,8 +1353,16 @@ fn solve_stack_conduction(
         defects: &[],
         spot: None,
     };
-    iv.injection_by_group(&fresh, voltage, &groups)
-        .map_err(|e| CliError::Run(format!("[stack_mc.conduction]: {e}")))
+    let injection = iv
+        .injection_by_group(&fresh, voltage, &groups)
+        .map_err(|e| CliError::Run(format!("[stack_mc.conduction]: {e}")))?;
+    // The energy-window report of each mechanism behind that current
+    // (issue #521): the summary carries it so a truncated current cannot be
+    // read as a result.
+    let windows = iv
+        .mechanism_windows(voltage, &groups)
+        .map_err(|e| CliError::Run(format!("[stack_mc.conduction]: {e}")))?;
+    Ok((injection, windows))
 }
 
 /// Runs `[stack_mc]`.
@@ -1409,9 +1430,23 @@ fn run_stack_mc(r: &RateLawSection, m: &StackMcSection) -> Result<StackMcOutput,
     .map_err(|e| stack_error(&e))?;
     let (stack, solve) = match &m.conduction {
         Some(c) => {
-            let solve = solve_stack_conduction(c, m, &layers, voltage, temperature, &mut reported)?;
+            let (solve, windows) =
+                solve_stack_conduction(c, m, &layers, voltage, temperature, &mut reported)?;
+            for (j, w) in windows
+                .iter()
+                .enumerate()
+                .filter_map(|(j, w)| w.as_ref().map(|w| (j, w)))
+                .filter(|(_, w)| w.truncated)
+            {
+                eprintln!(
+                    "warning: [stack_mc.conduction] mechanism {j} (kind = \"{}\") integrated to \
+                     {} k_B T above the cathode Fermi level with the part above it not shown \
+                     negligible; its current is a lower bound, not a result",
+                    c.mechanisms[j].kind, w.window_kt_used
+                );
+            }
             let stack = stack.with_conduction(&solve).map_err(|e| stack_error(&e))?;
-            (stack, Some(solve))
+            (stack, Some((solve, windows)))
         }
         None => (stack, None),
     };
@@ -1462,7 +1497,7 @@ fn run_stack_mc(r: &RateLawSection, m: &StackMcSection) -> Result<StackMcOutput,
             Column::Count(results.iter().map(|r| r.layer_results[i].defects).collect()),
         ));
     }
-    let conduction = solve.map(|solve| {
+    let conduction = solve.map(|(solve, windows)| {
         let mut times: Vec<f64> = results.iter().filter_map(|r| r.t_bd).collect();
         times.sort_by(f64::total_cmp);
         let failing_layer = fractions
@@ -1498,6 +1533,21 @@ fn run_stack_mc(r: &RateLawSection, m: &StackMcSection) -> Result<StackMcOutput,
                 )
             })
             .collect();
+        let mechanism_windows: std::collections::BTreeMap<String, StackMechanismWindow> = windows
+            .into_iter()
+            .enumerate()
+            .filter_map(|(j, w)| {
+                w.map(|w| {
+                    (
+                        format!("mechanism_{j}"),
+                        StackMechanismWindow {
+                            window_kt_used: w.window_kt_used,
+                            truncated: w.truncated,
+                        },
+                    )
+                })
+            })
+            .collect();
         StackConductionSummary {
             current_density: solve.current_density,
             injected_flux: solve.flux,
@@ -1505,6 +1555,7 @@ fn run_stack_mc(r: &RateLawSection, m: &StackMcSection) -> Result<StackMcOutput,
             median_t_bd: times.get(times.len() / 2).copied(),
             failing_layer,
             layers: layer_conduction,
+            mechanism_windows,
             not_in_effect: not_in_effect(&ConductionModels::STACK_MC),
         }
     });

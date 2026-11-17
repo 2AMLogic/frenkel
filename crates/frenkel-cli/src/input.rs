@@ -799,6 +799,12 @@ pub struct MechanismInput {
     pub fermi_energy: Option<Number>,
     /// Direct tunnelling: transverse mass (kg).
     pub transverse_mass: Option<Number>,
+    /// Direct tunnelling: energy-window cut-off, in `k_B T` above the
+    /// cathode Fermi level. Given: the window is exact, the integral stops
+    /// there and the summary reports whether the part above it was shown
+    /// negligible. Absent: the window extends (adapts) until the omitted
+    /// part is negligible. Finite and positive.
+    pub window_kt: Option<Number>,
     /// Poole-Frenkel and trap-assisted: trap depth (J).
     pub trap_depth: Option<Number>,
     /// Poole-Frenkel: optical relative permittivity (dimensionless).
@@ -1894,7 +1900,7 @@ fn validate_mechanism(path: &str, m: &MechanismInput) -> Result<(), CliError> {
     let (needed, allowed): (&[&str], &[&str]) = match m.kind.as_str() {
         "direct_tunnelling" => (
             &["fermi_energy", "transverse_mass"],
-            &["fermi_energy", "transverse_mass"],
+            &["fermi_energy", "transverse_mass", "window_kt"],
         ),
         "poole_frenkel" => (
             &["trap_depth", "optical_permittivity", "mobility_dos"],
@@ -1919,6 +1925,7 @@ fn validate_mechanism(path: &str, m: &MechanismInput) -> Result<(), CliError> {
     let given = [
         ("fermi_energy", m.fermi_energy),
         ("transverse_mass", m.transverse_mass),
+        ("window_kt", m.window_kt),
         ("trap_depth", m.trap_depth),
         ("optical_permittivity", m.optical_permittivity),
         ("mobility_dos", m.mobility_dos),
@@ -1940,6 +1947,15 @@ fn validate_mechanism(path: &str, m: &MechanismInput) -> Result<(), CliError> {
             }
             (Some(n), _, _) => check_number(&format!("{path}.{key}"), n)?,
             (None, _, false) => {}
+        }
+    }
+    // `check_number` already refused a non-finite value; only a
+    // `direct_tunnelling` entry can still be here with `window_kt` given.
+    if let Some(n) = m.window_kt {
+        if n.value <= 0.0 {
+            return Err(CliError::Invalid(format!(
+                "`{path}.window_kt` must be finite and positive"
+            )));
         }
     }
     match (m.lowering.as_deref(), m.kind.as_str()) {

@@ -564,6 +564,18 @@ pub struct StackMcSummary {
     pub conduction: Option<StackConductionSummary>,
 }
 
+/// One `direct_tunnelling` mechanism's energy-window report (issue #521).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StackMechanismWindow {
+    /// Window top the mechanism integrated to, in `k_B T` above the cathode
+    /// Fermi level.
+    pub window_kt_used: f64,
+    /// `true` when the part of the energy integral above the window was not
+    /// shown negligible: the reported current is a lower bound, not a
+    /// result.
+    pub truncated: bool,
+}
+
 /// What the conduction solve of `[stack_mc.conduction]` gave the laws, at
 /// the signed `stack_mc.voltage`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -587,6 +599,14 @@ pub struct StackConductionSummary {
     /// Per layer, as `layer_0`, `layer_1`, ... (a map, so each value is one
     /// column of a sweep's table).
     pub layers: std::collections::BTreeMap<String, StackLayerConduction>,
+    /// Per `direct_tunnelling` mechanism, as `mechanism_0`, `mechanism_1`,
+    /// ... in `[stack_mc.conduction].mechanisms` order (a map, so each value
+    /// is one column of a sweep's table): the energy window the mechanism
+    /// integrated over and whether the current it reported is a truncated
+    /// lower bound (issue #521). Absent when no mechanism is
+    /// `direct_tunnelling`.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub mechanism_windows: std::collections::BTreeMap<String, StackMechanismWindow>,
     /// Physics the run does not include, by name, derived from the models
     /// the run used. A model the run used is never listed; the yield above
     /// 3.5 eV is one of them, reported per layer as `yield_branch`.

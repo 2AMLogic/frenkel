@@ -303,7 +303,7 @@ a sweep over voltage and sign is an ordinary sweep.
 
 | Key | Type / unit | Meaning |
 |---|---|---|
-| `[stack_mc.conduction].mechanisms` | array of tables, at least one | `kind = "direct_tunnelling"` (`fermi_energy` J, `transverse_mass` kg), `"poole_frenkel"` (`trap_depth` J, `optical_permittivity` 1, `mobility_dos` 1/(V m s), `lowering` = `coulomb_centre` (default) or `schottky`) or `"trap_assisted_tunnelling"` (`trap_depth` J, `attempt_frequency` 1/s; its cell size is the stack's `a0`). Not Fowler-Nordheim (`conduction/stack.rs`, "Which mechanisms"). |
+| `[stack_mc.conduction].mechanisms` | array of tables, at least one | `kind = "direct_tunnelling"` (`fermi_energy` J, `transverse_mass` kg, optional `window_kt` in `k_B T`: given, the energy window is exact and the summary reports whether the part above it was shown negligible; absent, the window extends until it is — issue #521), `"poole_frenkel"` (`trap_depth` J, `optical_permittivity` 1, `mobility_dos` 1/(V m s), `lowering` = `coulomb_centre` (default) or `schottky`) or `"trap_assisted_tunnelling"` (`trap_depth` J, `attempt_frequency` 1/s; its cell size is the stack's `a0`). Not Fowler-Nordheim (`conduction/stack.rs`, "Which mechanisms"). |
 | `[stack_mc.conduction].electrodes` | `[origin, far]`, eV, default `[0, 0]` | Barrier shift of the electrode at `voltage` and of the grounded one (`ElectrodeOffsets`). |
 | `[stack_mc.conduction].image_force` | `{ optical_permittivity, pieces }` | Image-force lowering of the barrier the mechanisms see (`ImageForce`); `pieces` (default 120, the order of the library's convergence tests, a numerical setting) is the piecewise-linear resolution. Absent: off. |
 | `layers[i].barrier_offset` (eV), `.mass_ratio` (of `m0`) | numbers | The layer's conduction input; each is needed, uniform here or graded below. |
@@ -337,7 +337,12 @@ yield_branch, out_of_range_count, out_of_range}` (`yield_branch` is
 `power_law` or `tabulated_high_energy`, the branch of the hydrogen-release
 yield at the layer's delivered energy, and is absent for a law with one form;
 the out-of-range entries are the drive quantities outside the layer's law's
-validated range) and `not_in_effect`, the physics the run does not include,
+validated range), `mechanism_windows.mechanism_<j>.{window_kt_used,
+truncated}` for each `direct_tunnelling` mechanism (the energy window it
+integrated to, in `k_B T` above the cathode Fermi level, and whether the part
+above it was not shown negligible — a set flag makes that mechanism's share
+of the current a lower bound, not a result, and prints a warning line;
+issue #521) and `not_in_effect`, the physics the run does not include,
 derived from the models the run used (so a model that reaches `[stack_mc]`
 leaves the list without an edit to it). Today it holds
 `graded_film_as_one_percolating_film`, `non_ballistic_delivery`,
