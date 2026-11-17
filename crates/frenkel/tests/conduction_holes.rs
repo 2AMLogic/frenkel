@@ -695,7 +695,7 @@ fn a_semiconductor_hole_destination_follows_the_contact_bias() {
 }
 
 #[test]
-fn the_supply_floor_is_inert_for_a_metal_and_zero_above_the_window() {
+fn the_supply_floor_is_inert_for_a_metal_and_converges_above_the_window() {
     let layers = equal_inputs();
     let prof = profile(&layers, 3.0);
     let d = dt();
@@ -712,14 +712,16 @@ fn the_supply_floor_is_inert_for_a_metal_and_zero_above_the_window() {
         .current_density_with_floor(&prof, T, Some(-5.0 * Q))
         .unwrap();
     assert_eq!(at_bottom.to_bits(), base.to_bits());
-    // A floor inside the window removes current; above the window it is 0.
+    // A floor inside the window removes current; above the window top the
+    // adaptive window re-anchors above the floor, so the supply above the
+    // band edge remains: not a silent zero (review of #522), and never
+    // more than the unfloored result.
     let mid = d.current_density_with_floor(&prof, T, Some(0.0)).unwrap();
     assert!(mid > 0.0 && mid < base);
-    assert_eq!(
-        d.current_density_with_floor(&prof, T, Some(2.0 * Q))
-            .unwrap(),
-        0.0
-    );
+    let above = d
+        .current_density_with_floor(&prof, T, Some(2.0 * Q))
+        .unwrap();
+    assert!(above > 0.0 && above < mid, "{above}");
 }
 
 #[test]
@@ -739,4 +741,87 @@ fn invalid_valence_inputs_are_rejected() {
         .with_valence_band(p(4.5 * Q, "kg"), p(M0, "kg"))
         .is_err());
     assert!(base.hole_offset().is_none() && base.hole_mass().is_none());
+}
+
+/// The wide-gap p-type contact of the review of #522: illustrative inputs
+/// (`Source::Assumed`), not a material.
+fn wide_gap_p() -> SemiconductorElectrode {
+    SemiconductorElectrode::new(
+        p(5.0 * Q, "J"),
+        p(4.05 * Q, "J"),
+        Doping::P,
+        p(1e23, DENSITY_UNIT),
+        p(11.7, "1"),
+        p(1e16, DENSITY_UNIT),
+    )
+    .unwrap()
+}
+
+#[test]
+fn semiconductor_source_above_the_window_top_converges_through_the_stack() {
+    // Review of #522, stack-level criterion: a metal 0.1 eV below the
+    // semiconductor work function gives the flat-band voltage −0.1 V; there
+    // the surface potential and the layer voltage are zero and the hole
+    // band edge (2.0833 eV, 80.6 kT at 300 K) sits above the initial
+    // window top. The adaptive default through `StackIv` used to return a
+    // silent 0 here; the re-anchored window converges to the current of the
+    // review's independent WKB integral from the band edge (6.769e-57
+    // A/m²), and the injected flux is abs(J)/q.
+    let edge = wide_gap_p().fermi_above_valence_band(T);
+    assert!(rel(edge, 2.0833 * Q) < 1e-4, "edge {} eV", edge / Q);
+    let metal = p(wide_gap_p().work_function(T) - 0.1 * Q, "J");
+    let hole_layer = ConductionLayer::from_ev(
+        Layer::new(20e-9, 3.9),
+        4.0,
+        Source::Assumed,
+        0.3,
+        Source::Assumed,
+    )
+    .unwrap()
+    // Quoted for the metal reference: after the work-function adjustment
+    // the hole barrier is 4 eV.
+    .with_valence_band_ev(4.1, Source::Assumed, 0.3, Source::Assumed)
+    .unwrap();
+    let circuit = SeriesCircuit::new(p(0.0, "ohm"), p(0.0, "S")).unwrap();
+    let stack = |tunnel: DirectTunnelling| {
+        StackIv::new(
+            vec![hole_layer],
+            lattice(2, 20),
+            vec![Box::new(dt())],
+            T,
+            circuit,
+        )
+        .unwrap()
+        .with_semiconductor(wide_gap_p(), SemiconductorSide::AtFarEnd, metal, metal)
+        .unwrap()
+        .with_holes(tunnel)
+    };
+    let s = stack(dt());
+    let jh = s.hole_current_density(-0.1).unwrap();
+    assert!(rel(jh.abs(), 6.769e-57) < 1e-2, "{jh:e}");
+    // The reported current is the same value through `injection`, whose
+    // hole flux is abs(J_h)/q.
+    let state = StackState {
+        defects: &[],
+        spot: None,
+    };
+    let inj = s.injection(&state, -0.1).unwrap();
+    assert!(
+        rel(inj.hole_flux, jh.abs() / Q) < 1e-12,
+        "{:e}",
+        inj.hole_flux
+    );
+    // A fixed 160 kT window on the same construction reproduces the
+    // review's library row (order 8, 20 meV panels).
+    let fixed_160 = dt()
+        .with_quadrature(frenkel::conduction::DtQuadrature {
+            window_kt: 160.0,
+            ..frenkel::conduction::DtQuadrature::default()
+        })
+        .unwrap();
+    let j160 = stack(fixed_160).hole_current_density(-0.1).unwrap();
+    assert!(
+        rel(j160.abs(), 6.725_782_405_340_594e-57) < 1e-12,
+        "{j160:e}"
+    );
 }
