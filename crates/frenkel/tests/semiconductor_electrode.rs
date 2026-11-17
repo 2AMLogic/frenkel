@@ -579,7 +579,8 @@ fn a_semiconductor_electron_source_follows_the_contact_chemical_potential() {
 fn the_electron_floor_is_inert_for_none_and_for_a_metal_source() {
     // `None` through the trait is bit-for-bit the unfloored result; a floor
     // at or below the bottom of the Fermi sea has no effect; one above the
-    // window gives exactly 0.0. A non-supply mechanism ignores the floor.
+    // window empties it, and the adaptive window re-bases above the floor
+    // (issue #521 review). A non-supply mechanism ignores the floor.
     let d = DirectTunnelling::new(p(5.0 * Q, "J"), p(M0, "kg")).unwrap();
     let prof = common::profile(&[layer()], 2.0);
     let plain = d.current_density(&prof, &[], T).unwrap();
@@ -589,5 +590,6 @@ fn the_electron_floor_is_inert_for_none_and_for_a_metal_source() {
     assert_eq!(floored(Some(-5.0 * Q)).to_bits(), plain.to_bits());
     assert_eq!(floored(Some(-6.0 * Q)).to_bits(), plain.to_bits());
     assert!(floored(Some(0.0)) < plain);
-    assert_eq!(floored(Some(2.0 * Q)), 0.0);
+    let above = floored(Some(2.0 * Q));
+    assert!(above > 0.0 && above < floored(Some(0.0)), "above {above:e}");
 }
