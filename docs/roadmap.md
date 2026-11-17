@@ -77,8 +77,11 @@ tracker wins.
   equal-size excess is worth another issue. Item 4 of #190 (one release run of
   the ignored `dbm_stats` report tests) no longer waits on this run: the
   `radial-resolve` block is the output of a real release-build ensemble.
-- **Wall-time cost of the adaptive direct-tunnelling window** (#524), once
-  PR #522 lands.
+- **Wall-time cost of the adaptive direct-tunnelling window** (#524, measured
+  in PR #581): the adaptive window costs about 1.4x the pre-#522
+  single-window integral on both converged fixtures, with 2 extra slabs each
+  — negligible for the Monte Carlo / sweep callers
+  (`crates/frenkel/examples/m4_direct_tunnelling_window_cost.rs`).
 - **Tagged release** (#318): PR #326 is approved and conflicts with `main`;
   after a rebase the workflow builds CLI binaries and Python wheels on a `v*`
   tag. The operator cuts the tag.
