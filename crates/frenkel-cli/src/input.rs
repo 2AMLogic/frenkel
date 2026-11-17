@@ -1957,6 +1957,14 @@ fn validate_mechanism(path: &str, m: &MechanismInput) -> Result<(), CliError> {
                 "`{path}.window_kt` must be finite and positive"
             )));
         }
+        // A cut-off is a numerical choice, not a measured quantity, so it
+        // has no meaningful uncertainty; refusing beats accepting and
+        // dropping it (issue #584).
+        if n.uncertainty.is_some() {
+            return Err(CliError::Invalid(format!(
+                "`{path}.window_kt` takes a bare number: a cut-off has no meaningful uncertainty"
+            )));
+        }
     }
     match (m.lowering.as_deref(), m.kind.as_str()) {
         (None, _) => Ok(()),

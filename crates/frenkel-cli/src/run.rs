@@ -56,7 +56,7 @@ use crate::output::{
     Quantile, ReadOut, ReadOutPoint, Report, ReportedParameter, SampleTable, ScheduleSummary,
     SegmentFailureSummary, StackConductionSummary, StackLayerConduction, StackMcSummary,
     StackMechanismWindow, StackSummary, Summary, UncertainInputSummary, UncertaintySummary,
-    WarningSummary, WeibullSummary,
+    WarningSummary, WeibullSummary, WindowProvenance,
 };
 
 /// A user number as a library parameter. The library `Source` has no user
@@ -1149,6 +1149,11 @@ type StackMcOutput = (
     Vec<(Cow<'static, str>, Column)>,
 );
 
+/// Each mechanism's energy-window report paired with where its window came
+/// from (`None` for a mechanism without an energy window), in mechanism
+/// order (issues #521, #584).
+type MechanismWindows = Vec<Option<(DtWindow, WindowProvenance)>>;
+
 /// The conduction solve of `[stack_mc.conduction]` at the signed `voltage`:
 /// one call of `StackIv::injection_by_group`, whose flux, energies, fields
 /// and current density feed the laws and the Monte Carlo.
@@ -1159,7 +1164,7 @@ fn solve_stack_conduction(
     voltage: f64,
     temperature: f64,
     reported: &mut Vec<ReportedParameter>,
-) -> Result<(GroupInjection, Vec<Option<DtWindow>>), CliError> {
+) -> Result<(GroupInjection, MechanismWindows), CliError> {
     let invalid = |what: &str, e: &dyn std::fmt::Display| {
         CliError::Invalid(format!("[stack_mc.conduction] {what}: {e}"))
     };
@@ -1358,10 +1363,28 @@ fn solve_stack_conduction(
         .map_err(|e| CliError::Run(format!("[stack_mc.conduction]: {e}")))?;
     // The energy-window report of each mechanism behind that current
     // (issue #521): the summary carries it so a truncated current cannot be
-    // read as a result.
+    // read as a result. Paired with where each window came from (issue
+    // #584): a mechanism with a report is `direct_tunnelling`, the only
+    // kind that takes `window_kt` (validation refuses it on the others), so
+    // its window was `given` when the key was present and `adaptive`
+    // otherwise.
     let windows = iv
         .mechanism_windows(voltage, &groups)
         .map_err(|e| CliError::Run(format!("[stack_mc.conduction]: {e}")))?;
+    let windows = windows
+        .into_iter()
+        .zip(c.mechanisms.iter())
+        .map(|(w, mech)| {
+            w.map(|w| {
+                let provenance = if mech.window_kt.is_some() {
+                    WindowProvenance::Given
+                } else {
+                    WindowProvenance::Adaptive
+                };
+                (w, provenance)
+            })
+        })
+        .collect::<Vec<_>>();
     Ok((injection, windows))
 }
 
@@ -1435,7 +1458,7 @@ fn run_stack_mc(r: &RateLawSection, m: &StackMcSection) -> Result<StackMcOutput,
             for (j, w) in windows
                 .iter()
                 .enumerate()
-                .filter_map(|(j, w)| w.as_ref().map(|w| (j, w)))
+                .filter_map(|(j, w)| w.as_ref().map(|(w, _)| (j, w)))
                 .filter(|(_, w)| w.truncated)
             {
                 eprintln!(
@@ -1537,12 +1560,13 @@ fn run_stack_mc(r: &RateLawSection, m: &StackMcSection) -> Result<StackMcOutput,
             .into_iter()
             .enumerate()
             .filter_map(|(j, w)| {
-                w.map(|w| {
+                w.map(|(w, provenance)| {
                     (
                         format!("mechanism_{j}"),
                         StackMechanismWindow {
                             window_kt_used: w.window_kt_used,
                             truncated: w.truncated,
+                            provenance,
                         },
                     )
                 })

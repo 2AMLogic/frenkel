@@ -5,6 +5,19 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Window provenance in the stack report (#584, M6): `summary.json`'s
+  `stack_mc.conduction.mechanism_windows.mechanism_<j>` now carries
+  `provenance`, `given` when a `window_kt` on the mechanism pinned the
+  energy window and `adaptive` when the window extended until it converged,
+  so a pinned run and an adaptive one that stop at the same `window_kt_used`
+  are distinguishable from the summary alone. An inline `uncertainty` on
+  `window_kt` is refused at validation naming the key (a cut-off is a
+  numerical choice with no uncertainty to propagate; before, it was accepted
+  and silently dropped). `docs/design/m6-cli.md`; tests
+  `crates/frenkel-cli/tests/conduction_window.rs`.
+
 ### Fixed
 
 - Hole source near zero bias (#520, M4): with a semiconductor electrode and a non-zero flat-band voltage, `StackIv::hole_current_density` and `Injection::hole_flux` now take the source of the holes from the sign of `V`, and the supply separation from the contacts, instead of from the sign of the profile's drive parameter `V - psi_s` (new `DirectTunnelling::current_density_from_side`). The two signs differ for `0 < |V| < |V_fb|`, where the hole current was a silent `0.0`: for a 4 nm film with a gate 0.1 eV above the silicon's work function (`V_fb = +0.1 V`, silicon at `z = L`) it is 1.8106052523176476e-12 A/m^2 at `V = -0.01 V`, and 1.1519864750984463e-11 A/m^2 at the voltage where the drive parameter is exactly zero (`V = -0.06463430140846008 V`), checked to 1e-6 and 1e-4 relative against the library's own common-reference ideal-reservoir construction (after Gehring 2003 sections 3.3.1 and 3.4.1 [abstract]). `Injection::hole_layer_energy` now measures the hole energy on the profile's own scale as the signed separation of the electrodes' Fermi levels clipped at zero (`max(q(psi_s - V), 0)` for a metal receiver at the origin), so it is continuous through that voltage, where the previous head applied the contact shifts on one side of it only and jumped the reference by `q psi_s`. It is a profile-reference proxy, not a validated mean arrival energy. `docs/design/m4-conduction.md` sections 15 and 16; `docs/validation/polarity-stack-data.md`.

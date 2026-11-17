@@ -564,6 +564,21 @@ pub struct StackMcSummary {
     pub conduction: Option<StackConductionSummary>,
 }
 
+/// Whether a mechanism's energy window was pinned by the input or found by
+/// the adaptive integrator (issue #584): a pinned run and an adaptive run
+/// can land on the same [`StackMechanismWindow::window_kt_used`], and the
+/// report states which happened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowProvenance {
+    /// A `window_kt` was given on the mechanism in the input; the window
+    /// top is exactly that value.
+    Given,
+    /// No `window_kt` was given; the window extended until the part above
+    /// it was shown negligible.
+    Adaptive,
+}
+
 /// One `direct_tunnelling` mechanism's energy-window report (issue #521).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StackMechanismWindow {
@@ -574,6 +589,9 @@ pub struct StackMechanismWindow {
     /// shown negligible: the reported current is a lower bound, not a
     /// result.
     pub truncated: bool,
+    /// Whether [`Self::window_kt_used`] was pinned by a `window_kt` in the
+    /// input or found adaptively (issue #584).
+    pub provenance: WindowProvenance,
 }
 
 /// What the conduction solve of `[stack_mc.conduction]` gave the laws, at
