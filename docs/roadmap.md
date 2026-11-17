@@ -11,9 +11,143 @@ filed as issues titled with the milestone tag (`M1: …`). This page is the
 tracker: when a milestone's done-when holds, mark it done here in the PR
 that completes it.
 
+## Status as of 2026-11-14
+
+frenkel is a clean-room Rust engine for simulating dielectric breakdown.
+Status as of 2026-11-14, `main` @ `50a4958`. This section is the short
+reading; the milestone sections below keep the full record and are not
+rewritten here.
+
+### Where it stands
+
+- **M0 and M8 are done; M1–M7 and M9–M11 are partly done**, each with a named
+  open clause (table below). Three crates: `frenkel` (library), `frenkel-cli`
+  (`run`, `sweep`, `validate`) and `frenkel-py` (`frenkel.run`,
+  `frenkel.sweep`, `frenkel.validate`; #281, #370, #552).
+- **Landed since the 2026-11-08 audit and not yet in the milestone text
+  below**: the hydrogen-release yield over the full energy range with a
+  per-layer branch report (#473, #475,
+  [`reports/m2-hydrogen-release-high-energy.md`](reports/m2-hydrogen-release-high-energy.md));
+  a non-ballistic energy-loss length (#476); hole conduction (#470), signed
+  potential steps at internal interfaces (#471) and a semiconductor electrode
+  with band-correct carrier supply (#472, #474, #510–#520); a graded film or
+  stack on one lattice (#468, PR #489); the polarity comparison against read
+  stack data ([`validation/polarity-stack-data.md`](validation/polarity-stack-data.md)),
+  whose corrected-bias column and finding 1 are regenerated at the corrected
+  sign (#539, PR #542); the built-in field stated as the uncharged solve at
+  −V_fb (#538, PR #540); and a CI check that refuses a new inline
+  `Source::Assumed` constructor call (#541, PR #545).
+  Of these, only #538 and #539 are missing from the Unreleased section of
+  `CHANGELOG.md`; both are documentation and sign corrections, and are
+  recorded in their own issues and pull requests. Everything else in the list
+  above is in Unreleased.
+- **Cross-engine proposals answered** in
+  [`design/shared-blocks.md`](design/shared-blocks.md) (#532), and the
+  `Parameter::assumed` consolidation finished (#536, PR #537).
+- **What limits progress is reading, not code.** Most open clauses wait on a
+  paper nobody could fetch (#289) or on a run larger than a shared worker
+  (#317; #196's run has since been made on the Spot batch fleet, and its
+  result closed the question against the criterion rather than for it). The
+  code-only queue has emptied: **Now** is empty as of this pull request, and
+  what remains is in **Next**.
+
+### Now
+
+Nothing. Both items this table carried have closed issues: #196 has reported
+(see **Next** below), and #552 is closed as completed, though its pull request
+#561 is still open and awaiting merge. The next code-only item gets a row here
+when its issue is filed.
+
+Keeping the table current: the PR that closes a Now item drops its row in
+that same PR. If an item's closing PR has already merged without dropping its
+row, the next PR that edits this page drops any row whose issue is closed; no
+separate issue is filed for it. An empty table is a legitimate state and means
+what it says — it is not a sign the page is stale. The issue tracker is the
+authoritative list of open work, so where it and this table disagree, the
+tracker wins.
+
+### Next
+
+- **M7's negative result is recorded** (#196, 2026-11-14): the 1300-run
+  ensemble gives `D_inf = 1.740 ± 0.008`, which **excludes** 1.712 at the
+  criterion's bound and supports the full-window effective 1.752
+  (`reports/m7-dbm-statistics.md` section 3.3). The dimension criterion of
+  #188 does not hold, so M7 is **not** marked done; what is left of M7 is to
+  close #64 against that written result and to decide whether the unexplained
+  equal-size excess is worth another issue. Item 4 of #190 (one release run of
+  the ignored `dbm_stats` report tests) no longer waits on this run: the
+  `radial-resolve` block is the output of a real release-build ensemble.
+- **Wall-time cost of the adaptive direct-tunnelling window** (#524), once
+  PR #522 lands.
+- **Tagged release** (#318): PR #326 is approved and conflicts with `main`;
+  after a rebase the workflow builds CLI binaries and Python wheels on a `v*`
+  tag. The operator cuts the tag.
+- **M10 clause (a) tuning**, only after the measurement study of #317
+  (slope with an error bar and `perf` counters on a dedicated instance, no
+  change to `src/`) says where the 0.07 to 0.10 gap comes from.
+- **Bring the M2, M4 and M8 milestone text below up to the list above.** #539
+  has settled what the polarity comparison shows — the flat-band convention
+  explains the direction and not the magnitude (finding 1 of
+  [`validation/polarity-stack-data.md`](validation/polarity-stack-data.md)) —
+  so this is now an ordinary documentation pass with nothing left to wait on.
+- **Streaming quantiles in the CLI output** for runs too large to keep every
+  sample. The sketch is in (`stats::streaming_quantile`), so nothing is left to
+  wait on; what remains is carrying it through to the CLI output.
+
+### Later
+
+- **Calibrated `λ_ref` on measured data (M11 clause c, #343).** First: which
+  read dataset lists per-device breakdown times? None in
+  `docs/data-provenance.md` does.
+- **Leakage and trends in magnitude (M4 #360, M5).** First: a read measured
+  I–V curve for SiO2 and one high-k film, and a gate-oxide measurement at
+  several compliance currents.
+- **Trapped-charge feedback on the field (M3, M9).** First: can geode-fem
+  reuse a factorization across solves (upstream gap 3 of
+  [`design/m3-fields.md`](design/m3-fields.md))?
+- **A transfer-matrix direct-tunnelling channel.** First: do the stacks that
+  matter have a well? WKB is wrong by a factor 3.4e3 at a double-barrier
+  resonance, and `design/m4-conduction.md` §9 question 5 records the rest of
+  the range too — prefactor-level below 3 nm and above the barrier — so a well
+  is the case that needs the channel.
+- **Dielectric between neighbouring conductors (#359, #372, #374).** First: a
+  read paper with an equation number for the square-root-of-E law and for the
+  impact-damage law.
+- **The heat solve, re-argued.** First: does the next geode-fem pin export a
+  conduction assembly? `design/shared-blocks.md` section B names the check owed
+  at that pin bump.
+- **Going public under MIT, and registry publishing.** First: an operator
+  decision; #318 keeps a release to a tagged GitHub release until then.
+
+### Blocked and waiting
+
+- **Papers (#289).** Full texts the agents cannot fetch hold M1 (Suñé 2001),
+  M2's 1/E `t_BD` constant (Chen, Holland and Hu 1985), M5 magnitude (Linder
+  2000, Lombardo 2005), M9 clause (c) (Rosenbaum 1993, Nafría 1996), #343,
+  #360 and #372. A person supplies the PDF; PDFs never enter the repo.
+- **Operator decisions.** Close or keep the delivered trackers #342 and #344
+  (#345 is still blocked on #344, whose children are all closed); remove, wire
+  in or keep the unused lumped-spot transient (#534).
+- **PR #522 (for #521)** is held on unresolved maintainer findings: the
+  truncation flag reads clear on two truncated cases, and the new default
+  window shifts an existing study. Someone must say whether the fixes belong in
+  this PR or a follow-up.
+- **PR #465** (long CI jobs on other runners) is held.
+- **Compute larger than a shared worker:** #317 is ruled (2026-11-09) and
+  not yet drawn; its labels are in a contradictory state.
+
+### Not planned
+
+- Restating M10 clause (a) as a per-defect time: not accepted (2026-11-08).
+  The swap-table defect order: declined (#317).
+- crates.io or PyPI publishing before the repository is public (#318).
+- Reference data computed by a closed or copyleft simulator, ever
+  (`CONTRIBUTING.md`).
+- Trapped-charge feedback is out of scope for now (#285).
+
 ## Status at a glance
 
-Audited against main on 2026-11-08, after the first M6–M11 slices. "Partly" means the code is in place
+Audited against main on 2026-11-08, after the first M6–M11 slices; the M6, M7 and M10 rows were corrected on 2026-11-14 (Python sweep binding landed, #196 run and reported, #317 ruled, clause (d) named). "Partly" means the code is in place
 and a named clause of the done-when is still open; the status line under
 each milestone says which.
 
@@ -25,11 +159,11 @@ each milestone says which.
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (waits on geode-fem) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
 | M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
-| M6 Interfaces and release | partly | CLI v1 in (#211, #216), with the M8/M9 sections (#241); sweep driver with manifests, resume and replay (#364); Python bindings in (#281; wheels not yet); the validation report carries the M8–M11 rows; release workflow open (#318) |
-| M7 DBM growth | partly | Fractal dimension not discriminated (#196, operator compute budget) |
+| M6 Interfaces and release | partly | CLI v1 in (#211, #216), with the M8/M9 sections (#241); sweep driver with manifests, resume and replay (#364); Python bindings in (#281, sweep #370; `frenkel.validate` in #552; wheels not yet); the validation report carries the M8–M11 rows; the user guide is in ([`usage.md`](usage.md), #554); release workflow open (#318, PR #326 approved and held) |
+| M7 DBM growth | partly | Fractal dimension **discriminated and the criterion fails**: `D_inf = 1.740 ± 0.008` at 1300 runs excludes 1.712 and supports 1.752 (#196, report section 3.3); the equal-size excess is unexplained |
 | M8 Stacks and materials | **done** | Clauses (a) (#212), (b) (#283) and (c) (#240, qualitative) hold |
 | M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); clause (c) open by operator ruling until Rosenbaum 1993 and Nafría 1996 are read (#289); recovery alone shortens lifetime and bipolar is shorter under McPherson 2023 Eq. (11) as printed (#259); stress schedules gain repeats, per-segment temperature and failure by segment (#341, `docs/design/m9-schedule.md`) |
-| M10 Scale and performance | partly | Baseline measured (#214); operator ruling 2026-11-08 keeps clause (a) at 1.00 ± 0.05, the proposed restatement is not accepted, follow-up #317; sparse neighbour prefetch landed in the library for lattices of 4e6 cells or more (#334, `branches` dependency): whole-sample slope 1e5 to 4.7e7 cells 1.123 and 1.145 against 1.180 and 1.196 before, no size slower, clause (a) still open; state-dependent per-cell hazards O(K) per event by default; composition–rejection over static temperature bins decided (`docs/design/m10-events.md`, #238) and built as an opt-in (#243): within 20 % of its 1e3 cost to 1e6 cells, 1.8–2.0× at 1e7; memory 2–3× estimate (#239) |
+| M10 Scale and performance | partly | Baseline measured (#214); operator ruling 2026-11-08 keeps clause (a) at 1.00 ± 0.05, the proposed restatement is not accepted, follow-up #317; sparse neighbour prefetch landed in the library for lattices of 4e6 cells or more (#334, `branches` dependency): whole-sample slope 1e5 to 4.7e7 cells 1.123 and 1.145 against 1.180 and 1.196 before, no size slower, clause (a) still open; state-dependent per-cell hazards O(K) per event by default; composition–rejection over static temperature bins decided (`docs/design/m10-events.md`, #238) and built as an opt-in (#243): within 20 % of its 1e3 cost to 1e6 cells, 1.8–2.0× at 1e7; memory 2–3× estimate (#239); clause (d), streaming quantiles, not built; ruling 2026-11-09 on #317: measure on a dedicated instance before more tuning |
 | M11 Calibration and inference | partly | Clause (a) holds on cells with ≥ 30 failures (#215); small-sample shortfall (#237); clause (b) met on synthetic data (#236); calibration (c) open, first slice on synthetic data (#261); parameter uncertainty of the low-tail result in, reported apart from the sampling interval (#404, [`reports/m11-parameter-uncertainty.md`](reports/m11-parameter-uncertainty.md)) |
 
 **Order.** M6 starts now on the modules that are stable (M1, M2, M4) and
@@ -229,8 +363,8 @@ frenkel as a tool others can run.
 - A sweep driver in the CLI (#364: `frenkel-cli sweep`): a grid of runs with
   a manifest of inputs, seeds, hashes and timings, resume, replay and a
   collected table; the Python half is #370.
-- Python bindings (#281: `crates/frenkel-py`, `frenkel.run`; wheels and
-  publishing follow).
+- Python bindings (#281: `crates/frenkel-py`, `frenkel.run`; `frenkel.sweep`
+  is #370 and `frenkel.validate` #552; wheels and publishing follow).
 - A validation suite against published measured data, each dataset with a
   provenance row, plus oracle comparisons that commit summary metrics only.
 - User documentation and a release workflow (releases are cut by the
@@ -252,7 +386,16 @@ one without bumping it.
 and writes JSON and CSV, bit-identical to the library on 1, 2 and 8
 threads ([`design/m6-cli.md`](design/m6-cli.md)), with the M8 stack Monte
 Carlo and M9 pulsed stress sections (#241, closed). Python bindings are in
-(#281; wheels and publishing not yet). Open: the release workflow (#318).
+(#281; wheels and publishing not yet): `frenkel.run`, `frenkel.sweep` (#370)
+and `frenkel.validate` (#552), which returns the report below as
+`{"text", "failed"}` byte-identical to the command line's for the same build,
+so the milestone's report is reachable without the binary. The user
+documentation is in ([`usage.md`](usage.md), #554): building from source
+with the pinned toolchain, `run`, `sweep` and `validate` with a runnable
+command each, a table of every input under `examples/` with the milestone
+it demonstrates and the Python bindings, kept in step with that directory
+by `crates/frenkel-cli/tests/usage_guide.rs`. Open: the release workflow
+(#318).
 `frenkel-cli validate` writes one Markdown or JSON validation report at a
 CI-sized budget (`frenkel::validation_report`): the M1 column-model bounds,
 the M2 rate-law comparison, the M3 edge localisation, the M4 quantum point
@@ -315,27 +458,40 @@ is not compared with it directly. Instead:
   section 3.1). The asymptotic dimension is the quantity "the published
   fractal dimension" names.
 
-**Result.** `D_inf = 1.723 ± 0.046` is consistent with 1.712 within its
-uncertainty. That uncertainty is too large to tell 1.712 from 1.752, so
-**agreement is not demonstrated**. The value also depends on fixing `x` at
-DLA's 0.33; with `x` free it is undetermined. The effective dimension 1.752
-stands 0.04 above the matched off-lattice expectation 1.713, a 4-standard-error
-excess at equal size. It is real and specific to the lattice model at these
-sizes; the fit window, the rim and the lattice anisotropy are not its cause,
-and the gap itself is unexplained. **M7 stays open pending #196.**
+**Result.** At 64 runs `D_inf = 1.723 ± 0.046` was consistent with 1.712, but
+too imprecise to tell 1.712 from 1.752, so agreement was not demonstrated.
+The 1300-run ensemble of #196 settles it: `D_inf = 1.740 ± 0.008`
+(report section 3.3). That is 0.028 from 1.712 against a bound of 0.017, so
+**1.712 is excluded**, and 0.012 from the full-window effective 1.752 ± 0.010
+against a bound of 0.026, so **1.752 is supported**. The **dimension criterion
+fails, at a resolved error** — a result, not a missing measurement. The value
+still depends on fixing `x` at DLA's 0.33; with `x` free it stays undetermined
+even at 1300 runs. The effective dimension at equal size stands about 0.04
+above the matched off-lattice expectation 1.713, and that excess survives the
+twentyfold ensemble: the fit window, the rim and the lattice anisotropy are not
+its cause, and the gap itself is still unexplained. **M7 stays open on that
+negative result, not on a missing run.**
 
-**Limit of the check.** At 64 runs the extrapolation cannot tell 1.712
-from 1.752, so it shows consistency, not agreement to the reference's
-precision. A test that could tell them apart needs about 20 times the
-runs. #192 did the cheap steps: no read square-lattice source gives `D` at
-these sizes, and a bond-counting growth weight screened on 32 runs of 100
-cells does not move the model towards DLA (report section 3.2). The 20-fold
-run needs an operator-approved compute budget and is #196; M7 waits on it.
+**Limit of the check.** The 20-fold run has been made (#196, 2026-11-14), so
+the limit is no longer the error. What the check shows is an **effective**
+`D_inf` of this lattice model, extrapolated from 25-to-1000-cell sub-windows at
+a correction exponent fixed to DLA's 0.33; it is not a measurement of the
+asymptotic dimension of lattice DBM, and it does not contradict the
+reference's own off-lattice measurement. #192 had already closed the cheap
+alternatives: no read square-lattice source gives `D` at these sizes, and a
+bond-counting growth weight screened on 32 runs of 100 cells does not move the
+model towards DLA (report section 3.2). What remains open is **why** the
+lattice model sits above DLA at these sizes, which this run measures and does
+not explain. Two distinct excesses are quoted above, both real: the
+extrapolated `D_inf` − `D_DLA` = 1.740 − 1.712 = 0.028, and the equal-size
+**effective** dimension's excess of about 0.04 over the matched off-lattice
+expectation 1.713.
 
-**Status (issue #188): open.** The three-conductor sweep meets its
-criterion. The dimension criterion is restated but not shown to hold, so M7
-stays open until #196 resolves it. The floating third conductor runs
-since #365 (below).
+**Status (issue #188): open, with the dimension clause resolved against the
+criterion.** The three-conductor sweep meets its criterion. The dimension
+criterion is restated, measured at a resolved error by #196, and **does not
+hold** (`D_inf = 1.740 ± 0.008` excludes 1.712), so M7 stays open on that
+result. The floating third conductor runs since #365 (below).
 
 **Status (issue #355): three-conductor landing.** The three-conductor clause
 now has landing statistics on the DBM model with a third conductor at a fixed
@@ -349,7 +505,7 @@ the geometries swept, and the leading-order estimate of the design note
 too flat). A film/surrounding permittivity contrast is not expressible (one
 stencil). The floating third conductor (issue #365) runs
 through the same sweep, with the zero-net-charge constraint added to
-`numerics::stencil` (`solve_floating`); the percolation model is #368. M7 itself stays open (#196).
+`numerics::stencil` (`solve_floating`); the percolation model is #368. M7 itself stays open on the dimension result of #196 (report section 3.3).
 
 ## M8 — Gate stacks and materials
 
@@ -524,7 +680,7 @@ Running at the design size, with determinism kept.
 - The faster per-sample solve deferred in `m2-kinetics.md` §5.4
   (incremental Γ or a Newton step).
 - Streaming Weibull quantiles for runs too large to keep every sample
-  (Karnin, Lang and Liberty 2016, open; Dunning 2021, open).
+  (Karnin, Lang and Liberty 2016, [read], open; Dunning 2021, open).
 
 **Done when:** (a) a full occupation sweep scales near-linearly from 1e5
 to 5e7 cells (log–log slope 1.00 ± 0.05) and its peak memory stays within
@@ -567,7 +723,22 @@ from 1e3 to 1e6 cells, within `log K` and within 20 % of its cost at
 times the 1e3 cost with the operation count flat, so the 20 % clause
 fails there on memory latency, most of it the detector's
 ([`reports/m10-baseline.md`](reports/m10-baseline.md), "Binned
-selection"; another host). It is not the default. Peak memory
+selection"; another host). It is not the default. Clause (d) holds
+(#551): `stats::streaming_quantile` is the deterministic compactor hierarchy
+of Karnin, Lang and Liberty 2016 ([read]; the scheme of its section 1.2,
+which it attributes to Manku, Rajagopalan and Lindsay), whose worst-case
+rank error `n (⌊log₂(n/k)⌋ + 1) / k` holds for every stream rather than with
+probability 1 − δ, which is why the paper's own randomized hierarchy
+(Theorem 1) was not built — clause (d) asserts a bound, and a probabilistic
+one cannot be asserted. At capacity `k` = 1024 on 1e6 Weibull draws the
+sketch retains 3136 `f64`s in 11 levels, its realised bound is 8976 ranks
+(0.90 % of `n`, against the 9766 the closed form allows), and the largest
+rank error measured against an exact sort through `compliance::quantile` at
+eleven probability levels is 953 ranks for a rank query and 1014 for a
+quantile query. Answers are bit-identical on 1, 2 and 8 threads when the
+shard count is a caller constant; the guarantee is on rank, not value, so
+the value difference is reported and not asserted (0.2 % at the median,
+44 % at `p` = 1, where the sample maximum is not retained). Peak memory
 is 2 to 3 times the design note's estimate (#239). Nothing is optimised
 yet.
 
@@ -751,10 +922,19 @@ entry can become [read].
   networks," *J. Chem. Phys.* 128, 205101 (2008). doi:10.1063/1.2919546.
 - Z. Karnin, K. Lang and E. Liberty, "Optimal quantile approximation in
   streams," FOCS 2016, 71. doi:10.1109/FOCS.2016.17. Open
-  (arXiv 1603.05346).
+  (arXiv 1603.05346). [read] (issue #551), arXiv v2 of 5 Apr 2016: section
+  1.2 (the deterministic compactor scheme it attributes to Manku,
+  Rajagopalan and Lindsay, and its `n log(n/k)/k` rank error), section 2
+  (the compactor, and the claim that one compaction of a weight-`w`
+  compactor moves any rank by at most `w`), and Theorems 1 to 6 with
+  Eqs. (3) and (4). The PDF is not in the tree. The implementation takes the
+  deterministic scheme and its bound, not the randomized hierarchy of
+  Theorem 1, whose `εn` holds only with probability 1 − δ.
 - T. Dunning, "The t-digest: efficient estimates of distributions,"
   *Software Impacts* 7, 100049 (2021). doi:10.1016/j.simpa.2020.100049.
-  Open.
+  Open. Not read. Issue #551 read Karnin, Lang and Liberty first, found the
+  stated bound M10 clause (d) needs, and stopped there, so nothing here is
+  a claim about t-digest's accuracy guarantee either way.
 - J. F. Lawless, *Statistical Models and Methods for Lifetime Data*, 2nd
   ed., Wiley (2002). doi:10.1002/9781118033005.
 - M. C. Kennedy and A. O'Hagan, "Bayesian calibration of computer models,"

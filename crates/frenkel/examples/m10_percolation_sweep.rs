@@ -26,6 +26,27 @@
 //! cargo run --release --example m10_percolation_sweep -- breakdown LATERAL LAYERS SAMPLES
 //! ```
 //!
+//! `defects`, `part` and `chain` (issue #317, operator ruling of 2026-11-10)
+//! serve the per-part counter study. `perf stat` counts a whole process, so
+//! `breakdown` — setup plus seven parts in one process — cannot attribute a
+//! counter to a part. `part` runs one part alone in its process and gates the
+//! counters to it through `perf stat --control=fifo:... --delay=-1`, whose
+//! FIFOs it reads from `PERF_CTL_FIFO` and `PERF_ACK_FIFO`; with those unset it
+//! simply times the part and reports `gated=no`. `chain` counts the union-find
+//! `find` hops per defect (mean, p99 and the whole histogram) on both node
+//! maps. `defects` prints the per-sample defect counts so that `part` and
+//! `chain` need not run a full sample before measuring; the parts that reach
+//! breakdown assert the count they were handed.
+//!
+//! ```text
+//! cargo run --release --example m10_percolation_sweep -- defects LATERAL LAYERS SAMPLES
+//! cargo run --release --example m10_percolation_sweep -- part LATERAL LAYERS SAMPLES PART [DEFECTS_CSV]
+//! cargo run --release --example m10_percolation_sweep -- chain LATERAL LAYERS SAMPLES [DEFECTS_CSV]
+//! ```
+//!
+//! `PART` is `order`, `add`, `nb`, `hash-lookup`, `hash-full`, `dense-lookup`
+//! or `dense-full`. See `docs/reports/m10-baseline.md`.
+//!
 //! `variants` (issue #317) times bench-local alternatives (interleaved
 //! `parent`/`size`, a union-find indexed by cell with no node map, in row-major,
 //! 4x4x4-tiled, 8x8x8-tiled and Morton layouts, software prefetch (of the
@@ -35,16 +56,6 @@
 //!
 //! ```text
 //! cargo run --release --example m10_percolation_sweep -- variants LATERAL LAYERS SAMPLES [D1,D2,D3]
-//! ```
-//!
-//! `sparse` (issue #317, second pass) keeps the library's sparse detector (a
-//! cell -> node map that grows with the defects) on a bench-local
-//! open-addressing map, and prefetches the map buckets of later defects and
-//! their neighbours, and then the union-find entries of those neighbours,
-//! along the known defect order. It asserts the library's breakdown defect.
-//!
-//! ```text
-//! cargo run --release --example m10_percolation_sweep -- sparse LATERAL LAYERS SAMPLES [D1,D2,D3]
 //! ```
 //!
 //! `landed` (issue #334) times the two detector paths that
@@ -69,8 +80,10 @@
 //! `(seed, run, 0)` with a seed derived from `L`, so no two sizes share a stream.
 
 use std::collections::HashMap;
+use std::fs::{File, OpenOptions};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::hint::black_box;
+use std::io::{BufRead, BufReader, Write};
 use std::time::Instant;
 
 use frenkel::lattice::{Lattice, NeighbourRule};
@@ -214,11 +227,13 @@ fn replay<N: NodeStore>(
     mut node: N,
     order: &[u32],
     uf: bool,
+    gate: &mut PerfGate,
 ) -> (f64, bool) {
     let mut parent: Vec<u32> = vec![0, 1];
     let mut size: Vec<u32> = vec![1, 1];
     let mut broken = false;
     let mut sink = 0u32;
+    gate.enable();
     let t = Instant::now();
     for &cell in order {
         let id = u32::try_from(parent.len()).expect("ids");
@@ -245,7 +260,9 @@ fn replay<N: NodeStore>(
         }
     }
     black_box(sink);
-    (t.elapsed().as_secs_f64(), broken)
+    let secs = t.elapsed().as_secs_f64();
+    gate.disable();
+    (secs, broken)
 }
 
 fn breakdown(args: &[String]) {
@@ -291,11 +308,12 @@ fn breakdown(args: &[String]) {
         // 4/5: hash node map, lookups only / full; 6/7: dense, lookups only / full
         let hash = || HashNodes(HashMap::default());
         let dense = || DenseNodes(vec![u32::MAX; cells as usize]);
-        sum[4] += replay(&l, rule, hash(), &order, false).0;
-        let (t5, b5) = replay(&l, rule, hash(), &order, true);
+        let off = &mut PerfGate::off();
+        sum[4] += replay(&l, rule, hash(), &order, false, off).0;
+        let (t5, b5) = replay(&l, rule, hash(), &order, true, off);
         sum[5] += t5;
-        sum[6] += replay(&l, rule, dense(), &order, false).0;
-        let (t7, b7) = replay(&l, rule, dense(), &order, true);
+        sum[6] += replay(&l, rule, dense(), &order, false, off).0;
+        let (t7, b7) = replay(&l, rule, dense(), &order, true, off);
         sum[7] += t7;
         assert!(b5 && b7, "replay must reach breakdown");
     }
@@ -314,6 +332,475 @@ fn breakdown(args: &[String]) {
         per(sum[6]),
         per(sum[7]),
     );
+}
+
+// ---------------------------------------------------------------------------
+// Issue #317, operator ruling of 2026-11-10: per-part counters, and the
+// union-find chain length. Both live here and not in `src/`: the ruling is a
+// measurement, and nothing under `crates/*/src` changes for it.
+// ---------------------------------------------------------------------------
+
+/// A `perf stat --control=fifo:<ctl>,<ack> --delay=-1` gate.
+///
+/// `perf stat` counts a whole process, so a `breakdown` run that does its
+/// setup and then seven parts in one process cannot attribute a counter to one
+/// part. With the driver's FIFOs named in `PERF_CTL_FIFO` and `PERF_ACK_FIFO`
+/// the measured region turns the counters on and off itself, and the setup
+/// around it (the defect order, and `run_sample` when the defect counts are not
+/// supplied) is not counted. Each FIFO is opened read-write, which never blocks
+/// on a FIFO, so a driver that failed to start `perf` cannot wedge the run; with
+/// the variables unset the gate does nothing and the caller reports `gated=no`.
+struct PerfGate {
+    ctl: Option<File>,
+    ack: Option<BufReader<File>>,
+}
+
+impl PerfGate {
+    fn from_env() -> Self {
+        let open = |var: &str| {
+            let path = std::env::var(var).ok()?;
+            match OpenOptions::new().read(true).write(true).open(&path) {
+                Ok(f) => Some(f),
+                Err(e) => {
+                    eprintln!("perf gate: {var}={path} not usable: {e}");
+                    None
+                }
+            }
+        };
+        let ctl = open("PERF_CTL_FIFO");
+        let ack = open("PERF_ACK_FIFO").map(BufReader::new);
+        PerfGate { ctl, ack }
+    }
+
+    /// A gate that is never armed, for the callers that are not under `perf`.
+    fn off() -> Self {
+        PerfGate {
+            ctl: None,
+            ack: None,
+        }
+    }
+
+    fn gated(&self) -> bool {
+        self.ctl.is_some()
+    }
+
+    /// Send one command and wait for `perf`'s `ack`, so counting is already on
+    /// (or already off) by the time this returns.
+    fn send(&mut self, cmd: &str) {
+        let Some(ctl) = self.ctl.as_mut() else {
+            return;
+        };
+        if let Err(e) = writeln!(ctl, "{cmd}").and_then(|()| ctl.flush()) {
+            eprintln!("perf gate: could not send {cmd}: {e}");
+            return;
+        }
+        if let Some(ack) = self.ack.as_mut() {
+            let mut line = String::new();
+            match ack.read_line(&mut line) {
+                Ok(0) => eprintln!("perf gate: ack fifo closed on {cmd}"),
+                Ok(_) => {}
+                Err(e) => eprintln!("perf gate: no ack for {cmd}: {e}"),
+            }
+        }
+    }
+
+    fn enable(&mut self) {
+        self.send("enable");
+    }
+
+    fn disable(&mut self) {
+        self.send("disable");
+    }
+}
+
+/// Defects at breakdown for each of `samples` samples of one lattice.
+///
+/// `run_sample` is deterministic in `(seed, sample)`, so the driver reads these
+/// once per size and passes them to `part` and `chain`, which then do not pay
+/// for a full sample before measuring their own part. The parts that reach
+/// breakdown themselves (`add`, `hash-full`, `dense-full`, and `chain`) assert
+/// the count they were given, so a stale number fails the run rather than
+/// quietly shortening the order.
+fn defect_counts(args: &[String]) {
+    let lateral: u32 = args[0].parse().expect("lateral");
+    let layers: u32 = args[1].parse().expect("layers");
+    let samples: u32 = args[2].parse().expect("samples");
+    let l = lattice(lateral, layers).expect("lattice");
+    let counts: Vec<String> = (0..samples)
+        .map(|s| {
+            run_sample(&l, NeighbourRule::Face, 1, s)
+                .defects
+                .to_string()
+        })
+        .collect();
+    println!("{}", counts.join(","));
+}
+
+/// Per-sample defect counts, from the driver's CSV when it supplied one.
+fn resolve_defects(l: &Lattice, samples: u32, csv: Option<&String>) -> Vec<u32> {
+    match csv {
+        Some(c) => {
+            let v: Vec<u32> = c
+                .split(',')
+                .map(|x| x.trim().parse().expect("defect count"))
+                .collect();
+            assert_eq!(
+                v.len(),
+                samples as usize,
+                "one defect count per sample is needed"
+            );
+            v
+        }
+        None => (0..samples)
+            .map(|s| run_sample(l, NeighbourRule::Face, 1, s).defects)
+            .collect(),
+    }
+}
+
+/// One part of the `breakdown` split, alone in its process, with the counters
+/// gated to the part (issue #317, operator ruling of 2026-11-10, item 1).
+///
+/// The parts are the columns of the report's "Percolation cost per defect, by
+/// part" table, so a counter here is comparable with the timing there:
+///
+/// | part | what is measured |
+/// |---|---|
+/// | `order` | the `DefectOrder` draws alone |
+/// | `add` | the library `Detector::add` over the stored order |
+/// | `nb` | neighbour enumeration alone, no node map and no union-find |
+/// | `hash-lookup` / `hash-full` | bench-local detector on the hash node map, lookups only / with the union-find |
+/// | `dense-lookup` / `dense-full` | the same on a dense node map |
+///
+/// Allocation of the node map and of the detector happens outside the gate,
+/// exactly as it happens outside `breakdown`'s timers.
+fn part(args: &[String]) {
+    let lateral: u32 = args[0].parse().expect("lateral");
+    let layers: u32 = args[1].parse().expect("layers");
+    let samples: u32 = args[2].parse().expect("samples");
+    let which = args[3].as_str();
+    let rule = NeighbourRule::Face;
+    let l = lattice(lateral, layers).expect("lattice");
+    let cells = l.cell_count();
+    let counts = resolve_defects(&l, samples, args.get(4));
+    let mut gate = PerfGate::from_env();
+    let mut secs = 0.0f64;
+    let mut defects = 0u64;
+    // Samples whose defect count the part itself confirmed by reaching breakdown.
+    let mut verified = 0u32;
+
+    for (s, &full) in (0..samples).zip(counts.iter()) {
+        defects += u64::from(full);
+        let mut order = Vec::with_capacity(full as usize);
+        order.extend(DefectOrder::new(1, s, cells).take(full as usize));
+        assert_eq!(
+            order.len(),
+            full as usize,
+            "the order is shorter than the defect count"
+        );
+        match which {
+            // Control: the setup runs, the gated region is empty. Under a
+            // working gate its counts are the gate's own overhead (near zero);
+            // with no gate they are the setup cost, which is then the
+            // subtrahend that recovers a part from its whole-process counts.
+            "none" => {
+                gate.enable();
+                gate.disable();
+            }
+            "order" => {
+                let mut buf = Vec::with_capacity(full as usize);
+                gate.enable();
+                let t = Instant::now();
+                buf.extend(DefectOrder::new(1, s, cells).take(full as usize));
+                secs += t.elapsed().as_secs_f64();
+                gate.disable();
+                assert_eq!(buf, order, "the draws must be reproducible");
+            }
+            "add" => {
+                let mut d = Detector::new(l, rule);
+                gate.enable();
+                let t = Instant::now();
+                for &c in &order {
+                    d.add(c);
+                }
+                secs += t.elapsed().as_secs_f64();
+                gate.disable();
+                assert!(
+                    d.is_broken_down() && d.defect_count() == full,
+                    "the supplied defect count does not reach breakdown"
+                );
+                verified += 1;
+            }
+            "nb" => {
+                gate.enable();
+                let t = Instant::now();
+                let mut acc = 0u32;
+                for &c in &order {
+                    for nb in l.neighbours(c, rule) {
+                        acc ^= nb;
+                    }
+                    acc ^= u32::from(l.touches_top(c)) ^ u32::from(l.touches_bottom(c));
+                }
+                black_box(acc);
+                secs += t.elapsed().as_secs_f64();
+                gate.disable();
+            }
+            "hash-lookup" | "hash-full" => {
+                let uf = which.ends_with("full");
+                let node = HashNodes(HashMap::default());
+                let (t, broken) = replay(&l, rule, node, &order, uf, &mut gate);
+                secs += t;
+                if uf {
+                    assert!(broken, "the replay must reach breakdown");
+                    verified += 1;
+                }
+            }
+            "dense-lookup" | "dense-full" => {
+                let uf = which.ends_with("full");
+                let node = DenseNodes(vec![u32::MAX; cells as usize]);
+                let (t, broken) = replay(&l, rule, node, &order, uf, &mut gate);
+                secs += t;
+                if uf {
+                    assert!(broken, "the replay must reach breakdown");
+                    verified += 1;
+                }
+            }
+            _ => {
+                eprintln!(
+                    "unknown part {which}: none | order | add | nb | \
+                     hash-lookup | hash-full | dense-lookup | dense-full"
+                );
+                return;
+            }
+        }
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    let per = secs / defects as f64 * 1e6;
+    let rss = peak_rss_mib().map_or("n/a".to_string(), |m| format!("{m:.0}"));
+    println!(
+        "part={which} size={lateral}x{lateral}x{layers} cells={cells} samples={samples} \
+         defects={defects} secs={secs:.4} us_per_defect={per:.4} rss_mib={rss} gated={} \
+         verified={verified}",
+        if gate.gated() { "yes" } else { "no" }
+    );
+}
+
+/// Histograms of the union-find `find` hops (issue #317, operator ruling of
+/// 2026-11-10, item 2).
+#[derive(Default)]
+struct ChainStats {
+    /// `h[v]` = defects whose insertion walked `v` parent hops in total.
+    per_defect: Vec<u64>,
+    /// `h[v]` = `find` calls that walked `v` parent hops.
+    per_find: Vec<u64>,
+    finds: u64,
+    steps: u64,
+    broken: bool,
+}
+
+fn bump(h: &mut Vec<u64>, v: usize) {
+    if v >= h.len() {
+        h.resize(v + 1, 0);
+    }
+    h[v] += 1;
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn hist_mean(h: &[u64], total: u64) -> f64 {
+    if total == 0 {
+        return 0.0;
+    }
+    let sum: u64 = h
+        .iter()
+        .enumerate()
+        .map(|(v, &c)| u64::try_from(v).expect("bucket") * c)
+        .sum();
+    sum as f64 / total as f64
+}
+
+/// Nearest-rank `q`-quantile of a histogram indexed by its value.
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+fn hist_quantile(h: &[u64], total: u64, q: f64) -> usize {
+    if total == 0 {
+        return 0;
+    }
+    let want = (((total as f64) * q).ceil() as u64).max(1);
+    let mut acc = 0u64;
+    for (v, &c) in h.iter().enumerate() {
+        acc += c;
+        if acc >= want {
+            return v;
+        }
+    }
+    h.len().saturating_sub(1)
+}
+
+/// `uf_find`'s loop, returning the hops it walked as well as the root. The
+/// hops, the path-halving writes and their order are `uf_find`'s exactly, so
+/// counting them does not change the structure being measured.
+fn uf_find_hops(parent: &mut [u32], mut x: u32) -> (u32, usize) {
+    let mut hops = 0usize;
+    while parent[x as usize] != x {
+        let g = parent[parent[x as usize] as usize];
+        parent[x as usize] = g;
+        x = g;
+        hops += 1;
+    }
+    (x, hops)
+}
+
+fn find_counted(parent: &mut [u32], x: u32, st: &mut ChainStats, acc: &mut usize) -> u32 {
+    let (root, hops) = uf_find_hops(parent, x);
+    st.finds += 1;
+    st.steps += hops as u64;
+    bump(&mut st.per_find, hops);
+    *acc += hops;
+    root
+}
+
+fn union_counted(
+    parent: &mut [u32],
+    size: &mut [u32],
+    a: u32,
+    b: u32,
+    st: &mut ChainStats,
+    acc: &mut usize,
+) {
+    let ra = find_counted(parent, a, st, acc);
+    let rb = find_counted(parent, b, st, acc);
+    if ra != rb {
+        let (big, small) = if size[ra as usize] >= size[rb as usize] {
+            (ra, rb)
+        } else {
+            (rb, ra)
+        };
+        parent[small as usize] = big;
+        size[big as usize] += size[small as usize];
+    }
+}
+
+/// `replay` with `uf` true and the `find` hops counted. The union order is
+/// `replay`'s, so the histograms describe the library's union-find too: a chain
+/// length follows from the union order, which the defect order and the lattice
+/// fix, and not from the node map. `chain` reports both node maps so that
+/// identity is measured and not merely argued.
+fn replay_counted<N: NodeStore>(
+    lattice: &Lattice,
+    rule: NeighbourRule,
+    mut node: N,
+    order: &[u32],
+) -> ChainStats {
+    let mut st = ChainStats::default();
+    let mut parent: Vec<u32> = vec![0, 1];
+    let mut size: Vec<u32> = vec![1, 1];
+    for &cell in order {
+        let mut acc = 0usize;
+        let id = u32::try_from(parent.len()).expect("ids");
+        parent.push(id);
+        size.push(1);
+        node.insert(cell, id);
+        if lattice.touches_top(cell) {
+            union_counted(&mut parent, &mut size, id, 0, &mut st, &mut acc);
+        }
+        if lattice.touches_bottom(cell) {
+            union_counted(&mut parent, &mut size, id, 1, &mut st, &mut acc);
+        }
+        for nb in lattice.neighbours(cell, rule) {
+            if let Some(other) = node.get(nb) {
+                union_counted(&mut parent, &mut size, id, other, &mut st, &mut acc);
+            }
+        }
+        if !st.broken {
+            let r0 = find_counted(&mut parent, 0, &mut st, &mut acc);
+            let r1 = find_counted(&mut parent, 1, &mut st, &mut acc);
+            st.broken = r0 == r1;
+        }
+        bump(&mut st.per_defect, acc);
+    }
+    st
+}
+
+/// Union-find chain length per defect (issue #317, operator ruling of
+/// 2026-11-10, item 2): the mean and p99 of the parent hops walked, per defect
+/// and per `find` call, at one lattice size. A count, not a time, so it does
+/// not depend on the huge-page setting or on the host being quiet.
+fn chain(args: &[String]) {
+    let lateral: u32 = args[0].parse().expect("lateral");
+    let layers: u32 = args[1].parse().expect("layers");
+    let samples: u32 = args[2].parse().expect("samples");
+    let rule = NeighbourRule::Face;
+    let l = lattice(lateral, layers).expect("lattice");
+    let cells = l.cell_count();
+    let counts = resolve_defects(&l, samples, args.get(3));
+
+    for map in ["hash", "dense"] {
+        let mut total = ChainStats::default();
+        let mut defects = 0u64;
+        for (s, &full) in (0..samples).zip(counts.iter()) {
+            defects += u64::from(full);
+            let mut order = Vec::with_capacity(full as usize);
+            order.extend(DefectOrder::new(1, s, cells).take(full as usize));
+            let st = if map == "hash" {
+                replay_counted(&l, rule, HashNodes(HashMap::default()), &order)
+            } else {
+                replay_counted(&l, rule, DenseNodes(vec![u32::MAX; cells as usize]), &order)
+            };
+            assert!(
+                st.broken,
+                "the replay must reach breakdown: the supplied defect count is wrong"
+            );
+            total.finds += st.finds;
+            total.steps += st.steps;
+            total.broken = true;
+            for (v, &c) in st.per_defect.iter().enumerate() {
+                if c > 0 {
+                    if v >= total.per_defect.len() {
+                        total.per_defect.resize(v + 1, 0);
+                    }
+                    total.per_defect[v] += c;
+                }
+            }
+            for (v, &c) in st.per_find.iter().enumerate() {
+                if c > 0 {
+                    if v >= total.per_find.len() {
+                        total.per_find.resize(v + 1, 0);
+                    }
+                    total.per_find[v] += c;
+                }
+            }
+        }
+        #[allow(clippy::cast_precision_loss)]
+        let finds_per_defect = total.finds as f64 / defects as f64;
+        let rss = peak_rss_mib().map_or("n/a".to_string(), |m| format!("{m:.0}"));
+        println!(
+            "chain={map} size={lateral}x{lateral}x{layers} cells={cells} samples={samples} \
+             defects={defects} finds={} steps={} \
+             steps_per_defect_mean={:.4} steps_per_defect_p99={} steps_per_defect_max={} \
+             steps_per_find_mean={:.4} steps_per_find_p99={} steps_per_find_max={} \
+             finds_per_defect_mean={finds_per_defect:.4} rss_mib={rss}",
+            total.finds,
+            total.steps,
+            hist_mean(&total.per_defect, defects),
+            hist_quantile(&total.per_defect, defects, 0.99),
+            total.per_defect.len().saturating_sub(1),
+            hist_mean(&total.per_find, total.finds),
+            hist_quantile(&total.per_find, total.finds, 0.99),
+            total.per_find.len().saturating_sub(1),
+        );
+        // The full histogram, so the report is not limited to two quantiles.
+        let hist: Vec<String> = total
+            .per_defect
+            .iter()
+            .enumerate()
+            .filter(|(_, &c)| c > 0)
+            .map(|(v, &c)| format!("{v}:{c}"))
+            .collect();
+        println!("chain_hist={map} per_defect {}", hist.join(" "));
+    }
 }
 
 /// Cell -> slot of the bench-local cell-indexed detector. Every layout is
@@ -747,265 +1234,6 @@ fn order_oa(seed: u64, sample: u32, n: u32, k: usize, ahead: usize) -> (f64, Vec
     (t.elapsed().as_secs_f64(), out)
 }
 
-/// Bucket choice of the sparse node map `NodeTable`.
-#[derive(Clone, Copy, PartialEq)]
-enum NodeHash {
-    /// The library's Fibonacci hash, top bits (Knuth vol. 3, section 6.4).
-    Fib,
-    /// The low bits of the cell index (`cell mod capacity`). Defects are a
-    /// uniformly random subset of the cells, so the buckets stay evenly
-    /// loaded, and the `x` neighbours of a cell fall in adjacent buckets.
-    Low,
-}
-
-/// Sparse cell -> node map (the library's `node` map) on open addressing
-/// with linear probing, so the bucket address of a key is known and can be
-/// prefetched. It grows like the library's map: it starts at 16 buckets and
-/// doubles (rehashing every entry, inside the timer) whenever an insert would
-/// take the load factor above 1/2, so its size follows the defects drawn,
-/// not the lattice. `u32::MAX` marks an empty bucket (cells are below
-/// `u32::MAX - 1`). Only inserts of new keys and lookups, as in `Detector`.
-struct NodeTable {
-    e: Vec<[u32; 2]>,
-    mask: usize,
-    shift: u32,
-    len: usize,
-    hash: NodeHash,
-}
-
-impl NodeTable {
-    const EMPTY: u32 = u32::MAX;
-    fn new(hash: NodeHash) -> Self {
-        Self::with_capacity(16, hash)
-    }
-    fn with_capacity(cap: usize, hash: NodeHash) -> Self {
-        NodeTable {
-            e: vec![[Self::EMPTY, 0]; cap],
-            mask: cap - 1,
-            shift: 64 - cap.trailing_zeros(),
-            len: 0,
-            hash,
-        }
-    }
-    #[inline(always)]
-    fn home(&self, key: u32) -> usize {
-        match self.hash {
-            NodeHash::Fib => {
-                (u64::from(key).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> self.shift) as usize
-            }
-            NodeHash::Low => key as usize & self.mask,
-        }
-    }
-    #[inline(always)]
-    fn prefetch(&self, key: u32) {
-        prefetch(self.e.as_ptr().wrapping_add(self.home(key)));
-    }
-    #[inline(always)]
-    fn get(&self, key: u32) -> Option<u32> {
-        let mut i = self.home(key);
-        loop {
-            let [k, v] = self.e[i];
-            if k == key {
-                return Some(v);
-            }
-            if k == Self::EMPTY {
-                return None;
-            }
-            i = (i + 1) & self.mask;
-        }
-    }
-    /// Inserts a key that is not yet present.
-    fn insert_new(&mut self, key: u32, val: u32) {
-        if 2 * (self.len + 1) > self.e.len() {
-            let mut bigger = Self::with_capacity(2 * self.e.len(), self.hash);
-            for &[k, v] in &self.e {
-                if k != Self::EMPTY {
-                    bigger.insert_new(k, v);
-                }
-            }
-            *self = bigger;
-        }
-        let mut i = self.home(key);
-        while self.e[i][0] != Self::EMPTY {
-            i = (i + 1) & self.mask;
-        }
-        self.e[i] = [key, val];
-        self.len += 1;
-    }
-}
-
-/// Look-ahead of `replay_sparse` along the known defect order.
-#[derive(Clone, Copy)]
-struct SparseAhead {
-    /// At defect `i`, prefetch the home buckets of defect `i + buckets` and
-    /// of its face neighbours (0: off).
-    buckets: usize,
-    /// At defect `i`, look up the face neighbours of defect `i + nodes` in
-    /// the map (their buckets were prefetched `buckets - nodes` defects
-    /// earlier) and prefetch the union-find entries of those already
-    /// defective (0: off).
-    nodes: usize,
-}
-
-/// Variant: the library's sparse detector (cell -> node map, node ids in
-/// insertion order, union by size, path halving) with the map on the
-/// bench-local `NodeTable` and `parent`/`size` interleaved. Every structure
-/// grows with the defects drawn; nothing is indexed by cell. Returns
-/// (seconds, index of the defect at which the electrodes first connect).
-fn replay_sparse(
-    lattice: &Lattice,
-    order: &[u32],
-    hash: NodeHash,
-    ahead: SparseAhead,
-) -> (f64, usize) {
-    let rule = NeighbourRule::Face;
-    let mut node = NodeTable::new(hash);
-    let mut e: Vec<[u32; 2]> = vec![[0, 1], [1, 1]];
-    let mut first = usize::MAX;
-    let t = Instant::now();
-    for (i, &cell) in order.iter().enumerate() {
-        if ahead.buckets > 0 {
-            if let Some(&f) = order.get(i + ahead.buckets) {
-                node.prefetch(f);
-                for nb in lattice.neighbours(f, rule) {
-                    node.prefetch(nb);
-                }
-            }
-        }
-        if ahead.nodes > 0 {
-            if let Some(&f) = order.get(i + ahead.nodes) {
-                for nb in lattice.neighbours(f, rule) {
-                    if let Some(id) = node.get(nb) {
-                        prefetch(e.as_ptr().wrapping_add(id as usize));
-                    }
-                }
-            }
-        }
-        let id = u32::try_from(e.len()).expect("ids");
-        e.push([id, 1]);
-        node.insert_new(cell, id);
-        if lattice.touches_top(cell) {
-            aos_union(&mut e, id, 0, false);
-        }
-        if lattice.touches_bottom(cell) {
-            aos_union(&mut e, id, 1, false);
-        }
-        for nb in lattice.neighbours(cell, rule) {
-            if let Some(other) = node.get(nb) {
-                aos_union(&mut e, id, other, false);
-            }
-        }
-        if first == usize::MAX && aos_find(&mut e, 0, false) == aos_find(&mut e, 1, false) {
-            first = i;
-        }
-    }
-    (t.elapsed().as_secs_f64(), first)
-}
-
-/// `sparse` (issue #317, operator ruling of 2026-11-08): neighbour prefetch
-/// on the **sparse** node map. Times the library order and detector, the
-/// prefetched order on the open-addressing swap table, and `replay_sparse`
-/// with the Fibonacci and the low-bits bucket choice, without look-ahead, with
-/// the buckets prefetched `D` defects ahead (`pfnD`), and with the buckets
-/// prefetched `D` ahead and the union-find entries `D/2` ahead (`pfnuD`).
-/// Asserts that every detector variant breaks down at the library's defect
-/// and every order variant equals `DefectOrder`. Column names on stderr, one
-/// row of microseconds per defect on stdout.
-fn sparse(args: &[String]) {
-    let lateral: u32 = args[0].parse().expect("lateral");
-    let layers: u32 = args[1].parse().expect("layers");
-    let samples: u32 = args[2].parse().expect("samples");
-    let dists: Vec<usize> = args.get(3).map_or(vec![4, 16, 64], |a| {
-        a.split(',').map(|d| d.parse().expect("distance")).collect()
-    });
-    let rule = NeighbourRule::Face;
-    let l = lattice(lateral, layers).expect("lattice");
-    let cells = l.cell_count();
-
-    let mut names: Vec<String> = vec!["order".into()];
-    names.extend(dists.iter().map(|d| format!("order table pf{d}")));
-    names.push("lib add".into());
-    let mut configs: Vec<(NodeHash, SparseAhead)> = Vec::new();
-    for (hash, tag) in [(NodeHash::Fib, "fib"), (NodeHash::Low, "low")] {
-        let off = SparseAhead {
-            buckets: 0,
-            nodes: 0,
-        };
-        names.push(format!("sparse {tag}"));
-        configs.push((hash, off));
-        for &d in &dists {
-            names.push(format!("sparse {tag} pfn{d}"));
-            configs.push((
-                hash,
-                SparseAhead {
-                    buckets: d,
-                    nodes: 0,
-                },
-            ));
-        }
-        for &d in &dists {
-            names.push(format!("sparse {tag} pfnu{d}"));
-            configs.push((
-                hash,
-                SparseAhead {
-                    buckets: d,
-                    nodes: (d / 2).max(1),
-                },
-            ));
-        }
-    }
-    let mut sum = vec![0.0f64; names.len()];
-    let mut defects = 0u64;
-    for s in 0..samples {
-        let full = run_sample(&l, rule, 1, s).defects as usize;
-        defects += full as u64;
-        let order: Vec<u32> = DefectOrder::new(1, s, cells).take(full).collect();
-        let mut c = 0;
-        let t = Instant::now();
-        let again: Vec<u32> = DefectOrder::new(1, s, cells).take(full).collect();
-        sum[c] += t.elapsed().as_secs_f64();
-        assert_eq!(again, order);
-        c += 1;
-        for &ahead in &dists {
-            let (secs, o) = order_oa(1, s, cells, full, ahead);
-            assert_eq!(
-                o, order,
-                "order variant (ahead {ahead}) must equal DefectOrder"
-            );
-            sum[c] += secs;
-            c += 1;
-        }
-        let t = Instant::now();
-        let mut d = Detector::new(l, rule);
-        for &x in &order {
-            d.add(x);
-        }
-        sum[c] += t.elapsed().as_secs_f64();
-        assert!(d.is_broken_down() && d.defect_count() as usize == full);
-        c += 1;
-        for &(hash, ahead) in &configs {
-            let (secs, first) = replay_sparse(&l, &order, hash, ahead);
-            assert_eq!(
-                first,
-                full - 1,
-                "variant {} must break down at the library's defect",
-                names[c]
-            );
-            sum[c] += secs;
-            c += 1;
-        }
-        assert_eq!(c, names.len());
-    }
-    #[allow(clippy::cast_precision_loss)]
-    let per = |x: f64| x / defects as f64 * 1e6;
-    let cols: Vec<String> = sum.iter().map(|&x| format!("{:.4}", per(x))).collect();
-    eprintln!("columns: {}", names.join(" | "));
-    println!(
-        "| {lateral} x {lateral} x {layers} | {cells} | {samples} | {defects} | {} |",
-        cols.join(" | ")
-    );
-}
-
 /// `landed` (issue #334): whole-sample cost of `DetectorPath::Library` and
 /// `DetectorPath::Prefetch` in microseconds per defect, asserting identical
 /// results. The two paths alternate within a sample (library first on even
@@ -1337,10 +1565,12 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("sweep") if args.len() >= 4 => sweep(&args[1..]),
         Some("breakdown") if args.len() >= 4 => breakdown(&args[1..]),
+        Some("defects") if args.len() >= 4 => defect_counts(&args[1..]),
+        Some("part") if args.len() >= 5 => part(&args[1..]),
+        Some("chain") if args.len() >= 4 => chain(&args[1..]),
         Some("variants") if args.len() >= 4 => variants(&args[1..]),
-        Some("sparse") if args.len() >= 4 => sparse(&args[1..]),
         Some("landed") if args.len() >= 4 => landed(&args[1..]),
         Some("threshold") if args.len() >= 2 => threshold(&args[1..]),
-        _ => eprintln!("usage: sweep LATERAL LAYERS SAMPLES [rule] | breakdown LATERAL LAYERS SAMPLES | variants LATERAL LAYERS SAMPLES [D1,D2,D3] | sparse LATERAL LAYERS SAMPLES [D1,D2,D3] | landed LATERAL LAYERS SAMPLES | threshold RUNS [L ...]"),
+        _ => eprintln!("usage: sweep LATERAL LAYERS SAMPLES [rule] | breakdown LATERAL LAYERS SAMPLES | defects LATERAL LAYERS SAMPLES | part LATERAL LAYERS SAMPLES PART [DEFECTS_CSV] | chain LATERAL LAYERS SAMPLES [DEFECTS_CSV] | variants LATERAL LAYERS SAMPLES [D1,D2,D3] | landed LATERAL LAYERS SAMPLES | threshold RUNS [L ...]"),
     }
 }

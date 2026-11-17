@@ -39,7 +39,7 @@
 use std::fmt::Write as _;
 
 use crate::comparison::Law;
-use crate::parameter::{Parameter, Source};
+use crate::parameter::Parameter;
 use crate::stats::model_selection;
 use crate::stats::projection::{
     life_with_interval, project, Observations, Projection, ProjectionError, Statement, Target,
@@ -159,19 +159,12 @@ pub fn project_with_uncertainty(
     declared: &Declared<'_>,
 ) -> Result<UncertainProjection, ProjectionUncertaintyError> {
     let projection = project(data, use_cond, target)?;
-    let mut tau = Input::new(
-        TAU,
-        Parameter::new(use_cond.temperature_factor, "1", Source::Assumed, None),
-    )
-    .log_scale();
+    let mut tau = Input::new(TAU, Parameter::assumed(use_cond.temperature_factor, "1")).log_scale();
     if let Some(s) = declared.temperature_factor_sigma {
         tau = tau.with_standard_uncertainty(s);
     }
     tau = tau.with_alternatives(declared.temperature_factor_alternatives);
-    let mut fraction = Input::new(
-        FRACTION,
-        Parameter::new(target.fraction, "1", Source::Assumed, None),
-    );
+    let mut fraction = Input::new(FRACTION, Parameter::assumed(target.fraction, "1"));
     if let Some(s) = declared.fraction_sigma {
         fraction = fraction.with_standard_uncertainty(s);
     }

@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use frenkel_cli::run::{run_text_threads, write_report};
 use frenkel_cli::sweep;
-use frenkel_cli::validate::{validate, write_validation, Format};
+use frenkel_cli::validate::{validate_threads, write_validation, Format};
 use frenkel_cli::CliError;
 
 const USAGE: &str = "usage: frenkel-cli run <input.toml> [-o DIR] [--threads N]\n       \
@@ -153,14 +153,7 @@ fn run(args: &[String]) -> Result<(), CliError> {
         Some("sweep") => sweep_command(&args[1..]),
         Some("validate") => {
             let a = parse_args(&args[1..], true)?;
-            let v = match a.threads {
-                None => validate(a.format)?,
-                Some(n) => rayon::ThreadPoolBuilder::new()
-                    .num_threads(n)
-                    .build()
-                    .map_err(|e| CliError::Run(format!("thread pool: {e}")))?
-                    .install(|| validate(a.format))?,
-            };
+            let v = validate_threads(a.format, a.threads)?;
             write_validation(&v, a.format, &a.out)?;
             if v.failed > 0 {
                 return Err(CliError::Run(format!(

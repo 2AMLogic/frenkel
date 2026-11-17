@@ -77,10 +77,20 @@ Si3N4; 6.8 eV or 5.2 eV for Al2O3 by polarity) were *not* used, since the
 polarity difference in them is the quantity to be explained. Pass rule (the
 issue's): same direction, same order of magnitude, no tuning.
 
+The numbers below are taken at a direct-tunnelling energy window of **120 kT**
+(`CASPERSON_WINDOW_KT`). They were first measured at the default window
+(`DtQuadrature::default()`, 40 kT); #544 then measured that the default is not
+converged for the HfO2 stack on exactly this quantity — the applied-bias slope
+ratio — where it read `0.93 / 0.88 / 0.77`. See finding 4 of the #460 section
+below. #546 re-recorded this table at the converged window, so it now agrees
+cell for cell with the `(a) offsets, applied bias` column of the #460 table.
+The conclusion does not change either way, since 0.88 is as much the wrong
+direction as 0.77.
+
 | Stack | Al-side offset | Model Al / Si | Published |
 |---|---|---|---|
 | Si3N4 | 0.4 / 0.8 / 1.6 eV | 0.97 / 0.89 / 0.78 | 5.2 |
-| HfO2 | 0.4 / 0.8 / 1.6 eV | 0.93 / 0.88 / 0.77 | 5.4 |
+| HfO2 | 0.4 / 0.8 / 1.6 eV | 0.94 / 0.90 / 0.88 | 5.4 |
 
 **The model fails the pass rule**: the direction is reversed in every case
 (the Al-injection slope comes out below the Si-injection slope) and the
@@ -158,38 +168,121 @@ The use of an interface energy for the layer behind it remains `unverified`
 
 ## Repeat under the two open explanations (#460)
 
-Status: written for issue #460. Test:
-`casperson_ratios_under_convention_and_asymmetry_placement`. Same stacks,
-bias window (5.5 to 8.8 V), mass, permittivities and pass rule as above; the
-variants and their sizes were fixed before the run and nothing was tuned.
+Status: written for issue #460; the (a) column re-run 2026-11-13 under a
+corrected flat-band sign (#539, see finding 1), and every column re-run
+2026-11-14 at a converged quadrature energy window (#544, see finding 4).
+Test: `casperson_ratios_under_convention_and_asymmetry_placement`. Same
+stacks, bias window (5.5 to 8.8 V), mass, permittivities and pass rule as
+above; the variants and their sizes were fixed before the run and nothing was
+tuned.
 
-- **(a) Convention.** The bias that acts on the stack is `V_eff = V + V_fb`,
-  `V_fb = (at_origin - at_far_end) / q` (the built-in potential has the form
-  of an applied bias of `V_fb` in `PotentialProfile`). The corrected slope is
+**Every number in this section is taken at a direct-tunnelling energy window
+of 120 kT** (`CASPERSON_WINDOW_KT` in the test, set through
+`DirectTunnelling::with_quadrature`), not at the `DtQuadrature::default()`
+value of 40 kT. Finding 4 says why and gives the convergence evidence. This
+section and `## Casperson, the model` above are the only two taken at 120 kT;
+every other modelled section of this note still takes its numbers at the 40 kT
+default, through `stack()` in `polarity_validation.rs` or
+`DirectTunnelling::new` in `semiconductor_electrode.rs`, neither of which
+replaces `DtQuadrature::default()`. The two windows differ only for the HfO2 stack's
+applied-bias column; since #546 re-recorded "Casperson, the model" above at
+this same 120 kT window, the applied-bias numbers here are now identical to
+the ones there, cell for cell. A disagreement between the two would mean one
+of the two tests is no longer running at `CASPERSON_WINDOW_KT`.
+
+- **(a) Convention.** The bias that acts on the stack is `V_eff = V - V_fb`,
+  `V_fb = (at_origin - at_far_end) / q`. `PotentialProfile` adds the built-in
+  contribution as an uncharged solve at `-V_fb` and the applied bias as a
+  second uncharged solve at `V`; both are linear in the voltage and add, so
+  the single bias acting on the stack is `V - V_fb`. The corrected slope is
   fitted against `V_eff` over 5.5 to 8.8 V, each point solved at
-  `V = V_eff - V_fb`. The applied slope is the #443 one.
+  `V = V_eff + V_fb`. The applied slope is the #443 one, re-measured here at
+  the 120 kT window (#544; at the default window the two differ for the HfO2
+  stack). With `V_fb = +x` the
+  corrected points are solved over `5.5 + x` to `8.8 + x` V on the positive
+  branch and `-5.5 + x` to `-8.8 + x` V on the negative one, so the two
+  branches no longer span the same *applied* window: at x = 1.6 the negative
+  branch reaches only -3.9 to -7.2 V, where the model current falls to about
+  1e-36 A (Si3N4) and 1e-47 A (HfO2). That is far below anything measurable,
+  but it is still finite and non-zero in double precision — re-checked at both
+  windows for #544 — so the fit is well defined and all six ratios came out
+  finite and positive; whether the corrected negative branch is still inside
+  the Fowler-Nordheim regime the fit assumes was not checked. The asymmetry of
+  the applied window is a property of this convention and not of the stack,
+  and it is why the corrected ratio grows with x; #544 measured that this
+  growth is not a quadrature artifact (finding 4).
+
+  Note the converse, which finding 4 turns on: it is the *applied*-bias fit
+  whose two branches sit at unequal **acting** bias. With `V_fb = +x` the
+  applied fit solves `V = 5.5` to `8.8` V at `V_eff = 5.5 - x` to `8.8 - x`
+  and `V = -5.5` to `-8.8` V at `V_eff = -5.5 - x` to `-8.8 - x`, so its
+  positive branch reaches an acting bias of only 3.9 V at x = 1.6. The
+  corrected fit drives both branches at `|V_eff|` of 5.5 to 8.8 V by
+  construction. Both conventions are asymmetric, but in different variables,
+  and the quadrature truncation tracks the acting bias.
 - **(b) Placement.** Electrode offsets zero; the Al2O3 layer split into two
   halves of equal thickness with barriers `2.8 + d/2` (Al side) and
   `2.8 - d/2` eV, d = 0.4, 0.8, 1.6 eV, so the mean is the Table 2.1 value.
   The fitted 6.8 / 5.2 eV of Fig. 4.9 stay out. With no electrode offset
   `V_fb = 0`, so the two conventions coincide for (b).
 
-Model Al / Si slope ratio (published: 5.2 Si3N4 stack, 5.4 HfO2 stack):
+Model Al / Si slope ratio (published: 5.2 Si3N4 stack, 5.4 HfO2 stack), all
+at a 120 kT energy window:
 
 | Stack | Offset / d (eV) | (a) offsets, applied bias | (a) offsets, corrected bias | (b) in-layer |
 |---|---|---|---|---|
-| Si3N4 | 0.4 | 0.97 | 0.75 | 1.16 |
-| Si3N4 | 0.8 | 0.89 | 0.60 | 1.25 |
-| Si3N4 | 1.6 | 0.78 | 0.36 | 1.13 |
-| HfO2 | 0.4 | 0.93 | 0.79 | 1.08 |
-| HfO2 | 0.8 | 0.88 | 0.62 | 1.12 |
-| HfO2 | 1.6 | 0.77 | 0.37 | 1.08 |
+| Si3N4 | 0.4 | 0.97 | 1.26 | 1.16 |
+| Si3N4 | 0.8 | 0.89 | 1.45 | 1.25 |
+| Si3N4 | 1.6 | 0.78 | 1.66 | 1.13 |
+| HfO2 | 0.4 | 0.94 | 1.09 | 1.08 |
+| HfO2 | 0.8 | 0.90 | 1.23 | 1.12 |
+| HfO2 | 1.6 | 0.88 | 1.57 | 1.08 |
+
+To six figures, as printed by the test (`--nocapture`):
+
+| Stack | d (eV) | applied | corrected | in-layer |
+|---|---:|---:|---:|---:|
+| Si3N4 | 0.4 | 0.971680 | 1.257366 | 1.160641 |
+| Si3N4 | 0.8 | 0.894231 | 1.445966 | 1.251652 |
+| Si3N4 | 1.6 | 0.782789 | 1.657580 | 1.128890 |
+| HfO2 | 0.4 | 0.937023 | 1.086575 | 1.080114 |
+| HfO2 | 0.8 | 0.902495 | 1.225387 | 1.121548 |
+| HfO2 | 1.6 | 0.883926 | 1.565138 | 1.082365 |
+
+The applied-bias and in-layer columns have `V_fb = 0` in the *fit* (the
+in-layer variant has no electrode offsets, and the applied slope is fitted
+against `V` directly), so they were unchanged by the 2026-11-13 re-run; only
+the corrected-bias column moved then. The 2026-11-14 window re-run (finding 4)
+moved the opposite set: the HfO2 applied column, by up to 15 %, because
+`V_fb = 0` in the fit does not mean `V_fb = 0` on the stack — the (a) stacks
+carry the offset either way.
 
 Findings:
 
-1. **The convention is not the explanation.** Correcting for the flat-band
-   shift moves the ratio *further* below 1 (0.36 to 0.79), not toward 5. The
-   two conventions differ, as expected, but both have the wrong direction.
+1. **The convention accounts for the direction, not the magnitude.**
+   Correcting for the flat-band shift moves the ratio *above* 1 (1.09 to
+   1.66), which is the published direction, and it grows with the offset in
+   both stacks. It does not reach the published size: 1.09 to 1.66 is a factor
+   3 to 5 below 5.2 and 5.4, the same shortfall as (b) below. So the slope
+   convention explains the sign of the discrepancy and not its size, and the
+   two variants no longer separate on direction.
+
+   **Checked 2026-11-14 (#544).** This finding is *not* a quadrature artifact.
+   The range read 1.08 to 1.66 at the default 40 kT window and reads 1.09 to
+   1.66 at the converged one — a shift of at most 0.32 % on any of the six
+   values, which changes nothing about the finding. The growth with the offset
+   survives unchanged. See finding 4.
+
+   **Corrected 2026-11-13 (#539).** This finding previously read "the
+   convention is not the explanation: correcting for the flat-band shift moves
+   the ratio *further* below 1 (0.36 to 0.79), not toward 5", and the
+   corrected-bias column above read 0.36 to 0.79. Both came from the flat-band
+   correction applied with the wrong sign: this note and `fn_slope_eff` took
+   the acting bias to be `V + V_fb`, where `PotentialProfile` makes it
+   `V - V_fb`, so every corrected point was solved at a bias shifted the wrong
+   way. The engine was right and is unchanged; the test's convention was
+   reversed. The 0.36 to 0.79 range is withdrawn, and the refutation is
+   recorded here rather than silently overwritten.
 2. **Placing the asymmetry inside the Al2O3 layer restores the direction**
    (ratio 1.08 to 1.25, above 1 in all six cases). It does not restore the
    magnitude: the excess over 1 is 0.08 to 0.25 where the thesis has 4.2 to
@@ -206,8 +299,97 @@ Findings:
    the Al-side interface) would close the magnitude was not tried, since that
    is fitting.
 
+4. **The 40 kT energy window is not converged for the HfO2 stack, and the
+   exposed column is the applied-bias one, not the corrected one** (#544).
+   Issue #544 suspected the corrected column of carrying a truncation artifact
+   from the default `DtQuadrature` window, on the ground that this convention
+   solves its two branches at applied biases differing by `2 V_fb`, with the
+   negative branch reaching only -3.9 V at x = 1.6 — and that #521 reports the
+   40 kT truncation error growing as `|V|` falls. **Measured, the hypothesis is
+   refuted, and its converse holds.**
+
+   The window was swept over 40, 80, 120, 240 and 480 kT. All 18 values are
+   identical to six significant figures at 80 kT and above, so the grid is
+   converged there; 120 kT is what the test commits
+   (`CASPERSON_WINDOW_KT`), and it is also the value #521 reports as
+   converged. Moving up from the 40 kT default to that converged window —
+   every percentage in this finding is referred to its 40 kT value, so it can
+   be re-derived from the six-figure 40 kT column below against the 120 kT
+   table above:
+
+   | Column | Si3N4 stack | HfO2 at 40 kT (d = 0.4, 0.8, 1.6) | HfO2 change |
+   |---|---|---|---|
+   | applied | unchanged to 6 figures | 0.928180, 0.877617, 0.768995 | **+0.95 %, +2.83 %, +14.9 %** |
+   | corrected | unchanged to 6 figures | 1.083305, 1.221457, 1.560114 | +0.30 %, +0.32 %, +0.32 % |
+   | in-layer | unchanged to 6 figures | 1.081419, 1.122460, 1.080942 | -0.12 %, -0.08 %, +0.13 % |
+
+   So the corrected column is insensitive to the window (under 0.35 %
+   everywhere, against the 1 % criterion #544 set), and the note's causal
+   sentence about the growth with x stands on its own. What separates the two
+   conventions is the range of **acting** bias `V_eff` each drives its
+   branches at, not the applied `V` that #544 reasoned from. The corrected
+   convention holds both branches at `|V_eff|` of 5.5 to 8.8 V by
+   construction, and over that range the measured window sensitivity of the
+   *ratio* is at most 0.32 %; the applied-bias fit takes its positive branch
+   down to 3.9 V, where the slope moves 13.0 %.
+
+   That bound on the ratio is a measurement, not a cancellation, and the one
+   per-branch pair measured here shows why the distinction matters. For HfO2
+   at d = 1.6 eV the two corrected branches sit in the *same* 5.5 to 8.8 V
+   window, yet they do not move together between 40 kT and the converged
+   window: the positive branch, which is the ratio's denominator, falls
+   0.321 % (from `2.061552e2` to `2.054935e2`), while the negative branch is
+   unmoved at `3.216257e2` to seven figures. The whole of the ratio's
+   +0.322 % is that single branch's move (`3.216257e2 / 2.061552e2 =
+   1.560114` against `3.216257e2 / 2.054935e2 = 1.565138`, and
+   `1 / (1 - 0.003210) - 1 = +0.322 %`), where an error common to both
+   branches would have left the ratio fixed. So the truncation error is not a
+   function of `|V_eff|` alone: it differs between injection directions at
+   equal acting bias. For the other five cases only the ratio change was
+   recorded, which bounds that ratio's window sensitivity and not either
+   branch's separately.
+
+   The applied-bias fit is the asymmetric one in `V_eff`, and there the error
+   does not cancel in the ratio at all: for HfO2 at d = 1.6 eV the whole of
+   that move sits in the positive branch, whose acting bias runs 3.9 to 7.2 V
+   and whose slope falls by 13.0 % (from `2.870023e2` at 40 kT to
+   `2.496854e2` at the converged window), while the negative branch
+   (7.1 to 10.4 V) is unmoved at `2.207034e2` to seven figures. That single
+   branch is the ratio's denominator, so a 13.0 % fall in it is exactly the
+   14.9 % rise in the ratio tabulated above (`1 / (1 - 0.1300) - 1`); the two
+   percentages are one measurement stated twice, not two.
+
+   Only the HfO2 stack is affected. Read against the barriers, the 40 kT
+   cut-off is 1.03 eV at 300 K, below the 1.5 eV HfO2 face barrier and well
+   below the 2.4 eV Si3N4 one; the Si3N4 stack does not move at any window
+   tried. That the HfO2 faces (relative permittivity 40 against the Al2O3
+   layer's 9) also take little of the applied voltage is consistent with its
+   current coming from higher in the window, but that reading was not measured
+   separately and is not relied on here.
+
+   Consequences recorded rather than deferred: the HfO2 applied values
+   `0.93 / 0.88 / 0.77` of the earlier run are **withdrawn** in favour of
+   `0.94 / 0.90 / 0.88`, the test now pins the window explicitly instead of
+   inheriting `DirectTunnelling::new`'s default (so #522's adaptive window
+   cannot move these numbers silently), and
+   `casperson_polarity_ratios_are_not_reproduced` — which fits the same
+   applied-bias quantity — was pinned at the same window under #546, so the
+   "Casperson, the model" table above now reads `0.88` and matches this
+   column. The negative result is unaffected: 0.88 is still the wrong
+   direction against a published 5.4, and nothing was tuned.
+
+   The current at the lowest-`|V|` point of the corrected negative branch was
+   re-checked for underflow at both windows, since a zero there would make the
+   slope meaningless rather than merely truncated. It does not underflow:
+   -1.297089e-36 A (Si3N4) and -2.125723e-47 A (HfO2) at d = 1.6 eV, both far
+   above the double-precision floor.
+
 `casperson_polarity_ratios_are_not_reproduced` is kept: it still pins the
-electrode-offset result, which is unchanged.
+electrode-offset result. Under #546 it was re-measured at
+`CASPERSON_WINDOW_KT`, the same window as this section, so for the HfO2 stack
+its recorded ratios are no longer the pre-#544 ones and now equal the
+applied-bias column above exactly rather than differing by up to 15 %. Which
+window each recorded number was taken at is stated in both sections.
 
 ## Repeat with hole conduction (#470)
 
@@ -286,6 +468,19 @@ and 5.4 (stacks with Al and Si electrodes), and a ratio of 0.63 is nowhere
 near them. The hole-inclusive repeat is #474. Nothing was calibrated; the
 inputs are illustrative, not read from a source, so this records the model's
 behaviour, not a comparison with data.
+
+## Hole source for 0 < |V| < |V_fb| (#520)
+
+For a gate whose work function is 0.1 eV above the silicon's (`V_fb = +0.1 V`,
+silicon at `z = L`), the hole current at `V = -0.01 V` was a silent `0.0`
+because the profile drive parameter `V - psi_s` is positive there while the
+contacts are ordered by `V < 0`. The source of holes is now taken from the
+sign of `V`. References: 1.8106052523176476e-12 A/m^2 at `V = -0.01 V`, and
+1.1519864750984463e-11 A/m^2 at the voltage where the drive parameter is
+exactly zero (`V = -0.06463430140846008 V`), from the library's own
+common-reference ideal-reservoir construction (Gehring 2003, sections 3.3.1
+and 3.4.1), as tabulated in the issue; all inputs `assumed`. Tests:
+`conduction_holes.rs`.
 
 ## Repeat with a silicon electrode and holes (#474)
 

@@ -23,10 +23,6 @@ const FRESH: StackState<'static> = StackState {
     spot: None,
 };
 
-fn p(v: f64, u: &'static str) -> Parameter {
-    Parameter::new(v, u, Source::Assumed, None)
-}
-
 fn layer(t: f64, eps: f64, phi_ev: f64, m: f64) -> ConductionLayer {
     ConductionLayer::from_ev(
         Layer::new(t, eps),
@@ -40,14 +36,18 @@ fn layer(t: f64, eps: f64, phi_ev: f64, m: f64) -> ConductionLayer {
 
 fn iv(layers: Vec<ConductionLayer>, cells: u32) -> StackIv {
     let q = ELEMENTARY_CHARGE.value();
-    let dt = DirectTunnelling::new(p(5.0 * q, "J"), p(ELECTRON_MASS.value(), "kg")).unwrap();
+    let dt = DirectTunnelling::new(
+        Parameter::assumed(5.0 * q, "J"),
+        Parameter::assumed(ELECTRON_MASS.value(), "kg"),
+    )
+    .unwrap();
     let mechanisms: Vec<Box<dyn Conduction>> = vec![Box::new(dt)];
     StackIv::new(
         layers,
         lattice_with(1e-9, 4, cells).unwrap(),
         mechanisms,
         413.15,
-        SeriesCircuit::new(p(0.0, "ohm"), p(0.0, "S")).unwrap(),
+        SeriesCircuit::new(Parameter::assumed(0.0, "ohm"), Parameter::assumed(0.0, "S")).unwrap(),
     )
     .unwrap()
 }
@@ -110,15 +110,15 @@ fn an_interface_step_breaks_the_mirror_shortcut() {
 fn a_semiconductor_electrode_breaks_the_mirror_shortcut() {
     let q = ELEMENTARY_CHARGE.value();
     let si = SemiconductorElectrode::new(
-        p(1.12 * q, "J"),
-        p(4.05 * q, "J"),
+        Parameter::assumed(1.12 * q, "J"),
+        Parameter::assumed(4.05 * q, "J"),
         Doping::P,
-        p(1e21, DENSITY_UNIT), // non-degenerate at 413 K: the Fermi level is >= 3 kT inside the gap
-        p(11.7, "1"),
-        p(1.0e16, DENSITY_UNIT),
+        Parameter::assumed(1e21, DENSITY_UNIT), // non-degenerate at 413 K: the Fermi level is >= 3 kT inside the gap
+        Parameter::assumed(11.7, "1"),
+        Parameter::assumed(1.0e16, DENSITY_UNIT),
     )
     .unwrap();
-    let gate = p(si.work_function(413.15), "J");
+    let gate = Parameter::assumed(si.work_function(413.15), "J");
     let a = layer(2e-9, 3.9, 3.0, 0.5);
     let s = iv(vec![a, a], 4)
         .with_semiconductor(si, SemiconductorSide::AtFarEnd, gate, gate)

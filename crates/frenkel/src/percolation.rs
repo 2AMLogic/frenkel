@@ -351,12 +351,12 @@ const BOTTOM: u32 = 1;
 ///
 /// ```
 /// use frenkel::lattice::{Lattice, NeighbourRule};
-/// use frenkel::parameter::{Parameter, Source};
+/// use frenkel::parameter::Parameter;
 /// use frenkel::percolation::Detector;
 ///
-/// let a0 = Parameter::new(1.0e-9, "m", Source::Assumed, None);
-/// let area = Parameter::new(4.0e-18, "m^2", Source::Assumed, None);
-/// let t_ox = Parameter::new(2.0e-9, "m", Source::Assumed, None);
+/// let a0 = Parameter::assumed(1.0e-9, "m");
+/// let area = Parameter::assumed(4.0e-18, "m^2");
+/// let t_ox = Parameter::assumed(2.0e-9, "m");
 /// let lattice = Lattice::from_parameters(a0, area, t_ox).unwrap(); // 2 x 2 x 2
 ///
 /// let mut d = Detector::new(lattice, NeighbourRule::Face);

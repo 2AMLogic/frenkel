@@ -1,0 +1,144 @@
+# part=none size=1000 10 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:16:06 2026
+
+0,,cache-references,46069,100.00,,
+0,,cache-misses,46069,100.00,,
+11,,dTLB-load-misses,46069,100.00,,
+# part=order size=1000 10 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:16:07 2026
+
+0,,cache-references,249133324,100.00,,
+0,,cache-misses,249133324,100.00,,
+2712,,dTLB-load-misses,249133324,100.00,,
+# part=add size=1000 10 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:16:07 2026
+
+0,,cache-references,220616114,100.00,,
+0,,cache-misses,220616114,100.00,,
+30626,,dTLB-load-misses,220616114,100.00,,
+# part=nb size=1000 10 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:16:08 2026
+
+0,,cache-references,49781517,100.00,,
+0,,cache-misses,49781517,100.00,,
+34,,dTLB-load-misses,49781517,100.00,,
+# part=hash-lookup size=1000 10 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:16:08 2026
+
+0,,cache-references,167215360,100.00,,
+0,,cache-misses,167215360,100.00,,
+5021,,dTLB-load-misses,167215360,100.00,,
+# part=hash-full size=1000 10 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:16:08 2026
+
+0,,cache-references,210292459,100.00,,
+0,,cache-misses,210292459,100.00,,
+142158,,dTLB-load-misses,210292459,100.00,,
+# part=dense-lookup size=1000 10 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:16:09 2026
+
+0,,cache-references,122780844,100.00,,
+0,,cache-misses,122780844,100.00,,
+4828,,dTLB-load-misses,122780844,100.00,,
+# part=dense-full size=1000 10 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:16:09 2026
+
+0,,cache-references,160714339,100.00,,
+0,,cache-misses,160714339,100.00,,
+46669,,dTLB-load-misses,160714339,100.00,,
+# part=none size=1000 47 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:16:10 2026
+
+0,,cache-references,37821670,100.00,,
+0,,cache-misses,37821670,100.00,,
+91,,dTLB-load-misses,37821670,100.00,,
+# part=order size=1000 47 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:16:13 2026
+
+0,,cache-references,2697139587,100.00,,
+0,,cache-misses,2697139587,100.00,,
+12398,,dTLB-load-misses,2697139587,100.00,,
+# part=add size=1000 47 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:16:18 2026
+
+0,,cache-references,4409851607,100.00,,
+0,,cache-misses,4409851607,100.00,,
+7649648,,dTLB-load-misses,4409851607,100.00,,
+# part=nb size=1000 47 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:16:25 2026
+
+0,,cache-references,457981990,100.00,,
+0,,cache-misses,457981990,100.00,,
+274,,dTLB-load-misses,457981990,100.00,,
+# part=hash-lookup size=1000 47 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:16:28 2026
+
+0,,cache-references,2508814289,100.00,,
+0,,cache-misses,2508814289,100.00,,
+19764,,dTLB-load-misses,2508814289,100.00,,
+# part=hash-full size=1000 47 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:16:34 2026
+
+0,,cache-references,4261704263,100.00,,
+0,,cache-misses,4261704263,100.00,,
+8496447,,dTLB-load-misses,4261704263,100.00,,
+# part=dense-lookup size=1000 47 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:16:41 2026
+
+0,,cache-references,2573400479,100.00,,
+0,,cache-misses,2573400479,100.00,,
+13628,,dTLB-load-misses,2573400479,100.00,,
+# part=dense-full size=1000 47 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:16:46 2026
+
+0,,cache-references,3882830966,100.00,,
+0,,cache-misses,3882830966,100.00,,
+8100444,,dTLB-load-misses,3882830966,100.00,,
+# part=none size=1000 100 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:16:53 2026
+
+0,,cache-references,57166424,100.00,,
+0,,cache-misses,57166424,100.00,,
+96,,dTLB-load-misses,57166424,100.00,,
+# part=order size=1000 100 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:17:00 2026
+
+0,,cache-references,6906561679,100.00,,
+0,,cache-misses,6906561679,100.00,,
+28314,,dTLB-load-misses,6906561679,100.00,,
+# part=add size=1000 100 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:17:13 2026
+
+0,,cache-references,14648350175,100.00,,
+0,,cache-misses,14648350175,100.00,,
+45361902,,dTLB-load-misses,14648350175,100.00,,
+# part=nb size=1000 100 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:17:35 2026
+
+0,,cache-references,1027977159,100.00,,
+0,,cache-misses,1027977159,100.00,,
+316,,dTLB-load-misses,1027977159,100.00,,
+# part=hash-lookup size=1000 100 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:17:43 2026
+
+0,,cache-references,7368084760,100.00,,
+0,,cache-misses,7368084760,100.00,,
+47334,,dTLB-load-misses,7368084760,100.00,,
+# part=hash-full size=1000 100 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:17:58 2026
+
+0,,cache-references,13644226381,100.00,,
+0,,cache-misses,13644226381,100.00,,
+41162078,,dTLB-load-misses,13644226381,100.00,,
+# part=dense-lookup size=1000 100 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:18:18 2026
+
+0,,cache-references,6765906984,100.00,,
+0,,cache-misses,6765906984,100.00,,
+70767,,dTLB-load-misses,6765906984,100.00,,
+# part=dense-full size=1000 100 thp=always set=2 events=cache-references,cache-misses,dTLB-load-misses
+# started on Sat Nov 14 05:18:32 2026
+
+0,,cache-references,11204119545,100.00,,
+0,,cache-misses,11204119545,100.00,,
+28748556,,dTLB-load-misses,11204119545,100.00,,

@@ -1,6 +1,12 @@
 //! Statistics of breakdown samples.
 //!
 //! - [`summary`]: sample mean and standard error of the mean.
+//! - [`streaming_quantile`]: quantiles of a run too large to keep every
+//!   sample, in bounded memory (M10 clause (d)) — a deterministic compactor
+//!   hierarchy whose rank error is bounded for every stream and every thread
+//!   count, answering on the same type-7 convention as
+//!   [`crate::compliance::quantile`]. Not an input to the fits below: those
+//!   need the whole sample.
 //! - [`weibull`]: maximum-likelihood Weibull fit of a (possibly right-censored)
 //!   sample with profile-likelihood confidence bounds, Weibull-plot positions
 //!   and CSV output, and weakest-link area scaling. Method and sources:
@@ -35,7 +41,23 @@ pub mod mixture;
 pub mod model_selection;
 pub mod projection;
 pub mod projection_uncertainty;
+pub mod streaming_quantile;
 pub mod summary;
 pub mod uncertainty;
 pub mod weibull;
 pub mod weibull_coverage;
+
+/// Half-width of the required coverage band around 95 %. Shared by the
+/// coverage studies so their tables stay comparable.
+pub const BAND: f64 = 0.02;
+
+/// Cells with at least this many (expected or actual) failures must lie in
+/// the band; smaller ones are reported only (roadmap M11 (a)). Each study
+/// decides what counts as a cell's failures.
+pub const REQUIRED_FAILURES: f64 = 30.0;
+
+/// Whether `coverage` lies in `0.95 ± BAND`.
+#[must_use]
+pub fn in_band(coverage: f64) -> bool {
+    (coverage - 0.95).abs() <= BAND
+}

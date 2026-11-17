@@ -64,7 +64,7 @@ use std::fmt::{self, Write as _};
 use crate::dbm::{Conductor, DbmOptions, DbmRecord, DbmSpec, Floating, StopSet};
 use crate::dbm_stats::{self, contact_statistics, touched, Proportion, StatsError, Z_95};
 use crate::numerics::stencil::{Grid, Settings};
-use crate::parameter::{unit, Parameter, Source};
+use crate::parameter::{unit, Parameter};
 use crate::stats::summary::mean_and_standard_error;
 
 /// The cell edge (m). Assumed; the growth does not depend on it.
@@ -143,10 +143,6 @@ impl From<StatsError> for LandingError {
     }
 }
 
-fn param(v: f64, u: &'static str) -> Parameter {
-    Parameter::new(v, u, Source::Assumed, None)
-}
-
 /// The cells `x0 .. x0 + width` of row `y`, `x0` such that the segment is
 /// centred on `centre` (the lower middle for an even width).
 fn segment(
@@ -215,11 +211,11 @@ pub fn landing_spec(g: &LandingGeometry) -> Result<DbmSpec, LandingError> {
             .zip(volts)
             .map(|(cells, v)| Conductor {
                 cells,
-                voltage: param(v, unit::VOLTAGE),
+                voltage: Parameter::assumed(v, unit::VOLTAGE),
             })
             .collect(),
         origin: 0,
-        eta: param(g.eta, unit::DIMENSIONLESS),
+        eta: Parameter::assumed(g.eta, unit::DIMENSIONLESS),
         threshold: None,
         max_steps: g.max_steps,
         stop_on: StopSet::AllButOrigin,
@@ -395,10 +391,10 @@ pub fn run_landing(
 ) -> Result<LandingResult, LandingError> {
     let spec = landing_spec(g)?;
     let options = DbmOptions {
-        permittivity: Some(param(PERMITTIVITY, unit::PERMITTIVITY)),
+        permittivity: Some(Parameter::assumed(PERMITTIVITY, unit::PERMITTIVITY)),
         floating: g.third_charge.map(|q| Floating {
             conductor: THIRD as usize,
-            charge: param(q, unit::CHARGE),
+            charge: Parameter::assumed(q, unit::CHARGE),
         }),
         ..DbmOptions::default()
     };

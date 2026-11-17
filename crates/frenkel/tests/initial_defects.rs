@@ -380,14 +380,9 @@ fn leakage_includes_the_seeded_cells_and_is_unchanged_without_them() {
     let sol = solve_stack_uncharged(&[layer.layer()], 2.0).unwrap();
     let profile = PotentialProfile::new(&[layer], &sol).unwrap();
     let tat = TrapAssistedTunnelling::new(
-        Parameter::new(
-            1.0 * frenkel::constants::ELEMENTARY_CHARGE.value(),
-            "J",
-            Source::Assumed,
-            None,
-        ),
-        Parameter::new(1e13, "1/s", Source::Assumed, None),
-        Parameter::new(common::A0, "m", Source::Assumed, None),
+        Parameter::assumed(1.0 * frenkel::constants::ELEMENTARY_CHARGE.value(), "J"),
+        Parameter::assumed(1e13, "1/s"),
+        Parameter::assumed(common::A0, "m"),
     )
     .unwrap();
     let column_current = |input: &InitialDefects, column: (u32, u32)| {

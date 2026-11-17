@@ -515,6 +515,119 @@ fn a_semiconductor_hole_source_follows_the_contact_chemical_potential() {
     }
 }
 
+/// The stack of issue #520: silicon at `z = L`, gate work function 0.1 eV
+/// above the silicon's, so `V_fb = +0.1 V`. All inputs `assumed`.
+fn offset_gate_stack() -> StackIv {
+    let si = silicon_p();
+    let gate = p(si.work_function(T) + 0.1 * Q, "J");
+    iv(vec![layer(4.0, 3.9, 3.1, 0.5, 4.5, 0.4)], true)
+        .with_semiconductor(
+            silicon_p(),
+            SemiconductorSide::AtFarEnd,
+            gate,
+            p(4.1 * Q, "J"),
+        )
+        .unwrap()
+}
+
+#[test]
+fn hole_current_between_zero_and_flat_band_follows_the_contacts_not_the_profile_sign() {
+    // Issue #520. For 0 < |V| < V_fb the profile's drive parameter V - psi_s
+    // has the opposite sign to V, but the contacts are ordered by V: with
+    // V < 0 the silicon (z = L) is the hole source. The reference values are
+    // the common-reference integral tabulated in the issue (two gauges).
+    let s = offset_gate_stack();
+    let si = silicon_p();
+    let b = 4.5 * Q - (si.work_function(T) - 4.1 * Q);
+    let edge = si.fermi_above_valence_band(T);
+    let v = -0.01;
+    let st = s.semiconductor_state(v).unwrap().unwrap();
+    assert!(v - st.surface_potential > 0.0, "drive parameter flips sign");
+    let got = -s.hole_current_density(v).unwrap();
+    assert!(got > 0.0, "silent zero: {got:e}");
+    assert!(rel(got, 1.810_605_252_317_647_6e-12) < 1e-6, "got {got:e}");
+    let want = hole_current(
+        edge + Q * st.surface_potential,
+        b + Q * st.surface_potential,
+        st.dielectric_voltage / 4e-9,
+        v.abs() * Q,
+    );
+    assert!(rel(got, want) < 1e-6, "got {got:e} want {want:e}");
+    // Exact equilibrium stays exactly zero.
+    assert_eq!(s.hole_current_density(0.0).unwrap(), 0.0);
+}
+
+#[test]
+fn hole_current_is_continuous_through_the_zero_drive_parameter() {
+    // Issue #520. At V* the profile's drive parameter V - psi_s is exactly
+    // zero (no profile cathode); the current there is the reference value,
+    // not a zero, and so are the points a microvolt either side.
+    let s = offset_gate_stack();
+    let v_star = -0.064_634_301_408_460_08;
+    let rows = [
+        (v_star - 1e-6, 1.152_006_037_727_115e-11),
+        (v_star, 1.151_986_475_098_446_3e-11),
+        (v_star + 1e-6, 1.151_966_912_591_731_2e-11),
+    ];
+    for (v, table) in rows {
+        let got = -s.hole_current_density(v).unwrap();
+        assert!(got > 0.0, "v={v}: silent zero");
+        assert!(rel(got, table) < 1e-4, "v={v}: got {got:e} table {table:e}");
+    }
+}
+
+#[test]
+fn injection_reports_the_hole_flux_and_a_continuous_energy_through_the_zero_drive_parameter() {
+    // Issue #520, review of PR #523. At V* the electron profile has no
+    // cathode, but the contacts are out of equilibrium: `injection` takes the
+    // hole flux of the standalone current there (not zero), and the hole
+    // energy is measured to the same profile-reference separation on both
+    // sides (the signed separation of the electrodes' Fermi levels on the
+    // profile's own scale, clipped at zero; not the separation of the true
+    // contact chemical potentials).
+    let s = offset_gate_stack();
+    let v_star: f64 = -0.064_634_301_408_460_08;
+    let q = Q;
+    let mut energies = Vec::new();
+    for v in [
+        v_star - 1e-6,
+        v_star.next_down(),
+        v_star,
+        v_star.next_up(),
+        v_star + 1e-6,
+    ] {
+        let inj = s.injection(&FRESH, v).unwrap();
+        let want = -s.hole_current_density(v).unwrap() / q;
+        assert!(inj.hole_flux > 0.0, "v={v}: silent zero hole flux");
+        assert!(
+            rel(inj.hole_flux, want) < 1e-12,
+            "v={v}: {:e} vs {want:e}",
+            inj.hole_flux
+        );
+        energies.push(inj.hole_layer_energy[0]);
+    }
+    for e in &energies {
+        assert!(
+            (e - energies[0]).abs() < 1e-5 * Q, // a jump would be ~0.065 eV
+            "hole energy jumps: {energies:?}"
+        );
+    }
+    // Exact terminal equilibrium stays exactly zero.
+    assert_eq!(s.injection(&FRESH, 0.0).unwrap().hole_flux, 0.0);
+}
+
+#[test]
+fn hole_current_has_no_zero_plateau_between_equilibrium_and_flat_band() {
+    let s = offset_gate_stack();
+    let mut prev = 0.0;
+    for k in 1..=15 {
+        let v = -0.01 * f64::from(k);
+        let j = -s.hole_current_density(v).unwrap();
+        assert!(j > prev, "v={v}: {j:e} not above {prev:e}");
+        prev = j;
+    }
+}
+
 #[test]
 fn a_semiconductor_hole_destination_is_limited_to_its_valence_edge() {
     // Issue #513, flat band: the gate work function is the silicon's plus
@@ -582,7 +695,7 @@ fn a_semiconductor_hole_destination_follows_the_contact_bias() {
 }
 
 #[test]
-fn the_supply_floor_is_inert_for_a_metal_and_zero_above_the_window() {
+fn the_supply_floor_is_inert_for_a_metal_and_converges_above_the_window() {
     let layers = equal_inputs();
     let prof = profile(&layers, 3.0);
     let d = dt();
@@ -599,14 +712,16 @@ fn the_supply_floor_is_inert_for_a_metal_and_zero_above_the_window() {
         .current_density_with_floor(&prof, T, Some(-5.0 * Q))
         .unwrap();
     assert_eq!(at_bottom.to_bits(), base.to_bits());
-    // A floor inside the window removes current; above the window it is 0.
+    // A floor inside the window removes current; above the window top the
+    // adaptive window re-anchors above the floor, so the supply above the
+    // band edge remains: not a silent zero (review of #522), and never
+    // more than the unfloored result.
     let mid = d.current_density_with_floor(&prof, T, Some(0.0)).unwrap();
     assert!(mid > 0.0 && mid < base);
-    assert_eq!(
-        d.current_density_with_floor(&prof, T, Some(2.0 * Q))
-            .unwrap(),
-        0.0
-    );
+    let above = d
+        .current_density_with_floor(&prof, T, Some(2.0 * Q))
+        .unwrap();
+    assert!(above > 0.0 && above < mid, "{above}");
 }
 
 #[test]
@@ -626,4 +741,87 @@ fn invalid_valence_inputs_are_rejected() {
         .with_valence_band(p(4.5 * Q, "kg"), p(M0, "kg"))
         .is_err());
     assert!(base.hole_offset().is_none() && base.hole_mass().is_none());
+}
+
+/// The wide-gap p-type contact of the review of #522: illustrative inputs
+/// (`Source::Assumed`), not a material.
+fn wide_gap_p() -> SemiconductorElectrode {
+    SemiconductorElectrode::new(
+        p(5.0 * Q, "J"),
+        p(4.05 * Q, "J"),
+        Doping::P,
+        p(1e23, DENSITY_UNIT),
+        p(11.7, "1"),
+        p(1e16, DENSITY_UNIT),
+    )
+    .unwrap()
+}
+
+#[test]
+fn semiconductor_source_above_the_window_top_converges_through_the_stack() {
+    // Review of #522, stack-level criterion: a metal 0.1 eV below the
+    // semiconductor work function gives the flat-band voltage −0.1 V; there
+    // the surface potential and the layer voltage are zero and the hole
+    // band edge (2.0833 eV, 80.6 kT at 300 K) sits above the initial
+    // window top. The adaptive default through `StackIv` used to return a
+    // silent 0 here; the re-anchored window converges to the current of the
+    // review's independent WKB integral from the band edge (6.769e-57
+    // A/m²), and the injected flux is abs(J)/q.
+    let edge = wide_gap_p().fermi_above_valence_band(T);
+    assert!(rel(edge, 2.0833 * Q) < 1e-4, "edge {} eV", edge / Q);
+    let metal = p(wide_gap_p().work_function(T) - 0.1 * Q, "J");
+    let hole_layer = ConductionLayer::from_ev(
+        Layer::new(20e-9, 3.9),
+        4.0,
+        Source::Assumed,
+        0.3,
+        Source::Assumed,
+    )
+    .unwrap()
+    // Quoted for the metal reference: after the work-function adjustment
+    // the hole barrier is 4 eV.
+    .with_valence_band_ev(4.1, Source::Assumed, 0.3, Source::Assumed)
+    .unwrap();
+    let circuit = SeriesCircuit::new(p(0.0, "ohm"), p(0.0, "S")).unwrap();
+    let stack = |tunnel: DirectTunnelling| {
+        StackIv::new(
+            vec![hole_layer],
+            lattice(2, 20),
+            vec![Box::new(dt())],
+            T,
+            circuit,
+        )
+        .unwrap()
+        .with_semiconductor(wide_gap_p(), SemiconductorSide::AtFarEnd, metal, metal)
+        .unwrap()
+        .with_holes(tunnel)
+    };
+    let s = stack(dt());
+    let jh = s.hole_current_density(-0.1).unwrap();
+    assert!(rel(jh.abs(), 6.769e-57) < 1e-2, "{jh:e}");
+    // The reported current is the same value through `injection`, whose
+    // hole flux is abs(J_h)/q.
+    let state = StackState {
+        defects: &[],
+        spot: None,
+    };
+    let inj = s.injection(&state, -0.1).unwrap();
+    assert!(
+        rel(inj.hole_flux, jh.abs() / Q) < 1e-12,
+        "{:e}",
+        inj.hole_flux
+    );
+    // A fixed 160 kT window on the same construction reproduces the
+    // review's library row (order 8, 20 meV panels).
+    let fixed_160 = dt()
+        .with_quadrature(frenkel::conduction::DtQuadrature {
+            window_kt: 160.0,
+            ..frenkel::conduction::DtQuadrature::default()
+        })
+        .unwrap();
+    let j160 = stack(fixed_160).hole_current_density(-0.1).unwrap();
+    assert!(
+        rel(j160.abs(), 6.725_782_405_340_594e-57) < 1e-12,
+        "{j160:e}"
+    );
 }

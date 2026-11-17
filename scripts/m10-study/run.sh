@@ -6,6 +6,14 @@
 #   run.sh perf     perf stat per size, THP never and always
 #   run.sh big      one size of 1e8 cells, THP never and always
 #
+# The follow-up of the operator ruling of 2026-11-10 adds three more:
+#
+#   run.sh perfparts  perf stat per BREAKDOWN PART, gated to the part, at 1e7,
+#                     4.7e7 and 1e8 cells, THP never and always
+#   run.sh chain      union-find `find` hops per defect (mean, p99, histogram)
+#   run.sh bigrep     the 1e8 point with an error bar: 3 passes x THP never /
+#                     always, with 4.7e7 in the same pass for the local slope
+#
 # Everything lands under study-out/<stage>/ (the declared output). Raw files
 # only: the report is written from them by hand, so no number is computed here
 # that cannot be read back from a file. A missing capability is recorded, not
@@ -129,6 +137,115 @@ arch)
   : > "$out/x86-prefetcht0-lib.txt"
   for r in target/release/deps/libfrenkel-*.rlib; do
     echo "$r prefetcht0=$(objdump -d "$r" 2>/dev/null | grep -c 'prefetcht0')" >> "$out/x86-prefetcht0-lib.txt"
+  done
+  ;;
+perfparts)
+  # Item 1 of the ruling: assign the stall and page-walk share to a PART.
+  # `perf stat` counts a whole process, and `breakdown` does its setup and all
+  # seven parts in one process, so no counter there can be attributed. Here each
+  # part runs alone in its own process and gates the counters to itself:
+  # `--delay=-1` starts them disabled and the program enables them around the
+  # measured region only (`--control`, FIFOs in PERF_CTL_FIFO/PERF_ACK_FIFO).
+  # `none` is the control part: the same setup, an empty gated region, so under
+  # a working gate its counts are the gate's own overhead, and with no gate they
+  # are the setup cost that recovers a part from its whole-process counts.
+  PSIZES=("1000 10" "1000 47" "1000 100")
+  PARTS=(none order add nb hash-lookup hash-full dense-lookup dense-full)
+  # Only the events this item needs, <=4 per set so nothing is multiplexed and
+  # scaled: cycles/instructions to normalise, the page walks, the memory stalls.
+  SETS_WANTED=(
+    "cycles instructions dtlb_load_misses.walk_completed cycle_activity.stalls_l2_miss"
+    "cache-references cache-misses dTLB-load-misses cycle_activity.stalls_mem_any"
+  )
+  perf list > "$out/perf-list.txt" 2>&1
+  SETS=()
+  for want in "${SETS_WANTED[@]}"; do
+    keep=""
+    for e in $want; do
+      r="$(perf stat -x, -e "$e" true 2>&1)"
+      if echo "$r" | grep -qE 'not supported|not counted|invalid|Bad event|syntax error|Unknown'; then
+        echo "unavailable: $e :: $(echo "$r" | head -1)" >> "$out/events.txt"
+      else
+        echo "available: $e" >> "$out/events.txt"; keep+="${keep:+,}$e"
+      fi
+    done
+    [ -n "$keep" ] && SETS+=("$keep")
+  done
+  log "event sets kept: ${#SETS[@]}"
+
+  CTL="$out/perf_ctl.fifo"; ACK="$out/perf_ack.fifo"
+  # Defects at breakdown per size, once: deterministic in (seed, sample), so
+  # every part of a size replays the same order without paying for a sample
+  # first. The parts that reach breakdown assert the number they are handed.
+  : > "$out/defects.txt"
+  declare -A DEF
+  for sz in "${PSIZES[@]}"; do
+    # shellcheck disable=SC2086  # $sz is "LATERAL LAYERS": the split is wanted
+    k="$(RAYON_NUM_THREADS=1 "$BIN" defects $sz 1 2>>"$out/driver.log")"
+    DEF["$sz"]="$k"; echo "$sz -> $k" >> "$out/defects.txt"
+    log "defects $sz = $k"
+  done
+
+  for m in never always; do
+    set_thp "$m"
+    i=0
+    for ev in "${SETS[@]}"; do
+      i=$((i+1))
+      csv="$out/perf-thp-$m-set$i.csv"
+      for sz in "${PSIZES[@]}"; do
+        for p in "${PARTS[@]}"; do
+          log "perfparts thp=$m set$i size=$sz part=$p"
+          echo "# part=$p size=$sz thp=$m set=$i events=$ev" >> "$csv"
+          rm -f "$CTL" "$ACK"; mkfifo "$CTL" "$ACK"
+          # shellcheck disable=SC2086  # $sz is "LATERAL LAYERS": the split is wanted
+          PERF_CTL_FIFO="$CTL" PERF_ACK_FIFO="$ACK" RAYON_NUM_THREADS=1 \
+            perf stat -x, -o "$csv" --append --delay=-1 \
+              --control fifo:"$CTL","$ACK" -e "$ev" \
+              -- "$BIN" part $sz 1 "$p" "${DEF[$sz]}" \
+              >> "$out/parts-thp-$m-set$i.txt" 2>> "$out/parts.stderr" \
+            || log "part $p $sz failed (thp=$m set$i)"
+          rm -f "$CTL" "$ACK"
+        done
+      done
+      # A gate that never armed would report zero counters and look free, so
+      # the run says whether it was gated and the driver records any that were not.
+      if grep -q 'gated=no' "$out/parts-thp-$m-set$i.txt" 2>/dev/null; then
+        log "WARNING: ungated runs in parts-thp-$m-set$i.txt; use the none part to subtract"
+      fi
+    done
+  done
+  ;;
+chain)
+  # Item 2: union-find `find` hops per defect, mean and p99, at each size. A
+  # count and not a time, so it does not depend on THP or on a quiet host; both
+  # node maps are reported so that their equality is measured, not argued.
+  set_thp never
+  : > "$out/chain.txt"
+  for sz in "1000 10" "1000 47" "1000 100"; do
+    # shellcheck disable=SC2086  # $sz is "LATERAL LAYERS": the split is wanted
+    k="$(RAYON_NUM_THREADS=1 "$BIN" defects $sz 1 2>>"$out/driver.log")"
+    log "chain size=$sz defects=$k"
+    echo "# size=$sz defects=$k" >> "$out/chain.txt"
+    # shellcheck disable=SC2086  # $sz is "LATERAL LAYERS": the split is wanted
+    RAYON_NUM_THREADS=1 "$BIN" chain $sz 1 "$k" >> "$out/chain.txt" 2>>"$out/driver.log" \
+      || log "chain $sz failed"
+  done
+  ;;
+bigrep)
+  # Item 3: the 1e8 point with an error bar. Three passes under each THP
+  # setting, with 4.7e7 cells measured in the SAME pass, so the local slope
+  # between them is from one pass and not across two.
+  : > "$out/bigrep.txt"
+  for p in 1 2 3; do
+    for m in never always; do
+      set_thp "$m"; log "bigrep pass $p thp=$m"
+      {
+        echo "pass=$p thp=$m vmstat-before: $(vm)"
+        RAYON_NUM_THREADS=1 timeout 1800 "$BIN" sweep 1000 47 3 face; echo "rc47=$?"
+        RAYON_NUM_THREADS=1 timeout 1800 "$BIN" sweep 1000 100 2 face; echo "rc100=$?"
+        echo "vmstat-after: $(vm)"; uptime
+      } >> "$out/bigrep.txt" 2>&1
+    done
   done
   ;;
 *) log "unknown stage $stage"; exit 2 ;;

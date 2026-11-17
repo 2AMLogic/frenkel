@@ -73,19 +73,27 @@
 //!   [`DirectTunnelling::current_density_with_window`] returns a
 //!   [`DtWindow`] with the window reached and a `truncated` flag: set when an
 //!   adaptive window hit the cap before passing the profile maximum or with a
-//!   slab still above the tolerance, and, for an exact window, when the slab
-//!   `[w, 2w]` above it is above the tolerance (one doubling is compared; it
-//!   does not look for a second maximum further up). A truncated current is a
-//!   lower bound, not a result. The anode band bottom
-//!   lies `q|V|` below the cathode's, so every window energy propagates in
-//!   the anode.
+//!   slab still above the tolerance, and, for an exact window, when the
+//!   slabs above it were not shown negligible: the check keeps doubling
+//!   (without touching the current) until a slab above the tolerance
+//!   appears or the window passes the profile maximum plus 20 `k_B T`, so
+//!   one small slab above the cut never clears the flag (review of #522).
+//!   A truncated current is a lower bound, not a result. The anode band
+//!   bottom lies `q|V|` below the cathode's, so every window energy
+//!   propagates in the anode.
 //! - **Semiconductor cathode.** [`DirectTunnelling::current_density_with_floor`]
 //!   starts the window at a band edge instead of `−E_F` (issue #510), so a
 //!   semiconductor source has no carriers in its gap. Without a floor the
-//!   window is a metal Fermi sea. The floor reference and the mass in the
+//!   window is a metal Fermi sea. A band edge above the initial window top
+//!   leaves that window empty, not supply-free: an adaptive window
+//!   re-anchors on the first doubling step above the edge and integrates the
+//!   supply above it (review of #522); a fixed window is exactly `0.0` and
+//!   flagged. The floor reference and the mass in the
 //!   prefactor are described there.
 //! - `V = 0` returns exactly `0.0` (the supply function vanishes
-//!   identically). Defects are ignored (defect-free background).
+//!   identically), and so does any true contact separation at or below zero,
+//!   with a clear flag (terminal equilibrium, review of #522). Defects are
+//!   ignored (defect-free background).
 //!
 //! # Quadrature
 //!
@@ -171,7 +179,10 @@ pub struct DtWindow {
     /// be negligible: an adaptive window reached [`Self::window_kt_used`] =
     /// the hard cap with a slab still above the tolerance (or without having
     /// passed the profile maximum), or a fixed window had a non-negligible
-    /// slab above it. The current is then a lower bound, not a result.
+    /// slab above it or did not pass the profile maximum plus margin (the
+    /// check keeps doubling without extending the current, so one small
+    /// slab above the cut never clears the flag). The current is then a
+    /// lower bound, not a result.
     pub truncated: bool,
 }
 
@@ -384,8 +395,11 @@ impl DirectTunnelling {
     /// from the cathode Fermi level on the profile's carrier-energy scale
     /// (the `ε` of the module docs). `None` is the metal Fermi sea,
     /// bit-for-bit the unrestricted result. A floor at or below the Fermi-sea
-    /// bottom `−E_F` has no effect; a floor at or above the window top
-    /// `window_kt · k_B T` gives exactly `0.0`.
+    /// bottom `−E_F` has no effect. A floor at or above the window top
+    /// `window_kt · k_B T` leaves that window empty: for an adaptive
+    /// mechanism (a floor below the band edge does not remove the carriers
+    /// above it) the window extends above the floor and the result is the
+    /// supply above the edge; for a fixed window it is exactly `0.0`.
     ///
     /// For a semiconductor cathode the caller passes the distance of the
     /// carrier band edge from the Fermi level (for holes, `E_F − E_v` at the
@@ -429,10 +443,47 @@ impl DirectTunnelling {
         temperature: f64,
         contacts: &SupplyContacts,
     ) -> Result<f64, ConductionError> {
-        // A fixed window is not checked here, so its cost and value are
-        // exactly those of the plain integral; an adaptive one always is.
+        let Some(c) = Cathode::of(profile) else {
+            return Ok(0.0);
+        };
+        self.current_density_from_side(profile, temperature, c.at_far_end, contacts)
+    }
+
+    /// [`Self::current_density_with_contacts`] with the source of the carriers
+    /// given by the caller, `source_at_far_end` for the electrode at `z = L`
+    /// (issue #520), instead of by the sign of the profile's applied voltage.
+    ///
+    /// The profile of a semiconductor electrode is built at a drive parameter
+    /// whose sign need not be the terminal voltage's, while the carriers go
+    /// from the contact of higher chemical potential to the one of lower. A
+    /// caller that knows the contact ordering names the source here and puts
+    /// the difference between the contacts and the profile's Fermi levels in
+    /// `contacts`; the supply takes the true separation `F_source +
+    /// source_shift − F_destination − destination_shift` on the profile's
+    /// scale, and the transmission is that of the profile as built. The
+    /// profile may have zero applied voltage. A true separation at or below
+    /// zero gives exactly `0.0`. With the side `Cathode::of` picks, this is
+    /// [`Self::current_density_with_contacts`] bit for bit.
+    ///
+    /// # Errors
+    ///
+    /// As [`Conduction::current_density_checked`].
+    pub fn current_density_from_side(
+        &self,
+        profile: &PotentialProfile,
+        temperature: f64,
+        source_at_far_end: bool,
+        contacts: &SupplyContacts,
+    ) -> Result<f64, ConductionError> {
+        let c = Cathode::at_side(profile, source_at_far_end);
+        let kt = constants::BOLTZMANN.value() * temperature;
+        let bias = c.bias_energy + contacts.source_shift - contacts.destination_shift;
+        if bias <= 0.0 {
+            return Ok(0.0);
+        }
+        let source_fermi = c.fermi_level + contacts.source_shift;
         Ok(self
-            .window_integral(profile, temperature, contacts, false)
+            .window_integral(profile, kt, bias, source_fermi, contacts, false)
             .0)
     }
 
@@ -451,8 +502,20 @@ impl DirectTunnelling {
         temperature: f64,
         contacts: &SupplyContacts,
     ) -> Result<(f64, DtWindow), ConductionError> {
-        let (j, w) = self.window_integral(profile, temperature, contacts, true);
-        Ok((j, w))
+        let w0 = self.quadrature.window_kt;
+        let Some(c) = Cathode::of(profile) else {
+            return Ok((
+                0.0,
+                DtWindow {
+                    window_kt_used: w0,
+                    truncated: false,
+                },
+            ));
+        };
+        let kt = constants::BOLTZMANN.value() * temperature;
+        let bias = c.bias_energy + contacts.source_shift - contacts.destination_shift;
+        let source_fermi = c.fermi_level + contacts.source_shift;
+        Ok(self.window_integral(profile, kt, bias, source_fermi, contacts, true))
     }
 
     /// The Tsu–Esaki integral over `[lo, hi]` (J above the cathode Fermi
@@ -491,11 +554,16 @@ impl DirectTunnelling {
     }
 
     /// The integral, the window rule of the module docs, and the prefactor.
-    /// `report` forces the convergence check of a fixed window.
+    /// `report` forces the convergence check of a fixed window. `bias` and
+    /// `source_fermi` come from the caller's cathode side (issue #520); a
+    /// true contact separation at or below zero gives exactly `0.0` with a
+    /// clear flag (terminal equilibrium).
     fn window_integral(
         &self,
         profile: &PotentialProfile,
-        temperature: f64,
+        kt: f64,
+        bias: f64,
+        source_fermi: f64,
         contacts: &SupplyContacts,
         report: bool,
     ) -> (f64, DtWindow) {
@@ -504,24 +572,32 @@ impl DirectTunnelling {
             window_kt_used: w0,
             truncated: false,
         };
-        let Some(c) = Cathode::of(profile) else {
-            return (0.0, unchanged);
-        };
-        let kt = constants::BOLTZMANN.value() * temperature;
-        let bias = c.bias_energy + contacts.source_shift - contacts.destination_shift;
-        if bias <= 0.0 && (contacts.source_shift != 0.0 || contacts.destination_shift != 0.0) {
+        if bias <= 0.0 {
+            // Zero true contact separation (terminal equilibrium): the
+            // supply function vanishes identically.
             return (0.0, unchanged);
         }
-        let source_fermi = c.fermi_level + contacts.source_shift;
         let supply_floor = contacts.floor.map(|f| f - contacts.source_shift);
-        if supply_floor.is_some_and(|f| f >= w0 * kt) {
-            return (0.0, unchanged);
-        }
         let lo = supply_floor.map_or(-self.fermi_energy.value(), |floor| {
             floor.max(-self.fermi_energy.value())
         });
-        let mut sum = self.energy_sum(profile, kt, lo, w0 * kt, source_fermi, bias);
-        let mut window = unchanged;
+        let cap_kt = WINDOW_CAP_KT.max(w0);
+        // A floor at or above the initial window top leaves that window
+        // empty, not supply-free: the carriers live above the band edge. An
+        // adaptive window re-anchors on the first doubling step above the
+        // floor and integrates from there (review of #522); a fixed window
+        // keeps its exact empty result and is flagged below.
+        let mut w_base = w0;
+        while supply_floor.is_some_and(|f| w_base <= f / kt) && w_base < cap_kt {
+            w_base *= 2.0;
+        }
+        let w_base = w_base.min(cap_kt);
+        let start_kt = if self.adaptive { w_base } else { w0 };
+        let mut sum = self.energy_sum(profile, kt, lo, start_kt * kt, source_fermi, bias);
+        let mut window = DtWindow {
+            window_kt_used: start_kt,
+            truncated: false,
+        };
         if self.adaptive || report {
             // Profile maximum above the cathode Fermi level; the profile is
             // piecewise linear, so it sits at a segment end.
@@ -531,29 +607,25 @@ impl DirectTunnelling {
                 .map(|s| s.u_start.max(s.u_end) - source_fermi)
                 .fold(f64::NEG_INFINITY, f64::max);
             let reach_kt = top / kt + WINDOW_MARGIN_KT;
-            let cap_kt = if self.adaptive {
-                WINDOW_CAP_KT.max(w0)
-            } else {
-                // A fixed window is only checked, never extended: stop at
-                // the first slab, which is what it would be extended by.
-                w0 * 2.0
-            };
-            let mut w = w0;
+            let mut w = start_kt;
             let mut last_negligible = true;
             let mut converged = false;
             while w < cap_kt {
                 let next = (2.0 * w).min(cap_kt);
-                let slab = self.energy_sum(profile, kt, w * kt, next * kt, source_fermi, bias);
+                let slab =
+                    self.energy_sum(profile, kt, (w * kt).max(lo), next * kt, source_fermi, bias);
                 last_negligible = slab <= WINDOW_TOLERANCE * sum;
                 if !last_negligible {
-                    if !self.adaptive || sum == 0.0 {
-                        // Fixed window, or nothing to compare against: a
-                        // window whose integral underflows to exactly zero
-                        // keeps its `0.0` and is flagged.
+                    if self.adaptive && sum != 0.0 {
+                        sum += slab;
+                        window.window_kt_used = next;
+                    } else {
+                        // A fixed window keeps its own integral, and an
+                        // adaptive window whose integral underflowed to
+                        // exactly zero keeps its `0.0`. The omitted part was
+                        // not shown negligible: flag and stop.
                         break;
                     }
-                    sum += slab;
-                    window.window_kt_used = next;
                 } else if next >= reach_kt {
                     // Negligible slab and the window has passed the profile
                     // maximum plus margin: converged.
@@ -562,13 +634,14 @@ impl DirectTunnelling {
                 }
                 w = next;
             }
-            // Fixed: one doubling is compared. Adaptive: the loop must have
-            // stopped on a negligible slab past the profile maximum.
-            window.truncated = if self.adaptive {
-                !converged
-            } else {
-                !last_negligible
-            };
+            // Adaptive: the loop must have stopped on a negligible slab past
+            // the profile maximum. Fixed: the current is the window's exact
+            // integral, so the flag only reports whether the part above it
+            // was shown negligible — the check keeps doubling (without
+            // touching the current) until a non-negligible slab appears or
+            // the profile maximum plus margin is passed, so one small slab
+            // above the cut never clears it.
+            window.truncated = !converged || (!self.adaptive && !last_negligible);
         }
         let q = constants::ELEMENTARY_CHARGE.value();
         let hbar = constants::HBAR.value();

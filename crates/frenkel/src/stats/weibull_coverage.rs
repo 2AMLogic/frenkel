@@ -34,7 +34,7 @@
 
 use std::fmt::Write;
 
-use crate::rng::{run_samples, stream, uniform};
+use crate::rng::{open_unit_uniform, run_samples, stream};
 use crate::stats::weibull::{fit, Interval, Weibull, WeibullError, CONFIDENCE_LEVEL};
 
 /// Study seed ("COVERAGE" in ASCII bytes, truncated to 64 bits).
@@ -148,8 +148,7 @@ pub fn draw(cell: &Cell, replicate: u32) -> Sample {
     let mut rng = stream(SEED, replicate, cell.id);
     let mut x: Vec<f64> = (0..cell.n)
         .map(|_| {
-            // Midpoint of the 2^-53 grid cell: p in (0, 1), never 0 or 1.
-            let p = uniform(&mut rng) + f64::EPSILON / 4.0;
+            let p = open_unit_uniform(&mut rng);
             w.quantile(p)
         })
         .collect();

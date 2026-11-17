@@ -134,11 +134,19 @@ provenance as strings in its CLI's TOML files. `geode-fem`'s `Provenance`
 struct (`geode-util/src/fixture.rs`) describes where a test fixture's golden
 values came from. It is serde-based fixture metadata with no value, unit or
 uncertainty, and `geode-fem` is not a dependency of frenkel. So this type is
-frenkel's own, built once here.
+frenkel's own, built once here. A cross-engine survey later proposed moving it
+to a shared repository; `docs/design/shared-blocks.md` section 1 is the written
+answer (keep it here; the shared record is a serialization shape reached by a
+conversion), and that note holds frenkel's answer on every other shared block
+the survey named, including `numerics::stencil` and the `geode-fem` field-solve
+consumption.
 
 **Not yet.** Parameters read at run time (from TOML, M6) will need owned
 strings for the unit and the source; that is an M6 change to this type, not
-a second type.
+a second parameter type inside frenkel. The shared serialization record the
+survey proposed is not that second type either: it lives in another
+repository, and `docs/design/shared-blocks.md` section 1 declines the pinned
+reference and converts at the boundary instead.
 
 ## Physical constants
 

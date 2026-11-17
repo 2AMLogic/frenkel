@@ -903,13 +903,17 @@ prefetch the neighbours' node-map entries along the known defect order, on the
 **sparse** map, so that the memory contract of `Detector` holds (its maps grow
 with the defects drawn, not with the lattice). The section above left this
 unmeasured because `hashbrown` gives no bucket address. Nothing in `src/`
-changed. The variants are bench-local in
-`m10_percolation_sweep -- sparse LATERAL LAYERS SAMPLES [D1,D2,D3]`. They
-replay the library's own `DefectOrder`, assert that every detector variant
-breaks down at the same defect as `Detector`, and assert that every order
-variant equals `DefectOrder` element for element. The assertions held on
-every run below and on debug runs at 30 x 30 x 10, at 31 x 31 x 7 with
-D = 1, 5, 33, and at 1 x 1 x 1.
+changed. The variants were bench-local in
+`m10_percolation_sweep -- sparse LATERAL LAYERS SAMPLES [D1,D2,D3]`, a
+subcommand that no longer exists at `HEAD`: issue #334 ported the winning
+variant into the library and issue #493 then removed the bench-local copy, so
+that the node map is designed once. **This pass reproduces from the pinned
+commit `6219682`**, which still carries the subcommand (`git checkout
+6219682`); see "Reproducing" below. The variants replay the library's own
+`DefectOrder`, assert that every detector variant breaks down at the same
+defect as `Detector`, and assert that every order variant equals `DefectOrder`
+element for element. The assertions held on every run below and on debug runs
+at 30 x 30 x 10, at 31 x 31 x 7 with D = 1, 5, 33, and at 1 x 1 x 1.
 
 **Different host.** This pass ran on an Apple M3 Ultra (28 cores, 96 GiB,
 macOS 27), not the Xeon Platinum 8488C used above, so absolute times and
@@ -1077,7 +1081,11 @@ cargo build --release --examples -j2
 for s in "100 10 20" "316 10 10" "1000 10 5" "1000 20 3" "1000 47 3"; do
   target/release/examples/m10_percolation_sweep sweep $s; done
 target/release/examples/m10_percolation_sweep variants 1000 47 2    # issue #317, column names on stderr; likewise 100 10 10, 316 10 5, 1000 10 3
-target/release/examples/m10_percolation_sweep sparse 1000 47 2      # issue #317 second pass; likewise 100 10 10, 316 10 5, 1000 10 3
+# `sparse` (issue #317 second pass) was removed from the example in issue #493,
+# after #334 landed the winning variant in the library. Reproduce that section
+# from the pinned commit that still contains the subcommand:
+#   git checkout 6219682 && cargo build --release --examples -j2
+#   target/release/examples/m10_percolation_sweep sparse 1000 47 2   # likewise 100 10 10, 316 10 5, 1000 10 3
 target/release/examples/m10_percolation_sweep landed 1000 47 2     # issue #334; likewise 100 10 10, 316 10 5, 1000 10 3, 1000 20 3, 560 10 6, 750 10 4
 target/release/examples/m10_percolation_sweep breakdown 1000 47 2   # issue #260; likewise 100 10 10, 316 10 5, 1000 10 3
 target/release/examples/m10_percolation_sweep threshold 2000 32 64 128 256 512 1024
@@ -1309,3 +1317,283 @@ sudo scripts/m10-study/run.sh arch
 python3 -I docs/reports/data/m10-slope-study/slope.py     # slopes, per-defect cost, bit-identity
 python3 -I docs/reports/data/m10-slope-study/perf.py      # counts per defect
 ```
+
+## Percolation slope: per-part counters and the union-find chain (issue #317)
+
+Operator ruling of 2026-11-10, on the preceding section's study: one targeted
+follow-up measurement, on the same terms — a dedicated instance through
+`repo-script`, **no change under `crates/*/src`**, the result returned to the
+operator. The four items were per-part `perf stat` attribution, the union-find
+`find` steps per defect, the 1e8-cell point with an error bar, and a
+recommendation on huge pages. This section is that measurement. The raw outputs
+and the three analysis scripts are in `docs/reports/data/m10-chain-study/`; the
+driver is `scripts/m10-study/run.sh` (`perfparts`, `chain` and `bigrep` stages).
+
+### Why the parts needed a new subcommand
+
+`perf stat` counts a whole process, and `breakdown` does its setup and then all
+seven parts in one process, so no counter it could report is attributable to a
+part. The example therefore gained `part`, which runs **one** part alone in its
+process and gates the counters to the measured region: `perf stat --delay=-1`
+starts them disabled and the program enables and disables them over a FIFO pair
+(`--control`), so the defect order and the `run_sample` that precedes the
+measured region are not counted.
+
+Two checks say the gate did what it claims, rather than silently counting
+nothing:
+
+- The extra **`none`** part runs the same setup with an empty gated region. It
+  reports **0.0000 to 0.08 cycles per defect** at every size and setting, against
+  600 to 2100 for the real parts. A gate that never armed would have put every
+  part at that floor.
+- `perf`'s own counter-enabled time matches the program's measured seconds: 17.36
+  and 17.63 s for the two event sets of `add` at 1e8 cells, against the program's
+  own 0.5785 us x 3.0415e7 defects = 17.60 s.
+
+Each run also prints `gated=yes|no`, and all 96 runs reported `yes`.
+
+### Host and settings
+
+| | |
+|---|---|
+| Instance type | `m7i.4xlarge` for all three stages, one stage per instance, each alone on its instance and run as root |
+| CPU | Intel Xeon Platinum 8488C (Sapphire Rapids), 16 vCPUs = 8 cores x 2 threads, KVM guest |
+| Caches | L1d 384 KiB, L2 16 MiB (both totals over 8 cores), **L3 105 MiB** (one instance) |
+| DRAM | 61.8 GiB (`MemTotal` 64 771 520 kB) |
+| Kernel | Linux 7.0.0-1014-aws |
+| THP / `perf_event_paranoid` | `madvise` / 4 as found; set by the driver as root (both writable) |
+| Toolchain | `rustc 1.99.0 (b940084d7 2026-09-28)`, release build, `-j8` |
+| Code | `main` at `d075aa9` plus this section's example subcommands and driver stages; nothing under `crates/*/src` |
+| Load | 1-min load average 0.7 to 2.5 at instance start (the build), 1.0 to 2.0 during the runs |
+
+This is the same instance type, CPU and cache geometry as the preceding
+section's study, so the two sets of numbers are directly comparable. Protocol
+as throughout: `RAYON_NUM_THREADS=1`, `Face` rule, seed 1, one process per
+lattice size. The per-part and chain stages use one sample per size (1.44e6,
+1.30e7 and 3.04e7 defects, which is ample for a per-defect ratio); the 1e8 stage
+uses three passes of several samples, below.
+
+Sizes are 1e7 (`1000 x 1000 x 10`), 4.7e7 (`1000 x 1000 x 47`) and 1e8
+(`1000 x 1000 x 100`) cells, as the ruling names.
+
+### What the counters cannot resolve, again
+
+`cache-references` and `cache-misses` were accepted by `perf` and then counted a
+hard **0** with 100 % of the interval enabled, exactly as the L3 counters did in
+the preceding section: they are not wired on this KVM guest. `LLC-load-misses`
+is reported `<not supported>`. So **the split of a memory stall between L3 and
+DRAM is still inferred and not measured.** The memory-stall figures below are
+`cycle_activity.stalls_l2_miss` (cycles with no execution while an L2 miss is
+outstanding) and the page-walk figures are
+`dtlb_load_misses.walk_completed`; both counted cleanly.
+
+### Item 1: the cost per defect, by part, with counters
+
+Per defect, THP `never`, one sample per size. "union-find" is `hash-full` minus
+`hash-lookup`: the same node map and the same inserts, with the unions and the
+spanning test switched on — the split the #260 section already uses.
+
+| part | cycles 1e7 | 4.7e7 | 1e8 | instructions 1e7 | 4.7e7 | 1e8 | L2-miss stalls 1e7 | 4.7e7 | 1e8 | page walks 1e7 | 4.7e7 | 1e8 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `order` | 695.9 | 848.5 | 945.6 | 895.6 | 887.2 | 877.0 | 49.3 | 180.8 | 273.4 | 0.134 | 1.294 | 1.804 |
+| `add` (the library detector) | 623.6 | 1482.5 | 2096.5 | 1177.5 | 1203.0 | 1261.8 | 143.0 | 832.3 | 1353.0 | 1.185 | 6.717 | 8.541 |
+| `nb` (neighbours only) | 127.1 | 120.2 | 119.2 | 725.3 | 726.8 | 726.9 | 0.0 | 0.1 | 0.0 | 0.000 | 0.000 | 0.000 |
+| `hash-lookup` (node map) | 491.8 | 821.9 | 1089.8 | 1039.2 | 1049.0 | 1104.1 | 94.2 | 347.7 | 549.8 | 0.395 | 4.144 | 5.929 |
+| `hash-full` | 617.4 | 1424.2 | 2003.6 | 1168.5 | 1190.9 | 1250.1 | 153.1 | 807.4 | 1288.5 | 1.141 | 6.629 | 8.602 |
+| union-find (full - lookup) | 125.6 | 602.3 | 913.9 | 129.3 | 141.9 | 146.0 | 58.9 | 459.7 | 738.6 | 0.747 | 2.485 | 2.673 |
+
+Four things follow, and the first is the answer the ruling asked for.
+
+**The growth is stalls, not work.** `add` grows by **1 473 cycles per defect**
+between 1e7 and 1e8 cells. Of that, **1 210 (82 %) is the growth in L2-miss
+stall cycles** and **84 (6 %) is extra instructions**. Instructions per defect
+move by 7 % across a tenfold lattice (1 177 to 1 262) while cycles rise by
+3.4x. The algorithm does the same work per defect at every size; it waits
+longer for memory. The same split holds under THP `always` (82 % stalls, 4 %
+instructions).
+
+**The stall share belongs mostly to the node map, the page-walk share entirely
+to it and the union-find.** At 1e8 cells, of `add`'s 1 353 stall cycles, the node
+map accounts for 550 and the union-find for 739. Of its 8.54 page walks per
+defect, the node map takes 5.93 and the union-find 2.67; `order` adds a further
+1.80, so one defect costs about **10.3 page walks** end to end.
+
+**Neighbour enumeration is free.** `nb` is flat at 119 to 127 cycles per defect
+with **zero** page walks and zero stalls, on 727 instructions — it is index
+arithmetic on three small tables, and it does not grow. No locality work on the
+lattice indexing can pay, because there is nothing there to pay for. This
+retires, with a measurement, the remaining hope in approach 1 of the original
+issue.
+
+**The bench replica is a faithful stand-in for the library.** `hash-full` sits
+within **1.0 to 4.4 %** of `add` under `never` (within 6.8 % under `always`), so
+attributing `add`'s cost through the replica's parts is sound rather than
+convenient.
+
+### Item 2: the union-find chain does not lengthen
+
+`chain` replays the same defect order through the bench-local detector and counts
+the parent hops each `find` walks. The hops, the path-halving writes and the
+union order are the replay's own, so counting changes nothing. Because a chain
+length follows from the union order — which the defect order and the lattice
+fix — and not from the node map, the counts must be identical on both node maps;
+they are, to the last hop, at all three sizes, so this is measured rather than
+argued.
+
+| cells | defects | `find` calls per defect | hops per defect, mean | p99 | max | hops per `find`, mean | p99 | max |
+|---|---|---|---|---|---|---|---|---|
+| 1e7 | 1 440 267 | 3.2339 | **2.4671** | 6 | 13 | 0.7629 | 1 | 2 |
+| 4.7e7 | 13 026 261 | 3.7347 | **2.6923** | 7 | 17 | 0.7209 | 1 | 3 |
+| 1e8 | 30 415 158 | 3.8576 | **2.7904** | 8 | 20 | 0.7234 | 1 | 4 |
+
+The chains are short and they stay short. Over a tenfold lattice the mean hops
+per defect rise by **13 %** (2.47 to 2.79) and the p99 by two hops (6 to 8);
+hops per `find` call are flat at about 0.72, and the median `find` walks either
+zero or one hop. What little growth there is comes from more `find` calls per
+defect (3.23 to 3.86), which is the rising defect fraction (0.144, 0.277, 0.304)
+putting more already-defective neighbours around each new defect — more unions,
+not deeper trees. Path halving is doing its job.
+
+Set beside item 1, this is decisive:
+
+| | 1e7 | 4.7e7 | 1e8 | growth |
+|---|---|---|---|---|
+| union-find cycles per defect | 125.6 | 602.3 | 913.9 | **7.3x** |
+| hops per defect (measured) | 2.4671 | 2.6923 | 2.7904 | 1.13x |
+| **cycles per hop** | **50.9** | **223.7** | **327.5** | **6.4x** |
+
+The union-find's cost grows 7.3x while the pointer chasing it does grows 13 %.
+**Essentially all of it is the latency of one hop**, which rises 6.4x as the
+`parent` array outgrows the caches. Under THP `always` the same figures are 48.2,
+181.3 and 262.0 cycles per hop — lower, and still a 5.4x rise. Shortening the
+chains cannot help: at 0.72 hops per `find` there is almost nothing left to
+shorten. Only moving the hops to nearer memory, or making fewer of them, could.
+
+### Item 3: the 1e8 point with an error bar
+
+Three passes under each THP setting, with 4.7e7 cells measured **inside the same
+pass** as 1e8, so the local slope between them never spans two passes. 3 samples
+at 4.7e7 and 2 at 1e8 per pass. Both slope measures of the preceding sections are
+reported: against defects at breakdown, and `1 + ln(cost-per-defect ratio) /
+ln(cells ratio)`.
+
+| THP | pass | s per sample, 4.7e7 | s per sample, 1e8 | us/defect, 4.7e7 | us/defect, 1e8 | slope (defects) | slope (cells) |
+|---|---|---|---|---|---|---|---|
+| `never` | 1 | 7.5215 | 20.8987 | 0.5744 | 0.6863 | 1.2108 | 1.2356 |
+| `never` | 2 | 7.9554 | 22.0571 | 0.6076 | 0.7243 | 1.2082 | 1.2328 |
+| `never` | 3 | 7.6675 | 20.6480 | 0.5856 | 0.6781 | 1.1737 | 1.1942 |
+| `always` | 1 | 6.5596 | 18.4151 | 0.5010 | 0.6047 | 1.2230 | 1.2493 |
+| `always` | 2 | 6.9694 | 17.8928 | 0.5323 | 0.5876 | 1.1171 | 1.1309 |
+| `always` | 3 | 6.6329 | 17.2094 | 0.5066 | 0.5651 | 1.1296 | 1.1449 |
+
+Local slope, 4.7e7 to 1e8 cells, mean over the three passes:
+
+| THP | against defects | against cells |
+|---|---|---|
+| `never` | **1.198 +/- 0.021** | 1.221 +/- 0.023 |
+| `always` | **1.157 +/- 0.058** | 1.175 +/- 0.065 |
+
+**This corrects the preceding section.** That study put the local slope at 1.32
+(`never`) and 1.31 (`always`) from two samples in a single pass, and read it as
+the cost per defect rising *faster* at the top end. With three passes the figure
+is **1.198 +/- 0.021**, about 0.12 lower, and the earlier number lies outside
+the spread of these six passes. The conclusion survives in weakened form: the
+local slope is still above the whole-range 1.122, so the cost per defect does
+keep rising and does not flatten once the run is DRAM-bound — but by
+appreciably less than 1.32 implied. A single-pass two-sample point was not a
+sound basis for the comparison, which is why the ruling asked for this one.
+
+`always` is the noisier of the two (+/- 0.058) because its first pass is also
+its coldest: `thp_fault_alloc` in `/proc/vmstat` goes from 0 to 3 608 during
+pass 1 and the 1e8 time falls from 18.42 s to 17.89 and 17.21 s over the three
+passes, as the huge-page pool warms. The `never` passes show no such trend.
+
+Results are unchanged by any of it: the defect fraction is **0.27859 at 4.7e7
+and 0.30452 at 1e8 in all six runs**, identical to five decimal places across
+both THP settings and all three passes. Peak resident set is 624 to 625 MiB at
+4.7e7 and 1 257 MiB (`never`) / 1 260 MiB (`always`) at 1e8, well inside the
+memory budget of `docs/design/m10-events.md`.
+
+### Item 4: huge pages are the recommended configuration
+
+THP `always` is worth having, it costs nothing, and it changes no result.
+
+| | 4.7e7 cells | 1e8 cells |
+|---|---|---|
+| `never`, s per sample | 7.7148 +/- 0.2208 | 21.2013 +/- 0.7517 |
+| `always`, s per sample | 6.7206 +/- 0.2185 | 17.8391 +/- 0.6046 |
+| `always` is faster by | **12.9 %** | **15.9 %** |
+
+The counters say why. At 1e8 cells `always` removes **7.05 of `add`'s 8.54 page
+walks per defect** (83 %) and saves 353 cycles per defect, about 50 cycles per
+walk removed — and 16.9 % of the part's cycles. The effect is concentrated
+exactly where item 1 found the walks: the node map's walks fall from 5.93 to
+0.001 per defect and the union-find's from 2.67 to 1.36.
+
+It is an operating-system setting, applied to whole-process address space; the
+defect fractions above are identical with it on and off, so **results are
+bit-identical by construction**. The recommendation is recorded for users in
+[`../usage.md`](../usage.md), "Large lattices: huge pages".
+
+### Cost
+
+Four Spot runs on `m7i.4xlarge`: the capability probe (17 s), `perfparts`
+(870 s), `chain` (233 s) and `bigrep` (499 s) — about **0.45 instance-hours**,
+inside the ruling's expectation of about one and far under its stop-at-six
+bound. A fifth shard was refused at launch (the heavy slice's 64-vCPU budget was
+full) and was resubmitted as its own group rather than run locally. Every
+instance was terminated at the end of its job.
+
+### Conclusion on clause (a)
+
+The four items are measured. Nothing under `crates/*/src` changed and no
+detector change is proposed on this evidence.
+
+What the follow-up establishes:
+
+- **The remaining gap is memory latency, and it is not an algorithmic
+  inefficiency anyone has yet found a handle on.** Per defect the detector
+  executes a near-constant number of instructions (+7 % over a tenfold lattice)
+  and walks a near-constant number of union-find hops (+13 %). Its cycles rise
+  3.4x, and 82 % of that rise is stall cycles on L2 misses.
+- **Two of the three original approaches are now closed by measurement rather
+  than by argument.** Neighbour enumeration and lattice indexing (approach 1)
+  cost 119 cycles per defect, flat, with zero page walks — there is nothing
+  there to win. Union-find chain shortening (approach 3) cannot pay either, at
+  0.72 hops per `find` call.
+- **The 1.32 local slope of the preceding section was an artefact of two samples
+  in one pass**; the measured figure is 1.198 +/- 0.021. The cost per defect
+  still does not flatten at 1e8 cells.
+- **Huge pages are worth 12.9 to 15.9 % of wall clock** at these sizes, free and
+  result-preserving, and the preceding section's quiet-host slope of 1.098 under
+  `always` against 1.122 under `never` is consistent with that.
+
+Clause (a) asks for 1.00 +/- 0.05. The best measured whole-range figure remains
+the preceding section's **1.098** (THP `always`), 0.048 outside the band, and
+this study found no part of the cost that a layout or chain-length change could
+take out: what is left is the per-hop latency of a working set several times the
+L3, on hardware. **The clause stays open, its text is not edited, and it returns
+to the operator with these numbers.** The choices remain the operator's — keep
+the band and treat the residue as this algorithm's memory-latency floor on this
+hardware, restate the clause (declined twice), or fund a change that reduces the
+*number* of far accesses per defect rather than their cost, which is the only
+lever these counters leave.
+
+### Reproducing this section
+
+```text
+# on a dedicated instance, one stage at a time, from a frenkel checkout
+sudo scripts/m10-study/probe.sh                # includes the --control gate check
+sudo scripts/m10-study/run.sh perfparts
+sudo scripts/m10-study/run.sh chain
+sudo scripts/m10-study/run.sh bigrep
+python3 -I docs/reports/data/m10-chain-study/perfparts.py    # raw per-part counter tables
+python3 -I docs/reports/data/m10-chain-study/attribution.py  # every derived number above
+python3 -I docs/reports/data/m10-chain-study/bigslope.py     # the 1e8 slopes and the THP A/B
+```
+
+The subcommands the stages drive are `m10_percolation_sweep defects`, `part` and
+`chain`; `part` and `chain` take the per-sample defect counts so they need not
+run a full sample first, and the parts that reach breakdown assert the count
+they are handed, so a stale number fails the run rather than quietly shortening
+the order.

@@ -27,7 +27,7 @@ use frenkel::integrator_validation::{
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::{Drive, DriveKind, GenerationRate, NamedParameter, Validity};
 use frenkel::lattice::{Lattice, NeighbourRule};
-use frenkel::parameter::{Parameter, Source};
+use frenkel::parameter::Parameter;
 use frenkel::stats::weibull::fit;
 
 /// The 1/E law at its reference field: rate exactly `LAMBDA`.
@@ -149,7 +149,7 @@ impl PowerOfVoltage {
             p,
             params: [NamedParameter {
                 name: "lambda_ref",
-                parameter: Parameter::new(LAMBDA, "1/s", Source::Assumed, None),
+                parameter: Parameter::assumed(LAMBDA, "1/s"),
             }],
         }
     }
@@ -253,7 +253,7 @@ impl CurrentDriven {
         Self {
             params: [NamedParameter {
                 name: "lambda_ref",
-                parameter: Parameter::new(LAMBDA, "1/s", Source::Assumed, None),
+                parameter: Parameter::assumed(LAMBDA, "1/s"),
             }],
         }
     }

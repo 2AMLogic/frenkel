@@ -18,7 +18,7 @@ use frenkel::integrator::{run, ConstantStress, Problem};
 use frenkel::kinetics::{Drive, DriveKind, GenerationRate, NamedParameter, Validity};
 use frenkel::lattice::NeighbourRule;
 use frenkel::network::{SamplePosition, Shunt, UniformLine};
-use frenkel::parameter::{Parameter, Source};
+use frenkel::parameter::Parameter;
 
 /// Source voltage (V), `assumed`.
 const V_SRC: f64 = 5.0;
@@ -62,14 +62,14 @@ impl GenerationRate for PowerOfVoltage {
     }
 }
 
-fn assumed(v: f64, unit: &'static str) -> Parameter {
-    Parameter::new(v, unit, Source::Assumed, None)
-}
-
 fn line(r_segment: f64, r_spot: f64) -> UniformLine<'static> {
     UniformLine {
-        circuit: SeriesCircuit::new(assumed(R_SOURCE, "ohm"), assumed(0.0, "S")).unwrap(),
-        r_segment: assumed(r_segment, "ohm"),
+        circuit: SeriesCircuit::new(
+            Parameter::assumed(R_SOURCE, "ohm"),
+            Parameter::assumed(0.0, "S"),
+        )
+        .unwrap(),
+        r_segment: Parameter::assumed(r_segment, "ohm"),
         sample: Shunt::Open,
         spot: Shunt::Ohmic(r_spot),
         position: SamplePosition::Far,
@@ -81,7 +81,7 @@ fn main() {
     let law = PowerOfVoltage {
         params: [NamedParameter {
             name: "lambda_ref",
-            parameter: assumed(LAMBDA, "1/s"),
+            parameter: Parameter::assumed(LAMBDA, "1/s"),
         }],
     };
     let lat = frenkel::testing::lattice_with(1.0e-9, 6, 1).unwrap();

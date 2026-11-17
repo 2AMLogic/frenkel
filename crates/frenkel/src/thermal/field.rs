@@ -56,7 +56,7 @@
 //! // SiO2 conductivity, Palumbo et al. 2014, Table I (not known to be a
 //! // thin-film value); an assumed, illustrative heat capacity.
 //! let kappa = Parameter::new(1.4, "W/(m K)", Source::Citation("doi:10.1063/1.4882116"), None);
-//! let rho_c = Parameter::new(2.0e6, "J/(m^3 K)", Source::Assumed, None);
+//! let rho_c = Parameter::assumed(2.0e6, "J/(m^3 K)");
 //! let film = Material::new(kappa, rho_c).unwrap();
 //!
 //! // A column of 9 cells of 0.5 nm: an electrode at each end, 7 film cells.
@@ -555,7 +555,7 @@ mod tests {
 
     // Illustrative, unsourced.
     const VOLUMETRIC_HEAT_CAPACITY_ASSUMED: Parameter =
-        Parameter::new(2.0e6, unit::VOLUMETRIC_HEAT_CAPACITY, Source::Assumed, None);
+        Parameter::assumed(2.0e6, unit::VOLUMETRIC_HEAT_CAPACITY);
 
     /// Every test parameter with the name of its row in
     /// `docs/data-provenance.md`.
@@ -865,7 +865,7 @@ mod tests {
 
     #[test]
     fn invalid_inputs_are_refused() {
-        let wrong = Parameter::new(2.0e6, "J/K", Source::Assumed, None);
+        let wrong = Parameter::assumed(2.0e6, "J/K");
         assert!(matches!(
             Material::new(KAPPA_SIO2, wrong),
             Err(HeatFieldError::Thermal(ThermalError::WrongUnit(

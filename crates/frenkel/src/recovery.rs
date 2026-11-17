@@ -127,7 +127,7 @@ impl RecoveryModel {
             });
         }
         Ok(Self {
-            capture: Parameter::new(capture_rate, "1/s", Source::Assumed, None),
+            capture: Parameter::assumed(capture_rate, "1/s"),
             recovery: true,
             reversed: ReversedField::Literal,
         })

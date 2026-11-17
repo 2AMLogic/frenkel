@@ -13,7 +13,7 @@ use frenkel::dbm_landing::{
     LandingGeometry, Outcome, PERMITTIVITY, REPORT_BLOCKS,
 };
 use frenkel::dbm_stats::{run_ensemble_with, Z_95};
-use frenkel::parameter::{unit, Parameter, Source};
+use frenkel::parameter::{unit, Parameter};
 use frenkel::testing::{
     assert_embedded_block, assert_identical_across_threads, DEFAULT_THREAD_COUNTS,
 };
@@ -128,12 +128,7 @@ fn growth_does_not_depend_on_the_permittivity_and_charge_scales_with_it() {
     let spec = landing_spec(&base_geometry()).unwrap();
     let with = |eps: f64| {
         let options = DbmOptions {
-            permittivity: Some(Parameter::new(
-                eps,
-                unit::PERMITTIVITY,
-                Source::Assumed,
-                None,
-            )),
+            permittivity: Some(Parameter::assumed(eps, unit::PERMITTIVITY)),
             ..DbmOptions::default()
         };
         run_ensemble_with(&spec, &options, 355_070, 0, 8).unwrap()

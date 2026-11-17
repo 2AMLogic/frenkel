@@ -53,10 +53,17 @@
 //! [`StackSolution::field`].
 //!
 //! Unequal electrodes: [`ElectrodeOffsets`] gives each electrode a barrier
-//! shift (its work function from a common reference), taken by
-//! [`PotentialProfile::with_electrodes`]. The Fermi levels stay at `0` and
-//! `−qV`, the barrier of each interface changes by its electrode's shift, and
-//! the flat-band voltage adds a built-in field to every layer. Without
+//! shift `w_origin` (at `z = 0`) and `w_far` (at `z = L`), its work function
+//! from a common reference, taken by [`PotentialProfile::with_electrodes`].
+//! The Fermi levels stay at `0` and `−qV`, the barrier of each interface
+//! changes by its electrode's shift, and a built-in field is added to every
+//! layer: an uncharged stack solve for the rise `w_far − w_origin`, that is a
+//! solve at `−V_fb` for the flat-band voltage
+//! `V_fb = (w_origin − w_far) / q`. Being linear in the voltage it adds to
+//! the applied one, so an uncharged stack carries the field of a single solve
+//! at `V − V_fb` and the applied and built-in fields cancel at `V = V_fb`.
+//! That is zero field, not a flat band edge: the barrier offsets `ΔE_i` are
+//! untouched, so their steps remain at the internal interfaces. Without
 //! offsets [`PotentialProfile::new`] is unchanged.
 //!
 //! Interface steps: [`InterfaceSteps`] gives each internal interface a signed
@@ -552,8 +559,12 @@ impl ConductionLayer {
 /// Unequal shifts mean the two electrodes sit at different Fermi levels in
 /// vacuum, which at equal terminal potential leaves the flat-band voltage
 /// `V_fb = (at_origin - at_far_end) / q` across the stack. The built-in field
-/// that follows enters the [`PotentialProfile`] (see
-/// [`PotentialProfile::with_electrodes`]); equal shifts only raise every
+/// that follows enters the [`PotentialProfile`] as the uncharged stack solve
+/// at `-V_fb`, the rise `at_far_end - at_origin`, so an uncharged stack under
+/// an applied `V` carries the field of a single solve at `V - V_fb` and the
+/// two cancel at `V = V_fb` (see [`PotentialProfile::with_electrodes`]; with
+/// [`InterfaceSteps`] the rise also carries their sum, see
+/// [`PotentialProfile::with_interface_steps`]); equal shifts only raise every
 /// barrier by the same amount.
 ///
 /// Both are [`Parameter`]s, so each carries a source; a value nobody has
@@ -800,11 +811,24 @@ impl PotentialProfile {
     /// Like [`Self::new`], for electrodes with different barrier shifts.
     ///
     /// `solution` is still the stack solved under the applied voltage `V`
-    /// alone. The flat-band voltage `V_fb = (at_origin - at_far_end) / q` of
-    /// [`ElectrodeOffsets`] is divided over the layers by the same uncharged
-    /// stack solve ([`solve_stack_uncharged`], linear in the voltage) and its
-    /// field is added to each layer's. Then every `U` is raised by
-    /// `at_far_end`, so the barrier at the `z = L` interface is `ΔE + at_far_end`
+    /// alone. The built-in contribution is a second pass of the same uncharged
+    /// stack solve ([`solve_stack_uncharged`], linear in the voltage), divided
+    /// over the layers for the rise `at_far_end - at_origin` — that is, a
+    /// solve at `-V_fb` for the flat-band voltage
+    /// `V_fb = (at_origin - at_far_end) / q` of [`ElectrodeOffsets`] — and its
+    /// field is added to each layer's. Both solves being linear in the
+    /// voltage, they add: an uncharged stack carries the field of a single
+    /// solve at `V - V_fb`, the electrostatic part of `U` rises by
+    /// `qV + (at_far_end - at_origin)` from `z = 0` to `z = L`, and the
+    /// applied and built-in fields cancel at `V = V_fb`. That cancellation is
+    /// what makes `V_fb` the flat-band voltage, and it is zero field rather
+    /// than a flat band edge: the built-in solve leaves every
+    /// [`ConductionLayer::affinity_offset`] alone (each layer is raised by the
+    /// same `at_far_end`), so a step of `ΔE_i - ΔE_{i-1}` remains at every
+    /// internal interface at `V = V_fb`.
+    ///
+    /// Then every `U` is raised by `at_far_end`, so the barrier at the
+    /// `z = L` interface is `ΔE + at_far_end`
     /// and that at the `z = 0` interface `ΔE + at_origin`, each measured from
     /// the Fermi level of its own electrode. The Fermi levels do not move: they
     /// stay at `0` and `-qV`, so [`Self::applied_voltage`] is still `V`, and
@@ -1374,8 +1398,8 @@ mod tests {
         // Same as building from SI parameters directly.
         let si = ConductionLayer::new(
             Layer::new(1e-9, 4.0),
-            Parameter::new(3.2 * Q, "J", Source::Assumed, None),
-            Parameter::new(0.42 * M0, "kg", Source::Assumed, None),
+            Parameter::assumed(3.2 * Q, "J"),
+            Parameter::assumed(0.42 * M0, "kg"),
         )
         .unwrap();
         assert_eq!(l, si);
@@ -1439,8 +1463,8 @@ mod tests {
         }
         let bad = ConductionLayer::new(
             Layer::new(1e-9, 4.0),
-            Parameter::new(1.0, "J", Source::Assumed, None),
-            Parameter::new(-1e-31, "kg", Source::Assumed, None),
+            Parameter::assumed(1.0, "J"),
+            Parameter::assumed(-1e-31, "kg"),
         );
         assert!(matches!(bad, Err(ConductionError::InvalidEffectiveMass(_))));
     }
@@ -1449,8 +1473,8 @@ mod tests {
     fn wrong_unit_is_rejected() {
         let ev = ConductionLayer::new(
             Layer::new(1e-9, 4.0),
-            Parameter::new(3.0, "eV", Source::Assumed, None),
-            Parameter::new(M0, "kg", Source::Assumed, None),
+            Parameter::assumed(3.0, "eV"),
+            Parameter::assumed(M0, "kg"),
         );
         assert_eq!(
             ev,
@@ -1462,8 +1486,8 @@ mod tests {
         );
         let ratio = ConductionLayer::new(
             Layer::new(1e-9, 4.0),
-            Parameter::new(3.0 * Q, "J", Source::Assumed, None),
-            Parameter::new(0.5, "1", Source::Assumed, None),
+            Parameter::assumed(3.0 * Q, "J"),
+            Parameter::assumed(0.5, "1"),
         );
         assert!(matches!(
             ratio,

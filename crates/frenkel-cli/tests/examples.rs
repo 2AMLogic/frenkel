@@ -8,11 +8,12 @@ use frenkel::integrator::{self, Problem};
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::power_law::PowerLaw;
 use frenkel::lattice::{Lattice, NeighbourRule};
-use frenkel::parameter::{Parameter, Source};
+use frenkel::parameter::Parameter;
 use frenkel::stack::{self, Stack, StackLayer};
 use frenkel::stats::weibull;
 use frenkel::stress::{ConstantVoltage, PulsedStress};
 use frenkel::testing::{assert_identical_across_threads, on_threads, DEFAULT_THREAD_COUNTS};
+use frenkel_cli::output::ReportedParameter;
 use frenkel_cli::run::{run_text, write_report};
 use frenkel_cli::CliError;
 
@@ -71,9 +72,9 @@ fn n_bd_from_csv(csv: &str) -> Vec<u64> {
 fn percolation_matches_the_library_bit_for_bit() {
     let report = run_text(&example("percolation.toml")).unwrap();
     let lattice = Lattice::from_parameters(
-        Parameter::new(1.0e-9, "m", Source::Assumed, None),
-        Parameter::new(6.4e-17, "m^2", Source::Assumed, None),
-        Parameter::new(4.0e-9, "m", Source::Assumed, None),
+        Parameter::assumed(1.0e-9, "m"),
+        Parameter::assumed(6.4e-17, "m^2"),
+        Parameter::assumed(4.0e-9, "m"),
     )
     .unwrap();
     let lib = frenkel::percolation::run(&lattice, NeighbourRule::Face, 1, 0, 64).unwrap();
@@ -157,9 +158,9 @@ fn low_tail_splitting_example_matches_the_library() {
     // are the same.
     let text = example("low_tail_splitting.toml").replace("20000", "500");
     let report = run_text(&text).unwrap();
-    let a0 = Parameter::new(1.0e-9, "m", Source::Assumed, None);
-    let area = Parameter::new(6.4e-17, "m^2", Source::Assumed, None);
-    let t_ox = Parameter::new(4.0e-9, "m", Source::Assumed, None);
+    let a0 = Parameter::assumed(1.0e-9, "m");
+    let area = Parameter::assumed(6.4e-17, "m^2");
+    let t_ox = Parameter::assumed(4.0e-9, "m");
     let lattice = Lattice::from_parameters(a0, area, t_ox).unwrap();
     let config = SplittingConfig {
         defects: 4,
@@ -211,6 +212,47 @@ fn low_tail_splitting_example_matches_the_library() {
         (s.probability.to_bits(), s.interval_95.upper.to_bits())
     });
     assert_eq!(bits.0, lt.probability.to_bits());
+}
+
+/// Issue #549: the `lattice.*` provenance rows survive an inert `[circuit]`.
+///
+/// `[lattice]` was built, and its parameters reported, at four call sites in
+/// `run::execute`, each with its own hand-written "report once" guard. The
+/// splitting branch suppressed its report whenever a `[circuit]` *section*
+/// existed, while the circuit branch reported only when the circuit was
+/// *active* (`CircuitSection::is_active`: `series_resistance` or
+/// `compliance_current`). An inactive `[circuit]` fell through both and
+/// emptied the `parameters` array, which `docs/data-provenance.md` makes a
+/// first-class output.
+#[test]
+fn an_inert_circuit_keeps_the_lattice_parameters() {
+    let text = example("low_tail_splitting.toml").replace("20000", "500");
+    // `voltage` alone leaves the circuit inactive: no spot is grown, so the
+    // run computes exactly what it does without the section.
+    let with_circuit = format!("{text}\n[circuit]\nvoltage = 5.0\n");
+
+    let lattice_rows = |text: &str| -> Vec<ReportedParameter> {
+        run_text(text)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .summary
+            .parameters
+            .into_iter()
+            .filter(|p| p.name.starts_with("lattice."))
+            .collect()
+    };
+    let plain = lattice_rows(&text);
+    let inert = lattice_rows(&with_circuit);
+
+    assert_eq!(
+        plain.iter().map(|p| p.name.as_str()).collect::<Vec<&str>>(),
+        ["lattice.a0", "lattice.area", "lattice.thickness"],
+        "the example itself must report the lattice"
+    );
+    assert_eq!(
+        inert, plain,
+        "an inactive [circuit] changes no physics and must not drop the \
+         lattice provenance rows"
+    );
 }
 
 #[test]
@@ -591,9 +633,9 @@ fn new_examples_run_and_write_parseable_output() {
 /// The library problem of `examples/integrator.toml`, run directly.
 fn integrator_example_on_the_library() -> Vec<integrator::SampleResult> {
     let lattice = Lattice::from_parameters(
-        Parameter::new(1.0e-9, "m", Source::Assumed, None),
-        Parameter::new(6.4e-17, "m^2", Source::Assumed, None),
-        Parameter::new(3.0e-9, "m", Source::Assumed, None),
+        Parameter::assumed(1.0e-9, "m"),
+        Parameter::assumed(6.4e-17, "m^2"),
+        Parameter::assumed(3.0e-9, "m"),
     )
     .unwrap();
     let law = PowerLaw::new(3.0e-9).unwrap();
@@ -611,9 +653,9 @@ fn integrator_cli_matches_library_bit_for_bit() {
     let q_bd: Vec<u64> = lib.iter().map(|r| r.q_bd.unwrap().to_bits()).collect();
     // N_BD = defects / volume, as frenkel::percolation reports it.
     let lattice_volume = Lattice::from_parameters(
-        Parameter::new(1.0e-9, "m", Source::Assumed, None),
-        Parameter::new(6.4e-17, "m^2", Source::Assumed, None),
-        Parameter::new(3.0e-9, "m", Source::Assumed, None),
+        Parameter::assumed(1.0e-9, "m"),
+        Parameter::assumed(6.4e-17, "m^2"),
+        Parameter::assumed(3.0e-9, "m"),
     )
     .unwrap()
     .volume();
@@ -1073,9 +1115,9 @@ fn inputs_from_211_still_parse_and_add_no_new_output() {
 /// The library run of `examples/pulsed.toml`.
 fn pulsed_example_on_the_library() -> (Vec<integrator::SampleResult>, f64) {
     let lattice = Lattice::from_parameters(
-        Parameter::new(1.0e-9, "m", Source::Assumed, None),
-        Parameter::new(6.4e-17, "m^2", Source::Assumed, None),
-        Parameter::new(3.0e-9, "m", Source::Assumed, None),
+        Parameter::assumed(1.0e-9, "m"),
+        Parameter::assumed(6.4e-17, "m^2"),
+        Parameter::assumed(3.0e-9, "m"),
     )
     .unwrap();
     let law = PowerLaw::new(3.0e-9).unwrap();
@@ -1159,9 +1201,9 @@ fn pulsed_cli_is_identical_on_1_2_and_8_threads() {
 fn stack_mc_example_on_the_library() -> Vec<stack::StackSample> {
     let layer = |t: f64, eps_r: f64| StackLayer {
         lattice: Lattice::from_parameters(
-            Parameter::new(1.0e-9, "m", Source::Assumed, None),
-            Parameter::new(6.4e-17, "m^2", Source::Assumed, None),
-            Parameter::new(t, "m", Source::Assumed, None),
+            Parameter::assumed(1.0e-9, "m"),
+            Parameter::assumed(6.4e-17, "m^2"),
+            Parameter::assumed(t, "m"),
         )
         .unwrap(),
         eps_r,
@@ -1279,9 +1321,9 @@ fn stack_mc_layer_with_its_own_law_matches_the_library_per_layer_laws() {
     let csv = run_text(&text).unwrap().samples_csv();
     let layer = |t: f64, eps_r: f64| StackLayer {
         lattice: Lattice::from_parameters(
-            Parameter::new(1.0e-9, "m", Source::Assumed, None),
-            Parameter::new(6.4e-17, "m^2", Source::Assumed, None),
-            Parameter::new(t, "m", Source::Assumed, None),
+            Parameter::assumed(1.0e-9, "m"),
+            Parameter::assumed(6.4e-17, "m^2"),
+            Parameter::assumed(t, "m"),
         )
         .unwrap(),
         eps_r,
@@ -1414,9 +1456,9 @@ fn a_one_layer_stack_mc_is_the_integrator_run_of_that_layer() {
     );
     let csv = run_text(&text).unwrap().samples_csv();
     let lattice = Lattice::from_parameters(
-        Parameter::new(1.0e-9, "m", Source::Assumed, None),
-        Parameter::new(6.4e-17, "m^2", Source::Assumed, None),
-        Parameter::new(3.0e-9, "m", Source::Assumed, None),
+        Parameter::assumed(1.0e-9, "m"),
+        Parameter::assumed(6.4e-17, "m^2"),
+        Parameter::assumed(3.0e-9, "m"),
     )
     .unwrap();
     let law = OneOverE::try_new(1.0e-3, 5.0e8, 3.0e9).unwrap();

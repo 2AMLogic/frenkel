@@ -159,9 +159,20 @@ ratios enter the fields, and no number enters `docs/data-provenance.md`.
   `r_i = sum_t sigma_t integral_t grad(lambda_i) . grad(phi)`. The free-node
   residuals are zero, so the terminal currents sum to zero. The element
   integral is `geode_core`'s public `tet_p1_local`, the same element routine
-  the assembly uses. The assembled full matrix (`ElectrostaticSystem::k_full`)
-  would give the same numbers, but reading it means naming `faer` types, and
-  `faer` is not a direct dependency. The sum runs serially in a fixed order.
+  the assembly uses. The assembled full matrix
+  (`ElectrostaticSystem::k_full`) carries the same operator up to the
+  constant `eps0` that `geode-core` applies — it accumulates
+  `eps0 * (sigma_t / max(sigma)) * tet_p1_local`, the same element routine —
+  and reading it needs no `faer` type and no new dependency: the sibling
+  module does exactly that, in `multi_electrode::reaction_charges`, through
+  `as_ref()`, `col_ptr()`, `row_idx()` and `val()`. The element-order sum is
+  kept here for accuracy, not for reach. At an electrode the channel touches
+  the terminal current is a cancellation of a quantity of order `1 / ratio`,
+  and accumulating element by element keeps digits that reading the
+  `eps0`-scaled matrix and dividing the scale back out loses; measured, the
+  two formulations stop agreeing well inside the ratios this model is sold on
+  ("Usable ratio range" below). The second design is deliberate and priced,
+  not an oversight. The sum runs serially in a fixed order.
 - **Outputs.** Cell-mean potential (the exact volume mean of the P1 field),
   potential at fine-mesh nodes, cell-mean `|E|` (the same average as
   `CellFields`), and the current into each electrode. A path is a list of
@@ -226,6 +237,51 @@ it reaches round-off.
   precision at every ratio (`2.240e-8 A` throughout the sweep), and in a
   two-terminal problem it is the same current. A bridging channel carries a
   current of order `sigma_c` itself, so there the cancellation is harmless.
+
+The same cancellation is why this current is summed element by element rather
+than read off `ElectrostaticSystem::k_full` (the "Terminal current" bullet
+above). Instrumenting `conducting_map` to compute it both ways on every case
+in `crates/frenkel/tests/fieldmap_conducting.rs` — summing `k_full phi` over
+a terminal's nodes and dividing the `eps0` scale back out — gives, at the
+electrode the channel touches, over the `10^e` sweep of
+`large_ratio_recovers_the_equipotential_extension`:
+
+| `sigma_c / sigma_d` | relative difference, element-order sum vs `k_full` read |
+|---|---|
+| `1e2` | `3.8e-13` |
+| `1e4` | `4.1e-11` |
+| `1e6` | `2.6e-10` |
+| `1e8` | `4.0e-7` |
+| `1e10` | `2.5e-5` |
+| `1e12` | `3.7e-3` |
+| `1e16` | `7.8e-1` |
+
+At an electrode the channel does not touch, the two agree to round-off in
+every case measured (relative difference at most `2.5e-15`), which is the
+full precision the bullet above reports. At ratio `1e16` they share no
+significant digits at the touching electrode: `-7.00e-9 A` from the
+element-order sum against `-3.16e-8 A` from the matrix read.
+
+**Read the trend, not the digits.** The mid-range entries depend on how the
+matrix read is arranged, because both sides are already cancelling and the
+`eps0` round trip (`eps0` is not a power of two) spends further digits on a
+sum that has none to spare. An independently written probe (issue #577)
+measured the same two endpoints — round-off at the non-touching electrode,
+`7.7e-1` and the same `-7.00e-9 A` at ratio `1e16` — but values up to three
+decades smaller through the middle of the range. So the result here is the
+growth with ratio and the breakdown at the top of it; the individual
+mid-range figures are not a tolerance and should not be used as one.
+
+The loss is not merely cosmetic. With the read arranged as measured above,
+the current balance would miss the `1e-6` assertion that
+`large_ratio_recovers_the_equipotential_extension` makes at ratio `1e10`
+(`2.5e-5` against `1e-6`); with the `#577` probe's smaller mid-range
+difference it would pass. That assertion stops at `1e10` by design, and the
+sweep continues to `1e16` without it
+(`crates/frenkel/tests/fieldmap_conducting.rs:104-134`), so depending on the
+arrangement the reuse either fails that test or silently degrades the
+terminal current in the `sigma -> infinity` limit this model exists to
+recover. Keeping the element-order sum avoids both.
 
 ### Refinement of the tip field
 

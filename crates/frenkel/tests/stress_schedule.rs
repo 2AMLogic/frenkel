@@ -46,7 +46,7 @@ use frenkel::kinetics::{
 };
 use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::numerics::GaussLegendre;
-use frenkel::parameter::{Parameter, Source};
+use frenkel::parameter::Parameter;
 use frenkel::stress::schedule::{Schedule, ScheduledStress, Segment, Terminal};
 use frenkel::stress::{ConstantVoltage, VoltageRamp};
 use frenkel::testing::assert_f64_bits_identical_across_threads;
@@ -790,7 +790,7 @@ impl ValidToFive {
         Self {
             params: [NamedParameter {
                 name: "lambda_ref",
-                parameter: Parameter::new(LAMBDA, "1/s", Source::Assumed, None),
+                parameter: Parameter::assumed(LAMBDA, "1/s"),
             }],
         }
     }

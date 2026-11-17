@@ -13,23 +13,19 @@ const V0: f64 = 10.0;
 /// Absolute tolerance on v and (scaled) i, relative to V0 (assumed).
 const TOL: f64 = 1e-7;
 
-fn p(v: f64, u: &'static str) -> Parameter {
-    Parameter::assumed(v, u)
-}
-
 fn src(r: f64, l: f64, recharge: Option<Recharge>) -> CapacitiveSource {
     CapacitiveSource::new(
-        p(C, CAPACITANCE_UNIT),
-        p(V0, unit::VOLTAGE),
-        p(r, unit::RESISTANCE),
-        p(l, INDUCTANCE_UNIT),
+        Parameter::assumed(C, CAPACITANCE_UNIT),
+        Parameter::assumed(V0, unit::VOLTAGE),
+        Parameter::assumed(r, unit::RESISTANCE),
+        Parameter::assumed(l, INDUCTANCE_UNIT),
         recharge,
     )
     .unwrap()
 }
 
 fn load(r: f64) -> Load {
-    Load::Resistance(p(r, unit::RESISTANCE))
+    Load::Resistance(Parameter::assumed(r, unit::RESISTANCE))
 }
 
 /// Runs for `t_end` with a tenth of the suggested step.
@@ -140,7 +136,13 @@ fn energy_balance() {
 }
 
 fn recharge(vs: f64, rc: f64) -> Option<Recharge> {
-    Some(Recharge::new(p(vs, unit::VOLTAGE), p(rc, unit::RESISTANCE)).unwrap())
+    Some(
+        Recharge::new(
+            Parameter::assumed(vs, unit::VOLTAGE),
+            Parameter::assumed(rc, unit::RESISTANCE),
+        )
+        .unwrap(),
+    )
 }
 
 #[test]
@@ -202,10 +204,10 @@ fn stiff_time_constant_ratio_reports_its_step() {
 fn invalid_inputs_are_typed_errors() {
     let mk = |c: f64, r: f64, l: f64| {
         CapacitiveSource::new(
-            p(c, CAPACITANCE_UNIT),
-            p(V0, unit::VOLTAGE),
-            p(r, unit::RESISTANCE),
-            p(l, INDUCTANCE_UNIT),
+            Parameter::assumed(c, CAPACITANCE_UNIT),
+            Parameter::assumed(V0, unit::VOLTAGE),
+            Parameter::assumed(r, unit::RESISTANCE),
+            Parameter::assumed(l, INDUCTANCE_UNIT),
             None,
         )
     };
@@ -221,16 +223,20 @@ fn invalid_inputs_are_typed_errors() {
     // Wrong unit label.
     assert!(matches!(
         CapacitiveSource::new(
-            p(C, "H"),
-            p(V0, unit::VOLTAGE),
-            p(1.0, unit::RESISTANCE),
-            p(0.0, INDUCTANCE_UNIT),
+            Parameter::assumed(C, "H"),
+            Parameter::assumed(V0, unit::VOLTAGE),
+            Parameter::assumed(1.0, unit::RESISTANCE),
+            Parameter::assumed(0.0, INDUCTANCE_UNIT),
             None
         ),
         Err(CapacitiveError::WrongUnit(_))
     ));
     // Recharge branch.
-    assert!(Recharge::new(p(1.0, unit::VOLTAGE), p(0.0, unit::RESISTANCE)).is_err());
+    assert!(Recharge::new(
+        Parameter::assumed(1.0, unit::VOLTAGE),
+        Parameter::assumed(0.0, unit::RESISTANCE)
+    )
+    .is_err());
     // Ideal short: L = 0, R + R_load = 0.
     let s = mk(C, 0.0, 0.0).unwrap();
     assert_eq!(

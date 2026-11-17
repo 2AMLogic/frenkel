@@ -817,15 +817,15 @@ pub const TABLE_REFERENCE: Reference = Reference {
 
 /// Area of the rated parts in the table, m². Assumed: 1e4 times the
 /// reference area.
-pub const TABLE_AREA: Parameter = Parameter::new(1.0e-8, "m^2", Source::Assumed, None);
+pub const TABLE_AREA: Parameter = Parameter::assumed(1.0e-8, "m^2");
 
 /// Allowed failure fraction of the table. Assumed.
-pub const TABLE_FRACTION: Parameter = Parameter::new(1.0e-6, "1", Source::Assumed, None);
+pub const TABLE_FRACTION: Parameter = Parameter::assumed(1.0e-6, "1");
 
 /// Weibull slope `β` of the table. Assumed: close to the `β` that Wu et al.
 /// (2002) report near 2.6 nm (1.70 at 2.59 nm, 1.72 at 2.63 nm; rows in
 /// `docs/data-provenance.md`), not an interpolation of them.
-pub const TABLE_BETA: Parameter = Parameter::new(1.7, "1", Source::Assumed, None);
+pub const TABLE_BETA: Parameter = Parameter::assumed(1.7, "1");
 
 /// Reference of the rating tests and of the validation report. Assumed:
 /// illustrative 3.0 V held for 1e3 s fails half of 1e-12 m² parts (issue #71;

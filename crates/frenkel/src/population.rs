@@ -28,7 +28,7 @@
 //! - **Extrinsic mode**: with probability `f_ext` a sample is extrinsic and
 //!   carries an effective thinning `τ`, a field factor `1 / (1 − τ)`.
 //!
-//! Every spread is [`Source::Assumed`]: no read source fixes a form
+//! Every spread is [`Source::Assumed`](crate::parameter::Source::Assumed): no read source fixes a form
 //! (`docs/data-provenance.md`). Nothing is clamped: a spread that could make
 //! a thickness, area or local thickness non-positive is refused at
 //! construction ([`PopulationError::SpreadTooLarge`]).
@@ -46,7 +46,7 @@
 use crate::integrator::{self, ConstantStress, IntegratorError, Problem, SampleResult};
 use crate::kinetics::{Drive, GenerationRate};
 use crate::lattice::{Lattice, LatticeError, NeighbourRule};
-use crate::parameter::{Parameter, Source};
+use crate::parameter::Parameter;
 use crate::rng::{
     mix64, run_samples, standard_normal, stream, uniform, ParticleRng, TooManySamples,
 };
@@ -74,7 +74,7 @@ pub const fn domain_seed(seed: u64, domain: u64) -> u64 {
 }
 
 /// The stated distributions of a population. All dimensionless, all
-/// [`Source::Assumed`] (see [`PopulationSpec::parameters`]).
+/// [`Source::Assumed`](crate::parameter::Source::Assumed) (see [`PopulationSpec::parameters`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PopulationSpec {
     /// Relative standard deviation `σ_t` of the thickness (normal).
@@ -173,10 +173,10 @@ impl PopulationSpec {
             && self.extrinsic_fraction == 0.0
     }
 
-    /// Every parameter with its [`Source::Assumed`] provenance, by name.
+    /// Every parameter with its [`Source::Assumed`](crate::parameter::Source::Assumed) provenance, by name.
     #[must_use]
     pub fn parameters(&self) -> Vec<(&'static str, Parameter)> {
-        let p = |v: f64| Parameter::new(v, "1", Source::Assumed, None);
+        let p = |v: f64| Parameter::assumed(v, "1");
         vec![
             ("thickness_spread", p(self.thickness_spread)),
             ("area_spread", p(self.area_spread)),
@@ -587,7 +587,7 @@ mod tests {
             Self {
                 params: [NamedParameter {
                     name: "lambda_ref",
-                    parameter: Parameter::new(1.0e-2, "1/s", Source::Assumed, None),
+                    parameter: Parameter::assumed(1.0e-2, "1/s"),
                 }],
             }
         }

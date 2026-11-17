@@ -13,15 +13,15 @@ const H: f64 = 1e-9;
 const SEED: u64 = 63_001;
 
 fn volts(v: f64) -> Parameter {
-    Parameter::new(v, unit::VOLTAGE, Source::Assumed, None)
+    Parameter::assumed(v, unit::VOLTAGE)
 }
 
 fn eta(x: f64) -> Parameter {
-    Parameter::new(x, unit::DIMENSIONLESS, Source::Assumed, None)
+    Parameter::assumed(x, unit::DIMENSIONLESS)
 }
 
 fn field(e: f64) -> Parameter {
-    Parameter::new(e, unit::FIELD, Source::Assumed, None)
+    Parameter::assumed(e, unit::FIELD)
 }
 
 fn conductor(cells: Vec<u32>, v: f64) -> Conductor {
@@ -526,7 +526,7 @@ fn invalid_specs_are_refused_with_typed_errors() {
     assert_eq!(run(&s, 0, 0), Err(DbmError::NegativeThreshold(-1.0)));
 
     let mut s = base;
-    s.conductors[0].voltage = Parameter::new(1.0, "mV", Source::Assumed, None);
+    s.conductors[0].voltage = Parameter::assumed(1.0, "mV");
     assert!(matches!(run(&s, 0, 0), Err(DbmError::WrongUnit(_))));
 }
 

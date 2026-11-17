@@ -129,7 +129,7 @@ pub const SWEEP_LAYERS: [u32; 10] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
 /// Cell edge of the sweep lattices, in m. Illustrative (`assumed`): the
 /// statistics of `k` depend on the cell counts only, not on `a0`.
-pub const SWEEP_A0: Parameter = Parameter::new(1.0e-9, "m", Source::Assumed, None);
+pub const SWEEP_A0: Parameter = Parameter::assumed(1.0e-9, "m");
 
 /// Unit roundoff of `f64`, `2^-53`.
 const UNIT_ROUNDOFF: f64 = f64::EPSILON / 2.0;
@@ -484,8 +484,8 @@ impl SweepPoint {
         let side = f64::from(self.side) * a0;
         Ok(Lattice::from_parameters(
             SWEEP_A0,
-            Parameter::new(side * side, "m^2", Source::Assumed, None),
-            Parameter::new(f64::from(self.layers) * a0, "m", Source::Assumed, None),
+            Parameter::assumed(side * side, "m^2"),
+            Parameter::assumed(f64::from(self.layers) * a0, "m"),
         )?)
     }
 
@@ -961,7 +961,7 @@ pub const TRAP_EXPONENTS: [Parameter; 4] = [
     ),
     Parameter::new(0.5, "1", Source::Citation("doras.dcu.ie/18132"), None),
     Parameter::new(0.7, "1", Source::Citation("doras.dcu.ie/18132"), None),
-    Parameter::new(1.0, "1", Source::Assumed, None),
+    Parameter::assumed(1.0, "1"),
 ];
 
 /// A model relation `β_N = slope · n + intercept` between the slope of the

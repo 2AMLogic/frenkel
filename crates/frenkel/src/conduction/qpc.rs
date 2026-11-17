@@ -116,15 +116,15 @@
 //! ```
 //! use frenkel::conduction::qpc::{BranchThreshold, QuantumPointContact, SpotBranch, CONDUCTANCE_QUANTUM};
 //! use frenkel::constants::ELEMENTARY_CHARGE;
-//! use frenkel::parameter::{Parameter, Source};
+//! use frenkel::parameter::Parameter;
 //!
 //! // Illustrative (assumed) values: one mode, barrier 0.1 eV above E_F,
 //! // curvature 20 per eV, cut-off at one G0.
 //! let ev = ELEMENTARY_CHARGE.value();
 //! let qpc = QuantumPointContact::new(
-//!     Parameter::new(1.0, "1", Source::Assumed, None),
-//!     Parameter::new(0.1 * ev, "J", Source::Assumed, None),
-//!     Parameter::new(20.0 / ev, "1/J", Source::Assumed, None),
+//!     Parameter::assumed(1.0, "1"),
+//!     Parameter::assumed(0.1 * ev, "J"),
+//!     Parameter::assumed(20.0 / ev, "1/J"),
 //! )
 //! .unwrap();
 //! let i = qpc.current(0.2).unwrap();
@@ -132,7 +132,7 @@
 //! assert_eq!(qpc.current(-0.2).unwrap(), -i);
 //! assert_eq!(qpc.current(0.0).unwrap(), 0.0);
 //!
-//! let cut = BranchThreshold::new(Parameter::new(1.0, "1", Source::Assumed, None)).unwrap();
+//! let cut = BranchThreshold::new(Parameter::assumed(1.0, "1")).unwrap();
 //! let g0 = CONDUCTANCE_QUANTUM.value();
 //! assert_eq!(cut.select(0.5 * g0).unwrap(), SpotBranch::Qpc);
 //! assert_eq!(cut.select(2.0 * g0).unwrap(), SpotBranch::Ohmic);

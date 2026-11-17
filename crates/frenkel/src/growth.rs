@@ -642,7 +642,6 @@ pub fn classify(traj: &Trajectory, c: &RegimeCriteria) -> Result<Classification,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parameter::Source;
 
     const EV: f64 = 1.602_176_634e-19;
     const KB: f64 = 1.380_649e-23;
@@ -654,21 +653,16 @@ mod tests {
     fn law(e_a_ev: f64) -> GrowthLaw {
         let d0 = 1e-17 * (e_a_ev * EV / (KB * 1000.0)).exp();
         GrowthLaw::new(
-            Parameter::new(d0, unit::DIFFUSIVITY, Source::Assumed, None),
-            Parameter::new(e_a_ev * EV, unit::ENERGY, Source::Assumed, None),
-            Parameter::new(1.0, unit::DIMENSIONLESS, Source::Assumed, None),
+            Parameter::assumed(d0, unit::DIFFUSIVITY),
+            Parameter::assumed(e_a_ev * EV, unit::ENERGY),
+            Parameter::assumed(1.0, unit::DIMENSIONLESS),
             2e-9,
         )
         .unwrap()
     }
 
     fn heating(r_th: f64) -> SpotHeating {
-        SpotHeating::new(
-            300.0,
-            r_th,
-            Parameter::new(0.5, unit::DIMENSIONLESS, Source::Assumed, None),
-        )
-        .unwrap()
+        SpotHeating::new(300.0, r_th, Parameter::assumed(0.5, unit::DIMENSIONLESS)).unwrap()
     }
 
     fn limits() -> ValidityLimits {
@@ -995,12 +989,12 @@ mod tests {
         assert!(l.alpha(0.0, 1.0).is_err());
         assert!(l.alpha(300.0, -1.0).is_err());
         // Wrong unit on a parameter.
-        let bad = Parameter::new(1.0, "eV", Source::Assumed, None);
+        let bad = Parameter::assumed(1.0, "eV");
         assert!(matches!(
             GrowthLaw::new(
-                Parameter::new(1e-15, unit::DIFFUSIVITY, Source::Assumed, None),
+                Parameter::assumed(1e-15, unit::DIFFUSIVITY),
                 bad,
-                Parameter::new(1.0, unit::DIMENSIONLESS, Source::Assumed, None),
+                Parameter::assumed(1.0, unit::DIMENSIONLESS),
                 2e-9
             ),
             Err(GrowthError::WrongUnit(UnitMismatch { name: "E_a", .. }))

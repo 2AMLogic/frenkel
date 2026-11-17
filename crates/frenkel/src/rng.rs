@@ -82,6 +82,13 @@ pub fn uniform(rng: &mut ParticleRng) -> f64 {
     lindhard::rng::uniform(rng)
 }
 
+/// Uniform draw on the open interval `(0, 1)`: [`uniform`] shifted to the
+/// midpoint of its `2^-53` grid cell (`+ ε/4`, with `ε = 2^-52`), so the result
+/// is never 0 or 1 and is safe for an inverse transform. Consumes one word.
+pub fn open_unit_uniform(rng: &mut ParticleRng) -> f64 {
+    uniform(rng) + f64::EPSILON / 4.0
+}
+
 /// Largest `|z|` a [`standard_normal`] draw from two 53-bit uniforms can
 /// take: `√(−2 ln 2⁻⁵³) = 8.58…`, rounded up. A spread `σ` with `σ · Z_MAX ≥ 1`
 /// could make `1 − σ|z|` non-positive.

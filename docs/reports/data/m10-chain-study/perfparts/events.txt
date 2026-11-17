@@ -1,0 +1,8 @@
+available: cycles
+available: instructions
+available: dtlb_load_misses.walk_completed
+available: cycle_activity.stalls_l2_miss
+available: cache-references
+available: cache-misses
+available: dTLB-load-misses
+unavailable: cycle_activity.stalls_mem_any :: event syntax error: 'cycle_activity.stalls_mem_any'

@@ -11,9 +11,10 @@
 //! The 1.0 eV-face film has the shape the issue asks for: its integrand at
 //! the default cut is tiny (the 40 `k_B T` current is 1e9 below the converged
 //! one) while the omitted part is not, so a test of the integrand at the cut
-//! alone would call it converged. A profile whose integrand falls and then
-//! rises again is not constructed separately: the 1.0 eV-face film already
-//! has its peak far above the cut, and the profile-maximum stop in the
+//! alone would call it converged. The rectangular second-maximum fixture
+//! (review of #522, from #521 comment 6818430284) is constructed too: a flat
+//! 4 eV barrier whose integrand falls below the cut and rises again towards
+//! the barrier top, where `T` steps to 1. The profile-maximum stop in the
 //! adaptive rule is exercised by the zero-face film at 4 V (negligible slabs
 //! all the way to the maximum).
 
@@ -66,6 +67,21 @@ fn symmetric(face: f64) -> Vec<ConductionLayer> {
     let mut l = half(face, 2.5);
     l.extend(half(2.5, face));
     l
+}
+
+/// One flat 20 nm layer of 4 eV barrier, mass 0.3, permittivity 10 (review
+/// of #522): a rectangular barrier, so the integrand has a second maximum at
+/// the barrier top that one small slab above the cut cannot see.
+fn rectangular_4ev() -> Vec<ConductionLayer> {
+    [ConductionLayer::from_ev(
+        frenkel::fields::Layer::new(20e-9, 10.0),
+        4.0,
+        Source::Assumed,
+        0.3,
+        Source::Assumed,
+    )
+    .unwrap()]
+    .to_vec()
 }
 
 fn run(
@@ -162,4 +178,103 @@ fn underflowing_window_stays_zero_and_is_flagged() {
     let (j, w) = run(&base(), &layers, 1.0);
     assert_eq!(j, 0.0);
     assert!(w.truncated);
+}
+
+#[test]
+fn fixed_window_is_not_cleared_by_one_small_slab_above_the_cut() {
+    // Review of #522, finding 1: on the rectangular fixture the 40 -> 80 kT
+    // slab is 2.9e-4 of the sum, but the integrand rises again towards the
+    // barrier top at 4 eV (155 kT), so the fixed 40 kT result is low by a
+    // factor 1.36e29. One doubling was compared before; the check now keeps
+    // doubling (the current untouched) until the profile maximum plus margin
+    // is passed, so the flag is set.
+    let layers = rectangular_4ev();
+    let p = profile(&layers, -0.1);
+    let contacts = SupplyContacts::default();
+    let (j40, w40) = run(&fixed(40.0), &layers, -0.1);
+    let plain = fixed(40.0)
+        .current_density_with_contacts(&p, T, &contacts)
+        .unwrap();
+    // The reported value is the plain one, bit for bit (the check must not
+    // extend a fixed window).
+    assert_eq!(j40.to_bits(), plain.to_bits());
+    assert!(rel(j40, 7.897_265_925_080_201e-86) < 1e-12, "{j40}");
+    assert!(w40.truncated, "{w40:?}");
+    assert_eq!(w40.window_kt_used, 40.0);
+    // 160 kT still misses most of the barrier-top maximum: flagged.
+    assert!(run(&fixed(160.0), &layers, -0.1).1.truncated);
+    // 240 kT lies above the profile maximum plus margin and its slab is
+    // genuinely negligible: not flagged, value unchanged.
+    let (j240, w240) = run(&fixed(240.0), &layers, -0.1);
+    assert!(rel(j240, 1.076_057_003_450_337_2e-56) < 1e-12, "{j240}");
+    assert!(!w240.truncated, "{w240:?}");
+}
+
+#[test]
+fn adaptive_window_recovers_the_rectangular_second_maximum() {
+    // Review of #522: the adaptive default on the rectangular fixture
+    // recovers the converged current (the fixed 240 kT value of the same
+    // code, which agrees with the review's independent WKB integral) and is
+    // not flagged, stopping at 320 kT: the 160 -> 320 slabs above the
+    // barrier top are above the tolerance, so they are added before the
+    // negligible 320 -> 400 one closes the loop.
+    let layers = rectangular_4ev();
+    let (j, w) = run(&base(), &layers, -0.1);
+    assert!(rel(j, 1.076_057_003_450_334_4e-56) < 1e-12, "{j}");
+    assert_eq!(w.window_kt_used, 320.0);
+    assert!(!w.truncated, "{w:?}");
+}
+
+#[test]
+fn supply_floor_above_the_window_top_is_never_a_silent_zero() {
+    // Review of #522, finding 2: with the supply floor above the initial
+    // window top (a semiconductor band edge 2 eV above the Fermi level,
+    // 77 kT at 300 K) the old code returned exactly 0 with the flag clear:
+    // an empty window is not a supply-free one. The adaptive window
+    // re-anchors above the floor and converges; a fixed window keeps its
+    // exact 0 but is flagged.
+    let layers = rectangular_4ev();
+    let p = profile(&layers, -0.1);
+    let contacts = SupplyContacts {
+        floor: Some(2.0 * Q),
+        ..SupplyContacts::default()
+    };
+    let (j, w) = base()
+        .current_density_with_window(&p, T, &contacts)
+        .unwrap();
+    assert!(rel(j, 1.076_054_944_109_292_4e-56) < 1e-2, "{j} {w:?}");
+    assert!(w.window_kt_used > 40.0, "{w:?}");
+    assert!(!(j == 0.0 && !w.truncated));
+    // The plain adaptive accessor returns the same converged value.
+    let plain = base()
+        .current_density_with_contacts(&p, T, &contacts)
+        .unwrap();
+    assert_eq!(plain.to_bits(), j.to_bits());
+    // Fixed 40 kT has no carriers in its window: exact 0, flagged.
+    let (j40, w40) = fixed(40.0)
+        .current_density_with_window(&p, T, &contacts)
+        .unwrap();
+    assert_eq!(j40, 0.0);
+    assert!(w40.truncated, "{w40:?}");
+    assert_eq!(w40.window_kt_used, 40.0);
+}
+
+#[test]
+fn terminal_equilibrium_is_zero_with_a_clear_flag() {
+    // Review of #522, criterion 3: at V = 0 (zero true contact separation)
+    // the supply function vanishes identically; the result stays exactly 0.0
+    // with the flag clear, adaptive and fixed.
+    let layers = rectangular_4ev();
+    let contacts = SupplyContacts::default();
+    let p = profile(&layers, 0.0);
+    let (j, w) = base()
+        .current_density_with_window(&p, T, &contacts)
+        .unwrap();
+    assert_eq!(j, 0.0);
+    assert!(!w.truncated, "{w:?}");
+    let (jf, wf) = fixed(40.0)
+        .current_density_with_window(&p, T, &contacts)
+        .unwrap();
+    assert_eq!(jf, 0.0);
+    assert!(!wf.truncated, "{wf:?}");
 }
