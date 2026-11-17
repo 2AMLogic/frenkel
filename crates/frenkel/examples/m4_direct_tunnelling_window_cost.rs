@@ -26,12 +26,12 @@
 //! table prints the median wall time and the adaptive/fixed ratio, plus the
 //! window the adaptive call reached ([`DtWindow`]) and its extra-slab count.
 //! The slab count is derived from the documented rule (module docs of
-//! `conduction::direct_tunnelling`): slabs `[w, 2w]` double from the
-//! 40 `k_B T` base window, every non-negligible slab doubles the recorded
-//! `window_kt_used`, and the loop stops on the first negligible slab at or
-//! past the profile maximum + 20 `k_B T` — so a recorded window above the
-//! base means `log2(window/base) + 1` slabs, and a base-window result means
-//! one slab per doubling up to that reach. Release build only: a debug
+//! `conduction::direct_tunnelling`): the loop doubles the window from the
+//! 40 `k_B T` base and stops at the first doubling-grid top where the bound
+//! on the whole omitted tail — `θ²(1−r)e^{−w/θ}` with `r = e^{−q|V|/θ}` —
+//! falls to `1e-3` of the integral, and every check before that stop
+//! integrated one doubling slab. The count is those doublings, derived from
+//! the final integral and the bias. Release build only: a debug
 //! build is not reported as a cost.
 
 use std::time::Instant;
@@ -40,7 +40,7 @@ use frenkel::conduction::{
     Conduction, ConductionLayer, DirectTunnelling, DtQuadrature, DtWindow, GradedLayer, Grading,
     PotentialProfile, SupplyContacts,
 };
-use frenkel::constants::{BOLTZMANN, ELECTRON_MASS, ELEMENTARY_CHARGE};
+use frenkel::constants::{BOLTZMANN, ELECTRON_MASS, ELEMENTARY_CHARGE, HBAR};
 use frenkel::fields::Layer;
 use frenkel::parameter::{Parameter, Source};
 
@@ -98,27 +98,31 @@ fn median(secs: &mut [f64]) -> f64 {
 }
 
 /// Extra slabs the adaptive loop integrated beyond the base window, derived
-/// from the documented rule and the reported window (see the module docs of
-/// `conduction::direct_tunnelling`). The case must be converged: a truncated
-/// window leaves the count undefined. The count also assumes the
-/// non-negligible slabs are consecutive from the base window: the library
-/// loop stops at its first negligible slab, so a negligible slab followed by
-/// a non-negligible one would make this an undercount.
-fn extra_slabs(win: &DtWindow, base_kt: f64, reach_kt: f64) -> usize {
+/// from the documented rule (module docs of `conduction::direct_tunnelling`)
+/// and the reported result: the loop doubles the window from the base and
+/// stops at the first doubling-grid top whose bound on the whole omitted
+/// tail, `θ²(1−r)e^{−w/θ}` with `r = e^{−bias/θ}`, falls to `1e-3` of the
+/// integral, and every check before that stop integrated one doubling slab —
+/// so the count is the doublings from the base window to that stop. The
+/// doubling grid starts at the base window, which holds for the default
+/// contacts this example uses (no supply floor to re-anchor above). The
+/// bound is evaluated against the final integral `sum`; the checks before
+/// the last added slab ran against a smaller running sum, so a case that
+/// discarded slabs along the way can pay one more than this count. The case
+/// must be converged: an adaptive window is converged or the call fails, so
+/// the `truncated` check is defensive.
+fn extra_slabs(win: &DtWindow, base_kt: f64, sum: f64, bias: f64, kt: f64) -> usize {
     assert!(!win.truncated, "adaptive window truncated; count undefined");
-    if win.window_kt_used > base_kt {
-        // One doubling per non-negligible slab, then the final slab that
-        // was negligible and stopped the loop.
-        #[allow(clippy::cast_precision_loss)]
-        let n = (win.window_kt_used / base_kt).log2().round() as usize + 1;
-        n
-    } else {
-        // Every slab negligible: the loop stops on the first slab at or
-        // past the profile maximum + margin.
-        #[allow(clippy::cast_precision_loss)]
-        let n = ((reach_kt / base_kt).log2().ceil().max(1.0)) as usize;
-        n
-    }
+    let coeff = kt * kt * (1.0 - (-bias / kt).exp());
+    // `WINDOW_TOLERANCE` of the module docs.
+    let tol = 1.0e-3;
+    // First window top (in `k_B T`) whose tail bound meets the tolerance.
+    #[allow(clippy::cast_precision_loss)]
+    let w_stop = (coeff / (tol * sum)).ln();
+    // Every doubling-grid check strictly below `w_stop` integrated a slab.
+    #[allow(clippy::cast_precision_loss)]
+    let slabs = ((w_stop / base_kt).log2().ceil()) as usize;
+    slabs
 }
 
 fn main() {
@@ -168,21 +172,20 @@ fn main() {
             t_fixed.push(t.elapsed().as_secs_f64());
         }
         let (a, f) = (median(&mut t_adaptive), median(&mut t_fixed));
-        // Reach of the adaptive rule: profile maximum above the cathode
-        // Fermi level (0 on the profile scale at V > 0) + the 20 k_B T
-        // margin of the module docs. The library subtracts `source_fermi`
-        // from the same quantity; that is 0 here because `Cathode::at_side`
-        // pins the Fermi level to 0 at V > 0 and `SupplyContacts::default()`
-        // applies no shifts — so this derivation assumes default contacts
-        // and V > 0.
+        // The tail bound the loop converges on is evaluated against the
+        // final integral: the printed current is the prefactored Tsu–Esaki
+        // integral (module docs of `conduction::direct_tunnelling`), so
+        // `sum` is `j` over its prefactor `q·m_t/(2π²ℏ³)`, with the
+        // transverse mass `m_t = m0` the mechanisms were built with. The
+        // bias is `q|V|`: `SupplyContacts::default()` applies no shifts and
+        // `Cathode::at_side` pins the cathode Fermi level to 0 at V > 0 —
+        // the derivation assumes default contacts and V > 0.
         let kt = BOLTZMANN.value() * T;
-        let top = prof
-            .segments()
-            .iter()
-            .map(|s| s.u_start.max(s.u_end))
-            .fold(f64::NEG_INFINITY, f64::max);
-        let reach_kt = top / kt + 20.0;
-        let slabs = extra_slabs(&win, base_kt, reach_kt);
+        let hbar = HBAR.value();
+        let pref =
+            q * m0 / (2.0 * std::f64::consts::PI * std::f64::consts::PI * hbar * hbar * hbar);
+        let sum = j_adaptive / pref;
+        let slabs = extra_slabs(&win, base_kt, sum, q * V.abs(), kt);
         println!(
             "| {name} | {:.3} | {:.3} | {:.2} | {} | {slabs} | {j_adaptive:.3e} | {j_fixed:.3e} |",
             a * 1e3,
