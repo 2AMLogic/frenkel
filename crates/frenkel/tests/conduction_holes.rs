@@ -825,3 +825,56 @@ fn semiconductor_source_above_the_window_top_converges_through_the_stack() {
         "{j160:e}"
     );
 }
+
+#[test]
+fn energy_window_error_at_the_cap_is_visible_to_the_stack_caller() {
+    // Issue #521, review of 2026-11-13, criterion 2: the same wide-gap
+    // construction at 50 K puts the hole band edge (2.4306 eV, 564 kT)
+    // beyond the adaptive window's 400 kT cap, so the hole current and the
+    // injection both fail with the named energy-window error — an error the
+    // stack caller sees, not a silent zero.
+    let metal = p(wide_gap_p().work_function(T) - 0.1 * Q, "J");
+    let hole_layer = ConductionLayer::from_ev(
+        Layer::new(20e-9, 3.9),
+        4.0,
+        Source::Assumed,
+        0.3,
+        Source::Assumed,
+    )
+    .unwrap()
+    .with_valence_band_ev(4.1, Source::Assumed, 0.3, Source::Assumed)
+    .unwrap();
+    let circuit = SeriesCircuit::new(p(0.0, "ohm"), p(0.0, "S")).unwrap();
+    let stack = StackIv::new(
+        vec![hole_layer],
+        lattice(2, 20),
+        vec![Box::new(dt())],
+        50.0,
+        circuit,
+    )
+    .unwrap()
+    .with_semiconductor(wide_gap_p(), SemiconductorSide::AtFarEnd, metal, metal)
+    .unwrap()
+    .with_holes(dt());
+    let err = stack.hole_current_density(-0.1).unwrap_err();
+    assert!(
+        matches!(
+            &err,
+            StackError::Conduction(ConductionError::EnergyWindow { window_kt })
+                if (window_kt - 400.0).abs() < 1e-12
+        ),
+        "{err}"
+    );
+    let state = StackState {
+        defects: &[],
+        spot: None,
+    };
+    let err = stack.injection(&state, -0.1).unwrap_err();
+    assert!(
+        matches!(
+            &err,
+            StackError::Conduction(ConductionError::EnergyWindow { .. })
+        ),
+        "{err}"
+    );
+}

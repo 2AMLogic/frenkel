@@ -709,7 +709,9 @@ here.
    cathode Fermi level (`window_kt = 40`, about 1.03 eV at 300 K), while
    these two stacks' maxima of `U` sit 3.0 and 2.4 eV above it. That cut-off
    is a property of the default quadrature and not of the model — #521 is
-   replacing it with an adaptive window that extends to the profile maximum —
+   replacing it with an adaptive window that stops where a bound on the
+   whole omitted tail (the supply function with `T <= 1` above the window
+   top) falls below tolerance —
    so the above-barrier inaccuracy sits outside the *integrated* window for
    unlowered stacks like these only for as long as that default holds. It
    becomes reachable regardless once image-force lowering collapses a thin

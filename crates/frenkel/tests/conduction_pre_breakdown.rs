@@ -837,9 +837,23 @@ fn dt_edge_cases() {
     let j_warm = d.current_density(&p, &[], 300.0).unwrap();
     assert!(j_cold > 0.0 && j_cold.is_finite());
     assert!(rel(j_cold, j_warm) < 0.5);
-    // A barrier far too thick: T underflows, J is exactly 0, not NaN.
+    // A barrier far too thick: T underflows over the whole default window.
+    // The adaptive window extends past the underflow — a zero integral can
+    // never pass the tail bound at a positive separation (issue #521,
+    // review of 2026-11-13) — and returns the small but finite over-barrier
+    // current; a fixed window keeps the exact 0 of the underflowing
+    // integral, not NaN.
     let thick = single(200e-9, 3.0, 0.5, 0.1);
-    assert_eq!(d.current_density(&thick, &[], 300.0), Ok(0.0));
+    let j_thick = d.current_density(&thick, &[], 300.0).unwrap();
+    assert!(j_thick > 0.0 && j_thick.is_finite());
+    let fixed = d
+        .clone()
+        .with_quadrature(DtQuadrature {
+            window_kt: 40.0,
+            ..DtQuadrature::default()
+        })
+        .unwrap();
+    assert_eq!(fixed.current_density(&thick, &[], 300.0), Ok(0.0));
     // No barrier at the injecting interface (profile below the cathode Fermi
     // level): defined, finite, larger than with a barrier. Electrons deeper
     // in the Fermi sea still tunnel through the part of the layer above them.

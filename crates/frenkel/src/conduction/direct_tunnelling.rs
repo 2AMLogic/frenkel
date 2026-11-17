@@ -53,32 +53,34 @@
 //!   linearly from 1.0 eV at each electrode to 2.5 eV at mid-thickness, at
 //!   1 V: the 40 `k_B T` current is 3.0e-30 A/m², the converged one
 //!   4.2e-21 A/m², 9 decades higher. Two modes:
-//!   - [`DirectTunnelling::new`] is **adaptive**. After the integral to
-//!     `window_kt` it integrates the slab `[w, 2w]`. A slab above
-//!     `1e-3` of the total is added and the window doubles; a negligible slab
-//!     is discarded, so a case already converged returns the plain value bit
-//!     for bit. The loop stops on a negligible slab once the window has
-//!     passed the profile maximum above the cathode Fermi level plus
-//!     20 `k_B T` (above it `T = 1` and the integrand is the supply function
-//!     alone; a small slab alone cannot show there is no second maximum
-//!     higher up), or at a cap of 400 `k_B T`.
-//!   - [`DirectTunnelling::with_quadrature`] is **exact**: `window_kt` is used
-//!     as given and never extended, so results with an explicit window do
-//!     not change.
-//!
-//!   A window whose integral is exactly zero (the transmission underflows
-//!   everywhere in it) is not extended: it returns `0.0` with `truncated` set
-//!   when the slab above it is not zero.
+//!   - [`DirectTunnelling::new`] is **adaptive**. The window doubles from
+//!     the default while the whole omitted tail fails a bound, and stops
+//!     when the bound passes. The bound is the model's own: with
+//!     `θ = k_B T` and `r = e^{−q|V|/θ}` the supply function is
+//!     `N(ε) = θ ∫_{r e^{−ε/θ}}^{e^{−ε/θ}} du/(1 + u) ≤ θ (1 − r) e^{−ε/θ}`,
+//!     and above a window top `h` the transmission is at most 1, so
+//!     `∫_h^∞ T N dε ≤ θ² e^{−h/θ} (1 − r)`. The bound holds whatever the
+//!     barrier does above the window — a second transmission maximum there
+//!     cannot be missed — and is strictly positive at a positive
+//!     separation, so an empty or underflowed first window is extended, not
+//!     returned as a zero. A slab of the doubling above `1e-3` of the total
+//!     is added to the integral; a negligible slab is discarded, so a case
+//!     already converged keeps the plain value bit for bit. If the cap of
+//!     400 `k_B T` is reached with the bound still above the tolerance, the
+//!     call fails with [`ConductionError::EnergyWindow`]: a value there
+//!     would be a lower bound of unknown depth, not a result.
+//!   - [`DirectTunnelling::with_quadrature`] is **exact**: `window_kt` is
+//!     used as given and never extended, and never an error: results with
+//!     an explicit window do not change, and the same bound, evaluated by
+//!     the reporting entry points without touching the integral, sets the
+//!     truncation flag when the part above the window was not shown
+//!     negligible.
 //!
 //!   [`DirectTunnelling::current_density_with_window`] returns a
-//!   [`DtWindow`] with the window reached and a `truncated` flag: set when an
-//!   adaptive window hit the cap before passing the profile maximum or with a
-//!   slab still above the tolerance, and, for an exact window, when the
-//!   slabs above it were not shown negligible: the check keeps doubling
-//!   (without touching the current) until a slab above the tolerance
-//!   appears or the window passes the profile maximum plus 20 `k_B T`, so
-//!   one small slab above the cut never clears the flag (review of #522).
-//!   A truncated current is a lower bound, not a result: the flag bounds
+//!   [`DtWindow`] with the window reached and a `truncated` flag: set for an
+//!   exact window whose omitted part was not shown negligible (an adaptive
+//!   window is converged or fails, so its flag is always clear). A
+//!   truncated current is a lower bound, not a result: the flag bounds
 //!   the omitted tail of the energy integral only, not the quadrature
 //!   inside the window. Through
 //!   [`Conduction::current_density_contacts_with_window`] the same report
@@ -161,17 +163,15 @@ use crate::parameter::Parameter;
 /// level. Numerical, not physical.
 const EDGE_MULTIPLES: [f64; 6] = [1.0, 2.0, 4.0, 8.0, 16.0, 32.0];
 
-/// Relative size below which a window extension slab is negligible
-/// (issue #521). Numerical, not physical.
+/// Relative size below which a window extension slab is negligible and
+/// below which the bound on the whole omitted tail must fall (issue #521).
+/// Numerical, not physical.
 const WINDOW_TOLERANCE: f64 = 1.0e-3;
 
-/// Margin above the profile maximum, in `k_B T`, that an adaptive window
-/// must reach before it can be declared converged (issue #521): above the
-/// maximum `T = 1` and the integrand is the supply function alone.
-const WINDOW_MARGIN_KT: f64 = 20.0;
-
 /// Largest window an adaptive call extends to, in `k_B T` above the cathode
-/// Fermi level (about 10 eV at 300 K).
+/// Fermi level (about 10 eV at 300 K). Reaching it without the tail bound
+/// closing the integral is [`ConductionError::EnergyWindow`] for an adaptive
+/// call; an exact window is never extended and never fails on it.
 const WINDOW_CAP_KT: f64 = 400.0;
 
 /// What the energy window of one [`DirectTunnelling`] integral did (issue
@@ -182,17 +182,20 @@ pub struct DtWindow {
     /// cathode Fermi level.
     pub window_kt_used: f64,
     /// `true` when the omitted part of the energy integral was not shown to
-    /// be negligible: an adaptive window reached [`Self::window_kt_used`] =
-    /// the hard cap with a slab still above the tolerance (or without having
-    /// passed the profile maximum), or a fixed window had a non-negligible
-    /// slab above it or did not pass the profile maximum plus margin (the
-    /// check keeps doubling without extending the current, so one small
-    /// slab above the cut never clears the flag). The current is then a
-    /// lower bound, not a result. The flag bounds the omitted tail of the
-    /// energy integral only: a clear flag says the tail above the window is
-    /// negligible, not that the quadrature inside the window has converged
-    /// (that is [`DtQuadrature`]'s business, tested in
-    /// `tests/conduction_pre_breakdown.rs`).
+    /// be negligible. Only an **exact** window
+    /// ([`DirectTunnelling::with_quadrature`]) can set it: its integral is
+    /// used as given, and the flag says the part above it was not shown
+    /// below the tolerance — every discarded check-slab below the tolerance
+    /// and, above the window the bound is taken at,
+    /// `∫ T N dε ≤ k_B²T² e^{−h/k_B T} (1 − e^{−q|V|/k_B T})` (`T ≤ 1`
+    /// closes the estimate; issue #521). An adaptive window either returns a
+    /// window whose omitted tail is bounded below the tolerance, with the
+    /// flag clear, or fails with [`ConductionError::EnergyWindow`]. A
+    /// truncated current is a lower bound, not a result. The flag bounds
+    /// the omitted tail of the energy integral only: a clear flag says the
+    /// tail above the window is negligible, not that the quadrature inside
+    /// the window has converged (that is [`DtQuadrature`]'s business, tested
+    /// in `tests/conduction_pre_breakdown.rs`).
     pub truncated: bool,
 }
 
@@ -477,7 +480,9 @@ impl DirectTunnelling {
     ///
     /// # Errors
     ///
-    /// As [`Conduction::current_density_checked`].
+    /// As [`Conduction::current_density_checked`], and
+    /// [`ConductionError::EnergyWindow`] when an adaptive window reaches its
+    /// cap without the omitted tail being shown negligible.
     pub fn current_density_from_side(
         &self,
         profile: &PotentialProfile,
@@ -492,9 +497,8 @@ impl DirectTunnelling {
             return Ok(0.0);
         }
         let source_fermi = c.fermi_level + contacts.source_shift;
-        Ok(self
-            .window_integral(profile, kt, bias, source_fermi, contacts, false)
-            .0)
+        self.window_integral(profile, kt, bias, source_fermi, contacts, false)
+            .map(|(j, _)| j)
     }
 
     /// [`Self::current_density_with_contacts`] together with the energy
@@ -505,7 +509,10 @@ impl DirectTunnelling {
     ///
     /// # Errors
     ///
-    /// As [`Conduction::current_density_checked`].
+    /// As [`Conduction::current_density_checked`], and
+    /// [`ConductionError::EnergyWindow`] when an adaptive window reaches its
+    /// cap without the omitted tail being shown negligible (a fixed window
+    /// reports the truncation through the flag instead).
     pub fn current_density_with_window(
         &self,
         profile: &PotentialProfile,
@@ -525,7 +532,7 @@ impl DirectTunnelling {
         let kt = constants::BOLTZMANN.value() * temperature;
         let bias = c.bias_energy + contacts.source_shift - contacts.destination_shift;
         let source_fermi = c.fermi_level + contacts.source_shift;
-        Ok(self.window_integral(profile, kt, bias, source_fermi, contacts, true))
+        self.window_integral(profile, kt, bias, source_fermi, contacts, true)
     }
 
     /// The Tsu–Esaki integral over `[lo, hi]` (J above the cathode Fermi
@@ -564,10 +571,17 @@ impl DirectTunnelling {
     }
 
     /// The integral, the window rule of the module docs, and the prefactor.
-    /// `report` forces the convergence check of a fixed window. `bias` and
-    /// `source_fermi` come from the caller's cathode side (issue #520); a
-    /// true contact separation at or below zero gives exactly `0.0` with a
-    /// clear flag (terminal equilibrium).
+    /// `report` runs the convergence check of a fixed window, which flags
+    /// instead of extending or failing. `bias` and `source_fermi` come from
+    /// the caller's cathode side (issue #520); a true contact separation at
+    /// or below zero gives exactly `0.0` with a clear flag (terminal
+    /// equilibrium).
+    ///
+    /// # Errors
+    ///
+    /// [`ConductionError::EnergyWindow`] when an adaptive window reaches the
+    /// cap without the omitted tail being shown negligible. A fixed window
+    /// never fails here: it reports the truncation through the flag.
     fn window_integral(
         &self,
         profile: &PotentialProfile,
@@ -576,7 +590,7 @@ impl DirectTunnelling {
         source_fermi: f64,
         contacts: &SupplyContacts,
         report: bool,
-    ) -> (f64, DtWindow) {
+    ) -> Result<(f64, DtWindow), ConductionError> {
         let w0 = self.quadrature.window_kt;
         let unchanged = DtWindow {
             window_kt_used: w0,
@@ -585,7 +599,7 @@ impl DirectTunnelling {
         if bias <= 0.0 {
             // Zero true contact separation (terminal equilibrium): the
             // supply function vanishes identically.
-            return (0.0, unchanged);
+            return Ok((0.0, unchanged));
         }
         let supply_floor = contacts.floor.map(|f| f - contacts.source_shift);
         let lo = supply_floor.map_or(-self.fermi_energy.value(), |floor| {
@@ -609,55 +623,65 @@ impl DirectTunnelling {
             truncated: false,
         };
         if self.adaptive || report {
-            // Profile maximum above the cathode Fermi level; the profile is
-            // piecewise linear, so it sits at a segment end.
-            let top = profile
-                .segments()
-                .iter()
-                .map(|s| s.u_start.max(s.u_end) - source_fermi)
-                .fold(f64::NEG_INFINITY, f64::max);
-            let reach_kt = top / kt + WINDOW_MARGIN_KT;
+            // The whole omitted tail is bounded, not guessed (issue #521,
+            // review of 2026-11-13): with r = exp(−bias/θ) the supply
+            // function is N(ε) = θ ∫ from r·e^{−ε/θ} to e^{−ε/θ} of
+            // du/(1 + u) ≤ θ (1 − r) e^{−ε/θ}, and the transmission is at
+            // most 1, so above a window top h the tail obeys
+            // ∫_h^∞ T N dε ≤ θ² e^{−h/θ} (1 − r). The bound holds whatever
+            // the barrier does above the window, so a second transmission
+            // maximum there cannot be missed, and it is strictly positive
+            // at a positive separation, so a zero integral can never pass.
+            let coeff = kt * kt * (1.0 - (-bias / kt).exp());
             let mut w = start_kt;
-            let mut last_negligible = true;
             let mut converged = false;
-            while w < cap_kt {
-                let next = (2.0 * w).min(cap_kt);
-                let slab =
-                    self.energy_sum(profile, kt, (w * kt).max(lo), next * kt, source_fermi, bias);
-                last_negligible = slab <= WINDOW_TOLERANCE * sum;
-                if !last_negligible {
-                    if self.adaptive && sum != 0.0 {
-                        sum += slab;
-                        window.window_kt_used = next;
-                    } else {
-                        // A fixed window keeps its own integral, and an
-                        // adaptive window whose integral underflowed to
-                        // exactly zero keeps its `0.0`. The omitted part was
-                        // not shown negligible: flag and stop.
-                        break;
-                    }
-                } else if next >= reach_kt {
-                    // Negligible slab and the window has passed the profile
-                    // maximum plus margin: converged.
+            while w <= cap_kt {
+                // Converged when the bound on everything above the window
+                // is below the tolerance of the integral so far. Each slab
+                // between the integrated top and the window the bound is
+                // taken at was discarded only for being below the same
+                // tolerance, so a clear result bounds the whole omitted
+                // part. A zero integral never passes (see above).
+                if sum > 0.0 && coeff * (-w).exp() <= WINDOW_TOLERANCE * sum {
                     converged = true;
                     break;
                 }
+                if w == cap_kt {
+                    break;
+                }
+                let next = (2.0 * w).min(cap_kt);
+                let slab =
+                    self.energy_sum(profile, kt, (w * kt).max(lo), next * kt, source_fermi, bias);
+                if slab > WINDOW_TOLERANCE * sum {
+                    if self.adaptive {
+                        // A slab above the tolerance is part of the
+                        // answer — also over an empty or underflowed
+                        // first window, where the sum is still zero.
+                        sum += slab;
+                        window.window_kt_used = next;
+                    } else {
+                        // A fixed window keeps its own integral: the
+                        // part above it was not shown negligible.
+                        break;
+                    }
+                }
                 w = next;
             }
-            // Adaptive: the loop must have stopped on a negligible slab past
-            // the profile maximum. Fixed: the current is the window's exact
-            // integral, so the flag only reports whether the part above it
-            // was shown negligible — the check keeps doubling (without
-            // touching the current) until a non-negligible slab appears or
-            // the profile maximum plus margin is passed, so one small slab
-            // above the cut never clears it.
-            window.truncated = !converged || (!self.adaptive && !last_negligible);
+            if self.adaptive && !converged {
+                // The cap was reached with the tail not shown negligible:
+                // a value here would be a lower bound of unknown depth.
+                return Err(ConductionError::EnergyWindow { window_kt: cap_kt });
+            }
+            // A fixed window's flag reports whether the part above its
+            // exact integral was shown negligible; an adaptive one only
+            // returns converged windows.
+            window.truncated = !converged;
         }
         let q = constants::ELEMENTARY_CHARGE.value();
         let hbar = constants::HBAR.value();
         let pi = std::f64::consts::PI;
         let pref = q * self.transverse_mass.value() / (2.0 * pi * pi * hbar * hbar * hbar);
-        (pref * sum, window)
+        Ok((pref * sum, window))
     }
 }
 
