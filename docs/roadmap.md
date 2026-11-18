@@ -162,7 +162,7 @@ each milestone says which.
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (waits on geode-fem) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
 | M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
-| M6 Interfaces and release | partly | CLI v1 in (#211, #216), with the M8/M9 sections (#241); sweep driver with manifests, resume and replay (#364); Python bindings in (#281, sweep #370; `frenkel.validate` in #552; wheels not yet); the validation report carries the M8–M11 rows; the user guide is in ([`usage.md`](usage.md), #554); release workflow open (#318, PR #326 approved and held) |
+| M6 Interfaces and release | partly | CLI v1 in (#211, #216), with the M8/M9 sections (#241); sweep driver with manifests, resume and replay (#364); Python bindings in (#281, sweep #370; `frenkel.validate` in #552; wheels not yet); the validation report carries the M8–M11 rows; the user guide is in ([`usage.md`](usage.md), #554); release workflow in (#318) |
 | M7 DBM growth | partly | Fractal dimension **discriminated and the criterion fails**: `D_inf = 1.740 ± 0.008` at 1300 runs excludes 1.712 and supports 1.752 (#196, report section 3.3); the equal-size excess is unexplained |
 | M8 Stacks and materials | **done** | Clauses (a) (#212), (b) (#283) and (c) (#240, qualitative) hold |
 | M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); clause (c) open by operator ruling until Rosenbaum 1993 and Nafría 1996 are read (#289); recovery alone shortens lifetime and bipolar is shorter under McPherson 2023 Eq. (11) as printed (#259); stress schedules gain repeats, per-segment temperature and failure by segment (#341, `docs/design/m9-schedule.md`) |
@@ -367,11 +367,14 @@ frenkel as a tool others can run.
   a manifest of inputs, seeds, hashes and timings, resume, replay and a
   collected table; the Python half is #370.
 - Python bindings (#281: `crates/frenkel-py`, `frenkel.run`; `frenkel.sweep`
-  is #370 and `frenkel.validate` #552; wheels and publishing follow).
+  is #370 and `frenkel.validate` #552). Wheels are built by the release
+  workflow (#318); registry publishing is not planned before the repository
+  goes public.
 - A validation suite against published measured data, each dataset with a
   provenance row, plus oracle comparisons that commit summary metrics only.
-- User documentation and a release workflow (releases are cut by the
-  operator).
+- User documentation. The release workflow is in (#318, `docs/release.md`):
+  a `v*` tag builds binaries and wheels into a draft GitHub Release that the
+  operator publishes.
 
 **Done when:** a user can install frenkel, run each milestone's example from
 the docs, and get the validation report.
@@ -397,7 +400,7 @@ documentation is in ([`usage.md`](usage.md), #554): building from source
 with the pinned toolchain, `run`, `sweep` and `validate` with a runnable
 command each, a table of every input under `examples/` with the milestone
 it demonstrates and the Python bindings, kept in step with that directory
-by `crates/frenkel-cli/tests/usage_guide.rs`. Open: the release workflow
+by `crates/frenkel-cli/tests/usage_guide.rs`. The release workflow is in
 (#318).
 `frenkel-cli validate` writes one Markdown or JSON validation report at a
 CI-sized budget (`frenkel::validation_report`): the M1 column-model bounds,

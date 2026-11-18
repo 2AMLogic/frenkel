@@ -139,5 +139,7 @@ These take effect as the code arrives (milestone M0 in `docs/roadmap.md`):
 - Physics constants and model choices cite their source in a doc comment.
 - User-visible changes add a line under `## [Unreleased]` in `CHANGELOG.md`
   ([Keep a Changelog](https://keepachangelog.com/) style).
+- Releases are cut by the operator from a `v*` tag; the procedure is in
+  `docs/release.md`.
 - One PR per issue. PRs are reviewed by Loom's Judge and merged by Champion,
   using merge commits.

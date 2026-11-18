@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Lets release.yml run the whole suite as its gate (one copy of the jobs).
+  workflow_call:
 
 env:
   CARGO_TERM_COLOR: always
