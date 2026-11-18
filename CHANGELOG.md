@@ -7,6 +7,7 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Post-breakdown spot with a surviving barrier (#590, M4; Stages 1-2 of 4): `conduction::post_breakdown` adds an ohmic path in series with a caller-supplied measured barrier I-V table (`PathBarrierSpot`, `BarrierTable`), giving `I(+V) != I(-V)`. The series solve is closed form on the bracketing table segment; a voltage that needs a barrier voltage outside the table bounds is an error, not an extrapolation. The report gives both polarity currents, the path/barrier division, the power in each element, a validity flag per law, and the table's provenance and uncertainty. No predictive barrier-evolution law is implemented, because none is justified by a source read here. `docs/design/m4-post-breakdown-barrier.md`; tests `crates/frenkel/tests/conduction_post_breakdown_barrier.rs`. The `compliance.rs` transient and the measured-data reproduction are Stages 3-4.
 - Window provenance in the stack report (#584, M6): `summary.json`'s
   `stack_mc.conduction.mechanism_windows.mechanism_<j>` now carries
   `provenance`, `given` when a `window_kt` on the mechanism pinned the
