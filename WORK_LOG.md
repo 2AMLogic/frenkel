@@ -6,6 +6,11 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
+### 2026-11-18
+
+- **PR #326**: ci: tag-driven release workflow with draft GitHub Release
+- **Issue #318** (closed): M6: release workflow — tagged GitHub release with CLI binaries and Python wheels (no registry publishing)
+
 ### 2026-11-17
 
 - **PR #587**: fix: bound the whole omitted energy-window tail; an adaptive cap exit is an error
