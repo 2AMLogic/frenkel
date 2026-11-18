@@ -442,9 +442,6 @@ impl Stress for VoltageRamp {
 /// orders of magnitude longer than the period, not a physical quantity.
 pub const MAX_PULSE_EDGES: usize = 100_000;
 
-/// Citation key of McPherson, AIP Advances 13, 055217 (2023).
-pub const MCPHERSON2023: &str = "doi:10.1063/5.0150268";
-
 /// `p0 = 6.8 e·Å` in C m: the bond dipole moment of the thermochemical-E law
 /// for the frequency term, from refs. 38 and 39 of McPherson, AIP Advances
 /// 13, 055217 (2023), as stated in the issue that scopes it (#235; the
