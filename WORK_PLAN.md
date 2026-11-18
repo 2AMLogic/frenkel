@@ -8,7 +8,7 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-11-18T16:25:16Z (snapshot; compare against live labels)_
+_Generated: 2026-11-18T19:30:00Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — only a human merge decision is missing.
@@ -33,13 +33,14 @@ _None._
 
 Human-approved issues (`loom:issue`) ready for implementation — excluding held (`loom:blocked`/`loom:operator`/`loom:frozen`), `loom:building`, and issues closed by an open `loom:pr` PR (listed under Approved).
 
-_None._
+- **#534**: Lumped spot transient in thermal.rs has no caller: wire it into the growth path or remove it
+- **#555**: Remove stress::MCPHERSON2023: a dead duplicate of the live citation key recovery::MCPHERSON_2023
 
 ## In Progress
 
 Issues currently being built (`loom:building`).
 
-_None._
+- **#590**: M4/M5: post-breakdown conduction with a surviving asymmetric barrier (polarity-dependent spot I–V)
 
 ## PRs Awaiting Review
 
@@ -66,13 +67,14 @@ Issues carrying `loom:curated`.
 - **#344**: M5: stress through a series resistance or current limit, and the post-breakdown resistance distribution in magnitude *(curated)* *(held)*
 - **#360**: M4: pre-breakdown leakage in absolute magnitude at low bias, and resistance at a read bias for intact, stressed and broken films *(curated)* *(held)*
 - **#372**: M2: square-root-of-E and impact-damage rate laws for inter-conductor dielectric breakdown *(curated)* *(held)*
+- **#534**: Lumped spot transient in thermal.rs has no caller: wire it into the growth path or remove it *(curated)*
+- **#555**: Remove stress::MCPHERSON2023: a dead duplicate of the live citation key recovery::MCPHERSON_2023 *(curated)*
+- **#566**: Remove six uncalled, untested pub accessors from the frenkel library API *(curated)*
 - **#590**: M4/M5: post-breakdown conduction with a surviving asymmetric barrier (polarity-dependent spot I–V) *(curated)*
 
 ## Proposed (Architect / Hermit)
 
-- **#534**: Lumped spot transient in thermal.rs has no caller: wire it into the growth path or remove it *(hermit)* *(held)*
-- **#555**: Remove stress::MCPHERSON2023: a dead duplicate of the live citation key recovery::MCPHERSON_2023 *(hermit)* *(held)*
-- **#566**: Remove six uncalled, untested pub accessors from the frenkel library API *(hermit)* *(held)*
+- **#566**: Remove six uncalled, untested pub accessors from the frenkel library API *(hermit)*
 
 ## Epics
 
@@ -85,11 +87,11 @@ _None._
 | Operator merge-risk holds | 0 |
 | Very important | 0 |
 | Important | 3 |
-| Ready (`loom:issue`, net of holds/building/merge-pending) | 0 |
-| In Progress (`loom:building`) | 0 |
+| Ready (`loom:issue`, net of holds/building/merge-pending) | 2 |
+| In Progress (`loom:building`) | 1 |
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
-| Curated | 10 |
-| Architect / Hermit proposals | 3 |
+| Curated | 13 |
+| Architect / Hermit proposals | 1 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
