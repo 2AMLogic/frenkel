@@ -8,6 +8,9 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ### 2026-11-18
 
+- **PR #594**: refactor: remove unused lumped-spot transient and validity report
+- **Issue #569** (closed): PR #558 merged on main but its GitHub record still reads open (HTTP 502 during merge)
+- **Issue #534** (closed): Lumped spot transient in thermal.rs has no caller: wire it into the growth path or remove it
 - **PR #326**: ci: tag-driven release workflow with draft GitHub Release
 - **Issue #318** (closed): M6: release workflow — tagged GitHub release with CLI binaries and Python wheels (no registry publishing)
 
