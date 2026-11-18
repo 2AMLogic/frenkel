@@ -109,9 +109,12 @@ the same `(R_path, table, G_BD)`.
 `R` and `L` carry `i_s`, while the growth law and the Joule heating see
 `i_path` at `V_spot`. `CoupledDischarge` reports `source_current` and
 `path_current` per sample and `continuity_residual`, the largest
-`|i_s - i_path - G_P V_spot|` relative to the peak source current. It is zero
-to rounding with no barrier and holds to 1e-9 with one (the test bound; the
-bisection tolerance is far below it).
+`|i_s - i_path - G_P V_spot|` relative to the peak source current. In both
+branches this is an algebraic identity that holds to floating-point roundoff
+(the test bound is 1e-9): with a barrier the source current is built from the
+path and leakage currents at the returned `V_spot`, so the split holds however
+accurately the voltage was solved. It is not a check on the bisection
+tolerance, which governs the loop equation instead.
 
 **Secant, not differential.** With a barrier the loop is nonlinear in `i_s`.
 It is advanced through the chord resistance `V_spot / i_s`, so that
