@@ -189,6 +189,40 @@ impl BarrierTable {
         }
     }
 
+    /// The terminal-voltage bounds `(f(first), f(last))` of the series solve
+    /// with path resistance `r` (`f = V_b + r I_b`), in V.
+    pub(crate) fn series_bounds(&self, r: f64) -> (f64, f64) {
+        let f = |&(vb, ib): &(f64, f64)| vb + r * ib;
+        (f(&self.points[0]), f(&self.points[self.points.len() - 1]))
+    }
+
+    /// The series solve at terminal voltage `v` with path resistance `r`:
+    /// `(I, V_b)`. The one implementation behind [`PathBarrierSpot::at`] and
+    /// the transient of `crate::compliance`, where `r` follows the growing
+    /// path.
+    ///
+    /// # Errors
+    ///
+    /// [`PostBreakdownError::OutOfDomain`] if `v` needs a barrier voltage
+    /// outside the table bounds.
+    pub(crate) fn series_at(&self, r: f64, v: f64) -> Result<(f64, f64), PostBreakdownError> {
+        if v == 0.0 {
+            return Ok((0.0, 0.0));
+        }
+        // f_k = V_b,k + R I_b,k: strictly increasing at the knots.
+        let f = |&(vb, ib): &(f64, f64)| vb + r * ib;
+        let pts = &self.points;
+        let (lo, hi) = self.series_bounds(r);
+        if v < lo || v > hi {
+            return Err(PostBreakdownError::OutOfDomain { v, lo, hi });
+        }
+        // First knot with f > v, clamped so that [k-1, k] is a valid segment.
+        let k = pts.partition_point(|p| f(p) <= v).clamp(1, pts.len() - 1);
+        let (p0, p1) = (pts[k - 1], pts[k]);
+        let t = (v - f(&p0)) / (f(&p1) - f(&p0));
+        Ok((p0.1 + t * (p1.1 - p0.1), p0.0 + t * (p1.0 - p0.0)))
+    }
+
     /// The validity bounds `(V_lo, V_hi)` on the barrier voltage, in V.
     #[must_use]
     pub fn bounds(&self) -> (f64, f64) {
@@ -272,6 +306,18 @@ impl PathBarrierSpot {
         Ok(Self { r_path, barrier })
     }
 
+    /// The path resistance `R_path`, in ohm.
+    #[must_use]
+    pub const fn r_path(&self) -> f64 {
+        self.r_path
+    }
+
+    /// The surviving barrier, if any.
+    #[must_use]
+    pub const fn barrier(&self) -> Option<&BarrierTable> {
+        self.barrier.as_ref()
+    }
+
     /// The same spot with the electrodes swapped (the barrier mirrored).
     #[must_use]
     pub fn mirrored(&self) -> Self {
@@ -300,21 +346,8 @@ impl PathBarrierSpot {
         if v == 0.0 {
             return Ok(point(0.0, 0.0, 0.0, 0.0));
         }
-        let r = self.r_path;
-        // f_k = V_b,k + R I_b,k: strictly increasing at the knots.
-        let f = |&(vb, ib): &(f64, f64)| vb + r * ib;
-        let pts = &table.points;
-        let (lo, hi) = (f(&pts[0]), f(&pts[pts.len() - 1]));
-        if v < lo || v > hi {
-            return Err(PostBreakdownError::OutOfDomain { v, lo, hi });
-        }
-        // First knot with f > v, clamped so that [k-1, k] is a valid segment.
-        let k = pts.partition_point(|p| f(p) <= v).clamp(1, pts.len() - 1);
-        let (p0, p1) = (pts[k - 1], pts[k]);
-        let t = (v - f(&p0)) / (f(&p1) - f(&p0));
-        let v_barrier = p0.0 + t * (p1.0 - p0.0);
-        let current = p0.1 + t * (p1.1 - p0.1);
-        Ok(point(v, current, current * r, v_barrier))
+        let (current, v_barrier) = table.series_at(self.r_path, v)?;
+        Ok(point(v, current, current * self.r_path, v_barrier))
     }
 
     /// The report at `+v` and `−v`, `v ≥ 0`.

@@ -127,13 +127,16 @@
 
 use core::fmt;
 
+use crate::conduction::post_breakdown::{BarrierTable, PathBarrierSpot, PostBreakdownError};
 use crate::conduction::qpc::SpotBranch;
 use crate::conduction::stack::{
-    Drive, IvPoint, SeriesCircuit, Spot, StackError, StackIv, StackState,
+    Drive, IvPoint, SeriesCircuit, Spot, StackError, StackIv, StackState, SOLVE_ABSOLUTE_FLOOR,
+    SOLVE_MAX_ITER, SOLVE_RELATIVE_TOLERANCE,
 };
 use crate::growth::{
     CircuitState, GrowthError, GrowthLaw, SpotHeating, Trajectory, ValidityLimits,
 };
+use crate::numerics::{bisect_rel, RootError};
 use crate::stress::capacitive::{CapacitiveError, CapacitiveSource};
 
 /// M4's stack circuit, held at one defect set, breakdown path and drive, as
@@ -509,12 +512,17 @@ pub fn read_out(
 // ---------------------------------------------------------------------------
 
 /// Why a coupled discharge was refused.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum CoupledError {
     /// The growth law, heating model or stop criterion refused an input.
     Growth(GrowthError),
     /// The capacitive source refused an input.
     Capacitive(CapacitiveError),
+    /// The surviving barrier refused a state: a voltage outside its table
+    /// bounds is an error, never an extrapolation
+    /// ([`PostBreakdownError::OutOfDomain`]; `v` is the table bound the solve
+    /// ran into).
+    Barrier(PostBreakdownError),
 }
 
 impl fmt::Display for CoupledError {
@@ -522,6 +530,7 @@ impl fmt::Display for CoupledError {
         match self {
             Self::Growth(e) => write!(f, "{e}"),
             Self::Capacitive(e) => write!(f, "{e}"),
+            Self::Barrier(e) => write!(f, "{e}"),
         }
     }
 }
@@ -531,6 +540,12 @@ impl std::error::Error for CoupledError {}
 impl From<GrowthError> for CoupledError {
     fn from(e: GrowthError) -> Self {
         Self::Growth(e)
+    }
+}
+
+impl From<PostBreakdownError> for CoupledError {
+    fn from(e: PostBreakdownError) -> Self {
+        Self::Barrier(e)
     }
 }
 
@@ -589,9 +604,86 @@ impl From<CapacitiveError> for CoupledError {
 /// [`CoupledError::Capacitive`] if `V0` is not positive.
 pub fn discharge_with<R>(
     source: &CapacitiveSource,
+    rate: R,
+    heating: &SpotHeating,
+    g_bd0: f64,
+    dt: f64,
+    steps: usize,
+    limits: &ValidityLimits,
+) -> Result<CoupledDischarge, CoupledError>
+where
+    R: FnMut(f64, f64) -> Result<f64, GrowthError>,
+{
+    discharge_core(source, rate, heating, g_bd0, None, 0.0, dt, steps, limits)
+}
+
+/// [`discharge_with`] with a surviving barrier and a parallel leakage `G_P`,
+/// the spot being a [`PathBarrierSpot`] (issue #596, Stage 3a).
+///
+/// The path of `spot` starts at `R_path = 1 / G_BD0` (`spot.r_path()`) and
+/// then follows the growth law, `G_BD = 1 / R_path` (the path is what grows,
+/// `docs/design/m4-post-breakdown-barrier.md` section 8); the barrier table of
+/// `spot` stays fixed. The same state, `(R_path, table, G_BD)`, is read at
+/// stress (every sample), during relaxation (a run with a zero rate) and at a
+/// later low-bias read (`PathBarrierSpot::new(1 / g_final, barrier).at(v)`):
+/// all three go through [`BarrierTable`]'s one series solve.
+///
+/// `g_parallel` (`G_P`, S, `>= 0`) is a linear leakage **across the spot**
+/// (path plus barrier), the placement of [`crate::conduction::stack`]. The
+/// source current `i_s` splits as `i_s = i_path + G_P V_spot`; `R` and `L`
+/// carry `i_s`, the growth law and the Joule heating see the path current
+/// `i_path` ([`crate::growth::Sample::i_bd`]) at the spot voltage `V_spot`.
+/// With a barrier the loop is nonlinear in `i_s`; it is advanced through the
+/// **secant** resistance `V_spot / i_s` (the chord, not the differential
+/// resistance), so `R_t i_s = R i_s + V_spot` holds exactly and the energy
+/// account closes. `V_spot` is the root of a monotone function found with
+/// [`crate::numerics::bisect_rel`] at the tolerances of
+/// [`crate::conduction::stack`].
+///
+/// With `spot` carrying no barrier and `g_parallel = 0` the result is that of
+/// [`discharge_with`] bit for bit.
+///
+/// # Errors
+///
+/// As [`discharge_with`]; [`CoupledError::Barrier`] with
+/// [`PostBreakdownError::OutOfDomain`] if the transient needs a spot voltage
+/// outside the barrier table; [`GrowthError`] for a `g_parallel` that is not
+/// finite and non-negative.
+#[allow(clippy::too_many_arguments)]
+pub fn discharge_spot_with<R>(
+    source: &CapacitiveSource,
+    rate: R,
+    heating: &SpotHeating,
+    spot: &PathBarrierSpot,
+    g_parallel: f64,
+    dt: f64,
+    steps: usize,
+    limits: &ValidityLimits,
+) -> Result<CoupledDischarge, CoupledError>
+where
+    R: FnMut(f64, f64) -> Result<f64, GrowthError>,
+{
+    discharge_core(
+        source,
+        rate,
+        heating,
+        1.0 / spot.r_path(),
+        spot.barrier(),
+        g_parallel,
+        dt,
+        steps,
+        limits,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn discharge_core<R>(
+    source: &CapacitiveSource,
     mut rate: R,
     heating: &SpotHeating,
     g_bd0: f64,
+    barrier: Option<&BarrierTable>,
+    g_p: f64,
     dt: f64,
     steps: usize,
     limits: &ValidityLimits,
@@ -609,6 +701,12 @@ where
         if x <= 0.0 {
             return Err(GrowthError::NotPositive(name).into());
         }
+    }
+    if !g_p.is_finite() {
+        return Err(GrowthError::NotFinite("G_P").into());
+    }
+    if g_p < 0.0 {
+        return Err(GrowthError::NotPositive("G_P").into());
     }
     if source.v0().value() <= 0.0 {
         return Err(
@@ -628,24 +726,73 @@ where
         s.copy_from_slice(&y[1..]);
         (y[0], s)
     };
-    // The loop's total resistance at ln G_BD, or `None` if G_BD over/underflows.
-    let loop_rt = |ln_g: f64| -> Option<(f64, f64)> {
-        let r_spot = (-ln_g).exp();
-        let rt = r_series + r_spot;
-        (r_spot.is_finite() && rt.is_finite()).then_some((r_spot, rt))
-    };
-    // (i, V_spot, T_spot, alpha) of a state.
-    let mut eval = |y: &[f64; M]| -> Result<(f64, f64, f64, f64), GrowthError> {
+    // The loop at state `y`: source current, spot voltage, path current and
+    // the loop's total (secant) resistance `R + V_spot / i_s`.
+    let inductive = source.l().value() > 0.0;
+    let loop_state = |y: &[f64; M]| -> Result<LoopState, CoupledError> {
         let (ln_g, s) = split(y);
-        let (r_spot, rt) = loop_rt(ln_g).ok_or(GrowthError::Ode(OdeError::NonFinite))?;
-        let i = source.current(Some(rt), &s);
-        let v_spot = i * r_spot;
-        let t_spot = heating.t_spot(v_spot.abs(), i.abs())?;
-        let alpha = rate(t_spot, v_spot.abs())?;
-        Ok((i, v_spot, t_spot, alpha))
+        let non_finite = || CoupledError::Growth(GrowthError::Ode(OdeError::NonFinite));
+        let r_path = (-ln_g).exp();
+        if !r_path.is_finite() {
+            return Err(non_finite());
+        }
+        let Some(table) = barrier else {
+            // Ohmic spot. With no leakage this is the original arithmetic.
+            let r_spot = if g_p == 0.0 {
+                r_path
+            } else {
+                1.0 / (ln_g.exp() + g_p)
+            };
+            let rt = r_series + r_spot;
+            if !(r_spot.is_finite() && rt.is_finite()) {
+                return Err(non_finite());
+            }
+            let i_s = source.current(Some(rt), &s);
+            let v_spot = i_s * r_spot;
+            let i_path = if g_p == 0.0 { i_s } else { v_spot * ln_g.exp() };
+            return Ok(LoopState {
+                i_s,
+                v_spot,
+                i_path,
+                rt,
+            });
+        };
+        // Barrier: solve for the voltage across path + barrier. The spot's
+        // total current is `F(V) = i_path(V) + G_P V`.
+        let v_spot = if inductive {
+            // `i_s` is the state: `F(V) = i_s`.
+            solve_spot_voltage(table, r_path, g_p, (1.0, 0.0), s[cap::I])?
+        } else {
+            // `L = 0`: `v = R F(V) + V`.
+            solve_spot_voltage(table, r_path, g_p, (r_series, 1.0), s[cap::V])?
+        };
+        let (i_path, _) = table.series_at(r_path, v_spot)?;
+        let i_s = i_path + g_p * v_spot;
+        let secant = if i_s == 0.0 {
+            1.0 / (ln_g.exp() + g_p)
+        } else {
+            v_spot / i_s
+        };
+        let rt = r_series + secant;
+        if !(i_s.is_finite() && rt.is_finite()) {
+            return Err(non_finite());
+        }
+        Ok(LoopState {
+            i_s,
+            v_spot,
+            i_path,
+            rt,
+        })
+    };
+    // (loop state, T_spot, alpha) of a state.
+    let mut eval = |y: &[f64; M]| -> Result<(LoopState, f64, f64), CoupledError> {
+        let st = loop_state(y)?;
+        let t_spot = heating.t_spot(st.v_spot.abs(), st.i_path.abs())?;
+        let alpha = rate(t_spot, st.v_spot.abs())?;
+        Ok((st, t_spot, alpha))
     };
 
-    let mut first_error: Option<GrowthError> = None;
+    let mut first_error: Option<CoupledError> = None;
     let mut y0 = [0.0; M];
     y0[0] = g_bd0.ln();
     y0[1 + cap::V] = source.v0().value();
@@ -653,12 +800,10 @@ where
         |_, y: &[f64; M]| {
             let mut d = [f64::NAN; M];
             match eval(y) {
-                Ok((_, _, _, alpha)) => {
-                    let (ln_g, s) = split(y);
-                    // `eval` succeeded, so the loop resistance is finite.
-                    let (_, rt) = loop_rt(ln_g).unwrap_or((f64::NAN, f64::NAN));
+                Ok((st, _, alpha)) => {
+                    let (_, s) = split(y);
                     d[0] = alpha;
-                    d[1..].copy_from_slice(&source.state_derivative(Some(rt), &s));
+                    d[1..].copy_from_slice(&source.state_derivative(Some(st.rt), &s));
                 }
                 Err(e) => {
                     first_error.get_or_insert(e);
@@ -673,37 +818,56 @@ where
     );
     let states = match states {
         Ok(s) => s,
-        Err(e) => return Err(first_error.unwrap_or(GrowthError::Ode(e)).into()),
+        Err(e) => {
+            return Err(first_error.unwrap_or(CoupledError::Growth(GrowthError::Ode(e))));
+        }
     };
 
     let mut samples = Vec::with_capacity(states.len());
     let mut cap_voltage = Vec::with_capacity(states.len());
+    let mut source_current = Vec::with_capacity(states.len());
+    let mut path_current = Vec::with_capacity(states.len());
     let mut peak_current = 0.0_f64;
+    let mut peak_path_current = 0.0_f64;
+    let mut worst_split = 0.0_f64;
     for (k, y) in states.iter().enumerate() {
-        let (i, v_spot, t_spot, alpha) = eval(y)?;
-        peak_current = peak_current.max(i.abs());
+        let (st, t_spot, alpha) = eval(y)?;
+        peak_current = peak_current.max(st.i_s.abs());
+        peak_path_current = peak_path_current.max(st.i_path.abs());
+        worst_split = worst_split.max((st.i_s - st.i_path - g_p * st.v_spot).abs());
         cap_voltage.push(y[1 + cap::V]);
+        source_current.push(st.i_s);
+        path_current.push(st.i_path);
         samples.push(crate::growth::Sample {
             t: (k as f64) * dt,
             g_bd: y[0].exp(),
-            i_bd: i,
-            v_spot,
+            i_bd: st.i_path,
+            v_spot: st.v_spot,
             t_spot,
             alpha,
             flags: crate::growth::Flags {
                 near_melting: t_spot >= limits.t_warn,
-                over_runaway: i.abs() >= limits.i_runaway,
+                over_runaway: st.i_path.abs() >= limits.i_runaway,
                 radius_near_t_ox: false,
             },
         });
     }
     let last = states[steps];
-    let (i_end, ..) = eval(&last)?;
+    let (st_end, ..) = eval(&last)?;
+    let i_end = st_end.i_s;
     let c = source.c().value();
     Ok(CoupledDischarge {
         trajectory: Trajectory { samples },
         cap_voltage,
+        source_current,
+        path_current,
         peak_current,
+        peak_path_current,
+        continuity_residual: if peak_current > 0.0 {
+            worst_split / peak_current
+        } else {
+            0.0
+        },
         delivered_energy: last[1 + cap::E_LOAD],
         series_dissipation: last[1 + cap::E_SERIES],
         supplied_energy: last[1 + cap::E_SUPPLY],
@@ -712,6 +876,69 @@ where
         inductor_energy: 0.5 * source.l().value() * i_end * i_end,
         initial_energy: source.initial_energy(),
     })
+}
+
+/// The loop at one state of the coupled transient.
+#[derive(Clone, Copy)]
+struct LoopState {
+    /// The source (loop) current, A.
+    i_s: f64,
+    /// The voltage across path and barrier, V.
+    v_spot: f64,
+    /// The current through the path and barrier, A.
+    i_path: f64,
+    /// `R + V_spot / i_s`, ohm.
+    rt: f64,
+}
+
+/// The root `V` of `a F(V) + b V = target`, `F(V) = I_path(V) + G_P V`, for a
+/// path of resistance `r_path` in series with `table`. `F` is strictly
+/// increasing and piecewise linear, so the root is unique; it is bracketed by
+/// the table's terminal-voltage bounds and found by bisection at the
+/// tolerances of [`crate::conduction::stack`].
+fn solve_spot_voltage(
+    table: &BarrierTable,
+    r_path: f64,
+    g_p: f64,
+    (a, b): (f64, f64),
+    target: f64,
+) -> Result<f64, PostBreakdownError> {
+    if target == 0.0 {
+        return Ok(0.0);
+    }
+    let (lo, hi) = table.series_bounds(r_path);
+    let h = |v: f64| {
+        table
+            .series_at(r_path, v)
+            .map(|(i, _)| a.mul_add(g_p.mul_add(v, i), b * v) - target)
+    };
+    let mut stored: Option<PostBreakdownError> = None;
+    let root = bisect_rel(
+        |v| {
+            h(v).unwrap_or_else(|e| {
+                stored.get_or_insert(e);
+                f64::NAN
+            })
+        },
+        lo,
+        hi,
+        SOLVE_ABSOLUTE_FLOOR,
+        SOLVE_RELATIVE_TOLERANCE,
+        SOLVE_MAX_ITER,
+    );
+    match root {
+        Ok(v) => Ok(v),
+        // The target is beyond the table: report the bound it ran into.
+        Err(RootError::NotBracketed) => {
+            let v = if h(hi).map_or(true, |x| x < 0.0) {
+                hi
+            } else {
+                lo
+            };
+            Err(PostBreakdownError::OutOfDomain { v, lo, hi })
+        }
+        Err(_) => Err(stored.unwrap_or(PostBreakdownError::InvalidVoltage(target))),
+    }
 }
 
 /// [`discharge_with`] with the growth rate of `law`, [`GrowthLaw::alpha`].
@@ -742,14 +969,28 @@ pub fn discharge(
 /// The result of [`discharge`]: the spot trajectory and the energy account.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CoupledDischarge {
-    /// The spot at `t = k dt`: `i_bd` is the loop current (signed),
-    /// `v_spot = i_bd / G_BD`. Usable with [`crate::growth::classify`] and
+    /// The spot at `t = k dt`: `i_bd` is the current through the path and
+    /// barrier (signed; the loop current when `G_P = 0`), `v_spot` the voltage
+    /// across them (`i_bd / G_BD` with no barrier and `G_P = 0`). Usable with [`crate::growth::classify`] and
     /// [`stop_index`].
     pub trajectory: Trajectory,
     /// The capacitor voltage at each sample, V.
     pub cap_voltage: Vec<f64>,
-    /// Largest `|i|` over the samples, A.
+    /// The source (loop) current at each sample, signed, A. It splits as
+    /// `source = path + G_P V_spot` ([`Self::continuity_residual`]).
+    pub source_current: Vec<f64>,
+    /// The current through the path and barrier at each sample, signed, A
+    /// (equal to [`Self::source_current`] when `G_P = 0`).
+    pub path_current: Vec<f64>,
+    /// Largest `|i_source|` over the samples, A.
     pub peak_current: f64,
+    /// Largest `|i_path|` over the samples, A.
+    pub peak_path_current: f64,
+    /// `max |i_source - i_path - G_P V_spot|` over the samples, relative to
+    /// `peak_current`: current continuity at the spot node. The split is an
+    /// exact identity with no barrier (rounding only) and holds to the
+    /// bisection tolerance with one.
+    pub continuity_residual: f64,
     /// Energy delivered to the spot, J.
     pub delivered_energy: f64,
     /// Energy dissipated in the series resistance `R`, J.
@@ -810,10 +1051,13 @@ impl CoupledDischarge {
         Ok(CoupledReport {
             delivered_energy: self.delivered_energy,
             peak_current: self.peak_current,
+            peak_path_current: self.peak_path_current,
+            continuity_residual: self.continuity_residual,
             r_spot_final,
             regime: class.regime,
             t_fail: class.t_fail,
             label: MODEL_PREDICTION,
+            validation: ANALYTIC_REGRESSION_ONLY,
         })
     }
 }
@@ -824,13 +1068,25 @@ impl CoupledDischarge {
 /// and assumed (#366)"). Only the direction is published (Tomita1999).
 pub const MODEL_PREDICTION: &str = "model prediction";
 
+/// The validation status of every barrier result (issue #596, Stage 4): no
+/// measured I-V set with its breakdown conditions is in the tree (the source
+/// values are on #289), so the barrier transient is checked against analytic
+/// limits only (ohmic, series RC/RLC, current continuity, step-size
+/// convergence), never against data. `docs/data-provenance.md` has the row.
+pub const ANALYTIC_REGRESSION_ONLY: &str = "analytic regression only";
+
 /// The reduction of a [`CoupledDischarge`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CoupledReport {
     /// Energy delivered to the spot, J.
     pub delivered_energy: f64,
-    /// Largest `|i|`, A.
+    /// Largest `|i_source|`, A.
     pub peak_current: f64,
+    /// Largest `|i_path|`, A (equal to `peak_current` when `G_P = 0`).
+    pub peak_path_current: f64,
+    /// Current continuity at the spot node, relative
+    /// ([`CoupledDischarge::continuity_residual`]).
+    pub continuity_residual: f64,
     /// Final spot resistance `1 / G_BD` at the stop, ohm; `None` if growth
     /// has not stopped within the run.
     pub r_spot_final: Option<f64>,
@@ -840,6 +1096,8 @@ pub struct CoupledReport {
     pub t_fail: Option<f64>,
     /// Always [`MODEL_PREDICTION`]: this is not a reproduction of data.
     pub label: &'static str,
+    /// Always [`ANALYTIC_REGRESSION_ONLY`].
+    pub validation: &'static str,
 }
 
 /// Which limit sets the final spot of a capacitive discharge.

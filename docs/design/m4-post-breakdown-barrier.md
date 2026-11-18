@@ -1,7 +1,8 @@
 # M4/M5: post-breakdown conduction with a surviving asymmetric barrier
 
-Status: model note for #590 (Stages 1-2). Code: `crates/frenkel/src/conduction/post_breakdown.rs`.
-Tests: `crates/frenkel/tests/conduction_post_breakdown_barrier.rs`.
+Status: model note for #590 (Stages 1-2) and #596 (Stages 3-4, section 8). Code: `crates/frenkel/src/conduction/post_breakdown.rs`.
+Tests: `crates/frenkel/tests/conduction_post_breakdown_barrier.rs`,
+`crates/frenkel/tests/compliance_post_breakdown.rs`.
 
 ## 1. The phenomenon
 
@@ -83,15 +84,71 @@ handling. Stage 3 (the transient in `compliance.rs`, which keeps the spot on
 its ohmic branch) will have to route this law through the existing
 `SpotModel` rather than add a second continuation mechanism (#345).
 
-## 7. Out of scope here, filed as follow-ups
+## 7. Out of scope
 
-- Stage 3: carry the spot state through stress, relaxation and a later
-  low-bias read in `compliance.rs`; source current versus path current when
-  `G_P > 0`; step-size convergence for the storage-capacitance discharge and
-  the current-limit response.
-- Stage 4: reproduce one measured I-V set with its breakdown conditions with a
-  stated error, or label the result an analytic regression only. The source's
-  I-V values are not in the tree; any dataset needs a row in
-  `docs/data-provenance.md`.
-- No claim about geometry, process window or low-percentile statistics follows
-  from these numerical controls.
+- Any predictive barrier-evolution law (section 3).
+- A geometry, process window or low-percentile statistic: nothing here
+  supports such a claim.
+
+## 8. The transient (Stage 3, #596)
+
+`compliance::discharge_spot_with` extends the one existing coupled transient
+(`discharge_with`, #371; the continuation path of #345): the same RK4 step
+advances `ln G_BD`, the capacitor voltage, the loop current and the energy
+accumulators. There is no second integrator.
+
+**What the spot is.** The path is what grows: `R_path = 1 / G_BD` follows the
+growth law, and the table of the `PathBarrierSpot` stays fixed. The run starts
+from `spot.r_path()`. Stress (every sample), relaxation (a run with a zero
+rate) and a later low-bias read (`PathBarrierSpot::new(1 / G_BD, table).at(v)`)
+all go through `BarrierTable`'s one series solve (`series_at`), so they read
+the same `(R_path, table, G_BD)`.
+
+**Where `G_P` sits.** Across the spot (path plus barrier), as in
+`conduction/stack.rs`. The source current splits as `i_s = i_path + G_P V_spot`;
+`R` and `L` carry `i_s`, while the growth law and the Joule heating see
+`i_path` at `V_spot`. `CoupledDischarge` reports `source_current` and
+`path_current` per sample and `continuity_residual`, the largest
+`|i_s - i_path - G_P V_spot|` relative to the peak source current. It is zero
+to rounding with no barrier and holds to 1e-9 with one (the test bound; the
+bisection tolerance is far below it).
+
+**Secant, not differential.** With a barrier the loop is nonlinear in `i_s`.
+It is advanced through the chord resistance `V_spot / i_s`, so that
+`R_t i_s = R i_s + V_spot` holds exactly and the energy account closes
+(`energy_residual`). `V_spot` is the root of the strictly increasing,
+piecewise-linear `a F(V) + b V = target` with `F = i_path + G_P V`,
+bracketed by the table bounds and found with `numerics::bisect_rel` at the
+tolerances of `conduction::stack`. With `L = 0` the equation is `v = R F + V`;
+with `L > 0`, `F = i_s`.
+
+**Domain.** A spot voltage outside the table is `CoupledError::Barrier(
+OutOfDomain)`, never an extrapolation. The reported `v` is the table bound the
+solve ran into.
+
+**Limits that are tested.** No barrier and `G_P = 0` reproduces
+`discharge_with` bit for bit. A linear barrier is an extra series resistance in
+the RC closed form. With `G_P = 0` the source current equals the path current.
+
+**Step-size convergence (Stage 3b).** `cargo test -p frenkel --test
+compliance_post_breakdown -- --nocapture` prints, for the storage-capacitance
+discharge (C = 10 uF behind 100 ohm) and the current-limit response (C = 0.1 F
+behind 10 kohm), the values at `dt`, `dt/2`, `dt/4`. With the synthetic sinh
+table and the growth inputs of `tests/compliance_capacitive.rs`
+(`Source::Assumed`): the differences of `ln G_BD` fall from 1.6e-6 to 8.1e-8
+(storage) and from 1.6e-3 to 3.1e-6 (current limit); the differences of the
+delivered fraction fall from 3.6e-8 to 6.2e-9 and from 5.4e-10 to 2.5e-11.
+`|energy_residual| / E0` is 1.1e-9, 6.5e-11, 4.0e-12 (storage) and below 3e-15
+(current limit). The runs grow the path by many e-folds (the series resistance,
+not the path, ends up limiting), so these are checks of the numerics, not
+predictions.
+
+## 9. Validation status (Stage 4, #596)
+
+No measured I-V set with its breakdown conditions is in this repository (the
+source values are on #289), so no dataset is reproduced and no error against
+data is stated. Every barrier result is labelled `"analytic regression only"`
+(`compliance::ANALYTIC_REGRESSION_ONLY`, carried in `CoupledReport::validation`).
+It is checked against the ohmic limit, the series RC closed form, current
+continuity and step-size convergence. A later issue may replace the label once
+a source is read and its values get a `docs/data-provenance.md` row.
