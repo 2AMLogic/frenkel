@@ -138,8 +138,6 @@ pub mod unit {
     pub const DIFFUSIVITY: &str = "m^2/s";
     /// Length, metre.
     pub const LENGTH: &str = "m";
-    /// Heat capacity, joule per kelvin.
-    pub const HEAT_CAPACITY: &str = "J/K";
     /// Volumetric heat capacity, joule per cubic metre kelvin.
     pub const VOLUMETRIC_HEAT_CAPACITY: &str = "J/(m^3 K)";
     /// Mass, kilogram.

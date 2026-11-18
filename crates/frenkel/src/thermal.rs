@@ -419,6 +419,7 @@ impl LumpedSpot {
     /// As [`film_resistance`], [`spherical_resistance`], [`disc_resistance`]
     /// and [`parallel_resistance`].
     pub fn resistance(&self, a: f64, t_ox: f64) -> Result<f64, ThermalError> {
+        positive("a", a)?;
         let kappa = self.kappa.value();
         let r_film = match &self.film {
             FilmPath::Cylindrical { outer_radius } => {
@@ -672,6 +673,14 @@ mod tests {
         let spot = model(Some(ElectrodeCount::Two));
         assert_eq!(spot.resistance(1e-8, T_OX), Err(RadiusNotBelowOuter));
         assert_eq!(spot.resistance(0.0, T_OX), Err(NotPositive("a")));
+
+        // The radius is checked on every film/electrode configuration, also
+        // the spherical electrode-free one that does not otherwise use it.
+        let sph = LumpedSpot::new(KAPPA_SIO2, FilmPath::Spherical, None).unwrap();
+        assert_eq!(sph.resistance(0.0, T_OX), Err(NotPositive("a")));
+        assert_eq!(sph.resistance(-1.0, T_OX), Err(NotPositive("a")));
+        assert_eq!(sph.resistance(f64::NAN, T_OX), Err(NotFinite("a")));
+        assert_eq!(sph.resistance(f64::INFINITY, T_OX), Err(NotFinite("a")));
     }
 
     #[test]
