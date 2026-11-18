@@ -119,14 +119,8 @@ impl From<GrowthError> for TrendError {
 ///
 /// [`TrendError`] if a library call fails.
 pub fn conductivity_rate(k: f64, v: f64, i: f64) -> Result<Option<f64>, TrendError> {
-    let spot = LumpedSpot::new(
-        kappa(k),
-        FilmPath::Spherical,
-        None,
-        Parameter::assumed(1e-18, "J/K"),
-        0.5,
-    )?;
-    let (r_th, _) = spot.resistance(SPOT_RADIUS, T_OX)?;
+    let spot = LumpedSpot::new(kappa(k), FilmPath::Spherical, None)?;
+    let r_th = spot.resistance(SPOT_RADIUS, T_OX)?;
     let t = heating(r_th).t_spot(v, i)?;
     if t >= CONDUCTIVITY_T_MAX {
         return Ok(None);
