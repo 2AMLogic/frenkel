@@ -550,14 +550,13 @@ enum Kind {
 /// the symbol, a text its row's Name cell contains, and how its Source reads.
 /// `G_S`, `G_P`, `I_fail`, `eps` and `t_obs` are inputs and need none (note
 /// section 7). The four film conductivities are Palumbo et al. 2014, Table I.
-const M5_SYMBOLS: [(&str, &str, Kind); 13] = [
+const M5_SYMBOLS: [(&str, &str, Kind); 12] = [
     ("kappa (Al2O3)", "`KAPPA_AL2O3`", Kind::Cited(PALUMBO_2014)),
     ("kappa (Si3N4)", "`KAPPA_SI3N4`", Kind::Cited(PALUMBO_2014)),
     ("kappa (HfO2)", "`KAPPA_HFO2`", Kind::Cited(PALUMBO_2014)),
     ("kappa (SiO2)", "`KAPPA_SIO2`", Kind::Cited(PALUMBO_2014)),
     ("kappa_el", "`kappa_el`", Kind::Assumed),
     ("b", "outer radius `b`", Kind::Assumed),
-    ("C_th", "`C_th`", Kind::Assumed),
     ("f1", "`f1`", Kind::Assumed),
     ("f2", "`f2`", Kind::Assumed),
     ("D0", "`D0`", Kind::Assumed),
@@ -684,11 +683,11 @@ fn audit_detects_a_missing_row_an_unmarked_assumption_and_a_simulator() {
         "{errs:?}"
     );
 
-    let heat = row("| `HEAT_CAPACITY_ASSUMED`");
-    let unmarked = heat.replacen("| assumed:", "| assumed", 1);
-    assert_ne!(unmarked, heat);
-    let errs = audit(&PROVENANCE.replacen(heat, &unmarked, 1));
-    assert!(errs.iter().any(|e| e.starts_with("C_th:")), "{errs:?}");
+    let el = row("| `KAPPA_EL_ASSUMED`");
+    let unmarked = el.replacen("| assumed:", "| assumed", 1);
+    assert_ne!(unmarked, el);
+    let errs = audit(&PROVENANCE.replacen(el, &unmarked, 1));
+    assert!(errs.iter().any(|e| e.starts_with("kappa_el:")), "{errs:?}");
 
     let kappa = row("| `KAPPA_HFO2`");
     let sim = kappa.replacen("| F. Palumbo", "| Ginestra run, F. Palumbo", 1);

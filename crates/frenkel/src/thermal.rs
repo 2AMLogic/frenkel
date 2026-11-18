@@ -1,5 +1,4 @@
-//! Spot thermal model: a lumped thermal resistance with a first-order
-//! transient (milestone M5).
+//! Spot thermal model: a lumped thermal resistance (milestone M5).
 //!
 //! This is option A of `docs/design/m5-thermal.md`, section 3. Heat `P`
 //! produced in a conducting filament of radius `a` through a film of thickness
@@ -14,17 +13,13 @@
 //!
 //! The paths share the source and the sink, so their conductances add
 //! ([`parallel_resistance`]). The steady spot temperature is
-//! `T_spot = T0 + P R_th` ([`steady_temperature`]), and the first-order
-//! transient `C_th dT/dt = P - (T - T0) / R_th` has the exact solution
-//! [`transient_temperature`] with time constant `tau = R_th C_th`
-//! ([`time_constant`]). No solver, mesh or ODE stepper is involved.
-//!
-//! The spatially resolved temperature field (option C, revisited in the
-//! design note) is the submodule [`field`].
+//! `T_spot = T0 + P R_th` ([`steady_temperature`]). No solver, mesh or ODE
+//! stepper is involved. The lump has no transient: the time-dependent heat
+//! problem is the spatially resolved field of the submodule [`field`].
 //!
 //! `P` is the **heat** power: the caller applies the heat fraction `f2`
-//! (design note section 3, validity limits). The growth law, `f2` and the
-//! coupling to M4 are not in this module.
+//! (design note section 3). The growth law, `f2` and the coupling to M4 are
+//! not in this module.
 //!
 //! # Sources
 //!
@@ -44,50 +39,42 @@
 //!
 //! The model constants enter as [`Parameter`]s, so each carries its unit and
 //! source: film conductivity `kappa` and electrode conductivity `kappa_el` in
-//! `W/(m K)`, the outer radius `b` in `m` and the heat capacity `C_th` in
-//! `J/K`. None has a default. [`LumpedSpot::new`] checks their units. The
-//! operating point (`a`, `t_ox`, `P`, `T0`, the initial temperature, the time)
-//! is plain SI `f64`. The free functions take plain `f64` throughout, for
-//! callers that have already read the values.
+//! `W/(m K)` and the outer radius `b` in `m`. None has a default.
+//! [`LumpedSpot::new`] checks their units. The operating point (`a`, `t_ox`,
+//! `P`, `T0`) is plain SI `f64`. The free functions take plain `f64`
+//! throughout, for callers that have already read the values.
 //!
 //! # Validity
 //!
-//! The model assumes a thin filament, `a << t_ox`. [`thin_filament`] reports
-//! when `a / t_ox` reaches a ratio the caller chooses; there is no hidden
-//! threshold. [`LumpedSpot`] attaches that report to every result rather than
-//! computing silently. The second limit of the note, a transient slow against
-//! the radial diffusion time `t_ox^2 / alpha_th`, is reported by
-//! [`slow_transient`] from the caller's `tau`, `t_ox`, thermal diffusivity
-//! `alpha_th` and minimum ratio; it is not wired into [`LumpedSpot`], whose
-//! results already expose `time_constant`. Invalid input (non-finite or non-positive geometry,
-//! conductivity or heat capacity, `a >= b`, negative power or time) is a
-//! [`ThermalError`], never a panic or a NaN.
+//! The model assumes a thin filament, `a << t_ox`; the growth path reports
+//! when that fails (`growth::Flags::radius_near_t_ox`). Invalid input
+//! (non-finite or non-positive geometry or conductivity, `a >= b`, negative
+//! power) is a [`ThermalError`], never a panic or a NaN.
 //!
 //! ```
 //! use frenkel::parameter::{Parameter, Source};
-//! use frenkel::thermal::{ElectrodeCount, Electrodes, FilmPath, LumpedSpot, Validity};
+//! use frenkel::thermal::{
+//!     steady_temperature, ElectrodeCount, Electrodes, FilmPath, LumpedSpot,
+//! };
 //!
 //! // HfO2, Palumbo et al. 2014, Table I. Not known to be a thin-film value.
 //! let kappa = Parameter::new(1.1, "W/(m K)", Source::Citation("doi:10.1063/1.4882116"), None);
 //! // Illustrative, unsourced values.
 //! let b = Parameter::assumed(5.0e-9, "m");
 //! let kappa_el = Parameter::assumed(100.0, "W/(m K)");
-//! let c_th = Parameter::assumed(1.0e-18, "J/K");
 //!
 //! let spot = LumpedSpot::new(
 //!     kappa,
 //!     FilmPath::Cylindrical { outer_radius: b },
 //!     Some(Electrodes { kappa_el, count: ElectrodeCount::Two }),
-//!     c_th,
-//!     0.5, // flag a / t_ox >= 0.5
 //! )
 //! .unwrap();
 //!
 //! // A 0.5 nm filament through 5 nm of film, 10 uW of heat, 300 K ambient.
-//! let s = spot.steady(0.5e-9, 5.0e-9, 1.0e-5, 300.0).unwrap();
-//! assert_eq!(s.validity, Validity::ThinFilament);
-//! assert!(s.temperature > 300.0);
-//! assert!((s.temperature - 300.0 - 1.0e-5 * s.resistance).abs() < 1e-9);
+//! let r_th = spot.resistance(0.5e-9, 5.0e-9).unwrap();
+//! let t = steady_temperature(300.0, 1.0e-5, r_th).unwrap();
+//! assert!(t > 300.0);
+//! assert!((t - 300.0 - 1.0e-5 * r_th).abs() < 1e-9);
 //! ```
 
 pub mod coupling;
@@ -321,149 +308,6 @@ pub fn steady_temperature(t0: f64, power: f64, r_th: f64) -> Result<f64, Thermal
     result("T_spot", t0 + power * r_th)
 }
 
-/// Thermal time constant, s: `tau = R_th C_th`.
-///
-/// The time constant of `C_th dT/dt = P - (T - T0) / R_th`
-/// (`docs/design/m5-thermal.md` section 3), with `r_th` in K/W and the heat
-/// capacity `c_th` of the heated volume in J/K.
-///
-/// # Errors
-///
-/// [`ThermalError::NotFinite`] or [`ThermalError::NotPositive`] for an input
-/// that is not a positive finite number; [`ThermalError::Overflow`] if the
-/// result overflows.
-pub fn time_constant(r_th: f64, c_th: f64) -> Result<f64, ThermalError> {
-    positive("r_th", r_th)?;
-    positive("c_th", c_th)?;
-    result("tau", r_th * c_th)
-}
-
-/// Spot temperature at time `t`, K:
-/// `T(t) = T_inf + (T_i - T_inf) exp(-t / tau)`.
-///
-/// The exact solution of the linear first-order equation
-/// `C_th dT/dt = P - (T - T0) / R_th` (`docs/design/m5-thermal.md` section
-/// 3), with `T_inf = T0 + P R_th` from [`steady_temperature`] as
-/// `t_steady`, `tau = R_th C_th` from [`time_constant`], the temperature
-/// `t_initial` at `t = 0`, and `t` in s. Substituting `T(t)` gives
-/// `C_th dT/dt = -(C_th / tau)(T - T_inf) = (T_inf - T) / R_th = P - (T - T0) / R_th`.
-/// Constant `P` over the interval is assumed; a caller with varying power
-/// steps it piecewise.
-///
-/// # Errors
-///
-/// [`ThermalError::NotFinite`] or [`ThermalError::NotPositive`] for a
-/// temperature or `tau` that is not positive and finite, and
-/// [`ThermalError::Negative`] (or `NotFinite`) for a negative (or non-finite)
-/// `t`.
-pub fn transient_temperature(
-    t_initial: f64,
-    t_steady: f64,
-    tau: f64,
-    t: f64,
-) -> Result<f64, ThermalError> {
-    positive("t_initial", t_initial)?;
-    positive("t_steady", t_steady)?;
-    positive("tau", tau)?;
-    non_negative("t", t)?;
-    // A convex combination of two finite temperatures: always finite.
-    let w = (-t / tau).exp();
-    Ok(t_steady + (t_initial - t_steady) * w)
-}
-
-/// Whether the validity limits of option A hold.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Validity {
-    /// `a / t_ox` is below the caller's ratio.
-    ThinFilament,
-    /// `tau / (t_ox^2 / alpha_th)` is at or above the caller's minimum: the
-    /// transient is slow against radial diffusion (see [`slow_transient`]).
-    SlowTransient,
-    /// `tau / (t_ox^2 / alpha_th)` is below the caller's minimum: the
-    /// transient is not slow against radial diffusion, so the lumped
-    /// first-order model is outside its stated validity
-    /// (`docs/design/m5-thermal.md` section 3, "Validity limits").
-    TransientTooFast {
-        /// The ratio `tau / (t_ox^2 / alpha_th)`.
-        ratio: f64,
-    },
-    /// `a / t_ox` has reached the caller's ratio: the spot is no longer a thin
-    /// filament and the lumped resistance is outside its stated validity
-    /// (`docs/design/m5-thermal.md` section 3, "Validity limits").
-    FilamentTooWide {
-        /// The ratio `a / t_ox`.
-        ratio: f64,
-    },
-}
-
-impl Validity {
-    /// True for [`Validity::ThinFilament`] and [`Validity::SlowTransient`].
-    #[must_use]
-    pub const fn is_valid(&self) -> bool {
-        matches!(self, Self::ThinFilament | Self::SlowTransient)
-    }
-}
-
-/// Checks the thin-filament assumption: reports
-/// [`Validity::FilamentTooWide`] when `a / t_ox >= max_ratio`.
-///
-/// Option A of `docs/design/m5-thermal.md` (section 3, "Validity limits")
-/// holds while `a << t_ox`, and must flag the state as `a` approaches `t_ox`.
-/// The threshold `max_ratio` is the caller's choice; no default is set here.
-///
-/// # Errors
-///
-/// [`ThermalError::NotFinite`] or [`ThermalError::NotPositive`] for an input
-/// that is not a positive finite number.
-pub fn thin_filament(a: f64, t_ox: f64, max_ratio: f64) -> Result<Validity, ThermalError> {
-    positive("a", a)?;
-    positive("t_ox", t_ox)?;
-    positive("max_ratio", max_ratio)?;
-    let ratio = a / t_ox;
-    if ratio < max_ratio {
-        Ok(Validity::ThinFilament)
-    } else {
-        Ok(Validity::FilamentTooWide { ratio })
-    }
-}
-
-/// Checks that the transient is slow against radial heat diffusion: reports
-/// [`Validity::TransientTooFast`] when `tau / (t_ox^2 / alpha_th) < min_ratio`.
-///
-/// The radial diffusion time across the film is `t_diff = t_ox^2 / alpha_th`,
-/// with `alpha_th = kappa / (rho c)` the film's *thermal* diffusivity in m^2/s
-/// (not the atomic diffusivity of the growth law). `tau = R_th C_th` is the
-/// thermal time constant of [`time_constant`]. Option A of
-/// `docs/design/m5-thermal.md` (section 3, "Validity limits") needs `tau` large
-/// against `t_diff`; the threshold is a design choice of that note, not a
-/// paper claim. `alpha_th` and `min_ratio` are the caller's; no default is set
-/// here. A ratio exactly at `min_ratio` is valid, so the flag fires only below
-/// it.
-///
-/// # Errors
-///
-/// [`ThermalError::NotFinite`] or [`ThermalError::NotPositive`] for an input
-/// that is not a positive finite number; [`ThermalError::Overflow`] if the
-/// diffusion time or the ratio overflows.
-pub fn slow_transient(
-    tau: f64,
-    t_ox: f64,
-    alpha_th: f64,
-    min_ratio: f64,
-) -> Result<Validity, ThermalError> {
-    positive("tau", tau)?;
-    positive("t_ox", t_ox)?;
-    positive("alpha_th", alpha_th)?;
-    positive("min_ratio", min_ratio)?;
-    let t_diff = result("t_diff", t_ox * t_ox / alpha_th)?;
-    let ratio = result("ratio", tau / t_diff)?;
-    if ratio < min_ratio {
-        Ok(Validity::TransientTooFast { ratio })
-    } else {
-        Ok(Validity::SlowTransient)
-    }
-}
-
 /// The film path of a [`LumpedSpot`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum FilmPath {
@@ -487,53 +331,32 @@ pub struct Electrodes {
     pub count: ElectrodeCount,
 }
 
-/// The steady state of a [`LumpedSpot`] at one operating point.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Steady {
-    /// Lumped thermal resistance `R_th`, K/W.
-    pub resistance: f64,
-    /// Time constant `tau = R_th C_th`, s.
-    pub time_constant: f64,
-    /// Steady spot temperature `T0 + P R_th`, K.
-    pub temperature: f64,
-    /// The thin-filament check at this operating point.
-    pub validity: Validity,
-}
-
 /// The lumped spot thermal model, with its constants as [`Parameter`]s.
 ///
-/// Holds the film conductivity, the film path, the electrode paths (or none,
-/// to reproduce a film-only form such as Palumbo et al. 2014, Eq. (6)), the
-/// heat capacity of the heated volume and the caller's thin-filament ratio.
-/// Every result carries the [`Validity`] of its operating point.
+/// Holds the film conductivity, the film path and the electrode paths (or none,
+/// to reproduce a film-only form such as Palumbo et al. 2014, Eq. (6)).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LumpedSpot {
     kappa: Parameter,
     film: FilmPath,
     electrodes: Option<Electrodes>,
-    heat_capacity: Parameter,
-    max_ratio: f64,
 }
 
 impl LumpedSpot {
     /// Builds the model.
     ///
     /// `kappa` and `electrodes.kappa_el` must be in `"W/(m K)"`, the outer
-    /// radius of a [`FilmPath::Cylindrical`] in `"m"`, and `heat_capacity`
-    /// (`C_th`) in `"J/K"`; all must be positive. `max_ratio` is the
-    /// [`thin_filament`] threshold for `a / t_ox`.
+    /// radius of a [`FilmPath::Cylindrical`] in `"m"`; all must be positive.
     ///
     /// # Errors
     ///
     /// [`ThermalError::WrongUnit`] for a parameter with another unit label,
     /// and [`ThermalError::NotPositive`] or [`ThermalError::NotFinite`] for a
-    /// non-positive parameter value or `max_ratio`.
+    /// non-positive parameter value.
     pub fn new(
         kappa: Parameter,
         film: FilmPath,
         electrodes: Option<Electrodes>,
-        heat_capacity: Parameter,
-        max_ratio: f64,
     ) -> Result<Self, ThermalError> {
         positive(
             "kappa",
@@ -549,17 +372,10 @@ impl LumpedSpot {
                     .expect_unit("kappa_el", unit::THERMAL_CONDUCTIVITY)?,
             )?;
         }
-        positive(
-            "c_th",
-            heat_capacity.expect_unit("c_th", unit::HEAT_CAPACITY)?,
-        )?;
-        positive("max_ratio", max_ratio)?;
         Ok(Self {
             kappa,
             film,
             electrodes,
-            heat_capacity,
-            max_ratio,
         })
     }
 
@@ -581,18 +397,6 @@ impl LumpedSpot {
         self.electrodes
     }
 
-    /// The heat capacity `C_th` of the heated volume.
-    #[must_use]
-    pub const fn heat_capacity(&self) -> Parameter {
-        self.heat_capacity
-    }
-
-    /// The thin-filament threshold for `a / t_ox`.
-    #[must_use]
-    pub const fn max_ratio(&self) -> f64 {
-        self.max_ratio
-    }
-
     /// The source of every parameter the model holds, film conductivity
     /// first. For provenance reports.
     #[must_use]
@@ -604,20 +408,17 @@ impl LumpedSpot {
         if let Some(e) = &self.electrodes {
             v.push(e.kappa_el.source());
         }
-        v.push(self.heat_capacity.source());
         v
     }
 
     /// Lumped thermal resistance `R_th` (K/W) for a filament of radius `a`
-    /// through a film of thickness `t_ox` (both m), with the thin-filament
-    /// check at that point.
+    /// through a film of thickness `t_ox` (both m).
     ///
     /// # Errors
     ///
     /// As [`film_resistance`], [`spherical_resistance`], [`disc_resistance`]
     /// and [`parallel_resistance`].
-    pub fn resistance(&self, a: f64, t_ox: f64) -> Result<(f64, Validity), ThermalError> {
-        let validity = thin_filament(a, t_ox, self.max_ratio)?;
+    pub fn resistance(&self, a: f64, t_ox: f64) -> Result<f64, ThermalError> {
         let kappa = self.kappa.value();
         let r_film = match &self.film {
             FilmPath::Cylindrical { outer_radius } => {
@@ -625,52 +426,13 @@ impl LumpedSpot {
             }
             FilmPath::Spherical => spherical_resistance(kappa, t_ox)?,
         };
-        let r_th = match &self.electrodes {
+        match &self.electrodes {
             Some(e) => {
                 let r_disc = disc_resistance(e.kappa_el.value(), a)?;
-                parallel_resistance(r_film, r_disc, e.count)?
+                parallel_resistance(r_film, r_disc, e.count)
             }
-            None => r_film,
-        };
-        Ok((r_th, validity))
-    }
-
-    /// Steady state at heat power `power` (W) and ambient `t0` (K).
-    ///
-    /// # Errors
-    ///
-    /// As [`LumpedSpot::resistance`], [`steady_temperature`] and
-    /// [`time_constant`].
-    pub fn steady(&self, a: f64, t_ox: f64, power: f64, t0: f64) -> Result<Steady, ThermalError> {
-        let (resistance, validity) = self.resistance(a, t_ox)?;
-        let temperature = steady_temperature(t0, power, resistance)?;
-        let time_constant = time_constant(resistance, self.heat_capacity.value())?;
-        Ok(Steady {
-            resistance,
-            time_constant,
-            temperature,
-            validity,
-        })
-    }
-
-    /// Spot temperature (K) a time `t` (s) after the power steps to `power`
-    /// (W), starting from `t_initial` (K), with the steady state it tends to.
-    ///
-    /// # Errors
-    ///
-    /// As [`LumpedSpot::steady`] and [`transient_temperature`].
-    pub fn transient(
-        &self,
-        a: f64,
-        t_ox: f64,
-        power: f64,
-        t0: f64,
-        t_initial: f64,
-        t: f64,
-    ) -> Result<(f64, Steady), ThermalError> {
-        let s = self.steady(a, t_ox, power, t0)?;
-        let temperature = transient_temperature(t_initial, s.temperature, s.time_constant, t)?;
-        Ok((temperature, s))
+            None => Ok(r_film),
+        }
     }
 }
 
@@ -714,18 +476,16 @@ mod tests {
     // Illustrative values, not material data.
     const KAPPA_EL_ASSUMED: Parameter = Parameter::assumed(100.0, unit::THERMAL_CONDUCTIVITY);
     const OUTER_RADIUS_ASSUMED: Parameter = Parameter::assumed(5.0e-9, unit::LENGTH);
-    const HEAT_CAPACITY_ASSUMED: Parameter = Parameter::assumed(1.0e-18, unit::HEAT_CAPACITY);
 
     /// Every test parameter with the name of its row in
     /// `docs/data-provenance.md`.
-    const ALL: [(&str, Parameter); 7] = [
+    const ALL: [(&str, Parameter); 6] = [
         ("`KAPPA_AL2O3`", KAPPA_AL2O3),
         ("`KAPPA_SI3N4`", KAPPA_SI3N4),
         ("`KAPPA_HFO2`", KAPPA_HFO2),
         ("`KAPPA_SIO2`", KAPPA_SIO2),
         ("`KAPPA_EL_ASSUMED`", KAPPA_EL_ASSUMED),
         ("`OUTER_RADIUS_ASSUMED`", OUTER_RADIUS_ASSUMED),
-        ("`HEAT_CAPACITY_ASSUMED`", HEAT_CAPACITY_ASSUMED),
     ];
 
     const T_OX: f64 = 5.0e-9;
@@ -741,8 +501,6 @@ mod tests {
                 kappa_el: KAPPA_EL_ASSUMED,
                 count,
             }),
-            HEAT_CAPACITY_ASSUMED,
-            0.5,
         )
         .unwrap()
     }
@@ -796,16 +554,9 @@ mod tests {
             assert!(rel_err(r_sph, 1.0 / (2.0 * PI * k * T_OX)) <= 1e-15);
         }
         // Independent of the filament radius in the model too.
-        let spot = LumpedSpot::new(
-            KAPPA_SIO2,
-            FilmPath::Spherical,
-            None,
-            HEAT_CAPACITY_ASSUMED,
-            0.5,
-        )
-        .unwrap();
-        let r1 = spot.resistance(0.1e-9, T_OX).unwrap().0;
-        let r2 = spot.resistance(1.0e-9, T_OX).unwrap().0;
+        let spot = LumpedSpot::new(KAPPA_SIO2, FilmPath::Spherical, None).unwrap();
+        let r1 = spot.resistance(0.1e-9, T_OX).unwrap();
+        let r2 = spot.resistance(1.0e-9, T_OX).unwrap();
         assert_eq!(r1.to_bits(), r2.to_bits());
     }
 
@@ -813,18 +564,12 @@ mod tests {
     /// T = f2 V I / (2 pi t_ox kappa) + T_amb.
     #[test]
     fn spherical_model_reproduces_palumbo_eq6() {
-        let spot = LumpedSpot::new(
-            KAPPA_SIO2,
-            FilmPath::Spherical,
-            None,
-            HEAT_CAPACITY_ASSUMED,
-            0.5,
-        )
-        .unwrap();
+        let spot = LumpedSpot::new(KAPPA_SIO2, FilmPath::Spherical, None).unwrap();
         let (f2, v, i, t_amb, t_ox) = (0.25, 4.0, 1.0e-6, 300.0, 2.0e-9);
-        let s = spot.steady(0.1e-9, t_ox, f2 * v * i, t_amb).unwrap();
+        let r_th = spot.resistance(0.1e-9, t_ox).unwrap();
+        let temperature = steady_temperature(t_amb, f2 * v * i, r_th).unwrap();
         let eq6 = f2 * v * i / (2.0 * PI * t_ox * 1.4) + t_amb;
-        assert!(rel_err(s.temperature, eq6) <= 1e-12, "{}", s.temperature);
+        assert!(rel_err(temperature, eq6) <= 1e-12, "{temperature}");
     }
 
     /// Thermal-conductivity trend (design note section 8): at matched
@@ -833,11 +578,11 @@ mod tests {
     #[test]
     fn lower_kappa_runs_hotter() {
         let t = |kappa: Parameter| {
-            LumpedSpot::new(kappa, FilmPath::Spherical, None, HEAT_CAPACITY_ASSUMED, 0.5)
+            let r_th = LumpedSpot::new(kappa, FilmPath::Spherical, None)
                 .unwrap()
-                .steady(A, 9.0e-9, 1.0e-6, 300.0)
-                .unwrap()
-                .temperature
+                .resistance(A, 9.0e-9)
+                .unwrap();
+            steady_temperature(300.0, 1.0e-6, r_th).unwrap()
         };
         assert!(t(KAPPA_HFO2) > t(KAPPA_AL2O3));
         assert_eq!(t(KAPPA_AL2O3).to_bits(), t(KAPPA_SI3N4).to_bits());
@@ -857,13 +602,12 @@ mod tests {
     #[test]
     fn steady_temperature_rise() {
         let spot = model(Some(ElectrodeCount::Two));
-        let (r_th, _) = spot.resistance(A, T_OX).unwrap();
-        let s = spot.steady(A, T_OX, 2.0e-6, 300.0).unwrap();
-        assert!(rel_err(s.temperature - 300.0, 2.0e-6 * r_th) <= 1e-12);
-        let s2 = spot.steady(A, T_OX, 4.0e-6, 300.0).unwrap();
-        assert!(rel_err(s2.temperature - 300.0, 2.0 * (s.temperature - 300.0)) <= 1e-12);
-        assert_eq!(spot.steady(A, T_OX, 0.0, 300.0).unwrap().temperature, 300.0);
-        assert!(rel_err(s.time_constant, r_th * 1.0e-18) <= 1e-15);
+        let r_th = spot.resistance(A, T_OX).unwrap();
+        let t1 = steady_temperature(300.0, 2.0e-6, r_th).unwrap();
+        assert!(rel_err(t1 - 300.0, 2.0e-6 * r_th) <= 1e-12);
+        let t2 = steady_temperature(300.0, 4.0e-6, r_th).unwrap();
+        assert!(rel_err(t2 - 300.0, 2.0 * (t1 - 300.0)) <= 1e-12);
+        assert_eq!(steady_temperature(300.0, 0.0, r_th).unwrap(), 300.0);
     }
 
     /// The model's R_th is the hand-built parallel combination.
@@ -871,129 +615,11 @@ mod tests {
     fn model_resistance_matches_free_functions() {
         let r_film = film_resistance(1.1, T_OX, A, 5.0e-9).unwrap();
         let r_disc = disc_resistance(100.0, A).unwrap();
-        assert!(rel_err(model(None).resistance(A, T_OX).unwrap().0, r_film) <= 1e-15);
+        assert!(rel_err(model(None).resistance(A, T_OX).unwrap(), r_film) <= 1e-15);
         for (n, count) in [(1.0, ElectrodeCount::One), (2.0, ElectrodeCount::Two)] {
-            let r = model(Some(count)).resistance(A, T_OX).unwrap().0;
+            let r = model(Some(count)).resistance(A, T_OX).unwrap();
             assert!(rel_err(r, 1.0 / (1.0 / r_film + n / r_disc)) <= 1e-12);
         }
-    }
-
-    /// Test plan item 6: the transient's start, end, one time constant, and
-    /// the ODE by central difference.
-    #[test]
-    fn transient_is_the_exact_exponential() {
-        let spot = model(Some(ElectrodeCount::Two));
-        let (p, t0, ti) = (2.0e-6, 300.0, 350.0);
-        let (at0, s) = spot.transient(A, T_OX, p, t0, ti, 0.0).unwrap();
-        let tau = s.time_constant;
-        assert_eq!(at0, ti);
-
-        let (late, _) = spot.transient(A, T_OX, p, t0, ti, 1.0e3 * tau).unwrap();
-        assert!(rel_err(late, s.temperature) <= 1e-14, "{late}");
-
-        let (one, _) = spot.transient(A, T_OX, p, t0, ti, tau).unwrap();
-        assert!(rel_err(one - s.temperature, (ti - s.temperature) / E) <= 1e-12);
-
-        // C_th dT/dt = P - (T - T0) / R_th by central difference at t = tau/2.
-        let c_th = HEAT_CAPACITY_ASSUMED.value();
-        let h = 1e-4 * tau;
-        let at = |t| transient_temperature(ti, s.temperature, tau, t).unwrap();
-        let t_mid = 0.5 * tau;
-        let lhs = c_th * (at(t_mid + h) - at(t_mid - h)) / (2.0 * h);
-        let rhs = p - (at(t_mid) - t0) / s.resistance;
-        assert!(rel_err(lhs, rhs) <= 1e-6, "{lhs} vs {rhs}");
-
-        // From ambient with zero power nothing changes.
-        let (flat, _) = spot.transient(A, T_OX, 0.0, t0, t0, tau).unwrap();
-        assert_eq!(flat, t0);
-    }
-
-    /// Very small tau: the transient is already at steady state, no NaN.
-    #[test]
-    fn tiny_time_constant() {
-        let t = transient_temperature(300.0, 400.0, 1e-300, 1e-9).unwrap();
-        assert_eq!(t, 400.0);
-    }
-
-    #[test]
-    fn thin_filament_flag() {
-        assert_eq!(thin_filament(A, T_OX, 0.5).unwrap(), Validity::ThinFilament);
-        assert_eq!(
-            thin_filament(2.5e-9, T_OX, 0.5).unwrap(),
-            Validity::FilamentTooWide { ratio: 0.5 }
-        );
-        let spot = model(Some(ElectrodeCount::Two));
-        let s = spot.steady(3.0e-9, T_OX, 1e-6, 300.0).unwrap();
-        assert!(!s.validity.is_valid());
-        assert!(spot
-            .steady(A, T_OX, 1e-6, 300.0)
-            .unwrap()
-            .validity
-            .is_valid());
-    }
-
-    #[test]
-    fn slow_transient_flag() {
-        // t_diff = (10e-9)^2 / 1e-6 = 1e-10 s.
-        let t_diff = T_OX * T_OX / 1.0e-6;
-        assert_eq!(
-            slow_transient(100.0 * t_diff, T_OX, 1.0e-6, 10.0).unwrap(),
-            Validity::SlowTransient
-        );
-        let v = slow_transient(0.5 * t_diff, T_OX, 1.0e-6, 10.0).unwrap();
-        assert!(matches!(v, Validity::TransientTooFast { ratio } if rel_err(ratio, 0.5) <= 1e-12));
-        assert!(!v.is_valid());
-        // Exactly at the threshold is valid.
-        assert_eq!(
-            slow_transient(4.0, 1.0, 1.0, 4.0).unwrap(),
-            Validity::SlowTransient
-        );
-        assert!(Validity::SlowTransient.is_valid());
-        assert_eq!(
-            slow_transient(3.0, 1.0, 1.0, 4.0).unwrap(),
-            Validity::TransientTooFast { ratio: 3.0 }
-        );
-    }
-
-    #[test]
-    fn slow_transient_invalid_inputs() {
-        use ThermalError::*;
-        assert_eq!(slow_transient(0.0, 1.0, 1.0, 1.0), Err(NotPositive("tau")));
-        assert_eq!(slow_transient(-1.0, 1.0, 1.0, 1.0), Err(NotPositive("tau")));
-        assert_eq!(
-            slow_transient(f64::NAN, 1.0, 1.0, 1.0),
-            Err(NotFinite("tau"))
-        );
-        assert_eq!(
-            slow_transient(1.0, f64::INFINITY, 1.0, 1.0),
-            Err(NotFinite("t_ox"))
-        );
-        assert_eq!(slow_transient(1.0, 0.0, 1.0, 1.0), Err(NotPositive("t_ox")));
-        assert_eq!(
-            slow_transient(1.0, 1.0, -1.0, 1.0),
-            Err(NotPositive("alpha_th"))
-        );
-        assert_eq!(
-            slow_transient(1.0, 1.0, f64::NAN, 1.0),
-            Err(NotFinite("alpha_th"))
-        );
-        assert_eq!(
-            slow_transient(1.0, 1.0, 1.0, 0.0),
-            Err(NotPositive("min_ratio"))
-        );
-        assert_eq!(
-            slow_transient(1.0, 1.0, 1.0, f64::INFINITY),
-            Err(NotFinite("min_ratio"))
-        );
-        // Valid inputs whose result overflows are an error, not inf or NaN.
-        assert_eq!(
-            slow_transient(1.0, 1e200, 1e-200, 1.0),
-            Err(Overflow("t_diff"))
-        );
-        assert_eq!(
-            slow_transient(1e300, 1e-200, 1.0, 1.0),
-            Err(Overflow("ratio"))
-        );
     }
 
     /// Test plan item 7: each invalid-input class has its error.
@@ -1039,33 +665,20 @@ mod tests {
             Err(Negative("power"))
         );
         assert_eq!(steady_temperature(0.0, 1.0, 1.0), Err(NotPositive("t0")));
-        assert_eq!(time_constant(1.0, 0.0), Err(NotPositive("c_th")));
-        assert_eq!(
-            transient_temperature(300.0, 400.0, 1.0, -1.0),
-            Err(Negative("t"))
-        );
-        assert_eq!(
-            transient_temperature(300.0, 400.0, 1.0, f64::NAN),
-            Err(NotFinite("t"))
-        );
-        assert_eq!(thin_filament(A, T_OX, 0.0), Err(NotPositive("max_ratio")));
 
         // Valid inputs whose result overflows are an error, not inf or NaN.
         assert_eq!(spherical_resistance(1e-300, 1e-300), Err(Overflow("R_sph")));
 
         let spot = model(Some(ElectrodeCount::Two));
-        assert_eq!(spot.steady(A, T_OX, -1.0, 300.0), Err(Negative("power")));
-        assert_eq!(
-            spot.steady(1e-8, T_OX, 1.0, 300.0),
-            Err(RadiusNotBelowOuter)
-        );
+        assert_eq!(spot.resistance(1e-8, T_OX), Err(RadiusNotBelowOuter));
+        assert_eq!(spot.resistance(0.0, T_OX), Err(NotPositive("a")));
     }
 
     #[test]
     fn parameters_are_checked() {
         let wrong = Parameter::assumed(1.1, "W/mK");
         assert_eq!(
-            LumpedSpot::new(wrong, FilmPath::Spherical, None, HEAT_CAPACITY_ASSUMED, 0.5),
+            LumpedSpot::new(wrong, FilmPath::Spherical, None),
             Err(ThermalError::WrongUnit(UnitMismatch {
                 name: "kappa",
                 expected: unit::THERMAL_CONDUCTIVITY,
@@ -1079,29 +692,16 @@ mod tests {
                 FilmPath::Cylindrical {
                     outer_radius: b_wrong
                 },
-                None,
-                HEAT_CAPACITY_ASSUMED,
-                0.5
+                None
             ),
             Err(ThermalError::WrongUnit(UnitMismatch { name: "b", .. }))
         ));
-        let neg_c = Parameter::assumed(-1.0, unit::HEAT_CAPACITY);
-        assert_eq!(
-            LumpedSpot::new(KAPPA_HFO2, FilmPath::Spherical, None, neg_c, 0.5),
-            Err(ThermalError::NotPositive("c_th"))
-        );
         let el_wrong = Electrodes {
             kappa_el: Parameter::assumed(0.0, unit::THERMAL_CONDUCTIVITY),
             count: ElectrodeCount::One,
         };
         assert_eq!(
-            LumpedSpot::new(
-                KAPPA_HFO2,
-                FilmPath::Spherical,
-                Some(el_wrong),
-                HEAT_CAPACITY_ASSUMED,
-                0.5
-            ),
+            LumpedSpot::new(KAPPA_HFO2, FilmPath::Spherical, Some(el_wrong)),
             Err(ThermalError::NotPositive("kappa_el"))
         );
 
@@ -1110,7 +710,6 @@ mod tests {
             spot.sources(),
             vec![
                 Source::Citation(PALUMBO_2014),
-                Source::Assumed,
                 Source::Assumed,
                 Source::Assumed
             ]
