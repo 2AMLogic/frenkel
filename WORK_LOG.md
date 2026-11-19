@@ -8,6 +8,8 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ### 2026-11-19
 
+- **PR #606**: test: dedupe eight local rel/close helpers onto frenkel::testing
+- **Issue #604** (closed): Dedupe eight test-local rel/close helpers onto frenkel::testing
 - **PR #603**: fix: refuse negative G_P with the Negative error and correct continuity-residual docs
 - **Issue #601** (closed): compliance: continuity_residual is an identity by construction, and G_P's rejection message says "must be positive"
 
