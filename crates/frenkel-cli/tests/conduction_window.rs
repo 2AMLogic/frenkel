@@ -17,6 +17,7 @@
 //! continuous-profile WKB calculation to 0.068 decades (the layering
 //! residual).
 
+use frenkel::testing::rel_err_ref;
 use frenkel_cli::run::run_text;
 use serde_json::Value;
 
@@ -77,15 +78,11 @@ fn f(v: &Value) -> f64 {
     v.as_f64().unwrap()
 }
 
-fn rel(a: f64, b: f64) -> f64 {
-    (a - b).abs() / b.abs()
-}
-
 #[test]
 fn the_adaptive_default_recovers_the_converged_current_and_reports_it() {
     let text = format!("{}{}", film(1.0, 1.0), mechanism(None));
     let s = summary(text)["stack_mc"]["conduction"].clone();
-    assert!(rel(f(&s["current_density"]), 4.155_571_854_439_29e-21) < 1e-2);
+    assert!(rel_err_ref(f(&s["current_density"]), 4.155_571_854_439_29e-21) < 1e-2);
     let w = &s["mechanism_windows"]["mechanism_0"];
     assert!(f(&w["window_kt_used"]) > 40.0, "{w}");
     assert_eq!(w["truncated"], false);
@@ -96,7 +93,7 @@ fn the_adaptive_default_recovers_the_converged_current_and_reports_it() {
 fn the_converged_zero_face_film_matches_the_table_under_the_default() {
     let text = format!("{}{}", film(0.0, 1.0), mechanism(None));
     let s = summary(text)["stack_mc"]["conduction"].clone();
-    assert!(rel(f(&s["current_density"]), 3.359_315_020_151_354e-18) < 1e-2);
+    assert!(rel_err_ref(f(&s["current_density"]), 3.359_315_020_151_354e-18) < 1e-2);
     assert_eq!(s["mechanism_windows"]["mechanism_0"]["truncated"], false);
 }
 
@@ -106,7 +103,7 @@ fn an_exact_window_is_reported_and_flagged_when_truncated() {
     let s = summary(text)["stack_mc"]["conduction"].clone();
     // The silent truncation the issue starts from: 9 decades low, but now
     // visible.
-    assert!(rel(f(&s["current_density"]), 2.998_182_106_475_436e-30) < 1e-9);
+    assert!(rel_err_ref(f(&s["current_density"]), 2.998_182_106_475_436e-30) < 1e-9);
     let w = &s["mechanism_windows"]["mechanism_0"];
     assert_eq!(f(&w["window_kt_used"]), 40.0);
     assert_eq!(w["truncated"], true);
@@ -114,7 +111,7 @@ fn an_exact_window_is_reported_and_flagged_when_truncated() {
 
     let text = format!("{}{}", film(1.0, 1.0), mechanism(Some(120.0)));
     let s = summary(text)["stack_mc"]["conduction"].clone();
-    assert!(rel(f(&s["current_density"]), 4.155_571_854_439_29e-21) < 1e-9);
+    assert!(rel_err_ref(f(&s["current_density"]), 4.155_571_854_439_29e-21) < 1e-9);
     let w = &s["mechanism_windows"]["mechanism_0"];
     assert_eq!(f(&w["window_kt_used"]), 120.0);
     assert_eq!(w["truncated"], false);

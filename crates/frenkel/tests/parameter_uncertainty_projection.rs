@@ -30,10 +30,7 @@ use frenkel::stats::projection_uncertainty::{
 };
 use frenkel::stats::uncertainty::{Alternative, InputStatus, UncertaintyError};
 use frenkel::stress::schedule::Schedule;
-
-fn close(a: f64, b: f64, rel: f64) -> bool {
-    (a - b).abs() <= rel * b.abs()
-}
+use frenkel::testing::within_ref;
 
 // ------------------------------------------------------------ projection
 
@@ -98,16 +95,20 @@ fn declared_sigma_on_tau_moves_the_interval_by_the_analytic_amount() {
     let sd = sigma / tau;
     for l in &r.laws {
         let p = &l.propagation;
-        assert!(close(p.parameter_sd(), sd, 1e-12), "{}", p.parameter_sd());
-        assert!(close(p.inputs[0].sensitivity, 1.0, 1e-12));
+        assert!(
+            within_ref(p.parameter_sd(), sd, 1e-12),
+            "{}",
+            p.parameter_sd()
+        );
+        assert!(within_ref(p.inputs[0].sensitivity, 1.0, 1e-12));
         assert_eq!(p.dominant, Some(TAU));
         let pi = l.parameter_interval.unwrap();
-        assert!(close(pi.lower, l.life * (-Z_95 * sd).exp(), 1e-12));
-        assert!(close(pi.upper, l.life * (Z_95 * sd).exp(), 1e-12));
+        assert!(within_ref(pi.lower, l.life * (-Z_95 * sd).exp(), 1e-12));
+        assert!(within_ref(pi.upper, l.life * (Z_95 * sd).exp(), 1e-12));
         // Combined: variances add; the fit interval is untouched.
         let half = (l.fit_interval.upper / l.fit_interval.lower).ln() / (2.0 * Z_95);
         let comb = (half * half + sd * sd).sqrt();
-        assert!(close(
+        assert!(within_ref(
             l.combined_interval.upper,
             l.life * (Z_95 * comb).exp(),
             1e-9
@@ -151,8 +152,14 @@ fn sensitivities_match_central_differences_of_the_library_output() {
             - life_at(tau * (-h).exp(), TARGET.fraction, l.law))
             / (2.0 * h);
         let rows = &l.propagation.inputs;
-        assert!(close(rows[1].sensitivity, d_fraction, 1e-6), "{d_fraction}");
-        assert!(close(rows[0].sensitivity, d_ln_tau, 1e-6), "{d_ln_tau}");
+        assert!(
+            within_ref(rows[1].sensitivity, d_fraction, 1e-6),
+            "{d_fraction}"
+        );
+        assert!(
+            within_ref(rows[0].sensitivity, d_ln_tau, 1e-6),
+            "{d_ln_tau}"
+        );
     }
 }
 
@@ -173,7 +180,11 @@ fn spread_across_laws_stays_a_separate_line() {
     let text = render_uncertainty(&r);
     assert!(text.contains("Spread across rate laws (not parameter uncertainty)"));
     let a = r.laws[0].parameter_interval.unwrap();
-    assert!(close(a.upper / a.lower, (2.0 * Z_95 * 0.1_f64).exp(), 1e-9));
+    assert!(within_ref(
+        a.upper / a.lower,
+        (2.0 * Z_95 * 0.1_f64).exp(),
+        1e-9
+    ));
 }
 
 #[test]
@@ -320,7 +331,7 @@ fn rating_with_nothing_declared_is_unchanged_and_says_what_is_exact() {
         assert_eq!(&l.rating, p);
         assert!(l.parameter_interval.is_none());
         let prop = l.propagation.as_ref().expect("all four laws have a limit");
-        assert!(close(prop.nominal, bias(p), 1e-10), "{:?}", p.law);
+        assert!(within_ref(prop.nominal, bias(p), 1e-10), "{:?}", p.law);
         assert!(prop.treated_exact().contains(&REFERENCE_FRACTION));
     }
     let text = render_rating(&u);
@@ -340,7 +351,7 @@ fn power_law_nominal_closed_form_equals_the_rating() {
         .unwrap();
     let nominal = pl.propagation.as_ref().unwrap().nominal;
     let expect = bias(plain.iter().find(|r| r.law == Law::PowerLaw).unwrap());
-    assert!(close(nominal, expect, 1e-10), "{nominal} {expect}");
+    assert!(within_ref(nominal, expect, 1e-10), "{nominal} {expect}");
 }
 
 #[test]
@@ -366,13 +377,13 @@ fn power_law_exponent_reproduces_the_analytic_parameter_interval() {
     let v = p.nominal;
     let analytic = sigma_n * (v / TEST_REFERENCE.voltage).ln().abs() / n;
     assert!(
-        close(p.parameter_sd(), analytic, 1e-9),
+        within_ref(p.parameter_sd(), analytic, 1e-9),
         "{} {analytic}",
         p.parameter_sd()
     );
     let i = pl.parameter_interval.unwrap();
-    assert!(close(i.upper, v * (Z_95 * analytic).exp(), 1e-9));
-    assert!(close(i.lower, v * (-Z_95 * analytic).exp(), 1e-9));
+    assert!(within_ref(i.upper, v * (Z_95 * analytic).exp(), 1e-9));
+    assert!(within_ref(i.lower, v * (-Z_95 * analytic).exp(), 1e-9));
     assert_eq!(p.dominant, Some(EXPONENT));
     // The other laws do not use n: reported, and no interval from it.
     for l in u.laws.iter().filter(|l| l.rating.law != Law::PowerLaw) {
@@ -407,7 +418,7 @@ fn reference_fraction_sensitivity_matches_central_differences_for_every_law() {
         let fd = (bias(&hi[k]).ln() - bias(&lo[k]).ln()) / (2.0 * h);
         let row = &l.propagation.as_ref().unwrap().inputs[0];
         assert!(
-            close(row.sensitivity, fd, 1e-5),
+            within_ref(row.sensitivity, fd, 1e-5),
             "{:?}: {} vs {fd}",
             l.rating.law,
             row.sensitivity

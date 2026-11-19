@@ -19,15 +19,12 @@ use common::{layer, profile};
 use frenkel::conduction::{Conduction, DirectTunnelling, ImageForce, PotentialProfile};
 use frenkel::constants::{BOLTZMANN, ELECTRON_MASS, ELEMENTARY_CHARGE, HBAR, VACUUM_PERMITTIVITY};
 use frenkel::parameter::Parameter;
+use frenkel::testing::rel_err_ref;
 
 const Q: f64 = ELEMENTARY_CHARGE.value();
 const M0: f64 = ELECTRON_MASS.value();
 const HB: f64 = HBAR.value();
 const PI: f64 = std::f64::consts::PI;
-
-fn rel(a: f64, b: f64) -> f64 {
-    (a - b).abs() / b.abs()
-}
 
 fn dt() -> DirectTunnelling {
     DirectTunnelling::new(
@@ -54,7 +51,7 @@ fn lowering_is_symmetric_and_negative() {
     let s = 5e-9;
     for f in [0.01, 0.1, 0.3, 0.49] {
         let (a, b) = (m.lowering(f * s, s), m.lowering((1.0 - f) * s, s));
-        assert!(a < 0.0 && rel(a, b) < 1e-12, "{a} {b}");
+        assert!(a < 0.0 && rel_err_ref(a, b) < 1e-12, "{a} {b}");
     }
     // Deepest at the electrodes, shallowest at the middle.
     assert!(m.lowering(0.5 * s, s) > m.lowering(0.2 * s, s));
@@ -69,9 +66,9 @@ fn midpoint_lowering_vanishes_as_one_over_s() {
     let m = ImageForce::new(2.5).unwrap();
     let a = m.lowering(0.5e-9 * 10.0, 1e-8);
     let b = m.lowering(0.5e-8 * 10.0, 1e-7);
-    assert!(rel(a / b, 10.0) < 1e-12);
+    assert!(rel_err_ref(a / b, 10.0) < 1e-12);
     assert!(m.lowering(0.5 * 1e-3, 1e-3).abs() < 1e-4 * Q);
-    assert!(rel(a, -4.6 * m.lambda(1e-8)) < 1e-12);
+    assert!(rel_err_ref(a, -4.6 * m.lambda(1e-8)) < 1e-12);
 }
 
 /// The 1.15 form against the exact image series. Its agreement with the
@@ -92,9 +89,9 @@ fn lowering_matches_the_exact_image_series_within_20_percent() {
     // The exact series itself at s/2: -e^2 ln2 / (4 pi eps s).
     let mid =
         -(Q * Q * std::f64::consts::LN_2) / (4.0 * PI * eps_r * VACUUM_PERMITTIVITY.value() * s);
-    assert!(rel(exact_image(0.5 * s, s, eps_r), mid) < 1e-5);
+    assert!(rel_err_ref(exact_image(0.5 * s, s, eps_r), mid) < 1e-5);
     // With the issue's 8 pi the midpoint would be 2.3 times the exact one.
-    assert!(rel(-4.6 * 2.0 * m.lambda(s), mid) > 1.0);
+    assert!(rel_err_ref(-4.6 * 2.0 * m.lambda(s), mid) > 1.0);
 }
 
 #[test]
@@ -104,10 +101,10 @@ fn zero_bias_barrier_maximum_is_analytic() {
     let p = profile(&[layer(t, phi, 0.5)], 0.0);
     let want = phi * Q - 4.6 * m.lambda(t);
     let h = m.barrier_heights(&p);
-    assert!(rel(h.from_zl, want) < 1e-9 && rel(h.from_z0, want) < 1e-9);
+    assert!(rel_err_ref(h.from_zl, want) < 1e-9 && rel_err_ref(h.from_z0, want) < 1e-9);
     // Without lowering it is the offset.
     let h0 = p.barrier_heights();
-    assert!(rel(h0.from_zl, phi * Q) < 1e-12);
+    assert!(rel_err_ref(h0.from_zl, phi * Q) < 1e-12);
     // The refined profile's own maximum converges to it from below.
     let mut last = f64::INFINITY;
     // Odd counts, so the midpoint is not itself a node.
@@ -146,7 +143,7 @@ fn barrier_height_against_bias_matches_a_scan_in_both_polarities() {
         let p = profile(&[layer(15e-9, 3.0, 0.5)], v);
         let h = m.barrier_heights(&p);
         println!("{v:4.1}  {:.4}", h.from_zl / Q);
-        assert!(rel(h.from_zl, scan_max(&p, &m)) < 1e-6, "V = {v}");
+        assert!(rel_err_ref(h.from_zl, scan_max(&p, &m)) < 1e-6, "V = {v}");
         // The barrier seen from z = L falls as the bias rises.
         assert!(h.from_zl < prev);
         prev = h.from_zl;
@@ -156,7 +153,10 @@ fn barrier_height_against_bias_matches_a_scan_in_both_polarities() {
         // a Fermi-level swap.
         let pn = profile(&[layer(15e-9, 3.0, 0.5)], -v);
         let hn = m.barrier_heights(&pn);
-        assert!(rel(hn.from_z0, h.from_zl) < 1e-6 || v == 0.0, "V = {v}");
+        assert!(
+            rel_err_ref(hn.from_z0, h.from_zl) < 1e-6 || v == 0.0,
+            "V = {v}"
+        );
     }
 }
 
@@ -209,7 +209,7 @@ fn off_by_default_and_vanishing_lowering_changes_nothing() {
     let j1 = dt()
         .current_density(&p.with_image_force(&weak, 100).unwrap(), &[], 300.0)
         .unwrap();
-    assert!(rel(j1, j0) < 1e-4, "{j0} {j1}");
+    assert!(rel_err_ref(j1, j0) < 1e-4, "{j0} {j1}");
     // A realistic one raises the current.
     let m = ImageForce::new(2.5).unwrap();
     let j2 = dt()
@@ -225,7 +225,7 @@ fn wkb_exponent_is_converged_in_pieces() {
     let e = -Q;
     let a = dt().wkb_exponent(&p.with_image_force(&m, 200).unwrap(), e);
     let b = dt().wkb_exponent(&p.with_image_force(&m, 800).unwrap(), e);
-    assert!(rel(a, b) < 5e-3, "{a} {b}");
+    assert!(rel_err_ref(a, b) < 5e-3, "{a} {b}");
 }
 
 // ---------------------------------------------------------------------------
@@ -282,7 +282,7 @@ fn transfer_matrix_matches_the_rectangular_barrier_formula() {
     let kp = (2.0 * m * (u0 - e)).sqrt() / HB;
     let want = 1.0
         / (1.0 + ((k * k + kp * kp).powi(2) / (4.0 * k * k * kp * kp)) * (kp * len).sinh().powi(2));
-    assert!(rel(t, want) < 1e-9, "{t} {want}");
+    assert!(rel_err_ref(t, want) < 1e-9, "{t} {want}");
 }
 
 /// Exponent window of a deep-tunnelling scan, as used by the #442 cases.

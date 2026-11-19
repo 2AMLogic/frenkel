@@ -19,7 +19,7 @@ use frenkel::growth::{
 };
 use frenkel::parameter::unit;
 use frenkel::stress::capacitive::{CapacitiveSource, Load, CAPACITANCE_UNIT, INDUCTANCE_UNIT};
-use frenkel::testing::assert_f64_bits_identical_across_threads;
+use frenkel::testing::{assert_f64_bits_identical_across_threads, rel_err_ref};
 
 const Q: f64 = ELEMENTARY_CHARGE.value();
 const KB: f64 = 1.380_649e-23;
@@ -78,10 +78,6 @@ fn fixed_spot(s: &CapacitiveSource, g_spot: f64, dt: f64, steps: usize) -> Coupl
     discharge_with(s, |_, _| Ok(0.0), &cold(), g_spot, dt, steps, &limits()).unwrap()
 }
 
-fn rel(a: f64, b: f64) -> f64 {
-    (a - b).abs() / b.abs().max(f64::MIN_POSITIVE)
-}
-
 // --- Limiting case: a fixed spot reproduces the RC / RLC result of #369 ----
 
 #[test]
@@ -111,7 +107,7 @@ fn fixed_spot_reproduces_the_rc_closed_form() {
     let e0 = 0.5 * c * V0 * V0;
     let exact =
         e0 * r_spot / (r + r_spot) * (1.0 - (-2.0 * d.trajectory.samples[2000].t / tau).exp());
-    assert!(rel(d.delivered_energy, exact) < 1e-8);
+    assert!(rel_err_ref(d.delivered_energy, exact) < 1e-8);
 }
 
 #[test]
@@ -144,8 +140,8 @@ fn fixed_spot_matches_the_source_discharge_itself() {
     let alone = s
         .discharge(Load::Resistance(p(r_spot, unit::RESISTANCE)), dt, 800)
         .unwrap();
-    assert!(rel(coupled.delivered_energy, alone.delivered_energy) < 1e-10);
-    assert!(rel(coupled.peak_current, alone.peak_current) < 1e-10);
+    assert!(rel_err_ref(coupled.delivered_energy, alone.delivered_energy) < 1e-10);
+    assert!(rel_err_ref(coupled.peak_current, alone.peak_current) < 1e-10);
     for (a, b) in coupled.trajectory.samples.iter().zip(&alone.samples) {
         assert!((a.i_bd - b.current).abs() < 1e-10 * alone.peak_current);
     }
@@ -163,7 +159,7 @@ fn assert_energy_balance(d: &CoupledDischarge, what: &str) {
     let stored_change = d.initial_energy - d.remaining_energy - d.inductor_energy;
     let spent = d.delivered_energy + d.series_dissipation;
     assert!(
-        rel(spent, stored_change) < 1e-5,
+        rel_err_ref(spent, stored_change) < 1e-5,
         "{what}: delivered + series {spent} against stored-energy change {stored_change}"
     );
     assert!(
@@ -240,7 +236,7 @@ fn the_current_limit_governs_a_large_capacitance_behind_a_tight_limit() {
     // The spot follows the ideal source behind the same resistance.
     let ideal = ideal_source_g(r, T_END, 1e-3);
     assert!(
-        rel(g_end(&d), ideal) < 1e-2,
+        rel_err_ref(g_end(&d), ideal) < 1e-2,
         "{} against {ideal}",
         g_end(&d)
     );
@@ -295,7 +291,7 @@ fn each_limit_governs_in_its_own_regime_both_ways_round() {
             }
             GoverningLimit::CurrentLimit => {
                 assert!(d.delivered_fraction() < 0.1);
-                assert!(rel(g_end(&d), ideal) < 5e-2);
+                assert!(rel_err_ref(g_end(&d), ideal) < 5e-2);
             }
         }
     }
@@ -315,7 +311,7 @@ fn growth_rises_with_capacitance_from_energy_to_current_governed() {
     let ideal = ideal_source_g(r, T_END, 1e-3);
     assert!(ends[0] < 1.02 * G0, "smallest C: no growth");
     assert!(
-        rel(ends[ends.len() - 1], ideal) < 1e-2,
+        rel_err_ref(ends[ends.len() - 1], ideal) < 1e-2,
         "largest C: the ideal source"
     );
 }
@@ -362,7 +358,7 @@ fn report_carries_the_four_quantities_and_the_model_prediction_label() {
     let soft = run_to_end(1e-8, 1e4).report(&stop, &criteria()).unwrap();
     assert_eq!(soft.regime, Regime::StableSoft);
     assert!(soft.t_fail.is_none());
-    assert!(rel(soft.r_spot_final.unwrap(), 1.0 / G0) < 2e-2);
+    assert!(rel_err_ref(soft.r_spot_final.unwrap(), 1.0 / G0) < 2e-2);
     assert!(soft.delivered_energy > 0.0 && soft.peak_current > 0.0);
     assert_eq!(soft.label, MODEL_PREDICTION);
     // Current governed: the failure current is reached early in the window.
@@ -381,7 +377,7 @@ fn vanishing_capacitance_recovers_no_growth() {
     let dt = 1e4 * c / 3.0;
     let d = run(c, 1e4, 0.0, dt, 30_000);
     assert!(d.delivered_fraction() > 0.99);
-    assert!(rel(g_end(&d), G0) < 1e-5, "G_BD must not move");
+    assert!(rel_err_ref(g_end(&d), G0) < 1e-5, "G_BD must not move");
     assert!(d.energy_residual().abs() < 1e-8 * d.initial_energy);
 }
 
@@ -392,7 +388,7 @@ fn growing_capacitance_converges_to_the_ideal_source() {
     let ideal = ideal_source_g(r, T_END, 1e-3);
     let errs: Vec<f64> = [1e-3, 1e-2, 1e-1]
         .iter()
-        .map(|&c| rel(g_end(&run_to_end(c, r)), ideal))
+        .map(|&c| rel_err_ref(g_end(&run_to_end(c, r)), ideal))
         .collect();
     assert!(errs[1] < errs[0] && errs[2] < errs[1], "{errs:?}");
     assert!(errs[2] < 1e-2, "{errs:?}");

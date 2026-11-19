@@ -21,6 +21,7 @@ use frenkel::constants::ELEMENTARY_CHARGE;
 use frenkel::growth::{GrowthError, GrowthLaw, RegimeCriteria, SpotHeating, ValidityLimits};
 use frenkel::parameter::unit;
 use frenkel::stress::capacitive::{CapacitiveSource, CAPACITANCE_UNIT, INDUCTANCE_UNIT};
+use frenkel::testing::rel_err_ref;
 
 const Q: f64 = ELEMENTARY_CHARGE.value();
 const KB: f64 = 1.380_649e-23;
@@ -123,10 +124,6 @@ fn g_end(d: &CoupledDischarge) -> f64 {
     d.trajectory.samples.last().unwrap().g_bd
 }
 
-fn rel(a: f64, b: f64) -> f64 {
-    (a - b).abs() / b.abs().max(f64::MIN_POSITIVE)
-}
-
 // --- Limit: no barrier is today's ohmic transient, bit for bit --------------
 
 #[test]
@@ -217,7 +214,7 @@ fn the_spot_state_is_the_same_at_stress_relaxation_and_read() {
         let here = spot(1.0 / s.g_bd, Some(table.clone()))
             .at(s.v_spot)
             .unwrap();
-        assert!(rel(s.i_bd, here.current) < 1e-9, "t = {}", s.t);
+        assert!(rel_err_ref(s.i_bd, here.current) < 1e-9, "t = {}", s.t);
     }
     // Relaxation: from the final state, a run with a zero rate holds G_BD and
     // reads the same table.
@@ -236,7 +233,7 @@ fn the_spot_state_is_the_same_at_stress_relaxation_and_read() {
     for s in &relaxed.trajectory.samples {
         assert_eq!(s.g_bd.to_bits(), g_f.to_bits());
         let here = spot(1.0 / g_f, Some(table.clone())).at(s.v_spot).unwrap();
-        assert!(rel(s.i_bd, here.current) < 1e-9);
+        assert!(rel_err_ref(s.i_bd, here.current) < 1e-9);
     }
     // Read: the low-bias point of the final state is the same solve, and its
     // provenance is the table's.
@@ -283,7 +280,7 @@ fn source_and_path_currents_split_with_continuity() {
             assert!(d.source_current[k].abs() > d.path_current[k].abs());
             let leak = d.source_current[k] - d.path_current[k];
             assert!(
-                rel(leak, g_p * d.trajectory.samples[k].v_spot) < 1e-6,
+                rel_err_ref(leak, g_p * d.trajectory.samples[k].v_spot) < 1e-6,
                 "leak {leak}"
             );
             assert!(d.peak_current > d.peak_path_current);
@@ -324,7 +321,7 @@ fn without_leakage_the_source_current_is_the_path_current() {
     .unwrap();
     assert!(d.continuity_residual < 1e-9);
     for (a, b) in d.source_current.iter().zip(&d.path_current) {
-        assert!(rel(*a, *b) < 1e-9);
+        assert!(rel_err_ref(*a, *b) < 1e-9);
     }
 }
 

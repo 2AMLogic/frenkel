@@ -452,6 +452,7 @@ where
 mod tests {
     use super::*;
     use crate::parameter::Source;
+    use crate::testing::within_ref;
 
     const SRC: Source = Source::Citation("doi:10.1147/rd.462.0287");
     const V1: f64 = 5.0;
@@ -470,11 +471,6 @@ mod tests {
         ]
     }
 
-    /// Tolerance stated by the acceptance criterion: relative 1e-12.
-    fn close(a: f64, b: f64) -> bool {
-        (a - b).abs() <= 1e-12 * b.abs()
-    }
-
     #[test]
     fn power_law_intervals_match_the_analytic_result() {
         let sigma_n = 1.5;
@@ -482,24 +478,27 @@ mod tests {
         let c = (V1 / V2).ln();
         let analytic = c.abs() * sigma_n;
         assert!(
-            close(p.parameter_sd(), analytic),
+            within_ref(p.parameter_sd(), analytic, 1e-12),
             "{} {analytic}",
             p.parameter_sd()
         );
         let combined = (0.04 + analytic * analytic).sqrt();
-        assert!(close(p.combined_sd(), combined));
+        assert!(within_ref(p.combined_sd(), combined, 1e-12));
         let (lo, hi) = p.interval(p.parameter_sd(), 1.0);
         let y = (V1 / V2).powf(44.0);
-        assert!(close(lo, y * (-analytic).exp()) && close(hi, y * analytic.exp()));
+        assert!(
+            within_ref(lo, y * (-analytic).exp(), 1e-12)
+                && within_ref(hi, y * analytic.exp(), 1e-12)
+        );
         assert_eq!(p.dominant, Some("n"));
     }
 
     #[test]
     fn power_law_sensitivity_row_is_closed_form() {
         let p = propagate(&power_law_inputs(Some(1.0)), ratio, None).unwrap();
-        assert!(close(p.inputs[0].sensitivity, (V1 / V2).ln()));
-        assert!(close(p.inputs[1].sensitivity, 44.0));
-        assert!(close(p.inputs[2].sensitivity, -44.0));
+        assert!(within_ref(p.inputs[0].sensitivity, (V1 / V2).ln(), 1e-12));
+        assert!(within_ref(p.inputs[1].sensitivity, 44.0, 1e-12));
+        assert!(within_ref(p.inputs[2].sensitivity, -44.0, 1e-12));
         // ln y is linear in each: first order is exact.
         assert!(p.first_order_adequate());
     }
