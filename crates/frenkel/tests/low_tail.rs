@@ -8,6 +8,7 @@ use frenkel::stats::weibull::{fit, scale_cdf_to_area, Weibull};
 use frenkel::stats::weibull_coverage::{
     cells, draw, nominal_standard_error, Scheme, ETA, PASS_HIGH, PASS_LOW, REPLICATES,
 };
+use frenkel::testing::rel_err_ref;
 
 fn q(time: f64, area_ratio: f64) -> Query {
     Query {
@@ -20,10 +21,6 @@ fn q(time: f64, area_ratio: f64) -> Query {
 
 const X: [f64; 10] = [3.1, 0.9, 2.2, 1.7, 2.8, 1.2, 2.0, 1.5, 2.4, 1.9];
 
-fn rel(a: f64, b: f64) -> f64 {
-    ((a - b) / b).abs()
-}
-
 /// `F = 1e-9` against the series `h - h²/2 + h³/6` of `-expm1(-h)`,
 /// `h = 1e-9`, worked by hand: `9.999999995000000001666...e-10` (the f64 nearest it is `9.999999995e-10`).
 #[test]
@@ -32,15 +29,15 @@ fn one_in_a_billion_matches_the_closed_form() {
     // β = 2, η = 1: h = t² = 1e-9.
     let w = Weibull::new(2.0, 1.0).unwrap();
     let f = failure_probability(&w, 1e-9f64.sqrt(), 1.0).unwrap();
-    assert!(rel(f, expected) < 1e-12, "f={f:e}");
+    assert!(rel_err_ref(f, expected) < 1e-12, "f={f:e}");
     // β = 1.5, η = 3: h = (t/3)^1.5 = 1e-9 at t = 3e-6.
     let w = Weibull::new(1.5, 3.0).unwrap();
     let f = failure_probability(&w, 3e-6, 1.0).unwrap();
-    assert!(rel(f, expected) < 1e-12, "f={f:e}");
+    assert!(rel_err_ref(f, expected) < 1e-12, "f={f:e}");
     // Area ratio 4 at h1 = 2.5e-10: h = 1e-9.
     let w = Weibull::new(2.0, 1.0).unwrap();
     let f = failure_probability(&w, (2.5e-10f64).sqrt(), 4.0).unwrap();
-    assert!(rel(f, expected) < 1e-12, "f={f:e}");
+    assert!(rel_err_ref(f, expected) < 1e-12, "f={f:e}");
 }
 
 #[test]
@@ -50,23 +47,26 @@ fn area_scaling_is_the_weakest_link_law() {
     // A time at which the 1x probability is about 1e-9.
     let t = w.quantile(1e-9);
     let f1 = failure_probability(&w, t, 1.0).unwrap();
-    assert!(rel(f1, 1e-9) < 1e-9);
+    assert!(rel_err_ref(f1, 1e-9) < 1e-9);
     let f10 = failure_probability(&w, t, 10.0).unwrap();
     let expected = scale_cdf_to_area(f1, 10.0).unwrap();
-    assert!(rel(f10, expected) < 1e-12, "{f10:e} vs {expected:e}");
+    assert!(
+        rel_err_ref(f10, expected) < 1e-12,
+        "{f10:e} vs {expected:e}"
+    );
     // The same through the whole estimate, on a moderate probability too.
     let t = w.quantile(0.02);
     let one = low_tail(&X, &[], &q(t, 1.0), IntervalBasis::Profile).unwrap();
     let ten = low_tail(&X, &[], &q(t, 10.0), IntervalBasis::Profile).unwrap();
     let expected = scale_cdf_to_area(one.probability, 10.0).unwrap();
-    assert!(rel(ten.probability, expected) < 1e-12);
+    assert!(rel_err_ref(ten.probability, expected) < 1e-12);
     assert_eq!(ten.method, METHOD_WEIBULL_ANALYTIC);
     assert_eq!(ten.effective_samples, 10.0);
     // A smaller device fails less.
     let small = low_tail(&X, &[], &q(t, 0.01), IntervalBasis::Profile).unwrap();
     assert!(small.probability < one.probability);
     let expected = scale_cdf_to_area(one.probability, 0.01).unwrap();
-    assert!(rel(small.probability, expected) < 1e-12);
+    assert!(rel_err_ref(small.probability, expected) < 1e-12);
 }
 
 /// Coverage of the 95 % interval on `F = 0.01` within the study's pass band

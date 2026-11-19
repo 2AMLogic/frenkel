@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::Path;
 
-use frenkel::testing::assert_identical_across_threads;
+use frenkel::testing::{assert_identical_across_threads, rel_err};
 use frenkel_cli::run::run_text;
 use frenkel_cli::sweep;
 use serde_json::Value;
@@ -31,10 +31,6 @@ fn f(v: &Value) -> f64 {
     v.as_f64().unwrap()
 }
 
-fn close(a: f64, b: f64, rel: f64) -> bool {
-    (a - b).abs() <= rel * a.abs().max(b.abs())
-}
-
 const MECH: &str = "[stack_mc.conduction]\nmechanisms = [{ kind = \"direct_tunnelling\", \
 fermi_energy = 8.01088317e-19, transverse_mass = 9.1093837139e-31 }]\n";
 
@@ -58,11 +54,11 @@ const B: &str =
 fn the_examples_two_rows_are_reproduced_from_toml() {
     let plus = stack(&with_voltage(&example(), 2.0));
     let c = &plus["conduction"];
-    assert!(close(f(&c["median_t_bd"]), 6.09e8, 5e-3), "{c}");
+    assert!(rel_err(f(&c["median_t_bd"]), 6.09e8) <= 5e-3, "{c}");
     assert_eq!(c["failing_layer"], 0);
     let minus = stack(&with_voltage(&example(), -2.0));
     let c = &minus["conduction"];
-    assert!(close(f(&c["median_t_bd"]), 5.17e3, 5e-3), "{c}");
+    assert!(rel_err(f(&c["median_t_bd"]), 5.17e3) <= 5e-3, "{c}");
     assert_eq!(c["failing_layer"], 1);
     assert_eq!(c["fields_include_builtin_field"], true);
     // The output carries every quantity the issue lists.
@@ -100,11 +96,12 @@ fn a_single_layer_between_equal_electrodes_is_bit_identical_at_both_signs() {
 fn a_symmetric_three_layer_stack_has_one_current_and_agreeing_medians() {
     let run = |v| stack(&text(v, &[A, B, A], "", 256));
     let (p, m) = (run(2.0), run(-2.0));
-    assert!(close(
-        f(&p["conduction"]["current_density"]),
-        f(&m["conduction"]["current_density"]),
-        1e-9
-    ));
+    assert!(
+        rel_err(
+            f(&p["conduction"]["current_density"]),
+            f(&m["conduction"]["current_density"])
+        ) <= 1e-9
+    );
     // The anode layer fails: layer 0 at -V, layer 2 at +V.
     assert_eq!(p["conduction"]["failing_layer"], 0);
     assert_eq!(m["conduction"]["failing_layer"], 2);
@@ -114,7 +111,7 @@ fn a_symmetric_three_layer_stack_has_one_current_and_agreeing_medians() {
         f(&p["conduction"]["median_t_bd"]),
         f(&m["conduction"]["median_t_bd"]),
     );
-    assert!(close(tp, tm, 0.2), "{tp:e} {tm:e}");
+    assert!(rel_err(tp, tm) <= 0.2, "{tp:e} {tm:e}");
 }
 
 #[test]
@@ -122,32 +119,27 @@ fn reversing_the_layer_order_and_the_sign_reproduces_the_run() {
     let a = stack(&text(2.0, &[A, B], "", 256));
     let b = stack(&text(-2.0, &[B, A], "", 256));
     let (ca, cb) = (&a["conduction"], &b["conduction"]);
-    assert!(close(
-        f(&ca["current_density"]),
-        f(&cb["current_density"]),
-        1e-9
-    ));
-    assert!(close(
-        f(&ca["injected_flux"]),
-        f(&cb["injected_flux"]),
-        1e-9
-    ));
+    assert!(rel_err(f(&ca["current_density"]), f(&cb["current_density"])) <= 1e-9);
+    assert!(rel_err(f(&ca["injected_flux"]), f(&cb["injected_flux"])) <= 1e-9);
     for (i, j) in [(0, 1), (1, 0)] {
         let (la, lb) = (
             &ca["layers"][format!("layer_{i}")],
             &cb["layers"][format!("layer_{j}")],
         );
         assert!(
-            close(f(&la["energy"]), f(&lb["energy"]), 1e-9),
+            rel_err(f(&la["energy"]), f(&lb["energy"])) <= 1e-9,
             "energy {i}"
         );
-        assert!(close(f(&la["rate"]), f(&lb["rate"]), 1e-9), "rate {i}");
-        assert!(close(f(&la["field"]), -f(&lb["field"]), 1e-9), "field {i}");
+        assert!(rel_err(f(&la["rate"]), f(&lb["rate"])) <= 1e-9, "rate {i}");
+        assert!(
+            rel_err(f(&la["field"]), -f(&lb["field"])) <= 1e-9,
+            "field {i}"
+        );
     }
     assert_eq!(ca["failing_layer"], 0);
     assert_eq!(cb["failing_layer"], 1);
     let (ta, tb) = (f(&ca["median_t_bd"]), f(&cb["median_t_bd"]));
-    assert!(close(ta, tb, 0.2), "{ta:e} {tb:e}");
+    assert!(rel_err(ta, tb) <= 0.2, "{ta:e} {tb:e}");
 }
 
 #[test]
@@ -157,30 +149,18 @@ barrier_offset = { start = 3.0, end = 3.0 }, mass_ratio = { start = 0.5, end = 0
     let u = stack(&text(2.0, &[A, B], "", 64));
     let g = stack(&text(2.0, &[graded, B], "", 64));
     let (cu, cg) = (&u["conduction"], &g["conduction"]);
-    assert!(close(
-        f(&cu["current_density"]),
-        f(&cg["current_density"]),
-        1e-4
-    ));
+    assert!(rel_err(f(&cu["current_density"]), f(&cg["current_density"])) <= 1e-4);
     for l in ["layer_0", "layer_1"] {
         assert!(
-            close(
-                f(&cu["layers"][l]["rate"]),
-                f(&cg["layers"][l]["rate"]),
-                1e-4
-            ),
+            rel_err(f(&cu["layers"][l]["rate"]), f(&cg["layers"][l]["rate"])) <= 1e-4,
             "{l}"
         );
         assert!(
-            close(
-                f(&cu["layers"][l]["field"]),
-                f(&cg["layers"][l]["field"]),
-                1e-9
-            ),
+            rel_err(f(&cu["layers"][l]["field"]), f(&cg["layers"][l]["field"])) <= 1e-9,
             "{l}"
         );
     }
-    assert!(close(f(&cu["median_t_bd"]), f(&cg["median_t_bd"]), 1e-3));
+    assert!(rel_err(f(&cu["median_t_bd"]), f(&cg["median_t_bd"])) <= 1e-3);
 }
 
 #[test]
