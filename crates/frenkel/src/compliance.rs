@@ -706,7 +706,7 @@ where
         return Err(GrowthError::NotFinite("G_P").into());
     }
     if g_p < 0.0 {
-        return Err(GrowthError::NotPositive("G_P").into());
+        return Err(GrowthError::Negative("G_P").into());
     }
     if source.v0().value() <= 0.0 {
         return Err(
@@ -987,9 +987,13 @@ pub struct CoupledDischarge {
     /// Largest `|i_path|` over the samples, A.
     pub peak_path_current: f64,
     /// `max |i_source - i_path - G_P V_spot|` over the samples, relative to
-    /// `peak_current`: current continuity at the spot node. The split is an
-    /// exact identity with no barrier (rounding only) and holds to the
-    /// bisection tolerance with one.
+    /// `peak_current`: current continuity at the spot node. In both branches the
+    /// split is an algebraic identity that holds to floating-point roundoff,
+    /// whatever the accuracy of the voltage solve: with a barrier the source
+    /// current is built from the path and leakage currents at the returned
+    /// `V_spot`, and without one it follows from the ohmic algebra. It is
+    /// therefore not a check on the bisection tolerance, which governs the
+    /// loop equation instead.
     pub continuity_residual: f64,
     /// Energy delivered to the spot, J.
     pub delivered_energy: f64,

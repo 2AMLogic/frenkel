@@ -18,7 +18,7 @@ use frenkel::compliance::{
 };
 use frenkel::conduction::post_breakdown::{BarrierTable, PathBarrierSpot, PostBreakdownError};
 use frenkel::constants::ELEMENTARY_CHARGE;
-use frenkel::growth::{GrowthLaw, RegimeCriteria, SpotHeating, ValidityLimits};
+use frenkel::growth::{GrowthError, GrowthLaw, RegimeCriteria, SpotHeating, ValidityLimits};
 use frenkel::parameter::unit;
 use frenkel::stress::capacitive::{CapacitiveSource, CAPACITANCE_UNIT, INDUCTANCE_UNIT};
 
@@ -268,8 +268,10 @@ fn source_and_path_currents_split_with_continuity() {
                 &limits(),
             )
             .unwrap();
-            // i_source = i_path + G_P V_spot to a stated 1e-9 (relative to the
-            // peak source current; the bisection tolerance is far below it).
+            // i_source = i_path + G_P V_spot is an algebraic identity in both
+            // branches, so it holds to roundoff; 1e-9 (relative to the peak
+            // source current) is a generous bound, independent of the
+            // bisection tolerance.
             assert!(
                 d.continuity_residual < 1e-9,
                 "residual {} (barrier {}, L {l})",
@@ -361,8 +363,19 @@ fn a_voltage_outside_the_table_is_an_error() {
         );
     }
     // A negative or non-finite G_P is refused too.
-    for g in [-1.0, f64::NAN] {
-        assert!(discharge_spot_with(
+    for (g, want, shown) in [
+        (
+            -1.0,
+            GrowthError::Negative("G_P"),
+            "G_P must not be negative",
+        ),
+        (
+            f64::NAN,
+            GrowthError::NotFinite("G_P"),
+            "G_P must be finite",
+        ),
+    ] {
+        let e = discharge_spot_with(
             &source(1e-6, 1e2, 0.0),
             zero_rate,
             &cold(),
@@ -372,7 +385,12 @@ fn a_voltage_outside_the_table_is_an_error() {
             3,
             &limits(),
         )
-        .is_err());
+        .unwrap_err();
+        assert!(
+            matches!(&e, CoupledError::Growth(w) if *w == want),
+            "G_P = {g}: {e:?}"
+        );
+        assert!(e.to_string().contains(shown), "G_P = {g}: {e}");
     }
 }
 
