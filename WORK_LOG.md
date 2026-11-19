@@ -8,6 +8,14 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ### 2026-11-18
 
+- **PR #600**: feat: carry a surviving barrier and parallel leakage through the coupled capacitive transient
+- **PR #599**: fix: validate filament radius in LumpedSpot::resistance and drop unused HEAT_CAPACITY
+- **PR #595**: feat: add series path-plus-barrier spot law with a caller-supplied barrier table
+- **PR #593**: refactor: remove unused stress::MCPHERSON2023 citation key
+- **Issue #597** (closed): thermal.rs: two leftovers from the lumped-transient removal (#534 / PR #594)
+- **Issue #596** (closed): M4/M5: carry the surviving-barrier spot through the compliance transient; reproduce one measured I-V (#590 Stages 3-4)
+- **Issue #590** (closed): M4/M5: post-breakdown conduction with a surviving asymmetric barrier (polarity-dependent spot I–V)
+- **Issue #555** (closed): Remove stress::MCPHERSON2023: a dead duplicate of the live citation key recovery::MCPHERSON_2023
 - **PR #594**: refactor: remove unused lumped-spot transient and validity report
 - **Issue #569** (closed): PR #558 merged on main but its GitHub record still reads open (HTTP 502 during merge)
 - **Issue #534** (closed): Lumped spot transient in thermal.rs has no caller: wire it into the growth path or remove it
