@@ -6,6 +6,11 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
+### 2026-11-19
+
+- **PR #603**: fix: refuse negative G_P with the Negative error and correct continuity-residual docs
+- **Issue #601** (closed): compliance: continuity_residual is an identity by construction, and G_P's rejection message says "must be positive"
+
 ### 2026-11-18
 
 - **PR #600**: feat: carry a surviving barrier and parallel leakage through the coupled capacitive transient
