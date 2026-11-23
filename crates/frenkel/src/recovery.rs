@@ -232,13 +232,6 @@ impl RecoveryStress {
             temperature,
         })
     }
-
-    /// The same wave with another off field.
-    #[must_use]
-    pub const fn with_off_field(mut self, e_off: f64) -> Self {
-        self.e_off = e_off;
-        self
-    }
 }
 
 /// Why a [`Cycle`] was refused.
@@ -364,12 +357,6 @@ impl Cycle {
     pub fn cumulative_hazard(&self, t: f64) -> f64 {
         let n = (t / self.period).floor();
         n * self.h_period + self.partial(t - n * self.period)
-    }
-
-    /// Hazard per period `H_P`.
-    #[must_use]
-    pub const fn hazard_per_period(&self) -> f64 {
-        self.h_period
     }
 
     /// The time at which `H(t) = e` (`e ≥ 0`): a cell's failure time for
