@@ -300,12 +300,6 @@ impl WeightedOrder {
             cap,
         }
     }
-
-    /// The weight not yet drawn.
-    #[must_use]
-    pub fn remaining_weight(&self) -> f64 {
-        self.tree[1]
-    }
 }
 
 impl Iterator for WeightedOrder {

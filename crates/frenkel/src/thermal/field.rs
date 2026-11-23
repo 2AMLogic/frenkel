@@ -293,13 +293,6 @@ impl HeatField {
         })
     }
 
-    /// Replaces the solver settings (tolerance and iteration limit).
-    #[must_use]
-    pub const fn with_settings(mut self, settings: Settings) -> Self {
-        self.settings = settings;
-        self
-    }
-
     /// The grid.
     #[must_use]
     pub const fn grid(&self) -> &Grid {
