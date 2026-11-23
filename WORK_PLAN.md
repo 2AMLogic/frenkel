@@ -24,9 +24,9 @@ _None._
 
 `loom:important`; taken before unlabelled work.
 
-- **#64**: M7: Monte Carlo statistics, determinism and validation of DBM growth
-- **#196**: M7: 1000-cell DBM run to discriminate D_inf 1.712 from 1.752 (follow-on from PR #195)
-- **#317**: M10 clause (a): cache-aware cell ordering to reach slope 1.00 ± 0.05, bit-identically
+- **#64**: M7: Monte Carlo statistics, determinism and validation of DBM growth *(held)*
+- **#196**: M7: 1000-cell DBM run to discriminate D_inf 1.712 from 1.752 (follow-on from PR #195) *(held)*
+- **#317**: M10 clause (a): cache-aware cell ordering to reach slope 1.00 ± 0.05, bit-identically *(held)*
 
 ## Ready
 
@@ -56,15 +56,15 @@ _None._
 
 Issues carrying `loom:curated`.
 
-- **#64**: M7: Monte Carlo statistics, determinism and validation of DBM growth *(curated)*
-- **#190**: M7 statistics: CI runtime of dbm_stats tests, tighter vacuity guard, RunTooShort field *(curated)*
-- **#196**: M7: 1000-cell DBM run to discriminate D_inf 1.712 from 1.752 (follow-on from PR #195) *(curated)*
-- **#317**: M10 clause (a): cache-aware cell ordering to reach slope 1.00 ± 0.05, bit-identically *(curated)*
-- **#342**: M1/M10: low-percentile failure probabilities (to 1e-9) with a rare-event estimator and stated uncertainty *(curated)*
-- **#343**: M2/M11: calibrated time to breakdown for ultra-thin SiO2, from low-voltage wear-out to sub-millisecond intended breakdown *(curated)*
-- **#344**: M5: stress through a series resistance or current limit, and the post-breakdown resistance distribution in magnitude *(curated)*
-- **#360**: M4: pre-breakdown leakage in absolute magnitude at low bias, and resistance at a read bias for intact, stressed and broken films *(curated)*
-- **#372**: M2: square-root-of-E and impact-damage rate laws for inter-conductor dielectric breakdown *(curated)*
+- **#64**: M7: Monte Carlo statistics, determinism and validation of DBM growth *(curated)* *(held)*
+- **#190**: M7 statistics: CI runtime of dbm_stats tests, tighter vacuity guard, RunTooShort field *(curated)* *(held)*
+- **#196**: M7: 1000-cell DBM run to discriminate D_inf 1.712 from 1.752 (follow-on from PR #195) *(curated)* *(held)*
+- **#317**: M10 clause (a): cache-aware cell ordering to reach slope 1.00 ± 0.05, bit-identically *(curated)* *(held)*
+- **#342**: M1/M10: low-percentile failure probabilities (to 1e-9) with a rare-event estimator and stated uncertainty *(curated)* *(held)*
+- **#343**: M2/M11: calibrated time to breakdown for ultra-thin SiO2, from low-voltage wear-out to sub-millisecond intended breakdown *(curated)* *(held)*
+- **#344**: M5: stress through a series resistance or current limit, and the post-breakdown resistance distribution in magnitude *(curated)* *(held)*
+- **#360**: M4: pre-breakdown leakage in absolute magnitude at low bias, and resistance at a read bias for intact, stressed and broken films *(curated)* *(held)*
+- **#372**: M2: square-root-of-E and impact-damage rate laws for inter-conductor dielectric breakdown *(curated)* *(held)*
 - **#566**: Remove six uncalled, untested pub accessors from the frenkel library API *(curated)*
 
 ## Proposed (Architect / Hermit)
