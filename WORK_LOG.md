@@ -6,6 +6,11 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
+### 2026-11-23
+
+- **PR #608**: refactor: remove four uncalled pub accessors from the library API
+- **Issue #566** (closed): Remove six uncalled, untested pub accessors from the frenkel library API
+
 ### 2026-11-19
 
 - **PR #606**: test: dedupe eight local rel/close helpers onto frenkel::testing
