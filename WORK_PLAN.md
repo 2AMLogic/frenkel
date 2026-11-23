@@ -8,7 +8,6 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-11-18T23:28:18Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — only a human merge decision is missing.
@@ -25,13 +24,13 @@ _None._
 
 `loom:important`; taken before unlabelled work.
 
-- **#64**: M7: Monte Carlo statistics, determinism and validation of DBM growth *(held)*
-- **#196**: M7: 1000-cell DBM run to discriminate D_inf 1.712 from 1.752 (follow-on from PR #195) *(held)*
-- **#317**: M10 clause (a): cache-aware cell ordering to reach slope 1.00 ± 0.05, bit-identically *(held)*
+- **#64**: M7: Monte Carlo statistics, determinism and validation of DBM growth
+- **#196**: M7: 1000-cell DBM run to discriminate D_inf 1.712 from 1.752 (follow-on from PR #195)
+- **#317**: M10 clause (a): cache-aware cell ordering to reach slope 1.00 ± 0.05, bit-identically
 
 ## Ready
 
-Human-approved issues (`loom:issue`) ready for implementation — excluding held (`loom:blocked`/`loom:operator`/`loom:frozen`), `loom:building`, and issues closed by an open `loom:pr` PR (listed under Approved).
+Human-approved issues ready for implementation (`loom:issue`).
 
 _None._
 
@@ -39,13 +38,13 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-_None._
+- **#566**: Remove six uncalled, untested pub accessors from the frenkel library API
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
-_None._
+- **#608**: refactor: remove four uncalled pub accessors from the library API
 
 ## Approved (Awaiting Merge)
 
@@ -57,20 +56,20 @@ _None._
 
 Issues carrying `loom:curated`.
 
-- **#64**: M7: Monte Carlo statistics, determinism and validation of DBM growth *(curated)* *(held)*
-- **#190**: M7 statistics: CI runtime of dbm_stats tests, tighter vacuity guard, RunTooShort field *(curated)* *(held)*
-- **#196**: M7: 1000-cell DBM run to discriminate D_inf 1.712 from 1.752 (follow-on from PR #195) *(curated)* *(held)*
-- **#317**: M10 clause (a): cache-aware cell ordering to reach slope 1.00 ± 0.05, bit-identically *(curated)* *(held)*
-- **#342**: M1/M10: low-percentile failure probabilities (to 1e-9) with a rare-event estimator and stated uncertainty *(curated)* *(held)*
-- **#343**: M2/M11: calibrated time to breakdown for ultra-thin SiO2, from low-voltage wear-out to sub-millisecond intended breakdown *(curated)* *(held)*
-- **#344**: M5: stress through a series resistance or current limit, and the post-breakdown resistance distribution in magnitude *(curated)* *(held)*
-- **#360**: M4: pre-breakdown leakage in absolute magnitude at low bias, and resistance at a read bias for intact, stressed and broken films *(curated)* *(held)*
-- **#372**: M2: square-root-of-E and impact-damage rate laws for inter-conductor dielectric breakdown *(curated)* *(held)*
-- **#566**: Remove six uncalled, untested pub accessors from the frenkel library API *(curated)* *(held)*
+- **#64**: M7: Monte Carlo statistics, determinism and validation of DBM growth *(curated)*
+- **#190**: M7 statistics: CI runtime of dbm_stats tests, tighter vacuity guard, RunTooShort field *(curated)*
+- **#196**: M7: 1000-cell DBM run to discriminate D_inf 1.712 from 1.752 (follow-on from PR #195) *(curated)*
+- **#317**: M10 clause (a): cache-aware cell ordering to reach slope 1.00 ± 0.05, bit-identically *(curated)*
+- **#342**: M1/M10: low-percentile failure probabilities (to 1e-9) with a rare-event estimator and stated uncertainty *(curated)*
+- **#343**: M2/M11: calibrated time to breakdown for ultra-thin SiO2, from low-voltage wear-out to sub-millisecond intended breakdown *(curated)*
+- **#344**: M5: stress through a series resistance or current limit, and the post-breakdown resistance distribution in magnitude *(curated)*
+- **#360**: M4: pre-breakdown leakage in absolute magnitude at low bias, and resistance at a read bias for intact, stressed and broken films *(curated)*
+- **#372**: M2: square-root-of-E and impact-damage rate laws for inter-conductor dielectric breakdown *(curated)*
+- **#566**: Remove six uncalled, untested pub accessors from the frenkel library API *(curated)*
 
 ## Proposed (Architect / Hermit)
 
-- **#566**: Remove six uncalled, untested pub accessors from the frenkel library API *(hermit)* *(held)*
+_None._
 
 ## Epics
 
@@ -83,11 +82,11 @@ _None._
 | Operator merge-risk holds | 0 |
 | Very important | 0 |
 | Important | 3 |
-| Ready (`loom:issue`, net of holds/building/merge-pending) | 0 |
-| In Progress (`loom:building`) | 0 |
-| PRs awaiting review | 0 |
+| Ready (`loom:issue`) | 0 |
+| In Progress (`loom:building`) | 1 |
+| PRs awaiting review | 1 |
 | Approved PRs awaiting merge | 0 |
 | Curated | 10 |
-| Architect / Hermit proposals | 1 |
+| Architect / Hermit proposals | 0 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
