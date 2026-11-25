@@ -310,6 +310,10 @@ value:
   Linder2001) are closed. Design note open question 1 stays open for numbers.
   Issue #348 repeated the search and could not reach a text; what is needed
   is the requests listed above, filed on #289.
+- **A fuse-blowing study-group report does not close it.**
+  `docs/literature/m5-esgi62-polysilicon-fuse.md` (#612) records a Joule
+  runaway and oxide pinch-off analogue for a polysilicon fuse. It is the wrong
+  structure and gives no gate-oxide magnitude.
 - **No spread, thickness or pulse-width data.** Nothing read gives the width
   or shape of the final-resistance distribution (Alam2000 is the candidate), or
   how it moves with thickness or pulse width.
