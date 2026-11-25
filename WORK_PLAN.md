@@ -65,6 +65,7 @@ Issues carrying `loom:curated`.
 - **#344**: M5: stress through a series resistance or current limit, and the post-breakdown resistance distribution in magnitude *(curated)* *(held)*
 - **#360**: M4: pre-breakdown leakage in absolute magnitude at low bias, and resistance at a read bias for intact, stressed and broken films *(curated)* *(held)*
 - **#372**: M2: square-root-of-E and impact-damage rate laws for inter-conductor dielectric breakdown *(curated)* *(held)*
+- **#612**: M5 literature lead: ESGI 62 polysilicon-fuse report (Joule runaway, oxide melt, pinch-off) *(curated)*
 
 ## Proposed (Architect / Hermit)
 
@@ -85,7 +86,7 @@ _None._
 | In Progress (`loom:building`) | 0 |
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
-| Curated | 9 |
+| Curated | 10 |
 | Architect / Hermit proposals | 0 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
