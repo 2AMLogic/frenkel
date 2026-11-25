@@ -8,6 +8,9 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ### 2026-11-25
 
+- **PR #617**: refactor: move per-cell integration paths into integrator/per_cell.rs
+- **Issue #615** (closed): Split integrator/mod.rs further: move the two per-cell paths into per_cell.rs (#568 follow-up)
+
 - **PR #614**: docs: add M5 literature note on a polysilicon-fuse study-group report
 - **Issue #612** (closed): M5 literature lead: ESGI 62 polysilicon-fuse report (Joule runaway, oxide melt, pinch-off)
 
