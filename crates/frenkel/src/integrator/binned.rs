@@ -89,9 +89,10 @@
 //! proposals of a sample.
 //!
 
+use super::per_cell::bound_bin;
 use super::{
-    bound_bin, Drive, Event, Fields, GenerationRate, Report, SampleResult, Stress, StressFailure,
-    Thermal, BOUND_BINS, BOUND_RATE_SLACK,
+    Drive, Event, Fields, GenerationRate, Report, SampleResult, Stress, StressFailure, Thermal,
+    BOUND_BINS, BOUND_RATE_SLACK,
 };
 use crate::percolation::Detector;
 use crate::rng::{stream, uniform};
