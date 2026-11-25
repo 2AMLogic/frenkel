@@ -6,6 +6,11 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
+### 2026-11-25
+
+- **PR #614**: docs: add M5 literature note on a polysilicon-fuse study-group report
+- **Issue #612** (closed): M5 literature lead: ESGI 62 polysilicon-fuse report (Joule runaway, oxide melt, pinch-off)
+
 ### 2026-11-23
 
 - **PR #608**: refactor: remove four uncalled pub accessors from the library API
