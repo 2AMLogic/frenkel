@@ -548,6 +548,7 @@ pub(super) fn per_cell_time_change<V: Fn(u32) -> f64>(
 mod tests {
     use super::super::*;
     use super::*;
+    use crate::lattice::NeighbourRule;
     use crate::parameter::Parameter;
 
     fn lattice(lateral: u32, layers: u32) -> Lattice {
