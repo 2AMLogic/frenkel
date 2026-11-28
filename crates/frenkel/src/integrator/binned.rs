@@ -85,7 +85,8 @@
 //!
 //! The cost per event is `O(B + 1/a)` rate calls and draws (`B` bins,
 //! acceptance `a`), independent of `K`; measured in
-//! `docs/reports/m10-baseline.md`. [`run_sample_with_proposals`] reports the
+//! `docs/reports/m10-baseline.md`.
+//! [`run_sample_with_proposals`](super::run_sample_with_proposals) reports the
 //! proposals of a sample.
 //!
 
