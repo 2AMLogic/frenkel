@@ -499,7 +499,7 @@ extrapolated `D_inf` − `D_DLA` = 1.740 − 1.712 = 0.028, and the equal-size
 **effective** dimension's excess of about 0.04 over the matched off-lattice
 expectation 1.713.
 
-**Status (issue #188): open, with the dimension clause resolved against the
+**Status (issue #188): closed, with the dimension clause resolved against the
 criterion.** The three-conductor sweep meets its criterion. The dimension
 criterion is restated, measured at a resolved error by #196, and **does not
 hold** (`D_inf = 1.740 ± 0.008` excludes 1.712), so M7 stays open on that
