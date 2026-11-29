@@ -72,10 +72,12 @@ tracker wins.
   ensemble gives `D_inf = 1.740 ± 0.008`, which **excludes** 1.712 at the
   criterion's bound and supports the full-window effective 1.752
   (`reports/m7-dbm-statistics.md` section 3.3). The dimension criterion of
-  #188 does not hold, so M7 is **not** marked done; what is left of M7 is to
-  close #64 against that written result and to decide whether the unexplained
-  equal-size excess is worth another issue. Item 4 of #190 (one release run of
-  the ignored `dbm_stats` report tests) no longer waits on this run: the
+  #188 does not hold, so M7 is **not** marked done. #64 is closed against
+  that written result: its statistics layer, determinism test and
+  three-conductor sweep are delivered, and its dimension clause is the one
+  that fails. What is left of M7 is to decide whether the unexplained
+  equal-size excess is worth another issue. Item 4 of #190 (one release run
+  of the ignored `dbm_stats` report tests) no longer waits on this run: the
   `radial-resolve` block is the output of a real release-build ensemble.
 - **Wall-time cost of the adaptive direct-tunnelling window** (#524, measured
   in PR #581): the adaptive window costs about 1.4x the pre-#522
@@ -435,16 +437,20 @@ in [`docs/design/m7-growth.md`](design/m7-growth.md).
 within statistical error, and a three-conductor case shows contact
 probabilities shifting with the bias of the third conductor.
 
-**Status (issue #64):** the statistics layer (`dbm_stats`, bit-identical on
-1, 2 and 8 threads) and both checks are in place, with numbers in
+**Status (issue #64): closed against the negative result below.** The
+statistics layer (`dbm_stats`, bit-identical on 1, 2 and 8 threads) and both
+checks are in place, with numbers in
 [`reports/m7-dbm-statistics.md`](reports/m7-dbm-statistics.md). The
 three-conductor sweep meets its monotone criterion; the floating third
 conductor, unavailable at that point because the lattice stencil had no
-floating constraint, now runs (issue #365, below). The fractal dimension does **not** yet agree. Against the 2-D
-DLA value 1.712 ± 0.002 (Somfai, Ball, DeVita and Sander 2003, [read]; the
-Niemeyer, Pietronero and Wiesmann value stays [abstract]), clusters of up to
-1000 cells give `D = 1.752 ± 0.010`, about 4 standard errors high. Not
-marked done until that is resolved (#188).
+floating constraint, now runs (issue #365, below). The fractal dimension
+does **not** agree. Against the 2-D DLA value 1.712 ± 0.002 (Somfai, Ball,
+DeVita and Sander 2003, [read]; the Niemeyer, Pietronero and Wiesmann value
+stays [abstract]), clusters of up to 1000 cells give `D = 1.752 ± 0.010`,
+about 4 standard errors high, and the 1300-run extrapolation of #196,
+`D_inf = 1.740 ± 0.008`, excludes 1.712. The issue is closed on that
+measured result, not left waiting on a run; the milestone is **not** marked
+done.
 
 **Decision (issue #188): the dimension criterion, restated.** The
 reference 1.712 is an asymptotic value. A cluster of at most 1000 cells
