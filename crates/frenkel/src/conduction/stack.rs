@@ -834,6 +834,17 @@ struct SemiconductorGate {
     gate_work_function: f64,
 }
 
+/// The hole problem at one stack voltage, solved once for both of its
+/// readers ([`StackIv::hole_current_density`] and [`StackIv::injection`]).
+struct HoleSolution {
+    /// The valence-band profile of the hole view.
+    profile: PotentialProfile,
+    /// True when the source of the holes is the electrode at `z = L`.
+    source_at_far_end: bool,
+    /// The tunnelling current density in A/m², unsigned.
+    current_density: f64,
+}
+
 impl fmt::Debug for StackIv {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("StackIv")
@@ -1444,6 +1455,37 @@ impl StackIv {
         Ok(Some((dt, PotentialProfile::new(&views, &sol)?)))
     }
 
+    /// The hole problem at stack voltage `v_c` solved once for both of its
+    /// readers: the profile, the side of its source and the unsigned
+    /// tunnelling current density in A/m²; `None` without [`Self::with_holes`].
+    ///
+    /// The hole source is the contact of lower electron chemical potential,
+    /// `z = L` for `v_c < 0`: fixed by the terminal voltage, not by the sign
+    /// of the profile's drive parameter (issue #520). One definition of the
+    /// source and its supply contacts, so the injected hole flux is always
+    /// the flux behind the reported current.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::hole_problem`] and [`Self::supply_contacts`], and any
+    /// tunnelling model error, unchanged.
+    fn hole_solution(&self, v_c: f64) -> Result<Option<HoleSolution>, StackError> {
+        let Some((dt, profile)) = self.hole_problem(v_c)? else {
+            return Ok(None);
+        };
+        let source_at_far_end = v_c < 0.0;
+        let contacts = self
+            .supply_contacts(source_at_far_end, v_c, true)?
+            .unwrap_or_default();
+        let current_density =
+            dt.current_density_from_side(&profile, self.temperature, source_at_far_end, &contacts)?;
+        Ok(Some(HoleSolution {
+            profile,
+            source_at_far_end,
+            current_density,
+        }))
+    }
+
     /// The contact side of the supply integral of one carrier's problem
     /// (issue #516, building on the floors of #510 and #512); `None` without a
     /// semiconductor electrode, which leaves metal results bit-identical.
@@ -1549,19 +1591,10 @@ impl StackIv {
         if v_c == 0.0 {
             return Ok(0.0);
         }
-        let Some((dt, profile)) = self.hole_problem(v_c)? else {
+        let Some(holes) = self.hole_solution(v_c)? else {
             return Ok(0.0);
         };
-        // The hole source is the contact of lower electron chemical potential,
-        // `z = L` for `v_c < 0`: fixed by the terminal voltage, not by the sign
-        // of the profile's drive parameter (issue #520).
-        let source_at_far_end = v_c < 0.0;
-        let contacts = self
-            .supply_contacts(source_at_far_end, v_c, true)?
-            .unwrap_or_default();
-        let j =
-            dt.current_density_from_side(&profile, self.temperature, source_at_far_end, &contacts)?;
-        Ok(v_c.signum() * j)
+        Ok(v_c.signum() * holes.current_density)
     }
 
     /// What the conduction solve delivers to a generation law at stack
@@ -1634,15 +1667,8 @@ impl StackIv {
                 }
             }
         }
-        if let Some((dt, hole_profile)) = self.hole_problem(v_c)? {
-            // The hole source is fixed by the terminal voltage (`z = L` for
-            // `v_c < 0`), not by the sign of the profile's drive parameter
-            // (issue #520).
-            let far = v_c < 0.0;
-            let contacts = self.supply_contacts(far, v_c, true)?.unwrap_or_default();
-            let j =
-                dt.current_density_from_side(&hole_profile, self.temperature, far, &contacts)?;
-            inj.hole_flux = j / ELEMENTARY_CHARGE.value();
+        if let Some(holes) = self.hole_solution(v_c)? {
+            inj.hole_flux = holes.current_density / ELEMENTARY_CHARGE.value();
             // One reference on both sides of the zero-profile-drive point:
             // the energy carried is measured on the profile's own scale, as
             // the signed separation of the electrodes' Fermi levels, clipped
@@ -1655,7 +1681,7 @@ impl StackIv {
             // jumped the reference by `q psi_s`. This is a profile-reference
             // separation, not the separation of the true contact chemical
             // potentials.
-            let hole_source = Cathode::at_side(&hole_profile, far);
+            let hole_source = Cathode::at_side(&holes.profile, holes.source_at_far_end);
             // Referred to the valence edge when the destination of the
             // holes is the semiconductor: `E_F - E_v` at its surface.
             let hole_anode_edge = self.semiconductor.map_or(0.0, |g| {
@@ -1670,7 +1696,7 @@ impl StackIv {
                 }
             });
             delivered_energies(
-                &hole_profile,
+                &holes.profile,
                 &hole_source,
                 hole_anode_edge,
                 &mut inj.hole_layer_energy,
