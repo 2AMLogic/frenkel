@@ -6,6 +6,51 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
+### 2026-11-30
+
+- **PR #646**: refactor: move Input::parse and validation into input/validate.rs
+- **PR #645**: docs: repoint stale data-provenance source paths and guard them in CI
+- **PR #642**: refactor: move injection, energy loss and hole-channel methods into stack/injection.rs
+- **PR #641**: docs: drop stale roadmap holds on merged PRs #465 and #522
+- **PR #639**: docs: make the ci.yml runner-placement comment self-contained
+- **PR #638**: feat: continue the coupled discharge across stress segments
+- **PR #635**: chore: relicense frenkel as proprietary (LicenseRef-Proprietary)
+- **PR #465**: ci: run the long jobs on ci-spot, cancel superseded PR runs, cache builds
+
+- **Issue #643** (closed): data-provenance.md source-path citations go stale as the module-directory splits land
+- **Issue #640** (closed): docs/roadmap.md still lists merged PR #465 as held
+- **Issue #637** (closed): Go-public pass: revisit ci.yml self-hosted placement and its header comment
+- **Issue #636** (closed): Split conduction/stack.rs: move injection, energy loss, and hole-channel methods into stack/injection.rs
+- **Issue #634** (closed): Split frenkel-cli/src/input.rs: move Input::parse and schema validation into input/validate.rs
+- **Issue #345** (closed): M5/M7: continued stress of an already-broken spot — resistance against later pulses, and reach of heating into the intact film
+
+### 2026-11-29
+
+- **PR #633**: refactor: move [circuit] and closed_loop runners into run/circuit.rs
+- **PR #632**: docs: record the M7 dimension-clause issue as closed on the roadmap
+- **PR #629**: docs: record the M7 validation as closed against its negative dimension result
+- **PR #628**: refactor: route StackIv hole current and injection through one hole_solution
+- **PR #627**: docs: resolve run_sample_with_proposals link in integrator::binned
+- **PR #622**: refactor: move [stack] and [stack_mc] runners into run/stack.rs
+
+- **Issue #631** (closed): docs/roadmap.md: the M7 "Status (issue #188)" paragraph still says "open" (#188 is closed)
+- **Issue #630** (closed): Split frenkel-cli/src/run.rs further: move [circuit] and closed_loop runners into run/circuit.rs (#621 follow-up)
+- **Issue #626** (closed): Share the hole-current calculation between StackIv current and injection
+- **Issue #625** (closed): Fix the run_sample_with_proposals rustdoc link in integrator::binned
+- **Issue #621** (closed): Split frenkel-cli/src/run.rs: move [stack] and [stack_mc] runners into run/stack.rs
+- **Issue #344** (closed): M5: stress through a series resistance or current limit, and the post-breakdown resistance distribution in magnitude
+- **Issue #342** (closed): M1/M10: low-percentile failure probabilities (to 1e-9) with a rare-event estimator and stated uncertainty
+- **Issue #317** (closed): M10 clause (a): cache-aware cell ordering to reach slope 1.00 ± 0.05, bit-identically
+- **Issue #196** (closed): M7: 1000-cell DBM run to discriminate D_inf 1.712 from 1.752 (follow-on from PR #195)
+- **Issue #64** (closed): M7: Monte Carlo statistics, determinism and validation of DBM growth
+
+### 2026-11-28
+
+- **PR #624**: refactor: move Problem and its builders into integrator/problem.rs
+- **PR #619**: chore: resync installed Loom surfaces
+
+- **Issue #623** (closed): Split integrator/mod.rs further: move Problem and its builder into problem.rs (#615 follow-up)
+
 ### 2026-11-25
 
 - **PR #617**: refactor: move per-cell integration paths into integrator/per_cell.rs
