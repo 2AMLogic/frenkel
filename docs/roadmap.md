@@ -130,9 +130,8 @@ tracker wins.
   M2's 1/E `t_BD` constant (Chen, Holland and Hu 1985), M5 magnitude (Linder
   2000, Lombardo 2005), M9 clause (c) (Rosenbaum 1993, Nafría 1996), #343,
   #360 and #372. A person supplies the PDF; PDFs never enter the repo.
-- **Operator decisions.** Close or keep the delivered trackers #342 and #344
-  (#345 is still blocked on #344, whose children are all closed); remove, wire
-  in or keep the unused lumped-spot transient (#534).
+- **Operator decisions.** Close or keep the delivered trackers #342 and #344;
+  remove, wire in or keep the unused lumped-spot transient (#534).
 - **PR #522 (for #521)** is held on unresolved maintainer findings: the
   truncation flag reads clear on two truncated cases, and the new default
   window shifts an existing study. Someone must say whether the fixes belong in
@@ -165,7 +164,7 @@ each milestone says which.
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
 | M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
 | M6 Interfaces and release | partly | CLI v1 in (#211, #216), with the M8/M9 sections (#241); sweep driver with manifests, resume and replay (#364); Python bindings in (#281, sweep #370; `frenkel.validate` in #552; wheels not yet); the validation report carries the M8–M11 rows; the user guide is in ([`usage.md`](usage.md), #554); release workflow in (#318) |
-| M7 DBM growth | partly | Fractal dimension **discriminated and the criterion fails**: `D_inf = 1.740 ± 0.008` at 1300 runs excludes 1.712 and supports 1.752 (#196, report section 3.3); the equal-size excess is unexplained |
+| M7 DBM growth | partly | Fractal dimension **discriminated and the criterion fails**: `D_inf = 1.740 ± 0.008` at 1300 runs excludes 1.712 and supports 1.752 (#196, report section 3.3); the equal-size excess is unexplained; continued stress of a broken spot across stress segments is one state with no reset at the boundary ([`design/m7-continued-stress.md`](design/m7-continued-stress.md), #345) |
 | M8 Stacks and materials | **done** | Clauses (a) (#212), (b) (#283) and (c) (#240, qualitative) hold |
 | M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); clause (c) open by operator ruling until Rosenbaum 1993 and Nafría 1996 are read (#289); recovery alone shortens lifetime and bipolar is shorter under McPherson 2023 Eq. (11) as printed (#259); stress schedules gain repeats, per-segment temperature and failure by segment (#341, `docs/design/m9-schedule.md`) |
 | M10 Scale and performance | partly | Baseline measured (#214); operator ruling 2026-11-08 keeps clause (a) at 1.00 ± 0.05, the proposed restatement is not accepted, follow-up #317; sparse neighbour prefetch landed in the library for lattices of 4e6 cells or more (#334, `branches` dependency): whole-sample slope 1e5 to 4.7e7 cells 1.123 and 1.145 against 1.180 and 1.196 before, no size slower, clause (a) still open; state-dependent per-cell hazards O(K) per event by default; composition–rejection over static temperature bins decided (`docs/design/m10-events.md`, #238) and built as an opt-in (#243): within 20 % of its 1e3 cost to 1e6 cells, 1.8–2.0× at 1e7; memory 2–3× estimate (#239); clause (d), streaming quantiles, not built; ruling 2026-11-09 on #317: measure on a dedicated instance before more tuning |
@@ -518,6 +517,19 @@ too flat). A film/surrounding permittivity contrast is not expressible (one
 stencil). The floating third conductor (issue #365) runs
 through the same sweep, with the zero-net-charge constraint added to
 `numerics::stencil` (`solve_floating`); the percolation model is #368. M7 itself stays open on the dimension result of #196 (report section 3.3).
+
+**Status (issue #345): continued stress of a broken spot.** One consistent
+state carries an already-conducting spot across a stress-segment boundary
+(`compliance::CoupledState`, `continue_discharge_with`): the path
+conductance, the capacitor voltage and the inductor current, and the
+cumulative energy account, through the one coupled transient of #371/#596
+and no second integrator. An unchanged continuation is the uninterrupted run
+to rounding; the energy account balances per segment and over a history; a
+fixed path reproduces the RC/RLC closed forms across the boundary; an ideal
+path and a dropped inductor current are refused. The joins the code cannot
+make (DBM steps and time, the M4 columns and QPC branch, the closed loop,
+retained heat in the growth law) are listed as unsupported in
+[`docs/design/m7-continued-stress.md`](design/m7-continued-stress.md).
 
 ## M8 — Gate stacks and materials
 
