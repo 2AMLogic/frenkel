@@ -133,11 +133,6 @@ tracker wins.
 - **Operator decisions.** Close or keep the delivered trackers #342 and #344
   (#345 is still blocked on #344, whose children are all closed); remove, wire
   in or keep the unused lumped-spot transient (#534).
-- **PR #522 (for #521)** is held on unresolved maintainer findings: the
-  truncation flag reads clear on two truncated cases, and the new default
-  window shifts an existing study. Someone must say whether the fixes belong in
-  this PR or a follow-up.
-- **PR #465** (long CI jobs on other runners) is held.
 - **Compute larger than a shared worker:** #317 is ruled (2026-11-09) and
   not yet drawn; its labels are in a contradictory state.
 
