@@ -12,7 +12,8 @@ on:
 # metered quota of GitHub-hosted minutes. The five long jobs (`clippy`,
 # `test`, `doc`, `msrv`, `deny`) therefore run on the self-hosted `ci-spot`
 # runners, while the jobs that finish in well under a minute (`fmt`,
-# `clean-room`, `assumed-one-spelling`) stay on `ubuntu-latest`: a job that
+# `clean-room`, `assumed-one-spelling`, `data-provenance-paths`) stay on
+# `ubuntu-latest`: a job that
 # short uses too little of the quota to be worth moving. GitHub does not
 # meter hosted minutes for public repositories, so going public is the step
 # that moves the long jobs to `ubuntu-latest` and retires the fork guard.
@@ -112,3 +113,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Fail on long-form assumed Parameter construction
         run: .github/scripts/assumed-one-spelling.sh
+
+  data-provenance-paths:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fail on crates/ paths cited in docs/data-provenance.md that are not in the tree
+        run: .github/scripts/data-provenance-paths.sh
