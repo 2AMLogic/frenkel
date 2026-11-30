@@ -18,7 +18,7 @@ edition = "2021"
 # 1.96: geode-core (pinned below) declares 1.96.0 and edition 2024; lindhard
 # declares 1.89, which this supersedes.
 rust-version = "1.96"
-license = "MIT"
+license = "LicenseRef-Proprietary"
 repository = "https://github.com/2AMLogic/frenkel"
 publish = false
 

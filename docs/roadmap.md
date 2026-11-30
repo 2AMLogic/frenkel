@@ -72,10 +72,12 @@ tracker wins.
   ensemble gives `D_inf = 1.740 ± 0.008`, which **excludes** 1.712 at the
   criterion's bound and supports the full-window effective 1.752
   (`reports/m7-dbm-statistics.md` section 3.3). The dimension criterion of
-  #188 does not hold, so M7 is **not** marked done; what is left of M7 is to
-  close #64 against that written result and to decide whether the unexplained
-  equal-size excess is worth another issue. Item 4 of #190 (one release run of
-  the ignored `dbm_stats` report tests) no longer waits on this run: the
+  #188 does not hold, so M7 is **not** marked done. #64 is closed against
+  that written result: its statistics layer, determinism test and
+  three-conductor sweep are delivered, and its dimension clause is the one
+  that fails. What is left of M7 is to decide whether the unexplained
+  equal-size excess is worth another issue. Item 4 of #190 (one release run
+  of the ignored `dbm_stats` report tests) no longer waits on this run: the
   `radial-resolve` block is the output of a real release-build ensemble.
 - **Wall-time cost of the adaptive direct-tunnelling window** (#524, measured
   in PR #581): the adaptive window costs about 1.4x the pre-#522
@@ -128,9 +130,8 @@ tracker wins.
   M2's 1/E `t_BD` constant (Chen, Holland and Hu 1985), M5 magnitude (Linder
   2000, Lombardo 2005), M9 clause (c) (Rosenbaum 1993, Nafría 1996), #343,
   #360 and #372. A person supplies the PDF; PDFs never enter the repo.
-- **Operator decisions.** Close or keep the delivered trackers #342 and #344
-  (#345 is still blocked on #344, whose children are all closed); remove, wire
-  in or keep the unused lumped-spot transient (#534).
+- **Operator decisions.** Close or keep the delivered trackers #342 and #344;
+  remove, wire in or keep the unused lumped-spot transient (#534).
 - **PR #522 (for #521)** is held on unresolved maintainer findings: the
   truncation flag reads clear on two truncated cases, and the new default
   window shifts an existing study. Someone must say whether the fixes belong in
@@ -163,7 +164,7 @@ each milestone says which.
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
 | M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
 | M6 Interfaces and release | partly | CLI v1 in (#211, #216), with the M8/M9 sections (#241); sweep driver with manifests, resume and replay (#364); Python bindings in (#281, sweep #370; `frenkel.validate` in #552; wheels not yet); the validation report carries the M8–M11 rows; the user guide is in ([`usage.md`](usage.md), #554); release workflow in (#318) |
-| M7 DBM growth | partly | Fractal dimension **discriminated and the criterion fails**: `D_inf = 1.740 ± 0.008` at 1300 runs excludes 1.712 and supports 1.752 (#196, report section 3.3); the equal-size excess is unexplained |
+| M7 DBM growth | partly | Fractal dimension **discriminated and the criterion fails**: `D_inf = 1.740 ± 0.008` at 1300 runs excludes 1.712 and supports 1.752 (#196, report section 3.3); the equal-size excess is unexplained; continued stress of a broken spot across stress segments is one state with no reset at the boundary ([`design/m7-continued-stress.md`](design/m7-continued-stress.md), #345) |
 | M8 Stacks and materials | **done** | Clauses (a) (#212), (b) (#283) and (c) (#240, qualitative) hold |
 | M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); clause (c) open by operator ruling until Rosenbaum 1993 and Nafría 1996 are read (#289); recovery alone shortens lifetime and bipolar is shorter under McPherson 2023 Eq. (11) as printed (#259); stress schedules gain repeats, per-segment temperature and failure by segment (#341, `docs/design/m9-schedule.md`) |
 | M10 Scale and performance | partly | Baseline measured (#214); operator ruling 2026-11-08 keeps clause (a) at 1.00 ± 0.05, the proposed restatement is not accepted, follow-up #317; sparse neighbour prefetch landed in the library for lattices of 4e6 cells or more (#334, `branches` dependency): whole-sample slope 1e5 to 4.7e7 cells 1.123 and 1.145 against 1.180 and 1.196 before, no size slower, clause (a) still open; state-dependent per-cell hazards O(K) per event by default; composition–rejection over static temperature bins decided (`docs/design/m10-events.md`, #238) and built as an opt-in (#243): within 20 % of its 1e3 cost to 1e6 cells, 1.8–2.0× at 1e7; memory 2–3× estimate (#239); clause (d), streaming quantiles, not built; ruling 2026-11-09 on #317: measure on a dedicated instance before more tuning |
@@ -435,16 +436,20 @@ in [`docs/design/m7-growth.md`](design/m7-growth.md).
 within statistical error, and a three-conductor case shows contact
 probabilities shifting with the bias of the third conductor.
 
-**Status (issue #64):** the statistics layer (`dbm_stats`, bit-identical on
-1, 2 and 8 threads) and both checks are in place, with numbers in
+**Status (issue #64): closed against the negative result below.** The
+statistics layer (`dbm_stats`, bit-identical on 1, 2 and 8 threads) and both
+checks are in place, with numbers in
 [`reports/m7-dbm-statistics.md`](reports/m7-dbm-statistics.md). The
 three-conductor sweep meets its monotone criterion; the floating third
 conductor, unavailable at that point because the lattice stencil had no
-floating constraint, now runs (issue #365, below). The fractal dimension does **not** yet agree. Against the 2-D
-DLA value 1.712 ± 0.002 (Somfai, Ball, DeVita and Sander 2003, [read]; the
-Niemeyer, Pietronero and Wiesmann value stays [abstract]), clusters of up to
-1000 cells give `D = 1.752 ± 0.010`, about 4 standard errors high. Not
-marked done until that is resolved (#188).
+floating constraint, now runs (issue #365, below). The fractal dimension
+does **not** agree. Against the 2-D DLA value 1.712 ± 0.002 (Somfai, Ball,
+DeVita and Sander 2003, [read]; the Niemeyer, Pietronero and Wiesmann value
+stays [abstract]), clusters of up to 1000 cells give `D = 1.752 ± 0.010`,
+about 4 standard errors high, and the 1300-run extrapolation of #196,
+`D_inf = 1.740 ± 0.008`, excludes 1.712. The issue is closed on that
+measured result, not left waiting on a run; the milestone is **not** marked
+done.
 
 **Decision (issue #188): the dimension criterion, restated.** The
 reference 1.712 is an asymptotic value. A cluster of at most 1000 cells
@@ -493,7 +498,7 @@ extrapolated `D_inf` − `D_DLA` = 1.740 − 1.712 = 0.028, and the equal-size
 **effective** dimension's excess of about 0.04 over the matched off-lattice
 expectation 1.713.
 
-**Status (issue #188): open, with the dimension clause resolved against the
+**Status (issue #188): closed, with the dimension clause resolved against the
 criterion.** The three-conductor sweep meets its criterion. The dimension
 criterion is restated, measured at a resolved error by #196, and **does not
 hold** (`D_inf = 1.740 ± 0.008` excludes 1.712), so M7 stays open on that
@@ -512,6 +517,19 @@ too flat). A film/surrounding permittivity contrast is not expressible (one
 stencil). The floating third conductor (issue #365) runs
 through the same sweep, with the zero-net-charge constraint added to
 `numerics::stencil` (`solve_floating`); the percolation model is #368. M7 itself stays open on the dimension result of #196 (report section 3.3).
+
+**Status (issue #345): continued stress of a broken spot.** One consistent
+state carries an already-conducting spot across a stress-segment boundary
+(`compliance::CoupledState`, `continue_discharge_with`): the path
+conductance, the capacitor voltage and the inductor current, and the
+cumulative energy account, through the one coupled transient of #371/#596
+and no second integrator. An unchanged continuation is the uninterrupted run
+to rounding; the energy account balances per segment and over a history; a
+fixed path reproduces the RC/RLC closed forms across the boundary; an ideal
+path and a dropped inductor current are refused. The joins the code cannot
+make (DBM steps and time, the M4 columns and QPC branch, the closed loop,
+retained heat in the growth law) are listed as unsupported in
+[`docs/design/m7-continued-stress.md`](design/m7-continued-stress.md).
 
 ## M8 — Gate stacks and materials
 

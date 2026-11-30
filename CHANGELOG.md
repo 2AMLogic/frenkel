@@ -7,6 +7,38 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Continued stress of a broken spot across stress segments (#345, M5/M7):
+  `compliance::CoupledState` is the state of the one coupled transient of
+  #371/#596 at one sample (path conductance `G_BD`, capacitor voltage,
+  inductor current, and the energy account cumulative over every segment),
+  and `continue_discharge_with` / `continue_discharge_spot_with` start a
+  later stress segment from it through the same RK4 step: no second
+  integrator, growth law or circuit. `CoupledDischarge` gains `start` and
+  `end` states, its energies are the segment's, and `initial_energy` is the
+  stored energy at the start (`C v^2 / 2 + L i^2 / 2`); for a fresh run all
+  of this is the former output bit for bit. An unchanged state continued
+  across a boundary is the uninterrupted trajectory to rounding (only
+  `ln G_BD` makes the `exp`/`ln` round trip); a fixed path reproduces the
+  series RC/RLC closed forms across the boundary; the energy account
+  balances per segment (`|residual| / (stored + supplied)` 1.8e-14, 1.9e-14
+  and 1.3e-10 over three segments with a recharge and a later pulse) and
+  over the whole history; zero drive gives exactly zero electrical energy
+  and no growth; a continued trajectory converges at fourth order and
+  replays bit-identically on 1, 2 and 8 threads. Refused as errors, never
+  silent: an ideal path (`G_BD` not finite or positive; an almost ideal path
+  shorting an ideal source overflows the loop current and the Joule power
+  is refused), and an inductor current carried into a source with `L = 0`
+  (new `CoupledError::Continuation(ContinuationError::CurrentWithoutInductance)`),
+  whose `L i^2 / 2` would have been dropped. `delivered_fraction` is zero
+  instead of `0 / 0` when there is no stored energy. The spatial heat field
+  stays a separate observable: a held power reduces to `HeatField::steady`
+  and the retained heat leaves through the sinks to the discrete
+  backward-Euler balance. `docs/design/m7-continued-stress.md` (new) states
+  the supported coupling, the owner of each calculation, the named
+  approximations and the unsupported joins (DBM steps have no time, the M4
+  columns and QPC branch are not in the transient, `closed_loop` does not
+  resume, no heat feeds back into growth). Tests
+  `crates/frenkel/tests/compliance_continuation.rs`.
 - Post-breakdown spot with a surviving barrier (#590, M4; Stages 1-2 of 4): `conduction::post_breakdown` adds an ohmic path in series with a caller-supplied measured barrier I-V table (`PathBarrierSpot`, `BarrierTable`), giving `I(+V) != I(-V)`. The series solve is closed form on the bracketing table segment; a voltage that needs a barrier voltage outside the table bounds is an error, not an extrapolation. The report gives both polarity currents, the path/barrier division, the power in each element, a validity flag per law, and the table's provenance and uncertainty. No predictive barrier-evolution law is implemented, because none is justified by a source read here. `docs/design/m4-post-breakdown-barrier.md`; tests `crates/frenkel/tests/conduction_post_breakdown_barrier.rs`. The `compliance.rs` transient and the measured-data reproduction are Stages 3-4.
 - Window provenance in the stack report (#584, M6): `summary.json`'s
   `stack_mc.conduction.mechanism_windows.mechanism_<j>` now carries
@@ -18,6 +50,19 @@ All notable changes to this project are recorded here. The format follows
   numerical choice with no uncertainty to propagate; before, it was accepted
   and silently dropped). `docs/design/m6-cli.md`; tests
   `crates/frenkel-cli/tests/conduction_window.rs`.
+
+### Changed
+
+- Licence (#611): `LICENSE` is now the canonical Two AM Logic proprietary text
+  (2am#8353), and the `license` fields of the workspace (`Cargo.toml`, inherited
+  by all three crates) and of `crates/frenkel-py/pyproject.toml` say
+  `LicenseRef-Proprietary`. The README, `CLAUDE.md` and `CONTRIBUTING.md` say
+  the repository is proprietary today and intended to be relicensed under MIT
+  at public release; the clean-room tiers are unchanged, because the code must
+  stay relicensable. `deny.toml` gains `[licenses.private] ignore = true` so
+  `cargo deny check licenses` skips the workspace crates, which the allow list
+  (meant for third-party code) would otherwise reject. Operator ruling of
+  2026-11-29 on #611 (option a). No code or result changed.
 
 ### Removed
 
