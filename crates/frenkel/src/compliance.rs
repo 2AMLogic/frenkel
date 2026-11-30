@@ -721,8 +721,10 @@ impl CoupledState {
 
 /// Checks that `start` can be carried into a segment on `source`: every
 /// field finite, the conductance positive (an ideal path is refused, never
-/// treated as a short), the energies non-negative, and no inductor current
-/// into a source without inductance.
+/// treated as a short), the dissipated energies non-negative, and no inductor
+/// current into a source without inductance. The supplied energy is signed
+/// and only finite: `V_s i_s` is negative whenever the capacitor sits above
+/// the supply and returns charge to it.
 fn check_continuation(start: &CoupledState, source: &CapacitiveSource) -> Result<(), CoupledError> {
     for (name, x) in [
         ("t", start.t),
@@ -747,7 +749,6 @@ fn check_continuation(start: &CoupledState, source: &CapacitiveSource) -> Result
     for (name, x) in [
         ("delivered energy", start.delivered),
         ("series dissipation", start.series),
-        ("supplied energy", start.supplied),
         ("charge dissipation", start.charge),
     ] {
         if x < 0.0 {

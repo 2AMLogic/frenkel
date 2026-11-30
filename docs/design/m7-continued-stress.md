@@ -161,7 +161,15 @@ behind a fresh source.
 | An almost ideal path shorting an ideal source (`R = 0`, `L = 0`) | the loop current overflows and the Joule power is refused: `GrowthError::Thermal(NotFinite("power"))`. Behind a series resistance the same path is the finite current `V0 / R` with `V_spot` at zero: a limit, not an error |
 | An inductor current into a source with `L = 0` | `CoupledError::Continuation(ContinuationError::CurrentWithoutInductance)`; set `inductor_current` to zero explicitly when `L i^2 / 2` is negligible |
 | A spot voltage outside the barrier table | `CoupledError::Barrier(OutOfDomain)`, as before |
-| Any other field out of range (negative time or energy, a non-finite voltage or current) | `CoupledError::Growth` naming the field |
+| Any other field out of range (negative time, a negative dissipated energy (`delivered`, `series`, `charge`), a non-finite field) | `CoupledError::Growth` naming the field |
+
+The supplied energy is deliberately not range-checked beyond being finite. The
+other three accumulators are time integrals of a square (`i^2 R`), so they
+cannot decrease; the supplied energy integrates `V_s i_s`, which is negative
+whenever the capacitor voltage sits above the supply `V_s` and the capacitor
+pushes charge back into it. A segment that ends in that state is physically
+consistent (its energy balance closes), and the next segment must be able to
+start from it.
 
 **Unsupported, and not expressible.** No code path joins these; they are
 listed so that no one joins them by hand.

@@ -452,6 +452,45 @@ fn source_work_reconciles_with_stored_energy_and_dissipation_across_segments() {
     assert!(rel_err_ref(spent, work) < 1e-6, "{spent} vs {work}");
 }
 
+#[test]
+fn a_segment_ending_with_negative_supplied_energy_can_be_continued() {
+    // A recharge supply well below the capacitor voltage: the capacitor
+    // pushes charge back into it, so the supplied energy `V_s i_s` is
+    // negative. The segment balances, and the handoff must not refuse it.
+    let rc = Recharge::new(p(0.1, unit::VOLTAGE), p(1e3, unit::RESISTANCE)).unwrap();
+    let src = CapacitiveSource::new(
+        p(C, CAPACITANCE_UNIT),
+        p(V0, unit::VOLTAGE),
+        p(R, unit::RESISTANCE),
+        p(0.0, INDUCTANCE_UNIT),
+        Some(rc),
+    )
+    .unwrap();
+    let one = fixed(&start(G0), &src, 1e-5, 200);
+    assert!(one.supplied_energy < 0.0 && one.end.supplied < 0.0);
+    assert!(one.end.cap_voltage > 0.1);
+    assert!(one.energy_residual().abs() < 1e-6 * one.initial_energy);
+    let two = fixed(&one.end, &src, 1e-5, 200);
+    assert_eq!(two.start, one.end);
+    assert!(
+        two.energy_residual().abs() < 1e-6 * (two.initial_energy + two.supplied_energy.abs()),
+        "{}",
+        two.energy_residual()
+    );
+    assert!(rel_err_ref(one.supplied_energy + two.supplied_energy, two.end.supplied) < 1e-12);
+    // A negative dissipated energy is still refused.
+    let bad = CoupledState {
+        charge: -1.0,
+        ..one.end
+    };
+    assert!(matches!(
+        continue_discharge_with(&bad, &src, |_, _| Ok(0.0), &cold(), 1e-5, 1, &limits()),
+        Err(CoupledError::Growth(GrowthError::Negative(
+            "charge dissipation"
+        )))
+    ));
+}
+
 // --- Zero drive and the sub-threshold spot ----------------------------------
 
 #[test]
