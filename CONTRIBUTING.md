@@ -2,10 +2,12 @@
 
 ## The one hard rule: clean room
 
-frenkel is licensed under MIT. So the code, comments, data tables and test
-fixtures in this tree must be either our own work from published methods, or
-ported from a permissively licensed source with its notice kept. We learn from
-other codes, but **how** we may learn depends on each code's license.
+frenkel is proprietary today and is intended to be relicensed under MIT at
+public release. So the code, comments, data tables and test fixtures in this
+tree must be either our own work from published methods, or ported from a
+permissively licensed source with its notice kept: everything here must stay
+relicensable under MIT. We learn from other codes, but **how** we may learn
+depends on each code's license.
 
 **Check a code's license at its source before relying on the tier below.**
 This table is a starting list, not a ruling. A code not listed here is Tier C

@@ -19,6 +19,19 @@ All notable changes to this project are recorded here. The format follows
   and silently dropped). `docs/design/m6-cli.md`; tests
   `crates/frenkel-cli/tests/conduction_window.rs`.
 
+### Changed
+
+- Licence (#611): `LICENSE` is now the canonical Two AM Logic proprietary text
+  (2am#8353), and the `license` fields of the workspace (`Cargo.toml`, inherited
+  by all three crates) and of `crates/frenkel-py/pyproject.toml` say
+  `LicenseRef-Proprietary`. The README, `CLAUDE.md` and `CONTRIBUTING.md` say
+  the repository is proprietary today and intended to be relicensed under MIT
+  at public release; the clean-room tiers are unchanged, because the code must
+  stay relicensable. `deny.toml` gains `[licenses.private] ignore = true` so
+  `cargo deny check licenses` skips the workspace crates, which the allow list
+  (meant for third-party code) would otherwise reject. Operator ruling of
+  2026-11-29 on #611 (option a). No code or result changed.
+
 ### Removed
 
 - Four uncalled `pub` accessors (#566): `percolation::WeightedOrder::remaining_weight`, `RecoveryStress::with_off_field`, `Cycle::hazard_per_period` and `HeatField::with_settings`, each with no caller, test or doc reference anywhere in the tree (operator ruling 2026-11-23). `with_off_field` re-assigned `e_off` without the finiteness check `RecoveryStress::new` enforces, so removing it closes a path to a non-finite off-field in an otherwise validated value; `HeatField` solver settings stay write-once at `Settings::default()` (the field and its reads are unchanged). `Propagation::sampling_sd` and `FrequencyTerm::eps_r_f0` stay, completing symmetric accessor sets whose siblings are in use; the wider class of uncalled accessors is explicitly deferred. No numeric result can change: nothing called the removed functions.
