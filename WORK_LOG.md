@@ -8,6 +8,8 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ### 2026-11-30
 
+- **PR #651**: docs: add a redacted WORK_LOG row for the licence-replacement issue
+- **PR #648**: refactor: dedupe breakpoint sweep and Q_BD code in time-change paths
 - **PR #646**: refactor: move Input::parse and validation into input/validate.rs
 - **PR #645**: docs: repoint stale data-provenance source paths and guard them in CI
 - **PR #642**: refactor: move injection, energy loss and hole-channel methods into stack/injection.rs
@@ -17,6 +19,8 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 - **PR #635**: chore: relicense frenkel as proprietary (LicenseRef-Proprietary)
 - **PR #465**: ci: run the long jobs on ci-spot, cancel superseded PR runs, cache builds
 
+- **Issue #649** (closed): CI: test job repeatedly killed by runner shutdown signal on ci-spot (3 consecutive attempts, 0 test failures)
+- **Issue #644** (closed): Share the breakpoint validity sweep and Q_BD quadrature between TimeChange and PerCellTimeChange
 - **Issue #643** (closed): data-provenance.md source-path citations go stale as the module-directory splits land
 - **Issue #640** (closed): docs/roadmap.md still lists merged PR #465 as held
 - **Issue #637** (closed): Go-public pass: revisit ci.yml self-hosted placement and its header comment
