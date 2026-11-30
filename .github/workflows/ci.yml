@@ -7,6 +7,21 @@ on:
   # Lets release.yml run the whole suite as its gate (one copy of the jobs).
   workflow_call:
 
+# Runner placement (2AMLogic/2am docs/ci.md §"Short jobs in private repos").
+# This repo is private, so GitHub-hosted minutes are billed against the org's
+# monthly allowance. A job that finishes in well under a minute (`fmt`,
+# `clean-room`) stays on `ubuntu-latest`; everything longer runs on the org's
+# ephemeral AWS spot pool, `ci-spot`, at about a third of the hosted price.
+# The expression is the pool's standard one (2am infra/aws/ci-spot.md §Adding
+# a repo to the pool): a PR from outside this repo falls back to
+# `ubuntu-latest` and never reaches our hardware. Keep the copies identical.
+#
+# A newer push to a PR supersedes the older run. Runs on main are never
+# cancelled, so every merged commit gets a verdict.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -20,33 +35,45 @@ jobs:
       - run: cargo fmt --check
 
   clippy:
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","ci-spot"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Install pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: clippy
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","ci-spot"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Install pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: test
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --workspace
 
   doc:
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","ci-spot"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Install pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: doc
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo doc --workspace --no-deps
         env:
           RUSTDOCFLAGS: "-D warnings"
 
   msrv:
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","ci-spot"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - name: Install the declared rust-version
@@ -59,7 +86,7 @@ jobs:
         run: cargo "+$MSRV" build --workspace --locked
 
   deny:
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","ci-spot"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: EmbarkStudios/cargo-deny-action@v2
