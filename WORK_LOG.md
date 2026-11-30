@@ -19,7 +19,6 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 - **PR #635**: chore: relicense frenkel as proprietary (LicenseRef-Proprietary)
 - **PR #465**: ci: run the long jobs on ci-spot, cancel superseded PR runs, cache builds
 
-- **Issue #650** (closed): Guide: WORK_LOG drops the whole row when a closed issue's title cites a private tracker
 - **Issue #649** (closed): CI: test job repeatedly killed by runner shutdown signal on ci-spot (3 consecutive attempts, 0 test failures)
 - **Issue #644** (closed): Share the breakpoint validity sweep and Q_BD quadrature between TimeChange and PerCellTimeChange
 - **Issue #643** (closed): data-provenance.md source-path citations go stale as the module-directory splits land
