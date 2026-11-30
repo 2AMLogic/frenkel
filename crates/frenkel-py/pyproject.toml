@@ -6,7 +6,7 @@ build-backend = "maturin"
 name = "frenkel"
 description = "Dielectric breakdown simulation engine"
 requires-python = ">=3.9"
-license = { text = "MIT" }
+license = { text = "LicenseRef-Proprietary" }
 dynamic = ["version"]
 
 [tool.maturin]
