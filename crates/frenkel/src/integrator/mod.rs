@@ -935,6 +935,30 @@ impl Report {
         }
     }
 
+    /// Validity at each breakpoint `b` with `0 < b < stop` and, when `stop`
+    /// is finite, at `stop`, at both limits. The left limit is the end of
+    /// the segment that finishes at `b` (#141); it is checked only when it
+    /// differs from `drive(b)`, so a stress without jumps calls
+    /// `Validity::check` exactly as often as before. The one sweep of both
+    /// random time change paths, which stop at the breakdown time or at the
+    /// end of the stress.
+    fn check_until(&mut self, stress: &dyn Stress, breakpoints: &[f64], stop: f64) {
+        let mut check_both = |t: f64| {
+            let right = stress.drive(t, 0);
+            let left = stress.drive_before(t, 0);
+            if left != right {
+                self.check(&left);
+            }
+            self.check(&right);
+        };
+        for &b in breakpoints.iter().filter(|&&b| b > 0.0 && b < stop) {
+            check_both(b);
+        }
+        if stop.is_finite() {
+            check_both(stop);
+        }
+    }
+
     fn record(&mut self, drive: &Drive) {
         for o in self.validity.check(drive) {
             if !self.found.iter().any(|f| f.quantity == o.quantity) {
@@ -973,6 +997,15 @@ fn integrate<F: FnMut(f64) -> f64>(
         }
     }
     sum
+}
+
+/// `Q_BD`: the charge that has flowed by the breakdown at `t`, the integral
+/// of [`Drive::current_density`] over `[0, t]`. `J` unset at a later time
+/// counts as zero, as on the next-reaction path ([`Stress::drive`]).
+fn charge_until(gl: &GaussLegendre, stress: &dyn Stress, breakpoints: &[f64], t: f64) -> f64 {
+    integrate(gl, breakpoints, t, |s| {
+        stress.drive(s, 0).current_density.unwrap_or(0.0)
+    })
 }
 
 fn time_calibrated(law: &dyn GenerationRate) -> bool {
@@ -1171,24 +1204,8 @@ fn integrate_sample<V: Fn(u32) -> f64>(
             };
             result.defects = u32::try_from(defects).expect("defect count fits u32") + n_seeded;
             // Validity at each breakpoint passed, at both limits, and at
-            // the stop time. The left limit is the end of the segment that
-            // finishes at `b` (#141); it is checked only when it differs
-            // from `drive(b)`, so a stress without jumps calls
-            // `Validity::check` exactly as often as before.
-            let mut check_both = |t: f64| {
-                let right = stress.drive(t, 0);
-                let left = stress.drive_before(t, 0);
-                if left != right {
-                    report.check(&left);
-                }
-                report.check(&right);
-            };
-            for &b in breakpoints.iter().filter(|&&b| b > 0.0 && b < stop) {
-                check_both(b);
-            }
-            if stop.is_finite() {
-                check_both(stop);
-            }
+            // the stop time.
+            report.check_until(stress, breakpoints, stop);
             if let Some(ev) = events.as_deref_mut() {
                 for &(e, cell) in &order[..defects] {
                     let time = if e == e_k {
@@ -1203,11 +1220,7 @@ fn integrate_sample<V: Fn(u32) -> f64>(
                 result.t_bd = Some(t);
                 result.last_defect = Some(order[k].1);
                 if has_current {
-                    // J unset at a later time counts as zero, as on the
-                    // next-reaction path ([`Stress::drive`]).
-                    result.q_bd = Some(integrate(gl, breakpoints, t, |s| {
-                        stress.drive(s, 0).current_density.unwrap_or(0.0)
-                    }));
+                    result.q_bd = Some(charge_until(gl, stress, breakpoints, t));
                 }
             }
         }
