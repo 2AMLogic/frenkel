@@ -117,6 +117,20 @@
 //! assumed. [`governing_limit`] compares `R C` with `1 / alpha`. Every result
 //! is labelled [`MODEL_PREDICTION`].
 //!
+//! # Continued stress across a segment boundary (issue #345)
+//!
+//! [`CoupledState`] is the transient's state at one sample: the spot
+//! conductance `G_BD`, the capacitor voltage and the inductor current (the
+//! stored source energy), and the cumulative energy account.
+//! [`continue_discharge_with`] and [`continue_discharge_spot_with`] start a
+//! later stress segment from it through the **same** RK4 step, so no
+//! conductance and no stored energy resets at the boundary; the state a
+//! segment ends in is [`CoupledDischarge::end`]. The lumped spot temperature
+//! is quasi-steady (no retained heat), so the spatial heat field
+//! ([`crate::thermal::field`]) is a separate observable that never feeds
+//! back into this transient. Design note:
+//! `docs/design/m7-continued-stress.md`.
+//!
 //! # Determinism
 //!
 //! This module draws no random numbers. [`StackIv::solve`] is bit-identical
@@ -523,6 +537,9 @@ pub enum CoupledError {
     /// ([`PostBreakdownError::OutOfDomain`]; `v` is the table bound the solve
     /// ran into).
     Barrier(PostBreakdownError),
+    /// A stress segment cannot start from the given [`CoupledState`]
+    /// (issue #345).
+    Continuation(ContinuationError),
 }
 
 impl fmt::Display for CoupledError {
@@ -531,6 +548,7 @@ impl fmt::Display for CoupledError {
             Self::Growth(e) => write!(f, "{e}"),
             Self::Capacitive(e) => write!(f, "{e}"),
             Self::Barrier(e) => write!(f, "{e}"),
+            Self::Continuation(e) => write!(f, "{e}"),
         }
     }
 }
@@ -553,6 +571,194 @@ impl From<CapacitiveError> for CoupledError {
     fn from(e: CapacitiveError) -> Self {
         Self::Capacitive(e)
     }
+}
+
+impl From<ContinuationError> for CoupledError {
+    fn from(e: ContinuationError) -> Self {
+        Self::Continuation(e)
+    }
+}
+
+/// Why a stress segment could not be continued from a [`CoupledState`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContinuationError {
+    /// The state carries an inductor current but the segment's source has
+    /// `L = 0`, whose loop current is algebraic (`i = v / R_t`): there is no
+    /// state to carry the current into, and its energy `L i^2 / 2` would be
+    /// dropped without a trace. Set `inductor_current` to zero explicitly
+    /// when that energy is negligible.
+    CurrentWithoutInductance,
+}
+
+impl fmt::Display for ContinuationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::CurrentWithoutInductance => write!(
+                f,
+                "the state carries an inductor current but the source has no inductance"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ContinuationError {}
+
+/// The state of the coupled transient at one sample: what a later stress
+/// segment starts from (issue #345, `docs/design/m7-continued-stress.md`).
+///
+/// It is the RK4 state of [`discharge_with`] with the time added: the spot
+/// conductance `G_BD`, the capacitor voltage and the inductor current (the
+/// stored source energy `C v^2 / 2 + L i^2 / 2`), and the energy account,
+/// cumulative over every segment run so far. No defect set is part of it:
+/// the transient has none (the spot is the lumped path, module docs of
+/// [`discharge_with`]), and the defects a [`StackCircuit`] holds are its
+/// caller's and are not touched by a segment.
+///
+/// Every field is public, so a segment boundary is the caller's to write.
+/// The named boundary changes are [`Self::after_pause`] (time passes,
+/// nothing else) and [`Self::recharged`] (the source is recharged for a
+/// later pulse). An ideal path is not a state: `g_bd` is positive and
+/// finite, or the segment is refused.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CoupledState {
+    /// Time since the first segment began, s.
+    pub t: f64,
+    /// Spot conductance `G_BD`, S.
+    pub g_bd: f64,
+    /// Capacitor voltage, V: the potential difference the source holds.
+    pub cap_voltage: f64,
+    /// Inductor current, A: a state only when the source has `L > 0`, zero
+    /// otherwise. The loop current of a segment is
+    /// [`CoupledDischarge::source_current`].
+    pub inductor_current: f64,
+    /// Energy delivered to the spot since the first segment, J.
+    pub delivered: f64,
+    /// Energy dissipated in the series resistance since the first segment,
+    /// J.
+    pub series: f64,
+    /// Energy drawn from the recharge supply since the first segment, J.
+    pub supplied: f64,
+    /// Energy dissipated in `R_charge` since the first segment, J.
+    pub charge: f64,
+}
+
+impl CoupledState {
+    /// A freshly charged source at `v0` (V) with a spot of conductance
+    /// `g_bd` (S): the start of a first segment, or of a later pulse from a
+    /// source recharged after a spot formed elsewhere (a stated resistance
+    /// `R` is `g_bd = 1 / R`). The energy account starts at zero. A zero
+    /// `v0` is the zero-drive state: no energy, no growth.
+    ///
+    /// # Errors
+    ///
+    /// [`GrowthError::NotFinite`] / [`GrowthError::NotPositive`] for `g_bd`;
+    /// [`GrowthError::NotFinite`] for `v0`.
+    pub fn charged(g_bd: f64, v0: f64) -> Result<Self, GrowthError> {
+        if !g_bd.is_finite() {
+            return Err(GrowthError::NotFinite("G_BD"));
+        }
+        if g_bd <= 0.0 {
+            return Err(GrowthError::NotPositive("G_BD"));
+        }
+        if !v0.is_finite() {
+            return Err(GrowthError::NotFinite("V0"));
+        }
+        Ok(Self {
+            t: 0.0,
+            g_bd,
+            cap_voltage: v0,
+            inductor_current: 0.0,
+            delivered: 0.0,
+            series: 0.0,
+            supplied: 0.0,
+            charge: 0.0,
+        })
+    }
+
+    /// The same state after a pause of `pause` (s): nothing has changed but
+    /// the clock. With the source disconnected the electrical state is
+    /// frozen. The lumped spot temperature has no transient (the quasi-steady
+    /// approximation in the docs of [`discharge_with`]), so the growth law
+    /// reads `T0` at the resume; the spatial heat field is a separate
+    /// observable, and that one does cool ([`crate::thermal::field`]).
+    ///
+    /// # Errors
+    ///
+    /// [`GrowthError::NotFinite`] / [`GrowthError::Negative`] for `pause`.
+    pub fn after_pause(self, pause: f64) -> Result<Self, GrowthError> {
+        if !pause.is_finite() {
+            return Err(GrowthError::NotFinite("pause"));
+        }
+        if pause < 0.0 {
+            return Err(GrowthError::Negative("pause"));
+        }
+        Ok(Self {
+            t: self.t + pause,
+            ..self
+        })
+    }
+
+    /// The state with its source recharged to `v0` (V) after a pause of
+    /// `pause` (s): a later pulse starts from here. The spot and the
+    /// inductor current are kept. The stored energy changes by
+    /// `C (v0^2 - v^2) / 2`; that is source work the caller has added, and
+    /// it enters the account as the stored energy at the start of the next
+    /// segment ([`CoupledDischarge::initial_energy`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::after_pause`]; [`GrowthError::NotFinite`] for `v0`.
+    pub fn recharged(self, v0: f64, pause: f64) -> Result<Self, GrowthError> {
+        if !v0.is_finite() {
+            return Err(GrowthError::NotFinite("V0"));
+        }
+        Ok(Self {
+            cap_voltage: v0,
+            ..self.after_pause(pause)?
+        })
+    }
+}
+
+/// Checks that `start` can be carried into a segment on `source`: every
+/// field finite, the conductance positive (an ideal path is refused, never
+/// treated as a short), the dissipated energies non-negative, and no inductor
+/// current into a source without inductance. The supplied energy is signed
+/// and only finite: `V_s i_s` is negative whenever the capacitor sits above
+/// the supply and returns charge to it.
+fn check_continuation(start: &CoupledState, source: &CapacitiveSource) -> Result<(), CoupledError> {
+    for (name, x) in [
+        ("t", start.t),
+        ("cap_voltage", start.cap_voltage),
+        ("inductor_current", start.inductor_current),
+        ("G_BD", start.g_bd),
+        ("delivered energy", start.delivered),
+        ("series dissipation", start.series),
+        ("supplied energy", start.supplied),
+        ("charge dissipation", start.charge),
+    ] {
+        if !x.is_finite() {
+            return Err(GrowthError::NotFinite(name).into());
+        }
+    }
+    if start.t < 0.0 {
+        return Err(GrowthError::Negative("t").into());
+    }
+    if start.g_bd <= 0.0 {
+        return Err(GrowthError::NotPositive("G_BD").into());
+    }
+    for (name, x) in [
+        ("delivered energy", start.delivered),
+        ("series dissipation", start.series),
+        ("charge dissipation", start.charge),
+    ] {
+        if x < 0.0 {
+            return Err(GrowthError::Negative(name).into());
+        }
+    }
+    if source.l().value() == 0.0 && start.inductor_current != 0.0 {
+        return Err(ContinuationError::CurrentWithoutInductance.into());
+    }
+    Ok(())
 }
 
 /// The coupled transient of a capacitive source discharging through a spot
@@ -614,7 +820,75 @@ pub fn discharge_with<R>(
 where
     R: FnMut(f64, f64) -> Result<f64, GrowthError>,
 {
-    discharge_core(source, rate, heating, g_bd0, None, 0.0, dt, steps, limits)
+    if !g_bd0.is_finite() {
+        return Err(GrowthError::NotFinite("G_BD0").into());
+    }
+    if g_bd0 <= 0.0 {
+        return Err(GrowthError::NotPositive("G_BD0").into());
+    }
+    require_charged_source(source)?;
+    let start = CoupledState::charged(g_bd0, source.v0().value())?;
+    discharge_core(start, source, rate, heating, None, 0.0, dt, steps, limits)
+}
+
+/// [`discharge_with`] continued from `start`: a later stress segment of the
+/// same sample under `source` (issue #345).
+///
+/// The segment begins at the state `start` (the [`CoupledDischarge::end`]
+/// of an earlier segment, or a [`CoupledState::charged`] source behind a
+/// spot that formed elsewhere) and steps the same RK4 state on. The
+/// capacitor voltage and the inductor current are those of `start`, not
+/// `V0`: the source's `V0` is the charge a *fresh* run starts from and is
+/// not read here. `C`, `R`, `L` and the recharge branch are `source`'s, so a
+/// later segment may use another circuit; one that drops the inductance
+/// while `start` carries a current is refused
+/// ([`ContinuationError::CurrentWithoutInductance`]).
+///
+/// The samples are at `start.t + k dt`. The reported energies are this
+/// segment's (the account in [`CoupledDischarge::end`] is cumulative), and
+/// [`CoupledDischarge::initial_energy`] is the stored energy at `start`,
+/// `C v^2 / 2 + L i^2 / 2`.
+///
+/// With the source and the step unchanged, the continued trajectory is the
+/// uninterrupted one to rounding: only `ln G_BD` makes the round trip
+/// through `exp` and `ln`, the other components are carried bit for bit.
+///
+/// # Errors
+///
+/// [`CoupledError::Continuation`] as above; [`CoupledError::Growth`] for a
+/// field of `start` out of range (`"G_BD"` for a conductance that is not
+/// positive and finite: an ideal path is refused, never a short), for `dt`
+/// not positive and finite, whatever `rate` returns, and a non-finite
+/// state.
+pub fn continue_discharge_with<R>(
+    start: &CoupledState,
+    source: &CapacitiveSource,
+    rate: R,
+    heating: &SpotHeating,
+    dt: f64,
+    steps: usize,
+    limits: &ValidityLimits,
+) -> Result<CoupledDischarge, CoupledError>
+where
+    R: FnMut(f64, f64) -> Result<f64, GrowthError>,
+{
+    check_continuation(start, source)?;
+    discharge_core(*start, source, rate, heating, None, 0.0, dt, steps, limits)
+}
+
+/// `V0 > 0` for a fresh discharge. A continued segment starts from the
+/// state's voltage, which may be zero (the zero-drive state).
+fn require_charged_source(source: &CapacitiveSource) -> Result<(), CoupledError> {
+    if source.v0().value() <= 0.0 {
+        return Err(
+            CapacitiveError::Parameter(crate::kinetics::InvalidParameter {
+                name: "V0",
+                reason: "must be positive for a coupled discharge",
+            })
+            .into(),
+        );
+    }
+    Ok(())
 }
 
 /// [`discharge_with`] with a surviving barrier and a parallel leakage `G_P`,
@@ -663,11 +937,61 @@ pub fn discharge_spot_with<R>(
 where
     R: FnMut(f64, f64) -> Result<f64, GrowthError>,
 {
+    require_charged_source(source)?;
+    let start = CoupledState::charged(1.0 / spot.r_path(), source.v0().value())?;
     discharge_core(
+        start,
         source,
         rate,
         heating,
-        1.0 / spot.r_path(),
+        spot.barrier(),
+        g_parallel,
+        dt,
+        steps,
+        limits,
+    )
+}
+
+/// [`discharge_spot_with`] continued from `start`: a later stress segment
+/// of the same sample under `source`, the spot being a [`PathBarrierSpot`]
+/// (issue #345; the model and the barrier solve are those of
+/// [`discharge_spot_with`]).
+///
+/// As [`continue_discharge_with`], with two differences. The path of `spot`
+/// is *not* where the segment starts: `G_BD` is `start.g_bd`, so the path
+/// keeps the conductance the earlier segments grew it to (`spot` supplies
+/// the barrier table only, and its `r_path` is not read; use
+/// `PathBarrierSpot::new(1 / start.g_bd, table)` if you want the two to
+/// agree). And a spot voltage the transient needs outside the barrier table
+/// is [`CoupledError::Barrier`] with [`PostBreakdownError::OutOfDomain`],
+/// never an extrapolation.
+///
+/// # Errors
+///
+/// As [`continue_discharge_with`]; [`CoupledError::Barrier`] as above;
+/// [`CoupledError::Growth`] for a `g_parallel` that is not finite and
+/// non-negative.
+#[allow(clippy::too_many_arguments)]
+pub fn continue_discharge_spot_with<R>(
+    start: &CoupledState,
+    source: &CapacitiveSource,
+    rate: R,
+    heating: &SpotHeating,
+    spot: &PathBarrierSpot,
+    g_parallel: f64,
+    dt: f64,
+    steps: usize,
+    limits: &ValidityLimits,
+) -> Result<CoupledDischarge, CoupledError>
+where
+    R: FnMut(f64, f64) -> Result<f64, GrowthError>,
+{
+    check_continuation(start, source)?;
+    discharge_core(
+        *start,
+        source,
+        rate,
+        heating,
         spot.barrier(),
         g_parallel,
         dt,
@@ -678,10 +1002,10 @@ where
 
 #[allow(clippy::too_many_arguments)]
 fn discharge_core<R>(
+    start: CoupledState,
     source: &CapacitiveSource,
     mut rate: R,
     heating: &SpotHeating,
-    g_bd0: f64,
     barrier: Option<&BarrierTable>,
     g_p: f64,
     dt: f64,
@@ -694,28 +1018,17 @@ where
     use crate::numerics::ode::{integrate_rk4, OdeError};
     use crate::stress::capacitive as cap;
 
-    for (name, x) in [("G_BD0", g_bd0), ("dt", dt)] {
-        if !x.is_finite() {
-            return Err(GrowthError::NotFinite(name).into());
-        }
-        if x <= 0.0 {
-            return Err(GrowthError::NotPositive(name).into());
-        }
+    if !dt.is_finite() {
+        return Err(GrowthError::NotFinite("dt").into());
+    }
+    if dt <= 0.0 {
+        return Err(GrowthError::NotPositive("dt").into());
     }
     if !g_p.is_finite() {
         return Err(GrowthError::NotFinite("G_P").into());
     }
     if g_p < 0.0 {
         return Err(GrowthError::Negative("G_P").into());
-    }
-    if source.v0().value() <= 0.0 {
-        return Err(
-            CapacitiveError::Parameter(crate::kinetics::InvalidParameter {
-                name: "V0",
-                reason: "must be positive for a coupled discharge",
-            })
-            .into(),
-        );
     }
 
     // Combined state: [ln G_BD, v, i, E_load, E_R, E_supply, E_R_charge].
@@ -793,9 +1106,15 @@ where
     };
 
     let mut first_error: Option<CoupledError> = None;
+    // The RK4 state of `start`, the state vector of the comment above.
     let mut y0 = [0.0; M];
-    y0[0] = g_bd0.ln();
-    y0[1 + cap::V] = source.v0().value();
+    y0[0] = start.g_bd.ln();
+    y0[1 + cap::V] = start.cap_voltage;
+    y0[1 + cap::I] = start.inductor_current;
+    y0[1 + cap::E_LOAD] = start.delivered;
+    y0[1 + cap::E_SERIES] = start.series;
+    y0[1 + cap::E_SUPPLY] = start.supplied;
+    y0[1 + cap::E_CHARGE] = start.charge;
     let states = integrate_rk4(
         |_, y: &[f64; M]| {
             let mut d = [f64::NAN; M];
@@ -811,7 +1130,7 @@ where
             }
             d
         },
-        0.0,
+        start.t,
         y0,
         dt,
         steps,
@@ -839,7 +1158,7 @@ where
         source_current.push(st.i_s);
         path_current.push(st.i_path);
         samples.push(crate::growth::Sample {
-            t: (k as f64) * dt,
+            t: start.t + (k as f64) * dt,
             g_bd: y[0].exp(),
             i_bd: st.i_path,
             v_spot: st.v_spot,
@@ -855,8 +1174,27 @@ where
     let last = states[steps];
     let (st_end, ..) = eval(&last)?;
     let i_end = st_end.i_s;
-    let c = source.c().value();
+    let (c, l) = (source.c().value(), source.l().value());
+    let (v0, i0) = (start.cap_voltage, start.inductor_current);
+    let (v_end, i_state) = (last[1 + cap::V], last[1 + cap::I]);
+    let (delivered, series, supplied, charge) = (
+        last[1 + cap::E_LOAD],
+        last[1 + cap::E_SERIES],
+        last[1 + cap::E_SUPPLY],
+        last[1 + cap::E_CHARGE],
+    );
     Ok(CoupledDischarge {
+        start,
+        end: CoupledState {
+            t: start.t + (steps as f64) * dt,
+            g_bd: last[0].exp(),
+            cap_voltage: v_end,
+            inductor_current: i_state,
+            delivered,
+            series,
+            supplied,
+            charge,
+        },
         trajectory: Trajectory { samples },
         cap_voltage,
         source_current,
@@ -868,13 +1206,13 @@ where
         } else {
             0.0
         },
-        delivered_energy: last[1 + cap::E_LOAD],
-        series_dissipation: last[1 + cap::E_SERIES],
-        supplied_energy: last[1 + cap::E_SUPPLY],
-        charge_dissipation: last[1 + cap::E_CHARGE],
-        remaining_energy: 0.5 * c * last[1 + cap::V] * last[1 + cap::V],
-        inductor_energy: 0.5 * source.l().value() * i_end * i_end,
-        initial_energy: source.initial_energy(),
+        delivered_energy: delivered - start.delivered,
+        series_dissipation: series - start.series,
+        supplied_energy: supplied - start.supplied,
+        charge_dissipation: charge - start.charge,
+        remaining_energy: 0.5 * c * v_end * v_end,
+        inductor_energy: 0.5 * l * i_end * i_end,
+        initial_energy: 0.5 * c * v0 * v0 + 0.5 * l * i0 * i0,
     })
 }
 
@@ -967,12 +1305,24 @@ pub fn discharge(
 }
 
 /// The result of [`discharge`]: the spot trajectory and the energy account.
+///
+/// The energies are this segment's: what was delivered, dissipated or drawn
+/// between [`Self::start`] and [`Self::end`]. The account in those states is
+/// cumulative over every segment (issue #345).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CoupledDischarge {
-    /// The spot at `t = k dt`: `i_bd` is the current through the path and
-    /// barrier (signed; the loop current when `G_P = 0`), `v_spot` the voltage
-    /// across them (`i_bd / G_BD` with no barrier and `G_P = 0`). Usable with [`crate::growth::classify`] and
-    /// [`stop_index`].
+    /// The state the segment started from: for a fresh run a charged source
+    /// at `t = 0` ([`CoupledState::charged`]), otherwise the
+    /// [`Self::end`] of the earlier segment.
+    pub start: CoupledState,
+    /// The state at the last sample: what a later segment starts from
+    /// ([`continue_discharge_with`]).
+    pub end: CoupledState,
+    /// The spot at `start.t + k dt`: `i_bd` is the current through the path
+    /// and barrier (signed; the loop current when `G_P = 0`), `v_spot` the
+    /// voltage across them (`i_bd / G_BD` with no barrier and `G_P = 0`).
+    /// Usable with [`crate::growth::classify`] and [`stop_index`], which read
+    /// absolute time: for a history of segments join the trajectories first.
     pub trajectory: Trajectory,
     /// The capacitor voltage at each sample, V.
     pub cap_voltage: Vec<f64>,
@@ -995,19 +1345,23 @@ pub struct CoupledDischarge {
     /// therefore not a check on the bisection tolerance, which governs the
     /// loop equation instead.
     pub continuity_residual: f64,
-    /// Energy delivered to the spot, J.
+    /// Energy delivered to the spot during the segment, J.
     pub delivered_energy: f64,
-    /// Energy dissipated in the series resistance `R`, J.
+    /// Energy dissipated in the series resistance `R` during the segment, J.
     pub series_dissipation: f64,
-    /// Energy drawn from the recharge supply (zero with the recharge off), J.
+    /// Energy drawn from the recharge supply during the segment (zero with
+    /// the recharge off), J.
     pub supplied_energy: f64,
-    /// Energy dissipated in `R_charge` (zero with the recharge off), J.
+    /// Energy dissipated in `R_charge` during the segment (zero with the
+    /// recharge off), J.
     pub charge_dissipation: f64,
     /// Energy left in the capacitor at the end, J.
     pub remaining_energy: f64,
     /// Energy left in the inductor at the end, J.
     pub inductor_energy: f64,
-    /// The initial stored energy `C V0^2 / 2`, J.
+    /// The stored energy at the start, `C v^2 / 2 + L i^2 / 2` at
+    /// [`Self::start`]: `C V0^2 / 2` for a fresh run, and zero for a
+    /// zero-drive state. J.
     pub initial_energy: f64,
 }
 
@@ -1026,10 +1380,15 @@ impl CoupledDischarge {
                 + self.inductor_energy)
     }
 
-    /// Delivered energy as a fraction of the initial stored energy.
+    /// Delivered energy as a fraction of the stored energy at the start;
+    /// zero when there was none (the zero-drive state).
     #[must_use]
     pub fn delivered_fraction(&self) -> f64 {
-        self.delivered_energy / self.initial_energy
+        if self.initial_energy == 0.0 {
+            0.0
+        } else {
+            self.delivered_energy / self.initial_energy
+        }
     }
 
     /// The reduction to the quantities #357 asks for: delivered energy, peak
