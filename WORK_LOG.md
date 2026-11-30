@@ -22,6 +22,7 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 - **Issue #637** (closed): Go-public pass: revisit ci.yml self-hosted placement and its header comment
 - **Issue #636** (closed): Split conduction/stack.rs: move injection, energy loss, and hole-channel methods into stack/injection.rs
 - **Issue #634** (closed): Split frenkel-cli/src/input.rs: move Input::parse and schema validation into input/validate.rs
+- **Issue #611** (closed): licence replacement — title redacted (cites a private tracker)
 - **Issue #345** (closed): M5/M7: continued stress of an already-broken spot — resistance against later pulses, and reach of heating into the intact film
 
 ### 2026-11-29
