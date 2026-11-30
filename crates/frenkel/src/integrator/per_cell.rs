@@ -9,8 +9,8 @@
 //! module, and the rest is private to this file.
 
 use super::{
-    integrate, invert, overlay, power_moved, Event, Feedback, Fields, Report, SampleResult, Stress,
-    BOUND_RATE_SLACK, BOUND_TIME_SLACK,
+    charge_until, integrate, invert, overlay, power_moved, Event, Feedback, Fields, Report,
+    SampleResult, Stress, BOUND_RATE_SLACK, BOUND_TIME_SLACK,
 };
 use crate::kinetics::{Drive, GenerationRate};
 use crate::numerics::GaussLegendre;
@@ -519,26 +519,11 @@ pub(super) fn per_cell_time_change<V: Fn(u32) -> f64>(
     // Validity at each breakpoint passed, at both limits, and at the stop
     // time, as on the separable path.
     let stop = t_bd.unwrap_or(end);
-    let mut check_both = |t: f64| {
-        let right = stress.drive(t, 0);
-        let left = stress.drive_before(t, 0);
-        if left != right {
-            report.check(&left);
-        }
-        report.check(&right);
-    };
-    for &b in breakpoints.iter().filter(|&&b| b > 0.0 && b < stop) {
-        check_both(b);
-    }
-    if stop.is_finite() {
-        check_both(stop);
-    }
+    report.check_until(stress, breakpoints, stop);
     if let Some(t) = t_bd {
         result.t_bd = Some(t);
         if has_current {
-            result.q_bd = Some(integrate(gl, breakpoints, t, |s| {
-                stress.drive(s, 0).current_density.unwrap_or(0.0)
-            }));
+            result.q_bd = Some(charge_until(gl, stress, breakpoints, t));
         }
     }
     solves
@@ -548,11 +533,56 @@ pub(super) fn per_cell_time_change<V: Fn(u32) -> f64>(
 mod tests {
     use super::super::*;
     use super::*;
+    use crate::kinetics::{Bounds, DriveKind, NamedParameter, Quantity};
     use crate::lattice::NeighbourRule;
     use crate::parameter::Parameter;
 
     fn lattice(lateral: u32, layers: u32) -> Lattice {
         crate::testing::lattice_with(1.0e-9, lateral, layers).unwrap()
+    }
+
+    /// rate = λ · E / 1 GV/m, read from the field: separable, and with no
+    /// claim on the temperature (the default `General`), so that a
+    /// non-uniform temperature field picks [`Path::PerCellTimeChange`].
+    struct Flat {
+        lambda: f64,
+        params: [NamedParameter; 1],
+    }
+
+    impl Flat {
+        fn new(lambda: f64) -> Self {
+            Self {
+                lambda,
+                params: [NamedParameter {
+                    name: "lambda_ref",
+                    parameter: Parameter::assumed(lambda, "1/s"),
+                }],
+            }
+        }
+    }
+
+    impl GenerationRate for Flat {
+        fn name(&self) -> &'static str {
+            "flat"
+        }
+        fn drive_kind(&self) -> DriveKind {
+            DriveKind::Field
+        }
+        fn rate(&self, drive: &Drive) -> f64 {
+            self.lambda * drive.field.expect("checked") / 1.0e9
+        }
+        fn is_separable(&self) -> bool {
+            true
+        }
+        fn parameters(&self) -> &[NamedParameter] {
+            &self.params
+        }
+        fn validity(&self) -> Validity {
+            Validity {
+                field: Bounds::new(None, Some(1.5e9)),
+                ..Validity::UNBOUNDED
+            }
+        }
     }
 
     /// The thermochemical E test law of `tests/integrator_thermal.rs`
@@ -694,6 +724,68 @@ mod tests {
                 assert_eq!(bits(&r, &e), bits(&full, &ef));
             }
         }
+    }
+
+    /// The #141 left-limit rule on the per-cell path, mirroring the test of
+    /// the same name in the parent module: the breakpoint validity sweep is
+    /// the same code on both random time change paths.
+    #[test]
+    fn left_limit_peak_at_a_breakpoint_is_reported() {
+        // Field 1e9 + 1e10 t on [0, 0.1), rising to 2e9 (out of range) as
+        // t -> 0.1⁻, then 1e9 (in range) from 0.1 on (#141).
+        struct Sawtooth {
+            left_limit: bool,
+        }
+        impl Stress for Sawtooth {
+            fn drive(&self, t: f64, _: u32) -> Drive {
+                let f = if t < 0.1 { 1.0e9 + 1.0e10 * t } else { 1.0e9 };
+                Drive::new(300.0).with_field(f)
+            }
+            fn drive_before(&self, t: f64, n: u32) -> Drive {
+                if self.left_limit && t == 0.1 {
+                    Drive::new(300.0).with_field(2.0e9)
+                } else {
+                    self.drive(t, n)
+                }
+            }
+            fn is_piecewise_constant(&self) -> bool {
+                false
+            }
+            fn breakpoints(&self) -> &[f64] {
+                &[0.1]
+            }
+        }
+        // Two cells in one column, at different temperatures, so the
+        // problem takes the per-cell path; both must fire to break down.
+        let l = lattice(1, 2);
+        let gl = gauss_legendre();
+        let law = Flat::new(1.0);
+        let with = Sawtooth { left_limit: true };
+        let p = Problem::new(l, NeighbourRule::Face, &law, &with)
+            .unwrap()
+            .with_temperatures(&[300.0, 310.0])
+            .unwrap();
+        assert_eq!(p.path(), Path::PerCellTimeChange);
+        // E = 0.3 for both cells: Γ(0.1) = 0.15, then rate 1 -> t_BD = 0.25,
+        // past the jump.
+        let r = integrate_sample(&p, &gl, 0, 0, |_| 0.3, None, None);
+        assert!((r.t_bd.unwrap() - 0.25).abs() < 1e-12);
+        let reported: Vec<Quantity> = r.out_of_range.iter().map(|o| o.quantity).collect();
+        assert_eq!(reported, [Quantity::Field]);
+        assert_eq!(r.out_of_range[0].value, 2.0e9);
+        // E = 0.05: breakdown before the breakpoint, peak never reached.
+        let r = integrate_sample(&p, &gl, 0, 0, |_| 0.05, None, None);
+        assert!(r.t_bd.unwrap() < 0.1);
+        assert!(r.out_of_range.is_empty());
+        // The default (right limit only) misses it, which is why a stress
+        // with such a jump overrides `drive_before`.
+        let without = Sawtooth { left_limit: false };
+        let p = Problem::new(l, NeighbourRule::Face, &law, &without)
+            .unwrap()
+            .with_temperatures(&[300.0, 310.0])
+            .unwrap();
+        let r = integrate_sample(&p, &gl, 0, 0, |_| 0.3, None, None);
+        assert!(r.out_of_range.is_empty());
     }
 
     /// The cost measurement quoted in `docs/design/m2-kinetics.md` section
