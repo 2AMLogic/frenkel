@@ -6,8 +6,11 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
+## Entries
+
 ### 2026-12-02
 
+- **PR #660**: Bump Repo Skills 0.26.1 -> 0.27.3
 - **Issue #659** (closed): Guide docs-maintenance tick never runs update_work_plan(); PR #658 hand-assembled the plan-body region with a fabricated receipt
 
 ### 2026-11-30
