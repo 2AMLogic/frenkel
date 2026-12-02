@@ -6,6 +6,10 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
+### 2026-12-02
+
+- **Issue #659** (closed): Guide docs-maintenance tick never runs update_work_plan(); PR #658 hand-assembled the plan-body region with a fabricated receipt
+
 ### 2026-11-30
 
 - **PR #656**: refactor: move layer and potential-profile types into conduction/profile.rs
