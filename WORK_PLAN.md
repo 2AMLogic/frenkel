@@ -8,12 +8,12 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-02T04:20:43Z (snapshot; compare against live labels)_
+_Generated: 2026-12-02T07:08:25Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
 
-- **#660**: Bump Repo Skills 0.26.1 -> 0.27.3 *(held: champion merge-risk hold)*
+_None._
 
 ## Very Important
 
@@ -55,7 +55,7 @@ _None._
 
 PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides).
 
-- **#660**: Bump Repo Skills 0.26.1 -> 0.27.3 *(held: champion merge-risk hold)*
+_None._
 
 ## Proposed
 
@@ -65,6 +65,7 @@ Issues carrying `loom:curated`.
 - **#343**: M2/M11: calibrated time to breakdown for ultra-thin SiO2, from low-voltage wear-out to sub-millisecond intended breakdown *(curated)* *(held)*
 - **#360**: M4: pre-breakdown leakage in absolute magnitude at low bias, and resistance at a read bias for intact, stressed and broken films *(curated)* *(held)*
 - **#372**: M2: square-root-of-E and impact-damage rate laws for inter-conductor dielectric breakdown *(curated)* *(held)*
+- **#650**: Guide: WORK_LOG drops the whole row when a closed issue's title cites a private tracker *(curated)* *(held)*
 
 ## Proposed (Architect / Hermit)
 
@@ -78,15 +79,15 @@ _None._
 
 | Bucket | Count |
 |------|-------|
-| Operator merge-risk holds | 1 |
+| Operator merge-risk holds | 0 |
 | Very important | 0 |
 | Important | 0 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
 | In Progress (`loom:building`) | 0 |
 | Held, no other bucket | 4 |
 | PRs awaiting review | 0 |
-| Approved PRs awaiting merge | 1 |
-| Curated | 4 |
+| Approved PRs awaiting merge | 0 |
+| Curated | 5 |
 | Architect / Hermit proposals | 0 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
