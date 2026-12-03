@@ -10,6 +10,10 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ### 2026-12-03
 
+- **PR #687**: docs: record Wiesmann-Zeller as read in the M7 convention summaries
+- **PR #684**: docs: record full-text readings and provenance for eleven papers
+- **Issue #686** (closed): Correct the Wiesmann–Zeller reading status in both M7 convention summaries
+- **Issue #683** (closed): Read the eleven purchased papers into the work that asked for them; list what is still missing
 - **PR #680**: refactor: share one radial size reduction between contiguous and sharded ensembles
 - **PR #678**: refactor: share the Markdown row splitter across provenance tests
 - **PR #676**: refactor: split dbm_stats cluster-geometry and dimension estimators into dimension.rs
