@@ -26,7 +26,7 @@
 
 mod common;
 
-use common::{lattice, p, rel};
+use common::{lattice, p, rel, table_cells};
 use frenkel::compliance::{final_spot, FinalSpot, StackCircuit, StopCriterion};
 use frenkel::conduction::qpc::{BranchThreshold, QuantumPointContact, SpotBranch};
 use frenkel::conduction::stack::{Drive, SeriesCircuit, SpotModel, StackIv};
@@ -483,34 +483,6 @@ fn lower_compliance_gives_higher_final_resistance_as_published() {
 
 const PROVENANCE: &str = include_str!("../../../docs/data-provenance.md");
 
-/// Split a table line into trimmed cells; pipes inside backticks or escaped
-/// as `\|` do not split (as `tests/provenance_table.rs`).
-fn cells(line: &str) -> Vec<String> {
-    let line = line.trim();
-    let inner = line.strip_prefix('|').unwrap_or(line);
-    let inner = inner.strip_suffix('|').unwrap_or(inner);
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut in_code = false;
-    let mut chars = inner.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' if chars.peek() == Some(&'|') => {
-                cur.push('|');
-                chars.next();
-            }
-            '`' => {
-                in_code = !in_code;
-                cur.push(c);
-            }
-            '|' if !in_code => out.push(std::mem::take(&mut cur).trim().to_string()),
-            _ => cur.push(c),
-        }
-    }
-    out.push(cur.trim().to_string());
-    out
-}
-
 /// One row of the main table.
 struct Row {
     name: String,
@@ -527,7 +499,7 @@ fn rows(doc: &str) -> Vec<Row> {
         .skip(2)
         .take_while(|l| l.trim_start().starts_with('|'))
         .map(|l| {
-            let c = cells(l);
+            let c = table_cells(l);
             Row {
                 name: c[0].clone(),
                 where_used: c.get(3).cloned().unwrap_or_default(),
