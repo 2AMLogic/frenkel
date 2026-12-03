@@ -12,7 +12,7 @@ use frenkel::parameter::Parameter;
 use frenkel::stack::{self, Stack, StackLayer};
 use frenkel::stats::weibull;
 use frenkel::stress::{ConstantVoltage, PulsedStress};
-use frenkel::testing::{assert_identical_across_threads, on_threads, DEFAULT_THREAD_COUNTS};
+use frenkel::testing::{assert_identical_across_threads, DEFAULT_THREAD_COUNTS};
 use frenkel_cli::output::ReportedParameter;
 use frenkel_cli::run::{run_text, write_report};
 use frenkel_cli::CliError;
@@ -409,17 +409,16 @@ fn zero_sigma_is_exact_and_an_unused_declaration_does_not_fail() {
     assert!(r.summary.low_tail.is_none());
 }
 
+fn assert_output_identical_across_threads(text: &str) -> (String, String) {
+    assert_identical_across_threads(&DEFAULT_THREAD_COUNTS, || {
+        let r = run_text(text).unwrap();
+        (r.summary_json(), r.samples_csv())
+    })
+}
+
 #[test]
 fn output_is_identical_on_1_2_and_8_threads() {
-    let text = example("percolation.toml");
-    let outputs: Vec<(String, String)> = DEFAULT_THREAD_COUNTS
-        .iter()
-        .map(|&n| {
-            let r = on_threads(n, || run_text(&text).unwrap());
-            (r.summary_json(), r.samples_csv())
-        })
-        .collect();
-    assert!(outputs.windows(2).all(|w| w[0] == w[1]));
+    assert_output_identical_across_threads(&example("percolation.toml"));
 }
 
 fn err(text: &str) -> String {
@@ -673,11 +672,7 @@ fn integrator_cli_matches_library_bit_for_bit() {
 
 #[test]
 fn integrator_cli_is_identical_on_1_2_and_8_threads() {
-    let text = example("integrator.toml");
-    let (json, csv) = assert_identical_across_threads(&DEFAULT_THREAD_COUNTS, || {
-        let r = run_text(&text).unwrap();
-        (r.summary_json(), r.samples_csv())
-    });
+    let (json, csv) = assert_output_identical_across_threads(&example("integrator.toml"));
     // And the per-thread output is the library's.
     let lib = integrator_example_on_the_library();
     let t_bd: Vec<u64> = lib.iter().map(|r| r.t_bd.unwrap().to_bits()).collect();
@@ -1186,11 +1181,7 @@ fn pulsed_edge_cases() {
 
 #[test]
 fn pulsed_cli_is_identical_on_1_2_and_8_threads() {
-    let text = example("pulsed.toml");
-    let (json, csv) = assert_identical_across_threads(&DEFAULT_THREAD_COUNTS, || {
-        let r = run_text(&text).unwrap();
-        (r.summary_json(), r.samples_csv())
-    });
+    let (json, csv) = assert_output_identical_across_threads(&example("pulsed.toml"));
     let (lib, _) = pulsed_example_on_the_library();
     let t_bd: Vec<u64> = lib.iter().map(|r| r.t_bd.unwrap().to_bits()).collect();
     assert_eq!(bits(&column(&csv, "t_BD")), t_bd);
@@ -1256,11 +1247,7 @@ fn stack_mc_cli_matches_library_bit_for_bit() {
 
 #[test]
 fn stack_mc_cli_is_identical_on_1_2_and_8_threads() {
-    let text = example("stack_mc.toml");
-    let (json, csv) = assert_identical_across_threads(&DEFAULT_THREAD_COUNTS, || {
-        let r = run_text(&text).unwrap();
-        (r.summary_json(), r.samples_csv())
-    });
+    let (json, csv) = assert_output_identical_across_threads(&example("stack_mc.toml"));
     let lib = stack_mc_example_on_the_library();
     let t_bd: Vec<u64> = lib.iter().map(|r| r.t_bd.unwrap().to_bits()).collect();
     assert_eq!(bits(&column(&csv, "t_BD")), t_bd);
@@ -1370,10 +1357,7 @@ fn stack_mc_layer_with_its_own_law_matches_the_library_per_layer_laws() {
     assert_summary_has_no_non_finite_number(&json, "summary");
 
     // Identical across threads, with a per-layer law.
-    assert_identical_across_threads(&DEFAULT_THREAD_COUNTS, || {
-        let r = run_text(&text).unwrap();
-        (r.summary_json(), r.samples_csv())
-    });
+    assert_output_identical_across_threads(&text);
 }
 
 #[test]
@@ -1697,11 +1681,7 @@ fn schedule_examples_report_both_orders_side_by_side() {
 #[test]
 fn schedule_examples_are_identical_on_1_2_and_8_threads() {
     for name in ["schedule.toml", "schedule_reversed.toml"] {
-        let text = example(name);
-        assert_identical_across_threads(&DEFAULT_THREAD_COUNTS, || {
-            let r = run_text(&text).unwrap();
-            (r.summary_json(), r.samples_csv())
-        });
+        assert_output_identical_across_threads(&example(name));
     }
 }
 
@@ -1935,10 +1915,7 @@ fn closed_loop_is_identical_on_1_2_and_8_threads() {
         loop_with("termination", "\"after_crossing\"")
             .replace("[integrator]", "delay = 0.0\n\n[integrator]"),
     ] {
-        let out = assert_identical_across_threads(&DEFAULT_THREAD_COUNTS, || {
-            let r = run_text(&text).unwrap();
-            (r.summary_json(), r.samples_csv())
-        });
+        let out = assert_output_identical_across_threads(&text);
         assert!(out.0.contains("\"closed_loop\""));
     }
 }
