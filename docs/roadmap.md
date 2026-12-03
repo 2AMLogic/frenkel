@@ -157,7 +157,7 @@ each milestone says which.
 | M2 Kinetics and TDDB | partly | 1/E law has a sourced field coefficient for `Q_BD` only (Chen 1986, [read]), no `t_BD` `G`; `λ_ref` is assumed for every law (calibration is M11) |
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (waits on geode-fem) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
-| M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
+| M5 Electro-thermal damage | partly | Trends hold in direction; gate-oxide magnitude measured for one device only (Linder 2001, `1.7 nm` NFET at `3.4 V`, readout `1.2 V`), not yet compared |
 | M6 Interfaces and release | partly | CLI v1 in (#211, #216), with the M8/M9 sections (#241); sweep driver with manifests, resume and replay (#364); Python bindings in (#281, sweep #370; `frenkel.validate` in #552; wheels not yet); the validation report carries the M8–M11 rows; the user guide is in ([`usage.md`](usage.md), #554); release workflow in (#318) |
 | M7 DBM growth | partly | Fractal dimension **discriminated and the criterion fails**: `D_inf = 1.740 ± 0.008` at 1300 runs excludes 1.712 and supports 1.752 (#196, report section 3.3); the equal-size excess is unexplained; continued stress of a broken spot across stress segments is one state with no reset at the boundary ([`design/m7-continued-stress.md`](design/m7-continued-stress.md), #345) |
 | M8 Stacks and materials | **done** | Clauses (a) (#212), (b) (#283) and (c) (#240, qualitative) hold |
@@ -343,10 +343,12 @@ What the breakdown spot does next.
 current follow the published trends, with every parameter's source stated.
 
 **Status: partly.** `crates/frenkel/tests/m5_published_trends.rs` holds the direction of
-each trend (Palumbo 2014, [read]). Open: the magnitude for gate oxide
-(`docs/literature/m5-compliance-trend.md`: "resolved for the direction and
-still open for the magnitude; the #348 search found no read-able gate-oxide
-source for magnitude or spread, and the full-text requests are on #289); no test sets growth rate against
+each trend (Palumbo 2014, [read]). Open: the comparison of magnitude and spread
+(`docs/literature/m5-compliance-trend.md`: Linder 2001 Fig. 6 gives the
+`10 %–90 %` `I_BD` range at a `1.2 V` readout, e.g. `16–940 nA` at the `10 µA`
+limit, for one `1.7 nm` NFET stressed at `3.4 V`; a comparison with the model's
+stopping-point resistance needs the same bias, device and limiter, and other
+thicknesses, polarities and pulse widths have no source); no test sets growth rate against
 compliance current; most inputs are `assumed`. Ensemble quantiles, regime
 fractions and the broken-spot I–V read-out are in (#351); the example's spread
 is zero and the done-when check is written up in the same note.

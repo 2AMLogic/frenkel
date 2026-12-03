@@ -456,8 +456,12 @@ operating point of the final spot at a low and a high bias from the existing
 exposes them as `ensemble_samples`, `ensemble_seed`, `read_voltage_low` and
 `read_voltage_high` (`examples/circuit.toml`).
 
-- **Source of the spread: none read.** The search above found no width or shape
-  of the final-resistance distribution. The ensemble varies only what the
+- **Source of the spread: one device, one stress condition.** Linder2001 Fig. 6
+  gives the `10 %–90 %` range of `I_BD` at a `1.2 V` readout (for example
+  `16–940 nA` at the `10 µA` limit, chord resistance `1.3–75 MΩ`) for a `1.7 nm`
+  NFET stressed at `3.4 V` through a PFET limiter. No source gives a width or
+  shape for other devices, thicknesses, polarities or pulse widths, and the
+  ranges are not a distribution shape. The ensemble varies only what the
   model itself varies between seeded runs: the M1 breakdown path of
   percolation sample `i`, on which member `i` grows its spot. In the example
   the film has no pre-breakdown defects and the spot replaces whatever
@@ -469,9 +473,14 @@ exposes them as `ensemble_samples`, `ensemble_seed`, `read_voltage_low` and
   - *Direction of the final resistance against compliance:* holds (lower limit,
     higher resistance), tested in `crates/frenkel/tests/compliance.rs`,
     `m5_published_trends.rs` and `crates/frenkel-cli/tests/circuit.rs`.
-  - *Magnitude for a stated-thickness gate oxide:* **not checkable.** No read
-    source gives one (Gaps above). The example's 1.4e5 ohm at 10 µA is an
-    output of `assumed` inputs and is not compared with any value.
+  - *Magnitude for a stated-thickness gate oxide:* **measured for one case,
+    not yet compared.** Linder2001 Fig. 6 gives `I_BD` at `1.2 V` for a `1.7 nm`
+    NFET stressed at `3.4 V` (`16–940 nA`, chord resistance `1.3–75 MΩ`, at the
+    `10 µA` limit; further limits above). A comparison with the model's
+    stopping-point resistance needs the same bias, device and limiter, and no
+    other thickness, polarity or pulse width is covered. The example's 1.4e5
+    ohm at 10 µA is an output of `assumed` inputs and is not compared with any
+    value.
   - *Location of the soft/hard transition:* **not checkable.** Stathis2002
     gives only "about 10 kΩ" for a local hard spot. The model's boundary is the
     caller's `i_fail`, `hard_fraction` and `t_obs`.

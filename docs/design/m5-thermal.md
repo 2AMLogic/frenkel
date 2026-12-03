@@ -630,7 +630,7 @@ measurements, never from simulator output.
 | Circuit and current | With constant `alpha`, `I(t)` equals Eq. M of section 2 (this note's derivation from Miranda et al. 2011 Eq. 1 and its circuit) to tolerance, and `P_BD` rises to a maximum and falls to zero as `G_BD` grows | `growth.rs`: `constant_alpha_reproduces_eq_m`, `spot_power_rises_to_a_maximum_then_falls_to_zero`; through M4's circuit: `tests/compliance.rs` `adapter_matches_eq_m_with_leakage`, `tests/m5_published_trends.rs` `series_resistor_spot_power_peaks_at_the_matched_load` (peak at `V^2 / (4 R_s)`) |
 | Growth law | `d ln I_BD / dt = alpha` with `alpha` as in section 4; the sign of `g` for `E_a > k_B T`; order of `dI_BD/dt` in the ranges Palumbo et al. 2014 report | `growth.rs`: `alpha_matches_the_formula`, `feedback_exponent_matches_a_finite_difference`; direction against `T_spot` and `V_spot`: `tests/m5_published_trends.rs` `growth_rate_rises_with_spot_temperature`, `growth_rate_rises_with_spot_voltage` |
 | Thermal conductivity effect | At matched thickness and voltage, the film with `kappa` about 1 W/m K grows faster than the one with about 30 W/m K, and two films of similar `kappa` and thickness give nearly the same rate (Palumbo et al. 2014, Fig. 4 trend; no digitised numbers from the figure) | `thermal.rs`: `spherical_model_reproduces_palumbo_eq6`, `lower_kappa_runs_hotter`; through the chain to `alpha`: `tests/m5_published_trends.rs` `lower_film_conductivity_grows_faster_and_equal_conductivity_grows_equally` |
-| Compliance | Saturation current equals `G_S V` as `G_BD` grows without limit; with the stop criterion, a lower compliance current gives a higher `R_spot,final`. This second trend is the model's own; #33 found a published direction and no gate-oxide magnitude (`docs/literature/m5-compliance-trend.md`) | `tests/compliance.rs`: `series_resistor_final_resistance_matches_ohms_law`, `current_clamp_final_resistance_is_v_spot_over_i_c`, the two trend tests; `tests/m5_published_trends.rs`: `clamped_trajectory_carries_the_clamp_current_at_every_sample`, `lower_compliance_gives_higher_final_resistance_as_published` (direction found in `docs/literature/m5-compliance-trend.md`) |
+| Compliance | Saturation current equals `G_S V` as `G_BD` grows without limit; with the stop criterion, a lower compliance current gives a higher `R_spot,final`. This second trend is the model's own; #33 found a published direction, and the one gate-oxide magnitude found is Linder 2001 Fig. 6 (`10 %–90 %` `I_BD` at a `1.2 V` readout, e.g. `16–940 nA` at a `10 µA` limit, one `1.7 nm` NFET stressed at `3.4 V`), not yet compared with the model (`docs/literature/m5-compliance-trend.md`) | `tests/compliance.rs`: `series_resistor_final_resistance_matches_ohms_law`, `current_clamp_final_resistance_is_v_spot_over_i_c`, the two trend tests; `tests/m5_published_trends.rs`: `clamped_trajectory_carries_the_clamp_current_at_every_sample`, `lower_compliance_gives_higher_final_resistance_as_published` (direction found in `docs/literature/m5-compliance-trend.md`) |
 | Regime | Residual time grows as stress voltage falls, and a single rule covers all regimes (Suñé and Wu 2005). Progressive growth only below the runaway current and melting temperature, flagged otherwise (Palumbo et al. 2014) | `growth.rs`: `residual_time_to_failure_grows_as_stress_voltage_falls`, `classifier_separates_the_three_regimes`, `low_voltage_stays_soft_with_the_same_rule`; through M4's circuit: `tests/m5_published_trends.rs` `residual_time_rises_as_voltage_falls_through_the_m4_circuit`, `sweep_is_bit_identical_on_1_2_and_8_threads` |
 | Capacitive discharge through the spot | A spot at fixed resistance reproduces the series RC / RLC closed forms; delivered plus series energy equals the stored-energy change; a large `C` behind a tight series limit follows Eq. M's ideal source, a small `C` is drained before the spot grows (`R C alpha` against 1); `C -> 0` gives no growth, `C -> infinity` the ideal source. No published magnitude, so these are checks of the model, not of data | `tests/compliance_capacitive.rs`: `fixed_spot_reproduces_the_rc_closed_form`, `fixed_spot_reproduces_the_underdamped_rlc_closed_form`, `delivered_energy_equals_the_stored_energy_change`, `the_current_limit_governs_a_large_capacitance_behind_a_tight_limit`, `the_stored_energy_governs_a_small_capacitance_behind_a_loose_limit`, `each_limit_governs_in_its_own_regime_both_ways_round`, `vanishing_capacitance_recovers_no_growth`, `growing_capacitance_converges_to_the_ideal_source`, `a_capacitance_sweep_is_bit_identical_on_1_2_and_8_threads` |
 | Low-power limit | No growth when `P` is zero | `growth.rs`: `no_power_no_growth`; `tests/compliance.rs`: `lower_clamp_current_gives_higher_final_resistance` (2 uA, stop at index 0) |
@@ -647,15 +647,17 @@ clamp solve of its own.
 ## 10. Open questions
 
 1. A published, numeric trend for final spot resistance against compliance
-   current. **Direction resolved, magnitude still open** (#33,
-   `docs/literature/m5-compliance-trend.md`): Stathis 2002 states for gate
-   oxides that a lower current limit leaves lower post-breakdown conduction,
-   without numbers; the one numeric form found, `R = V_C / I_C` with `V_C`
-   about 0.5 V (Ielmini 2016), is for resistive-switching cells. The model
-   agrees in direction. A gate-oxide measurement at several compliance
-   currents (first candidate: Linder et al., VLSI 2000, behind the Stathis
-   statement; then the Lombardo 2005 review) would settle the magnitude. If
-   access is the obstacle, an operator can supply the paper.
+   current. **Direction resolved; magnitude measured for one device, not yet
+   compared** (#33, `docs/literature/m5-compliance-trend.md`): Stathis 2002
+   states for gate oxides that a lower current limit leaves lower
+   post-breakdown conduction, without numbers; Linder et al. 2001 Fig. 6 gives
+   the `10 %–90 %` `I_BD` range at a `1.2 V` readout for several limits (for
+   example `16–940 nA` at `10 µA`, chord resistance `1.3–75 MΩ`) on a `1.7 nm`
+   NFET stressed at `3.4 V`. A comparison with the model's stopping-point
+   resistance needs the same bias, device and limiter. Other thicknesses,
+   polarities and pulse widths have no source; the form `R = V_C / I_C` with
+   `V_C` about 0.5 V (Ielmini 2016) is for resistive-switching cells. The model
+   agrees in direction.
 2. ~~Typeset check of Palumbo et al. 2014, Eq. (3)~~ Closed in #119: the typeset
    Eq. (3) agrees with section 4. Narrowed remainder: the paper's Fig. 4 fit
    curves were not digitised, and its fit gives order of magnitude only.
