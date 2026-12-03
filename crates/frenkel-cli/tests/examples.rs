@@ -1,7 +1,7 @@
 //! Runs every committed example through the CLI front end, and checks the
 //! output against the library and across thread counts.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use frenkel::fields::{self, Layer};
 use frenkel::integrator::{self, Problem};
@@ -13,7 +13,7 @@ use frenkel::stack::{self, Stack, StackLayer};
 use frenkel::stats::weibull;
 use frenkel::stress::{ConstantVoltage, PulsedStress};
 use frenkel::testing::{assert_identical_across_threads, DEFAULT_THREAD_COUNTS};
-use frenkel_cli::output::ReportedParameter;
+use frenkel_cli::output::{Report, ReportedParameter};
 use frenkel_cli::run::{run_text, write_report};
 use frenkel_cli::CliError;
 
@@ -24,31 +24,44 @@ fn example(name: &str) -> String {
     std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
 }
 
-fn tmp(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("frenkel-cli-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&d);
-    d
+/// Writes `report` to a fresh temporary directory named for `name`, reads
+/// `summary.json` and `samples.csv` back as a consumer would, removes the
+/// directory, and returns the parsed summary and the CSV text.
+///
+/// The writer creates `samples.csv` only when the report declares sample
+/// columns, so a missing file is `None`; any other I/O error names the path.
+fn report_on_disk(name: &str, report: &Report) -> (serde_json::Value, Option<String>) {
+    let dir = std::env::temp_dir().join(format!("frenkel-cli-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    write_report(report, &dir).unwrap();
+    let read = |file: &Path| {
+        std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()))
+    };
+    let json = serde_json::from_str(&read(&dir.join("summary.json"))).unwrap();
+    let samples = dir.join("samples.csv");
+    let csv = match std::fs::read_to_string(&samples) {
+        Ok(csv) => Some(csv),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => panic!("{}: {e}", samples.display()),
+    };
+    let _ = std::fs::remove_dir_all(&dir);
+    (json, csv)
 }
 
 #[test]
 fn each_example_runs_and_writes_parseable_output() {
     for name in ["percolation.toml", "weibull.toml"] {
         let report = run_text(&example(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let dir = tmp(name);
-        write_report(&report, &dir).unwrap();
-        let json: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(dir.join("summary.json")).unwrap())
-                .unwrap();
+        let (json, csv) = report_on_disk(name, &report);
         assert_eq!(json["schema_version"], 1);
         assert!(json["weibull"]["beta"].as_f64().unwrap() > 0.0);
-        let csv = std::fs::read_to_string(dir.join("samples.csv")).unwrap();
+        let csv = csv.unwrap_or_else(|| panic!("{name}: no samples.csv"));
         let mut lines = csv.lines();
         let header: Vec<&str> = lines.next().unwrap().split(',').collect();
         assert!(lines.clone().count() > 0);
         for l in lines {
             assert_eq!(l.split(',').count(), header.len());
         }
-        let _ = std::fs::remove_dir_all(dir);
     }
 }
 
@@ -130,10 +143,7 @@ fn low_tail_example_matches_the_library() {
     let codes: Vec<&str> = s.warnings.iter().map(|w| w.code.as_str()).collect();
     assert_eq!(codes, ["thin-oxide"]);
 
-    let dir = tmp("low-tail");
-    write_report(&report, &dir).unwrap();
-    let json: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.join("summary.json")).unwrap()).unwrap();
+    let (json, _) = report_on_disk("low-tail", &report);
     let l = &json["low_tail"];
     for key in [
         "time",
@@ -148,7 +158,6 @@ fn low_tail_example_matches_the_library() {
         assert!(!l[key].is_null(), "summary.json low_tail.{key}");
     }
     assert_eq!(l["warnings"][0]["code"], "thin-oxide");
-    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
@@ -184,10 +193,7 @@ fn low_tail_splitting_example_matches_the_library() {
     );
     assert!(s.time.is_none() && s.area_ratio.is_none());
 
-    let dir = tmp("low-tail-splitting");
-    write_report(&report, &dir).unwrap();
-    let json: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.join("summary.json")).unwrap()).unwrap();
+    let (json, _) = report_on_disk("low-tail-splitting", &report);
     let l = &json["low_tail"];
     for key in [
         "probability",
@@ -203,7 +209,6 @@ fn low_tail_splitting_example_matches_the_library() {
         assert!(!l[key].is_null(), "summary.json low_tail.{key}");
     }
     assert!(l["time"].is_null() && l["area_ratio"].is_null());
-    let _ = std::fs::remove_dir_all(dir);
 
     // Bit-identical on 1, 2 and 8 threads, through the CLI front end.
     let bits = assert_identical_across_threads(&DEFAULT_THREAD_COUNTS, || {
@@ -579,28 +584,20 @@ fn summary(text: &str) -> serde_json::Value {
 #[test]
 fn new_examples_run_and_write_parseable_output() {
     let report = run_text(&example("integrator.toml")).unwrap();
-    let dir = tmp("integrator.toml");
-    write_report(&report, &dir).unwrap();
-    let json: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.join("summary.json")).unwrap()).unwrap();
+    let (json, csv) = report_on_disk("integrator.toml", &report);
     assert_eq!(json["integrator"]["broken_down"], 64);
-    let csv = std::fs::read_to_string(dir.join("samples.csv")).unwrap();
+    let csv = csv.expect("integrator.toml: samples.csv");
     assert!(
         csv.starts_with("sample,defects,N_BD,t_BD,Q_BD,censored\n"),
         "{csv}"
     );
     assert_eq!(csv.lines().count(), 65);
-    let _ = std::fs::remove_dir_all(dir);
 
     let report = run_text(&example("stack.toml")).unwrap();
-    let dir = tmp("stack.toml");
-    write_report(&report, &dir).unwrap();
-    let json: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.join("summary.json")).unwrap()).unwrap();
+    let (json, csv) = report_on_disk("stack.toml", &report);
     assert_eq!(json["stack"]["field"].as_array().unwrap().len(), 2);
     // No per-sample rows: no samples.csv.
-    assert!(!dir.join("samples.csv").exists());
-    let _ = std::fs::remove_dir_all(dir);
+    assert!(csv.is_none());
 
     for (name, header, key) in [
         (
@@ -615,17 +612,12 @@ fn new_examples_run_and_write_parseable_output() {
         ),
     ] {
         let report = run_text(&example(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let dir = tmp(name);
-        write_report(&report, &dir).unwrap();
-        let json: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(dir.join("summary.json")).unwrap())
-                .unwrap();
+        let (json, csv) = report_on_disk(name, &report);
         assert_eq!(json["schema_version"], 1);
         assert_eq!(json[key]["samples"], 64, "{name}");
-        let csv = std::fs::read_to_string(dir.join("samples.csv")).unwrap();
+        let csv = csv.unwrap_or_else(|| panic!("{name}: no samples.csv"));
         assert!(csv.starts_with(header), "{name}: {csv}");
         assert_eq!(csv.lines().count(), 65, "{name}");
-        let _ = std::fs::remove_dir_all(dir);
     }
 }
 
