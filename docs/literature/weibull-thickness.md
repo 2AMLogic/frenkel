@@ -275,8 +275,9 @@ Consumer: `frenkel::stats::low_tail::regime_warnings` (#352, clause 3 of
 #342). Each row is a regime in which this note's series bend away from a
 single smooth `β(t_ox)` trend, so extrapolating one fitted Weibull to a low
 percentile is least reliable. The thresholds are the code's constants and are
-read off the rows above. Nothing here comes from Wu, Stathis and Han 2000 or
-Wu and Suñé 2005 (`[unchecked]`, #289).
+read off the rows above. Wu, Stathis and Han 2000 and Wu and Suñé 2005 were
+read in #683 and supplied no threshold: none of these constants is taken from
+them.
 
 | Code | Condition | Why it bends | Source in this note |
 |---|---|---|---|
@@ -290,9 +291,10 @@ Wu and Suñé 2005 (`[unchecked]`, #289).
 
 - **Primary SiO2 tables.** No source read here tabulates β against t_ox.
   Every series is digitized. The tabulated primaries (Degraeve1995,
-  Degraeve 1998, Wu, Stathis and Han 2000, Stathis 1999) are paywalled and
-  were not read. Their numbers and conditions are therefore only secondhand
-  or absent. Reading Degraeve1995 would upgrade the Degraeve series and give
+  Degraeve 1998, Stathis 1999) are paywalled and were not read. Their numbers
+  and conditions are therefore only secondhand or absent. Wu, Stathis and
+  Han 2000 was read in #683 and is cited here for sample sizes and the
+  `T_OX` method; no β-against-`t_ox` table is taken from it. Reading Degraeve1995 would upgrade the Degraeve series and give
   its conditions.
 - **Thickness definition.** Wu2002 does not state how T_OX was measured.
   Nicollian uses EOT for SiON. OConnor2005 mixes nm (SiO2) and EOT (SiON).

@@ -255,7 +255,7 @@ use-condition ratios in [`reports/m2-rating.md`](reports/m2-rating.md).
 Open: the 1/E law has a sourced field coefficient for hole generation
 and `Q_BD` (H = 78 MV/cm over 7.4 to 14.2 MV/cm, Chen, Holland and Hu 1986,
 [read]), but no `t_BD` constant `G`: the 1985 paper is still [abstract]
-and `G` also needs the Fowler–Nordheim current; Wu and Suñé 2005 is [unchecked]; `λ_ref` is `assumed`
+and `G` also needs the Fowler–Nordheim current; Wu and Suñé 2005 is [read] (#683), `λ_ref` is `assumed`
 for every law, so absolute `t_BD` is uncalibrated (M11).
 
 ## M3 — Field maps

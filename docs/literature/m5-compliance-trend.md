@@ -259,8 +259,10 @@ Post-breakdown NFET gate leakage `I_BD` is measured at `1.2 V`:
   kinetics with a set time fixed by the experiment (Ielmini2016); the M5 stop
   is a rate threshold, so the two need not agree, and there is no gate-oxide
   measurement to say which applies.
-- What would settle the magnitude: a gate-oxide measurement of the
-  post-breakdown resistance at several compliance currents. Linder2000 is
+- What would settle the magnitude beyond Linder2001's one device and stress
+  condition: a gate-oxide measurement of the post-breakdown resistance at
+  several compliance currents across thicknesses, polarities and pulse
+  widths. Linder2000 is
   the first candidate (it is the measurement behind Stathis2002's statement),
   then Lombardo2005 and its references.
 
@@ -361,39 +363,51 @@ value:
   on the limit (lower limit, higher resistance) for gate oxides
   (Stathis2002), and for resistive-switching cells the form `R = V_C / I_C`
   with `V_C` about 0.5 V (Ielmini2016, another device).
-- **Assumed, no source read:** the gate-oxide magnitude of `R_spot,final` at
-  any limit; its spread and distribution shape; any thickness or pulse-width
-  dependence; the soft-to-hard boundary (Stathis2002 gives only "about 10 kΩ"
+- **Measured for one device and stress condition (Linder2001):** the
+  `10 %–90 %` post-breakdown `I_BD` ranges at `1.2 V` on `1.7 nm` NFETs
+  under transistor-limited stress at `3.4 V`, e.g. `16–940 nA` at the `10 µA`
+  limit (Fig. 6, p. 94). Reported as a spread of currents, not a fitted
+  distribution.
+- **Assumed, no source read:** the gate-oxide magnitude of `R_spot,final`
+  beyond that device and stress condition (other thicknesses, polarities,
+  pulse widths and limiter types); the distribution shape; any thickness or
+  pulse-width dependence; the soft-to-hard boundary (Stathis2002 gives only "about 10 kΩ"
   for a local hard spot, not a threshold); the stop-criterion inputs `eps` and
   `t_obs`.
 - **Sizing for the follow-on code issue (#351):** it can add a comparison of
-  direction and of the clamp-versus-`V_C / I_C` form only. A magnitude or
-  spread check cannot be written until one of the requests above is filled;
+  direction and of the clamp-versus-`V_C / I_C` form, plus a comparison to
+  Linder2001 Fig. 6 for that one device and stress condition. A magnitude or
+  spread check for other thicknesses or pulse widths cannot be written until
+  one of the requests above is filled;
   until then those inputs carry `assumed` and the test must not assert a
   value.
 
 ## Gaps
 
-- **No gate-oxide magnitude.** The one gate-oxide statement read
-  (Stathis2002) is qualitative, and its primary measurements (Linder2000,
-  Linder2001) are closed. Design note open question 1 stays open for numbers.
+- **Gate-oxide magnitude for one device only.** Stathis2002 is
+  qualitative. Linder2001 Fig. 6 (p. 94) gives measured `10 %–90 %` `I_BD`
+  ranges at `1.2 V` for `1.7 nm` NFETs at `3.4 V` stress across five limiter
+  currents (`10 µA` to `30 mA`). Linder2000 is closed. Design note open
+  question 1 stays open for other thicknesses and pulse widths.
   Issue #348 repeated the search and could not reach a text; what is needed
   is the requests listed above, filed on #289.
 - **A fuse-blowing study-group report does not close it.**
   `docs/literature/m5-esgi62-polysilicon-fuse.md` (#612) records a Joule
   runaway and oxide pinch-off analogue for a polysilicon fuse. It is the wrong
   structure and gives no gate-oxide magnitude.
-- **No spread, thickness or pulse-width data.** Nothing read gives the width
-  or shape of the final-resistance distribution (Alam2000 is the candidate), or
-  how it moves with thickness or pulse width.
+- **Spread across devices, thickness and pulse width.** Linder2001 Fig. 6
+  gives the `10 %–90 %` spread for one device and stress condition. Nothing
+  read gives the shape of the final-resistance distribution (Alam2000 is the
+  candidate), or how it moves with thickness or pulse width.
 - **Device mismatch.** The only numeric form, `R = V_C / I_C`, is for
   resistive-switching cells with an ion reservoir, at currents of tens to
   hundreds of µA. Its use for a gate oxide rests on Aguirre2019's argument of
   a common mechanism, which is an interpretation, not a measurement of a gate
   oxide.
-- **Clamp against series resistor.** No source read separates a current
-  clamp from a series resistor, a transistor or a parametric-analyser
-  compliance. Stathis2002 adds that the time constant of the drive matters
+- **Clamp against series resistor.** Linder2001 compares a transistor
+  limiter (PFET) with parametric-analyser compliance on the same `1.7 nm`
+  NFETs, but no source read separates an ideal current clamp from a series
+  resistor, or tests other transistor limiters or thicknesses. Stathis2002 adds that the time constant of the drive matters
   (a series inductance softens breakdown), which a quasi-static stop criterion
   does not describe.
 - **Transient against final state.** Stathis2002 attributes hardness to the

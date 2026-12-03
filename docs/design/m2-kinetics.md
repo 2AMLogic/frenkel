@@ -274,8 +274,8 @@ What Wu et al. (2002) say, and what #26 implements
   oxides at lower voltage (p. 291), and the strong temperature dependence of
   thin oxides is due to the low stress voltage, not to `T_OX` (p. 293). The
   law keeps `t_ox` as a constructor input with `dn/dt_ox = dE_a/dt_ox = 0`
-  from these statements. Whether Wu and Suñé (2005) say otherwise is
-  [unchecked]. [read]
+  from these statements. Wu and Suñé (2005) was read in full (#683) and
+  does not say otherwise: its statements on `t_ox` are the ones above. [read]
 - Temperature: `n` depends on `T` (Eq. (4); larger at lower `T` about a fixed
   voltage, section 6), and `T_BD = T_BD0(V) exp(a(V)/T + b(V)/T²)` is
   non-Arrhenius with voltage-dependent coefficients (Eq. (6)), for which no
