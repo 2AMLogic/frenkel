@@ -12,18 +12,18 @@
 //! `frenkel::dbm_validation::*`. The items moved here are verbatim, and
 //! [`SizeAnalysis::discrimination`] is an inherent method of
 //! [`SizeAnalysis`] as before. As a child of [`super`], the module reads the
-//! parent's private helper `pm` directly; no visibility is widened. The
-//! cases, the estimators and their sources are documented in the parent
-//! module and on the items.
+//! parent's private helpers `pm` and `reduce_radial` directly; no visibility
+//! is widened. The cases, the estimators and their sources are documented in
+//! the parent module and on the items.
 
 use std::fmt::Write as _;
 
 use super::{
-    analyse_size, pm, radial_spec, RadialCase, RadialResult, SizeAnalysis, SizeCase,
+    pm, radial_spec, reduce_radial, RadialCase, RadialResult, SizeAnalysis, SizeCase,
     DLA_CORRECTION_EXPONENT, D_DLA, D_DLA_UNCERTAINTY, RADIAL_FULL,
 };
 use crate::dbm::{DbmRecord, StopReason};
-use crate::dbm_stats::{self, gyration_dimension, GyrationWindow, StatsError};
+use crate::dbm_stats::{self, GyrationWindow, StatsError};
 
 // ---------------------------------------------------------------------------
 // Issue #196: the 20-fold ensemble that tells D_inf = 1.712 from 1.752.
@@ -381,31 +381,17 @@ pub fn merge_shards(shards: Vec<ShardRecords>) -> Result<(RadialCase, Vec<DbmRec
 
 /// Reduces records that are already in hand — merged shards, or an ensemble
 /// run in one piece — exactly as [`super::run_radial_with_size`] reduces the ones it
-/// runs itself.
+/// runs itself: both go through one reduction, on the specification of `case`.
 ///
 /// # Errors
 ///
-/// As [`super::run_radial`] and [`analyse_size`].
+/// As [`super::run_radial`] and [`super::analyse_size`].
 pub fn reduce_radial_with_size(
     case: &RadialCase,
     size: &SizeCase,
     records: &[DbmRecord],
 ) -> Result<(RadialResult, SizeAnalysis), StatsError> {
-    let spec = radial_spec(case);
-    let estimate = gyration_dimension(
-        &spec.grid,
-        &spec.conductors[spec.origin].cells,
-        records,
-        case.window,
-    )?;
-    let analysis = analyse_size(case, size, records)?;
-    Ok((
-        RadialResult {
-            case: *case,
-            estimate,
-        },
-        analysis,
-    ))
+    reduce_radial(&radial_spec(case), case, size, records)
 }
 
 /// Which of [`D_DLA`] and [`D_EFFECTIVE_LATTICE`] the extrapolated `D_inf` is

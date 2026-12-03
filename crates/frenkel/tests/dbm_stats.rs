@@ -468,7 +468,10 @@ fn records_from_grown(grown: &[Vec<u32>]) -> Vec<DbmRecord> {
 
 /// The claim the whole sharded campaign rests on: a set of sample sub-ranges,
 /// merged in sample order, is the same ensemble as one contiguous run — in
-/// the grown cells, and in every number the reduction prints.
+/// the grown cells, and in every number the reduction prints. The two sides
+/// enter through different public paths, the shards through
+/// `reduce_radial_with_size` and the whole through `run_radial_with_size`,
+/// so a change confined to either entry point cannot escape this test.
 #[test]
 fn merged_shards_reduce_exactly_as_one_contiguous_ensemble() {
     let (case, merged) = merge_shards(split_shards()).unwrap();
@@ -481,7 +484,7 @@ fn merged_shards_reduce_exactly_as_one_contiguous_ensemble() {
         assert_eq!(m.steps as usize, w.grown.len());
     }
     let from_shards = reduce_radial_with_size(&case, &SIZE_SPLIT, &merged).unwrap();
-    let from_whole = reduce_radial_with_size(&RADIAL_SPLIT, &SIZE_SPLIT, &whole).unwrap();
+    let from_whole = run_radial_with_size(&RADIAL_SPLIT, &SIZE_SPLIT).unwrap();
     // The rendered block rounds, so it is checked byte for byte AND the
     // numbers behind it are compared by bits: either alone could pass while
     // the other differs.

@@ -747,7 +747,19 @@ pub fn analyse_size(
     size: &SizeCase,
     records: &[DbmRecord],
 ) -> Result<SizeAnalysis, StatsError> {
-    let spec = radial_spec(case);
+    analyse_size_with_spec(&radial_spec(case), case, size, records)
+}
+
+/// [`analyse_size`] on a specification already built: the estimators read
+/// only its grid and origin cells, which a caller that grew the ensemble
+/// has in hand, so the grid is not scanned and the rim collected a second
+/// time.
+fn analyse_size_with_spec(
+    spec: &DbmSpec,
+    case: &RadialCase,
+    size: &SizeCase,
+    records: &[DbmRecord],
+) -> Result<SizeAnalysis, StatsError> {
     let grid = &spec.grid;
     let origin = &spec.conductors[spec.origin].cells;
     let cutoffs = size
@@ -789,6 +801,37 @@ pub fn analyse_size(
     })
 }
 
+/// The reduction shared by [`run_radial_with_size`] and
+/// [`reduce_radial_with_size`]: the dimension estimate and the size
+/// analysis of records in hand, on the specification they were grown with.
+/// The fallible steps keep the order each entry point ran them in before:
+/// the estimate, then the size analysis.
+///
+/// # Errors
+///
+/// As [`run_radial`] and [`analyse_size`].
+fn reduce_radial(
+    spec: &DbmSpec,
+    case: &RadialCase,
+    size: &SizeCase,
+    records: &[DbmRecord],
+) -> Result<(RadialResult, SizeAnalysis), StatsError> {
+    let estimate = gyration_dimension(
+        &spec.grid,
+        &spec.conductors[spec.origin].cells,
+        records,
+        case.window,
+    )?;
+    let analysis = analyse_size_with_spec(spec, case, size, records)?;
+    Ok((
+        RadialResult {
+            case: *case,
+            estimate,
+        },
+        analysis,
+    ))
+}
+
 /// Runs a radial case once and returns both its dimension estimate and its
 /// size analysis (one ensemble serves both report blocks).
 ///
@@ -801,20 +844,7 @@ pub fn run_radial_with_size(
 ) -> Result<(RadialResult, SizeAnalysis), StatsError> {
     let spec = radial_spec(case);
     let records = dbm_stats::run_ensemble(&spec, case.seed, 0, case.runs)?;
-    let estimate = gyration_dimension(
-        &spec.grid,
-        &spec.conductors[spec.origin].cells,
-        &records,
-        case.window,
-    )?;
-    let analysis = analyse_size(case, size, &records)?;
-    Ok((
-        RadialResult {
-            case: *case,
-            estimate,
-        },
-        analysis,
-    ))
+    reduce_radial(&spec, case, size, &records)
 }
 
 fn pm(x: f64, se: f64) -> String {
