@@ -216,8 +216,8 @@ regimes of `docs/literature/weibull-thickness.md`, section "Regimes that bend
 the low-tail extrapolation": `t_ox < 2 nm`, `t_ox > 10.8 nm`, two or more
 layers, `β̂ < 1`, `β̂ > 10`. It uses only that note's sources (Wu2002,
 Degraeve1995 as replotted, Nicollian2007, plus the note's other `[read]`
-sources); Wu, Stathis and Han 2000 and Wu and Suñé 2005 are `[unchecked]`
-(#289) and nothing here states what they say. A warning is a flag only: it
+sources). Wu, Stathis and Han 2000 and Wu and Suñé 2005 were read in #683
+and supplied no threshold, so none of these regimes is taken from them. A warning is a flag only: it
 does not change the probability or the interval, and the model of the regime
 is out of scope.
 

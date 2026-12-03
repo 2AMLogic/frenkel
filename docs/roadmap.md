@@ -157,7 +157,7 @@ each milestone says which.
 | M2 Kinetics and TDDB | partly | 1/E law has a sourced field coefficient for `Q_BD` only (Chen 1986, [read]), no `t_BD` `G`; `λ_ref` is assumed for every law (calibration is M11) |
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (waits on geode-fem) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
-| M5 Electro-thermal damage | partly | Trends hold in direction only; no gate-oxide magnitude |
+| M5 Electro-thermal damage | partly | Trends hold in direction; gate-oxide magnitude measured for one device only (Linder 2001, `1.7 nm` NFET at `3.4 V`, readout `1.2 V`), not yet compared |
 | M6 Interfaces and release | partly | CLI v1 in (#211, #216), with the M8/M9 sections (#241); sweep driver with manifests, resume and replay (#364); Python bindings in (#281, sweep #370; `frenkel.validate` in #552; wheels not yet); the validation report carries the M8–M11 rows; the user guide is in ([`usage.md`](usage.md), #554); release workflow in (#318) |
 | M7 DBM growth | partly | Fractal dimension **discriminated and the criterion fails**: `D_inf = 1.740 ± 0.008` at 1300 runs excludes 1.712 and supports 1.752 (#196, report section 3.3); the equal-size excess is unexplained; continued stress of a broken spot across stress segments is one state with no reset at the boundary ([`design/m7-continued-stress.md`](design/m7-continued-stress.md), #345) |
 | M8 Stacks and materials | **done** | Clauses (a) (#212), (b) (#283) and (c) (#240, qualitative) hold |
@@ -255,7 +255,7 @@ use-condition ratios in [`reports/m2-rating.md`](reports/m2-rating.md).
 Open: the 1/E law has a sourced field coefficient for hole generation
 and `Q_BD` (H = 78 MV/cm over 7.4 to 14.2 MV/cm, Chen, Holland and Hu 1986,
 [read]), but no `t_BD` constant `G`: the 1985 paper is still [abstract]
-and `G` also needs the Fowler–Nordheim current; Wu and Suñé 2005 is [unchecked]; `λ_ref` is `assumed`
+and `G` also needs the Fowler–Nordheim current; Wu and Suñé 2005 is [read] (#683), `λ_ref` is `assumed`
 for every law, so absolute `t_BD` is uncalibrated (M11).
 
 ## M3 — Field maps
@@ -343,10 +343,12 @@ What the breakdown spot does next.
 current follow the published trends, with every parameter's source stated.
 
 **Status: partly.** `crates/frenkel/tests/m5_published_trends.rs` holds the direction of
-each trend (Palumbo 2014, [read]). Open: the magnitude for gate oxide
-(`docs/literature/m5-compliance-trend.md`: "resolved for the direction and
-still open for the magnitude; the #348 search found no read-able gate-oxide
-source for magnitude or spread, and the full-text requests are on #289); no test sets growth rate against
+each trend (Palumbo 2014, [read]). Open: the comparison of magnitude and spread
+(`docs/literature/m5-compliance-trend.md`: Linder 2001 Fig. 6 gives the
+`10 %–90 %` `I_BD` range at a `1.2 V` readout, e.g. `16–940 nA` at the `10 µA`
+limit, for one `1.7 nm` NFET stressed at `3.4 V`; a comparison with the model's
+stopping-point resistance needs the same bias, device and limiter, and other
+thicknesses, polarities and pulse widths have no source); no test sets growth rate against
 compliance current; most inputs are `assumed`. Ensemble quantiles, regime
 fractions and the broken-spot I–V read-out are in (#351); the example's spread
 is zero and the done-when check is written up in the same note.
@@ -416,8 +418,10 @@ in [`docs/design/m7-growth.md`](design/m7-growth.md).
 - Step-by-step growth of the broken region on the cell lattice, with growth
   probability proportional to `E^η` at the boundary cells (dielectric
   breakdown model, Niemeyer, Pietronero and Wiesmann 1984).
-- An optional threshold field and finite channel conductivity (Wiesmann and
-  Zeller 1986), as a per-cell coefficient on the same lattice stencil solver.
+- An optional threshold field (Wiesmann and Zeller 1986, [read] in #683) and
+  finite channel conductivity (frenkel's ohmic stencil form; Wiesmann and
+  Zeller 1986 prescribe a Dirichlet path-length hold field `V_0 + F_s s`
+  instead), as a per-cell coefficient on the same lattice stencil solver.
 - The field is re-solved after every growth step, by a lattice stencil solver
   in frenkel scoped to this loop (a written decision in the design note).
 - Stopping on contact with any conductor, or on a set energy, charge or step
@@ -577,7 +581,11 @@ above was not the one read) and Gismatulin et al. 2021. Measured spread across
 the entries: conduction-band offset to Si 1.3 to 2.0 eV (HfO2) and 1.6 to
 2.8 eV (Al2O3); Al2O3 gap 5.6 to 8.8 eV (phase and method); SiN gap 4.5 to
 5.3 eV; trap depth 0.8 to 3.5 eV (HfO2). No source read gives an electron mass
-for HfO2 or Al2O3, so none is stored. Values are not yet wired into any
+for HfO2 or Al2O3, so none is stored. McPherson et al. 2003 (`doi:10.1063/1.1565180`,
+[read] in #683) gives only thermochemical model predictions in its Table II
+(`HfO2`: `6.7` and `3.9 MV/cm`; `Al2O3`: `13.8` and `11.2 MV/cm`; `Si3N4`:
+`10.2 MV/cm`) and measures only `SiO2`, `HfSiON`, `Ta2O5` and `PZT` in Figs.
+2–3, so no measured breakdown field is stored either. Values are not yet wired into any
 model.
 
 **Status (issue #373): gap geometries built.** `gap` adds lateral and vertical
@@ -668,15 +676,18 @@ field (relative size `1/E0`), leaves the thermochemical E acceleration
 unchanged when the charge per defect is fixed, and bends the power-law and 1/E
 exponents at low field by an amount set by the assumed trapped sheet density.
 The opt-in binned selection (#243) does not carry over. No clause is adopted:
-the only candidate measured dataset (the SiO2 TDDB data behind Vecchi et al.
-2024, ref. [39] there) cannot be used until its original paper is read, and
-the loop waits on M3 gap 3. A clause (d) is drafted in the note, not adopted.
+the candidate measured dataset (Wu and Suñé 2005 Fig. 10, ref. [39] of Vecchi
+et al. 2024, [read] in #683) prints plots only and follows `V_G^(−n)` (`n ≈
+44`) with no low-voltage bend across its `3.2` to `5.4 V` window, and the loop
+waits on M3 gap 3. A clause (d) is drafted in the note, not adopted.
 
 **Risk.** Published recovery kinetics for generated defects (not trapped
 charge) are thin and mostly closed, and the two are hard to tell apart in
 measurements. McPherson's frequency term has one calibrated parameter,
 the exponent n = 0.01, "chosen to be consistent with" Arabi et al. 2022
-(IRPS, [secondhand] via McPherson 2023 ref. 36),
+(IRPS, `doi:10.1109/IRPS48227.2022.9764503`, [read] in #683: 28 nm FDSOI NMOS
+`T_BD ∝ f^0.3` from 1 kHz to 1 GHz at 125 °C; Arabi et al. do not state
+`n = 0.01` themselves),
 which is also the only measured data the paper compares with; clause (b)
 therefore checks the implementation, not the physics. The reference
 frequency f0 is not stated; Fig. 19's baseline puts it at 1 kHz. The
@@ -880,8 +891,8 @@ Verify each citation against the paper before citing it in code.
 - I. C. Chen, S. Holland and C. Hu, "Electrical breakdown in thin gate and
   tunneling oxides," *IEEE Trans. Electron Devices* 32(2), 413 (1985).
 - E. Y. Wu and J. Suñé, "Power-law voltage acceleration: a key element for
-  ultra-thin gate oxide reliability," *Microelectron. Reliab.* 45, 1809
-  (2005).
+  ultra-thin gate oxide reliability," *Microelectron. Reliab.* 45, 1809–1834
+  (2005), doi:10.1016/j.microrel.2005.04.004. [read] (issue #683).
 - E. Miranda and J. Suñé, "Electron transport through broken down ultra-thin
   SiO2 layers in MOS devices," *Microelectron. Reliab.* 44, 1 (2004).
 - S. Lombardo et al., "Dielectric breakdown mechanisms in gate oxides,"
@@ -890,7 +901,8 @@ Verify each citation against the paper before citing it in code.
   semi-conductors," *Phys. Rev.* 54, 647 (1938).
 - D. T. Gillespie, "A general method for numerically simulating the
   stochastic time evolution of coupled chemical reactions," *J. Comput.
-  Phys.* 22, 403 (1976).
+  Phys.* 22(4), 403–434 (1976), doi:10.1016/0021-9991(76)90041-3. [read]
+  (issue #683).
 
 ### For M8–M11
 

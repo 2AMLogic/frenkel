@@ -42,6 +42,7 @@ own arithmetic on digitized points, not literature values.
 
 | Key | Source | Mark | Access |
 |---|---|---|---|
+| Wu2000 | E. Y. Wu, J. H. Stathis, L.-K. Han, "Ultra-thin oxide reliability for ULSI applications," *Semicond. Sci. Technol.* 15(5), 425–435 (2000), doi:10.1088/0268-1242/15/5/301 | [read] | Fleet paper library (`10.1088_0268-1242_15_5_301.pdf`, read in #683): primary source of the 1.65 to 4.96 nm points reprinted in Wu2002 Fig. 2 |
 | Wu2002 | E. Y. Wu, E. J. Nowak, A. Vayshenker, W. L. Lai, D. L. Harmon, "CMOS scaling beyond the 100-nm node with silicon-dioxide-based gate dielectrics," *IBM J. Res. Dev.* 46(2/3), 287–298 (2002), doi:10.1147/rd.462.0287 | [read] | Publisher copy as hosted by IBM, archived at `web.archive.org/web/20040930214235/http://www.research.ibm.com:80/journal/rd/462/wu.pdf` |
 | Stathis2002 | J. H. Stathis, "Reliability limits for the gate insulator in CMOS technology," *IBM J. Res. Dev.* 46(2/3), 265–286 (2002), doi:10.1147/rd.462.0265 | [read] | `web.archive.org/web/20041001014903/http://www.research.ibm.com:80/journal/rd/462/stathis.pdf` (the 2008 snapshot is truncated) |
 | Nicollian2007 | P. E. Nicollian, *Physics of Trap Generation and Electrical Breakdown in Ultra-thin SiO2 and SiON Gate Dielectric Materials*, PhD thesis, University of Twente (2007), doi:10.3990/1.9789036525633 | [read] | `ris.utwente.nl/ws/files/6040695/thesis_P_Nicollian.pdf` |
@@ -72,11 +73,17 @@ does. The roadmap is not changed.
   accuracy of 5% provided that a sufficiently large area ratio is used".
 - **Conditions:** constant-voltage stress at 140 °C. Filled symbols are
   n-FETs in inversion; open symbols are p+/n capacitors with substrate
-  injection (legend of Fig. 2). First breakdown event (soft or hard). 40 to
-  several hundred samples per distribution. T_OX from 1.25 to 4.96 nm per the
-  text. How T_OX was measured (physical or electrical) is not stated in
-  Wu2002. The figure is "reprinted from" Wu, Stathis and Han,
-  *Semicond. Sci. Technol.* 15, 425 (2000), which was not read.
+  injection (labelled `PFET (Accumulation)` under `Substrate Injection` in
+  Wu2000 Fig. 9). First breakdown event (soft or hard). 40 to several hundred
+  samples per distribution in Wu2002 (`>= 30–40` and up to `4000` in Wu2000 §2,
+  p. 425). T_OX from 1.25 to 4.96 nm per Wu2002's text; Wu2000 (**[read]** in
+  #683) states in §2 (p. 425) that `T_OX` is determined from a **quantum
+  mechanical (QM) analysis of the C–V curves** (citing Lo et al., VLSI Symp.
+  1997, p. 149) and in §3.3 (p. 429, Fig. 9) that `β` is extracted from the
+  power-law area dependence of `Q_63` across three to five areas (`< 10⁻⁵ cm²`
+  for thinner oxides to avoid series resistance, ~5 % error in `β`, p. 427) for
+  `T_OX` from `1.65` to `4.96 nm` (the 14 points `1.63` to `4.95 nm` below; the
+  leftmost `1.18 nm` marker was added in Wu2002).
 - **Digitization:** the axes and the first marker are vector. The other
   markers are a 1-bit raster at about 315 dpi laid over the axes. Marker
   centres were found by image analysis on a 1200 dpi render and mapped through
@@ -268,8 +275,9 @@ Consumer: `frenkel::stats::low_tail::regime_warnings` (#352, clause 3 of
 #342). Each row is a regime in which this note's series bend away from a
 single smooth `β(t_ox)` trend, so extrapolating one fitted Weibull to a low
 percentile is least reliable. The thresholds are the code's constants and are
-read off the rows above. Nothing here comes from Wu, Stathis and Han 2000 or
-Wu and Suñé 2005 (`[unchecked]`, #289).
+read off the rows above. Wu, Stathis and Han 2000 and Wu and Suñé 2005 were
+read in #683 and supplied no threshold: none of these constants is taken from
+them.
 
 | Code | Condition | Why it bends | Source in this note |
 |---|---|---|---|
@@ -283,9 +291,10 @@ Wu and Suñé 2005 (`[unchecked]`, #289).
 
 - **Primary SiO2 tables.** No source read here tabulates β against t_ox.
   Every series is digitized. The tabulated primaries (Degraeve1995,
-  Degraeve 1998, Wu, Stathis and Han 2000, Stathis 1999) are paywalled and
-  were not read. Their numbers and conditions are therefore only secondhand
-  or absent. Reading Degraeve1995 would upgrade the Degraeve series and give
+  Degraeve 1998, Stathis 1999) are paywalled and were not read. Their numbers
+  and conditions are therefore only secondhand or absent. Wu, Stathis and
+  Han 2000 was read in #683 and is cited here for sample sizes and the
+  `T_OX` method; no β-against-`t_ox` table is taken from it. Reading Degraeve1995 would upgrade the Degraeve series and give
   its conditions.
 - **Thickness definition.** Wu2002 does not state how T_OX was measured.
   Nicollian uses EOT for SiON. OConnor2005 mixes nm (SiO2) and EOT (SiON).

@@ -16,10 +16,12 @@
 //! - the off state, the 1/D identity with the term on, `D = 1`, the refused
 //!   ranges and laws, and bit-identity on 1, 2 and 8 threads.
 //!
-//! The exponent `n` is calibrated to the only data the paper compares with
-//! (Arabi 2022, secondhand), so this checks the implementation, not the
-//! physics. All other inputs are illustrative and `assumed`
-//! (`docs/data-provenance.md`).
+//! The exponent `n = 0.01` is chosen by McPherson 2023 to match the only data
+//! that paper compares with (M. Arabi et al., IRPS 2022, paper P25,
+//! doi:10.1109/IRPS48227.2022.9764503, `[read]`: 28 nm FDSOI NMOS `T_BD ∝ f^0.3`
+//! over 1 kHz to 1 GHz at 125 °C; Arabi et al. do not state `n = 0.01`), so
+//! this checks the implementation, not the physics. All other inputs are
+//! illustrative and `assumed` (`docs/data-provenance.md`).
 
 mod common;
 

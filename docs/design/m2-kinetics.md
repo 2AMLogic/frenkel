@@ -237,11 +237,18 @@ this out, someone with licensed access reads the paper and repeats the steps in
 
 Sources:
 
-- E. Y. Wu and J. Suñé, Microelectron. Reliab. 45, 1809 (2005),
-  doi:10.1016/j.microrel.2005.04.004. [unchecked]. Not opened by #26: closed
-  access, and the abstract is elided by the publisher in Crossref, the
-  Elsevier API, OpenAlex and Semantic Scholar (checked 2026-11-06). Nothing
-  below is taken from it.
+- E. Y. Wu and J. Suñé, Microelectron. Reliab. 45, 1809–1834 (2005),
+  doi:10.1016/j.microrel.2005.04.004. **[read]** (#683): all 26 pages, Eqs.
+  (1) to (15), Figs. 1 to 29. Confirms `T_BD ∝ V_G^(−n)` with `γ(V) = n / V`
+  and `n = 44` across `1.2` to `5.0 nm` NFET and `1.6` to `5.0 nm` PFET at
+  `140 °C` (Fig. 13, p. 1818; `43.4, 44.0, 42.9, 41.6 ± 3` for `1.67` and
+  `2.45 nm` in Fig. 12), `n` constant within ~10 % across `T_OX` to first order
+  (Fig. 11, p. 1817), voltage- and temperature-independent Weibull slopes up to
+  `200 °C` (`β = (T_INT + T_OX) / a_0` with `a_0 = 1.83 nm, T_INT = 0.37 nm`,
+  Eq. (4), Figs. 3–4, p. 1813), non-Arrhenius `T` activation over `30` to
+  `200 °C` with no single `E_a` value (Figs. 14–17, pp. 1819–1821), and
+  defect-generation efficiency `f(E_MAX) ∝ E_MAX^38` below an `E_MAX ≈ 5–6 eV`
+  direct-excitation plateau (Eqs. (14)–(15), Fig. 25, pp. 1826–1828).
 - E. Y. Wu, E. J. Nowak, A. Vayshenker, W. L. Lai and D. L. Harmon, IBM J.
   Res. Dev. 46(2/3), 287 (2002), doi:10.1147/rd.462.0287 (Wu2002 in
   `docs/literature/weibull-thickness.md`, archived publisher copy). [read],
@@ -267,8 +274,8 @@ What Wu et al. (2002) say, and what #26 implements
   oxides at lower voltage (p. 291), and the strong temperature dependence of
   thin oxides is due to the low stress voltage, not to `T_OX` (p. 293). The
   law keeps `t_ox` as a constructor input with `dn/dt_ox = dE_a/dt_ox = 0`
-  from these statements. Whether Wu and Suñé (2005) say otherwise is
-  [unchecked]. [read]
+  from these statements. Wu and Suñé (2005) was read in full (#683) and
+  does not say otherwise: its statements on `t_ox` are the ones above. [read]
 - Temperature: `n` depends on `T` (Eq. (4); larger at lower `T` about a fixed
   voltage, section 6), and `T_BD = T_BD0(V) exp(a(V)/T + b(V)/T²)` is
   non-Arrhenius with voltage-dependent coefficients (Eq. (6)), for which no
@@ -1087,7 +1094,9 @@ checked against the papers (section 0).
   SiO2," IEEE Electron Device Lett. 7(3), 164 (1986),
   doi:10.1109/EDL.1986.26332. Full text read for #284 (section 2.2).
 - E. Y. Wu and J. Suñé, "Power-law voltage acceleration: a key element for
-  ultra-thin gate oxide reliability," Microelectron. Reliab. 45, 1809 (2005).
+  ultra-thin gate oxide reliability," Microelectron. Reliab. 45, 1809–1834
+  (2005), doi:10.1016/j.microrel.2005.04.004 (read in full for #683; section
+  2.3).
 - E. Y. Wu, E. J. Nowak, A. Vayshenker, W. L. Lai and D. L. Harmon, "CMOS
   scaling beyond the 100-nm node with silicon-dioxide-based gate
   dielectrics," IBM J. Res. Dev. 46(2/3), 287 (2002) (power law, section
@@ -1099,11 +1108,14 @@ checked against the papers (section 0).
   SiO₂ films," Phys. Rev. Lett. 92, 087601 (2004),
   doi:10.1103/PhysRevLett.92.087601 (read in full for #28; section 2.4).
 - D. T. Gillespie, "A general method for numerically simulating the stochastic
-  time evolution of coupled chemical reactions," J. Comput. Phys. 22, 403
-  (1976).
+  time evolution of coupled chemical reactions," J. Comput. Phys. 22(4),
+  403–434 (1976), doi:10.1016/0021-9991(76)90041-3 (read in full for #683:
+  section 3 Eq. (17) reaction probability density `P(τ, μ) = a_μ exp(−a τ)`,
+  section 5A Eqs. (27a)–(27b) direct method, section 5B Eqs. (29a)–(29b)
+  first-reaction method; section 5).
 - M. A. Gibson and J. Bruck, "Efficient exact stochastic simulation of chemical
   systems with many species and many channels," J. Phys. Chem. A 104, 1876
-  (2000).
+  (2000), doi:10.1021/jp993732q. Citation mark [unchecked].
 - J. K. Salmon, M. A. Moraes, R. O. Dror and D. E. Shaw, "Parallel random
   numbers: as easy as 1, 2, 3," Proc. SC'11 (2011), as cited in lindhard.
 - J. Suñé, "New physics-based analytic approach to the thin-oxide breakdown

@@ -15,14 +15,28 @@
 //!
 //! - R. H. Fowler and L. Nordheim, Proc. R. Soc. A 119, 173 (1928).
 //!   \[unchecked\]
-//! - M. Lenzlinger and E. H. Snow, J. Appl. Phys. 40, 278 (1969), as the
-//!   usual solid-state statement of the form. \[unchecked\]
-//! - The equations above are \[re-derived\] in the design note, section 2.1
-//!   (`B` from the WKB exponent of the triangular barrier, `A` from the
+//! - M. Lenzlinger and E. H. Snow, J. Appl. Phys. 40, 278 (1969),
+//!   doi:10.1063/1.1657043. **\[read\]** (Theory section, pp. 279–280,
+//!   unnumbered equations, and pp. 280–282, Figs. 3–8): for emission into a
+//!   dielectric with gap effective mass `m*` (`m_ox` here) and free-electron
+//!   electrode mass `m` (`m0`), p. 280 writes
+//!   `J = (q^3 E^2 m / (8 π h Φ m*)) [1 / t^2(y)] [π c k T / sin(π c k T)]
+//!   exp{-[4 (2 m*)^(1/2) Φ^(3/2) / (3 ħ q E)] v(y)}` with
+//!   `c = 2 (2 m* Φ)^(1/2) t(y) / (ħ q E)` and image-force parameter
+//!   `y = (1 / Φ) (q^3 E / (4 π ε_r ε0))^(1/2)` (`ε_r = 3.9`). With `h = 2 π ħ`
+//!   and `t(y) = v(y) = 1` at `T -> 0`, `A` and `B` equal the equations above
+//!   term for term. Measured on dry-O2 thermal SiO2 (`t_ox = 64` to `500 nm`,
+//!   nominal `100 nm`, `E` about `4.5` to `10 MV/cm`, `J = 1e-10` to
+//!   `1e-5 A/cm^2` after `2 h` pre-conditioning drift of ~`10x`): FN-slope
+//!   fits give `m*/m = 0.42` (Si, `Φ = 3.25 eV`), `0.39` (Al, `3.2 eV`) and
+//!   `0.48` (Mg, `2.4 eV`), while absolute currents sit `5` to `10x` below
+//!   the formula and `80` to `420 K` temperature data require `m*/m = 0.96`
+//!   (Si) and `0.94` (Al).
+//! - The equations above are also \[re-derived\] in the design note, section
+//!   2.1 (`B` from the WKB exponent of the triangular barrier, `A` from the
 //!   zero-temperature limit of the Tsu–Esaki integral with an electrode mass
-//!   `m0`). Neither paper was read for this implementation, so no equation
-//!   number is quoted and the derived coefficients carry
-//!   [`Source::Formula`] pointing at the design note, not a citation.
+//!   `m0`), and the derived coefficients carry [`Source::Formula`] pointing at
+//!   the design note.
 //!
 //! # Regime and what is left out
 //!

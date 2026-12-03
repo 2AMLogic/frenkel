@@ -14,13 +14,18 @@ reference trend has a row in `docs/data-provenance.md`
 
 ## Summary
 
-- **Direction: found, qualitative, for gate oxides.** A lower current limit
-  during breakdown leaves a less conductive spot. Stathis2002 states that
-  limiting the drive current to low values "will halt the breakdown event such
-  that the transistors may still be operational after breakdown", and that
-  in such current-limited cases "the time to breakdown is not affected, only
-  the post-breakdown conduction" (p. 279). The primary sources it cites
-  (Linder2000, Linder2001) were not read.
+- **Direction: found, qualitative, for gate oxides, plus one 1.7 nm TLCV table.**
+  A lower current limit during breakdown leaves a less conductive spot.
+  Stathis2002 states that limiting the drive current to low values "will halt
+  the breakdown event such that the transistors may still be operational after
+  breakdown", and that in such current-limited cases "the time to breakdown is
+  not affected, only the post-breakdown conduction" (p. 279). Linder2001
+  (**[read]** in #683; Linder2000 stays unread here) confirms this on `1.7 nm`
+  NFETs stressed at `3.4 V` through series PFET limiters (`I_BD` read at
+  `1.2 V`, Fig. 6 table on p. 94: `10%–90%` `I_BD` rises from `16–940 nA` at an
+  effective `10 µA` PFET limit to `84–230 µA` at `0.95 mA` and `> 1 mA` at
+  `30 mA`), at one thickness and one stress voltage only (temperature and
+  duration unstated, no closed-form `R(I_C)` law).
 - **A numeric form: found, but for a different device.** In metal-oxide and
   conductive-bridge resistive-switching cells, whose forming step is a
   controlled dielectric breakdown, the low-resistance state set under a
@@ -29,20 +34,28 @@ reference trend has a row in `docs/data-provenance.md`
   (Ielmini2016, section 3, Figs. 8 and 9). Aguirre2019 links that set event to
   the progressive breakdown of gate oxides and models it with the
   Palumbo et al. 2014 growth law that M5 uses.
-- **No gate-oxide number.** No source read here gives a measured final
-  resistance against compliance current for a gate oxide. Open question 1 of
-  the design note is therefore **resolved for the direction and still open
-  for the magnitude**.
-- **Stored energy (#366): direction found, no magnitude.** Tomita1999 ([read],
-  open full text) attributes the three gate-oxide breakdown modes to the
-  Joule heating of the transient current that discharges the capacitance
-  after the conductance jump, and its conclusion names "the capacitance
-  charging energy" as the trigger (pp. 163–164). Satake2000 is reported to
-  find that post-breakdown resistance follows the energy dissipated at hard
-  breakdown, but only its abstract was seen ([abstract]). No source read gives
-  a number linking capacitance, charge or series inductance to final
-  resistance. The magnitude is **not obtainable from open sources**; a code
-  slice that uses stored energy labels its result "model prediction".
+- **No general gate-oxide law.** Linder2001 fixes five `10%–90%` post-breakdown
+  current ranges at `1.2 V` for a single `1.7 nm` NFET at `3.4 V` stress, with
+  no thickness, voltage, temperature or pulse-width series and no resistance
+  formula. Open question 1 of the design note therefore remains **resolved for
+  the direction and open for a general gate-oxide magnitude law**.
+- **Stored energy (#366): direction and `L = 105 µH` test read, no closed
+  magnitude.** Tomita1999 ([read], open full text) attributes the three
+  gate-oxide breakdown modes to the Joule heating of the transient current that
+  discharges the capacitance after the conductance jump, and its conclusion
+  names "the capacitance charging energy" as the trigger (pp. 163–164).
+  Satake2000 (**[read]** in #683, `4.2` to `10.0 nm` SiO2 pMOSFETs, `R_bd =
+  0.5 V / I_bd` at `0.5 V`, Eq. (1) p. 472, and `ε_disc = S_ch C_ox (V_gi² −
+  V_gf²) / 2` in `eV`, Eq. (2) p. 473) writes `R_bd ∝ ε_disc^(−m)` (Eq. (3)
+  p. 473) for hard breakdown at fixed area, finds soft-breakdown `R_bd`
+  (`~10⁶–10⁸ Ω` on `4.2 nm`, Figs. 9, 11) independent of `ε_disc`, and shows
+  that adding a series inductor `L = 105 µH` (`260 Ω` DC resistance, Fig. 12
+  p. 476) shifts `4.2 nm` dry oxide from hard BD (`10³–10⁵ Ω`) to soft BD
+  (`10⁷–10⁸ Ω`); however, `m`, the prefactor, `τ_disc`, `τ_rup` and `ε_crit`
+  are never given numerical values, and changing `S_ch` from `10⁴` to
+  `10² µm²` shifts `ε_disc` by `> 10×` at comparable hard-BD `R_bd` (Figs.
+  10–11). A code slice that uses stored energy therefore keeps the label
+  "model prediction".
 - **The M5 model agrees in direction.** With the stop criterion of
   `frenkel::compliance`, lower compliance gives a higher final resistance under
   both a clamp and a series resistor (tested). It does not follow `R ∝ 1/I_C`
@@ -59,9 +72,9 @@ reference trend has a row in `docs/data-provenance.md`
 | Palumbo2014 | F. Palumbo, S. Lombardo and M. Eizenberg, *J. Appl. Phys.* 115, 224101 (2014), doi:10.1063/1.4882116 | [read] in `docs/design/m5-thermal.md` section 0; not re-read here | as in the design note |
 | Miranda2011 | E. Miranda, D. Jiménez and J. Suñé, *Appl. Phys. Lett.* 98, 253504 (2011) | [read] in `docs/design/m5-thermal.md` section 0; not re-read here | as in the design note |
 | Tomita1999 | T. Tomita, H. Utsunomiya, T. Sakura, Y. Kamakura and K. Taniguchi, "A new soft breakdown model for thin thermal SiO2 films under constant current stress," *IEEE Trans. Electron Devices* 46(1), 159–164 (1999) | [read], full text (6 pages; figures not inspected beyond captions; reference list not checked entry by entry) | Open author copy, Osaka University repository, `ir.library.osaka-u.ac.jp/repo/ouka/all/3066/00737455.pdf` |
-| Satake2000 | H. Satake and A. Toriumi, "SiO2 dielectric breakdown mechanism studied by the post-breakdown resistance statistics," *Semicond. Sci. Technol.* 15(5), 471–477 (2000), doi:10.1088/0268-1242/15/5/306 | [abstract] only (as relayed by index records, not by the publisher page): resistance follows the energy dissipated at hard breakdown, independent of stress current density, thickness and polarity | not read (closed; no open copy found 2026-11-10) |
-| Linder2000 | B. P. Linder, J. H. Stathis, R. A. Wachnik, E. Wu, S. A. Cohen, A. Ray and A. Vayshenker, "Gate oxide breakdown under current limited constant voltage stress," *Symp. VLSI Technology, Dig. Tech. Papers* 2000, 214–215, doi:10.1109/VLSIT.2000.852830 | [secondhand] via Stathis2002 (its ref. 180) | not read (closed; no repository copy found) |
-| Linder2001 | B. P. Linder, D. J. Frank, J. H. Stathis and S. A. Cohen, "Transistor-limited constant voltage stress of gate dielectrics," *Symp. VLSI Technology, Dig. Tech. Papers* 2001, 93–94 | [secondhand] via Stathis2002 (its ref. 182) | not read |
+| Satake2000 | H. Satake and A. Toriumi, "SiO2 dielectric breakdown mechanism studied by the post-breakdown resistance statistics," *Semicond. Sci. Technol.* 15(5), 471–477 (2000), doi:10.1088/0268-1242/15/5/306 | [read] (#683): full text (pp. 471–477, Eqs. (1)–(3), Figs. 1–13) | Fleet paper library (`10.1088_0268-1242_15_5_306.pdf`) |
+| Linder2000 | B. P. Linder, J. H. Stathis, R. A. Wachnik, E. Wu, S. A. Cohen, A. Ray and A. Vayshenker, "Gate oxide breakdown under current limited constant voltage stress," *Symp. VLSI Technology, Dig. Tech. Papers* 2000, 214–215, doi:10.1109/VLSIT.2000.852830 | [secondhand] via Stathis2002 (its ref. 180) | not read in #348 (now in `~/share/papers/10.1109_VLSIT.2000.852830.pdf`, outside #683's eleven-paper scope) |
+| Linder2001 | B. P. Linder, D. J. Frank, J. H. Stathis and S. A. Cohen, "Transistor-limited constant voltage stress of gate dielectrics," *Symp. VLSI Technology, Dig. Tech. Papers* 2001, 93–94, doi:10.1109/VLSIT.2001.934965 | [read] (#683): full text (pp. 93–94, Figs. 1–6 and Fig. 6 table) | Fleet paper library (`10.1109_VLSIT.2001.934965.pdf`) |
 | Palumbo2012 | F. Palumbo, E. Miranda, G. Ghibaudo and V. Jousseaume, "Formation and characterization of filamentary current paths in HfO2-based resistive switching structures," *IEEE Electron Device Lett.* 33(7), 1057–1059 (2012), doi:10.1109/LED.2012.2194689 | [secondhand] via Aguirre2019 (its ref. 7, cited for the compliance dependence of the filament in gate-oxide breakdown) | not read (closed; no repository copy found) |
 | Ielmini2011 | D. Ielmini, "Modeling the universal set/reset characteristics of bipolar RRAM by field- and temperature-driven filament growth," *IEEE Trans. Electron Devices* 58(12), 4309–4317 (2011), doi:10.1109/TED.2011.2167513 | [secondhand] via Ielmini2016 (its ref. 56, the source of `R = V_C / I_C`) | not read (the repository copy needs an institutional login) |
 | Lombardo2005 | S. Lombardo, J. H. Stathis, B. P. Linder, K. L. Pey, F. Palumbo and G. Tung, "Dielectric breakdown mechanisms in gate oxides," *J. Appl. Phys.* 98, 121301 (2005), doi:10.1063/1.2147714 | [abstract] (as in the design note) | not read: OpenAlex lists no open copy, and the Wayback Machine has no snapshot of the publisher PDF (only of a landing page, not opened) |
@@ -167,6 +180,62 @@ found in the text, and the stress current density, not the stored energy, is
 the variable the paper controls. The paper attributes the harder modes to heating, it
 does not measure a final resistance against energy.
 
+### Satake2000 (gate oxides; `R_bd` vs `ε_disc` and `L = 105 µH`, #683)
+
+Constant-current FN stress (`|J_g| = 0.001` to `0.5 A/cm²`, substrate `Gate(+)`
+and gate `Gate(−)` electron injection, temperature unstated) on `4.2`, `8.6`
+and `10.0 nm` dry and wet (`850 °C`) SiO2 `n+`-poly p-MOSFETs (`W/L =
+100/100`, `50/50`, `10/10 µm`, §2 p. 472):
+
+- Defines post-breakdown chord resistance `R_bd [Ω] = 0.5 [V] / I_bd [A]` at
+  `V_g = 0.5 V` (Eq. (1), p. 472) and discharging energy
+  `ε_disc = S_ch C_ox (V_gi² − V_gf²) / 2` plotted in `eV` (Eq. (2), p. 473;
+  `V_gi` and `V_gf` just before and after breakdown).
+- In the **hard-breakdown** regime at fixed area (`S_ch = 10⁴ µm²`), writes
+  `R_bd ∝ ε_disc^(−m)` (Eq. (3), p. 473) across `J_g`, stress polarity (`8.6 nm`
+  dry oxide: `R_bd` falls from `~10¹¹ Ω` for `Gate(−)` to `~10³ Ω` for `Gate(+)`
+  as `ε_disc` increases from `~1.5 × 10¹⁰` to `9 × 10¹⁰ eV`, Fig. 6 p. 474) and
+  wet vs dry oxidation (`10.0 nm`, `1` to `4 × 10¹⁰ eV`, Fig. 7 p. 474).
+  **Neither the exponent `m` nor any prefactor is printed.**
+- **Not universal across capacitor area:** between `S_ch = 10⁴` and `10² µm²`
+  (`8.6 nm` in Fig. 10, `4.2 nm` in Fig. 11, p. 475), `ε_disc` drops by more
+  than an order of magnitude while hard-BD `R_bd` stays in `~10³–10⁷ Ω`,
+  which the authors attribute qualitatively to a balance between unmeasured
+  discharging and thermal-rupture times `τ_disc` and `τ_rup` and an unmeasured
+  `ε_crit` (Fig. 13, p. 476).
+- In **soft breakdown** (`4.2 nm`, Figs. 9 and 11, p. 475), `R_bd` sits in
+  `~10⁶–10⁸ Ω` across `ε_disc ~ 10³–10⁹ eV` with no dependence on `ε_disc` or
+  area.
+- **Series inductance (Fig. 12, p. 476):** inserting an external inductor
+  `L = 105 µH` (series DC resistance `260 Ω`, area and `J_g` unstated) on
+  `4.2 nm` dry oxide shifts the `R_bd` Weibull distribution from mostly hard
+  breakdown (`10³–10⁵ Ω`) to predominantly soft breakdown (`~85 %` at
+  `10⁷–10⁸ Ω`).
+
+### Linder2001 (gate oxides; transistor-limited stress at 1.7 nm, #683)
+
+Half-inverter Transistor-Limited Constant Voltage (TLCV) stress (pp. 93–94):
+`17 Å` (`1.7 nm`) NFET (`W = 1.25 µm`, `L` unstated, S/D grounded) driven in
+series by a thicker-oxide PFET limiter (`V_stress = 3.4 V` on PFET source,
+`V_pfet = 0` or `2.4 V`, PFET widths small `< 1 µm`, medium `1–10 µm`, large
+`> 10 µm`; exact widths, `T`, stress duration and node capacitance unstated).
+Post-breakdown NFET gate leakage `I_BD` is measured at `1.2 V`:
+
+- After breakdown the NFET gate voltage drops by `~0.8 V` (`24 %`) for medium
+  PFETs and `nearly 1 V` (`29 %`) for small PFETs (average `~0.9 V`, leaving
+  PFET drain near `2.5 V`, Fig. 5, pp. 93–94).
+- Taking the PFET drive current at `V_D = 2.5 V` as the effective current limit
+  and comparing with CLCV source-compliance data on `17 Å` NFETs (`10⁻⁶` to
+  `10⁻³ A`, Fig. 2), the Fig. 6 table (p. 94) reports `10 %–90 %` `I_BD` at
+  `1.2 V`: `16–940 nA` at `10 µA` limit (small, `V_g = 2.4 V`; chord resistance
+  `1.2 V / I_BD ≈ 1.3–75 MΩ`), `450 nA–9 µA` at `65 µA` (small, `V_g = 0 V`;
+  `0.13–2.7 MΩ`), `950 nA–8 µA` at `130 µA` (medium, `V_g = 2.4 V`; `0.15–1.3
+  MΩ`), `84–230 µA` at `0.95 mA` (medium, `V_g = 0 V`; `5.2–14 kΩ`), and
+  `> 1 mA` at `30 mA` (large, `V_g = 0 V`; `< 1.2 kΩ`; note Fig. 6's plotted
+  large-PFET curve is near `3–5 mA` at `2.5 V`). Limiting drive `< 200 µA` at
+  `3.4 V` keeps `I_BD < 10 µA` at `1.2 V` (`> 120 kΩ`, p. 94). No stored-energy
+  or capacitance quantity is reported.
+
 ## Comparison with the model
 
 `frenkel::compliance` stops growth at the first sample with
@@ -190,8 +259,10 @@ does not measure a final resistance against energy.
   kinetics with a set time fixed by the experiment (Ielmini2016); the M5 stop
   is a rate threshold, so the two need not agree, and there is no gate-oxide
   measurement to say which applies.
-- What would settle the magnitude: a gate-oxide measurement of the
-  post-breakdown resistance at several compliance currents. Linder2000 is
+- What would settle the magnitude beyond Linder2001's one device and stress
+  condition: a gate-oxide measurement of the post-breakdown resistance at
+  several compliance currents across thicknesses, polarities and pulse
+  widths. Linder2000 is
   the first candidate (it is the measurement behind Stathis2002's statement),
   then Lombardo2005 and its references.
 
@@ -292,67 +363,84 @@ value:
   on the limit (lower limit, higher resistance) for gate oxides
   (Stathis2002), and for resistive-switching cells the form `R = V_C / I_C`
   with `V_C` about 0.5 V (Ielmini2016, another device).
-- **Assumed, no source read:** the gate-oxide magnitude of `R_spot,final` at
-  any limit; its spread and distribution shape; any thickness or pulse-width
-  dependence; the soft-to-hard boundary (Stathis2002 gives only "about 10 kΩ"
+- **Measured for one device and stress condition (Linder2001):** the
+  `10 %–90 %` post-breakdown `I_BD` ranges at `1.2 V` on `1.7 nm` NFETs
+  under transistor-limited stress at `3.4 V`, e.g. `16–940 nA` at the `10 µA`
+  limit (Fig. 6, p. 94). Reported as a spread of currents, not a fitted
+  distribution.
+- **Assumed, no source read:** the gate-oxide magnitude of `R_spot,final`
+  beyond that device and stress condition (other thicknesses, polarities,
+  pulse widths and limiter types); the distribution shape; any thickness or
+  pulse-width dependence; the soft-to-hard boundary (Stathis2002 gives only "about 10 kΩ"
   for a local hard spot, not a threshold); the stop-criterion inputs `eps` and
   `t_obs`.
 - **Sizing for the follow-on code issue (#351):** it can add a comparison of
-  direction and of the clamp-versus-`V_C / I_C` form only. A magnitude or
-  spread check cannot be written until one of the requests above is filled;
+  direction and of the clamp-versus-`V_C / I_C` form, plus a comparison to
+  Linder2001 Fig. 6 for that one device and stress condition. A magnitude or
+  spread check for other thicknesses or pulse widths cannot be written until
+  one of the requests above is filled;
   until then those inputs carry `assumed` and the test must not assert a
   value.
 
 ## Gaps
 
-- **No gate-oxide magnitude.** The one gate-oxide statement read
-  (Stathis2002) is qualitative, and its primary measurements (Linder2000,
-  Linder2001) are closed. Design note open question 1 stays open for numbers.
+- **Gate-oxide magnitude for one device only.** Stathis2002 is
+  qualitative. Linder2001 Fig. 6 (p. 94) gives measured `10 %–90 %` `I_BD`
+  ranges at `1.2 V` for `1.7 nm` NFETs at `3.4 V` stress across five limiter
+  currents (`10 µA` to `30 mA`). Linder2000 is closed. Design note open
+  question 1 stays open for other thicknesses and pulse widths.
   Issue #348 repeated the search and could not reach a text; what is needed
   is the requests listed above, filed on #289.
 - **A fuse-blowing study-group report does not close it.**
   `docs/literature/m5-esgi62-polysilicon-fuse.md` (#612) records a Joule
   runaway and oxide pinch-off analogue for a polysilicon fuse. It is the wrong
   structure and gives no gate-oxide magnitude.
-- **No spread, thickness or pulse-width data.** Nothing read gives the width
-  or shape of the final-resistance distribution (Alam2000 is the candidate), or
-  how it moves with thickness or pulse width.
+- **Spread across devices, thickness and pulse width.** Linder2001 Fig. 6
+  gives the `10 %–90 %` spread for one device and stress condition. Nothing
+  read gives the shape of the final-resistance distribution (Alam2000 is the
+  candidate), or how it moves with thickness or pulse width.
 - **Device mismatch.** The only numeric form, `R = V_C / I_C`, is for
   resistive-switching cells with an ion reservoir, at currents of tens to
   hundreds of µA. Its use for a gate oxide rests on Aguirre2019's argument of
   a common mechanism, which is an interpretation, not a measurement of a gate
   oxide.
-- **Clamp against series resistor.** No source read separates a current
-  clamp from a series resistor, a transistor or a parametric-analyser
-  compliance. Stathis2002 adds that the time constant of the drive matters
+- **Clamp against series resistor.** Linder2001 compares a transistor
+  limiter (PFET) with parametric-analyser compliance on the same `1.7 nm`
+  NFETs, but no source read separates an ideal current clamp from a series
+  resistor, or tests other transistor limiters or thicknesses. Stathis2002 adds that the time constant of the drive matters
   (a series inductance softens breakdown), which a quasi-static stop criterion
   does not describe.
 - **Transient against final state.** Stathis2002 attributes hardness to the
   energy deposited during the breakdown transient. M5's stop is a growth-rate
   threshold on a quasi-static circuit, so the final resistance depends on the
   caller's `eps` and `t_obs` (note section 7), which no source constrains.
-- **No magnitude for stored energy.** Tomita1999 and Satake2000 (abstract)
-  give the direction, that more energy dissipated at the breakdown gives a
-  harder, lower-resistance spot. No source read fixes the number, so a model
+- **No magnitude for stored energy.** Tomita1999 and Satake2000 ([read] in
+  #683) give the direction, that more energy dissipated at hard breakdown gives
+  a harder, lower-resistance spot (and that soft-breakdown `R_bd` does not
+  follow `ε_disc`), while Satake2000 neither prints the exponent `m` of its
+  `R_bd ∝ ε_disc^(−m)` nor collapses `10²` and `10⁴ µm²` devices onto one
+  energy curve (Figs. 10–11). No source read fixes the number, so a model
   result of final resistance against stored energy or capacitance is a
   "model prediction", not a reproduction of data (#357, #371).
-- **Series inductance and drive time constant.** Only Stathis2002's one
-  sentence (a series inductance softens breakdown); Tomita1999 mentions "the
-  time constant" without a value. Nothing is quantified.
-- **Requests on #289.** Linder2000, Linder2001, Lombardo2005 and Satake2000
-  (full text), each to confirm or fix the energy dependence; the requests are
-  also named in the #289 list.
+- **Series inductance and drive time constant.** Stathis2002 states
+  qualitatively that a series inductance softens breakdown; Satake2000 Fig. 12
+  (p. 476, [read]) demonstrates this at one point (`L = 105 µH`, `260 Ω` series
+  resistance on `4.2 nm` dry SiO2, area and `J_g` unstated) without measuring
+  parasitic `C` or `τ_disc`; Tomita1999 mentions "the time constant" without a
+  value.
+- **Requests on #289.** Satake2000 and Linder2001 are now [read] (#683);
+  Linder2000 and Lombardo2005 remain unread in this note.
 
 ## Model inputs: fixed by sources and assumed (#366)
 
 | Input | Fixed by a read source? | Status |
 |---|---|---|
-| Capacitance `C` on the electrode | No. Tomita1999 names the capacitance charging energy but reports no value | `assumed` |
-| Series resistance `R_s` | No source value for a gate oxide (Stathis2002: a complementary transistor's saturation current limits the current, no number) | `assumed` |
-| Series inductance `L` | No (Stathis2002: qualitative) | `assumed` |
-| Supply resistance / drive time constant | No (Tomita1999: "the time constant", no value) | `assumed` |
-| Compliance current `I_C` | Form `R = V_C / I_C`, `V_C` about 0.5 V, for resistive-switching cells only (Ielmini2016); magnitude for gate oxides is #348 | `assumed` for gate oxides |
-| Final resistance against stored energy | Direction only (Tomita1999; Satake2000 [abstract]) | "model prediction" |
+| Capacitance `C` on the electrode | No. Satake2000 uses `S_ch C_ox` for `4.2–10 nm` MOSFETs (`10²–10⁴ µm²`), but `R_bd(ε_disc)` shifts with `S_ch` and `m` is unprinted; Tomita1999 reports no value | `assumed` |
+| Series resistance `R_s` | Linder2001 ([read]) characterizes PFET limiters by `I_D(V_D = 2.5 V)` (`10 µA` to `30 mA` on `1.7 nm` NFET at `3.4 V`), not a linear `R_s` | `assumed` |
+| Series inductance `L` | Satake2000 Fig. 12 tests one external `L = 105 µH` (`260 Ω`) on `4.2 nm` SiO2 without `C` or `J_g`; no general value | `assumed` |
+| Supply resistance / drive time constant | No (Tomita1999: "the time constant", no value; Satake2000: `τ_disc`, `τ_rup` schematic only) | `assumed` |
+| Compliance current `I_C` | Form `R = V_C / I_C`, `V_C` about 0.5 V, for resistive-switching cells only (Ielmini2016); Linder2001 gives five `10%–90%` `I_BD(1.2 V)` ranges on `1.7 nm` NFET at `3.4 V` only (#348) | `assumed` for gate oxides |
+| Final resistance against stored energy | Direction only (Tomita1999 [read]; Satake2000 [read], `m` unprinted and area-dependent) | "model prediction" |
 
 Outcome: no read source fixes any of the four circuit inputs, and none gives a
 magnitude for the energy dependence. The code slices state their results as
@@ -368,8 +456,12 @@ operating point of the final spot at a low and a high bias from the existing
 exposes them as `ensemble_samples`, `ensemble_seed`, `read_voltage_low` and
 `read_voltage_high` (`examples/circuit.toml`).
 
-- **Source of the spread: none read.** The search above found no width or shape
-  of the final-resistance distribution. The ensemble varies only what the
+- **Source of the spread: one device, one stress condition.** Linder2001 Fig. 6
+  gives the `10 %–90 %` range of `I_BD` at a `1.2 V` readout (for example
+  `16–940 nA` at the `10 µA` limit, chord resistance `1.3–75 MΩ`) for a `1.7 nm`
+  NFET stressed at `3.4 V` through a PFET limiter. No source gives a width or
+  shape for other devices, thicknesses, polarities or pulse widths, and the
+  ranges are not a distribution shape. The ensemble varies only what the
   model itself varies between seeded runs: the M1 breakdown path of
   percolation sample `i`, on which member `i` grows its spot. In the example
   the film has no pre-breakdown defects and the spot replaces whatever
@@ -381,9 +473,14 @@ exposes them as `ensemble_samples`, `ensemble_seed`, `read_voltage_low` and
   - *Direction of the final resistance against compliance:* holds (lower limit,
     higher resistance), tested in `crates/frenkel/tests/compliance.rs`,
     `m5_published_trends.rs` and `crates/frenkel-cli/tests/circuit.rs`.
-  - *Magnitude for a stated-thickness gate oxide:* **not checkable.** No read
-    source gives one (Gaps above). The example's 1.4e5 ohm at 10 µA is an
-    output of `assumed` inputs and is not compared with any value.
+  - *Magnitude for a stated-thickness gate oxide:* **measured for one case,
+    not yet compared.** Linder2001 Fig. 6 gives `I_BD` at `1.2 V` for a `1.7 nm`
+    NFET stressed at `3.4 V` (`16–940 nA`, chord resistance `1.3–75 MΩ`, at the
+    `10 µA` limit; further limits above). A comparison with the model's
+    stopping-point resistance needs the same bias, device and limiter, and no
+    other thickness, polarity or pulse width is covered. The example's 1.4e5
+    ohm at 10 µA is an output of `assumed` inputs and is not compared with any
+    value.
   - *Location of the soft/hard transition:* **not checkable.** Stathis2002
     gives only "about 10 kΩ" for a local hard spot. The model's boundary is the
     caller's `i_fail`, `hard_fraction` and `t_obs`.
@@ -397,8 +494,8 @@ exposes them as `ensemble_samples`, `ensemble_seed`, `read_voltage_low` and
 growth law together (`docs/design/m5-thermal.md`, section 4, "Capacitive
 discharge through a growing spot"). Its result for the final resistance against
 the stored energy is a **model prediction**, not a reproduction of data: the
-sources above give the direction only (Tomita1999 [read]; Satake2000
-[abstract]). In the model, with the series limit fixed, the final conductance
+sources above give the direction only (Tomita1999 [read]; Satake2000 [read],
+`m` unprinted and area-dependent). In the model, with the series limit fixed, the final conductance
 rises with `C` from "no growth, resistance near the start" (a small `C` is
 drained first) to the ideal-source result (a large `C` holds its charge), the
 direction of the sources; no magnitude is compared.

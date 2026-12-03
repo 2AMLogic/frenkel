@@ -53,8 +53,8 @@
 //! single-Weibull extrapolation, bends. The regimes and their sources are the
 //! table in `docs/literature/weibull-thickness.md`, section "Regimes that
 //! bend the low-tail extrapolation". Only that note's sources are used. Wu,
-//! Stathis and Han 2000 and Wu and Suñé 2005 are unread (#289) and
-//! `[unchecked]`; nothing here states what they say. A warning is a flag, not
+//! Stathis and Han 2000 and Wu and Suñé 2005 were read (#683) and supplied no
+//! threshold, so no regime here is taken from them. A warning is a flag, not
 //! a correction: the model for the regime is out of scope.
 
 use crate::numerics::{bisect, expand_bracket, saturate_inf};

@@ -19,6 +19,19 @@
 //!
 //! The measured films of Wang et al., Mater. Sci. Appl. 13, 491 (2022)
 //! (doi:10.4236/msa.2022.139030), are a cross-check only and are not entries.
+//! J. McPherson, J.-Y. Kim, A. Shanware and H. Mogul, Appl. Phys. Lett. 82,
+//! 2121 (2003) (doi:10.1063/1.1565180, **\[read\]**), was checked for
+//! breakdown fields of these three materials: its Table II (p. 2122) reports
+//! only thermochemical model predictions from Eqs. (2)–(3) scaled to SiO2
+//! (`15.0 MV/cm`) by melting point (`T_melt`) and assumed coordination
+//! (`HfO2` at `k = 25`: `6.7 MV/cm` cubic CN = 8, `3.9 MV/cm` tetragonal
+//! CN = 4; `Al2O3` at `k = 9`: `13.8 MV/cm` trigonal CN = 6, `11.2 MV/cm`
+//! tetragonal CN = 4; `Si3N4` at `k = 7.5`: `10.2 MV/cm` tetragonal CN = 4
+//! under the metal–oxide bond formula), while its measured TDDB data in
+//! Figs. 2–3 (p. 2123; `5e-5 cm^2`, `140 °C`, `E_bd = 29.9 k^(-0.65) MV/cm`
+//! at a common short `T_F` in arbitrary units) cover only `SiO2 (k = 3.9)`,
+//! `HfSiON (k = 7)`, `Ta2O5 (k = 26)` and `PZT (k = 250)`. Neither model
+//! predictions nor unattributed Table II `k` inputs are stored here.
 //!
 //! # What is and is not here
 //!
