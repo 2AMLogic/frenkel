@@ -13,40 +13,15 @@
 //!   that share a digitized abscissa carry an ordinal suffix in the Name
 //!   (`, point 1 of 2`).
 
+mod common;
+
+use common::table_cells;
 use std::collections::HashSet;
 
 const DOC: &str = include_str!("../../../docs/data-provenance.md");
 
-/// Split a table line into trimmed cells. Pipes inside backticks or escaped
-/// as `\|` do not split.
-fn cells(line: &str) -> Vec<String> {
-    let line = line.trim();
-    let inner = line.strip_prefix('|').unwrap_or(line);
-    let inner = inner.strip_suffix('|').unwrap_or(inner);
-    let mut out = Vec::new();
-    let mut cur = String::new();
-    let mut in_code = false;
-    let mut chars = inner.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' if chars.peek() == Some(&'|') => {
-                cur.push('|');
-                chars.next();
-            }
-            '`' => {
-                in_code = !in_code;
-                cur.push(c);
-            }
-            '|' if !in_code => out.push(std::mem::take(&mut cur).trim().to_string()),
-            _ => cur.push(c),
-        }
-    }
-    out.push(cur.trim().to_string());
-    out
-}
-
 fn is_separator(line: &str) -> bool {
-    let cs = cells(line);
+    let cs = table_cells(line);
     !cs.is_empty()
         && cs
             .iter()
@@ -81,13 +56,13 @@ fn problems(doc: &str) -> Vec<String> {
     let mut headers_seen: HashSet<String> = HashSet::new();
     for table in &tabs {
         let (hl, header) = table[0];
-        let ncols = cells(header).len();
+        let ncols = table_cells(header).len();
         if !headers_seen.insert(header.trim().to_string()) {
             errs.push(format!("line {hl}: duplicate header {header:?}"));
         }
         match table.get(1) {
             Some(&(sl, sep)) if is_separator(sep) => {
-                if cells(sep).len() != ncols {
+                if table_cells(sep).len() != ncols {
                     errs.push(format!(
                         "line {sl}: separator column count differs from header"
                     ));
@@ -107,7 +82,7 @@ fn problems(doc: &str) -> Vec<String> {
                 errs.push(format!("line {ln}: extra |---| separator"));
                 continue;
             }
-            let cs = cells(line);
+            let cs = table_cells(line);
             if cs.len() != ncols {
                 errs.push(format!(
                     "line {ln}: {} columns, header has {ncols}",
@@ -154,7 +129,7 @@ fn detects_value_edit_union_merge() {
         "| `BOLTZMANN`",
     ] {
         let row = DOC.lines().find(|l| l.starts_with(prefix)).unwrap();
-        let value = &cells(row)[1];
+        let value = &table_cells(row)[1];
         let edited = row.replacen(&format!("| {value} |"), "| 9.99 |", 1);
         assert_ne!(edited, row);
         let bad = DOC.replacen(row, &format!("{row}\n{edited}"), 1);

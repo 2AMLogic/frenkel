@@ -99,3 +99,31 @@ pub fn profile(
     let sol = frenkel::fields::solve_stack_uncharged(&geo, v).unwrap();
     frenkel::conduction::PotentialProfile::new(layers, &sol).unwrap()
 }
+
+/// Split a table line into trimmed cells. Pipes inside backticks or escaped
+/// as `\|` do not split.
+pub fn table_cells(line: &str) -> Vec<String> {
+    let line = line.trim();
+    let inner = line.strip_prefix('|').unwrap_or(line);
+    let inner = inner.strip_suffix('|').unwrap_or(inner);
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_code = false;
+    let mut chars = inner.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if chars.peek() == Some(&'|') => {
+                cur.push('|');
+                chars.next();
+            }
+            '`' => {
+                in_code = !in_code;
+                cur.push(c);
+            }
+            '|' if !in_code => out.push(std::mem::take(&mut cur).trim().to_string()),
+            _ => cur.push(c),
+        }
+    }
+    out.push(cur.trim().to_string());
+    out
+}
