@@ -8,6 +8,19 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ## Entries
 
+### 2026-12-03
+
+- **PR #674**: test: dedupe the CLI examples on-disk report checks onto one helper
+- **PR #671**: refactor: move pulsed stress and the frequency term into stress/pulsed.rs
+- **PR #670**: refactor: move CLI stack report types into an output submodule
+- **PR #667**: test: dedupe the CLI examples thread-count output checks onto one helper
+- **PR #666**: refactor: move sharded ensemble and discrimination test into dbm_validation/resolve.rs
+- **Issue #672** (closed): Share the on-disk report checks across CLI example tests
+- **Issue #668** (closed): Split stress.rs: move FrequencyTerm and PulsedStress into stress/pulsed.rs
+- **Issue #669** (closed): Group the CLI stack report types alongside their stack runner
+- **Issue #664** (closed): Deduplicate the CLI examples’ thread-count output comparisons
+- **Issue #665** (closed): Split dbm_validation.rs: move sharded ensemble and discrimination test into dbm_validation/resolve.rs
+
 ### 2026-12-02
 
 - **PR #660**: Bump Repo Skills 0.26.1 -> 0.27.3
