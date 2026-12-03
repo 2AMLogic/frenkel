@@ -293,21 +293,30 @@ provenance row when it first gets a value.**
       included, stay pinned at their cell centres, while high-ratio grown
       cells fill to their faces. The path resistance's `n_path + 1` count
       below has the same root.
-    - **No paper read so far settles which convention is right**: every
-      candidate source stays **[abstract]** or **[unchecked]**.
+    - **No paper read so far settles which convention is right.** Wiesmann
+      and Zeller (1986) is **[read]** (in full for #683, 2026-12-03) and
+      leaves the choice open: the paper works on lattice points and bonds
+      rather than cell-centred volumes, and prescribes the potential
+      `V_0 + F_s s` at every point of the grown structure (section II,
+      pp. 1770–1771) instead of solving a finite-conductivity channel, so
+      it does not say where a channel's equipotential sits relative to a
+      lattice cell. Niemeyer, Pietronero and Wiesmann (1984) stays
+      **[abstract]**; Pietronero and Wiesmann (1984) and the Kupershtokh
+      streamer models stay **[unchecked]**.
     - **Decision (2026-11-07, #187): keep the conventions as they are
       (option 1), no code change.** Ideal mode stays the reference; finite
       mode is compared only with finite mode; the mixed centre/face
       convention inside finite mode and the `n_path + 1` resistance count
-      stay as documented, and move together if they ever move. Reason: the
-      decision needs a primary source, and none could be read. A search on
-      2026-11-07 reached bibliographic records, abstracts and citing papers
-      for Wiesmann and Zeller (1986) and Niemeyer, Pietronero and Wiesmann
-      (1984), but no full text of either, and nothing on the Kupershtokh
-      streamer models. No mark changes, and no equation or number was taken
-      from any of them. Options 2 and 3 are not chosen on physics grounds
-      alone: option 2 breaks slice 1's bit identity, and option 3 needs a
-      stencil change or a half-cell geometry shift that would also move the
+      stay as documented, and move together if they ever move. Reason, on
+      the evidence available on 2026-11-07: the decision needs a primary
+      source, and none could be read. A search on 2026-11-07 reached
+      bibliographic records, abstracts and citing papers for Wiesmann and
+      Zeller (1986) and Niemeyer, Pietronero and Wiesmann (1984), but no
+      full text of either, and nothing on the Kupershtokh streamer models.
+      That decision changed no mark and took no equation or number from any
+      of them. Options 2 and 3 are not chosen on physics grounds alone:
+      option 2 breaks slice 1's bit identity, and option 3 needs a stencil
+      change or a half-cell geometry shift that would also move the
       `n_path + 1` count. **Revisit** when a full text is read: the
       question is whether a source fixes where the channel's equipotential
       sits relative to the lattice cell. A reconciliation test (finite
@@ -315,6 +324,12 @@ provenance row when it first gets a value.**
       that is a stated function of `ratio`) belongs to that change, not to
       this one. No data enters the tree, so `docs/data-provenance.md`
       gets no row.
+    - **Revisited 2026-12-03 (#683): the decision stands.** Wiesmann and
+      Zeller (1986), the first candidate source read in full, does not fix
+      where the equipotential sits relative to a lattice cell, so the
+      conventions stay as they are and no reconciliation test is added.
+      The other candidate sources are still unread; the **Revisit** clause
+      holds for each of them.
   - *Cutoff.* Re-derived (the issue's option (a)), not restricted: the
     same form, with `β` weighted by each free cell's coefficient (a grown
     cell next to a conductor carries `ratio` in `b`) and divided by the

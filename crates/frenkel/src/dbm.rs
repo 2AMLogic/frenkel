@@ -136,13 +136,23 @@
 //!   origin included, stay pinned at their cell centres, while high-ratio
 //!   grown cells fill to their faces. The path resistance's `n_path + 1`
 //!   count ("Path resistance") has the same root.
-//! - **No paper read so far settles which convention is right.** Every
-//!   candidate source above stays **\[abstract\]** or **\[unchecked\]**.
-//!   Decision of 2026-11-07 (issue #187): keep the conventions as they are,
-//!   because no full text of a candidate source could be read. Changing
-//!   them needs a stencil change or a break in slice 1's bit identity, and
-//!   would move the `n_path + 1` count with it. See
-//!   `docs/design/m7-growth.md` §4.
+//! - **No paper read so far settles which convention is right.** Wiesmann
+//!   and Zeller (1986) is **\[read\]** (in full for #683, 2026-12-03) and
+//!   leaves the choice open: the paper works on lattice points and bonds
+//!   rather than cell-centred volumes, and prescribes the potential
+//!   `V_0 + F_s s` at every point of the grown structure (section II,
+//!   pp. 1770–1771) instead of solving a finite-conductivity channel, so
+//!   it does not say where a channel's equipotential sits relative to a
+//!   lattice cell. Niemeyer, Pietronero and Wiesmann (1984) stays
+//!   **\[abstract\]**; Pietronero and Wiesmann (1984) and the Kupershtokh
+//!   streamer-growth models stay **\[unchecked\]**.
+//! - **Decision of 2026-11-07 (issue #187): keep the conventions as they
+//!   are.** On the evidence available on that date no full text of a
+//!   candidate source could be read. Revisited 2026-12-03 after the
+//!   reading above: that source is silent on the convention, so the
+//!   decision stands. Changing the conventions needs a stencil change or a
+//!   break in slice 1's bit identity, and would move the `n_path + 1`
+//!   count with it. See `docs/design/m7-growth.md` §4.
 //!
 //! # Field cutoff (a numerical choice, not physics)
 //!
