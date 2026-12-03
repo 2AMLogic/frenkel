@@ -10,6 +10,7 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ### 2026-12-03
 
+- **PR #680**: refactor: share one radial size reduction between contiguous and sharded ensembles
 - **PR #678**: refactor: share the Markdown row splitter across provenance tests
 - **PR #676**: refactor: split dbm_stats cluster-geometry and dimension estimators into dimension.rs
 - **PR #674**: test: dedupe the CLI examples on-disk report checks onto one helper
@@ -17,6 +18,7 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 - **PR #670**: refactor: move CLI stack report types into an output submodule
 - **PR #667**: test: dedupe the CLI examples thread-count output checks onto one helper
 - **PR #666**: refactor: move sharded ensemble and discrimination test into dbm_validation/resolve.rs
+- **Issue #679** (closed): Share the M7 radial size reduction between contiguous and sharded ensembles
 - **Issue #677** (closed): Dedupe the Markdown table-row splitter copied between provenance_table and m5_published_trends tests
 - **Issue #673** (closed): Split dbm_stats.rs: move fractal-dimension and cluster-geometry estimators into dbm_stats/dimension.rs
 - **Issue #672** (closed): Share the on-disk report checks across CLI example tests
