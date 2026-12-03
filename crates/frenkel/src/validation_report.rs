@@ -656,7 +656,7 @@ fn m9(out: &mut Vec<Check>) -> Result<(), ReportError> {
     out.push(Check {
         id: "m9.frequency_code_ratio",
         milestone: "M9",
-        clause: "the lifetime ratio t(f) / t(f0) the code gives for the frequency term equals McPherson 2023, Eq. (20)'s exponential, coded independently (worst relative difference over 6 to 12 MV/cm and 1 kHz to 1 GHz); an implementation check, the exponent n is calibrated at second hand",
+        clause: "the lifetime ratio t(f) / t(f0) the code gives for the frequency term equals McPherson 2023, Eq. (20)'s exponential, coded independently (worst relative difference over 6 to 12 MV/cm and 1 kHz to 1 GHz); an implementation check, the exponent n = 0.01 is chosen in McPherson 2023 to match Arabi et al. 2022 [read] (28 nm FDSOI NMOS f^0.3)",
         observed: pulsed::code_ratio_error().map_err(pe("M9 code ratio"))?,
         reference: 0.0,
         tolerance: pulsed::CODE_RATIO_TOL,

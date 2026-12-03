@@ -232,14 +232,22 @@ provenance row when it first gets a value.**
   Wiesmann, *Phys. Rev. Lett.* 52, 1033 (1984). **[abstract]** (see below).
   The formula itself is **[unchecked]**: it is not derived in this note and the
   paper's equations were not seen.
-- **Optional threshold and finite channel conductivity.** Wiesmann and Zeller,
-  *J. Appl. Phys.* 60, 1770 (1986). **[abstract]** for the existence of a
-  breakdown voltage and a region of stable prebreakdown structures. The issue
-  attributes a finite channel conductivity to this paper as well; the abstract
-  seen does not confirm that. That part is **[unchecked]**. Neither paper's
-  equations are used here; the model forms above are the usual statement of
-  DBM, **[unchecked]** until they are re-derived and checked against the paper,
-  which the implementation issue does before it uses them.
+- **Optional threshold and internal channel drop.** Wiesmann and Zeller,
+  *J. Appl. Phys.* 60, 1770–1773 (1986), doi:10.1063/1.337219. **[read]**
+  (all 4 article pages, Figs. 1 to 5). Section II (p. 1771) generalizes the
+  NPW square-lattice bond model (`η = 1`, with diagonal bonds allowed to reduce
+  the 45° Manhattan-metric artifact) in two ways: (1) a critical field `F_c`
+  such that growth probability is proportional to local field `F_loc` if
+  `F_loc ≥ F_c` and zero if `F_loc < F_c`; and (2) a constant internal "hold
+  field" `F_s` along the grown tree so a node at path length `s` from the
+  electrode is held at Dirichlet potential `V_0 + F_s s` (section III, p. 1773,
+  interprets `F_c` and `F_s` via an S-shaped negative differential resistance
+  characteristic above critical current density `j_c`). The paper does **not**
+  use an ohmic finite channel conductivity `σ_ch`, gives no SI material
+  numbers (`F_c` and `F_s` are dimensionless ratios to the initial tip field:
+  `F_s = (5/6) F_c` in Fig. 3, `F_s = F_c` in Fig. 4, `F_c = 0.5, F_s = 0` in
+  Fig. 5 on `30a`/`40a` 2-D and `20a`/`50a` 3-D needle-plate grids), and works
+  on lattice points and bonds rather than cell-centred volumes.
 - **Bond-counting weight (one weight per grown-free face).** Screened in
   #192 (`crates/frenkel/examples/m7_dbm_screen.rs`, report section 3.2) and
   not adopted. No read source states this form for DBM: **[unchecked]**. A
@@ -360,9 +368,12 @@ provenance row when it first gets a value.**
     re-read). A budget stops the run at the start of a step, after its
     solve, when `|Q_origin|` or `W` reaches it; the state after the last
     permitted cell is not solved. Budgets and charges are refused in finite
-    mode, where the terminal flux is a current. No paper source was read for
-    any of these (Wiesmann and Zeller 1986 stays **[abstract]**; Pietronero
-    and Wiesmann 1984 and the Kupershtokh streamer models **[unchecked]**).
+    mode, where the terminal flux is a current. Wiesmann and Zeller (1986) is
+    now **[read]** (#683) and defines neither terminal charge/energy budgets
+    nor an ohmic `σ_ch` stencil (it prescribes a Dirichlet path-length drop
+    `V_0 + F_s s` on a bond lattice, so it also leaves #187's cell-centre vs
+    cell-face stencil convention open); Pietronero and Wiesmann (1984) and the
+    Kupershtokh streamer models stay **[unchecked]**.
 
 Rejected: building an anisotropic or time-dependent growth law (a rate per
 cell) now. The roadmap needs the published model first, and a rate law is
@@ -370,18 +381,18 @@ a second model family that M2's kinetics interface may already cover.
 
 ### Citation verification
 
-Checked on 2026-11-05 through a web search that returned bibliographic
-records and abstracts only. Neither full text was read.
+Checked on 2026-11-05 (bibliographic records and abstracts) and updated in
+#683 when the full text of Wiesmann and Zeller (1986) was read from the fleet
+paper library.
 
 | Citation | Mark | What was checked |
 |---|---|---|
 | L. Niemeyer, L. Pietronero, H. J. Wiesmann, "Fractal dimension of dielectric breakdown," *Phys. Rev. Lett.* 52, 1033 (1984) | **[abstract]** | Journal, volume, first page, year, DOI 10.1103/physrevlett.52.1033 and abstract (simplest nontrivial stochastic breakdown model gives fractal patterns). The issue's "about 1.7" for η = 1 comes from a later comment, not the paper. |
-| H. J. Wiesmann, H. R. Zeller, "A fractal model of dielectric breakdown and prebreakdown in solid dielectrics," *J. Appl. Phys.* 60, 1770 (1986) | **[abstract]** | Journal, volume, first page, year, DOI 10.1063/1.337219 and abstract (breakdown voltage; stable prebreakdown structures). Finite channel conductivity: **[unchecked]**. |
+| H. J. Wiesmann, H. R. Zeller, "A fractal model of dielectric breakdown and prebreakdown in solid dielectrics," *J. Appl. Phys.* 60, 1770–1773 (1986) | **[read]** | Full text, DOI 10.1063/1.337219, sections I–III (pp. 1770–1773) and Figs. 1–5. Confirms the threshold rule (`P ∝ F_loc` for `F_loc ≥ F_c`, `0` for `F_loc < F_c`, at `η = 1`). Shows the internal drop is a constant hold field `F_s` (`V = V_0 + F_s s` along path length `s`), **not** an ohmic finite channel conductivity `σ_ch`; dimensionless inputs only. |
 
-Both are marked, not **[read]**, because no full text was available in this
-session. A second search on 2026-11-07 (#187) again found only records,
-abstracts and citing papers; the marks are unchanged. The Kupershtokh
-streamer models stay **[unchecked]**. Per `CONTRIBUTING.md`, the implementation issue upgrades the mark
+Niemeyer, Pietronero and Wiesmann (1984) stays **[abstract]** here, and
+Pietronero and Wiesmann (1984) (`doi:10.1007/BF01012949`) and the Kupershtokh
+streamer models stay **[unchecked]**. Per `CONTRIBUTING.md`, an implementation issue upgrades a mark
 before it uses a number from either paper, and takes no equation from an
 **[abstract]** source. They are **not** added to the roadmap's reading list
 (which is for verified citations), and the "about 1.7" target in M7's done-when

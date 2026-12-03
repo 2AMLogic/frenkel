@@ -15,17 +15,23 @@
 //! Lett. 98, 253504 (2011) (their Eq. 1).
 //!
 //! **Typeset check of Eq. (3): done, no difference.** The form of `alpha` was
-//! first reconstructed from a text extraction. It was then compared term by
-//! term with the typeset equation in the open repository copy of the paper
-//! (CONICET Digital, hdl:11336/35508, 8 pages): Eq. (3) reads
+//! first reconstructed from a text extraction, compared with the open
+//! repository copy (CONICET Digital, hdl:11336/35508), and re-checked against
+//! the publisher PDF (`J. Appl. Phys.` 115, 224101 (2014), pp. 224101-1 to -7,
+//! **\[read\]**): Eq. (3) (p. 224101-5) reads
 //! `dI_BD/dt = (q V / (k_B T)) (f1 / t_ox^2) D I_BD`, with `f1 = n_e lambda_e
-//! sigma_e` and `D = D0 exp(-E_act / (k_B T))` in the text after Eq. (6). The
-//! prefactor, the `1 / t_ox^2` and the `q V / (k_B T)` factor agree with
-//! [`GrowthLaw::alpha`]. The paper's Table I lists only permittivity, thermal
-//! conductivity, melting temperature, substrate and gate; the fit parameters
-//! are in its text (`E_act` 0.3 to 0.7 eV, `D` of the order of `1e-13 cm^2/s`
-//! at 1000 K, `f1` = 1, `f2` = 0.5 or 0.25), as quoted below, and no value of
-//! `D0`, `E_a`, `f1` or `f2` is shipped as a default.
+//! sigma_e` and `D = D0 exp(-E_act / (k_B T))` in the text after Eq. (6)
+//! (p. 224101-6). The prefactor, the `1 / t_ox^2` and the `q V / (k_B T)`
+//! factor agree with [`GrowthLaw::alpha`]. Table I (p. 224101-6) lists only
+//! permittivity (`~10, 7, ~20, 3.9`), thermal conductivity (`30, ~30, 1.1,
+//! 1.4 W/(m K)`), melting temperature (`2300, 2100, 3000, 1900 K`), substrate
+//! and gate for `Al2O3 (9 nm, +5..+6 V)`, `Si3N4 (9 nm, +4.2..+4.7 V)`,
+//! `HfO2 (10 nm, +3..+4 V)` on `n`-InGaAs (`1.1e-4 cm^2`, `300 K` CVS,
+//! `dI_BD/dt` over `1 nA..10 uA`, Fig. 4) and `SiO2` (`2 nm` `SiOxNy`
+//! baseline, `2..4.5 V`); the fit parameters are in the text on p. 224101-6
+//! (`E_act` 0.3 to 0.7 eV, `D` of the order of `1e-13 cm^2/s` at 1000 K,
+//! `f1` = 1, `f2` = 0.5 or 0.25; invalid above `1000–2000 K` local melting),
+//! and no value of `D0`, `E_a`, `f1` or `f2` is shipped as a default.
 //!
 //! # What is here
 //!

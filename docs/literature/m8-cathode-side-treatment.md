@@ -59,10 +59,12 @@ was also read; it has the same content.
    and abstract only: [abstract].
 3. Fetch of the two Padovani PDFs: returned as binary; text extracted locally
    (throwaway `uvx --from pypdf` environment). Read.
-4. Not read as full text (so not cited as a treatment): the Vienna thesis
-   page, the UCL IIRW and Al2O3 manuscripts, McPherson 2003, Bersuker 2001,
-   Degraeve 2000 and Ghetti 2004 (cited inside Padovani2023). These stay
-   [abstract] or [unchecked].
+4. Not read as full text in #501 (so not cited there as a treatment): the
+   Vienna thesis page, the UCL IIRW and Al2O3 manuscripts, Bersuker 2001,
+   Degraeve 2000 and Ghetti 2004 (cited inside Padovani2023) stay [abstract] or
+   [unchecked]. McPherson et al. 2003 (`doi:10.1063/1.1565180`) was later
+   **[read]** in #683: its Eq. (1) (`ΔH = ΔH_0* − p_0 [(2 + k)/3] E`, p. 2121)
+   is the same local-field thermochemical enthalpy with no carrier-energy gate.
 
 Search terms: "bond breaking rate tunnelling electron energy anode cathode
 defect generation graded high-k stack"; "Degraeve Kaczer Groeseneken reliability

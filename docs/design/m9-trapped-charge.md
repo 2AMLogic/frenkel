@@ -28,14 +28,17 @@ stated in section 2.4) and **[assumed]** (a modelling choice with no source).
 | `docs/design/m3-fields.md` (this repo) | in-tree | The solve `−div(ε0 ε_r grad φ) = ρ`, its per-tet `ρ`, upstream gap 3, and the 1-D stack with interface sheet charge |
 | `docs/design/m10-events.md` (this repo), #238 / #243 | in-tree | The binned selection and the conditions it needs |
 | `docs/design/m2-kinetics.md` (this repo) | in-tree | The four rate laws and `n = 44` (Wu et al. 2002, [read] there) and `ε_r = 3.9` as used in section 2.1 there |
+| E. Y. Wu and J. Suñé, "Power-law voltage acceleration: a key element for ultra-thin gate oxide reliability," *Microelectron. Reliab.* 45, 1809–1834 (2005), doi:10.1016/j.microrel.2005.04.004 (= ref. [39] of Vecchi et al. 2024) | **[read]** (#683) | Full text read to inspect the candidate 2.67 nm SiO2 dataset: Fig. 10 (p. 1817) plots `T_BD` at 63 % (`T_63`, ~40 to hundreds of samples per point) against `V_G` (`3.2` to `5.4 V`, `T_63 ≈ 10¹` to `10⁷ s`) for `p+`-poly/SiO2/`n`-Si capacitors (`T_OX = 2.67 nm`, `140 °C`, substrate accumulation `+V_G`) across four areas (`1.0 × 10⁻⁸`, `2.5 × 10⁻⁷`, `1.0 × 10⁻⁴`, `1.0 × 10⁻² cm²`; Fig. 15 on p. 1820 spans `30` to `200 °C` and `3.4` to `5.8 V`). Over the entire measured range down to `3.2 V`, `T_63` follows a single power law `V_G^(−n)` (`n ≈ 44`) with parallel area-scaling lines and **no** bend toward `1/E`; the `3 V` line in Fig. 10 is an extrapolation marker, and no numerical table is printed |
 
-Candidate dataset (named, **not usable yet**): the 2.67 nm SiO2 TDDB
-measurements, 3 to 6 V, that Vecchi et al. compare with and attribute to their
-ref. [39]. They become a candidate reference only if the original paper is
-obtained and read. They are **not** to be digitised from Vecchi's figure, which
-is a published secondary presentation next to simulated curves. Nothing here
-adopts a dataset, so `docs/data-provenance.md` does not change; a dataset
-adopted later gets its row in its own PR.
+Candidate dataset (read in #683, **graphical only**): the 2.67 nm SiO2 TDDB
+measurements of Wu and Suñé (2005), Fig. 10 (p. 1817; Vecchi et al.'s ref.
+[39]). Because the paper prints plots only (no tabulated `T_63` or raw times)
+and shows pure `V_G^(−n)` scaling with no bend across the measured `3.2` to
+`5.4 V` window, it does not test a low-voltage bend below `3 V` without an
+extrapolation assumption. Nothing here adopts or digitises the dataset, so
+`docs/data-provenance.md` gets no dataset row; if a later issue digitises Fig.
+10 from Wu and Suñé (2005) directly (never from Vecchi's secondary figure), it
+adds its own row then.
 
 ## 1. Representation: trapped charge as a source term
 
@@ -346,12 +349,14 @@ adopted.**
 
 Reasons:
 
-1. **There is no measured reference to test against.** The only dataset named,
-   the 2.67 nm SiO2 TDDB data of Vecchi et al.'s ref. [39], is not usable until
-   that original paper is obtained and read, and may not be digitised from
-   Vecchi's figure. Every other quantitative statement in Vecchi et al. is the
-   output of a commercial device simulator and cannot be reference data. A
-   clause whose test is against measured data cannot be written honestly today.
+1. **The read candidate dataset shows no bend inside its measured window, and
+   prints no table.** Wu and Suñé 2005 (Vecchi et al.'s ref. [39], **[read]**
+   in #683, Fig. 10, p. 1817) measures `2.67 nm` `p+`-poly/SiO2/`n`-Si
+   capacitors at `140 °C` over `V_G ≈ 3.2` to `5.4 V` (`10⁻⁸` to `10⁻² cm²`),
+   where `T_63` follows a single `V_G^(−n)` power law (`n ≈ 44`) with no
+   low-voltage bend toward `1/E` (its `3 V` line is an extrapolation, and no
+   numbers are tabulated). Every other quantitative statement in Vecchi et al.
+   is the output of a commercial device simulator and cannot be reference data.
 2. **The result is a null for one law and rests on an assumed sheet density
    for the others.** For the thermochemical E law the feedback leaves the
    acceleration unchanged (section 2.3, with the caveat of 2.6). For the
@@ -373,13 +378,15 @@ below are met):
 > statistical error for the power-law and 1/E laws, and is unchanged to within
 > the same error for the thermochemical E law (an analytic check, no data).
 > **Done when** that holds, bit-identical on 1, 2 and 8 threads, **and**
-> the low-voltage `t_BD` of a read measured dataset (candidate: the 2.67 nm
-> SiO2 TDDB data of Vecchi et al.'s ref. [39], once that paper is obtained and
-> read, with a `docs/data-provenance.md` row in its own PR) is reproduced by
+> the low-voltage `t_BD` of a read measured dataset extending into the bending
+> regime (Wu and Suñé 2005 Fig. 10, [read] in #683, covers `3.2` to `5.4 V` as
+> plots only with no bend; any dataset adopted gets a `docs/data-provenance.md`
+> row in its own PR) is reproduced by
 > the model with `σ_t` as the only free parameter, reported as a fit, not a
 > prediction.
 
-Gates before any of it is built: (1) the dataset paper obtained and read;
+Gates before any of it is built: (1) a read measured dataset that covers the
+low-voltage regime being tested;
 (2) a reusable factorization upstream (M3 gap 3) or a written decision on
 a lagged or analytic-kernel field (section 3); (3) a written decision on the
 charge state and capture assumptions (section 1.3), since they are

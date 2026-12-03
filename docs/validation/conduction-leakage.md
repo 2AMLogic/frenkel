@@ -9,12 +9,21 @@ Status: issue #360, **partly met**. Code: `StackIv::read_resistance`
 The acceptance lines that compare simulated `J(V, T)` with a **read measured
 curve** (SiO2 at two thicknesses, one deposited high-k film, four decades of
 current; SILC against a stated stress; area and perimeter terms) are **not
-met**. No source with a measured thin-film I–V curve could be fetched in this
-session: Schuegraf and Hu 1994 and Lenzlinger and Snow 1969 are on the
-paywalled list of #289, and an open-access search returned abstracts, not
-curves. Per the issue's own fallback, nothing is substituted with synthetic
-data or simulator output. The lines stay open and the sources stay on #289.
-The residual table that would go here is therefore empty by design.
+met**. M. Lenzlinger and E. H. Snow, *J. Appl. Phys.* 40, 278–283 (1969),
+doi:10.1063/1.1657043, has now been **[read]** (#683): it confirms the
+solid-state FN prefactor and exponent (`docs/design/m4-conduction.md` §2.1) and
+finds pure area proportionality over a `10:1` `A/P` span at `E = 7.4 MV/cm`
+(Fig. 3, p. 280), with slope-fitted `m*/m = 0.42` (Si, `Φ = 3.25 eV`), `0.39`
+(Al, `3.2 eV`) and `0.48` (Mg, `2.4 eV`) over `E ≈ 4.5` to `10 MV/cm` and
+`J = 10⁻¹⁰` to `10⁻⁵ A/cm²` (Figs. 5–6, p. 281, absolute `J` `5` to `10×` low
+after a ~`10×` initial trapping drift; `80` to `420 K` temperature fits require
+`m*/m = 0.96` and `0.94`, Figs. 7–8). However, its oxides are `64` to `500 nm`
+thick (`45` to `100 V` at `100 nm`, pure high-field FN, no direct tunnelling),
+so it does not supply the low-bias thin-film SiO2 curves, the deposited high-k
+curve, or the SILC curve that #360 requires. Per the issue's fallback, nothing
+is substituted with synthetic data or simulator output; the thin-film SiO2 and
+high-k I–V requests stay on #289, and the residual table here stays empty by
+design.
 
 ## What was built: `R_read` for intact, stressed and broken-down films
 

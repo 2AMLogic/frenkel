@@ -4,48 +4,84 @@ Status: written for issue #343 (M2 and M11 clause (c), `docs/roadmap.md`).
 Citation marks follow `CONTRIBUTING.md`. Searched 2026-11-10; the search was
 bounded (web search plus fetching the candidates), not exhaustive.
 
-**Result: stop rule reached. No source with measured breakdown times could be
-read, so no preset, validation table or provenance row is added.** `LAMBDA_REF`
-stays `assumed` and `SampleResult::time_calibrated` stays false. Of the issue's
-"Done when" (two independent read datasets spanning three decades of time), 0
-of 2 datasets are met. No time is reconstructed from a β row and none is
-invented.
+**Result: stop rule still holds after reading Gasparri et al. 2021 and Wu and
+Suñé 2005 (#683). Neither paper supplies a tabulated ultra-thin (1.5 to 3 nm)
+dataset with sample size and Weibull slope, and neither reaches sub-millisecond
+breakdown on a 1.5 to 3 nm oxide.** `LAMBDA_REF` stays `assumed` and
+`SampleResult::time_calibrated` stays false. Of the issue's "Done when" (two
+independent read datasets spanning three decades of time), 0 of 2 datasets are
+met. No time is reconstructed from a β row and none is invented.
 
 ## Sources checked
 
 | Source | Mark | What it offers | Reuse terms | Verdict |
 |---|---|---|---|---|
-| Gasparri, Bernardoni, Del Croce and Baschirotto, "Ultra-thin oxide breakdown for OTP development in power technologies", *Elektrotechnik und Informationstechnik* 138(1), 44 (2021), doi:10.1007/s00502-020-00838-1 | [abstract] | Antifuse cell in a 350 nm CMOS power technology; models time to breakdown against voltage and oxide thickness. Closest match to the sub-millisecond intended-breakdown regime | Copyright reserved; the repository PDF is restricted, "request a copy" only (`boa.unimib.it/handle/10281/292316`) | Not read. Listed for #289 |
-| Wu and Suñé, "Power-law voltage acceleration: a key element for ultra-thin gate oxide reliability", *Microelectron. Reliab.* 45, 1809 (2005) | [abstract] | Search snippet: `T_BD` follows a power law in voltage, with a thickness-independent exponent for `T63`; the exponential model overestimates lifetime for thin oxides | Paywalled (ScienceDirect) | Not read. Already on #289 |
-| "Experimental evidence of T_BD power-law for voltage dependence of oxide breakdown" (ResearchGate record 3065006) | [abstract] | Title only | Full text returned HTTP 403 | Not read. Listed for #289 |
-| "Interplay of voltage and temperature acceleration of oxide breakdown for ultra-thin gate oxides" (ResearchGate record 222403210) | [unchecked] | Title only, from a search record | Not fetched | Listed for #289 |
+| Gasparri, Bernardoni, Del Croce and Baschirotto, "Ultra-thin oxide breakdown for OTP development in power technologies", *Elektrotechnik und Informationstechnik* 138(1), 44–47 (2021), doi:10.1007/s00502-020-00838-1 | [read] (#683) | Despite the title, studies **only `t_ox = 7.7 nm`** (`A = 9.2 µm²`, 350 nm CMOS OTP, S/D shorted, gate pulses `V_G = 13` to `16 V`, `E_ox ≈ 16.9` to `20.8 MV/cm`; §1 p. 44, §4 p. 46). Single 13 V trace: `I ≈ 50 µA`, `T_BD = 30 ms` (Fig. 3, pp. 45–46). FN fit Eq. (7): `A = 3.5 × 10⁻³ A/V²`, `B = 3.8 × 10¹⁰ V/m` (Fig. 4 left). `T_BD` fits Eq. (8) over `13` to `16 V` (`~10⁻⁴` to `10⁰ s`, Fig. 4 right): E model `1.2e11 s`, `G / t_ox = 2.22 V⁻¹`; 1/E model `2.4e-17 s`, `F · t_ox = 460 V`; power law `K = 2.3e34`, voltage exponent `β = 32` | CC BY 4.0 (stated on p. 46) | Not usable for #343: `t_ox = 7.7 nm` is outside 1.5–3 nm, and no Weibull slope, sample size, percentile definition, temperature or polarity is stated |
+| Wu and Suñé, "Power-law voltage acceleration: a key element for ultra-thin gate oxide reliability", *Microelectron. Reliab.* 45(12), 1809–1834 (2005), doi:10.1016/j.microrel.2005.04.004 | [read] (#683) | Full 26-page review of CVS `T_63` and `Q_63` on 1.0–7.0 nm CMOS SiO2 (`10⁻⁸` to `10⁻² cm²`, `30` to `200 °C`, ~40 to hundreds of samples per `T_63`). Plots `2.67 nm` `p+`-poly/`n`-Si `T_63(V_G)` across four areas at `140 °C` (`3.2–5.4 V`, `10¹–10⁷ s`, Fig. 10 p. 1817) and `30–200 °C` (`3.4–5.8 V`, down to `~0.1–1 s`, Figs. 15–16 p. 1820); `β = (T_INT + T_OX) / a_0` with `a_0 = 1.83 nm, T_INT = 0.37 nm` (Eq. (4), Fig. 3 p. 1813); `n ≈ 44` across 1.2–5.0 nm (Figs. 11–13); polarity unified via anode `E_MAX` (`N_Poly = 10²⁰ cm⁻³`, `λ = 1.5 nm`, Eqs. (8)–(13), Fig. 22); `f(E_MAX) ∝ E_MAX^38` saturating above an `E_MAX ≈ 5–6 eV` direct-excitation threshold (Fig. 25 p. 1827) | All rights reserved (Elsevier) | Plots only (no numerical tables of `T_63` or raw per-device times), and shortest times are `~0.1–1 s` (no sub-ms regime). Answers the high-voltage power-law limit and area/polarity questions below |
+| E. Y. Wu et al., "Experimental evidence of `T_BD` power-law for voltage dependence of oxide breakdown in ultra-thin gate oxide", *IEEE Trans. Electron Devices* 49, 2244–2253 (2002), doi:10.1109/TED.2002.805603 (was ResearchGate record 3065006) | [unchecked] | Bibliographic details identified from Wu and Suñé 2005 ref. [49]; PDF is now in `~/share/papers/` (`10.1109_TED.2002.805603.pdf`), outside #683's eleven-paper scope | Closed journal | To be checked when #343 resumes |
+| E. Y. Wu et al., "Interplay of voltage and temperature acceleration of oxide breakdown for ultra-thin oxides", *Solid-State Electron.* 46(11), 1787–1798 (2002), doi:10.1016/S0038-1101(02)00151-X (was ResearchGate record 222403210) | [unchecked] | Bibliographic details identified from Wu and Suñé 2005 ref. [67] | Closed journal | Not in `~/share/papers/`; listed on #289 |
 | "Time dependent breakdown of ultrathin gate oxide" (ResearchGate record 3064069) | [unchecked] | Title only | Not fetched | Listed for #289 |
 | Patents US 7982285, US 7323761 (antifuse with heating element) | [abstract] | Search snippet says time to breakdown and breakdown voltage are plotted for 7.3, 4.1 and 2.8 nm oxides, with a 4.7 V programming voltage | Patent text; figure data not extracted | Not taken: a patent figure is not a citable dataset, and nothing was read |
 | Sources already rejected in `tddb-time-datasets.md` (Nicollian2007, Qian2024, Costa2006, O Driscoll 2004, Pompl and Röhner 2005, Nelson) | as there | No usable times | as there | Not repeated here |
 
 Two further searches (antifuse programming time against voltage; open
 thesis or arXiv with `t63` against gate voltage at about 2 nm) found no open
-source with a table or digitizable figure of times at millisecond or shorter
-pulse widths.
+source with a table of times at millisecond or shorter pulse widths.
 
 ## Answers to the acceptance criteria
 
-- **Time at sub-millisecond pulse widths** (criterion 2): searched, none
-  found that could be read. Sources tried are the rows above.
+- **Time at sub-millisecond pulse widths** (criterion 2): Gasparri et al. 2021
+  ([read]) reaches `~10⁻⁴ s` at `16 V` only on a `7.7 nm` oxide (outside
+  1.5–3 nm, without `β`, `n` or `T`), and Wu and Suñé 2005 ([read]) stops near
+  `0.1` to `1 s`. No 1.5 to 3 nm sub-millisecond dataset has been read yet
+  (candidate: O. Gasparri, PhD thesis, Univ. Milano-Bicocca, 2022,
+  `hdl:10281/349760`, §3.3.2 on `2.2 nm` oxide, listed on #289).
 - **Does the power law hold at sub-millisecond voltages** (criterion 5):
-  unanswered. Only the abstract-level claim of Wu and Suñé 2005 (power law
-  preferred for thin oxides) was seen, and no failure at high voltage was
-  seen in any source. The existing `VALIDITY` (1.9 V to 6.0 V, Wu 2002) is
-  unchanged.
-- **Area and polarity transferability** (criterion 7): nothing to report from
-  the sources. Wu 2002 Fig. 6 puts both polarities on one line (see
-  `crates/frenkel/src/kinetics/power_law.rs`), which says nothing about area.
+  **partially answered by Wu and Suñé 2005 (§7.2, Fig. 25, p. 1827, [read]).**
+  In their model `T_BD = q T_OX N_BD / (J(V_G, T_OX) f(E_MAX))` (Eq. (15), p.
+  1828), `f(E_MAX) ∝ E_MAX^38` holds only in the sub-threshold regime below an
+  **`E_MAX ≈ 5–6 eV` threshold** (direct electronic excitation of Si–H bonds),
+  above which `f(E_MAX)` saturates to an energy-independent plateau (Fig. 25
+  inset); above `5–6 eV` only the tunnelling-current factor `J(V_G, T_OX)`
+  continues to accelerate `T_BD`, so the `n ≈ 44` `T_BD` power law cannot be
+  extrapolated unchanged above `E_MAX ≈ 5–6 eV`. Below `5.8 V` on `2.67 nm`
+  (down to `~0.1–1 s`, Fig. 16 p. 1820), the transition from direct tunnelling
+  (`V_G < 4.6 V`) to FN (`V_G > 4.6 V`) stays smooth. The existing `VALIDITY`
+  (`1.9` to `6.0 V`, Wu 2002) is unchanged.
+- **Area and polarity transferability** (criterion 7): **answered by Wu and
+  Suñé 2005 (§3, §6, [read]).**
+  - *Area:* `T_63` scales across eight decades (`10⁻⁸` to `10⁻² cm²`) by
+    Poisson weakest-link scaling `T_BD(A_1) = T_BD(A_2) (A_2 / A_1)^(1 / β)`
+    (Eq. (3), p. 1810; Fig. 10(b), p. 1817), with `β = (T_INT + T_OX) / a_0`
+    (`a_0 = 1.83 nm, T_INT = 0.37 nm`, Eq. (4), Fig. 3) independent of voltage
+    and temperature up to `200 °C` (Fig. 4, p. 1813), provided test areas stay
+    small enough to avoid series-resistance voltage drop (§2, p. 1812).
+  - *Polarity and gate doping:* at equal `|V_G|`, `Q_BD` in `n+`-poly NFET
+    inversion exceeds NFET accumulation and `p+`-poly PFET accumulation by
+    about `20×`, while `T_BD` crosses over with thickness because DT and FN
+    currents differ differently between inversion and accumulation (§6, Figs.
+    18–20, pp. 1822–1823). Replacing `|V_G|` by the maximum electron energy at
+    the anode relative to the lowest empty anode band (`E_MAX = V_G` in
+    accumulation into a `p`-type anode where valence-band states are empty;
+    `E_MAX = V_G − V_Poly` in NFET inversion into an `n+`-poly anode, Eqs.
+    (8)–(13), `N_Poly = 10²⁰ cm⁻³`, dispersive `λ = 1.5 nm`) collapses NFET
+    inversion, NFET accumulation and PFET accumulation from `1.9` to `7.0 nm`
+    onto one `Q_BD(E_MAX)` curve at `140 °C` (Fig. 22, p. 1824). Thus `λ_ref`
+    in a `|V_G|`-only power law is **not** transferable between `n`-type and
+    `p`-type anodes without the `~1 eV` anode-band offset and poly-depletion
+    shift.
 
 ## Next steps
 
-1. A person with access requests Gasparri 2021 (link above), and collects the
-   Wu and Suñé 2005 paper and the two ResearchGate-listed papers. Add them to
-   #289.
+1. Collect the remaining missing sources on #289: O. Gasparri, PhD thesis,
+   Univ. Milano-Bicocca (2022), `hdl:10281/349760` (`2.2 nm` µs–ms section
+   3.3.2); R.-P. Vollertsen and E. Y. Wu, *Microelectron. Reliab.* 44, 909
+   (2004), `doi:10.1016/j.microrel.2004.01.015` (`t_63` of `1.6–10 nm` gate
+   oxides); E. Y. Wu et al., *Solid-State Electron.* 46, 1787 (2002),
+   `doi:10.1016/S0038-1101(02)00151-X`; and S. Lombardo, J. H. Stathis and
+   B. P. Linder, *Phys. Rev. Lett.* 90, 167601 (2003),
+   `doi:10.1103/PhysRevLett.90.167601` (fast breakdown transients). Also check
+   `10.1109/TED.2002.805603` (already in `~/share/papers/`).
 2. If any tabulates `t63`, β, area, polarity and sample size, add a
    `docs/data-provenance.md` row per dataset, fit `λ_ref` to one by the method
    in `docs/design/m11-calibration.md`, and check the second out of sample.

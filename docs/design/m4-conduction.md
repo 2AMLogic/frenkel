@@ -103,9 +103,23 @@ interface and the barrier is trapezoidal (section 2.2). Thin films
 | `ħ`, `q`, `m0` | constants | CODATA 2022, from `lindhard::constants` through the M0 constants module (`m0-constants.md`) |
 
 Source: Fowler and Nordheim, Proc. R. Soc. A 119, 173 (1928); [unchecked]
-(added here). The form above is the usual statement of that result for a
-solid-state barrier, e.g. in Lenzlinger and Snow, J. Appl. Phys. 40, 278
-(1969); [unchecked] (added here).
+(added here). The solid-state form is checked against M. Lenzlinger and E. H.
+Snow, *J. Appl. Phys.* 40(1), 278–283 (1969), doi:10.1063/1.1657043; **[read]**
+(#683). On pp. 279–280 (Theory section, unnumbered equations), Lenzlinger and
+Snow write `J = (q³ E² m / (8 π h Φ m*)) [1 / t²(y)] [π c k T / sin(π c k T)]
+exp{−[4 (2 m*)^(1/2) Φ^(3/2) / (3 ħ q E)] v(y)}` with
+`c = 2 (2 m* Φ)^(1/2) t(y) / (ħ q E)` and image-force variable
+`y = (1 / Φ) (q³ E / (4 π ε_r ε0))^(1/2)` (using low-frequency `ε_r = 3.9`).
+Setting `t(y) = v(y) = 1`, `T → 0` and `h = 2 π ħ` gives `A` (including the
+`m0 / m_ox` factor) and `B` above term for term. On dry-O2 thermal SiO2 (`64`
+to `500 nm`, nominal `100 nm`, `E ≈ 4.5` to `10 MV/cm`, `J = 10⁻¹⁰` to
+`10⁻⁵ A/cm²` at room temperature after a `2 h` pre-conditioning drift of
+about one decade, pp. 280–281, Figs. 3–6), `I` scales strictly with electrode
+area over a `10:1` `A/P` variation at `7.4 MV/cm` (no perimeter component,
+Fig. 3), FN slopes yield `m*/m = 0.42` (Si, `Φ = 3.25 eV`), `0.39` (Al,
+`3.2 eV`) and `0.48` (Mg, `2.4 eV`), absolute currents sit `5` to `10×` below
+the theoretical curve, and `80` to `420 K` temperature data (Figs. 7–8 at
+`6.9` and `6.1 MV/cm`) require `m*/m = 0.96` (Si) and `0.94` (Al).
 
 Checked in #37, [re-derived]: `B` follows from the WKB
 exponent `2 ∫ κ ds` over the triangular barrier `U = φ_B − qFs`, with `s` the

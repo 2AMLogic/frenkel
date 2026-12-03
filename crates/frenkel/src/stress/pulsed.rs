@@ -52,11 +52,14 @@ pub const MCPHERSON2023_P0: Parameter = Parameter::new(
 /// law's `exp(p0 L E / kT)` at the scaled field,
 /// `p_eff (1 − s) = p0 ε_r(f0) (1 − (f0/f)^n) / 3`.
 ///
-/// The parameters are `n = 0.01` (calibrated to Arabi 2022, **\[secondhand\]**,
-/// the only data the paper compares with), `ε_r(f0) = 4` (Table I) and
-/// `f0 = 1 kHz` (read from Fig. 19). Because `n` is calibrated to that
-/// data, a comparison with Fig. 19 checks the implementation, not the
-/// physics.
+/// The parameters are `n = 0.01` (chosen by McPherson 2023 to match the
+/// cumulative on-time `T_BD ∝ f^0.3` NMOS data of M. Arabi et al., IRPS 2022,
+/// paper P25, doi:10.1109/IRPS48227.2022.9764503, **\[read\]**, the only data
+/// McPherson 2023 compares with; Arabi et al. measure 28 nm FDSOI NMOS/PMOS
+/// from 1 kHz to 1 GHz at 125 °C and 2.6–3.2 V and do not state `n = 0.01` or
+/// Eq. (16) themselves), `ε_r(f0) = 4` (Table I) and `f0 = 1 kHz` (read from
+/// Fig. 19). Because `n` is calibrated to that data, a comparison with Fig. 19
+/// checks the implementation, not the physics.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FrequencyTerm {
     eps_r: Parameter,

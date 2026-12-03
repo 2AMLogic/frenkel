@@ -12,8 +12,14 @@
 //!   \[unchecked\].
 //! - E. Y. Wu and J. Suñé, Microelectron. Reliab. 45, 1809 (2005),
 //!   doi:10.1016/j.microrel.2005.04.004, the paper the design note names.
-//!   **\[unchecked\]**: closed access, abstract elided by the publisher in
-//!   every index tried (2026-11-06). No equation or number here comes from it.
+//!   **\[read\]**: sections 3 to 8 (pp. 1812–1829), Eqs. (4) to (15), Figs. 3,
+//!   4, 10 to 17, 22 and 25. Confirms `T_BD ∝ V_G^(−n)` with `γ(V) = n / V` and
+//!   `n ≈ 44` (`43.4, 44.0, 42.9, 41.6 ± 3` in Fig. 12 for 1.67 and 2.45 nm
+//!   NFET inversion; `n = 44` line in Fig. 13 across 1.2 to 5.0 nm NFET and
+//!   1.6 to 5.0 nm PFET at 140 °C), `n` constant within ~10 % across `T_OX` to
+//!   first order (Fig. 11, p. 1817), and non-Arrhenius temperature dependence
+//!   (Figs. 14 to 17, 30 to 200 °C) with no single `E_a` quoted. Stored
+//!   constants stay keyed to [`WU2002`], where they were first read.
 //!
 //! # The law
 //!

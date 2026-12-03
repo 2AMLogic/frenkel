@@ -4,13 +4,17 @@
 //!
 //! Design: `docs/design/m2-kinetics.md`, section 5. Kinetic Monte Carlo of
 //! the Gillespie family (D. T. Gillespie, J. Comput. Phys. 22, 403 (1976),
-//! doi:10.1016/0021-9991(76)90041-3) in the next-reaction form (M. A. Gibson
-//! and J. Bruck, J. Phys. Chem. A 104, 1876 (2000), doi:10.1021/jp993732q),
-//! with one counter-addressed unit-exponential variate per cell. Both papers
-//! are **\[unchecked\]**: neither could be opened when this module was
-//! written; the algorithm below is the one stated in the design note, and
-//! the tests check it against textbook order statistics of exponentials
-//! instead of against a number from either paper.
+//! doi:10.1016/0021-9991(76)90041-3, **\[read\]**: section 3 Eq. (17), p. 414,
+//! reaction probability density `P(τ, μ) = a_μ exp(−a τ)` with `a = sum_ν a_ν`;
+//! section 5A Eqs. (27a)–(27b), p. 419, direct method `τ = (1/a) ln(1/r_1)` and
+//! cumulative channel selection; section 5B Eqs. (29a)–(29b), pp. 420–421,
+//! first-reaction method `τ_ν = (1/a_ν) ln(1/r_ν)`, `τ = min_ν τ_ν`, where all
+//! `M` variates are redrawn each step) in the next-reaction form that reuses
+//! one counter-addressed unit-exponential variate per cell across rate updates
+//! (M. A. Gibson and J. Bruck, J. Phys. Chem. A 104, 1876 (2000),
+//! doi:10.1021/jp993732q, **\[unchecked\]**). The algorithm below is the one
+//! stated in the design note, and the tests check it against textbook order
+//! statistics of exponentials instead of against a number from either paper.
 //!
 //! # Variates
 //!

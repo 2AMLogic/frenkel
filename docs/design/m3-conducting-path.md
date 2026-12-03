@@ -128,13 +128,14 @@ ratios enter the fields, and no number enters `docs/data-provenance.md`.
 ### Literature
 
 - H. J. Wiesmann, H. R. Zeller, "A fractal model of dielectric breakdown and
-  prebreakdown in solid dielectrics," *J. Appl. Phys.* 60, 1770 (1986).
-  **[abstract]**: the bibliographic record and abstract were seen (as in
-  `docs/design/m7-growth.md`, "Citation verification"). The roadmap
-  attributes a finite channel conductivity to this paper. The abstract seen
-  does not confirm it, so that attribution stays **[unchecked]**. No equation
-  or number is taken from the paper. The formulation above is the textbook
-  one and does not depend on it.
+  prebreakdown in solid dielectrics," *J. Appl. Phys.* 60, 1770–1773 (1986),
+  doi:10.1063/1.337219. **[read]** (#683): section II (p. 1771) models the
+  voltage drop along the breakdown tree by prescribing a Dirichlet potential
+  `V_0 + F_s s` proportional to path length `s` at constant internal hold field
+  `F_s` (interpreted via an S-shaped NDR characteristic on p. 1773), **not**
+  by solving `−div(σ grad φ) = 0` with a finite channel conductivity `σ_c`.
+  No equation or number is taken from the paper; the ohmic conduction
+  formulation above is the textbook one and does not depend on it.
 - Steady conduction and its interface conditions: **[textbook]**, derived
   above. For a standard treatment of conduction and charge relaxation, see
   H. A. Haus and J. R. Melcher, *Electromagnetic Fields and Energy*

@@ -27,20 +27,26 @@
 //!   candidate only if `E_i >= E_c`. H. J. Wiesmann and H. R. Zeller, "A
 //!   fractal model of dielectric breakdown and prebreakdown in solid
 //!   dielectrics", J. Appl. Phys. 60, 1770 (1986), doi:10.1063/1.337219.
-//!   Citation mark **\[abstract\]** (breakdown voltage, stable prebreakdown
-//!   structures; DOI checked against the Crossref record, full text not
-//!   reachable: the publisher returned HTTP 403 when re-tried for #178);
-//!   attributing a threshold field of this form to the paper is
-//!   **\[unchecked\]**. `E_c` has no default.
+//!   Citation mark **\[read\]** (section II, p. 1771, and Figs. 1 to 5,
+//!   pp. 1771–1773): on a square bond lattice with diagonal bonds allowed and
+//!   `eta = 1`, growth probability is proportional to local field `F_loc` if
+//!   `F_loc >= F_c` and zero if `F_loc < F_c` (`F_c` dimensionless in units
+//!   of the initial tip field, e.g. `0.5` in Fig. 5; no SI material constant
+//!   is given). `E_c` has no default.
 //! - **Channel conductivity** ([`Channel`]). In the ideal limit the grown
 //!   path is an equipotential at the origin's voltage. With a finite channel
 //!   conductivity `sigma_ch` against a dielectric conductivity `sigma_d` the
-//!   path is a resistive conductor and the potential falls along it. That
-//!   Wiesmann and Zeller (1986) treat a finite channel conductivity is
-//!   **\[unchecked\]** (the abstract does not say so), as is the same claim
-//!   for L. Pietronero and H. J. Wiesmann, J. Stat. Phys. 36, 909 (1984)
-//!   and for the stochastic streamer-growth models of A. L. Kupershtokh and
-//!   co-workers, none of which was read. The lattice form below is
+//!   path is a resistive conductor and the potential falls along it. Wiesmann
+//!   and Zeller (1986) (**\[read\]**, section II, p. 1771, and section III,
+//!   p. 1773) do **not** solve an ohmic finite-conductivity channel: instead
+//!   they prescribe a Dirichlet potential `V_0 + F_s s` along the tree (`s`
+//!   the path length to the electrode, `F_s` a constant internal "hold field"
+//!   interpreted via an S-shaped negative differential resistance above a
+//!   critical current density `j_c`, e.g. `F_s = (5/6) F_c` in Fig. 3 and
+//!   `F_s = F_c` in Fig. 4). Whether L. Pietronero and H. J. Wiesmann,
+//!   J. Stat. Phys. 36, 909 (1984), or the stochastic streamer-growth models
+//!   of A. L. Kupershtokh and co-workers use an ohmic channel conductivity
+//!   stays **\[unchecked\]** (neither was read). The lattice form below is
 //!   frenkel's.
 //!
 //! # Floating conductor (issue #365)
