@@ -8,7 +8,7 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-03T10:08:43Z (snapshot; compare against live labels)_
+_Generated: 2026-12-03T20:23:14Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -43,13 +43,13 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-_None._
+- **#683**: Read the eleven purchased papers into the work that asked for them; list what is still missing
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
-_None._
+- **#684**: docs: record full-text readings and provenance for eleven papers
 
 ## Approved (Awaiting Merge)
 
@@ -65,6 +65,7 @@ Issues carrying `loom:curated`.
 - **#343**: M2/M11: calibrated time to breakdown for ultra-thin SiO2, from low-voltage wear-out to sub-millisecond intended breakdown *(curated)* *(held)*
 - **#360**: M4: pre-breakdown leakage in absolute magnitude at low bias, and resistance at a read bias for intact, stressed and broken films *(curated)* *(held)*
 - **#372**: M2: square-root-of-E and impact-damage rate laws for inter-conductor dielectric breakdown *(curated)* *(held)*
+- **#683**: Read the eleven purchased papers into the work that asked for them; list what is still missing *(curated)*
 
 ## Proposed (Architect / Hermit)
 
@@ -82,11 +83,11 @@ _None._
 | Very important | 0 |
 | Important | 0 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 0 |
+| In Progress (`loom:building`) | 1 |
 | Held, no other bucket | 4 |
-| PRs awaiting review | 0 |
+| PRs awaiting review | 1 |
 | Approved PRs awaiting merge | 0 |
-| Curated | 4 |
+| Curated | 5 |
 | Architect / Hermit proposals | 0 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
