@@ -1400,6 +1400,27 @@ fn stack_mc_power_law_refusal_names_only_laws_that_run_there() {
 }
 
 #[test]
+fn stack_mc_power_law_refusal_is_one_message_for_the_default_law_and_an_override() {
+    let head = "voltage = 2.0\ntemperature = 300.0";
+    let top = err(&format!(
+        "schema_version = 1\n[rate_law]\nlaw = \"power_law\"\n[stack_mc]\n{head}\nseed = 1\n\
+         samples = 4\nlayers = [{TWO_LAYERS}]\n"
+    ));
+    let plain = "{ area = 6.4e-17, thickness = 3.0e-9, eps_r = 3.9 }";
+    let own = "{ area = 6.4e-17, thickness = 2.0e-9, eps_r = 5.0, \
+               rate_law = { law = \"power_law\" } }";
+    for (i, layers) in [format!("{own}, {plain}"), format!("{plain}, {own}")]
+        .into_iter()
+        .enumerate()
+    {
+        let e = err(&stack_mc_text(head, &layers));
+        let key = format!("stack_mc.layers[{i}].rate_law.law");
+        assert!(e.contains(&key), "{e}");
+        assert_eq!(e.replace(&key, "rate_law.law"), top);
+    }
+}
+
+#[test]
 fn stack_mc_layer_law_errors_name_the_layer_key() {
     let head = "voltage = 2.0\ntemperature = 300.0";
     let layers = |law: &str| {
