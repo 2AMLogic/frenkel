@@ -8,6 +8,12 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ## Entries
 
+### 2026-12-04
+
+- **PR #692**: refactor: dedupe the stack_mc power_law refusal onto one helper
+- **PR #689**: Bump Repo Skills 0.27.3 -> 0.27.4
+- **Issue #690** (closed): Share the stack_mc power_law diagnostic between default and per-layer validation
+
 ### 2026-12-03
 
 - **PR #687**: docs: record Wiesmann-Zeller as read in the M7 convention summaries
