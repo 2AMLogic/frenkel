@@ -59,6 +59,19 @@ fn check_rate_law_section(section: &str, r: &RateLawSection, law: LawName) -> Re
     Ok(())
 }
 
+/// The law of the rate-law table at `section` must not be evaluated at one
+/// oxide thickness: `[stack_mc]` has several.
+fn check_stack_law(section: &str, law: LawName) -> Result<(), CliError> {
+    if law == LawName::PowerLaw {
+        return Err(CliError::Invalid(format!(
+            "`{section}.law = \"{}\"` does not apply to [stack_mc]: the power law is evaluated \
+             at one oxide thickness and a stack has several; use thermochemical_e or one_over_e",
+            law.name()
+        )));
+    }
+    Ok(())
+}
+
 pub(super) fn parse_mode(mode: Option<&str>) -> Result<StressMode, CliError> {
     let mode = mode.ok_or_else(|| {
         CliError::Invalid(format!(
@@ -692,14 +705,7 @@ impl Input {
                 "[stack_mc] needs [rate_law]: it is missing".into(),
             ));
         };
-        if parse_law(r.law.as_deref())? == LawName::PowerLaw {
-            return Err(CliError::Invalid(
-                "`rate_law.law = \"power_law\"` does not apply to [stack_mc]: the power law \
-                 is evaluated at one oxide thickness and a stack has several; use \
-                 thermochemical_e or one_over_e"
-                    .into(),
-            ));
-        }
+        check_stack_law("rate_law", parse_law(r.law.as_deref())?)?;
         if m.samples == 0 {
             return Err(CliError::Invalid(
                 "stack_mc.samples must be at least 1".into(),
@@ -738,13 +744,7 @@ impl Input {
             if let Some(own) = &l.rate_law {
                 let section = format!("stack_mc.layers[{i}].rate_law");
                 let law = parse_law_in(&section, own.law.as_deref())?;
-                if law == LawName::PowerLaw {
-                    return Err(CliError::Invalid(format!(
-                        "`{section}.law = \"power_law\"` does not apply to [stack_mc]: the \
-                         power law is evaluated at one oxide thickness and a stack has \
-                         several; use thermochemical_e or one_over_e"
-                    )));
-                }
+                check_stack_law(&section, law)?;
                 check_rate_law_section(&section, own, law)?;
             }
             for (key, n) in [
