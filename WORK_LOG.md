@@ -8,6 +8,10 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ## Entries
 
+### 2026-12-05
+
+- **PR #695**: Bump Repo Skills 0.27.4 -> 0.27.8
+
 ### 2026-12-04
 
 - **PR #692**: refactor: dedupe the stack_mc power_law refusal onto one helper
