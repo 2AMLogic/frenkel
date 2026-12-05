@@ -11,10 +11,10 @@ filed as issues titled with the milestone tag (`M1: …`). This page is the
 tracker: when a milestone's done-when holds, mark it done here in the PR
 that completes it.
 
-## Status as of 2026-11-14
+## Status as of 2026-12-05
 
 frenkel is a clean-room Rust engine for simulating dielectric breakdown.
-Status as of 2026-11-14, `main` @ `50a4958`. This section is the short
+Status as of 2026-12-05, `main` @ `797711a`. This section is the short
 reading; the milestone sections below keep the full record and are not
 rewritten here.
 
@@ -45,18 +45,19 @@ rewritten here.
   [`design/shared-blocks.md`](design/shared-blocks.md) (#532), and the
   `Parameter::assumed` consolidation finished (#536, PR #537).
 - **What limits progress is reading, not code.** Most open clauses wait on a
-  paper nobody could fetch (#289) or on a run larger than a shared worker
-  (#317; #196's run has since been made on the Spot batch fleet, and its
-  result closed the question against the criterion rather than for it). The
-  code-only queue has emptied: **Now** is empty as of this pull request, and
-  what remains is in **Next**.
+  paper nobody could fetch (#289). Nothing waits on a run larger than a
+  shared worker: #196's run has since been made on the Spot batch fleet, and
+  its result closed the question against the criterion rather than for it,
+  and #317 is closed as not planned under the operator's ruling of
+  2026-11-29 (see the M10 row below). The code-only queue has emptied:
+  **Now** is empty as of this pull request, and what remains is in **Next**.
 
 ### Now
 
 Nothing. Both items this table carried have closed issues: #196 has reported
-(see **Next** below), and #552 is closed as completed, though its pull request
-#561 is still open and awaiting merge. The next code-only item gets a row here
-when its issue is filed.
+(see **Next** below), and #552 is closed as completed, its pull request #561
+having merged on 2026-11-14. The next code-only item gets a row here when its
+issue is filed.
 
 Keeping the table current: the PR that closes a Now item drops its row in
 that same PR. If an item's closing PR has already merged without dropping its
@@ -84,12 +85,11 @@ tracker wins.
   single-window integral on both converged fixtures, with 2 extra slabs each
   — negligible for the Monte Carlo / sweep callers
   (`crates/frenkel/examples/m4_direct_tunnelling_window_cost.rs`).
-- **Tagged release** (#318): PR #326 is approved and conflicts with `main`;
-  after a rebase the workflow builds CLI binaries and Python wheels on a `v*`
-  tag. The operator cuts the tag.
-- **M10 clause (a) tuning**, only after the measurement study of #317
-  (slope with an error bar and `perf` counters on a dedicated instance, no
-  change to `src/`) says where the 0.07 to 0.10 gap comes from.
+- **Tagged release** (#318): PR #326 merged on 2026-11-18 and the issue is
+  closed as completed. The release workflow is in
+  (`.github/workflows/release.yml`, [`release.md`](release.md)) and builds
+  CLI binaries and Python wheels on a `v*` tag. Only the tag is left to cut,
+  and the operator cuts it.
 - **Bring the M2, M4 and M8 milestone text below up to the list above.** #539
   has settled what the polarity comparison shows — the flat-band convention
   explains the direction and not the magnitude (finding 1 of
@@ -126,14 +126,21 @@ tracker wins.
 
 ### Blocked and waiting
 
-- **Papers (#289).** Full texts the agents cannot fetch hold M1 (Suñé 2001),
-  M2's 1/E `t_BD` constant (Chen, Holland and Hu 1985), M5 magnitude (Linder
-  2000, Lombardo 2005), M9 clause (c) (Rosenbaum 1993, Nafría 1996), #343,
-  #360 and #372. A person supplies the PDF; PDFs never enter the repo.
-- **Operator decisions.** Close or keep the delivered trackers #342 and #344;
-  remove, wire in or keep the unused lumped-spot transient (#534).
-- **Compute larger than a shared worker:** #317 is ruled (2026-11-09) and
-  not yet drawn; its labels are in a contradictory state.
+- **Papers (#289).** Full texts not yet read hold M1 (Suñé 2001), M2's 1/E
+  `t_BD` constant (Chen, Holland and Hu 1985), M5 magnitude (Linder 2000,
+  Lombardo 2005), M9 clause (c) (Rosenbaum 1993, Nafría 1996), #343, #360 and
+  #372. #683 (PR #684) read eleven papers on 2026-12-03, among them Linder
+  2001, Wu and Suñé 2005 and Wiesmann and Zeller 1986, and recorded on
+  #289, #343 and #360 what is still missing. #289 (2026-11-29) lists the
+  papers named here, and those of #372, as already in the operator's
+  library, to be read in rather than ordered. A person supplies the PDF;
+  PDFs never enter the repo.
+- **Operator decisions.** Nothing waiting: #342 and #344 were closed as
+  completed on 2026-11-29 on the operator's resolution recorded on each, and
+  #534 by PR #594, which removed the unused lumped-spot transient.
+- **Compute larger than a shared worker:** nothing waiting. #317 is closed
+  as not planned under the operator's ruling of 2026-11-29 (see the M10 row
+  below).
 
 ### Not planned
 
@@ -146,7 +153,7 @@ tracker wins.
 
 ## Status at a glance
 
-Audited against main on 2026-11-08, after the first M6–M11 slices; the M6, M7 and M10 rows were corrected on 2026-11-14 (Python sweep binding landed, #196 run and reported, #317 ruled, clause (d) named). "Partly" means the code is in place
+Audited against main on 2026-11-08, after the first M6–M11 slices; the M6, M7 and M10 rows were corrected on 2026-11-14 (Python sweep binding landed, #196 run and reported, #317 ruled, clause (d) named), and the M10 row again on 2026-12-05 (clause (d) holds, #551; #317 closed by the operator's ruling). "Partly" means the code is in place
 and a named clause of the done-when is still open; the status line under
 each milestone says which.
 
@@ -162,7 +169,7 @@ each milestone says which.
 | M7 DBM growth | partly | Fractal dimension **discriminated and the criterion fails**: `D_inf = 1.740 ± 0.008` at 1300 runs excludes 1.712 and supports 1.752 (#196, report section 3.3); the equal-size excess is unexplained; continued stress of a broken spot across stress segments is one state with no reset at the boundary ([`design/m7-continued-stress.md`](design/m7-continued-stress.md), #345) |
 | M8 Stacks and materials | **done** | Clauses (a) (#212), (b) (#283) and (c) (#240, qualitative) hold |
 | M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); clause (c) open by operator ruling until Rosenbaum 1993 and Nafría 1996 are read (#289); recovery alone shortens lifetime and bipolar is shorter under McPherson 2023 Eq. (11) as printed (#259); stress schedules gain repeats, per-segment temperature and failure by segment (#341, `docs/design/m9-schedule.md`) |
-| M10 Scale and performance | partly | Baseline measured (#214); operator ruling 2026-11-08 keeps clause (a) at 1.00 ± 0.05, the proposed restatement is not accepted, follow-up #317; sparse neighbour prefetch landed in the library for lattices of 4e6 cells or more (#334, `branches` dependency): whole-sample slope 1e5 to 4.7e7 cells 1.123 and 1.145 against 1.180 and 1.196 before, no size slower, clause (a) still open; state-dependent per-cell hazards O(K) per event by default; composition–rejection over static temperature bins decided (`docs/design/m10-events.md`, #238) and built as an opt-in (#243): within 20 % of its 1e3 cost to 1e6 cells, 1.8–2.0× at 1e7; memory 2–3× estimate (#239); clause (d), streaming quantiles, not built; ruling 2026-11-09 on #317: measure on a dedicated instance before more tuning |
+| M10 Scale and performance | partly | Baseline measured (#214); operator ruling 2026-11-08 keeps clause (a) at 1.00 ± 0.05 and the proposed restatement is not accepted; sparse neighbour prefetch landed in the library for lattices of 4e6 cells or more (#334, `branches` dependency): whole-sample slope 1e5 to 4.7e7 cells 1.123 and 1.145 against 1.180 and 1.196 before, no size slower, clause (a) still open; state-dependent per-cell hazards O(K) per event by default; composition–rejection over static temperature bins decided (`docs/design/m10-events.md`, #238) and built as an opt-in (#243): within 20 % of its 1e3 cost to 1e6 cells, 1.8–2.0× at 1e7; memory 2–3× estimate (#239); clause (d) holds (#551): `stats::streaming_quantile` is built and checked against an exact sort; clause (a) has no tuning step left: after the measurement studies of #317 (PR #340, PR #573; [`reports/m10-baseline.md`](reports/m10-baseline.md)) the operator ruled on 2026-11-29 that the 1.00 ± 0.05 band stays and the remaining 0.048 is accepted as this algorithm's memory-latency floor on this hardware, and #317 is closed as not planned |
 | M11 Calibration and inference | partly | Clause (a) holds on cells with ≥ 30 failures (#215); small-sample shortfall (#237); clause (b) met on synthetic data (#236); calibration (c) open, first slice on synthetic data (#261); parameter uncertainty of the low-tail result in, reported apart from the sampling interval (#404, [`reports/m11-parameter-uncertainty.md`](reports/m11-parameter-uncertainty.md)) |
 
 **Order.** M6 starts now on the modules that are stable (M1, M2, M4) and
