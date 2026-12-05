@@ -10,7 +10,9 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ### 2026-12-05
 
+- **PR #699**: docs: re-date the roadmap status and record what has since closed
 - **PR #695**: Bump Repo Skills 0.27.4 -> 0.27.8
+- **Issue #698** (closed): Bring docs/roadmap.md's status section up to date: #318, #317, #342, #344, #534 and #561 have since closed
 
 ### 2026-12-04
 
