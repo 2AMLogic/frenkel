@@ -137,9 +137,9 @@ both keys.
 A `quantiles` run writes no `samples.csv` (it has no per-sample rows, like
 `[stack]` alone) and adds `t_bd_quantiles` to the `integrator` block of
 `summary.json` (Output, below). **The quantiles are of the samples that
-broke down**: a censored sample is counted in `broken_down` and not pushed,
-since the sketch orders finite breakdown times and the end of a stress is
-not one. Tests: `crates/frenkel-cli/tests/quantile_table.rs`,
+broke down**: a censored sample is counted in `samples` (not in
+`broken_down`) and not pushed, since the sketch orders finite breakdown times
+and the end of a stress is not one. Tests: `crates/frenkel-cli/tests/quantile_table.rs`,
 `crates/frenkel/tests/streaming_integrator.rs`.
 
 Decision: a `table` key on `[integrator]`, not a second section. The two

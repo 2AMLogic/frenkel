@@ -177,8 +177,10 @@ pub fn run_quantiles(
     if count == 0 {
         return QuantileRun::empty(k);
     }
-    u32::try_from(u64::from(first) + (count - 1))
-        .map_err(|_| IntegratorError::TooManySamples { first, count })?;
+    u64::from(first)
+        .checked_add(count - 1)
+        .and_then(|last| u32::try_from(last).ok())
+        .ok_or(IntegratorError::TooManySamples { first, count })?;
     let shards = SHARDS.min(count);
     // `collect` into a Vec keeps shard order, whatever order the shards
     // finish in.
@@ -263,6 +265,15 @@ mod tests {
             Err(IntegratorError::TooManySamples {
                 first: u32::MAX,
                 count: 2,
+            })
+        );
+        // A count that overflows `u64` when added to `first` is refused too,
+        // not wrapped past the guard.
+        assert_eq!(
+            run_quantiles(&p, 1, 2, u64::MAX, 64),
+            Err(IntegratorError::TooManySamples {
+                first: 2,
+                count: u64::MAX,
             })
         );
     }
