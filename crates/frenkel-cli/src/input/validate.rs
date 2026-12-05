@@ -14,9 +14,9 @@ use serde::Deserialize;
 use crate::error::CliError;
 
 use super::{
-    CircuitSection, GradingInput, GradingKeys, Input, LawName, LowTailMethod, LowTailSection,
-    MechanismInput, Number, Quantity, RateLawSection, SegmentInput, StackMcSection, StressMode,
-    StressSection, UncertaintySection, SUPPORTED_VERSIONS,
+    CircuitSection, GradingInput, GradingKeys, Input, IntegratorSection, IntegratorTable, LawName,
+    LowTailMethod, LowTailSection, MechanismInput, Number, Quantity, RateLawSection, SegmentInput,
+    StackMcSection, StressMode, StressSection, UncertaintySection, SUPPORTED_VERSIONS,
 };
 
 fn names<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> String {
@@ -88,6 +88,52 @@ pub(super) fn parse_mode(mode: Option<&str>) -> Result<StressMode, CliError> {
                 names(&StressMode::ALL, StressMode::name)
             ))
         })
+}
+
+/// The value of `integrator.table`, `samples` when the key is absent.
+pub(super) fn parse_table(table: Option<&str>) -> Result<IntegratorTable, CliError> {
+    let table = table.unwrap_or("samples");
+    IntegratorTable::ALL
+        .into_iter()
+        .find(|t| t.name() == table)
+        .ok_or_else(|| {
+            CliError::Invalid(format!(
+                "`integrator.table = \"{table}\"` is not supported; supported tables: {}",
+                names(&IntegratorTable::ALL, IntegratorTable::name)
+            ))
+        })
+}
+
+/// `integrator.quantile_capacity` (#697): a bare even integer of at least
+/// 2, as the capacity the quantile sketch is built with.
+pub(super) fn quantile_capacity(n: Number) -> Result<usize, CliError> {
+    let key = "integrator.quantile_capacity";
+    check_number(key, n)?;
+    // The capacity is a numerical choice, not a measured quantity, so it
+    // has no meaningful uncertainty; refusing beats accepting and dropping
+    // it (as `window_kt`, #584).
+    if n.uncertainty.is_some() {
+        return Err(CliError::Invalid(format!(
+            "`{key}` takes a bare number: a sketch capacity has no meaningful uncertainty"
+        )));
+    }
+    let v = n.value;
+    if v < 2.0 || v.fract() != 0.0 || (v / 2.0).fract() != 0.0 {
+        return Err(CliError::Invalid(format!(
+            "`{key}` must be an even integer of at least 2, got {v}"
+        )));
+    }
+    if v > 9.0e15 {
+        return Err(CliError::Invalid(format!(
+            "`{key}` {v} is too large (at most 9.0e15)"
+        )));
+    }
+    // An integer of at most 9.0e15 is exact in `f64` and fits a `u64`.
+    #[allow(clippy::cast_possible_truncation)]
+    let v = v as u64;
+    usize::try_from(v).map_err(|_| {
+        CliError::Invalid(format!("`{key}` {v} is too large (at most {})", usize::MAX))
+    })
 }
 
 /// Checks the keys present in a section against the ones that apply.
@@ -556,8 +602,48 @@ impl Input {
             if mode == StressMode::ClosedLoop {
                 self.validate_closed_loop(s)?;
             }
+            if let Some(i) = &self.integrator {
+                Self::validate_integrator_table(i, mode)?;
+            }
         }
         Ok(())
+    }
+}
+
+impl Input {
+    /// `integrator.table` with `integrator.quantile_capacity` (#697), once
+    /// `stress.mode` is validated: the table's value, the capacity, and the
+    /// stress modes the quantile table cannot serve.
+    fn validate_integrator_table(i: &IntegratorSection, mode: StressMode) -> Result<(), CliError> {
+        let table = parse_table(i.table.as_deref())?;
+        if let Some(n) = i.quantile_capacity {
+            quantile_capacity(n)?;
+            if table != IntegratorTable::Quantiles {
+                return Err(CliError::Invalid(
+                    "`integrator.quantile_capacity` does not apply when `integrator.table = \
+                     \"samples\"`: it sizes the sketch of `integrator.table = \"quantiles\"`"
+                        .into(),
+                ));
+            }
+        }
+        match (table, mode) {
+            // A schedule reports the fraction failed by each segment
+            // boundary, which needs the `t_BD` of every sample.
+            (IntegratorTable::Quantiles, StressMode::Schedule) => Err(CliError::Invalid(
+                "`integrator.table = \"quantiles\"` does not apply when `stress.mode = \
+                 \"schedule\"`: the failure-by-segment summary (`integrator.schedule`) needs the \
+                 `t_BD` of every sample, the censored ones included"
+                    .into(),
+            )),
+            // The loop emits its own schedule and reports `closed_loop`.
+            (IntegratorTable::Quantiles, StressMode::ClosedLoop) => Err(CliError::Invalid(
+                "`integrator.table = \"quantiles\"` does not apply when `stress.mode = \
+                 \"closed_loop\"`: the loop emits its own schedule and reports `closed_loop`, \
+                 with every sample's pulses to detection"
+                    .into(),
+            )),
+            _ => Ok(()),
+        }
     }
 }
 

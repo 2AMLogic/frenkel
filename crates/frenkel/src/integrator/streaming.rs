@@ -11,8 +11,9 @@
 //! sketch and four tallies at once; a [`SampleResult`] is dropped as soon as
 //! it is folded in. What the run keeps is the sketch, `O(k log₂(n / k))`
 //! values for `n` broken-down samples at capacity `k` (the module
-//! documentation of [`crate::stats::streaming_quantile`]), and nothing else
-//! that grows with the sample count.
+//! documentation of [`crate::stats::streaming_quantile`]), and until the
+//! shards are merged their own sketches: at most [`SHARDS`], each bounded
+//! the same way at its shard's size. Nothing grows with the sample count.
 //!
 //! # The quantiles are of the broken-down samples
 //!
@@ -21,9 +22,9 @@
 //! is **counted and not pushed**. The sketch is an order structure over
 //! finite values and refuses any other
 //! ([`InvalidSample`](crate::stats::streaming_quantile::StreamingQuantileError::InvalidSample)),
-//! and a censored sample has
-//! no time to breakdown to place in that order: the stress end time that a
-//! per-sample table writes in its `t_BD` cell is where observation stopped.
+//! and a censored sample has no time to breakdown to place in that order:
+//! the stress end time that a per-sample table writes in its `t_BD` cell is
+//! where observation stopped.
 //! So [`StreamingQuantile::quantile`] of [`QuantileRun::sketch`] is a
 //! quantile of the **broken-down** subset, and says nothing about how many
 //! samples never broke down: [`QuantileRun::broken_down`] against
@@ -57,9 +58,9 @@ use crate::stats::streaming_quantile::StreamingQuantile;
 /// count. **A constant, never `rayon::current_num_threads()`**: a count that
 /// moved with the thread count would give the sketch a different compaction
 /// history on 1, 2 and 8 threads. Numerical parameter, `assumed`
-/// (`docs/data-provenance.md`): it splits the work, and changes nothing
-/// in the answer but the sketch's compaction history, as any capacity
-/// below the sample count does.
+/// (`docs/data-provenance.md`): it splits the work, and changes nothing in
+/// the answer but the sketch's compaction history, as any capacity below
+/// the sample count does.
 const SHARDS: u64 = 64;
 
 /// The outcome of [`run_quantiles`]: the quantile sketch of the
@@ -143,13 +144,13 @@ fn shard_range(count: u64, shards: u64, j: u64) -> std::ops::Range<u64> {
 /// [`run`](super::run) does, and keeps quantiles of `t_BD` instead of a
 /// result per sample.
 ///
-/// Every sample is integrated exactly as [`run`](super::run) integrates it,
-/// and folded
-/// into a [`StreamingQuantile`] of capacity `k` as soon as it is done: no
-/// [`SampleResult`] outlives its own sample. **The quantiles are of the
-/// broken-down samples.** A sample with `t_bd == None` is counted in
-/// [`QuantileRun::samples`] and not pushed, because the sketch refuses a
-/// value that is not finite and a censored sample has no time to breakdown.
+/// Every sample is integrated exactly as [`run`](super::run) integrates
+/// it, and folded into a [`StreamingQuantile`] of capacity `k` as soon as
+/// it is done: no [`SampleResult`] outlives its own sample. **The quantiles
+/// are of the broken-down samples.** A sample with `t_bd == None` is
+/// counted in [`QuantileRun::samples`] and not pushed, because the sketch
+/// refuses a value that is not finite and a censored sample has no time to
+/// breakdown.
 ///
 /// The run is cut into a fixed number of contiguous shards, capped at
 /// `count`; the shards run in parallel, each in sample order, and are merged
@@ -159,10 +160,11 @@ fn shard_range(count: u64, shards: u64, j: u64) -> std::ops::Range<u64> {
 ///
 /// # Errors
 ///
-/// As [`run`](super::run): [`IntegratorError::CumulativeReference`] before any sample
-/// runs, and [`IntegratorError::TooManySamples`] if a sample index would
-/// exceed `u32::MAX`. [`IntegratorError::Quantile`] if `k` is odd or below
-/// 2, or if a `t_BD` is not finite, which no integration path produces.
+/// As [`run`](super::run): [`IntegratorError::CumulativeReference`] before
+/// any sample runs, and [`IntegratorError::TooManySamples`] if a sample
+/// index would exceed `u32::MAX`. [`IntegratorError::Quantile`] if `k` is
+/// odd or below 2, or if a `t_BD` is not finite, which no integration path
+/// produces.
 pub fn run_quantiles(
     problem: &Problem<'_>,
     seed: u64,

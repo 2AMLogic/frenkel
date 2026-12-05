@@ -15,6 +15,7 @@ use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation::{self, splitting};
 use frenkel::stats::low_tail::{self, IntervalBasis};
 use frenkel::stats::low_tail_uncertainty::{self as lt_unc, Declarations};
+use frenkel::stats::streaming_quantile::StreamingQuantile;
 use frenkel::stats::uncertainty::{Alternative, Scale};
 use frenkel::stats::weibull::{self, WeibullFit};
 use frenkel::stress::schedule::{
@@ -25,14 +26,15 @@ use frenkel::validation::SWEEP_A0;
 
 use crate::error::CliError;
 use crate::input::{
-    InitialDefectsSection, Input, IntegratorSection, LatticeSection, LawName, LowTailMethod,
-    Number, Quantity, RadiationSection, RateLawSection, SegmentInput, StressMode, StressSection,
+    InitialDefectsSection, Input, IntegratorSection, IntegratorTable, LatticeSection, LawName,
+    LowTailMethod, Number, Quantity, RadiationSection, RateLawSection, SegmentInput, StressMode,
+    StressSection,
 };
 use crate::output::{
     AlternativeBound, AlternativesSummary, Bounds, Column, IntegratorSummary, LowTailSummary,
     Origin, PercolationSummary, Report, ReportedParameter, SampleTable, ScheduleSummary,
-    SegmentFailureSummary, Summary, UncertainInputSummary, UncertaintySummary, WarningSummary,
-    WeibullSummary,
+    SegmentFailureSummary, Summary, TBdQuantilesSummary, TimeQuantile, UncertainInputSummary,
+    UncertaintySummary, WarningSummary, WeibullSummary, T_BD_QUANTILE_LEVELS,
 };
 
 mod circuit;
@@ -334,6 +336,24 @@ type IntegratorOutput = (
     Vec<(Cow<'static, str>, Column)>,
 );
 
+/// The `t_bd_quantiles` block of a quantile table run (#697): the sketch's
+/// realised bounds, and its answer at every reported level it has one for
+/// (none when no sample broke down).
+fn t_bd_quantiles_of(sketch: &StreamingQuantile) -> TBdQuantilesSummary {
+    TBdQuantilesSummary {
+        capacity: sketch.capacity(),
+        rank_error_bound: sketch.rank_error_bound(),
+        quantile_rank_error_bound: sketch.quantile_rank_error_bound(),
+        quantiles: T_BD_QUANTILE_LEVELS
+            .iter()
+            .filter_map(|&p| {
+                let t_bd = sketch.quantile(p)?;
+                Some(TimeQuantile { p, t_bd })
+            })
+            .collect(),
+    }
+}
+
 /// Runs `[integrator]`.
 fn run_integrator(
     lattice: Lattice,
@@ -381,76 +401,96 @@ fn run_integrator(
         });
     }
     let first = i.first_sample.unwrap_or(0);
-    let results = integrator::run(&problem, i.seed, first, i.samples)
-        .map_err(|e| CliError::Run(format!("[integrator]: {e}")))?;
-
     let end = stress.end_time();
     let volume = lattice.volume();
-    let mut out_of_range: Vec<OutOfRange> = Vec::new();
-    for o in results.iter().flat_map(|r| &r.out_of_range) {
-        if !out_of_range.iter().any(|f| f.quantity == o.quantity) {
-            out_of_range.push(*o);
+    let mut columns: Vec<(Cow<'static, str>, Column)> = Vec::new();
+    let mut schedule_summary = None;
+    let mut t_bd_quantiles = None;
+    // What both tables report of the run. `integrator.table` picks what else
+    // it keeps: a row per sample, or the quantile sketch and no table (#697).
+    let table = i.table_name();
+    let (broken_down, time_calibrated, out_of_range): (u64, bool, Vec<OutOfRange>) = match table {
+        IntegratorTable::Samples => {
+            let results = integrator::run(&problem, i.seed, first, i.samples)
+                .map_err(|e| CliError::Run(format!("[integrator]: {e}")))?;
+            let mut out_of_range: Vec<OutOfRange> = Vec::new();
+            for o in results.iter().flat_map(|r| &r.out_of_range) {
+                if !out_of_range.iter().any(|f| f.quantity == o.quantity) {
+                    out_of_range.push(*o);
+                }
+            }
+            columns = vec![
+                (
+                    "sample".into(),
+                    Column::Index(results.iter().map(|r| r.sample).collect()),
+                ),
+                (
+                    "defects".into(),
+                    Column::Count(results.iter().map(|r| r.defects).collect()),
+                ),
+                (
+                    "N_BD".into(),
+                    Column::Float(
+                        results
+                            .iter()
+                            .map(|r| f64::from(r.defects) / volume)
+                            .collect(),
+                    ),
+                ),
+                // A sample with no breakdown is censored at the stress end time. An
+                // open-ended stress whose rate stays zero (a rest at 0 V, a constant
+                // 0 V) ends at `f64::INFINITY`: the sample never breaks down, and
+                // the cell is `inf` with `censored = true`, the documented encoding
+                // (docs/design/m6-cli.md, Output).
+                (
+                    "t_BD".into(),
+                    Column::Float(results.iter().map(|r| r.t_bd.unwrap_or(end)).collect()),
+                ),
+            ];
+            if stress.drive_at(0.0, &[]).current_density.is_some() {
+                columns.push((
+                    "Q_BD".into(),
+                    Column::OptionalFloat(results.iter().map(|r| r.q_bd).collect()),
+                ));
+            }
+            columns.push((
+                "censored".into(),
+                Column::Flag(results.iter().map(|r| r.t_bd.is_none()).collect()),
+            ));
+            schedule_summary = schedule.map(|sched| {
+                let t_bd: Vec<Option<f64>> = results.iter().map(|r| r.t_bd).collect();
+                let (rows, failing) = failure_by_segment(&sched, &t_bd);
+                columns.push(("segment".into(), Column::OptionalIndex(failing)));
+                ScheduleSummary {
+                    interval: "wilson_95".to_owned(),
+                    censored_at: end.is_finite().then_some(end),
+                    segments: rows
+                        .iter()
+                        .map(|r| SegmentFailureSummary {
+                            segment: r.segment,
+                            end: r.end.is_finite().then_some(r.end),
+                            failed: r.failed,
+                            samples: r.samples,
+                            fraction: r.fraction,
+                            lower: r.interval.map(|i| i.lower),
+                            upper: r.interval.map(|i| i.upper),
+                        })
+                        .collect(),
+                }
+            });
+            let broken_down = results.iter().filter(|r| r.t_bd.is_some()).count() as u64;
+            let time_calibrated = results.iter().all(|r| r.time_calibrated);
+            (broken_down, time_calibrated, out_of_range)
         }
-    }
-    let mut columns: Vec<(Cow<'static, str>, Column)> = vec![
-        (
-            "sample".into(),
-            Column::Index(results.iter().map(|r| r.sample).collect()),
-        ),
-        (
-            "defects".into(),
-            Column::Count(results.iter().map(|r| r.defects).collect()),
-        ),
-        (
-            "N_BD".into(),
-            Column::Float(
-                results
-                    .iter()
-                    .map(|r| f64::from(r.defects) / volume)
-                    .collect(),
-            ),
-        ),
-        // A sample with no breakdown is censored at the stress end time. An
-        // open-ended stress whose rate stays zero (a rest at 0 V, a constant
-        // 0 V) ends at `f64::INFINITY`: the sample never breaks down, and
-        // the cell is `inf` with `censored = true`, the documented encoding
-        // (docs/design/m6-cli.md, Output).
-        (
-            "t_BD".into(),
-            Column::Float(results.iter().map(|r| r.t_bd.unwrap_or(end)).collect()),
-        ),
-    ];
-    if stress.drive_at(0.0, &[]).current_density.is_some() {
-        columns.push((
-            "Q_BD".into(),
-            Column::OptionalFloat(results.iter().map(|r| r.q_bd).collect()),
-        ));
-    }
-    columns.push((
-        "censored".into(),
-        Column::Flag(results.iter().map(|r| r.t_bd.is_none()).collect()),
-    ));
-    let schedule_summary = schedule.map(|sched| {
-        let t_bd: Vec<Option<f64>> = results.iter().map(|r| r.t_bd).collect();
-        let (rows, failing) = failure_by_segment(&sched, &t_bd);
-        columns.push(("segment".into(), Column::OptionalIndex(failing)));
-        ScheduleSummary {
-            interval: "wilson_95".to_owned(),
-            censored_at: end.is_finite().then_some(end),
-            segments: rows
-                .iter()
-                .map(|r| SegmentFailureSummary {
-                    segment: r.segment,
-                    end: r.end.is_finite().then_some(r.end),
-                    failed: r.failed,
-                    samples: r.samples,
-                    fraction: r.fraction,
-                    lower: r.interval.map(|i| i.lower),
-                    upper: r.interval.map(|i| i.upper),
-                })
-                .collect(),
+        IntegratorTable::Quantiles => {
+            // No per-sample table: each sample is folded into the
+            // sketch as it comes out of the integrator.
+            let run = integrator::run_quantiles(&problem, i.seed, first, i.samples, i.capacity())
+                .map_err(|e| CliError::Run(format!("[integrator]: {e}")))?;
+            t_bd_quantiles = Some(t_bd_quantiles_of(&run.sketch));
+            (run.broken_down, run.time_calibrated, run.out_of_range)
         }
-    });
+    };
     let (nx, ny, nz) = lattice.dims();
     let summary = IntegratorSummary {
         law: r.law_name().name().to_owned(),
@@ -461,10 +501,11 @@ fn run_integrator(
         samples: i.samples,
         neighbour_rule: rule.name().to_owned(),
         cells: [nx, ny, nz],
-        broken_down: results.iter().filter(|r| r.t_bd.is_some()).count() as u64,
-        time_calibrated: results.iter().all(|r| r.time_calibrated),
+        broken_down,
+        time_calibrated,
         out_of_range: out_of_range.iter().map(ToString::to_string).collect(),
         schedule: schedule_summary,
+        t_bd_quantiles,
     };
     Ok((summary, reported, columns))
 }

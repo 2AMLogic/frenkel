@@ -13,7 +13,7 @@ use crate::error::CliError;
 
 mod validate;
 
-use validate::{check_number, parse_law, parse_mode};
+use validate::{check_number, parse_law, parse_mode, parse_table, quantile_capacity};
 
 /// The schema versions this build reads.
 pub const SUPPORTED_VERSIONS: [u32; 1] = [1];
@@ -586,6 +586,36 @@ impl StressSection {
     }
 }
 
+/// The per-sample table an `[integrator]` run keeps (`integrator.table`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IntegratorTable {
+    /// `samples`: one row per sample in `samples.csv`.
+    Samples,
+    /// `quantiles` (#697): no per-sample table; `t_bd_quantiles` in the
+    /// `integrator` block of `summary.json` instead.
+    Quantiles,
+}
+
+impl IntegratorTable {
+    /// Every table, in the order the error message lists them.
+    pub const ALL: [Self; 2] = [Self::Samples, Self::Quantiles];
+
+    /// The name used in the input.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Samples => "samples",
+            Self::Quantiles => "quantiles",
+        }
+    }
+}
+
+/// The compactor capacity of the quantile sketch when
+/// `integrator.quantile_capacity` is absent (#697). Numerical parameter,
+/// `assumed` (`docs/data-provenance.md`): the round capacity at or above
+/// the smallest one whose stated rank error is 1 % of `n` at `n` = 1e6.
+const DEFAULT_QUANTILE_CAPACITY: usize = 1024;
+
 /// `[integrator]`: the time-integrated Monte Carlo run (M2).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -596,6 +626,40 @@ pub struct IntegratorSection {
     pub samples: u64,
     /// Index of the first sample. Default 0.
     pub first_sample: Option<u32>,
+    /// `samples` (default) or `quantiles` (#697): what the run keeps per
+    /// sample. A quantile run holds no per-sample table, so its memory does
+    /// not grow with `samples`; it reports `t_bd_quantiles` instead.
+    pub table: Option<String>,
+    /// Compactor capacity of the quantile sketch, an even integer of at
+    /// least 2: its accuracy setting. Default 1024; with
+    /// `table = "quantiles"` only (#697).
+    pub quantile_capacity: Option<Number>,
+}
+
+impl IntegratorSection {
+    /// The table, once [`Input::parse`] has validated the section.
+    ///
+    /// # Panics
+    ///
+    /// If called on a section that did not pass validation.
+    #[must_use]
+    pub fn table_name(&self) -> IntegratorTable {
+        parse_table(self.table.as_deref()).expect("validated by Input::parse")
+    }
+
+    /// The compactor capacity of the quantile sketch: `quantile_capacity`,
+    /// or its default.
+    ///
+    /// # Panics
+    ///
+    /// If called on a section that did not pass validation.
+    #[must_use]
+    pub fn capacity(&self) -> usize {
+        self.quantile_capacity
+            .map_or(DEFAULT_QUANTILE_CAPACITY, |n| {
+                quantile_capacity(n).expect("validated by Input::parse")
+            })
+    }
 }
 
 /// `[initial_defects]`: the starting defect population of `[integrator]`

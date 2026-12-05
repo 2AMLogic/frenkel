@@ -7,6 +7,30 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Streaming quantiles of `t_BD` for a run too large to keep every sample
+  (#697, M10). `integrator::run_quantiles` (new submodule
+  `integrator/streaming.rs`) integrates the samples of a `Problem` exactly
+  as `integrator::run` does (same variates, same path, same `t_BD` bits) and
+  folds each `t_BD` into the `stats::streaming_quantile` sketch of #551 as
+  it comes out of the integrator, so the run keeps `O(k log₂(n / k))`
+  values instead of a `SampleResult` per sample. `QuantileRun` returns the
+  sketch with the sample count, the broken-down count, `time_calibrated`
+  and the first out-of-range report of each quantity in sample order. The
+  quantiles are of the broken-down samples: a censored sample is counted
+  and not pushed. The run is cut into a fixed 64 contiguous shards, never
+  the thread count, and is bit-identical on 1, 2 and 8 threads; a sketch
+  refusal is the new `IntegratorError::Quantile`. In the CLI, `[integrator]`
+  gains two optional keys, additive under `schema_version = 1`:
+  `table = "quantiles"` writes no `samples.csv` and adds `t_bd_quantiles`
+  to the `integrator` block of `summary.json` (`capacity`, the realised
+  `rank_error_bound` and `quantile_rank_error_bound`, and `{ p, t_bd }` at
+  0.001, 0.01, 0.1, 0.5, 0.9, 0.99 and 0.999), and `quantile_capacity`
+  (an even integer of at least 2, default 1024) sizes the sketch. Refused,
+  each naming both keys: `table = "quantiles"` with `stress.mode =
+  "schedule"` or `"closed_loop"`, and `quantile_capacity` without
+  `table = "quantiles"`. An input without the keys reports what it did.
+  `docs/design/m6-cli.md`; tests `crates/frenkel/tests/streaming_integrator.rs`
+  and `crates/frenkel-cli/tests/quantile_table.rs`.
 - Continued stress of a broken spot across stress segments (#345, M5/M7):
   `compliance::CoupledState` is the state of the one coupled transient of
   #371/#596 at one sample (path conductance `G_BD`, capacitor voltage,
