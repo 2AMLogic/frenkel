@@ -14,8 +14,9 @@ All notable changes to this project are recorded here. The format follows
   from a read source (Robertson and Wallace 2015; Suzumura et al., IRPS
   2006, p. 484; Chen et al., IRPS 2006, p. 46) and the spread between
   papers kept; `materials::SIN` gains the SiN cap of Suzumura et al.
-  `Quantity` gains `ActivationEnergy` and `BarrierHeight`, `Kind` gains
-  `Stated` and `Fitted`. The cap interface is a layer with its own √E law:
+  `Quantity` gains `LifetimeActivationEnergy`, `CuDiffusionActivationEnergy`
+  and `BarrierHeight`. `Kind` gains `Stated` and `Fitted`. The cap interface
+  is a layer with its own √E law:
   weakening it moves the breakdown into it (share 0.0008 at a quarter of
   the bulk's rate to 0.940 at four times, exact per sample; in a one-cell
   gap the share is the competing exponentials), and with its fitted
@@ -27,9 +28,9 @@ All notable changes to this project are recorded here. The format follows
   at 150 °C the candidate laws span 8.0 decades of lifetime over the √E
   forms and 25.3 with the impact-damage form. Not met: no read source gives
   the absolute `t_63` and the Weibull slope of one distribution (the
-  measured slopes, 1.08 to 1.91, lie between a one-cell and a two-cell
-  gap); the sources tried are recorded in
-  `docs/reports/m8-interconductor.md` and on #289.
+  measured slopes, 1.08 to 1.91, lie between the one- and two-cell fits
+  for a uniform gap with a 12 × 12 cross-section). The sources tried are
+  recorded in `docs/reports/m8-interconductor.md` and on #289.
 - Rate laws for the dielectric between neighbouring conductors (#372,
   M2). `kinetics::sqrt_e::SqrtE` is the √E law of Cu-ion drift,
   `TF = A (E/E_ref)^(-p) exp[(Ea0 − g √E)/(k_B T)]`, from Chen et al.

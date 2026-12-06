@@ -26,22 +26,24 @@ entry keeps its own source and location; nothing is averaged.
 |---|---|---|---|
 | `SiO2` (dense SiO2-like: SiO2, and FSG as fluorinated SiO2) | permittivity | 3.9; 3.7 | reviewed, RW15 Table 1 (p. 5); stated, Suzumura et al. p. 484 and Fig. 1 (Structure A) |
 | | band gap; CB offset to Si | 9 eV; 3.2 eV | reviewed, RW15 Table 1 |
-| | activation energy at zero field | 1.60 eV; 1.84 eV | read off Suzumura et al. Fig. 10 (lifetime of Structure A); secondhand, Chen et al. p. 51 quoting their ref. 19 for Cu diffusion in SiO2 |
+| | lifetime activation energy at zero field | 1.60 eV | read off Suzumura et al. Fig. 10 (Structure A) |
+| | Cu diffusion activation energy | 1.84 eV | secondhand, Chen et al. p. 51 quoting their ref. 19 for SiO2 |
 | `SiCOH` (carbon-doped: SiCOH, SiOC) | permittivity | 3.0; 3.0; 3.0 | stated, Chen et al. p. 46 ("dense SiCOH", 0.1 µm lines); stated, Suzumura et al. p. 484 (SiOC, Structure B); fitted, Suzumura et al. Fig. 11 |
-| | activation energy at zero field | 2.38 eV; 1.58 eV; 1.59 eV | stated, Chen et al. p. 51 (`E_D + 2 phi_S`; the Cu diffusion part); read off Suzumura et al. Fig. 12 (Structure B) |
+| | lifetime activation energy at zero field | 2.38 eV and 1.59 eV | fitted intercept, Chen et al. Fig. 3 (SiCOH), and read off Suzumura et al. Fig. 12 (SiOC, Structure B) |
+| | Cu diffusion activation energy | 1.58 eV | stated, Chen et al. p. 51 for dense SiCOH |
 | | Schottky barrier | 0.40 eV | stated, Chen et al. Fig. 7 label and p. 51 |
 | `SiN` (the nitride cap; the set of #283 gains two entries) | permittivity | 7, 7 (existing); 7.0; 7.1 | stated, Suzumura et al. p. 484 (SiN Cu barrier dielectric); fitted, Suzumura et al. Fig. 4 |
 | `SiC(N,O)` (the cap of Structure B) | permittivity | 4.4 to 4.8 | stated, Suzumura et al. p. 484 and Fig. 1 |
 | `CapInterface` | permittivity | 4.9 | fitted, Suzumura et al. p. 487 and Fig. 7(b) |
 
 - **Spreads recorded.** Permittivity 3.7 to 3.9 for the dense dielectric, 7.0
-  to 7.1 for the nitride cap, 4.4 to 4.8 for SiC(N,O). The zero-field energy
+  to 7.1 for the nitride cap, 4.4 to 4.8 for SiC(N,O). The zero-field lifetime activation energy
   of the carbon-doped dielectric differs between the two papers: 2.38 eV (Chen
   et al.) against 1.59 eV (Suzumura et al., a line intercept their text does
   not state).
-- **Two processes under one quantity.** `ActivationEnergy` holds the energy
-  of the lifetime and that of the diffusion of Cu as the sources name them;
-  the entry's location separates them, and only like-named entries compare.
+- `MaterialSet::spread` accepts `LifetimeActivationEnergy` or
+  `CuDiffusionActivationEnergy`. Chen et al. relate the fitted lifetime energy
+  to the diffusion energy and Schottky barrier by `1.58 + 2 × 0.40 = 2.38 eV`.
 - **Absent quantities.** No read source gives a band gap or a trap depth for
   SiCOH, SiOC, FSG or SiC(N,O), so none is stored; the nitride cap keeps the
   trap depths of #283. Lloyd et al. (2006) state no permittivity for their
@@ -108,7 +110,7 @@ its slope, at one stress, temperature and geometry.
 
 | Source | Time to breakdown | Weibull slope | Verdict |
 |---|---|---|---|
-| Chen et al. Fig. 1 (comb-comb, 150 °C, 4.0 to 5.5 MV/cm, 35 to 86 points per field) | arbitrary units; the axis has no tick labels | 1.08 to 1.74, read from the vector data | slope only |
+| Chen et al. Fig. 1 (comb-comb, 150 °C, 4.0 to 5.5 MV/cm, 19 to 86 points per field) | arbitrary units; the axis has no tick labels | 1.08 to 1.74, read from the vector data | slope only |
 | Chen et al. Fig. 2 (comb-serpentine, 150 °C), axis "TDDB @ 63.2% (sec)" | labelled in seconds, but the axis has no tick labels, so no value can be read | none | not usable |
 | Chen et al. Table 2 (5.0 MV/cm, 125 to 175 °C) | 6.08e5, 2.49e5 and 1.25e5 s, **average** failure times; the test structure is not named | none | absolute mean only |
 | Suzumura et al. Figs. 7(a), 7(b), 11 (Structures A and B) | arbitrary units | 1.16 to 1.91, and `m = 1.51` printed | slope only |
@@ -123,26 +125,30 @@ calibration data.
 
 ## 4. The partial comparisons
 
-Geometry for all three: a gap four cells across, `12 x 12` columns, 4000
-samples, the √E law on Chen's constants.
+All three comparisons use 4000 samples, a uniform gap with a `12 x 12`
+cross-section, and the √E law on Chen's constants. Sections 4.2 and 4.3 use
+four cells across the gap.
 
-**4.1 Weibull slope against the cells across.** For a separable law under
-constant stress the slope is the lattice's; at the reference condition every
-candidate law of section 5 gives the same sample bit for bit.
+**4.1 Weibull slope against the cells across.** At constant stress the
+separable law sets the time scale. At the reference condition every candidate
+law of section 5 gives the same sample bit for bit. Varying only the number of
+cells across the gap at that condition (seed 374001) gives these fits.
 
-| cells across | 1 | 2 | 3 | 4 |
-|---|---|---|---|---|
-| fitted slope (95 % bounds) | 1.004 (0.980, 1.028) | 1.949 (1.903, 1.996) | 2.930 (2.860, 3.001) | 3.848 (3.757, 3.939) |
+| cells across | 1 | 2 | 3 | 4 | 100 |
+|---|---|---|---|---|---|
+| fitted slope (95 % bounds) | 1.004 (0.980, 1.028) | 1.949 (1.903, 1.996) | 2.930 (2.860, 3.001) | 3.848 (3.757, 3.939) | 17.413 (17.044, 17.784) |
 
-Every slope measured on a low-permittivity inter-conductor dielectric (1.08
-to 1.74 for SiCOH, 1.16 to 1.91 and 1.51 for FSG with a SiN cap) lies between
-the one-cell and the two-cell gap. In the percolation model the 0.1 µm spacing
-is one to two cells across, a cell of 50 to 100 nm, against the 1 nm cell of
-the M1 validation. At one unit of slope per cell, 100 cells would give
-about 90. The preset
-does not reproduce the measured slope from a sourced cell size; it does
-within a factor of 1.8 on a two-cell gap, which is a cell size implied by the
-data, not a sourced one.
+The measured slopes (1.08 to 1.74 for SiCOH, 1.16 to 1.91 for FSG with a SiN
+cap) fall between the one- and two-cell fits in this uniform geometry. For
+Chen's 0.1 µm spacing, those two geometries would correspond to cell sizes of
+100 and 50 nm, respectively. The two-cell fit agrees with the measured SiCOH
+slopes to within a factor of about 1.8.
+
+Spacing variation can produce slopes in the same range at a larger cell count.
+In the separate four-tile gap calculation, a nominal four-cell gap with a
+spacing standard deviation of half a cell gives a slope of 1.670. The measured
+slope alone therefore cannot determine a physical cell size.
+See [the spacing-spread calculation](../design/m8-gaps.md#3-spacing-distribution).
 
 **4.2 Absolute life: Table 2.** `lambda_ref` is normalised so that the
 simulated mean at 150 °C is Table 2's average failure time there

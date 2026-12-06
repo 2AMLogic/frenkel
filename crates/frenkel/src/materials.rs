@@ -87,17 +87,13 @@
 //!   Poole–Frenkel fit, 4.9, between the 3.7 of the FSG and the 7.0 of the
 //!   SiN on either side of it.
 //!
-//! [`ActivationEnergy`] is the energy at zero field of the process the source
-//! names, as the source gives it: the TDDB lifetime (`E_D + 2 phi_S` of Chen
-//! et al., Eq. (6c); the intercepts of the plotted lines of Suzumura et al.,
-//! which their text states in no number) or the diffusion of Cu. Chen et al.
-//! decompose theirs into a Cu diffusion energy of about 1.58 eV and twice a
-//! Schottky barrier of about 0.8 eV, and quote 1.84 eV for Cu in SiO2 from
-//! their ref. 19 (**\[secondhand\]**, [`Kind::Reviewed`]).
-//!
-//! A set's [`MaterialSet::spread`] over this quantity spans every process
-//! its entries name: the `location` of each entry separates them, and only
-//! entries of one process compare.
+//! [`Quantity::LifetimeActivationEnergy`] selects the zero-field activation
+//! energy of the TDDB lifetime. Suzumura et al. plot it as the intercept of
+//! the lifetime lines. Chen et al. fit 2.38 eV in Fig. 3 and decompose it
+//! in Eq. (6c) into the Cu diffusion energy plus twice the Schottky barrier:
+//! `1.58 + 2 × 0.40 = 2.38 eV`. [`Quantity::CuDiffusionActivationEnergy`]
+//! selects the diffusion energy alone. Chen et al. also quote 1.84 eV for
+//! Cu diffusion in SiO2 from their ref. 19 (**\[secondhand\]**, [`Kind::Reviewed`]).
 //!
 //! Provenance rows: `docs/data-provenance.md`, one per set.
 
@@ -133,10 +129,10 @@ pub enum Quantity {
     /// Depth of an electron trap level below the conduction-band minimum
     /// (unit `"eV"`).
     TrapDepth,
-    /// Activation energy at zero field of a process the source reports for
-    /// the material (the time to breakdown, the diffusion of Cu), in eV. The
-    /// entry's `location` names the process; it is not a trap depth.
-    ActivationEnergy,
+    /// Zero-field activation energy of the time to dielectric breakdown (unit `"eV"`).
+    LifetimeActivationEnergy,
+    /// Zero-field activation energy for thermal diffusion of Cu (unit `"eV"`).
+    CuDiffusionActivationEnergy,
     /// Height of the Schottky barrier at the metal contact of the dielectric
     /// (unit `"eV"`).
     BarrierHeight,
@@ -255,7 +251,8 @@ impl MaterialSet {
 
 use Kind::{Dft, Fitted, Measured, ReadOff, Reviewed, Stated};
 use Quantity::{
-    ActivationEnergy, BandGap, BarrierHeight, ConductionOffset, TrapDepth, ValenceOffset,
+    BandGap, BarrierHeight, ConductionOffset, CuDiffusionActivationEnergy,
+    LifetimeActivationEnergy, TrapDepth, ValenceOffset,
 };
 
 const HFO2_ENTRIES: &[Reported] = &[
@@ -320,17 +317,17 @@ const SIO2_ENTRIES: &[Reported] = &[
     eps(3.7, SUZUMURA2006, Stated, "Suzumura et al. p. 484, Fig. 1: FSG (fluorinated SiO2) inter-level dielectric of Structure A, k about 3.7"),
     ev(BandGap, 9.0, RW15, Reviewed, "RW15 Table 1 (p. 5) and sec. 2.3: experimental band gap, 9 eV"),
     ev(ConductionOffset, 3.2, RW15, Reviewed, "RW15 Table 1 (p. 5): consensus CB offset to Si"),
-    ev(ActivationEnergy, 1.6, SUZUMURA2006, ReadOff, "Suzumura et al. Fig. 10 (p. 488): zero-field intercept of the theoretical line PF type at k = 4.9 for the lifetime of Structure A (FSG with a SiN cap, 0.20 µm space); the text states none"),
-    ev(ActivationEnergy, 1.84, CHEN2006, Reviewed, "Chen et al. p. 51, its ref. 19: reported value for the thermal diffusion of Cu in SiO2"),
+    ev(LifetimeActivationEnergy, 1.6, SUZUMURA2006, ReadOff, "Suzumura et al. Fig. 10 (p. 488): zero-field intercept of the theoretical line PF type at k = 4.9 for the lifetime of Structure A (FSG with a SiN cap, 0.20 µm space); the text states none"),
+    ev(CuDiffusionActivationEnergy, 1.84, CHEN2006, Reviewed, "Chen et al. p. 51, its ref. 19: reported value for the thermal diffusion of Cu in SiO2"),
 ];
 
 const SICOH_ENTRIES: &[Reported] = &[
     eps(3.0, CHEN2006, Stated, "Chen et al. p. 46: dense CVD SiCOH, effective dielectric constant k = 3.0 (65 nm node, Cu lines 0.1 µm apart)"),
     eps(3.0, SUZUMURA2006, Stated, "Suzumura et al. p. 484, Fig. 1: carbon-doped silicon oxide (SiOC) inter-level dielectric of Structure B, k about 3.0 (90 nm node, 0.14 µm space)"),
     eps(3.0, SUZUMURA2006, Fitted, "Suzumura et al. p. 488, Fig. 11: k = 3.0 fitted with the Poole-Frenkel form, Eq. (6), to the 63.2 % lifetime of Structure B at 125 °C, which the paper finds comparable with the k of the ILD"),
-    ev(ActivationEnergy, 2.38, CHEN2006, Stated, "Chen et al. p. 51 and Fig. 3 (p. 47): Ea0 = E_D + 2 phi_S, the activation energy at zero field, about 2.38 eV, the intercept of the fit printed on Fig. 3"),
-    ev(ActivationEnergy, 1.58, CHEN2006, Stated, "Chen et al. p. 51: Cu diffusion activation energy at zero field in dense SiCOH, about 1.58 eV, their 2.38 eV less twice a Schottky barrier of about 0.8 eV"),
-    ev(ActivationEnergy, 1.59, SUZUMURA2006, ReadOff, "Suzumura et al. Fig. 12 (p. 488): zero-field intercept of the theoretical line PF type at k = 3.0 for the lifetime of Structure B (SiOC with a SiC(N,O) cap, 0.14 µm space); the text states none"),
+    ev(LifetimeActivationEnergy, 2.38, CHEN2006, Fitted, "Chen et al. p. 51 and Fig. 3 (p. 47): Ea0 = E_D + 2 phi_S, the activation energy at zero field, about 2.38 eV, the intercept of the fit printed on Fig. 3"),
+    ev(CuDiffusionActivationEnergy, 1.58, CHEN2006, Stated, "Chen et al. p. 51: Cu diffusion activation energy at zero field in dense SiCOH, about 1.58 eV from the lifetime fit and the 0.40 eV Schottky barrier of Fig. 7 (1.58 + 2 × 0.40 = 2.38 eV)"),
+    ev(LifetimeActivationEnergy, 1.59, SUZUMURA2006, ReadOff, "Suzumura et al. Fig. 12 (p. 488): zero-field intercept of the theoretical line PF type at k = 3.0 for the lifetime of Structure B (SiOC with a SiC(N,O) cap, 0.14 µm space); the text states none"),
     ev(BarrierHeight, 0.4, CHEN2006, Stated, "Chen et al. Fig. 7 (p. 48), label phi = 0.40 eV: the Schottky contact barrier; p. 51 gives twice of it as about 0.8 eV"),
 ];
 
@@ -475,10 +472,12 @@ mod tests {
         assert_eq!(vals(&o, Quantity::Permittivity), [3.9, 3.7]);
         assert_eq!(vals(&o, BandGap), [9.0]);
         assert_eq!(vals(&o, ConductionOffset), [3.2]);
-        assert_eq!(vals(&o, Quantity::ActivationEnergy), [1.6, 1.84]);
+        assert_eq!(vals(&o, LifetimeActivationEnergy), [1.6]);
+        assert_eq!(vals(&o, CuDiffusionActivationEnergy), [1.84]);
         let c = sicoh();
         assert_eq!(vals(&c, Quantity::Permittivity), [3.0, 3.0, 3.0]);
-        assert_eq!(vals(&c, Quantity::ActivationEnergy), [2.38, 1.58, 1.59]);
+        assert_eq!(vals(&c, LifetimeActivationEnergy), [2.38, 1.59]);
+        assert_eq!(vals(&c, CuDiffusionActivationEnergy), [1.58]);
         assert_eq!(vals(&c, Quantity::BarrierHeight), [0.4]);
         assert_eq!(vals(&sicno(), Quantity::Permittivity), [4.4, 4.8]);
         assert_eq!(vals(&cap_interface(), Quantity::Permittivity), [4.9]);
@@ -492,14 +491,10 @@ mod tests {
             kinds(&sicoh(), Quantity::Permittivity),
             [Kind::Stated, Kind::Stated, Kind::Fitted]
         );
-        assert_eq!(
-            kinds(&sicoh(), Quantity::ActivationEnergy),
-            [Kind::Stated, Kind::Stated, Kind::ReadOff]
-        );
-        assert_eq!(
-            kinds(&sio2(), Quantity::ActivationEnergy),
-            [Kind::ReadOff, Kind::Reviewed]
-        );
+        assert_eq!(kinds(&sicoh(), LifetimeActivationEnergy), [Fitted, ReadOff]);
+        assert_eq!(kinds(&sicoh(), CuDiffusionActivationEnergy), [Stated]);
+        assert_eq!(kinds(&sio2(), LifetimeActivationEnergy), [ReadOff]);
+        assert_eq!(kinds(&sio2(), CuDiffusionActivationEnergy), [Reviewed]);
         assert_eq!(
             kinds(&cap_interface(), Quantity::Permittivity),
             [Kind::Fitted]
@@ -515,11 +510,16 @@ mod tests {
         assert_eq!(hfo2().spread(TrapDepth), Some((0.8, 3.5)));
         assert_eq!(sin().spread(Quantity::Permittivity), Some((7.0, 7.1)));
         assert_eq!(sio2().spread(Quantity::Permittivity), Some((3.7, 3.9)));
+        assert_eq!(sicoh().spread(LifetimeActivationEnergy), Some((1.59, 2.38)));
         assert_eq!(
-            sicoh().spread(Quantity::ActivationEnergy),
-            Some((1.58, 2.38))
+            sicoh().spread(CuDiffusionActivationEnergy),
+            Some((1.58, 1.58))
         );
-        assert_eq!(sio2().spread(Quantity::ActivationEnergy), Some((1.6, 1.84)));
+        assert_eq!(sio2().spread(LifetimeActivationEnergy), Some((1.6, 1.6)));
+        assert_eq!(
+            sio2().spread(CuDiffusionActivationEnergy),
+            Some((1.84, 1.84))
+        );
         assert_eq!(sicno().spread(Quantity::Permittivity), Some((4.4, 4.8)));
     }
 
@@ -539,8 +539,10 @@ mod tests {
             assert_eq!(s.values(BandGap).count(), 0, "{}", s.name);
         }
         assert_eq!(sio2().spread(TrapDepth), None);
-        assert_eq!(sicno().spread(Quantity::ActivationEnergy), None);
-        assert_eq!(cap_interface().spread(Quantity::ActivationEnergy), None);
+        for s in [sicno(), cap_interface()] {
+            assert_eq!(s.spread(LifetimeActivationEnergy), None);
+            assert_eq!(s.spread(CuDiffusionActivationEnergy), None);
+        }
     }
 
     #[test]

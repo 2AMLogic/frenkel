@@ -357,7 +357,7 @@ fn in_a_one_cell_gap_the_cap_interface_share_is_the_competing_exponentials() {
 /// which they read as the path the Cu ions drift along.
 #[test]
 fn the_fitted_interface_permittivity_makes_the_interface_the_weak_path_at_low_field() {
-    use frenkel::kinetics::sqrt_e::{suzumura_2006, IonFlux, SqrtE};
+    use frenkel::kinetics::sqrt_e::{suzumura_2006, IonFlux, SqrtE, SUZUMURA2006};
     use frenkel::materials::{cap_interface, sio2, MaterialSet, Quantity};
     use interconductor::{assumed, g_at};
 
@@ -367,9 +367,9 @@ fn the_fitted_interface_permittivity_makes_the_interface_the_weak_path_at_low_fi
     // The zero-field energy of the same structure: the intercept of the
     // plotted line of Fig. 10. It cancels at the reference temperature.
     let ea0_ev = sio2()
-        .values(Quantity::ActivationEnergy)
-        .next()
-        .unwrap()
+        .values(Quantity::LifetimeActivationEnergy)
+        .find(|e| e.parameter.source() == frenkel::parameter::Source::Citation(SUZUMURA2006))
+        .expect("Structure A lifetime activation energy from Suzumura et al.")
         .parameter;
     assert_eq!(ea0_ev.unit(), "eV");
     let ea0 = frenkel::parameter::Parameter::new(

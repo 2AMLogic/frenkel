@@ -638,8 +638,8 @@ compared.
 not met.** `materials` adds the sets of the dielectric between conductors and
 its cap, every value from a read source with the spread between papers kept:
 dense SiO2-like (SiO2 and FSG: permittivity 3.7 to 3.9, gap 9 eV), carbon-doped
-(SiCOH and SiOC: k 3.0; zero-field energy 1.59 eV from Suzumura et al. 2006
-against 2.38 eV from Chen et al. 2006), the SiC(N,O) cap (k 4.4 to 4.8), the
+(SiCOH and SiOC: k 3.0; zero-field lifetime activation energy 1.59 eV from Suzumura
+et al. 2006 against 2.38 eV from Chen et al. 2006), the SiC(N,O) cap (k 4.4 to 4.8), the
 SiN cap (k 7.0 to 7.1) and the dielectric/cap interface (k 4.9, the
 Poole–Frenkel fit Suzumura et al. read as the interface). No read source gives
 a band gap or trap depth for these films. The cap interface is a layer with
@@ -650,10 +650,12 @@ paper's only absolute lifetimes (Table 2) within a factor 1.15, where the
 paper's other two coefficients are 2.7 and 4.6 off, and its field dependence
 within 1.8. Not met: no read source gives the absolute `t_63` and the slope of
 one distribution, so the criterion is reported as not met and the sources
-tried are on #289. The measured slopes, 1.08 to 1.91, lie between a one-cell
-and a two-cell gap, a cell of 50 to 100 nm against the 1 nm of M1. From 5.0
-to 0.5 MV/cm at 150 °C the candidate laws span 8.0 decades (25.3 with the
-impact-damage form on illustration constants):
+tried are on #289. In the uniform `12 x 12` geometry, the one- and two-cell
+fits bracket the measured slopes of 1.08 to 1.91. For Chen's 0.1 µm spacing
+this would correspond to 50 to 100 nm per cell. A four-cell gap with spacing
+variation also gives a slope in that range. From 5.0 to 0.5 MV/cm at 150 °C
+the candidate laws span 8.0 decades (25.3 with the impact-damage form on
+illustration constants):
 [`reports/m8-interconductor.md`](reports/m8-interconductor.md).
 
 ## M9 — Stress realism

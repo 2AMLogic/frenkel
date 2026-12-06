@@ -97,23 +97,31 @@ fn mv_cm(v: f64) -> f64 {
 }
 
 #[test]
-fn the_slope_of_the_preset_is_set_by_the_cells_across_the_gap() {
+fn the_slope_of_the_uniform_gap_increases_with_the_cells_across() {
     let law = preset_law();
-    let mut beta = Vec::new();
-    for across in 1..=4 {
+    // (Cells across the uniform gap, fitted slope in report section 4.1).
+    let report = [
+        (1, 1.004),
+        (2, 1.949),
+        (3, 2.930),
+        (4, 3.848),
+        (100, 17.413),
+    ];
+    let beta = report.map(|(across, expected)| {
         let f = fit(&times(across, &law, E_REF, T_REF), &[]).unwrap();
         println!(
             "across {across}: beta {:.3} [{:.3}, {:.3}], eta {:.4} s",
             f.beta, f.beta_bounds.lower, f.beta_bounds.upper, f.eta
         );
-        beta.push(f.beta);
-    }
-    const REPORT: [f64; 4] = [1.004, 1.949, 2.930, 3.848];
-    for (&b, &r) in beta.iter().zip(&REPORT) {
-        assert!((b - r).abs() < 0.01, "report says {r}, got {b}");
-    }
-    // Every slope measured on a low-permittivity inter-conductor dielectric
-    // lies between the one-cell and the two-cell gap.
+        assert!(
+            (f.beta - expected).abs() < 0.01,
+            "{across} cells: report says {expected}, got {}",
+            f.beta
+        );
+        f.beta
+    });
+    // The measured slopes lie between the fits for one and two cells
+    // across in this uniform 12 x 12 geometry.
     let measured: Vec<f64> = CHEN_FIG1_SLOPES
         .iter()
         .chain(&SUZUMURA_FIG7A_SLOPES)
