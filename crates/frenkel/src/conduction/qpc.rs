@@ -411,9 +411,9 @@ pub enum SpotBranch {
 /// The cut-off `g_c` between the two branches, in units of `G0`.
 ///
 /// `g_c` has no sourced value: it is a modelling cut-off, `assumed`, and an
-/// input (design note section 3.2). Whether Lombardo et al. (2005,
-/// \[unchecked\]) give a better criterion than a conductance threshold is open;
-/// see the module documentation.
+/// input (design note section 3.2). Lombardo et al. (2005, \[read\] (#702)) give
+/// no better criterion than a conductance threshold; see the module
+/// documentation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BranchThreshold {
     g_c: Parameter,

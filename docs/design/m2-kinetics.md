@@ -240,8 +240,8 @@ acceptance criteria.
 **Schuegraf and Hu 1994** ([read], #702), IEEE Trans. Electron Devices 41(5),
 761–767, doi:10.1109/16.285029, treats oxides of 25 to 130 Å (abstract). Its
 Eq. (9), p. 764, gives the lifetime extrapolation slope against thickness,
-`G = 400 + 190 exp(−(X_ox − 39)/X)` MV/cm, "for oxides thickness greater
-than 39 Å, with X = 15 Å. For thinner oxides, the extrapolation slope is
+`G = 400 + 190 exp(−(X_ox − 39)/λ)` MV/cm, "for oxides thickness greater
+than 39 Å, with λ = 15 Å. For thinner oxides, the extrapolation slope is
 about 650 MV/cm", where the earlier hole-induced 1/E model "predicts a
 constant extrapolation slope of 350 MV/cm"; even so, "the maximum acceptable
 oxide field for 10 year lifetime varies by only about 10%". Its Eq. (1) uses

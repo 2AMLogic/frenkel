@@ -98,8 +98,8 @@
 //!   very low voltage lifetime extrapolation," IEEE Trans. Electron Devices
 //!   41, 761 (1994), doi:10.1109/16.285029. Citation mark \[read\] (#702):
 //!   Eq. (9), p. 764, gives the 1/E extrapolation slope against oxide
-//!   thickness, `G = 400 + 190 exp(-(X_ox - 39)/X)` MV/cm above 39 Å with
-//!   `X = 15 Å`, and about 650 MV/cm below it. Not entered either.
+//!   thickness, `G = 400 + 190 exp(-(X_ox - 39)/λ)` MV/cm above 39 Å with
+//!   `λ = 15 Å`, and about 650 MV/cm below it. Not entered either.
 //! - I. C. Chen, S. Holland and C. Hu, "Hole trapping and breakdown in thin
 //!   SiO2," IEEE Electron Device Lett. 7(3), 164 (1986),
 //!   doi:10.1109/EDL.1986.26332. Citation mark \[read\].
