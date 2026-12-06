@@ -1,6 +1,6 @@
 # M8 design note: multilayer stacks, first slice
 
-Status: written for issue #212; section 6 added for issue #240; section 10 for issue #438. Roadmap: `docs/roadmap.md`, milestone M8.
+Status: written for issue #212; section 6 added for issue #240; section 10 for issue #438; section 13 for issue #374. Roadmap: `docs/roadmap.md`, milestone M8.
 
 M3 solves the field in each layer of a 1-D stack (`fields::solve_stack`).
 M1 and M2 simulate one lattice with one cell size and one rate law. This
@@ -527,3 +527,62 @@ modelling claim needing its own paper), interface-trap physics and
 cross-interface clustering, trapped-charge feedback on the stack field,
 and conduction and I-V of the stack (M4). Per-layer laws are in scope since
 #438; CLI exposure is `[stack_mc]` (#211).
+
+## 13. The cap interface (#374)
+
+**Problem.** In the dielectric between conductors the breakdown path is
+reported along the interface with the cap: Chen et al. (2006) find Cu
+accumulated only there after stress (Figs. 8 and 9) and build their lifetime
+on diffusion along it (Eqs. (4) to (6c)); Suzumura et al. (2006) show the
+failure at the interface between the inter-level dielectric and the Cu
+barrier dielectric (Fig. 8). A layer of [`Stack`] is a film in series between
+two electrodes, and `Stack::new` divides the voltage as a series stack. The
+interface is not that: it is a slab that lies beside the bulk of the gap and
+spans it like the bulk, under the same lateral field.
+
+**Representation (decision).** The lateral gap is cut into two layers of the
+weakest link of section 2: the bulk of the dielectric and the one row of cells
+along the cap. Both span the gap, so both take the gap field `V / s`. That
+field is set per layer through `Stack::with_conduction`, which is how a
+caller gives each layer its own field, and not by the series division of
+`Stack::new`. Each layer carries its own law (section 10), and `min_i t_BD,i`
+is the race between the two paths. The assumptions are those of section 3
+(independent layers, no cross-interface cluster, no field feedback); nothing
+in `stack` changes.
+
+**What weakening is.** The interface's own rate parameter is its rate at the
+reference condition, a multiple `r` of the bulk's. The alternative of giving
+the interface its own `g`, the coefficient of `√E` at its own permittivity
+(Suzumura et al. read their fitted `kPF = 4.9` as the interface between FSG
+at 3.7 and SiN at 7.0), changes nothing at the reference condition, where
+every law has the rate `lambda_ref`: it acts away from it, and makes the
+interface the weaker path below the reference field.
+
+**Checked** (`crates/frenkel/tests/stack_layer_laws.rs`; both laws the √E law
+of #372; 1 nm cells, 6 columns, a gap of 4 cells, the bulk 3 rows and the
+interface 1; 4000 samples; every number of the geometry is `assumed`):
+
+- four-cell gap, `r` = 0.25, 1, 2, 4 and 16: the interface's share of the
+  first breakdowns is 0.0008, 0.183, 0.634, 0.940 and 1.000, and exact per
+  sample a sample that fails in the interface at one `r` does so at every
+  larger `r` (`r` a power of two scales every cell's time exactly);
+- equal laws: the share is at most the column share `1 / 4`, since joining
+  columns into the larger lattice can only shorten the bulk's time (measured
+  0.183, 11 standard errors below);
+- one-cell gap, exact: every cell spans the gap, the layers are exponential
+  clocks, and the share is `6 r / (6 r + 18)`: 0.0769, 0.250, 0.400, 0.571
+  and 0.842 against 0.0712, 0.2440, 0.3937, 0.5643 and 0.8423 measured
+  (largest `|z|` 1.35);
+- Suzumura et al.'s Structure A from the preset values only (FSG `k` 3.7,
+  interface `kPF` 4.9, Poole–Frenkel form, equal rates at 3.13 MV/cm and
+  250 °C): the share rises as the field falls through the five fields of
+  their Fig. 7, 0.183, 0.304, 0.461, 0.670 and 0.863.
+
+**Not a published reproduction.** The papers give no share to compare: they
+show where the failure is and which path the ions take, not how often a
+weakened interface fails first. The check is a direction, as clause (c) is.
+Report and the measured comparison: `docs/reports/m8-interconductor.md`.
+
+**Sources.** Chen et al., IEEE Int. Reliability Physics Symp. Proc. 2006,
+p. 46, doi:10.1109/RELPHY.2006.251190, and Suzumura et al., ibid. p. 484,
+doi:10.1109/RELPHY.2006.251266: both **[read]** (#372, #374).

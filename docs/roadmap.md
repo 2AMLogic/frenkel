@@ -115,10 +115,14 @@ tracker wins.
   resonance, and `design/m4-conduction.md` §9 question 5 records the rest of
   the range too — prefactor-level below 3 nm and above the barrier — so a well
   is the case that needs the channel.
-- **Dielectric between neighbouring conductors (#359, #374).** First: the
-  presets and the one read dataset of #374. Its two rate laws are in (#372):
-  the √E law from Chen et al. 2006 and Suzumura et al. 2006, the
-  impact-damage law from Lloyd et al. 2006, all three read.
+- **Dielectric between neighbouring conductors (#359, #374).** The presets,
+  the cap-interface check and the low-field spread are in (#374,
+  [`reports/m8-interconductor.md`](reports/m8-interconductor.md)), and so
+  are its two rate laws (#372): the √E law from Chen et al. 2006 and
+  Suzumura et al. 2006, the impact-damage law from Lloyd et al. 2006, all
+  three read. First: a read dataset with the absolute `t_63` and the Weibull
+  slope of one distribution, which the three papers do not give; the
+  candidates are listed on #289.
 - **The heat solve, re-argued.** First: does the next geode-fem pin export a
   conduction assembly? `design/shared-blocks.md` section B names the check owed
   at that pin bump.
@@ -135,7 +139,10 @@ tracker wins.
   2001, Wu and Suñé 2005 and Wiesmann and Zeller 1986, and recorded on
   #289, #343 and #360 what is still missing. #289 (2026-11-29) lists the
   papers named here as already in the operator's library, to be read in
-  rather than ordered. A person supplies the PDF;
+  rather than ordered. On 2026-12-06, #374 added the low-k interconnect
+  papers that could give one breakdown distribution with both its absolute
+  63.2 % time and its slope; the three that were read give one or the other.
+  A person supplies the PDF;
   PDFs never enter the repo.
 - **Operator decisions.** Nothing waiting: #342 and #344 were closed as
   completed on 2026-11-29 on the operator's resolution recorded on each, and
@@ -270,7 +277,10 @@ The √E and impact-damage laws for the dielectric between neighbouring
 conductors (#372) reproduce their papers' field dependence: Chen et al.
 2006 Figs. 3 and 4, Suzumura et al. 2006 Figs. 7 and 11, and the Impact
 Model curve of Lloyd et al. 2006 Fig. 3, all [read]. They are not yet in
-the comparison report, and their constants are the caller's until #374.
+the comparison report. Their constants for dense SiCOH between Cu lines are
+assembled in #374 ([`reports/m8-interconductor.md`](reports/m8-interconductor.md)),
+which compares them with what the read papers give and reports their
+low-field spread.
 
 ## M3 — Field maps
 
@@ -623,6 +633,30 @@ does so at every lower one (exact, per sample). The fractions match the exact
 [abstract]: the open copy (hdl:11380/634607) lists no file and was not read,
 so the direction is cited from the abstract only and no number is
 compared.
+
+**Status (issue #374): inter-conductor presets built, the measured comparison
+not met.** `materials` adds the sets of the dielectric between conductors and
+its cap, every value from a read source with the spread between papers kept:
+dense SiO2-like (SiO2 and FSG: permittivity 3.7 to 3.9, gap 9 eV), carbon-doped
+(SiCOH and SiOC: k 3.0; zero-field lifetime activation energy 1.59 eV from Suzumura
+et al. 2006 against 2.38 eV from Chen et al. 2006), the SiC(N,O) cap (k 4.4 to 4.8), the
+SiN cap (k 7.0 to 7.1) and the dielectric/cap interface (k 4.9, the
+Poole–Frenkel fit Suzumura et al. read as the interface). No read source gives
+a band gap or trap depth for these films. The cap interface is a layer with
+its own law: weakening it moves the breakdown into it, and with its fitted
+permittivity it is the weaker path below the reference field. For dense SiCOH
+0.1 µm between Cu lines, the √E law on Chen's Fig. 3 fit reproduces the
+paper's only absolute lifetimes (Table 2) within a factor 1.15, where the
+paper's other two coefficients are 2.7 and 4.6 off, and its field dependence
+within 1.8. Not met: no read source gives the absolute `t_63` and the slope of
+one distribution, so the criterion is reported as not met and the sources
+tried are on #289. In the uniform `12 x 12` geometry, the one- and two-cell
+fits bracket the measured slopes of 1.08 to 1.91. For Chen's 0.1 µm spacing
+this would correspond to 50 to 100 nm per cell. A four-cell gap with spacing
+variation also gives a slope in that range. From 5.0 to 0.5 MV/cm at 150 °C
+the candidate laws span 8.0 decades (25.3 with the impact-damage form on
+illustration constants):
+[`reports/m8-interconductor.md`](reports/m8-interconductor.md).
 
 ## M9 — Stress realism
 
