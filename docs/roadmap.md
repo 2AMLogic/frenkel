@@ -115,9 +115,10 @@ tracker wins.
   resonance, and `design/m4-conduction.md` §9 question 5 records the rest of
   the range too — prefactor-level below 3 nm and above the barrier — so a well
   is the case that needs the channel.
-- **Dielectric between neighbouring conductors (#359, #372, #374).** First: a
-  read paper with an equation number for the square-root-of-E law and for the
-  impact-damage law.
+- **Dielectric between neighbouring conductors (#359, #374).** First: the
+  presets and the one read dataset of #374. Its two rate laws are in (#372):
+  the √E law from Chen et al. 2006 and Suzumura et al. 2006, the
+  impact-damage law from Lloyd et al. 2006, all three read.
 - **The heat solve, re-argued.** First: does the next geode-fem pin export a
   conduction assembly? `design/shared-blocks.md` section B names the check owed
   at that pin bump.
@@ -128,12 +129,13 @@ tracker wins.
 
 - **Papers (#289).** Full texts not yet read hold M1 (Suñé 2001), M2's 1/E
   `t_BD` constant (Chen, Holland and Hu 1985), M5 magnitude (Linder 2000,
-  Lombardo 2005), M9 clause (c) (Rosenbaum 1993, Nafría 1996), #343, #360 and
-  #372. #683 (PR #684) read eleven papers on 2026-12-03, among them Linder
+  Lombardo 2005), M9 clause (c) (Rosenbaum 1993, Nafría 1996), #343 and
+  #360; #372 was read on 2026-12-06 and recorded on #372. #683 (PR #684)
+  read eleven papers on 2026-12-03, among them Linder
   2001, Wu and Suñé 2005 and Wiesmann and Zeller 1986, and recorded on
   #289, #343 and #360 what is still missing. #289 (2026-11-29) lists the
-  papers named here, and those of #372, as already in the operator's
-  library, to be read in rather than ordered. A person supplies the PDF;
+  papers named here as already in the operator's library, to be read in
+  rather than ordered. A person supplies the PDF;
   PDFs never enter the repo.
 - **Operator decisions.** Nothing waiting: #342 and #344 were closed as
   completed on 2026-11-29 on the operator's resolution recorded on each, and
@@ -161,7 +163,7 @@ each milestone says which.
 |-----------|--------|--------------|
 | M0 Foundations | **done** | — |
 | M1 Percolation core | partly | Suñé 2001 is [unchecked], so the named comparison cannot be claimed; a starting defect population is in (#398, time-change and next-reaction paths only) |
-| M2 Kinetics and TDDB | partly | 1/E law has a sourced field coefficient for `Q_BD` only (Chen 1986, [read]), no `t_BD` `G`; `λ_ref` is assumed for every law (calibration is M11) |
+| M2 Kinetics and TDDB | partly | 1/E law has a sourced field coefficient for `Q_BD` only (Chen 1986, [read]), no `t_BD` `G`; `λ_ref` is assumed for every law (calibration is M11); the √E and impact-damage laws are in and reproduce their papers (#372, [read]) but are not yet in the comparison report |
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (waits on geode-fem) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
 | M5 Electro-thermal damage | partly | Trends hold in direction; gate-oxide magnitude measured for one device only (Linder 2001, `1.7 nm` NFET at `3.4 V`, readout `1.2 V`), not yet compared |
@@ -264,6 +266,11 @@ and `Q_BD` (H = 78 MV/cm over 7.4 to 14.2 MV/cm, Chen, Holland and Hu 1986,
 [read]), but no `t_BD` constant `G`: the 1985 paper is still [abstract]
 and `G` also needs the Fowler–Nordheim current; Wu and Suñé 2005 is [read] (#683), `λ_ref` is `assumed`
 for every law, so absolute `t_BD` is uncalibrated (M11).
+The √E and impact-damage laws for the dielectric between neighbouring
+conductors (#372) reproduce their papers' field dependence: Chen et al.
+2006 Figs. 3 and 4, Suzumura et al. 2006 Figs. 7 and 11, and the Impact
+Model curve of Lloyd et al. 2006 Fig. 3, all [read]. They are not yet in
+the comparison report, and their constants are the caller's until #374.
 
 ## M3 — Field maps
 

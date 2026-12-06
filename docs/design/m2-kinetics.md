@@ -14,9 +14,9 @@ paper itself. Marks are the shared citation marks of `CONTRIBUTING.md`
 | Item | Status |
 |---|---|
 | Bibliographic details (authors, journal, volume, pages, year) of all references in section 9 | Checked against Crossref records on 2026-11-05. They match. |
-| Equations and regimes in section 2 | Written from the standard form of each law. **Not yet compared with the paper text**, which the author of this draft could not open. Each is marked [unchecked], except where a law's issue has since read its source: section 2.1 [read] against McPherson and Mogul (1998), whose full text confirmed the form #23 had re-derived (#96), section 2.2 [abstract] for the 1985 paper (#90) and [read] for the 1986 letter (#284), section 2.3 [read] against Wu et al. (2002), corrected where they differ (#26), and section 2.4 [read] against Suñé and Wu (2004) (#28). Items still marked [unchecked] inside those sections stay so. |
+| Equations and regimes in section 2 | Written from the standard form of each law. **Not yet compared with the paper text**, which the author of this draft could not open. Each is marked [unchecked], except where a law's issue has since read its source: section 2.1 [read] against McPherson and Mogul (1998), whose full text confirmed the form #23 had re-derived (#96), section 2.2 [abstract] for the 1985 paper (#90) and [read] for the 1986 letter (#284), section 2.3 [read] against Wu et al. (2002), corrected where they differ (#26), section 2.4 [read] against Suñé and Wu (2004) (#28), and sections 2.5 and 2.6 [read] against Chen et al. (2006), Suzumura et al. (2006) and Lloyd et al. (2006) (#372). Items still marked [unchecked] inside those sections stay so. |
 | Section 4 trait sketch | Checked against sections 2, 5 and 6 by #22 and implemented as `frenkel::kinetics`; the as-built differences are listed at the end of section 4. Section 4 quotes no paper equation, so no citation mark changes. The marks of section 2 stay [unchecked] until each law's own issue reads its paper. |
-| Numerical parameter values | **Two are quoted,** each from a [read] paper: `n = 44` (Wu et al. 2002, Fig. 7 caption; section 2.3) and the exponent 38 of `ζ ∝ E_max^38` (Suñé and Wu 2004, Fig. 2 caption; section 2.4), with the validity limits of those two sections read or digitized from the same papers. Section 2.1 records McPherson and Mogul's (1998) `ΔH₀ = 1.15 eV` and `a = 7.2 e·Å` and the field and temperature range of the data they compare against (read from Figs. 9 and 10); the law stores none of these, and the range ships as an opt-in `Validity`. Every other value is `assumed`. A value is entered only when someone has read it in the paper, with a `docs/data-provenance.md` row. |
+| Numerical parameter values | **Two are quoted,** each from a [read] paper: `n = 44` (Wu et al. 2002, Fig. 7 caption; section 2.3) and the exponent 38 of `ζ ∝ E_max^38` (Suñé and Wu 2004, Fig. 2 caption; section 2.4), with the validity limits of those two sections read or digitized from the same papers. Section 2.1 records McPherson and Mogul's (1998) `ΔH₀ = 1.15 eV` and `a = 7.2 e·Å` and the field and temperature range of the data they compare against (read from Figs. 9 and 10); the law stores none of these, and the range ships as an opt-in `Validity`. Sections 2.5 and 2.6 record what Chen et al. (2006), Suzumura et al. (2006) and Lloyd et al. (2006) state (zero-field energy, slopes, fitted permittivities and the curves of Lloyd's Fig. 3), each read from the paper and entered with a row. Every other value is `assumed`. A value is entered only when someone has read it in the paper, with a `docs/data-provenance.md` row. |
 
 Before any M2 implementation issue (section 8) starts, the reviewer or the
 implementer opens the cited paper and upgrades the [unchecked] marks for that law.
@@ -345,10 +345,164 @@ specifically, and it is open.
   related accelerations; under constant current (M4) they differ. (This last
   sentence is this note's own reasoning, not the paper's.)
 
+### 2.5 √E model (Cu-ion drift between conductors)
+
+Sources:
+
+- F. Chen, O. Bravo, K. Chanda, P. McLaughlin, T. Sullivan, J. Gill,
+  J. Lloyd, R. Kontra and J. A. Aitken, "A comprehensive study of low-k
+  SiCOH TDDB phenomena and its reliability lifetime model development,"
+  IEEE Int. Reliability Physics Symp. Proc. 2006, p. 46,
+  doi:10.1109/RELPHY.2006.251190. [read] (#372): all eight pages, from the
+  fleet paper library. Equations were checked on page images, where the
+  text layer loses the radicals.
+- N. Suzumura, S. Yamamoto, D. Kodama, K. Makabe, J. Komori, E. Murakami,
+  S. Maegawa and K. Kubota, "A new TDDB degradation model based on Cu ion
+  drift in Cu interconnect dielectrics," IEEE Int. Reliability Physics
+  Symp. Proc. 2006, p. 484, doi:10.1109/RELPHY.2006.251266. [read] (#372):
+  all six pages.
+
+Implemented as `frenkel::kinetics::sqrt_e`.
+
+- Equation, as the papers write it. Chen et al. derive the lifetime from
+  Schottky emission at the anode, `I_SE = A* T² exp[(β_S √E − φ_S)/(k_B T)]`
+  with `β_S = (q³/4π ε₀ ε)^(1/2)` (Eq. (2)), a Cu-ion concentration
+  proportional to the current (Eq. (3)), Fick's law (Eq. (4)) and a
+  critical concentration reached by diffusion (Eq. (5)), to give
+  `t_BD ∝ C_crit² l₀² / (I² D₀) · exp(E_D/k_B T)` (Eq. (6b)) and
+  `t_BD ∝ (C/T⁴) exp[(E_D + 2φ_S − 2β_S √E)/(k_B T)]` (Eq. (6c)), p. 51.
+  Suzumura et al. take the same field lowering with the prefactor of the
+  ion flux: `τ_Sch ∝ exp[−(q/k_B T)(q/4π ε₀ k)^(1/2) √E]` (Eq. (3)) and
+  `τ_PF ∝ E^(−1) exp[−(q/k_B T)(q/π ε₀ k)^(1/2) √E]` (Eq. (6)), p. 487.
+  For a monovalent ion `2 β_S` is `(q/π ε₀ k)^(1/2) q`, so both papers
+  state one exponential. [read]
+- **Agreement with the implementation.** The law is
+  `Ea(E) = Ea0 − g √E` and `TF = A (E/E_ref)^(−p) exp[Ea(E)/k_B T]`.
+  `Ea0` is Chen's `E_D + 2φ_S`, `g` is Chen's `2β_S`, which the tree
+  already has as the Poole–Frenkel coefficient of M4 at the dielectric
+  constant, and `p` is `0` for the Schottky form or `1` for the
+  Poole–Frenkel form (Suzumura et al., Fig. 9 and Eqs. (3)–(6)). The
+  `C/T⁴` prefactor of Eq. (6c) is not modelled: the paper itself
+  "neglect[s] the `1/T⁴` pre-exponential factor" (p. 51). [read]
+- Values in Chen et al., for dense CVD SiCOH (k = 3.0) between Cu lines
+  0.1 µm apart. The activation energy at zero field is "about 2.38 eV",
+  a Cu diffusion energy of about 1.58 eV plus twice a Schottky barrier of
+  about 0.8 eV (p. 51). Fig. 3 prints the fit `Ea = 2.38 − 0.26·V^0.5`
+  eV against the square root of the stress voltage, so `g` is
+  0.26 eV V^(−1/2) × √d = 8.22e-4 eV (cm/V)^(1/2) at d = 0.1 µm. The
+  theoretical `β_S` is printed as 1.85e-4 eV (cm/V)^(1/2) (p. 48); the
+  paper's own formula with k = 3.0 gives 2.19e-4. Fig. 4 gives the
+  voltage acceleration factor, 3.81 V^(−0.5) at 295 °C falling to
+  5.02 V^(−0.5) at 150 °C. [read]
+- **The paper does not pin the absolute acceleration.** Its three routes
+  to `g` disagree. The model coefficient at k = 3.0 gives
+  `γ = 3.79 V^(−0.5)` at 150 °C; the Fig. 4 data have `γ·T` constant to
+  within 7 % at 2082 K, that is 5.02 V^(−0.5); the Fig. 3 fit gives
+  7.13 V^(−0.5). The paper does not reconcile them. The law takes `g`
+  from the caller, and a calibration (M11) must choose. [read]
+- Values in Suzumura et al. The Poole–Frenkel fit gives k = 4.9 for
+  Structure A (FSG with a SiN cap, 0.20 µm space) and k = 3.0 for
+  Structure B (SiOC with a SiC(N,O) cap, 0.14 µm space); a Schottky-type
+  fit gives k = 1.48, which the paper finds too low for any material
+  present. No zero-field energy is stated: the theoretical lines of
+  Figs. 10 and 12 correspond to 1.60 eV (A) and 1.59 eV (B), read from
+  the figure. With the fitted `k`, Eq. (6) follows the measured 63.2 %
+  time to failure within 0.2 decade at 250 °C (Fig. 7(b), 0.63 to
+  3.13 MV/cm) and within 0.3 decade at 125 °C (Fig. 11, 2.9 to
+  5.05 MV/cm); the largest gap is at the second-lowest field of each
+  figure. [read]
+- Temperature dependence: Arrhenius in a field-dependent `Ea(E)`, with
+  `γ ∝ 1/T` (p. 51). Field and temperature do not separate, so the law
+  declares `TemperatureScaling::General`, like the E model. The paper's
+  only absolute lifetimes (Table 2, 5.0 MV/cm) give 0.486 eV over 125 to
+  175 °C against 0.5415 eV from the Fig. 3 fit. [read]
+- Regime and validity. Chen et al.: Table 1, 2.25 to 5.5 MV/cm at 75 to
+  295 °C, with a directly measured 150 °C range of 3.75 to 5.5 MV/cm; the
+  lower fields were measured at 200 to 295 °C and moved to 150 °C with the
+  field dependence of `Ea` (p. 47), which is itself the √E relation
+  (this note's observation, not the paper's). The matrix ships as
+  `sqrt_e::chen_2006::VALIDITY`. Suzumura
+  et al.: 0.63 to 3.13 MV/cm at 250 °C (A) and 2.9 to 5.05 MV/cm at
+  125 °C (B), as `suzumura_2006::STRUCTURE_A_VALIDITY` and
+  `STRUCTURE_B_VALIDITY`; above about 5.6 MV/cm the activation energy
+  leaves the line, which the paper attributes to a mechanism other than
+  Cu-ion drift. The default validity is the form's own,
+  `0 ≤ E ≤ (Ea0/g)²`. One provenance row per bound.
+- Parameters: `λ_ref`, `E_ref`, `T_ref`, `Ea0` and `g`, all from the
+  caller; the cited values ship in `sqrt_e::chen_2006` and
+  `sqrt_e::suzumura_2006`. `λ_ref` is `assumed` until M11.
+- Polarity: Cu ions drift from the positively biased line (Chen et al.,
+  p. 49; Suzumura et al., p. 484). Neither paper reports a lifetime
+  difference between bias signs, and the law reads the field magnitude.
+- Not modelled: the leakage transients (Chen et al., Eq. (1), Figs. 11
+  and 13) and the diffusion length they imply, the bipolar lifetime gain
+  (Fig. 10), and the stage model of the leakage current (Suzumura et al.,
+  Fig. 6).
+
+### 2.6 Impact-damage model
+
+Source: J. R. Lloyd, C. E. Murray, S. Ponoth, S. Cohen and E. Liniger,
+"The effect of Cu diffusion on the TDDB behavior in a low-k interlevel
+dielectrics," Microelectron. Reliab. 46, 1643 (2006),
+doi:10.1016/j.microrel.2006.08.003. [read] (#372): all five pages, from
+the fleet paper library; Eq. (2) on a page image, Fig. 3 from the
+figure's vector data. Implemented as `frenkel::kinetics::impact_damage`.
+
+- Equation, as the paper writes it. Defects accumulate at a rate `R`
+  until they reach a critical number (p. 1645):
+  `N_f − N_0 = ∫₀^{t_f} R dt` (Eq. (1)) with
+  `R = A Φ exp(γ √Φ − a/Φ)` (Eq. (2)), where `Φ` is the field and `A`,
+  `γ` and `a` ("the damage induced by the colliding electrons") are
+  constants. At a constant field `t_f = (N_f − N_0)/R`. The paper states
+  the field dependence in words: "the failure time depends on `e^−√E`,
+  at higher voltages" (p. 1644) and "the second term in the equation
+  dominates at low voltages" (p. 1645). [read]
+- **Agreement with the implementation.** The law is the rate of Eq. (2)
+  itself, `λ = λ_ref · R(E)/R(E_ref)`; `A` and `N_f − N₀` cancel. The
+  lifetime follows as `E^(−1) exp(−γ √E + a/E)`. The two terms of the
+  exponent are equal at `(a/γ)^(2/3)`, above which the `√E` term
+  dominates and below which the `1/E` term does. [read]
+- Values. The paper states none for `A`, `γ` or `a`. Its Fig. 3 is a
+  simulation: the impact-damage, √E and E models fitted to "simulated
+  data taken between 2 and 5 MV/cm" and extrapolated to lower fields,
+  in arbitrary units of median time to failure. The nine markers of its
+  impact-damage curve follow Eq. (1) with Eq. (2) within 0.04 decade
+  over 31 decades, with `γ = 1.3865e-3 (m/V)^(1/2)` and
+  `a = 2.947e9 V/m`; for those constants the crossover is 1.65 MV/cm.
+  These figure-read constants are test check values, not library
+  constants: they belong to an illustration. [read]
+- **The low-field divergence.** In Fig. 3 the impact-damage and √E curves
+  lie within 0.7 decade of each other from 2 to 5 MV/cm and 16 decades
+  apart at 0.5 MV/cm; the paper: the models "differ by orders of
+  magnitude at use conditions below 1 MV/cm" (p. 1645). A test runs the
+  two laws of this note on those constants and checks both statements.
+  This is a comparison of forms on the paper's illustration, not against
+  data. [read]
+- Temperature dependence: none. Eq. (2) reads no temperature, so the law
+  declares `Arrhenius { 0 }`.
+- **Not modelled: the Cu-diffusion extension.** The paper's own result is
+  that Cu matters: with Cu the median time to failure at 36 V is 47 min
+  at 105 nm spacing and 299 h at 122 nm, against no failure in 1850 h
+  without Cu; without Cu, 1.8 h at 60 V. It then lets Cu drift reduce an
+  effective spacing, which raises the field in the undrifted part
+  (Eqs. (3)–(8b), Figs. 4–6): the `√E` behaviour at high field turns into
+  a flatter lifetime at low field, and the paper calls the location of
+  the break "challenging" to obtain. That extension reads the stress
+  history, which
+  is not part of a `Drive` (section 4), and the paper gives no constants
+  for it. [read]
+- Experiment: comb structures in SiCOH with and without Cu, at 150 °C
+  and 4.0 to 6.6 MV/cm. Failures were seen at one stress per sample type,
+  so the paper reports no field-acceleration slope. [read]
+- Regime (the law's `TDDB_FIELD_RANGE`): 2 to 5 MV/cm, the range of the
+  Fig. 3 data. The default validity is the form's own, `E > 0`.
+- Parameters: `λ_ref`, `E_ref`, `γ` and `a`, all `assumed` until a
+  dataset fixes them (M11).
+
 ## 3. From an acceleration law to a per-cell rate
 
-The four papers give how a population's characteristic time scales with
-`E_ox`, `V`, `T`. The percolation model needs the rate at which **one vacant
+The acceleration papers give how a population's characteristic time scales
+with `E_ox`, `V`, `T`. The percolation model needs the rate at which **one vacant
 cell** becomes a defect. The link, used by every law:
 
 ```text
@@ -1026,6 +1180,8 @@ Assumptions each law adds, to be stated in outputs:
 | E | `ln TF` is linear in `E_ox` down to the use field; the paper's validated field range bounds this. [unchecked] |
 | 1/E | `ln TF` is linear in `1/E_ox`, which the paper bases on Fowler–Nordheim conduction, so it needs that mechanism at the use field. The 1986 letter finds the hole-generation form linear in `1/E` over 7.4 to 14.2 MV/cm for 13 to 20 nm oxides and not below about 8 nm [read]; the `t_BD` form itself stays [abstract]. |
 | Power law | The exponent `n` at use voltage equals `n` at stress voltage. Wu et al. (2002) find `n` independent of `V` and `t_ox` (1.2–5.0 nm) but dependent on `T`; the implementation holds the 140 °C value. [read] |
+| √E | `ln TF` is linear in `√E` at fixed `T` down to the use field, with `Ea = Ea0 − g √E` the Arrhenius energy at each field, and the conduction law at use field is the one at stress (Chen et al. 2006, p. 52). Chen et al. give three values of `g` that differ by up to a factor 1.9, so the absolute acceleration is not pinned. [read] |
+| Impact damage | The two terms of the exponent, `√E` and `1/E`, keep their stress-fitted constants down to the use field, and no Cu-diffusion narrowing of the spacing intervenes (Lloyd et al. 2006, Eqs. (3)–(8b), not modelled). [read] |
 | Hydrogen release | `ζ ∝ E_max^38` (Suñé and Wu 2004, Fig. 2) holds down to the use voltage. The paper's data stop at 1.9 V, and the law has no zero-yield threshold, so below 1.9 V it is an extrapolation that `Validity` reports. It also needs `E_max = qV` (ballistic, `T_ox` < 3 nm). [read] |
 
 The laws are commonly reported to diverge at low field (the E model predicting
@@ -1080,8 +1236,9 @@ panicking `new` delegates to it.
 
 ## 9. References
 
-Bibliographic details checked against Crossref on 2026-11-05; content not yet
-checked against the papers (section 0).
+Bibliographic details checked against Crossref on 2026-11-05, and for the
+three papers read for #372 against the papers themselves; content checked
+only where section 0 says so.
 
 - J. W. McPherson and H. C. Mogul, "Underlying physics of the thermochemical E
   model in describing low-field time-dependent dielectric breakdown in SiO₂
@@ -1107,6 +1264,20 @@ checked against the papers (section 0).
 - J. Suñé and E. Y. Wu, "Hydrogen-release mechanisms in the breakdown of thin
   SiO₂ films," Phys. Rev. Lett. 92, 087601 (2004),
   doi:10.1103/PhysRevLett.92.087601 (read in full for #28; section 2.4).
+- F. Chen, O. Bravo, K. Chanda, P. McLaughlin, T. Sullivan, J. Gill,
+  J. Lloyd, R. Kontra and J. A. Aitken, "A comprehensive study of low-k
+  SiCOH TDDB phenomena and its reliability lifetime model development,"
+  IEEE Int. Reliability Physics Symp. Proc. 2006, p. 46,
+  doi:10.1109/RELPHY.2006.251190 (read in full for #372; section 2.5).
+- N. Suzumura, S. Yamamoto, D. Kodama, K. Makabe, J. Komori, E. Murakami,
+  S. Maegawa and K. Kubota, "A new TDDB degradation model based on Cu ion
+  drift in Cu interconnect dielectrics," IEEE Int. Reliability Physics
+  Symp. Proc. 2006, p. 484, doi:10.1109/RELPHY.2006.251266 (read in full
+  for #372; section 2.5).
+- J. R. Lloyd, C. E. Murray, S. Ponoth, S. Cohen and E. Liniger, "The
+  effect of Cu diffusion on the TDDB behavior in a low-k interlevel
+  dielectrics," Microelectron. Reliab. 46, 1643 (2006),
+  doi:10.1016/j.microrel.2006.08.003 (read in full for #372; section 2.6).
 - D. T. Gillespie, "A general method for numerically simulating the stochastic
   time evolution of coupled chemical reactions," J. Comput. Phys. 22(4),
   403–434 (1976), doi:10.1016/0021-9991(76)90041-3 (read in full for #683:

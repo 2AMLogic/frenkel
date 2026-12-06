@@ -7,6 +7,28 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Rate laws for the dielectric between neighbouring conductors (#372,
+  M2). `kinetics::sqrt_e::SqrtE` is the √E law of Cu-ion drift,
+  `TF = A (E/E_ref)^(-p) exp[(Ea0 − g √E)/(k_B T)]`, from Chen et al.
+  (IRPS 2006, p. 46, Eq. (6c)) and Suzumura et al. (IRPS 2006, p. 484,
+  Eqs. (3) and (6)), both read: the Schottky form (`IonFlux::Schottky`,
+  `p = 0`) and the Poole–Frenkel form (`IonFlux::PooleFrenkel`, `p = 1`),
+  with Chen's zero-field energy and Fig. 3 slope and Suzumura's fitted
+  permittivities as cited constants. `kinetics::impact_damage::ImpactDamage`
+  is the impact-damage law of Lloyd et al. (Microelectron. Reliab. 46,
+  1643 (2006), Eqs. (1) and (2)), read: `R = A E exp(γ √E − a/E)`, with
+  no temperature dependence. Both are `DriveKind::Field`, take `λ_ref`
+  and their constants from the caller (`assumed` until M11), and ship the
+  papers' field ranges as opt-in validity. Tests reproduce the papers'
+  field dependence: Chen's Fig. 3 activation energies within 0.03 eV and
+  the `1/T` voltage acceleration of Fig. 4 within 7 %, Suzumura's Fig. 7(b)
+  and Fig. 11 lifetimes within 0.2 and 0.3 decade, and the Impact Model
+  curve of Lloyd's Fig. 3 within 0.05 decade, where it and the √E law lie
+  within 0.7 decade of each other from 2 to 5 MV/cm and 16 decades apart
+  at 0.5 MV/cm. Chen et al. give three values of `g` that differ by up to
+  a factor 1.9, so the absolute acceleration is left to a calibration.
+  Neither law is in the comparison report yet. `docs/design/m2-kinetics.md`
+  sections 2.5 and 2.6.
 - Streaming quantiles of `t_BD` for a run too large to keep every sample
   (#697, M10). `integrator::run_quantiles` (new submodule
   `integrator/streaming.rs`) integrates the samples of a `Problem` exactly
