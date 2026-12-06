@@ -467,10 +467,14 @@ ohmic branch has one parameter, `R_spot`, which M5 produces from its growth
 state; M4 treats it (or the spot conductance) as an input. The qualitative
 description of the two modes (low-conductance, nonlinear and noisy against
 high-conductance and nearly ohmic; Lombardo et al., J. Appl. Phys. 98, 121301
-(2005); [unchecked]) motivates having two branches, and no more. Whether
+(2005); [read] in #702) motivates having two branches, and no more. Whether
 that review gives a better criterion for the cut-off than a conductance
-threshold was **not settled in #37**: it was not obtainable, so the mark stays
-[unchecked] and `g_c` stays `assumed`. The QPC issue (#16) repeats the
+threshold was **not settled in #37** and is settled in the negative by the
+reading: p. 121301-30 lists the candidate post-breakdown spot models (a
+thinned oxide, hopping, "a quantum point contact whose size is smaller than
+the Fermi wavelength of the cathode electrons", a multitunnel junction under
+cotunneling) without a criterion for switching between them, so `g_c` stays
+`assumed`. The QPC issue (#16) repeats the
 attempt when it needs the criterion.
 
 ## 4. Combined I–V

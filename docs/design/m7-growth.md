@@ -229,9 +229,15 @@ provenance row when it first gets a value.**
   (the potential difference to the grown path divided by the cell size `a0`
   in the lattice form) and `η ≥ 0`. `η = 1` is the standard case; `η = 0` is
   Eden-like growth and large `η` is more path-like. Niemeyer, Pietronero and
-  Wiesmann, *Phys. Rev. Lett.* 52, 1033 (1984). **[abstract]** (see below).
-  The formula itself is **[unchecked]**: it is not derived in this note and the
-  paper's equations were not seen.
+  Wiesmann, *Phys. Rev. Lett.* 52, 1033 (1984). **[read]** (#702, text in
+  full). Their Eq. (3), p. 1034, is this rule written on bonds:
+  `p(i,k → i′,k′) = (Φ_i,k − Φ_i′,k′)^η / Σ (Φ − φ)^η` over the bonds from
+  the discharge pattern to its empty neighbours, one bond added per step,
+  with the potential from the discrete Laplace equation of Eqs. (4)–(5) on a
+  square lattice between a central electrode and an outer circle. The
+  cell-centred form used here is the same rule with one weight per boundary
+  cell (`docs/reports/m7-dbm-statistics.md`, section 3.1); the paper does not
+  discuss that choice.
 - **Optional threshold and internal channel drop.** Wiesmann and Zeller,
   *J. Appl. Phys.* 60, 1770–1773 (1986), doi:10.1063/1.337219. **[read]**
   (all 4 article pages, Figs. 1 to 5). Section II (p. 1771) generalizes the
@@ -300,9 +306,10 @@ provenance row when it first gets a value.**
       `V_0 + F_s s` at every point of the grown structure (section II,
       pp. 1770–1771) instead of solving a finite-conductivity channel, so
       it does not say where a channel's equipotential sits relative to a
-      lattice cell. Niemeyer, Pietronero and Wiesmann (1984) stays
-      **[abstract]**; Pietronero and Wiesmann (1984) and the Kupershtokh
-      streamer models stay **[unchecked]**.
+      lattice cell. Niemeyer, Pietronero and Wiesmann (1984) is now
+      **[read]** (#702) and, working on lattice sites and bonds (Eqs. (3)–(5)),
+      does not settle the choice either; Pietronero and Wiesmann (1984) and
+      the Kupershtokh streamer models stay **[unchecked]**.
     - **Decision (2026-11-07, #187): keep the conventions as they are
       (option 1), no code change.** Ideal mode stays the reference; finite
       mode is compared only with finite mode; the mixed centre/face
@@ -402,16 +409,19 @@ paper library.
 
 | Citation | Mark | What was checked |
 |---|---|---|
-| L. Niemeyer, L. Pietronero, H. J. Wiesmann, "Fractal dimension of dielectric breakdown," *Phys. Rev. Lett.* 52, 1033 (1984) | **[abstract]** | Journal, volume, first page, year, DOI 10.1103/physrevlett.52.1033 and abstract (simplest nontrivial stochastic breakdown model gives fractal patterns). The issue's "about 1.7" for η = 1 comes from a later comment, not the paper. |
+| L. Niemeyer, L. Pietronero, H. J. Wiesmann, "Fractal dimension of dielectric breakdown," *Phys. Rev. Lett.* 52, 1033 (1984) | **[read]** | Full text (#702, 2026-12-06, fleet paper library), doi:10.1103/physrevlett.52.1033, pp. 1033–1034 and Table I. Eq. (3) is the growth probability over the bonds from the pattern to its empty neighbours; Eqs. (4)–(5) the discrete Laplace equation on a square lattice. The simulation gives `D = 1.75 ± 0.02` at `η = 1` (five samples of about 5000 points); `D ≈ 1.7` is the Lichtenberg-figure experiment of p. 1033. No number enters the code. |
+| J. L. Vicente, A. C. Razzitte, M. C. Cordero and E. E. Mola, "Statistical mechanics of dielectric breakdown," *Physica A* 261, 309 (1998), doi:10.1016/S0378-4371(98)00316-1 | **[read]** | Full text (#702, fleet paper library). The same `η` model between a pin tip and a planar counterelectrode (Eqs. (1)–(2)), and a Boltzmann-weight description of discharge-pattern ensembles of fixed mass (Eq. (3), Figs. 3–7). It prints no fractal dimension and no branching ratio, so nothing is taken from it. |
 | H. J. Wiesmann, H. R. Zeller, "A fractal model of dielectric breakdown and prebreakdown in solid dielectrics," *J. Appl. Phys.* 60, 1770–1773 (1986) | **[read]** | Full text, DOI 10.1063/1.337219, sections I–III (pp. 1770–1773) and Figs. 1–5. Confirms the threshold rule (`P ∝ F_loc` for `F_loc ≥ F_c`, `0` for `F_loc < F_c`, at `η = 1`). Shows the internal drop is a constant hold field `F_s` (`V = V_0 + F_s s` along path length `s`), **not** an ohmic finite channel conductivity `σ_ch`; dimensionless inputs only. |
 
-Niemeyer, Pietronero and Wiesmann (1984) stays **[abstract]** here, and
-Pietronero and Wiesmann (1984) (`doi:10.1007/BF01012949`) and the Kupershtokh
-streamer models stay **[unchecked]**. Per `CONTRIBUTING.md`, an implementation issue upgrades a mark
+Niemeyer, Pietronero and Wiesmann (1984) is **[read]** here (table above), and
+Pietronero and Wiesmann (1984) (`doi:10.1007/BF01012949`)
+and the Kupershtokh streamer models stay **[unchecked]**. Per `CONTRIBUTING.md`, an implementation issue upgrades a mark
 before it uses a number from either paper, and takes no equation from an
-**[abstract]** source. They are **not** added to the roadmap's reading list
-(which is for verified citations), and the "about 1.7" target in M7's done-when
-is flagged in the roadmap as to be re-checked against the primary source.
+**[unchecked]** source. They are **not** added to the roadmap's reading list
+(which is for verified citations). The "about 1.7" target in M7's done-when
+was re-checked against the primary source in #702: the paper simulates
+`1.75 ± 0.02` at `η = 1` for about 5000 points and measures `D ≈ 1.7` on a
+Lichtenberg figure.
 
 ## 5. Sub-issues and dependencies
 

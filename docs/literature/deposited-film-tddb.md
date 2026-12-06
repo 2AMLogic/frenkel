@@ -40,6 +40,33 @@ preset stays `assumed` and the gap is listed on #289".
 - **Provenance rows:** none added, since no number enters the tree.
 - **Gaps for #289:** see the list below.
 
+## SiN trap parameters (M8 clause (b)): Nasyrov and Gritsenko 2011, read in #702
+
+K. A. Nasyrov and V. A. Gritsenko, "Charge transport in dielectrics via
+tunneling between traps," *J. Appl. Phys.* 109, 093705 (2011),
+doi:10.1063/1.3587452, **[read]** (#702, text in full). It is a conduction
+model, tunnelling between phonon-coupled neutral traps, not a breakdown
+dataset:
+
+- A trap is a single-mode oscillator with a thermal ionisation energy `W_T`
+  and an optical one, `W_opt`; its Eq. (1) has `Q₀²/2 = W_opt − W_T`. Its
+  Eq. (10) carries `exp[−(W_opt − W_T)/(2kT)]`, so "a certain activation
+  energy, `(W_opt − W_T)/2`, has to be overcome in the tunneling process".
+- **SiN_x values, Fig. 4 caption (p. 093705-5), the inputs of fits to
+  measured currents at room temperature on about 100 nm CVD SiN_x films:**
+  `W_T` of 1.7, 1.5, 1.55 and 1.7 eV and `W_opt` of 3.5, 3, 3 and 3 eV for
+  SiH₄/NH₃ ratios 0.02, 0.1, 0.2 and 0.5 (trap densities `10¹⁹` to
+  `3 × 10²² cm⁻³`), with `m* = 0.5 m0` throughout and an injection barrier
+  `U` of 2.1 to 2.3 eV.
+- **Not given:** a phonon energy. The model uses a classical oscillator
+  coordinate and prints no `ħω`.
+
+Against the stored SiN set (`crates/frenkel/src/materials.rs`: trap depth
+1.5 to 1.6 eV, electron mass 0.4 to 0.5): the thermal energies and the mass
+agree, the optical energies are new, and nothing is added, because clause (b)
+asks for a phonon energy and the paper has none. The values have a context
+row in `docs/data-provenance.md`.
+
 ## Papers to collect (for #289)
 
 1. Padovani et al., *IEEE Electron Device Lett.* 34, 680 (2013): the 5 nm a-HfO2 MIM data behind Strand 2022 Fig. 5. Check whether it tabulates times.
@@ -49,7 +76,8 @@ preset stays `assumed` and the gap is listed on #289".
 5. Any ALD Al2O3 TDDB paper on Si at 2 to 10 nm with times against voltage. None was identified in the search.
 
 Not traced: whether #289 already lists any of these (the issue says only that
-McPherson 2003 and Nasyrov and Gritsenko 2011 are listed).
+McPherson 2003 and Nasyrov and Gritsenko 2011 are listed; both are now read,
+in #683 and #702).
 
 ## Reuse of #343 and #360
 

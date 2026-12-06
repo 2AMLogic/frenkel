@@ -1,9 +1,10 @@
 //! Defect generation and breakdown detection on the cell lattice (M1).
 //!
 //! The cell-based percolation model of oxide breakdown (Degraeve et al., IEEE
-//! Trans. Electron Devices 45, 904 (1998), doi:10.1109/16.662800; Stathis,
-//! J. Appl. Phys. 86, 5757 (1999), doi:10.1063/1.371590; both
-//! **\[unchecked\]**, see [`crate::lattice`]): cells of the oxide become
+//! Trans. Electron Devices 45, 904 (1998), doi:10.1109/16.662800,
+//! **\[unchecked\]**; Stathis, J. Appl. Phys. 86, 5757 (1999),
+//! doi:10.1063/1.371590, **\[read\]** in #702; see [`crate::lattice`]): cells
+//! of the oxide become
 //! defective at random, and the oxide breaks down when a cluster of
 //! defective cells first connects the two electrodes. The number of defects
 //! at that moment, `k`, gives the critical defect density

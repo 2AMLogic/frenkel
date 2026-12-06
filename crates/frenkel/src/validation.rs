@@ -11,10 +11,15 @@
 //!
 //! The reference is derived in this repository, not taken from a paper. The
 //! cell-based relation `β ∝ t_ox/a0` is attributed in the literature to
-//! Degraeve et al. 1998 (IEEE Trans. Electron Devices 45, 904), Stathis 1999
-//! (J. Appl. Phys. 86, 5757) and Suñé 2001 (IEEE Electron Device Lett. 22,
-//! 296), all **\[unchecked\]**: none was read, so no formula and no neighbour
-//! rule here is attributed to them.
+//! Degraeve et al. 1998 (IEEE Trans. Electron Devices 45, 904,
+//! **\[unchecked\]**), to Stathis 1999 (J. Appl. Phys. 86, 5757) and to
+//! Suñé 2001 (IEEE Electron Device Lett. 22, 296, doi:10.1109/55.924847);
+//! the last two are **\[read\]** (#702). Suñé 2001 builds the same column
+//! event (Sec. II, pp. 296–297: Eqs. (3)–(5), and Eq. (9), `β = α t_ox/a0`).
+//! The derivation below was made without it, no formula and no neighbour
+//! rule here is attributed to any of the three, and the comparison against
+//! Suñé's Eq. (5) at its fitted `a0 = 2.34 nm` and `t_int = 1.23 nm` has not
+//! been run.
 //!
 //! Take a lattice of `M = nx·ny` columns of `n = nz` cells, `K = M n` cells
 //! in all, and place `k` defects uniformly without replacement (the order of

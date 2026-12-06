@@ -20,7 +20,8 @@ reference trend has a row in `docs/data-provenance.md`
   the breakdown event such that the transistors may still be operational after
   breakdown", and that in such current-limited cases "the time to breakdown is
   not affected, only the post-breakdown conduction" (p. 279). Linder2001
-  (**[read]** in #683; Linder2000 stays unread here) confirms this on `1.7 nm`
+  (**[read]** in #683; Linder2000 is **[read]** in #702 and gives the leakage
+  against the current limit for one `17 Å` oxide, not a resistance) confirms this on `1.7 nm`
   NFETs stressed at `3.4 V` through series PFET limiters (`I_BD` read at
   `1.2 V`, Fig. 6 table on p. 94: `10%–90%` `I_BD` rises from `16–940 nA` at an
   effective `10 µA` PFET limit to `84–230 µA` at `0.95 mA` and `> 1 mA` at
@@ -73,11 +74,11 @@ reference trend has a row in `docs/data-provenance.md`
 | Miranda2011 | E. Miranda, D. Jiménez and J. Suñé, *Appl. Phys. Lett.* 98, 253504 (2011) | [read] in `docs/design/m5-thermal.md` section 0; not re-read here | as in the design note |
 | Tomita1999 | T. Tomita, H. Utsunomiya, T. Sakura, Y. Kamakura and K. Taniguchi, "A new soft breakdown model for thin thermal SiO2 films under constant current stress," *IEEE Trans. Electron Devices* 46(1), 159–164 (1999) | [read], full text (6 pages; figures not inspected beyond captions; reference list not checked entry by entry) | Open author copy, Osaka University repository, `ir.library.osaka-u.ac.jp/repo/ouka/all/3066/00737455.pdf` |
 | Satake2000 | H. Satake and A. Toriumi, "SiO2 dielectric breakdown mechanism studied by the post-breakdown resistance statistics," *Semicond. Sci. Technol.* 15(5), 471–477 (2000), doi:10.1088/0268-1242/15/5/306 | [read] (#683): full text (pp. 471–477, Eqs. (1)–(3), Figs. 1–13) | Fleet paper library (`10.1088_0268-1242_15_5_306.pdf`) |
-| Linder2000 | B. P. Linder, J. H. Stathis, R. A. Wachnik, E. Wu, S. A. Cohen, A. Ray and A. Vayshenker, "Gate oxide breakdown under current limited constant voltage stress," *Symp. VLSI Technology, Dig. Tech. Papers* 2000, 214–215, doi:10.1109/VLSIT.2000.852830 | [secondhand] via Stathis2002 (its ref. 180) | not read in #348 (now in `~/share/papers/10.1109_VLSIT.2000.852830.pdf`, outside #683's eleven-paper scope) |
+| Linder2000 | B. P. Linder, J. H. Stathis, R. A. Wachnik, E. Wu, S. A. Cohen, A. Ray and A. Vayshenker, "Gate oxide breakdown under current limited constant voltage stress," *Symp. VLSI Technology, Dig. Tech. Papers* 2000, 214–215, doi:10.1109/VLSIT.2000.852830 | [read] (#702): full text (pp. 214–215, Figs. 2–6 checked by axes and captions only) | Fleet paper library (`10.1109_VLSIT.2000.852830.pdf`); [secondhand] via Stathis2002 (its ref. 180) before that |
 | Linder2001 | B. P. Linder, D. J. Frank, J. H. Stathis and S. A. Cohen, "Transistor-limited constant voltage stress of gate dielectrics," *Symp. VLSI Technology, Dig. Tech. Papers* 2001, 93–94, doi:10.1109/VLSIT.2001.934965 | [read] (#683): full text (pp. 93–94, Figs. 1–6 and Fig. 6 table) | Fleet paper library (`10.1109_VLSIT.2001.934965.pdf`) |
 | Palumbo2012 | F. Palumbo, E. Miranda, G. Ghibaudo and V. Jousseaume, "Formation and characterization of filamentary current paths in HfO2-based resistive switching structures," *IEEE Electron Device Lett.* 33(7), 1057–1059 (2012), doi:10.1109/LED.2012.2194689 | [secondhand] via Aguirre2019 (its ref. 7, cited for the compliance dependence of the filament in gate-oxide breakdown) | not read (closed; no repository copy found) |
 | Ielmini2011 | D. Ielmini, "Modeling the universal set/reset characteristics of bipolar RRAM by field- and temperature-driven filament growth," *IEEE Trans. Electron Devices* 58(12), 4309–4317 (2011), doi:10.1109/TED.2011.2167513 | [secondhand] via Ielmini2016 (its ref. 56, the source of `R = V_C / I_C`) | not read (the repository copy needs an institutional login) |
-| Lombardo2005 | S. Lombardo, J. H. Stathis, B. P. Linder, K. L. Pey, F. Palumbo and G. Tung, "Dielectric breakdown mechanisms in gate oxides," *J. Appl. Phys.* 98, 121301 (2005), doi:10.1063/1.2147714 | [abstract] (as in the design note) | not read: OpenAlex lists no open copy, and the Wayback Machine has no snapshot of the publisher PDF (only of a landing page, not opened) |
+| Lombardo2005 | S. Lombardo, J. H. Stathis, B. P. Linder, K. L. Pey, F. Palumbo and G. Tung, "Dielectric breakdown mechanisms in gate oxides," *J. Appl. Phys.* 98, 121301 (2005), doi:10.1063/1.2147714 | [read] (#702): text in full (37 pages); its figure values are the first reader's notes on #289, not re-read | Fleet paper library (`10.1063_1.2147714.pdf`). Before that OpenAlex listed no open copy and the Wayback Machine had no snapshot of the publisher PDF |
 | Alam2000 | M. A. Alam, B. E. Weir, P. J. Silverman, Y. Ma and D. Hwang, "The statistical distribution of percolation resistance as a probe into the mechanics of ultra-thin oxide breakdown," *IEDM Tech. Dig.* 2000, 529–532 | [secondhand] via Stathis2002 | not read; about the spread of post-breakdown resistance, not its dependence on the current limit |
 
 ## What each source states
@@ -236,6 +237,70 @@ Post-breakdown NFET gate leakage `I_BD` is measured at `1.2 V`:
   `3.4 V` keeps `I_BD < 10 µA` at `1.2 V` (`> 120 kΩ`, p. 94). No stored-energy
   or capacitance quantity is reported.
 
+### Linder2000 (gate oxides; current-limited constant voltage stress, #702)
+
+Current-Limited Constant Voltage Stress (CLCV) limits the current with the
+voltage source's own compliance or with a transistor in series (p. 214).
+Oxides of `20–30 Å` were stressed with current limits "from below 1 µA to
+above 1 mA"; breakdown is "the first significant sudden increase in measured
+stress current". Read in full (pp. 214–215); the figures were checked by
+their axes and captions, and no data point was re-read:
+
+- Fig. 2 (p. 214): "Every transistor stressed with a current limit less
+  than 6–10 µA has a small `I_off`, while higher current limits resulted in
+  a wide range of `I_off` values"; limits below `6 µA` "do not result in
+  failure (defined as an `I_off` greater than 10 µA)". "A critical current
+  conduction during the breakdown event is necessary, but not sufficient,
+  for creating a failure."
+- Fig. 3 (p. 215): for a `17 Å` oxide the post-breakdown gate leakage at
+  `1.5 V` "is nearly linearly related to the current limit", with "a
+  discernible increase in slope at the 30 µA current limit" (axes `1` down
+  to `1e-7 A` against `1e-7` to `1e-3 A`).
+- Fig. 4: `I_off` statistics at `1 µA`, `100 µA` and `50 mA` limits: "less
+  than 10%", "1% to 10000%", "uniformly large".
+- Fig. 5: a nominal `10 µA` limit let a `70 µA` spike through before
+  breakdown and was reached half a second later, so the limits are relative
+  rather than absolute.
+- Fig. 6 (p. 215): NFETs stressed through PFETs, gate leakage at `1.2 V`
+  after `160,000 s`; the smallest PFET gave less than `10 µA` for all
+  devices.
+- **Not stated:** stress voltages, device area, temperature, polarity and
+  sample counts. There is no resistance in ohms and no equation, so there is
+  no `R(I_C)` here either: the paper gives a leakage-against-limit trend
+  for one oxide thickness at one read bias.
+
+### Lombardo2005 (gate oxides; review, #702)
+
+A review of 37 pages. Its text was read in full; its figure values are the
+first reader's notes on #289 and were not re-read.
+
+- Degradation rate `D_R` "drops exponentially with stress voltage at about 5
+  decades/V" (3 to 5 reported) for `1.7` to `4 V` on `1.0`, `1.5` and
+  `2.2 nm` oxides, and rises one decade per `0.3 nm` of thinning
+  (p. 121301-20).
+- Series resistance (p. 121301-21): "a 200 mV voltage drop will slow the
+  observed degradation rate by ten times. A 400 mV drop would slow the rate
+  by 100 times, causing a complete saturation of the BD current growth."
+- Temperature (p. 121301-21): the progressive time follows `exp(−θT)` with
+  `θ` about `0.01 °C⁻¹`, one order of magnitude in `D_R` per `100 °C`.
+- Hard against soft (p. 121301-24): "it is the exponential voltage and
+  thickness dependences of the progressive BD growth time … which cause a BD
+  to appear as HBD for thick oxides and/or higher voltages and as SBD for
+  thin oxides and/or lower voltages"; the growth rate jumps near `4 V`
+  (p. 121301-18).
+- Compliance (p. 121301-25): "The current-limited or compliance-limited
+  stress method … can be used to halt progressive BD growth at any
+  intermediate level. Under most conditions CCS will result in apparent SBD
+  simply because of this current-limiting effect." Its damage ladder
+  (Fig. 40) runs from burn-out at hundreds of mA through gate melting at a
+  few mA and metal migration at a few hundred µA to epitaxial damage at a
+  very low compliance.
+- Post-breakdown spot models (p. 121301-30): a thinned oxide, hopping, "a
+  quantum point contact whose size is smaller than the Fermi wavelength of
+  the cathode electrons", and a multitunnel junction under cotunneling. It
+  gives no criterion for switching between them and no resistance against
+  the current limit.
+
 ## Comparison with the model
 
 `frenkel::compliance` stops growth at the first sample with
@@ -262,9 +327,12 @@ Post-breakdown NFET gate leakage `I_BD` is measured at `1.2 V`:
 - What would settle the magnitude beyond Linder2001's one device and stress
   condition: a gate-oxide measurement of the post-breakdown resistance at
   several compliance currents across thicknesses, polarities and pulse
-  widths. Linder2000 is
-  the first candidate (it is the measurement behind Stathis2002's statement),
-  then Lombardo2005 and its references.
+  widths. Linder2000, the measurement behind Stathis2002's statement, and
+  the Lombardo2005 review were both read in #702: the first gives gate
+  leakage at `1.5 V` against the current limit for one `17 Å` oxide, with no
+  resistance, stress voltage, area or temperature, and the second gives no
+  `R(I_C)` and no criterion for choosing between its post-breakdown spot
+  models. Neither settles it.
 
 ## What was searched
 
@@ -303,8 +371,9 @@ stored energy, capacitance, discharged charge or series inductance. Result:
   magnitude more post-breakdown conduction at equal injected charge) are
   [abstract]; no number is used.
 - Linder2000, Linder2001 and Lombardo2005: searched again, only bibliographic
-  records and abstracts; they stay [secondhand] and [abstract]. They are
-  requested on #289 (below).
+  records and abstracts; they stayed [secondhand] and [abstract] and were
+  requested on #289 (below). All three have since been read from the fleet
+  paper library (Linder2001 in #683, the other two in #702).
 - Not usable: a North Carolina State University repository item whose search
   snippet says the time to hard breakdown scaled with the square root of
   oxide thickness and not with the energy stored on the gate capacitance. The
@@ -320,7 +389,9 @@ resistance against limiting current or series resistance; its spread; its
 dependence on pulse width and thickness; and where soft turns to hard.
 
 **Result: none obtainable with the access available.** Every candidate named
-in the issue is closed or was not reachable, so none is `[read]`:
+in the issue is closed or was not reachable, so none is `[read]` (as of
+2026-11-10; Linder2001, Linder2000 and Lombardo2005 were read afterwards, in
+#683 and #702, and give no resistance against the limit):
 
 | Key | What was reached | Mark |
 |---|---|---|
@@ -331,7 +402,7 @@ in the issue is closed or was not reachable, so none is `[read]`:
 | Palumbo2012 | no open copy found (as above) | [secondhand] (via Aguirre2019) |
 | Stathis IBM research reports rc23569 and rc23844 | the host refused the connection | [unchecked] |
 | A PhD thesis on percolation Monte Carlo of breakdown (core.ac.uk/download/144143146.pdf) | HTTP 403 | [unchecked] |
-| Stathis, J. Appl. Phys. 86, 5757 (1999), percolation on a finite lattice | search snippet only | [unchecked] |
+| Stathis, J. Appl. Phys. 86, 5757 (1999), percolation on a finite lattice | search snippet only | [read] (#702): the critical defect density "shows a strong decrease with thickness below about 5 nm, then becomes constant below 3 nm" (p. 5763); no resistance value |
 
 Qualitative statements that appeared in search snippets and abstracts only
 (none is used as a number, and each stays `[abstract]`/`[unchecked]` until a
@@ -344,7 +415,8 @@ snippet). No resistance value against a limit, no spread width and no
 pulse-width dependence was seen in any text that was read.
 
 Requests for #289 (full texts that would settle the magnitude), in order of
-value:
+value. Status on 2026-12-06: items 1, 2 and 4 are read (#683, #702) and give
+no resistance against the limit, in ohms; items 3 and 5 are still requested.
 
 1. Linder2000 (VLSI Symp. 2000, 214–215): the measurement behind the
    current-limit statement; the only direct candidate for resistance against
@@ -387,7 +459,9 @@ value:
 - **Gate-oxide magnitude for one device only.** Stathis2002 is
   qualitative. Linder2001 Fig. 6 (p. 94) gives measured `10 %–90 %` `I_BD`
   ranges at `1.2 V` for `1.7 nm` NFETs at `3.4 V` stress across five limiter
-  currents (`10 µA` to `30 mA`). Linder2000 is closed. Design note open
+  currents (`10 µA` to `30 mA`). Linder2000 is [read] (#702) and gives gate
+  leakage at `1.5 V` against the limit for one `17 Å` oxide, in current and
+  without its stress conditions, not a resistance. Design note open
   question 1 stays open for other thicknesses and pulse widths.
   Issue #348 repeated the search and could not reach a text; what is needed
   is the requests listed above, filed on #289.
@@ -428,8 +502,9 @@ value:
   resistance on `4.2 nm` dry SiO2, area and `J_g` unstated) without measuring
   parasitic `C` or `τ_disc`; Tomita1999 mentions "the time constant" without a
   value.
-- **Requests on #289.** Satake2000 and Linder2001 are now [read] (#683);
-  Linder2000 and Lombardo2005 remain unread in this note.
+- **Requests on #289.** Satake2000 and Linder2001 are [read] (#683);
+  Linder2000 and Lombardo2005 are [read] (#702). None of the four gives a
+  resistance against the current limit.
 
 ## Model inputs: fixed by sources and assumed (#366)
 
@@ -439,7 +514,7 @@ value:
 | Series resistance `R_s` | Linder2001 ([read]) characterizes PFET limiters by `I_D(V_D = 2.5 V)` (`10 µA` to `30 mA` on `1.7 nm` NFET at `3.4 V`), not a linear `R_s` | `assumed` |
 | Series inductance `L` | Satake2000 Fig. 12 tests one external `L = 105 µH` (`260 Ω`) on `4.2 nm` SiO2 without `C` or `J_g`; no general value | `assumed` |
 | Supply resistance / drive time constant | No (Tomita1999: "the time constant", no value; Satake2000: `τ_disc`, `τ_rup` schematic only) | `assumed` |
-| Compliance current `I_C` | Form `R = V_C / I_C`, `V_C` about 0.5 V, for resistive-switching cells only (Ielmini2016); Linder2001 gives five `10%–90%` `I_BD(1.2 V)` ranges on `1.7 nm` NFET at `3.4 V` only (#348) | `assumed` for gate oxides |
+| Compliance current `I_C` | Form `R = V_C / I_C`, `V_C` about 0.5 V, for resistive-switching cells only (Ielmini2016); Linder2001 gives five `10%–90%` `I_BD(1.2 V)` ranges on `1.7 nm` NFET at `3.4 V` only (#348); Linder2000 ([read], #702) gives leakage at `1.5 V` against the limit for one `17 Å` oxide, in current, not resistance | `assumed` for gate oxides |
 | Final resistance against stored energy | Direction only (Tomita1999 [read]; Satake2000 [read], `m` unprinted and area-dependent) | "model prediction" |
 
 Outcome: no read source fixes any of the four circuit inputs, and none gives a
