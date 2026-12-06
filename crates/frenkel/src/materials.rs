@@ -1,4 +1,6 @@
-//! Material parameter sets for HfO2, Al2O3 and SiN (roadmap M8, clause b).
+//! Material parameter sets for HfO2, Al2O3 and SiN (roadmap M8, clause b),
+//! and for the dielectric between neighbouring conductors and its cap (M8,
+//! issue #374; `docs/reports/m8-interconductor.md`).
 //!
 //! Each set lists **every value the read sources report** for a quantity, not
 //! one pick: reported values differ between papers and between phases, and the
@@ -16,6 +18,21 @@
 //!   doi:10.1002/adfm.202526647.
 //! - GK21: A. A. Gismatulin et al., Sci. Rep. 11, 2417 (2021),
 //!   doi:10.1038/s41598-021-82159-7.
+//! - Suzumura et al. 2006: N. Suzumura et al., IEEE Int. Reliability Physics
+//!   Symp. Proc. 2006, p. 484, doi:10.1109/RELPHY.2006.251266.
+//! - Chen et al. 2006: F. Chen et al., IEEE Int. Reliability Physics Symp.
+//!   Proc. 2006, p. 46, doi:10.1109/RELPHY.2006.251190.
+//!
+//! Both inter-conductor papers were read in full for #372 and again for #374
+//! (fleet paper library). What they give is the permittivity of each film and
+//! the activation energy of the √E lifetime; no read source gives a band gap
+//! or a trap depth for SiCOH, SiOC, FSG or SiC(N,O), so none is stored. The
+//! constants of the √E and impact-damage laws themselves are in
+//! `crate::kinetics::sqrt_e` and `crate::kinetics::impact_damage`, not here.
+//! J. R. Lloyd et al., Microelectron. Reliab. 46, 1643 (2006)
+//! (doi:10.1016/j.microrel.2006.08.003, **\[read\]**), state no permittivity
+//! for their dense SiCOH and give no material value beyond the medians of
+//! their lognormal fits, so the paper is not an entry.
 //!
 //! The measured films of Wang et al., Mater. Sci. Appl. 13, 491 (2022)
 //! (doi:10.4236/msa.2022.139030), are a cross-check only and are not entries.
@@ -52,6 +69,36 @@
 //!   entry (the issue's curator guidance, not a figure from a source). Other
 //!   entries state none, so they have `uncertainty() == None`.
 //!
+//! # The dielectric between conductors (#374)
+//!
+//! Four sets, as the sources label the films:
+//!
+//! - [`SIO2`]: the dense SiO2-like dielectric, SiO2 (RW15) and fluorinated
+//!   SiO2 (FSG; Suzumura et al. 2006, Structure A).
+//! - [`SICOH`]: the carbon-doped low-permittivity dielectric, SiCOH (Chen et
+//!   al. 2006, dense CVD, k = 3.0) and SiOC (Suzumura et al. 2006, Structure
+//!   B, k about 3.0).
+//! - [`SIN`] (the nitride cap) gains the SiN Cu barrier dielectric of
+//!   Suzumura et al. (k about 7.0, and k = 7.1 fitted to its leakage), and
+//!   [`SICNO`] is their SiC(N,O) cap (k about 4.4 to 4.8).
+//! - [`CAP_INTERFACE`]: the interface between the dielectric and its cap, the
+//!   path along which Suzumura et al. find the Cu ions drift and their
+//!   breakdown occurs. Its one value is the permittivity of their
+//!   Poole–Frenkel fit, 4.9, between the 3.7 of the FSG and the 7.0 of the
+//!   SiN on either side of it.
+//!
+//! [`ActivationEnergy`] is the energy at zero field of the process the source
+//! names, as the source gives it: the TDDB lifetime (`E_D + 2 phi_S` of Chen
+//! et al., Eq. (6c); the intercepts of the plotted lines of Suzumura et al.,
+//! which their text states in no number) or the diffusion of Cu. Chen et al.
+//! decompose theirs into a Cu diffusion energy of about 1.58 eV and twice a
+//! Schottky barrier of about 0.8 eV, and quote 1.84 eV for Cu in SiO2 from
+//! their ref. 19 (**\[secondhand\]**, [`Kind::Reviewed`]).
+//!
+//! A set's [`MaterialSet::spread`] over this quantity spans every process
+//! its entries name: the `location` of each entry separates them, and only
+//! entries of one process compare.
+//!
 //! Provenance rows: `docs/data-provenance.md`, one per set.
 
 use crate::parameter::{Parameter, Source};
@@ -64,6 +111,10 @@ const G12: Source = Source::Citation("doi:10.3367/UFNe.0182.201205d.0531");
 const S26: Source = Source::Citation("doi:10.1002/adfm.202526647");
 /// DOI key of GK21.
 const GK21: Source = Source::Citation("doi:10.1038/s41598-021-82159-7");
+/// DOI key of Suzumura et al. 2006.
+const SUZUMURA2006: Source = Source::Citation("doi:10.1109/RELPHY.2006.251266");
+/// DOI key of Chen et al. 2006.
+const CHEN2006: Source = Source::Citation("doi:10.1109/RELPHY.2006.251190");
 
 /// A physical quantity a set can report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,6 +133,13 @@ pub enum Quantity {
     /// Depth of an electron trap level below the conduction-band minimum
     /// (unit `"eV"`).
     TrapDepth,
+    /// Activation energy at zero field of a process the source reports for
+    /// the material (the time to breakdown, the diffusion of Cu), in eV. The
+    /// entry's `location` names the process; it is not a trap depth.
+    ActivationEnergy,
+    /// Height of the Schottky barrier at the metal contact of the dielectric
+    /// (unit `"eV"`).
+    BarrierHeight,
 }
 
 /// How a reported value was obtained.
@@ -96,6 +154,11 @@ pub enum Kind {
     Reviewed,
     /// Read from a plotted figure (about 0.1 eV reading error).
     ReadOff,
+    /// Stated by the cited paper as a property of its material or sample,
+    /// with neither a measurement nor a primary source in the paper.
+    Stated,
+    /// Fitted in the cited paper to its own data.
+    Fitted,
 }
 
 /// One reported value, with where it was read.
@@ -190,8 +253,10 @@ impl MaterialSet {
     }
 }
 
-use Kind::{Dft, Measured, ReadOff, Reviewed};
-use Quantity::{BandGap, ConductionOffset, TrapDepth, ValenceOffset};
+use Kind::{Dft, Fitted, Measured, ReadOff, Reviewed, Stated};
+use Quantity::{
+    ActivationEnergy, BandGap, BarrierHeight, ConductionOffset, TrapDepth, ValenceOffset,
+};
 
 const HFO2_ENTRIES: &[Reported] = &[
     eps(25.0, RW15, Reviewed, "RW15 Table 1 (p. 5); candidate gate dielectric, phase not stated"),
@@ -246,6 +311,36 @@ const SIN_ENTRIES: &[Reported] = &[
     mass(0.5, G12, Dft, "G12 p. 501: light electron mass, alpha-Si3N4, degeneracy included"),
     ev(TrapDepth, 1.5, G12, Reviewed, "G12 sec. 1 (p. 498): deep electron and hole traps, W about 1.5 eV"),
     ev(TrapDepth, 1.6, GK21, Reviewed, "GK21 p. 2, its refs. 1 and 38: multiphonon trap ionisation energy W_t"),
+    eps(7.0, SUZUMURA2006, Stated, "Suzumura et al. p. 484, Fig. 1: SiN Cu barrier dielectric (the cap) of Structure A, k about 7.0"),
+    eps(7.1, SUZUMURA2006, Fitted, "Suzumura et al. p. 485, Fig. 4: k = 7.1 from the Poole-Frenkel field dependence of the leakage activation energy, Eq. (1), before stress, Structure A"),
+];
+
+const SIO2_ENTRIES: &[Reported] = &[
+    eps(3.9, RW15, Reviewed, "RW15 Table 1 (p. 5): SiO2, static dielectric constant"),
+    eps(3.7, SUZUMURA2006, Stated, "Suzumura et al. p. 484, Fig. 1: FSG (fluorinated SiO2) inter-level dielectric of Structure A, k about 3.7"),
+    ev(BandGap, 9.0, RW15, Reviewed, "RW15 Table 1 (p. 5) and sec. 2.3: experimental band gap, 9 eV"),
+    ev(ConductionOffset, 3.2, RW15, Reviewed, "RW15 Table 1 (p. 5): consensus CB offset to Si"),
+    ev(ActivationEnergy, 1.6, SUZUMURA2006, ReadOff, "Suzumura et al. Fig. 10 (p. 488): zero-field intercept of the theoretical line PF type at k = 4.9 for the lifetime of Structure A (FSG with a SiN cap, 0.20 µm space); the text states none"),
+    ev(ActivationEnergy, 1.84, CHEN2006, Reviewed, "Chen et al. p. 51, its ref. 19: reported value for the thermal diffusion of Cu in SiO2"),
+];
+
+const SICOH_ENTRIES: &[Reported] = &[
+    eps(3.0, CHEN2006, Stated, "Chen et al. p. 46: dense CVD SiCOH, effective dielectric constant k = 3.0 (65 nm node, Cu lines 0.1 µm apart)"),
+    eps(3.0, SUZUMURA2006, Stated, "Suzumura et al. p. 484, Fig. 1: carbon-doped silicon oxide (SiOC) inter-level dielectric of Structure B, k about 3.0 (90 nm node, 0.14 µm space)"),
+    eps(3.0, SUZUMURA2006, Fitted, "Suzumura et al. p. 488, Fig. 11: k = 3.0 fitted with the Poole-Frenkel form, Eq. (6), to the 63.2 % lifetime of Structure B at 125 °C, which the paper finds comparable with the k of the ILD"),
+    ev(ActivationEnergy, 2.38, CHEN2006, Stated, "Chen et al. p. 51 and Fig. 3 (p. 47): Ea0 = E_D + 2 phi_S, the activation energy at zero field, about 2.38 eV, the intercept of the fit printed on Fig. 3"),
+    ev(ActivationEnergy, 1.58, CHEN2006, Stated, "Chen et al. p. 51: Cu diffusion activation energy at zero field in dense SiCOH, about 1.58 eV, their 2.38 eV less twice a Schottky barrier of about 0.8 eV"),
+    ev(ActivationEnergy, 1.59, SUZUMURA2006, ReadOff, "Suzumura et al. Fig. 12 (p. 488): zero-field intercept of the theoretical line PF type at k = 3.0 for the lifetime of Structure B (SiOC with a SiC(N,O) cap, 0.14 µm space); the text states none"),
+    ev(BarrierHeight, 0.4, CHEN2006, Stated, "Chen et al. Fig. 7 (p. 48), label phi = 0.40 eV: the Schottky contact barrier; p. 51 gives twice of it as about 0.8 eV"),
+];
+
+const SICNO_ENTRIES: &[Reported] = &[
+    eps(4.4, SUZUMURA2006, Stated, "Suzumura et al. p. 484, Fig. 1: SiC(N,O) Cu barrier dielectric (the cap) of Structure B, k about 4.4 to 4.8, lower end"),
+    eps(4.8, SUZUMURA2006, Stated, "Suzumura et al. p. 484, Fig. 1: SiC(N,O) Cu barrier dielectric (the cap) of Structure B, k about 4.4 to 4.8, upper end"),
+];
+
+const CAP_INTERFACE_ENTRIES: &[Reported] = &[
+    eps(4.9, SUZUMURA2006, Fitted, "Suzumura et al. p. 487, Fig. 7(b): kPF = 4.9 fitted with the Poole-Frenkel form, Eq. (6), to the 63.2 % lifetime of Structure A at 250 °C, which the paper reads as the interface between the ILD (FSG, k about 3.7) and the SiN cap (k about 7.0), the dominant path of the Cu ion drift"),
 ];
 
 /// HfO2.
@@ -284,6 +379,56 @@ pub const fn sin() -> MaterialSet {
     SIN
 }
 
+/// The dense SiO2-like dielectric between conductors: SiO2 (RW15, the gate
+/// oxide reference) and FSG (Suzumura et al. 2006, Structure A).
+pub const SIO2: MaterialSet = MaterialSet {
+    name: "SiO2",
+    entries: SIO2_ENTRIES,
+};
+
+/// The carbon-doped low-permittivity dielectric: SiCOH (Chen et al. 2006) and
+/// SiOC (Suzumura et al. 2006, Structure B).
+pub const SICOH: MaterialSet = MaterialSet {
+    name: "SiCOH",
+    entries: SICOH_ENTRIES,
+};
+
+/// The SiC(N,O) cap of Suzumura et al. 2006 (Structure B).
+pub const SICNO: MaterialSet = MaterialSet {
+    name: "SiC(N,O)",
+    entries: SICNO_ENTRIES,
+};
+
+/// The interface between the dielectric and its cap.
+pub const CAP_INTERFACE: MaterialSet = MaterialSet {
+    name: "CapInterface",
+    entries: CAP_INTERFACE_ENTRIES,
+};
+
+/// SiO2-like dielectric values.
+#[must_use]
+pub const fn sio2() -> MaterialSet {
+    SIO2
+}
+
+/// SiCOH values.
+#[must_use]
+pub const fn sicoh() -> MaterialSet {
+    SICOH
+}
+
+/// SiC(N,O) cap values.
+#[must_use]
+pub const fn sicno() -> MaterialSet {
+    SICNO
+}
+
+/// Cap-interface values.
+#[must_use]
+pub const fn cap_interface() -> MaterialSet {
+    CAP_INTERFACE
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -291,8 +436,16 @@ mod tests {
 
     const PROVENANCE: &str = include_str!("../../../docs/data-provenance.md");
 
-    fn sets() -> [MaterialSet; 3] {
-        [hfo2(), al2o3(), sin()]
+    fn sets() -> [MaterialSet; 7] {
+        [
+            hfo2(),
+            al2o3(),
+            sin(),
+            sio2(),
+            sicoh(),
+            sicno(),
+            cap_interface(),
+        ]
     }
 
     fn vals(s: &MaterialSet, q: Quantity) -> Vec<f64> {
@@ -312,12 +465,45 @@ mod tests {
         assert_eq!(vals(&a, ConductionOffset), [2.8, 1.6, 2.4, 2.8, 2.2]);
         assert_eq!(vals(&a, ValenceOffset), [4.9]);
         let n = sin();
-        assert_eq!(vals(&n, Quantity::Permittivity), [7.0, 7.0]);
+        assert_eq!(vals(&n, Quantity::Permittivity), [7.0, 7.0, 7.0, 7.1]);
         assert_eq!(vals(&n, BandGap), [5.3, 4.5, 4.6]);
         assert_eq!(vals(&n, ConductionOffset), [2.4]);
         assert_eq!(vals(&n, ValenceOffset), [1.8]);
         assert_eq!(vals(&n, Quantity::ElectronMass), [0.4, 0.5, 0.5]);
         assert_eq!(vals(&n, TrapDepth), [1.5, 1.6]);
+        let o = sio2();
+        assert_eq!(vals(&o, Quantity::Permittivity), [3.9, 3.7]);
+        assert_eq!(vals(&o, BandGap), [9.0]);
+        assert_eq!(vals(&o, ConductionOffset), [3.2]);
+        assert_eq!(vals(&o, Quantity::ActivationEnergy), [1.6, 1.84]);
+        let c = sicoh();
+        assert_eq!(vals(&c, Quantity::Permittivity), [3.0, 3.0, 3.0]);
+        assert_eq!(vals(&c, Quantity::ActivationEnergy), [2.38, 1.58, 1.59]);
+        assert_eq!(vals(&c, Quantity::BarrierHeight), [0.4]);
+        assert_eq!(vals(&sicno(), Quantity::Permittivity), [4.4, 4.8]);
+        assert_eq!(vals(&cap_interface(), Quantity::Permittivity), [4.9]);
+    }
+
+    #[test]
+    fn the_inter_conductor_kinds_are_stated_fitted_or_read_off() {
+        let kinds =
+            |s: &MaterialSet, q: Quantity| -> Vec<Kind> { s.values(q).map(|e| e.kind).collect() };
+        assert_eq!(
+            kinds(&sicoh(), Quantity::Permittivity),
+            [Kind::Stated, Kind::Stated, Kind::Fitted]
+        );
+        assert_eq!(
+            kinds(&sicoh(), Quantity::ActivationEnergy),
+            [Kind::Stated, Kind::Stated, Kind::ReadOff]
+        );
+        assert_eq!(
+            kinds(&sio2(), Quantity::ActivationEnergy),
+            [Kind::ReadOff, Kind::Reviewed]
+        );
+        assert_eq!(
+            kinds(&cap_interface(), Quantity::Permittivity),
+            [Kind::Fitted]
+        );
     }
 
     #[test]
@@ -327,6 +513,14 @@ mod tests {
         assert_eq!(al2o3().spread(BandGap), Some((5.6, 8.8)));
         assert_eq!(sin().spread(BandGap), Some((4.5, 5.3)));
         assert_eq!(hfo2().spread(TrapDepth), Some((0.8, 3.5)));
+        assert_eq!(sin().spread(Quantity::Permittivity), Some((7.0, 7.1)));
+        assert_eq!(sio2().spread(Quantity::Permittivity), Some((3.7, 3.9)));
+        assert_eq!(
+            sicoh().spread(Quantity::ActivationEnergy),
+            Some((1.58, 2.38))
+        );
+        assert_eq!(sio2().spread(Quantity::ActivationEnergy), Some((1.6, 1.84)));
+        assert_eq!(sicno().spread(Quantity::Permittivity), Some((4.4, 4.8)));
     }
 
     #[test]
@@ -337,6 +531,16 @@ mod tests {
         assert_eq!(hfo2().values(Quantity::ElectronMass).count(), 0);
         // SiN has a band-gap-consistent VBO from one source only.
         assert_eq!(sin().values(ValenceOffset).count(), 1);
+        // No read source gives a band gap or a trap depth for the
+        // inter-conductor films other than SiO2 and SiN (#374).
+        for s in [sicoh(), sicno(), cap_interface()] {
+            assert_eq!(s.spread(BandGap), None, "{}", s.name);
+            assert_eq!(s.spread(TrapDepth), None, "{}", s.name);
+            assert_eq!(s.values(BandGap).count(), 0, "{}", s.name);
+        }
+        assert_eq!(sio2().spread(TrapDepth), None);
+        assert_eq!(sicno().spread(Quantity::ActivationEnergy), None);
+        assert_eq!(cap_interface().spread(Quantity::ActivationEnergy), None);
     }
 
     #[test]

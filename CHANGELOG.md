@@ -7,6 +7,29 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Material parameter sets for the dielectric between conductors and its
+  cap (#374, M8). `materials::{SIO2, SICOH, SICNO, CAP_INTERFACE}` hold the
+  dense SiO2-like dielectric (SiO2 and FSG), the carbon-doped SiCOH and
+  SiOC, the SiC(N,O) cap and the dielectric/cap interface, with every value
+  from a read source (Robertson and Wallace 2015; Suzumura et al., IRPS
+  2006, p. 484; Chen et al., IRPS 2006, p. 46) and the spread between
+  papers kept; `materials::SIN` gains the SiN cap of Suzumura et al.
+  `Quantity` gains `ActivationEnergy` and `BarrierHeight`, `Kind` gains
+  `Stated` and `Fitted`. The cap interface is a layer with its own √E law:
+  weakening it moves the breakdown into it (share 0.0008 at a quarter of
+  the bulk's rate to 0.940 at four times, exact per sample; in a one-cell
+  gap the share is the competing exponentials), and with its fitted
+  permittivity of 4.9 against 3.7 for FSG it is the weaker path below the
+  reference field. For dense SiCOH between lines 0.1 µm apart the √E law on
+  Chen's Fig. 3 fit reproduces Table 2's average failure times at 5 MV/cm
+  within a factor 1.15 (the paper's other two coefficients are 2.7 and 4.6
+  off) and the field dependence of Fig. 1 within 1.8; from 5.0 to 0.5 MV/cm
+  at 150 °C the candidate laws span 8.0 decades of lifetime over the √E
+  forms and 25.3 with the impact-damage form. Not met: no read source gives
+  the absolute `t_63` and the Weibull slope of one distribution (the
+  measured slopes, 1.08 to 1.91, lie between a one-cell and a two-cell
+  gap); the sources tried are recorded in
+  `docs/reports/m8-interconductor.md` and on #289.
 - Rate laws for the dielectric between neighbouring conductors (#372,
   M2). `kinetics::sqrt_e::SqrtE` is the √E law of Cu-ion drift,
   `TF = A (E/E_ref)^(-p) exp[(Ea0 − g √E)/(k_B T)]`, from Chen et al.
