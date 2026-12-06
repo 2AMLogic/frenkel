@@ -10,6 +10,13 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ### 2026-12-06
 
+- **PR #712**: docs: fix the charge exponent in the SqrtE g provenance identity
+- **Issue #706** (closed): Correct the charge exponent in the SqrtE coefficient provenance row
+- **PR #711**: feat: add inter-conductor dielectric presets, cap-interface check and low-field spread
+- **Issue #374** (closed): M8: inter-conductor dielectric presets, cap interface and one low-permittivity dataset
+- **Issue #359** (closed): M2/M8: breakdown of the dielectric between neighbouring conductors — sqrt-E and impact-damage laws, low-permittivity presets, lateral gaps
+- **PR #710**: fix: reject overflowing sample ranges in both table runners
+- **PR #709**: refactor: share one parameter check between three M2 rate laws
 - **PR #705**: feat: add √E and impact-damage rate laws for inter-conductor dielectrics
 - **Issue #372** (closed): M2: square-root-of-E and impact-damage rate laws for inter-conductor dielectric breakdown
 - **PR #700**: feat: add streaming t_BD quantiles to the CLI integrator run
