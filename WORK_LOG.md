@@ -10,6 +10,8 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ### 2026-12-06
 
+- **PR #705**: feat: add √E and impact-damage rate laws for inter-conductor dielectrics
+- **Issue #372** (closed): M2: square-root-of-E and impact-damage rate laws for inter-conductor dielectric breakdown
 - **PR #700**: feat: add streaming t_BD quantiles to the CLI integrator run
 - **Issue #697** (closed): M10: stream [integrator] t_BD into the quantile sketch so a large run needs no per-sample table
 
