@@ -130,6 +130,18 @@ impl std::fmt::Display for TooManySamples {
 
 impl std::error::Error for TooManySamples {}
 
+/// Returns the inclusive last sample index, or `None` for an empty range.
+pub(crate) fn last_sample_index(first: u32, count: u64) -> Result<Option<u32>, TooManySamples> {
+    if count == 0 {
+        return Ok(None);
+    }
+    let last = u64::from(first)
+        .checked_add(count - 1)
+        .and_then(|last| u32::try_from(last).ok())
+        .ok_or(TooManySamples { first, count })?;
+    Ok(Some(last))
+}
+
 /// Runs `f` on samples `first .. first + count` in parallel on the current
 /// rayon pool and returns the results in sample order. Because each sample
 /// draws only from its own [`stream`]s, the result is bit-identical on any
@@ -145,11 +157,9 @@ where
 {
     use rayon::prelude::*;
 
-    if count == 0 {
+    let Some(last) = last_sample_index(first, count)? else {
         return Ok(Vec::new());
-    }
-    let last = u64::from(first) + (count - 1);
-    let last = u32::try_from(last).map_err(|_| TooManySamples { first, count })?;
+    };
     Ok((first..=last).into_par_iter().map(f).collect())
 }
 
@@ -180,6 +190,13 @@ mod tests {
                 first: 0,
                 count: (1 << 32) + 1
             }
+        );
+        assert_eq!(
+            run_samples(2, u64::MAX, |s| s),
+            Err(TooManySamples {
+                first: 2,
+                count: u64::MAX,
+            })
         );
         assert_eq!(run_samples(u32::MAX, 1, |s| s).unwrap(), [u32::MAX]);
         assert!(run_samples(5, 0, |s| s).unwrap().is_empty());
