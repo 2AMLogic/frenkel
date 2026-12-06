@@ -822,9 +822,57 @@ impl fmt::Display for InvalidParameter {
 
 impl std::error::Error for InvalidParameter {}
 
+/// Checks a law's parameters in the order its constructor takes them and
+/// pairs each with its name.
+///
+/// `names` holds the symbol and the SI unit label of each parameter,
+/// `values` the caller's parameters and `sign_ok` whether each value has the
+/// sign its law requires. A parameter is refused if its unit label differs
+/// from the one in `names`, else if its entry in `sign_ok` is `false`, so a
+/// value wrong in both is refused for its unit label; of several parameters
+/// at fault, only the first is named. The sign message is "must not be
+/// negative" for `lambda_ref`, which may be zero, and "must be positive" for
+/// any other parameter.
+///
+/// On success each parameter is returned as it was given, with its source
+/// and its uncertainty.
+///
+/// # Errors
+///
+/// [`InvalidParameter`] naming the first parameter refused.
+fn checked_parameters<const N: usize>(
+    names: &[(&'static str, &'static str); N],
+    values: [Parameter; N],
+    sign_ok: [bool; N],
+) -> Result<[NamedParameter; N], InvalidParameter> {
+    for (i, &(name, unit)) in names.iter().enumerate() {
+        if values[i].unit() != unit {
+            return Err(InvalidParameter {
+                name,
+                reason: "unit label differs from the SI unit the law expects",
+            });
+        }
+        if !sign_ok[i] {
+            return Err(InvalidParameter {
+                name,
+                reason: if name == "lambda_ref" {
+                    "must not be negative"
+                } else {
+                    "must be positive"
+                },
+            });
+        }
+    }
+    Ok(std::array::from_fn(|i| NamedParameter {
+        name: names[i].0,
+        parameter: values[i],
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parameter::Source;
 
     // A stub power law in the local field: rate = λ_ref (E / E_ref)^n. Not a
     // physics model; every constant is assumed. It reads no current density,
@@ -994,6 +1042,112 @@ mod tests {
             "{}: every rate on the grid is zero",
             law.name()
         );
+    }
+
+    /// What a built law reports, the parameters it was given, or its
+    /// refusal of them.
+    type Reported = Result<Vec<NamedParameter>, InvalidParameter>;
+
+    /// Checks the first-error contract of a fallible law constructor for the
+    /// law whose valid parameters are `good`, named `names` in the same
+    /// order. `build` calls the constructor with one parameter per entry of
+    /// `good` and returns the parameters the built law reports.
+    ///
+    /// - The law reports the parameters it was given, in that order, each
+    ///   under its name and with the source and uncertainty it carried.
+    /// - With two parameters at fault, the error names the first, whichever
+    ///   fault each has.
+    /// - A parameter with a wrong unit label and a wrong sign is refused for
+    ///   its unit label.
+    ///
+    /// The faults are a wrong unit label, and a wrong sign: a negative
+    /// `lambda_ref` and zero for any other parameter. A parameter the law
+    /// accepts at that value has no sign fault to pair.
+    pub(crate) fn assert_first_error_wins(
+        names: &[&'static str],
+        good: &[Parameter],
+        build: &dyn Fn(&[Parameter]) -> Reported,
+    ) {
+        assert_eq!(names.len(), good.len(), "one name per parameter");
+        let with = |faults: &[(usize, Parameter)]| {
+            let mut p = good.to_vec();
+            for &(i, fault) in faults {
+                p[i] = fault;
+            }
+            p
+        };
+        let wrong_label = |i: usize| {
+            if good[i].unit() == "eV" {
+                "J"
+            } else {
+                "eV"
+            }
+        };
+        let fault_value = |i: usize| {
+            if names[i] == "lambda_ref" {
+                -1.0
+            } else {
+                0.0
+            }
+        };
+        let wrong_unit = |i: usize| Parameter::assumed(good[i].value(), wrong_label(i));
+        let wrong_sign = |i: usize| Parameter::assumed(fault_value(i), good[i].unit());
+        let both = |i: usize| Parameter::assumed(fault_value(i), wrong_label(i));
+        let unit_error = |i: usize| InvalidParameter {
+            name: names[i],
+            reason: "unit label differs from the SI unit the law expects",
+        };
+        let refused = |faults: &[(usize, Parameter)]| {
+            build(&with(faults)).expect_err("a parameter is at fault")
+        };
+
+        let cited: Vec<Parameter> = good
+            .iter()
+            .map(|&p| {
+                Parameter::new(
+                    p.value(),
+                    p.unit(),
+                    Source::Citation("doi:test"),
+                    Some(0.05),
+                )
+            })
+            .collect();
+        for given in [good, cited.as_slice()] {
+            let want: Vec<_> = names
+                .iter()
+                .zip(given)
+                .map(|(&name, &parameter)| NamedParameter { name, parameter })
+                .collect();
+            assert_eq!(build(given).expect("valid parameters"), want);
+        }
+
+        let sign_fault: Vec<Option<Parameter>> = (0..good.len())
+            .map(|i| {
+                let fault = wrong_sign(i);
+                build(&with(&[(i, fault)])).is_err().then_some(fault)
+            })
+            .collect();
+        let faults = |i: usize| [Some(wrong_unit(i)), sign_fault[i]].into_iter().flatten();
+        for i in 0..good.len() {
+            let alone = |fault: Parameter| refused(&[(i, fault)]);
+            assert_eq!(alone(wrong_unit(i)), unit_error(i));
+            assert_eq!(alone(both(i)), unit_error(i));
+            if let Some(fault) = sign_fault[i] {
+                assert_eq!(alone(fault).name, names[i]);
+            }
+            for j in i + 1..good.len() {
+                for f_i in faults(i) {
+                    for f_j in faults(j) {
+                        let err = refused(&[(i, f_i), (j, f_j)]);
+                        assert_eq!(
+                            err.name, names[i],
+                            "{} and {} both at fault",
+                            names[i], names[j]
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
