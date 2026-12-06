@@ -52,6 +52,7 @@ use super::{
     SampleResult,
 };
 use crate::kinetics::OutOfRange;
+use crate::rng::last_sample_index;
 use crate::stats::streaming_quantile::StreamingQuantile;
 
 /// The shards [`run_quantiles`] cuts a run into, capped at the sample
@@ -174,13 +175,11 @@ pub fn run_quantiles(
 ) -> Result<QuantileRun, IntegratorError> {
     let gl = gauss_legendre();
     check_cumulative(problem, &gl)?;
-    if count == 0 {
+    let last = last_sample_index(first, count)
+        .map_err(|_| IntegratorError::TooManySamples { first, count })?;
+    if last.is_none() {
         return QuantileRun::empty(k);
     }
-    u64::from(first)
-        .checked_add(count - 1)
-        .and_then(|last| u32::try_from(last).ok())
-        .ok_or(IntegratorError::TooManySamples { first, count })?;
     let shards = SHARDS.min(count);
     // `collect` into a Vec keeps shard order, whatever order the shards
     // finish in.
@@ -215,7 +214,7 @@ pub fn run_quantiles(
 #[cfg(test)]
 mod tests {
     use super::{run_quantiles, shard_range, SHARDS};
-    use crate::integrator::{ConstantStress, IntegratorError, Problem};
+    use crate::integrator::{run, ConstantStress, IntegratorError, Problem};
     use crate::kinetics::power_law::PowerLaw;
     use crate::kinetics::Drive;
     use crate::lattice::NeighbourRule;
@@ -269,13 +268,12 @@ mod tests {
         );
         // A count that overflows `u64` when added to `first` is refused too,
         // not wrapped past the guard.
-        assert_eq!(
-            run_quantiles(&p, 1, 2, u64::MAX, 64),
-            Err(IntegratorError::TooManySamples {
-                first: 2,
-                count: u64::MAX,
-            })
-        );
+        let error = IntegratorError::TooManySamples {
+            first: 2,
+            count: u64::MAX,
+        };
+        assert_eq!(run_quantiles(&p, 1, 2, u64::MAX, 64).unwrap_err(), error);
+        assert_eq!(run(&p, 1, 2, u64::MAX).unwrap_err(), error);
     }
 
     /// A sample that never breaks down is counted and not pushed: the
@@ -296,11 +294,13 @@ mod tests {
     fn an_odd_capacity_is_refused() {
         let (lattice, law, stress) = problem();
         let p = Problem::new(lattice, NeighbourRule::Face, &law, &stress).unwrap();
-        assert_eq!(
-            run_quantiles(&p, 1, 0, 16, 63),
-            Err(IntegratorError::Quantile(
-                StreamingQuantileError::InvalidCapacity { k: 63 }
-            ))
-        );
+        for count in [0, 16] {
+            assert_eq!(
+                run_quantiles(&p, 1, 0, count, 63),
+                Err(IntegratorError::Quantile(
+                    StreamingQuantileError::InvalidCapacity { k: 63 }
+                ))
+            );
+        }
     }
 }
