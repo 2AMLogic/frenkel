@@ -131,17 +131,29 @@ tracker wins.
 
 ### Blocked and waiting
 
-- **Papers (#289).** Full texts not yet read hold M1 (Suñé 2001), M2's 1/E
-  `t_BD` constant (Chen, Holland and Hu 1985), M5 magnitude (Linder 2000,
-  Lombardo 2005), M9 clause (c) (Rosenbaum 1993, Nafría 1996), #343 and
-  #360; #372 was read on 2026-12-06 and recorded on #372. #683 (PR #684)
-  read eleven papers on 2026-12-03, among them Linder
-  2001, Wu and Suñé 2005 and Wiesmann and Zeller 1986, and recorded on
-  #289, #343 and #360 what is still missing. #289 (2026-11-29) lists the
-  papers named here as already in the operator's library, to be read in
-  rather than ordered. On 2026-12-06, #374 added the low-k interconnect
-  papers that could give one breakdown distribution with both its absolute
-  63.2 % time and its slope; the three that were read give one or the other.
+- **Papers (#289).** The seventeen papers that the library held unread were
+  read on 2026-12-06 (#702), with the notes on the issues that cite them:
+  Suñé 2001, Stathis 1999 and Degraeve 1995 (M1), Chen, Holland and Hu 1985
+  (M2's 1/E `t_BD` constant), Schuegraf and Hu 1994 (M2, M4), Linder 2000
+  and Lombardo 2005 (M5), Niemeyer, Pietronero and Wiesmann 1984 and
+  Vicente et al. 1998 (M7), Nasyrov and Gritsenko 2011 (M8), Rosenbaum 1993
+  and Nafría et al. 1996 (M9 clause (c)), Nelson 1972 (M11), Wu et al. 2002
+  (*IEEE Trans. Electron Devices* 49, 2244; #343), and the three low-k
+  papers of #372. What the readings leave open: no read paper gives a
+  thin-film table of breakdown times (#343, M11), calibrated thin-film
+  low-bias I–V (#360 still asks for Lo et al. 1997 and Zhu et al. 2002) or
+  a measured `R(I_C)` (M5); clause (c) of M9 now waits on an operator
+  decision and on Hwang and Lee 1992 (*IEEE Electron Device Lett.* 13, 485),
+  the thin-oxide bipolar direction that Nafría et al. cite; and the Nelson
+  table is read but is not transcribed until its reuse terms are settled.
+  #372 was read on 2026-12-06 and recorded on #372. #683 (PR #684) read
+  eleven papers on 2026-12-03, among them Linder 2001, Wu and Suñé 2005 and
+  Wiesmann and Zeller 1986, and recorded on #289, #343 and #360 what is
+  still missing. #289 (2026-11-29) lists the papers named here as already
+  in the operator's library, to be read in rather than ordered. On
+  2026-12-06, #374 added the low-k interconnect papers that could give one
+  breakdown distribution with both its absolute 63.2 % time and its slope;
+  the three that were read give one or the other.
   A person supplies the PDF;
   PDFs never enter the repo.
 - **Operator decisions.** Nothing waiting: #342 and #344 were closed as
@@ -169,15 +181,15 @@ each milestone says which.
 | Milestone | Status | What is open |
 |-----------|--------|--------------|
 | M0 Foundations | **done** | — |
-| M1 Percolation core | partly | Suñé 2001 is [unchecked], so the named comparison cannot be claimed; a starting defect population is in (#398, time-change and next-reaction paths only) |
-| M2 Kinetics and TDDB | partly | 1/E law has a sourced field coefficient for `Q_BD` only (Chen 1986, [read]), no `t_BD` `G`; `λ_ref` is assumed for every law (calibration is M11); the √E and impact-damage laws are in and reproduce their papers (#372, [read]) but are not yet in the comparison report |
+| M1 Percolation core | partly | Suñé 2001 is [read] (#702), but the named comparison against its Eq. (5) at `a0 = 2.34 nm`, `t_int = 1.23 nm` has not been run, so it cannot be claimed; a starting defect population is in (#398, time-change and next-reaction paths only) |
+| M2 Kinetics and TDDB | partly | 1/E law has a sourced field coefficient for `Q_BD` only (Chen 1986, [read]) and no `t_BD` `G`: Chen, Holland and Hu 1985 ([read], #702) gives one slope, for a 7.9 nm oxide, with no prefactor, Fowler–Nordheim `B` or temperature term; `λ_ref` is assumed for every law (calibration is M11); the √E and impact-damage laws are in and reproduce their papers (#372, [read]) but are not yet in the comparison report |
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (waits on geode-fem) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
-| M5 Electro-thermal damage | partly | Trends hold in direction; gate-oxide magnitude measured for one device only (Linder 2001, `1.7 nm` NFET at `3.4 V`, readout `1.2 V`), not yet compared |
+| M5 Electro-thermal damage | partly | Trends hold in direction; gate-oxide magnitude measured for one device only (Linder 2001, `1.7 nm` NFET at `3.4 V`, readout `1.2 V`), not yet compared; Linder 2000 and Lombardo 2005 ([read], #702) give no resistance against the current limit |
 | M6 Interfaces and release | partly | CLI v1 in (#211, #216), with the M8/M9 sections (#241); sweep driver with manifests, resume and replay (#364); Python bindings in (#281, sweep #370; `frenkel.validate` in #552; wheels not yet); the validation report carries the M8–M11 rows; the user guide is in ([`usage.md`](usage.md), #554); release workflow in (#318) |
-| M7 DBM growth | partly | Fractal dimension **discriminated and the criterion fails**: `D_inf = 1.740 ± 0.008` at 1300 runs excludes 1.712 and supports 1.752 (#196, report section 3.3); the equal-size excess is unexplained; continued stress of a broken spot across stress segments is one state with no reset at the boundary ([`design/m7-continued-stress.md`](design/m7-continued-stress.md), #345) |
+| M7 DBM growth | partly | Fractal dimension **discriminated and the criterion fails**: `D_inf = 1.740 ± 0.008` at 1300 runs excludes 1.712 and supports 1.752 (#196, report section 3.3); both lie within the `1.75 ± 0.02` that Niemeyer, Pietronero and Wiesmann 1984 simulate at `η = 1` ([read], #702); the equal-size excess is unexplained; continued stress of a broken spot across stress segments is one state with no reset at the boundary ([`design/m7-continued-stress.md`](design/m7-continued-stress.md), #345) |
 | M8 Stacks and materials | **done** | Clauses (a) (#212), (b) (#283) and (c) (#240, qualitative) hold |
-| M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); clause (c) open by operator ruling until Rosenbaum 1993 and Nafría 1996 are read (#289); recovery alone shortens lifetime and bipolar is shorter under McPherson 2023 Eq. (11) as printed (#259); stress schedules gain repeats, per-segment temperature and failure by segment (#341, `docs/design/m9-schedule.md`) |
+| M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); clause (c) open: Rosenbaum 1993 and Nafría 1996 are [read] (#702), and their direction belongs to oxides of 8.5 nm and thicker above a knee frequency, while for oxides below 6 nm they cite the opposite (Hwang and Lee 1992, unread), so rewording clause (c) for thin oxides is an operator decision (#259); recovery alone shortens lifetime and bipolar is shorter under McPherson 2023 Eq. (11) as printed (#259); stress schedules gain repeats, per-segment temperature and failure by segment (#341, `docs/design/m9-schedule.md`) |
 | M10 Scale and performance | partly | Baseline measured (#214); operator ruling 2026-11-08 keeps clause (a) at 1.00 ± 0.05 and the proposed restatement is not accepted; sparse neighbour prefetch landed in the library for lattices of 4e6 cells or more (#334, `branches` dependency): whole-sample slope 1e5 to 4.7e7 cells 1.123 and 1.145 against 1.180 and 1.196 before, no size slower, clause (a) still open; state-dependent per-cell hazards O(K) per event by default; composition–rejection over static temperature bins decided (`docs/design/m10-events.md`, #238) and built as an opt-in (#243): within 20 % of its 1e3 cost to 1e6 cells, 1.8–2.0× at 1e7; memory 2–3× estimate (#239); clause (d) holds (#551): `stats::streaming_quantile` is built and checked against an exact sort; clause (a) has no tuning step left: after the measurement studies of #317 (PR #340, PR #573; [`reports/m10-baseline.md`](reports/m10-baseline.md)) the operator ruled on 2026-11-29 that the 1.00 ± 0.05 band stays and the remaining 0.048 is accepted as this algorithm's memory-latency floor on this hardware, and #317 is closed as not planned |
 | M11 Calibration and inference | partly | Clause (a) holds on cells with ≥ 30 failures (#215); small-sample shortfall (#237); clause (b) met on synthetic data (#236); calibration (c) open, first slice on synthetic data (#261); parameter uncertainty of the low-tail result in, reported apart from the sampling interval (#404, [`reports/m11-parameter-uncertainty.md`](reports/m11-parameter-uncertainty.md)) |
 
@@ -242,8 +254,18 @@ with the measured trend cited in `docs/data-provenance.md`.
 **Status (issue #7):** validated against the column-spanning model derived in
 `docs/validation/percolation.md` (bounds and identities hold at every sweep
 point; slope departures explained or listed as open) and against the measured
-β(t_ox) trend (implied `a0` 0.20–4.4 nm with sourced `m`). Not marked done:
-Suñé 2001 is still [unchecked], so agreement with it cannot be claimed.
+β(t_ox) trend (implied `a0` 0.20–4.4 nm with sourced `m`). Not marked done.
+Suñé 2001 is [read] since #702 (2026-12-06). It builds the column model
+(Sec. II, pp. 296–297: cubic cells of edge `a0`, and "breakdown takes place
+when all the cells in one column are defective"), with Eqs. (3)–(5) for the
+device distribution and its Weibit and Eq. (9), `β = α t_ox/a0`. It fits
+that model to the measured Weibull slopes of Wu, Stathis and Han 2000 with
+`a0 = 2.34 nm` at `α = 1` (`1.17 nm` at `α = 0.5`) and an interfacial
+thickness `t_int = 1.23 nm` (Fig. 2, p. 297), and states that oxides of about
+one defect in thickness "remain an open problem" (p. 298). The comparison the
+done-when names, simulated β against `t_ox/a0` and against Suñé's Eq. (5)
+at those two parameters, has not been run, so agreement with it still cannot
+be claimed.
 
 ## M2 — Defect-generation kinetics and TDDB
 
@@ -270,8 +292,11 @@ laws reproduce their papers' behaviour, and the comparison is in
 use-condition ratios in [`reports/m2-rating.md`](reports/m2-rating.md).
 Open: the 1/E law has a sourced field coefficient for hole generation
 and `Q_BD` (H = 78 MV/cm over 7.4 to 14.2 MV/cm, Chen, Holland and Hu 1986,
-[read]), but no `t_BD` constant `G`: the 1985 paper is still [abstract]
-and `G` also needs the Fowler–Nordheim current; Wu and Suñé 2005 is [read] (#683), `λ_ref` is `assumed`
+[read]), but no `t_BD` constant `G`: the 1985 paper is [read] (#702) and
+gives the 1/E slope for one oxide only, "approximately 140 decades per
+centimeter per megavolt for the 7.9 nm oxide" (abstract, p. 413), with no
+prefactor, Fowler–Nordheim `B` or temperature term, and `G` also needs the
+Fowler–Nordheim current; Wu and Suñé 2005 is [read] (#683), `λ_ref` is `assumed`
 for every law, so absolute `t_BD` is uncalibrated (M11).
 The √E and impact-damage laws for the dielectric between neighbouring
 conductors (#372) reproduce their papers' field dependence: Chen et al.
@@ -372,7 +397,11 @@ each trend (Palumbo 2014, [read]). Open: the comparison of magnitude and spread
 `10 %–90 %` `I_BD` range at a `1.2 V` readout, e.g. `16–940 nA` at the `10 µA`
 limit, for one `1.7 nm` NFET stressed at `3.4 V`; a comparison with the model's
 stopping-point resistance needs the same bias, device and limiter, and other
-thicknesses, polarities and pulse widths have no source); no test sets growth rate against
+thicknesses, polarities and pulse widths have no source. Linder 2000
+([read], #702) adds only a leakage-against-limit trend for one `17 Å` oxide
+at a `1.5 V` read, "nearly linearly related to the current limit", with no
+resistance in ohms and no stress voltage, area or temperature, and the
+Lombardo 2005 review ([read], #702) gives no `R(I_C)` either); no test sets growth rate against
 compliance current; most inputs are `assumed`. Ensemble quantiles, regime
 fractions and the broken-spot I–V read-out are in (#351); the example's spread
 is zero and the done-when check is written up in the same note.
@@ -455,7 +484,9 @@ in [`docs/design/m7-growth.md`](design/m7-growth.md).
   geometry and bias schedule, bit-identical across thread counts.
 
 **Done when:** the growth reproduces the published fractal dimension of the
-η = 1 model in 2-D (about 1.7; to be re-checked against the primary paper)
+η = 1 model in 2-D (about 1.7; re-checked against the primary paper in #702:
+the simulated value is `1.75 ± 0.02` for samples of about 5000 points, and
+about 1.7 is the paper's Lichtenberg-figure experiment)
 within statistical error, and a three-conductor case shows contact
 probabilities shifting with the bias of the third conductor.
 
@@ -467,10 +498,14 @@ three-conductor sweep meets its monotone criterion; the floating third
 conductor, unavailable at that point because the lattice stencil had no
 floating constraint, now runs (issue #365, below). The fractal dimension
 does **not** agree. Against the 2-D DLA value 1.712 ± 0.002 (Somfai, Ball,
-DeVita and Sander 2003, [read]; the Niemeyer, Pietronero and Wiesmann value
-stays [abstract]), clusters of up to 1000 cells give `D = 1.752 ± 0.010`,
+DeVita and Sander 2003, [read]), clusters of up to 1000 cells give
+`D = 1.752 ± 0.010`,
 about 4 standard errors high, and the 1300-run extrapolation of #196,
-`D_inf = 1.740 ± 0.008`, excludes 1.712. The issue is closed on that
+`D_inf = 1.740 ± 0.008`, excludes 1.712. Both lie within the `1.75 ± 0.02`
+that the primary paper simulates at η = 1 (Niemeyer, Pietronero and
+Wiesmann 1984, [read] in #702; p. 1034, about 5000 points, so it prints
+nothing at these cluster sizes and no error split), and the tension is with
+the off-lattice DLA asymptote. The issue is closed on that
 measured result, not left waiting on a run; the milestone is **not** marked
 done.
 
@@ -609,7 +644,12 @@ for HfO2 or Al2O3, so none is stored. McPherson et al. 2003 (`doi:10.1063/1.1565
 [read] in #683) gives only thermochemical model predictions in its Table II
 (`HfO2`: `6.7` and `3.9 MV/cm`; `Al2O3`: `13.8` and `11.2 MV/cm`; `Si3N4`:
 `10.2 MV/cm`) and measures only `SiO2`, `HfSiON`, `Ta2O5` and `PZT` in Figs.
-2–3, so no measured breakdown field is stored either. Values are not yet wired into any
+2–3, so no measured breakdown field is stored either. Nasyrov and Gritsenko
+2011 (doi:10.1063/1.3587452, [read] in #702) fits tunnelling between
+phonon-coupled traps to currents of about 100 nm CVD SiN_x films with a
+thermal ionisation energy `W_T` of 1.5 to 1.7 eV and an optical one, `W_opt`,
+of 3 to 3.5 eV at `m* = 0.5 m0` (Fig. 4 caption, p. 093705-5); it prints no
+phonon energy, so nothing is added to the SiN set. Values are not yet wired into any
 model.
 
 **Status (issue #373): gap geometries built.** `gap` adds lateral and vertical
@@ -682,7 +722,8 @@ the log–log slope of lifetime against frequency from 1 kHz to 1 GHz at
 125 °C and 50 % duty reproduces McPherson 2023 Fig. 19 (m = 0.14, 0.19,
 0.24, 0.29 at 6, 8, 10, 12 MV/cm) within 0.01; (c) with recovery on,
 bipolar stress and longer off-times lengthen the lifetime, the direction
-Rosenbaum, Liu and Hu 1993 and Nafría et al. 1996 report ([abstract]);
+Rosenbaum, Liu and Hu 1993 and Nafría et al. 1996 report ([read], #702; for
+oxides below 6 nm the literature they cite reports the opposite);
 all bit-identical on 1, 2 and 8 threads.
 
 **Status (issue #213): partly built.** `stress::PulsedStress` (period,
@@ -712,8 +753,19 @@ reversed field raises the recovery barrier), so that half of the clause is
 reported as a negative result, not met. Bit-identical on 1, 2 and 8 threads.
 
 **Status, clause (c) (operator ruling 2026-11-08): open.** Clauses (a) and
-(b) hold. Clause (c) stays open until Rosenbaum 1993 and Nafría 1996 are read
-(#289). Until then: recovery alone shortens the lifetime, and bipolar stress is
+(b) hold. Rosenbaum 1993 and Nafría 1996 were read on 2026-12-06 (#702;
+notes on #259). Their direction belongs to oxides of 8.5 nm and thicker
+under Fowler–Nordheim stress, and only above a knee frequency that rises
+with the stress field: bipolar `t_BD` goes from 2–3 times its unipolar value
+to 20–50 times (Rosenbaum, 8.5 and 11 nm, p. 2293), and a 13.5 nm oxide gains
+about 10 times at 18 V above about 1 kHz (Nafría, pp. 2221–2223), while
+unipolar stress alone gives about 2. For oxides below 6 nm they cite Hwang
+and Lee 1992 for the opposite direction (Nafría, p. 2224), which is the sign
+the recovery model shows ([`design/m9-recovery.md`](design/m9-recovery.md)
+section 5). That paper is itself unread and is requested on #289. Whether
+clause (c) is reworded for thin oxides, or stays as ruled, is the
+operator's decision (#259). Until then: recovery alone shortens the
+lifetime, and bipolar stress is
 shorter under McPherson 2023 Eq. (11) as printed. Trapped-charge feedback is
 out of scope for now (#285, below).
 
@@ -846,8 +898,9 @@ uncertainty.
   2001, [abstract]).
 - A reference dataset with measured times in tables: the digitized data
   already in `docs/data-provenance.md` first, and Nelson 1972's
-  insulating-fluid table as a statistics-only check once its source is
-  read. No open thin-film table with raw times has been found yet;
+  insulating-fluid table as a statistics-only check. That table is now
+  [read] (#702); its 76 times are not transcribed until the reuse terms are
+  settled. No open thin-film table with raw times has been found yet;
   finding one is part of the milestone. The search of 2026-11-08 (issue
   #264) found none; the record and the fallback are in
   [`literature/tddb-time-datasets.md`](literature/tddb-time-datasets.md).
@@ -909,10 +962,13 @@ the sampler, and a grid in `ln λ_ref` gives a 95 % credible interval that
 contains the maximum-likelihood value, bit-identical on 1, 2 and 8 threads.
 The real-data fit waits for a dataset: no row of `docs/data-provenance.md`
 lists measured breakdown times. The statistics-only check on Nelson's
-insulating-fluid table (#265) stopped unbuilt on 2026-11-08. Neither
-Nelson 1972 (IEEE, paywalled) nor his 1982 book (lending copy only) could
-be read, and neither could the O Driscoll thesis (HTTP 403). The
-Nicollian 2007 thesis has no per-device times. The attempt is recorded in
+insulating-fluid table (#265) stopped unbuilt on 2026-11-08 and is still
+unbuilt. Nelson 1972 was read on 2026-12-06 (#702): the table is Table I,
+p. 3, 76 times to breakdown in minutes at 26 to 38 kV, all complete, so the
+1982 book is not needed; the fluid, electrode area, gap and temperature are
+not stated, the data are General Electric's and the paper states no licence
+for them. The O Driscoll thesis (HTTP 403) could not be read.
+The Nicollian 2007 thesis has no per-device times. The attempt is recorded in
 [`literature/tddb-time-datasets.md`](literature/tddb-time-datasets.md), and
 the sources are listed on #289. Even with the table read, a Nelson fit would
 be statistics-only. The clause's "calibrated, sourced value for that
@@ -930,21 +986,31 @@ Verify each citation against the paper before citing it in code.
   generation and the statistical properties of oxide breakdown," *IEEE Trans.
   Electron Devices* 45(4), 904 (1998).
 - J. H. Stathis, "Percolation models for gate oxide breakdown," *J. Appl.
-  Phys.* 86, 5757 (1999).
+  Phys.* 86, 5757 (1999). [read] (issue #702): random occupation of a cubic
+  lattice, Hoshen–Kopelman labelling and breakdown by a cluster joining both
+  faces (Sec. IV); `a0 = 2.7 ± 0.3 nm` fitted to measured Weibull slopes
+  (p. 5762) and `3.5 nm` from the critical defect density with `1/2000`
+  effective paths (p. 5763).
 - J. Suñé, "New physics-based analytic approach to the thin-oxide breakdown
   statistics," *IEEE Electron Device Lett.* 22(6), 296 (2001).
+  [read] (issue #702): the column model, Eqs. (5) and (9), fitted with
+  `a0 = 2.34 nm` and `t_int = 1.23 nm` (Fig. 2).
 - J. W. McPherson and H. C. Mogul, "Underlying physics of the thermochemical
   E model in describing low-field time-dependent dielectric breakdown in SiO2
   thin films," *J. Appl. Phys.* 84, 1513 (1998).
 - I. C. Chen, S. Holland and C. Hu, "Electrical breakdown in thin gate and
   tunneling oxides," *IEEE Trans. Electron Devices* 32(2), 413 (1985).
+  [read] (issue #702): the 1/E slope of `t_BD` for a 7.9 nm oxide (Fig. 9,
+  Eq. (15)); no prefactor, Fowler–Nordheim `B` or temperature term.
 - E. Y. Wu and J. Suñé, "Power-law voltage acceleration: a key element for
   ultra-thin gate oxide reliability," *Microelectron. Reliab.* 45, 1809–1834
   (2005), doi:10.1016/j.microrel.2005.04.004. [read] (issue #683).
 - E. Miranda and J. Suñé, "Electron transport through broken down ultra-thin
   SiO2 layers in MOS devices," *Microelectron. Reliab.* 44, 1 (2004).
 - S. Lombardo et al., "Dielectric breakdown mechanisms in gate oxides,"
-  *J. Appl. Phys.* 98, 121301 (2005).
+  *J. Appl. Phys.* 98, 121301 (2005). [read] (issue #702): text in full; no
+  resistance against the current limit and no criterion for choosing
+  between its post-breakdown spot models.
 - J. Frenkel, "On pre-breakdown phenomena in insulators and electronic
   semi-conductors," *Phys. Rev.* 54, 647 (1938).
 - D. T. Gillespie, "A general method for numerically simulating the
@@ -983,11 +1049,15 @@ entry can become [read].
   Eqs. (16)–(21) and Fig. 19; the PDF is not in the tree.
 - E. Rosenbaum, Z. Liu and C. Hu, "Silicon dioxide breakdown lifetime
   enhancement under bipolar bias conditions," *IEEE Trans. Electron
-  Devices* 40, 2287 (1993). doi:10.1109/16.249477.
+  Devices* 40, 2287 (1993). doi:10.1109/16.249477. [read] (issue #702):
+  8.5 and 11 nm oxides; bipolar `t_BD` rises from 2–3 to 20–50 times the
+  unipolar value above a field-dependent knee frequency.
 - M. Nafría, J. Suñé, D. Yélamos and X. Aymerich, "Degradation and
   breakdown of thin silicon dioxide films under dynamic electrical
   stress," *IEEE Trans. Electron Devices* 43, 2215 (1996).
-  doi:10.1109/16.544394.
+  doi:10.1109/16.544394. [read] (issue #702): one 13.5 nm oxide, about 10
+  times at 18 V above about 1 kHz; p. 2224 cites Hwang and Lee 1992 for the
+  opposite direction below 6 nm.
 - M. E. J. Newman and R. M. Ziff, "Fast Monte Carlo algorithm for site or
   bond percolation," *Phys. Rev. E* 64, 016706 (2001).
   doi:10.1103/PhysRevE.64.016706. Open (arXiv cond-mat/0101295). The
@@ -1028,6 +1098,8 @@ entry can become [read].
 - E. Y. Wu and J. Suñé, "On voltage acceleration models of time to
   breakdown — Part I and Part II," *IEEE Trans. Electron Devices* (2009).
   doi:10.1109/TED.2009.2021721, doi:10.1109/TED.2009.2021725.
-- W. Nelson, *IEEE Trans. Reliab.* R-21, 2 (1972).
-  doi:10.1109/TR.1972.5216164. The insulating-fluid breakdown table; the
-  title is to be copied from the paper when it is read.
+- W. Nelson, "Graphical analysis of accelerated life test data with the
+  inverse power law model," *IEEE Trans. Reliab.* R-21(1), 2 (1972).
+  doi:10.1109/TR.1972.5216164. [read] (issue #702): the insulating-fluid
+  breakdown table is Table I, p. 3 (76 times in minutes at 26 to 38 kV,
+  complete); reuse terms not stated, so the times are not transcribed.

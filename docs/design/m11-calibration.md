@@ -165,14 +165,18 @@ measured breakdown **times**. The digitized rows are Weibull slopes
 `β(t_ox)` (Wu 2002, Nicollian 2007) and exponents. Times must not be
 fabricated from slopes. Clause (c) therefore needs a table of raw or
 censored times with their stress conditions: either found and entered with
-a provenance row, or a statistics-only dataset such as Nelson 1972 once its
-source is read. That search, the real-data fit and the calibrated sourced
+a provenance row, or a statistics-only dataset such as Nelson 1972, read on
+2026-12-06 (#702). That search, the real-data fit and the calibrated sourced
 `Parameter` for that dataset are a follow-up. This slice leaves clause (c)
 open.
 
 The search (#264) found no open thin-film table. The Nelson check (#265)
-stopped on 2026-11-08 because neither Nelson source could be read. Both
-are recorded in `docs/literature/tddb-time-datasets.md`, which also notes
+stopped on 2026-11-08 because neither Nelson source could be read. Nelson
+1972 was read on 2026-12-06 (#702): its Table I, p. 3, holds 76 complete
+times in minutes at 26 to 38 kV, the 1982 book is not needed, and the paper
+states no licence for the data, so the times are not transcribed until the
+reuse terms are settled.
+Both are recorded in `docs/literature/tddb-time-datasets.md`, which also notes
 what a fluid fit would need: a stand-in law for `S` whose `β_S` has its
 own source, since no simulated reference run exists for a fluid. A Nelson
 fit would be statistics-only, so clause (c) stays open for a thin-film set

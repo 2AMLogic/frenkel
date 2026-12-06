@@ -12,7 +12,11 @@
 //!   doi:10.1109/16.662800. **\[unchecked\]**: bibliographic record checked,
 //!   full text not read.
 //! - J. H. Stathis, "Percolation models for gate oxide breakdown", J. Appl.
-//!   Phys. 86, 5757 (1999), doi:10.1063/1.371590. **\[unchecked\]**, as above.
+//!   Phys. 86, 5757 (1999), doi:10.1063/1.371590. **\[read\]** (#702, text in
+//!   full): sites of a cubic lattice are occupied at random and breakdown is
+//!   a cluster that joins both faces (Sec. IV, pp. 5759–5760). Its defect
+//!   size fits (`a0 = 2.7 ± 0.3 nm`, p. 5762; `3.5 nm`, p. 5763) are in
+//!   `docs/literature/weibull-thickness.md`.
 //!
 //! No number is taken from either paper; this module only builds the
 //! geometry. The marks are those of `CONTRIBUTING.md`, "Citation marks".

@@ -97,11 +97,13 @@
 //! - S. Lombardo, J. H. Stathis, B. P. Linder, K. L. Pey, F. Palumbo and
 //!   C. H. Tung, "Dielectric breakdown mechanisms in gate oxides",
 //!   J. Appl. Phys. 98, 121301 (2005),
-//!   doi:10.1063/1.2147714: \[unchecked\]. It motivates two conduction
+//!   doi:10.1063/1.2147714: \[read\] (#702). It motivates two conduction
 //!   branches (a low-conductance nonlinear spot and a nearly ohmic one) and
-//!   no more. Not obtainable in #16 either, so whether it gives a better
-//!   cut-off than a conductance threshold stays open and `g_c` stays
-//!   `assumed`.
+//!   no more: p. 121301-30 lists the candidate spot models, among them "a
+//!   quantum point contact whose size is smaller than the Fermi wavelength
+//!   of the cathode electrons", without a criterion for switching between
+//!   them. So it gives no better cut-off than a conductance threshold and
+//!   `g_c` stays `assumed`.
 //!
 //! No parameter here has a sourced value: `N`, `phi_rel`, `α` and `g_c` are
 //! caller inputs, `assumed` until a paper is read (provenance rows for the

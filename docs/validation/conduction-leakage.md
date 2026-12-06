@@ -25,6 +25,21 @@ is substituted with synthetic data or simulator output; the thin-film SiO2 and
 high-k I–V requests stay on #289, and the residual table here stays empty by
 design.
 
+A second read source of measured low-bias SiO2 I–V is K. F. Schuegraf and
+C. Hu, "Hole injection SiO2 breakdown model for very low voltage lifetime
+extrapolation," *IEEE Trans. Electron Devices* 41(5), 761–767 (1994),
+doi:10.1109/16.285029, **[read]** (#702). Its Fig. 11 (p. 764) plots gate
+current density against gate voltage for 2.5, 3.0, 3.5, 5.1 and 7.6 nm oxides
+with a direct-tunnelling model (its Eqs. (6)–(8)), and its Fig. 8 (p. 763)
+the gate-emission and substrate-emission `J–V` of one 5.1 nm capacitor, which
+fall on one curve against `V_ox` after the corrections of its Table I. It
+prints no numerical barrier height, prefactor `A` or exponent `B`, and no
+temperature or capacitor area for these plots, and it has nothing below
+2.5 nm and no high-k film. A curve read from it could not be checked in
+absolute terms, so none is digitized or entered: after Lenzlinger and Snow
+it is a second read source of the curves' shape, and #360's thin-film SiO2
+and high-k requests stay open for Lo et al. 1997 and Zhu et al. 2002.
+
 ## What was built: `R_read` for intact, stressed and broken-down films
 
 `R_read = V_read / |I_tot(V_read)|` from `StackIv`, with no series resistance.
@@ -57,4 +72,6 @@ span nor the absolute values may be quoted as a prediction.
 - **Q2 (PF/TAT double counting): restated.** Not measured. It needs a read
   source that separates the two channels in one film.
 - **Q3 (QPC/ohmic cut-off): restated.** No paper with a better criterion than
-  the conductance threshold was read.
+  the conductance threshold was found: Lombardo et al. 2005, read in #702,
+  lists its post-breakdown spot models without a criterion for choosing
+  between them.

@@ -76,10 +76,11 @@ pub use resolve::{
 ///
 /// The value usually quoted for the model itself, "about 1.7" from
 /// L. Niemeyer, L. Pietronero and H. J. Wiesmann, Phys. Rev. Lett. 52, 1033
-/// (1984), doi:10.1103/PhysRevLett.52.1033, is **\[abstract\]** only: the
-/// publisher's full text returned HTTP 401 and no open copy is listed
-/// (OpenAlex and Semantic Scholar report it closed), so no number is taken
-/// from it.
+/// (1984), doi:10.1103/PhysRevLett.52.1033, is now **\[read\]** (#702): its
+/// simulation gives `D = 1.75 +- 0.02` for `eta = 1` (p. 1034, the average
+/// over five samples of about 5000 points each; Table I), and "about 1.7" is
+/// its Lichtenberg-figure experiment (p. 1033), not the simulation. The pass
+/// criterion keeps `D_DLA` as its reference; no 1984 number enters the code.
 pub const D_DLA: f64 = 1.712;
 
 /// The standard uncertainty `0.002` the same paper quotes on [`D_DLA`]

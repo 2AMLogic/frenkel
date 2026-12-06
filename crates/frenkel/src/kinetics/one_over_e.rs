@@ -25,20 +25,27 @@
 //! Two papers from one group bear on this law.
 //!
 //! **The 1985 paper** (Chen, Holland and Hu, IEEE Trans. Electron Devices
-//! 32, 413) is closed access and was **not read**. Only its bibliographic
-//! record and abstract were seen, so its citation mark is **\[abstract\]**
-//! (`CONTRIBUTING.md`, "Citation marks"). The abstract states, in words, that
-//! `log t_BD` varies linearly with `1/E`, which is the form above. Under the
-//! \[abstract\] mark no equation number and no number is taken from that
-//! paper. Therefore:
+//! 32, 413, doi:10.1109/T-ED.1985.21957) is **\[read\]** since #702
+//! (2026-12-06, from the fleet paper library). It studies oxides of 7.9 to
+//! 32 nm and gives the 1/E slope of the time to breakdown for one oxide:
+//! "approximately 140 decades per centimeter per megavolt for the 7.9 nm
+//! oxide, with approximately 25 percent of this coming from the field
+//! dependence of the impact ionization coefficient" (abstract, p. 413;
+//! Fig. 9). Its Eq. (15), `t_BD ≈ c/[J_w (M_w − 1)] ≈ c* exp((B + H)/E)`,
+//! carries a prefactor `c*` and a Fowler–Nordheim `B` that the paper does
+//! not print, and no temperature term; the 13 nm oxide is plotted against
+//! `E_ox` only (Fig. 8), and the 17 and 32 nm oxides have no 1/E plot. The
+//! form above is therefore the paper's, and still no number is taken from
+//! it. Therefore:
 //!
 //! - `lambda_ref`, `E_ref` and `G` are [`Source::Assumed`](crate::parameter::Source::Assumed) and supplied by
 //!   the caller. This module ships no value of them;
-//! - the rate has **no temperature dependence**. The 1985 paper's temperature
-//!   statement is unread (note section 2.2, \[unchecked\]), so none is
+//! - the rate has **no temperature dependence**. The 1985 paper prints no
+//!   temperature term for `t_BD`, so none is
 //!   modelled, and [`Validity::temperature`] is unbounded;
 //! - [`OneOverE::validity`] holds only the domain of the formula (positive
-//!   field, positive thickness), not a field limit or thickness range.
+//!   field, positive thickness), not a field limit or thickness range: the
+//!   paper's one slope belongs to a 7.9 nm oxide.
 //!
 //! **The 1986 letter** (Chen, Holland and Hu, IEEE Electron Device Lett.
 //! 7(3), 164, doi:10.1109/EDL.1986.26332) was **read** (\[read\]). It
@@ -84,7 +91,15 @@
 //!
 //! - I. C. Chen, S. Holland and C. Hu, "Electrical breakdown in thin gate
 //!   and tunneling oxides," IEEE Trans. Electron Devices 32, 413 (1985),
-//!   doi:10.1109/T-ED.1985.21957. Citation mark \[abstract\].
+//!   doi:10.1109/T-ED.1985.21957. Citation mark \[read\] (#702): the 1/E
+//!   slope of `t_BD` for a 7.9 nm oxide (abstract, p. 413; Fig. 9; Eq. (15)),
+//!   with no prefactor, Fowler–Nordheim `B` or temperature term printed.
+//! - K. F. Schuegraf and C. Hu, "Hole injection SiO2 breakdown model for
+//!   very low voltage lifetime extrapolation," IEEE Trans. Electron Devices
+//!   41, 761 (1994), doi:10.1109/16.285029. Citation mark \[read\] (#702):
+//!   Eq. (9), p. 764, gives the 1/E extrapolation slope against oxide
+//!   thickness, `G = 400 + 190 exp(-(X_ox - 39)/X)` MV/cm above 39 Å with
+//!   `X = 15 Å`, and about 650 MV/cm below it. Not entered either.
 //! - I. C. Chen, S. Holland and C. Hu, "Hole trapping and breakdown in thin
 //!   SiO2," IEEE Electron Device Lett. 7(3), 164 (1986),
 //!   doi:10.1109/EDL.1986.26332. Citation mark \[read\].
@@ -163,7 +178,7 @@ pub mod chen_1986 {
 /// |---|---|---|---|
 /// | `lambda_ref` | 1/s | per-cell rate at `E_ref` (note section 3) | assumed; calibrated in M6 |
 /// | `E_ref` | V/m | reference oxide field | assumed |
-/// | `G` | V/m | field constant, `ln TF` slope against `1/E` | assumed; the paper's value is unread |
+/// | `G` | V/m | field constant, `ln TF` slope against `1/E` | assumed; the 1985 paper gives one slope, for a 7.9 nm oxide, and it is not entered |
 ///
 /// # Rate outside the formula's domain
 ///
@@ -310,8 +325,9 @@ impl GenerationRate for OneOverE {
 
     /// The domain of the formula only: field and oxide thickness strictly
     /// positive (the smallest positive `f64` as an inclusive lower bound).
-    /// The paper's field limit, thickness range and temperature range are
-    /// unread and not entered (module documentation).
+    /// The 1985 paper's one slope belongs to a single oxide thickness, its
+    /// field range is not entered, and it prints no temperature range
+    /// (module documentation).
     fn validity(&self) -> Validity {
         Validity {
             field: Bounds::new(Some(f64::MIN_POSITIVE), None),
@@ -441,7 +457,7 @@ mod tests {
         assert!(huge <= ceiling && (huge / ceiling - 1.0).abs() < 1e-12);
     }
 
-    // (d) The paper's temperature term is unread, so none is modelled: the
+    // (d) The 1985 paper prints no temperature term, so none is modelled: the
     // rate does not depend on temperature.
     #[test]
     fn declares_no_temperature_activation_and_the_helper_agrees() {
