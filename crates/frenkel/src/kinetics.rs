@@ -2,20 +2,23 @@
 //!
 //! Every M2 rate law implements [`GenerationRate`]: the thermochemical E
 //! model, the 1/E (anode hole injection) model, the power-law voltage
-//! acceleration and hydrogen release. The time integrator and the stress
-//! modes consume it. Design: `docs/design/m2-kinetics.md`, section 4; the
-//! laws are surveyed in section 2 of that note.
+//! acceleration, hydrogen release, and the √E and impact-damage laws of
+//! the dielectric between neighbouring conductors. The time integrator and
+//! the stress modes consume it. Design: `docs/design/m2-kinetics.md`,
+//! section 4; the laws are surveyed in section 2 of that note.
 //!
 //! # What a law reads
 //!
 //! A law reads a [`Drive`]: a local field, a voltage across the stack, a
-//! current density through it, and a temperature. The four laws need
-//! different entries (note, section 2):
+//! current density through it, and a temperature. The laws need different
+//! entries (note, section 2):
 //!
 //! | Law | Drive it reads | [`DriveKind`] | Source |
 //! |---|---|---|---|
 //! | Thermochemical E | oxide field `E_ox`, `T` | [`DriveKind::Field`] | McPherson and Mogul (1998) |
 //! | 1/E | oxide field `E_ox` (optionally `J`) | [`DriveKind::Field`] or [`DriveKind::FieldAndCurrent`] | Chen, Holland and Hu (1985) |
+//! | √E (Cu-ion drift) | field magnitude `E`, `T` | [`DriveKind::Field`] | Chen et al. (2006), Suzumura et al. (2006), [`sqrt_e`] |
+//! | Impact damage | field magnitude `E` | [`DriveKind::Field`] | Lloyd et al. (2006), [`impact_damage`] |
 //! | Power law | gate voltage `V`, `T` | [`DriveKind::Voltage`] | Wu et al. (2002), [`power_law`] |
 //! | Hydrogen release | injected current density `J`, yield set by `V` | [`DriveKind::VoltageAndCurrent`] | Suñé and Wu (2004), [`hydrogen_release`] |
 //!
@@ -70,6 +73,9 @@
 //!   (1985).
 //! - E. Y. Wu and J. Suñé, Microelectron. Reliab. 45, 1809 (2005).
 //! - D. J. DiMaria and J. H. Stathis, J. Appl. Phys. 89, 5015 (2001).
+//! - F. Chen et al., IEEE Int. Reliability Physics Symp. Proc. 2006, p. 46;
+//!   N. Suzumura et al., ibid. p. 484; J. R. Lloyd et al., Microelectron.
+//!   Reliab. 46, 1643 (2006).
 //! - D. T. Gillespie, J. Comput. Phys. 22, 403 (1976), and M. A. Gibson and
 //!   J. Bruck, J. Phys. Chem. A 104, 1876 (2000), for the time integration
 //!   that [`GenerationRate::is_separable`] serves.
@@ -80,9 +86,11 @@ use crate::constants::BOLTZMANN;
 use crate::parameter::Parameter;
 
 pub mod hydrogen_release;
+pub mod impact_damage;
 pub mod injection_energy;
 pub mod one_over_e;
 pub mod power_law;
+pub mod sqrt_e;
 pub mod thermochemical_e;
 
 /// How a law's rate responds when every cell's field is multiplied by one
