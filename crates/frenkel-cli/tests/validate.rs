@@ -1,6 +1,7 @@
 //! `frenkel-cli validate` at the CI budget: the report is bit-identical on
 //! 1, 2 and 8 threads, every check passes, every provenance key names one
-//! row of `docs/data-provenance.md`, and ids are unique.
+//! row of `docs/data-provenance.md`, ids are unique, and a check on a row
+//! whose `Name` cell holds a pipe is given that row's standing.
 
 use std::collections::HashSet;
 
@@ -46,6 +47,27 @@ fn ci_report_is_identical_on_1_2_and_8_threads_and_passes() {
     // Open standings are shown next to a PASS, not hidden.
     assert!(checks.iter().any(|c| c["standing"] == "assumed"));
     assert!(checks.iter().any(|c| c["standing"] == "cited"));
+
+    let piped_rows = [
+        "`stack` test inputs (#212)",
+        "M10 integrator validation inputs",
+        "M10 one-layer exponential inputs",
+    ];
+    let on_piped_rows: Vec<&serde_json::Value> = checks
+        .iter()
+        .filter(|c| piped_rows.contains(&c["provenance"].as_str().unwrap()))
+        .collect();
+    assert_eq!(on_piped_rows.len(), 10, "{on_piped_rows:?}");
+    for c in on_piped_rows {
+        let id = c["id"].as_str().unwrap();
+        let key = c["provenance"].as_str().unwrap();
+        assert_eq!(c["standing"], "assumed", "{id}");
+        let row =
+            md.0.lines()
+                .find(|l| l.starts_with(&format!("| `{id}` |")))
+                .unwrap_or_else(|| panic!("{id} missing in Markdown"));
+        assert!(row.ends_with(&format!("| {key} (assumed) |")), "{row}");
+    }
 
     let dir = std::env::temp_dir().join(format!("frenkel-validate-{}", std::process::id()));
     write_validation(&v, Format::Json, &dir).unwrap();

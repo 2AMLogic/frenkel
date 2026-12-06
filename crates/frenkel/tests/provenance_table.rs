@@ -13,9 +13,7 @@
 //!   that share a digitized abscissa carry an ordinal suffix in the Name
 //!   (`, point 1 of 2`).
 
-mod common;
-
-use common::table_cells;
+use frenkel::markdown_table::table_cells;
 use std::collections::HashSet;
 
 const DOC: &str = include_str!("../../../docs/data-provenance.md");
