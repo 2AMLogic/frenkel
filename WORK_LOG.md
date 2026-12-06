@@ -8,6 +8,11 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ## Entries
 
+### 2026-12-06
+
+- **PR #700**: feat: add streaming t_BD quantiles to the CLI integrator run
+- **Issue #697** (closed): M10: stream [integrator] t_BD into the quantile sketch so a large run needs no per-sample table
+
 ### 2026-12-05
 
 - **PR #699**: docs: re-date the roadmap status and record what has since closed
