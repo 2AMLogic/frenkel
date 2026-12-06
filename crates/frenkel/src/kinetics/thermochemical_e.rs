@@ -115,7 +115,9 @@
 //! assert!(!law.validity().check(&Drive::new(348.0).with_field(5.0e8)).is_empty());
 //! ```
 
-use super::{Bounds, Drive, DriveKind, GenerationRate, NamedParameter, Validity};
+use super::{
+    checked_parameters, Bounds, Drive, DriveKind, GenerationRate, NamedParameter, Validity,
+};
 use crate::constants::BOLTZMANN;
 use crate::parameter::Parameter;
 
@@ -212,14 +214,6 @@ impl ThermochemicalE {
         p0: Parameter,
         local_field_factor: Parameter,
     ) -> Result<Self, InvalidParameter> {
-        let values = [
-            lambda_ref,
-            field_ref,
-            temperature_ref,
-            dh0,
-            p0,
-            local_field_factor,
-        ];
         // Sign each value must have: lambda_ref >= 0, E_ref any, the rest > 0.
         let sign_ok = [
             lambda_ref.value() >= 0.0,
@@ -229,28 +223,18 @@ impl ThermochemicalE {
             p0.value() > 0.0,
             local_field_factor.value() > 0.0,
         ];
-        for ((&(name, unit), parameter), ok) in NAMES.iter().zip(&values).zip(sign_ok) {
-            if parameter.unit() != unit {
-                return Err(InvalidParameter {
-                    name,
-                    reason: "unit label differs from the SI unit the law expects",
-                });
-            }
-            if !ok {
-                return Err(InvalidParameter {
-                    name,
-                    reason: if name == "lambda_ref" {
-                        "must not be negative"
-                    } else {
-                        "must be positive"
-                    },
-                });
-            }
-        }
-        let params = [0, 1, 2, 3, 4, 5].map(|i| NamedParameter {
-            name: NAMES[i].0,
-            parameter: values[i],
-        });
+        let params = checked_parameters(
+            &NAMES,
+            [
+                lambda_ref,
+                field_ref,
+                temperature_ref,
+                dh0,
+                p0,
+                local_field_factor,
+            ],
+            sign_ok,
+        )?;
         let mut law = Self {
             params,
             validity: Validity::UNBOUNDED,
@@ -815,17 +799,21 @@ mod tests {
         );
     }
 
-    #[test]
-    fn invalid_parameters_are_refused() {
+    fn valid() -> [Parameter; 6] {
         let k = BOLTZMANN.value();
-        let good = [
+        [
             Parameter::assumed(LAMBDA_REF, "1/s"),
             Parameter::assumed(E_REF, "V/m"),
             Parameter::assumed(T_REF, "K"),
             Parameter::assumed(k * DH0_OVER_K, "J"),
             Parameter::assumed(k * P0_OVER_K, "C m"),
             Parameter::assumed(1.0, "1"),
-        ];
+        ]
+    }
+
+    #[test]
+    fn invalid_parameters_are_refused() {
+        let good = valid();
         let build = |p: [Parameter; 6]| ThermochemicalE::new(p[0], p[1], p[2], p[3], p[4], p[5]);
         assert!(build(good).is_ok());
 
@@ -852,5 +840,18 @@ mod tests {
         let mut e = good;
         e[1] = Parameter::assumed(-1.0e8, "V/m");
         assert!(build(e).is_ok());
+    }
+
+    #[test]
+    fn first_bad_parameter_is_named_and_its_unit_fault_before_its_sign() {
+        let build = |p: &[Parameter]| {
+            ThermochemicalE::new(p[0], p[1], p[2], p[3], p[4], p[5])
+                .map(|law| law.parameters().to_vec())
+        };
+        crate::kinetics::tests::assert_first_error_wins(
+            &NAMES.map(|(name, _)| name),
+            &valid(),
+            &build,
+        );
     }
 }

@@ -101,8 +101,8 @@
 //!   doi:10.1016/j.microrel.2006.08.003. Citation mark \[read\].
 
 use super::{
-    Bounds, Drive, DriveKind, GenerationRate, InvalidParameter, NamedParameter, TemperatureScaling,
-    Validity,
+    checked_parameters, Bounds, Drive, DriveKind, GenerationRate, InvalidParameter, NamedParameter,
+    TemperatureScaling, Validity,
 };
 use crate::parameter::Parameter;
 
@@ -171,7 +171,6 @@ impl ImpactDamage {
         gamma: Parameter,
         a: Parameter,
     ) -> Result<Self, InvalidParameter> {
-        let values = [lambda_ref, field_ref, gamma, a];
         // Sign each value must have: lambda_ref >= 0, the rest > 0.
         let sign_ok = [
             lambda_ref.value() >= 0.0,
@@ -179,28 +178,7 @@ impl ImpactDamage {
             gamma.value() > 0.0,
             a.value() > 0.0,
         ];
-        for ((&(name, unit), parameter), ok) in NAMES.iter().zip(&values).zip(sign_ok) {
-            if parameter.unit() != unit {
-                return Err(InvalidParameter {
-                    name,
-                    reason: "unit label differs from the SI unit the law expects",
-                });
-            }
-            if !ok {
-                return Err(InvalidParameter {
-                    name,
-                    reason: if name == "lambda_ref" {
-                        "must not be negative"
-                    } else {
-                        "must be positive"
-                    },
-                });
-            }
-        }
-        let params = [0, 1, 2, 3].map(|i| NamedParameter {
-            name: NAMES[i].0,
-            parameter: values[i],
-        });
+        let params = checked_parameters(&NAMES, [lambda_ref, field_ref, gamma, a], sign_ok)?;
         let mut law = Self {
             params,
             validity: Validity::UNBOUNDED,
@@ -586,6 +564,24 @@ mod tests {
         // lambda_ref = 0 is allowed and gives no generation.
         let off = build(0.0, E_REF, gamma, a).unwrap();
         assert_eq!(off.rate(&Drive::new(300.0).with_field(4.0e8)), 0.0);
+    }
+
+    #[test]
+    fn first_bad_parameter_is_named_and_its_unit_fault_before_its_sign() {
+        let valid = [
+            Parameter::assumed(LAMBDA_REF, "1/s"),
+            Parameter::assumed(E_REF, "V/m"),
+            Parameter::assumed(GAMMA, GAMMA_UNIT),
+            Parameter::assumed(A, "V/m"),
+        ];
+        let build = |p: &[Parameter]| {
+            ImpactDamage::new(p[0], p[1], p[2], p[3]).map(|law| law.parameters().to_vec())
+        };
+        crate::kinetics::tests::assert_first_error_wins(
+            &NAMES.map(|(name, _)| name),
+            &valid,
+            &build,
+        );
     }
 
     // Lloyd et al. 2006, Fig. 3 (p. 1645): the Impact Model curve. The

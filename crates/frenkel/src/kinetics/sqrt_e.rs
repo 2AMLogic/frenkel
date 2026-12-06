@@ -122,7 +122,10 @@
 //! - Suzumura et al., IEEE Int. Reliability Physics Symp. Proc. 2006,
 //!   p. 484, doi:10.1109/RELPHY.2006.251266. Citation mark \[read\].
 
-use super::{Bounds, Drive, DriveKind, GenerationRate, InvalidParameter, NamedParameter, Validity};
+use super::{
+    checked_parameters, Bounds, Drive, DriveKind, GenerationRate, InvalidParameter, NamedParameter,
+    Validity,
+};
 use crate::constants::BOLTZMANN;
 use crate::parameter::Parameter;
 
@@ -327,7 +330,6 @@ impl SqrtE {
         ea0: Parameter,
         g: Parameter,
     ) -> Result<Self, InvalidParameter> {
-        let values = [lambda_ref, field_ref, temperature_ref, ea0, g];
         // Sign each value must have: lambda_ref >= 0, the rest > 0.
         let sign_ok = [
             lambda_ref.value() >= 0.0,
@@ -336,28 +338,11 @@ impl SqrtE {
             ea0.value() > 0.0,
             g.value() > 0.0,
         ];
-        for ((&(name, unit), parameter), ok) in NAMES.iter().zip(&values).zip(sign_ok) {
-            if parameter.unit() != unit {
-                return Err(InvalidParameter {
-                    name,
-                    reason: "unit label differs from the SI unit the law expects",
-                });
-            }
-            if !ok {
-                return Err(InvalidParameter {
-                    name,
-                    reason: if name == "lambda_ref" {
-                        "must not be negative"
-                    } else {
-                        "must be positive"
-                    },
-                });
-            }
-        }
-        let params = [0, 1, 2, 3, 4].map(|i| NamedParameter {
-            name: NAMES[i].0,
-            parameter: values[i],
-        });
+        let params = checked_parameters(
+            &NAMES,
+            [lambda_ref, field_ref, temperature_ref, ea0, g],
+            sign_ok,
+        )?;
         let mut law = Self {
             params,
             flux: IonFlux::Schottky,
@@ -891,6 +876,26 @@ mod tests {
         // lambda_ref = 0 is allowed and gives no generation.
         let off = build(0.0, E_REF, T_REF, ea0, g).unwrap();
         assert_eq!(off.rate(&Drive::new(300.0).with_field(1.0e8)), 0.0);
+    }
+
+    #[test]
+    fn first_bad_parameter_is_named_and_its_unit_fault_before_its_sign() {
+        let k = BOLTZMANN.value();
+        let valid = [
+            Parameter::assumed(LAMBDA_REF, "1/s"),
+            Parameter::assumed(E_REF, "V/m"),
+            Parameter::assumed(T_REF, "K"),
+            Parameter::assumed(k * EA0_OVER_K, "J"),
+            Parameter::assumed(k * G_OVER_K, G_UNIT),
+        ];
+        let build = |p: &[Parameter]| {
+            SqrtE::new(p[0], p[1], p[2], p[3], p[4]).map(|law| law.parameters().to_vec())
+        };
+        crate::kinetics::tests::assert_first_error_wins(
+            &NAMES.map(|(name, _)| name),
+            &valid,
+            &build,
+        );
     }
 
     // Chen et al. 2006, Fig. 3 (p. 47): Ea against √V is the printed line
