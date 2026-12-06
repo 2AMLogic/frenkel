@@ -3,7 +3,8 @@
 //! of the stress), [`BinnedRefusal`] (why
 //! [`Problem::with_binned_selection`](super::Problem::with_binned_selection)
 //! refused a problem) and [`IntegratorError`] (why a
-//! [`Problem`](super::Problem) or a [`run`](super::run) was refused).
+//! [`Problem`](super::Problem), a [`run`](super::run) or a
+//! [`run_quantiles`](super::run_quantiles) was refused).
 //!
 //! Data and messages only: nothing here reads a lattice, draws a variate or
 //! calls into an integration path, and no path calls into it except to
@@ -18,6 +19,7 @@ use super::Path;
 use crate::initial_defects::InitialDefectsError;
 use crate::kinetics::MissingDrive;
 use crate::rng::TooManySamples;
+use crate::stats::streaming_quantile::StreamingQuantileError;
 
 /// Why a sample stopped before breakdown and before the end of the stress: a
 /// state-dependent stress could not supply a drive
@@ -145,7 +147,8 @@ impl fmt::Display for BinnedRefusal {
     }
 }
 
-/// Why a [`Problem`](super::Problem) or a [`run`](super::run) was refused.
+/// Why a [`Problem`](super::Problem), a [`run`](super::run) or a
+/// [`run_quantiles`](super::run_quantiles) was refused.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum IntegratorError {
     /// The stress's drive lacks an entry the law reads
@@ -309,6 +312,11 @@ pub enum IntegratorError {
     /// A non-uniform per-cell drive map on a path that cannot take it
     /// ([`Path::PerCellTimeChange`], [`Path::BinnedHazards`]).
     CellDrivesPath(Path),
+    /// The quantile sketch of
+    /// [`run_quantiles`](super::run_quantiles) refused its input: a capacity
+    /// that is odd or below 2, or a `t_BD` that is not finite, which no
+    /// integration path produces.
+    Quantile(StreamingQuantileError),
 }
 
 impl fmt::Display for IntegratorError {
@@ -429,6 +437,7 @@ impl fmt::Display for IntegratorError {
                 f,
                 "a non-uniform per-cell drive map is not supported on the {p:?} path"
             ),
+            Self::Quantile(e) => write!(f, "streaming quantile sketch refused: {e}"),
         }
     }
 }

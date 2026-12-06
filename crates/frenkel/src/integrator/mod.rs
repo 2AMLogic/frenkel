@@ -335,15 +335,30 @@
 //! in one thread, results are collected in sample order and nothing is
 //! reduced in parallel. `t_BD` and `Q_BD` are bit-identical on any thread
 //! count (`crates/frenkel/tests/integrator_determinism.rs`).
+//!
+//! # Streaming quantiles (issue #697)
+//!
+//! [`run_quantiles`] integrates the same samples of the same problem through
+//! the same `integrate_sample`, so each `t_BD` is the one [`run`] gives,
+//! and keeps no [`SampleResult`]: the `t_BD` of every broken-down sample is
+//! folded into a
+//! [`StreamingQuantile`](crate::stats::streaming_quantile::StreamingQuantile)
+//! as it comes out, beside four tallies. A run of any size then needs
+//! `O(k log₂(n / k))` values instead of a result per sample. The quantiles
+//! are of the broken-down samples, and the run is cut into a fixed number of
+//! shards so that it is bit-identical on any thread count; both are stated
+//! in the module documentation of `integrator/streaming.rs`.
 
 mod binned;
 mod cumulative;
 mod error;
 mod per_cell;
 mod problem;
+mod streaming;
 
 pub use error::{BinnedRefusal, IntegratorError, StressFailure};
 pub use problem::Problem;
+pub use streaming::{run_quantiles, QuantileRun};
 
 use binned::binned_hazards;
 use cumulative::check_cumulative;

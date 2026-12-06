@@ -191,6 +191,46 @@ pub struct Quantile {
     pub resistance: f64,
 }
 
+/// The probability levels `t_bd_quantiles` reports (#697): three decades
+/// each side of the median, the range a Weibull plot of a breakdown sample
+/// reads. A convention, not a parameter.
+pub const T_BD_QUANTILE_LEVELS: [f64; 7] = [0.001, 0.01, 0.1, 0.5, 0.9, 0.99, 0.999];
+
+/// One quantile of `t_BD` of the broken-down samples of an `[integrator]`
+/// run with `table = "quantiles"` (#697).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct TimeQuantile {
+    /// Probability level, in [0, 1].
+    pub p: f64,
+    /// Time to breakdown at that level (s).
+    pub t_bd: f64,
+}
+
+/// Streaming quantiles of `t_BD` (`integrator.t_bd_quantiles` in
+/// `summary.json`, with `integrator.table = "quantiles"`), added to
+/// `schema_version = 1` as an optional key (#697). The quantiles are of the
+/// samples that broke down; a censored sample is not in them.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TBdQuantilesSummary {
+    /// The compactor capacity `k` of the sketch:
+    /// `integrator.quantile_capacity`, or its default.
+    pub capacity: usize,
+    /// The realised bound `rank_error_bound` of the sketch
+    /// (`frenkel::stats::streaming_quantile::StreamingQuantile`): its
+    /// estimate of the rank of any value is within this many samples of
+    /// the exact one.
+    pub rank_error_bound: u64,
+    /// The realised bound `quantile_rank_error_bound` of the sketch: the
+    /// bound on the `quantiles` below, `rank_error_bound` plus the weight
+    /// of the heaviest retained item less one, since turning a rank into a
+    /// value costs that much more.
+    pub quantile_rank_error_bound: u64,
+    /// One entry per level of [`T_BD_QUANTILE_LEVELS`], ascending, each
+    /// within `quantile_rank_error_bound` ranks of the exact quantile of
+    /// the broken-down samples. Empty when no sample broke down.
+    pub quantiles: Vec<TimeQuantile>,
+}
+
 /// Low-bias (read) and high-bias (re-stress) points of a final spot.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ReadOut {
@@ -411,6 +451,11 @@ pub struct IntegratorSummary {
     /// #341).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub schedule: Option<ScheduleSummary>,
+    /// Present for `integrator.table = "quantiles"` (#697): streaming
+    /// quantiles of `t_BD`. Absent for the default table, so an input
+    /// without the key reports what it did before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub t_bd_quantiles: Option<TBdQuantilesSummary>,
 }
 
 /// Summary of a `closed_loop` stress (`frenkel::stress::closed_loop`,

@@ -108,9 +108,47 @@ is `[lattice].thickness`: there is one oxide, so it is given once.
 | `[integrator].seed` | integer, 0 to 2^63-1 | Random seed. |
 | `[integrator].samples` | integer, at least 1 | Number of samples. |
 | `[integrator].first_sample` | integer, default 0 | Index of the first sample. |
+| `[integrator].table` | `samples` (default), `quantiles` | What the run keeps per sample (#697). |
+| `[integrator].quantile_capacity` | even integer, at least 2, default 1024; `quantiles` only | Compactor capacity `k` of the quantile sketch (#697). |
 | `[stress].mode` | `constant_voltage`, `voltage_ramp`, `schedule`, `pulsed`, `closed_loop`; required | The stress. |
 | `[stress].temperature` | number, K, required | Stress temperature. |
 | `[stress].current_density` | number, A/m^2, optional | Static current density at every `t`. Needed by `hydrogen_release`; gives the `Q_BD` column. |
+
+`[integrator].table` (#697) is an **optional addition to
+`schema_version = 1`**: an input without it reads, runs and reports exactly
+as before. `samples`, the default, keeps every
+`frenkel::integrator::SampleResult`, so the memory of a run grows with
+`samples`. `quantiles` keeps no per-sample result: the run is
+`frenkel::integrator::run_quantiles`, which integrates each sample exactly
+as `integrator::run` does (the same variates, path and `t_BD` bits) and
+folds its `t_BD` into the `frenkel::stats::streaming_quantile` sketch
+(#551) as it comes out, then drops it. What the run keeps is the sketch,
+`O(k log₂(n / k))` values for `n` broken-down samples, whatever
+`samples` is. The run is cut into a fixed number of shards, never the
+thread count, so the result is bit-identical on 1, 2 and 8 threads.
+`quantile_capacity` is the sketch's compactor capacity `k`: an even
+integer of at least 2, default 1024, given as a bare number (a capacity is
+a numerical choice and has no uncertainty). It is refused without
+`table = "quantiles"`, and `table = "quantiles"` itself is refused with
+`stress.mode = "schedule"` (its failure-by-segment summary needs the
+`t_BD` of every sample, the censored ones included) and with `"closed_loop"`
+(the loop emits its own schedule and its own report); each refusal names
+both keys.
+A `quantiles` run writes no `samples.csv` (it has no per-sample rows, like
+`[stack]` alone) and adds `t_bd_quantiles` to the `integrator` block of
+`summary.json` (Output, below). **The quantiles are of the samples that
+broke down**: a censored sample is counted in `samples` (not in
+`broken_down`) and not pushed, since the sketch orders finite breakdown times
+and the end of a stress is not one. Tests: `crates/frenkel-cli/tests/quantile_table.rs`,
+`crates/frenkel/tests/streaming_integrator.rs`.
+
+Decision: a `table` key on `[integrator]`, not a second section. The two
+tables are the same run of the same `[rate_law]`, `[stress]` and
+`[integrator]` inputs and differ only in what is kept, so a section would
+repeat every key and invite two runs that disagree. Rejected: writing a
+`samples.csv` that holds only its header (a reader would take it for a run
+of no samples); pushing the stress end time for a censored sample (it
+would put every survivor at one value and bias every quantile above it).
 
 `[initial_defects]` (#398) is optional and goes with `[integrator]` (not
 `[stack_mc]`). It starts every sample from a defect population
@@ -471,7 +509,10 @@ Columns a section does not produce are absent, not blank.
   `float` and numpy all read it as positive infinity. Such a row cannot go
   into a Weibull fit: no Weibull law survives to infinite time with nonzero
   probability, and `[weibull].samples` refuses a non-finite value. To fit,
-  end the stress at a finite time, so the sample is censored there.
+  end the stress at a finite time, so the sample is censored there. With
+  `integrator.table = "quantiles"` (#697) there is no `samples.csv`: the run
+  keeps no per-sample row, and its quantiles of `t_BD` are in
+  `summary.json` (`t_bd_quantiles`, below).
 - `[stack_mc]`: `sample,layer,t_BD,censored,defects_0,...,defects_<n-1>`,
   one `defects_<i>` per layer (`SampleResult::defects` of that layer).
   `layer` is the 0-based index of the layer that broke down first
@@ -502,6 +543,23 @@ library (next section), so it is reported `false` too: a value the user
 typed is not a calibration the library can vouch for. `out_of_range` lists
 each quantity the library found outside the law's validated range in any
 sample, once, as the library's message.
+
+With `integrator.table = "quantiles"` (#697, additive under
+`schema_version = 1`) the `integrator` block carries `t_bd_quantiles`; with
+the default table the key is absent. Its numbers are of the samples that
+broke down (`broken_down`), and every number in it is finite:
+
+| Key | Meaning |
+|---|---|
+| `capacity` | The compactor capacity `k` of the sketch: `integrator.quantile_capacity`, or 1024. |
+| `rank_error_bound` | The realised `StreamingQuantile::rank_error_bound` of the sketch: its estimate of the rank of any value is within this many samples of the exact one. |
+| `quantile_rank_error_bound` | The realised `StreamingQuantile::quantile_rank_error_bound`: the bound on the listed `quantiles`, in ranks (samples). It is `rank_error_bound` plus the weight of the heaviest retained item less one, because turning a rank into a value costs that much more. |
+| `quantiles` | `{ p, t_bd }` at 0.001, 0.01, 0.1, 0.5, 0.9, 0.99 and 0.999 (s), by the same type-7 convention as `compliance::quantile`; empty when no sample broke down. |
+
+The guarantee is on **rank**, not on value: in the low tail of a breakdown
+distribution one rank is many values, so `t_bd` at 0.001 can be off by far
+more, relatively, than at 0.5. The bound holds for every stream and every
+thread count (the deterministic scheme of #551).
 
 `summary.json` has a `low_tail` block when `[low_tail]` ran (#352, #353), the
 one shape every low-percentile route reports:
