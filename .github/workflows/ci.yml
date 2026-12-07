@@ -9,9 +9,10 @@ on:
 
 # Runner placement. The self-hosted placement below is temporary and holds
 # only while this repository is private, because private repositories get a
-# metered quota of GitHub-hosted minutes. The five long jobs (`clippy`,
-# `test`, `doc`, `msrv`, `deny`) therefore run on the self-hosted `ci-spot`
-# runners, while the jobs that finish in well under a minute (`fmt`,
+# metered quota of GitHub-hosted minutes. The three long jobs (`lint`, `test`,
+# `msrv`) therefore run on the self-hosted `ci-spot` runners (with `clippy`,
+# `doc`, and `deny` folded into `lint` so they share one spot VM boot and one
+# `rust-cache`), while the jobs that finish in well under a minute (`fmt`,
 # `clean-room`, `assumed-one-spelling`, `data-provenance-paths`) stay on
 # `ubuntu-latest`: a job that
 # short uses too little of the quota to be worth moving. GitHub does not
@@ -21,12 +22,13 @@ on:
 # The `runs-on` expression is the fork guard. Runs that are not pull
 # requests, and pull requests opened from this repository itself, resolve to
 # the self-hosted runners; a pull request from a fork resolves to
-# `ubuntu-latest` and never reaches them. Keep the five copies identical.
+# `ubuntu-latest` and never reaches them. Keep the three copies identical.
 #
 # A newer push to a PR supersedes the older run. Runs on main are never
-# cancelled, so every merged commit gets a verdict.
+# cancelled, while queued main runs coalesce on `github.ref` instead of
+# running unbounded per commit.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -41,7 +43,7 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - run: cargo fmt --check
 
-  clippy:
+  lint:
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","ci-spot"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
@@ -49,9 +51,18 @@ jobs:
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: clippy
+          shared-key: lint
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Docs
+        run: cargo doc --workspace --no-deps
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+      - name: Cargo deny
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses sources advisories
 
   test:
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","ci-spot"]') || 'ubuntu-latest' }}
@@ -65,20 +76,6 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --workspace
 
-  doc:
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","ci-spot"]') || 'ubuntu-latest' }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install pinned toolchain
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: doc
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo doc --workspace --no-deps
-        env:
-          RUSTDOCFLAGS: "-D warnings"
-
   msrv:
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","ci-spot"]') || 'ubuntu-latest' }}
     steps:
@@ -88,17 +85,14 @@ jobs:
           msrv=$(cargo metadata --no-deps --format-version 1 \
             | python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["rust_version"])')
           echo "MSRV=$msrv" >> "$GITHUB_ENV"
+          echo "RUSTUP_TOOLCHAIN=$msrv" >> "$GITHUB_ENV"
           rustup toolchain install "$msrv" --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: msrv
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build on exactly the MSRV
         run: cargo "+$MSRV" build --workspace --locked
-
-  deny:
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","ci-spot"]') || 'ubuntu-latest' }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          command: check licenses sources advisories
 
   clean-room:
     runs-on: ubuntu-latest
