@@ -8,7 +8,7 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-07T04:19:34Z (snapshot; compare against live labels)_
+_Generated: 2026-12-07T08:03:19Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -43,13 +43,15 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-_None._
+- **#719**: Take sha2 at 0.11 (lindhard's line): the 0.10.9 pin alone puts six crates in the Linux build, and its Cargo.toml rationale does not hold there
+- **#720**: Share the seeded integrator call across sample and quantile runners
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
-_None._
+- **#721**: chore: take sha2 at 0.11, lindhard's line, for one RustCrypto stack
+- **#722**: refactor(integrator): share the seeded integrate_sample call across runners
 
 ## Approved (Awaiting Merge)
 
@@ -64,9 +66,6 @@ Issues carrying `loom:curated`.
 - **#190**: M7 statistics: CI runtime of dbm_stats tests, tighter vacuity guard, RunTooShort field *(curated)* *(held)*
 - **#343**: M2/M11: calibrated time to breakdown for ultra-thin SiO2, from low-voltage wear-out to sub-millisecond intended breakdown *(curated)* *(held)*
 - **#360**: M4: pre-breakdown leakage in absolute magnitude at low bias, and resistance at a read bias for intact, stressed and broken films *(curated)* *(held)*
-- **#374**: M8: inter-conductor dielectric presets, cap interface and one low-permittivity dataset *(curated)* *(held)*
-- **#702**: Read in the held-but-unread papers from #289 and tick them *(curated)* *(held)*
-- **#706**: Correct the charge exponent in the SqrtE coefficient provenance row *(curated)* *(held)*
 
 ## Proposed (Architect / Hermit)
 
@@ -84,11 +83,11 @@ _None._
 | Very important | 0 |
 | Important | 0 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 0 |
-| Held, no other bucket | 3 |
-| PRs awaiting review | 0 |
+| In Progress (`loom:building`) | 2 |
+| Held, no other bucket | 2 |
+| PRs awaiting review | 2 |
 | Approved PRs awaiting merge | 0 |
-| Curated | 6 |
+| Curated | 3 |
 | Architect / Hermit proposals | 0 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->

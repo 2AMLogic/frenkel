@@ -10,6 +10,11 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ### 2026-12-07
 
+- **Issue #715** (closed): Reuse the provenance row splitter to correct ten validation report entries
+- **Issue #706** (closed): Correct the charge exponent in the SqrtE coefficient provenance row
+- **Issue #702** (closed): Read in the held-but-unread papers from #289 and tick them
+- **Issue #374** (closed): M8: inter-conductor dielectric presets, cap interface and one low-permittivity dataset
+
 - **PR #716**: fix: read the provenance standing through the shared row splitter
 
 ### 2026-12-06
