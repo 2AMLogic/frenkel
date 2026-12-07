@@ -5,7 +5,7 @@
 //! `cargo test -p frenkel --test weibull -- --nocapture` to read the numbers
 //! quoted in the doc note.
 
-use frenkel::rng::{stream, uniform};
+use frenkel::rng::{open_unit_uniform, stream};
 use frenkel::stats::weibull::{
     fit, scale_cdf_to_area, weibull_plot, write_plot_csv, Weibull, WeibullError, CONFIDENCE_LEVEL,
     PLOT_CSV_HEADER,
@@ -35,8 +35,7 @@ fn draw(beta: f64, n: usize, censor: bool, replicate: u32, cell: u32) -> (Vec<f6
     let mut x = Vec::with_capacity(n);
     let mut c = Vec::with_capacity(n);
     for _ in 0..n {
-        // Midpoint of the 2^-53 grid cell: p in (0, 1), never 0 or 1.
-        let p = uniform(&mut rng) + f64::EPSILON / 4.0;
+        let p = open_unit_uniform(&mut rng);
         let v = w.quantile(p);
         if censor && v > stop {
             x.push(stop);

@@ -9,7 +9,7 @@
 //! only the inverse transform differs), so a β dependence cannot come from
 //! sampling noise. Seeds are `assumed` test inputs.
 
-use frenkel::rng::{run_samples, stream, uniform};
+use frenkel::rng::{open_unit_uniform, run_samples, stream};
 use frenkel::stats::weibull::Weibull;
 use frenkel::stats::weibull_coverage::{classify, type_ii_failures, Outcome, ETA};
 
@@ -23,7 +23,7 @@ fn run(seed: u64, beta: f64) -> (u32, u32, u32) {
     let out = run_samples(0, u64::from(REPLICATES), |r| {
         let mut rng = stream(seed, r, 0);
         let mut x: Vec<f64> = (0..N)
-            .map(|_| w.quantile(uniform(&mut rng) + f64::EPSILON / 4.0))
+            .map(|_| w.quantile(open_unit_uniform(&mut rng)))
             .collect();
         x.sort_by(f64::total_cmp);
         let k = type_ii_failures(N, Q);
