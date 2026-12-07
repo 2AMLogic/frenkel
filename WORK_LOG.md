@@ -8,6 +8,10 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ## Entries
 
+### 2026-12-07
+
+- **PR #716**: fix: read the provenance standing through the shared row splitter
+
 ### 2026-12-06
 
 - **PR #714**: docs: record the readings of the seventeen held papers
