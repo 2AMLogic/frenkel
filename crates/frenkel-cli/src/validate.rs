@@ -66,17 +66,7 @@ pub fn validate(format: Format) -> Result<Validation, CliError> {
 /// Any [`CliError`] from [`validate`]; [`CliError::Run`] if the pool cannot
 /// be built or `threads == Some(0)`.
 pub fn validate_threads(format: Format, threads: Option<usize>) -> Result<Validation, CliError> {
-    match threads {
-        None => validate(format),
-        Some(0) => Err(CliError::Run(
-            "threads must be a positive integer".to_owned(),
-        )),
-        Some(n) => rayon::ThreadPoolBuilder::new()
-            .num_threads(n)
-            .build()
-            .map_err(|e| CliError::Run(format!("thread pool: {e}")))?
-            .install(|| validate(format)),
-    }
+    crate::threads::run_on(threads, || validate(format))
 }
 
 /// Writes the report to `dir` (created if missing).
