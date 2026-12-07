@@ -813,6 +813,15 @@ The `format` string mapping lives in the pyo3-free `core` module
 `"json"` in its own error rather than echoing the CLI's `--format must be md
 or json`, which would suggest a spelling the binding refuses.
 
+Decision (#724): the three thread branches are written once, in the
+crate-private `frenkel_cli::threads::run_on`: `None` runs the operation on
+the global pool, `Some(0)` is refused before it runs, and a positive count
+gets one dedicated pool. `run_text_threads` and `validate_threads` keep
+their signatures and each pass their own operation to it, so the
+zero-thread message and the pool install cannot drift apart between `run`
+and `validate`. Rejected: a public generic wrapper (no caller outside the
+crate needs one; `main.rs` and the binding keep the two named entry points).
+
 Manual check (`maturin` is not provisioned in CI here): in `crates/frenkel-py`,
 `maturin develop`, then
 `python -c "import frenkel; print(frenkel.run(open('../../examples/weibull.toml').read())['summary'])"`

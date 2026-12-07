@@ -11,6 +11,7 @@ pub mod input;
 pub mod output;
 pub mod run;
 pub mod sweep;
+mod threads;
 pub mod validate;
 
 pub use error::CliError;
