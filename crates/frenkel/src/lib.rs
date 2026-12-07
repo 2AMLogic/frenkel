@@ -24,6 +24,7 @@ pub mod integrator;
 pub mod integrator_validation;
 pub mod kinetics;
 pub mod lattice;
+pub mod markdown_table;
 pub mod materials;
 mod mem;
 pub mod network;

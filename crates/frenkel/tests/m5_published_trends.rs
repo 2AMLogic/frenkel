@@ -26,7 +26,7 @@
 
 mod common;
 
-use common::{lattice, p, rel, table_cells};
+use common::{lattice, p, rel};
 use frenkel::compliance::{final_spot, FinalSpot, StackCircuit, StopCriterion};
 use frenkel::conduction::qpc::{BranchThreshold, QuantumPointContact, SpotBranch};
 use frenkel::conduction::stack::{Drive, SeriesCircuit, SpotModel, StackIv};
@@ -35,6 +35,7 @@ use frenkel::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE};
 use frenkel::fields::Layer;
 use frenkel::growth::{classify, OhmicDivider, RegimeCriteria, Trajectory, ValidityLimits};
 use frenkel::lattice::Lattice;
+use frenkel::markdown_table::table_cells;
 use frenkel::parameter::Source;
 use frenkel::testing::assert_f64_bits_identical_across_threads;
 use frenkel::trend_validation::{

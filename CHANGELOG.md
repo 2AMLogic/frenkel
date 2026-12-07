@@ -140,6 +140,24 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- The validation report gave ten checks the standing `cited` where their
+  `docs/data-provenance.md` row says `assumed:` (#715): the six M8 checks on
+  the `stack` test inputs row (`m8.stack_survival_product_rule`,
+  `m8.stack_weibull_curvature`, `m8.stack_weibull_slope`,
+  `m8.interlayer_monotone`, `m8.interlayer_fraction_rises`,
+  `m8.stack_thread_determinism`) and the four M10 checks on the integrator
+  validation and one-layer exponential rows (`m10.binned_first_event_mean_time`,
+  `m10.binned_first_event_cells`, `m10.binned_vs_per_cell_ks`,
+  `m10.one_layer_exponential`), in the Markdown and the JSON report alike.
+  Each of the three rows holds escaped pipes in its `Name` cell (`\|z\|`),
+  and the report split a row at every `|`, so every column after the first
+  moved: it took the `Unit` cell (the two M10 rows) or a tail of the `Name`
+  cell (the `stack` row) as the source. The splitter the provenance tests
+  already shared (a pipe inside backticks or escaped as `\|` does not split)
+  is now the library function `markdown_table::table_cells`, the one
+  definition the report and both tests use. No observed value, verdict or
+  provenance row changed: 38 checks, all PASS, now 28 `assumed` and 10
+  `cited` (before 18 and 20).
 - The sample table now returns `TooManySamples` when the last sample index
   overflows `u64`, matching the quantile table in debug and release builds
   (#704).

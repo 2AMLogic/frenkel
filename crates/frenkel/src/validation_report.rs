@@ -39,6 +39,7 @@ use crate::dbm_stats::Z_95;
 use crate::dbm_validation::{self, D_DLA, RADIAL_CI, RADIAL_CI_MAX_SE};
 use crate::edge_validation as edge;
 use crate::integrator_validation as integ;
+use crate::markdown_table::table_cells;
 use crate::parameter::Parameter;
 use crate::pulsed_validation as pulsed;
 use crate::rating::{rate, Rating, Request, TEST_HYDROGEN_REL_TOL, TEST_REFERENCE, TEST_REL_TOL};
@@ -873,16 +874,18 @@ impl Standing {
 }
 
 /// Looks `key` up in the provenance table `md`: the one row whose `Name` cell
-/// starts with `key`. [`Standing::Unresolved`] if none or several do.
+/// starts with `key`. [`Standing::Unresolved`] if none or several do. The row
+/// is split by [`table_cells`], so a pipe inside the `Name` cell does not move
+/// the `Source` cell.
 #[must_use]
 pub fn standing(md: &str, key: &str) -> Standing {
     let mut found = None;
     for line in md.lines() {
-        let cells: Vec<&str> = line.split('|').map(str::trim).collect();
-        if cells.len() < 7 || !cells[1].starts_with(key) {
+        let cells = table_cells(line);
+        if cells.len() < 5 || !cells[0].starts_with(key) {
             continue;
         }
-        if found.replace((cells[5], line)).is_some() {
+        if found.replace((cells[4].clone(), line)).is_some() {
             return Standing::Unresolved;
         }
     }
@@ -892,6 +895,12 @@ pub fn standing(md: &str, key: &str) -> Standing {
         Some((_, line)) if line.contains("[unchecked]") => Standing::Unchecked,
         Some(_) => Standing::Cited,
     }
+}
+
+/// Text for one Markdown table cell: a literal `|` is written `\|`, so it
+/// does not open a new cell (GFM table cells, escaped pipe).
+fn md_cell(text: &str) -> String {
+    text.replace('|', "\\|")
 }
 
 fn num(x: f64) -> String {
@@ -925,15 +934,15 @@ pub fn render_markdown(checks: &[Check], budget: Budget, provenance_md: &str) ->
         writeln!(
             s,
             "| `{}` | {} | {} | {} | {} | {} | {} | {} | {} ({}) |",
-            c.id,
+            md_cell(c.id),
             c.milestone,
-            c.clause,
+            md_cell(c.clause),
             num(c.observed),
             num(c.reference),
             num(c.tolerance),
-            c.rule.text(),
+            md_cell(c.rule.text()),
             c.verdict().text(),
-            c.provenance,
+            md_cell(c.provenance),
             standing(provenance_md, c.provenance).text()
         )
         .unwrap();
@@ -1056,7 +1065,9 @@ mod tests {
         | `b` two | 1 | 1 | f | assumed: x | 0 | |\n\
         | `c` three | 1 | 1 | f | doi:2 | 0 | [unchecked] |\n\
         | `d` four | 1 | 1 | f | doi:3 | 0 | |\n\
-        | `d` five | 1 | 1 | f | doi:3 | 0 | |\n";
+        | `d` five | 1 | 1 | f | doi:3 | 0 | |\n\
+        | `e` \\|z\\| < 4 | 1 | 1 | f | assumed: x | 0 | |\n\
+        | `f` `a|b` | 1 | 1 | f | doi:4 | 0 | [unchecked] |\n";
 
     #[test]
     fn standing_reads_the_row() {
@@ -1065,6 +1076,15 @@ mod tests {
         assert_eq!(standing(MD, "`c`"), Standing::Unchecked);
         assert_eq!(standing(MD, "`d`"), Standing::Unresolved);
         assert_eq!(standing(MD, "`zz`"), Standing::Unresolved);
+        assert_eq!(standing(MD, "`e`"), Standing::Assumed);
+        assert_eq!(standing(MD, "`f`"), Standing::Unchecked);
+    }
+
+    #[test]
+    fn standing_reads_rows_whose_name_holds_a_pipe() {
+        for key in [M10_BINNED_KEY, M10_ONE_LAYER_KEY, M8_STACK_KEY] {
+            assert_eq!(standing(PROVENANCE, key), Standing::Assumed, "{key}");
+        }
     }
 
     #[test]
