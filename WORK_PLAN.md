@@ -8,7 +8,7 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-06T21:46:35Z (snapshot; compare against live labels)_
+_Generated: 2026-12-07T04:19:34Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -25,7 +25,7 @@ _None._
 
 `loom:important`; taken before unlabelled work.
 
-- **#702**: Read in the held-but-unread papers from #289 and tick them *(held)*
+_None._
 
 ## Ready
 
@@ -43,7 +43,7 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-- **#715**: Reuse the provenance row splitter to correct ten validation report entries
+_None._
 
 ## PRs Awaiting Review
 
@@ -82,10 +82,10 @@ _None._
 |------|-------|
 | Operator merge-risk holds | 0 |
 | Very important | 0 |
-| Important | 1 |
+| Important | 0 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 1 |
-| Held, no other bucket | 2 |
+| In Progress (`loom:building`) | 0 |
+| Held, no other bucket | 3 |
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
 | Curated | 6 |
