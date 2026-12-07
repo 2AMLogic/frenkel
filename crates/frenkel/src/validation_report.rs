@@ -897,6 +897,12 @@ pub fn standing(md: &str, key: &str) -> Standing {
     }
 }
 
+/// Text for one Markdown table cell: a literal `|` is written `\|`, so it
+/// does not open a new cell (GFM table cells, escaped pipe).
+fn md_cell(text: &str) -> String {
+    text.replace('|', "\\|")
+}
+
 fn num(x: f64) -> String {
     format!("{x:.6e}")
 }
@@ -928,15 +934,15 @@ pub fn render_markdown(checks: &[Check], budget: Budget, provenance_md: &str) ->
         writeln!(
             s,
             "| `{}` | {} | {} | {} | {} | {} | {} | {} | {} ({}) |",
-            c.id,
+            md_cell(c.id),
             c.milestone,
-            c.clause,
+            md_cell(c.clause),
             num(c.observed),
             num(c.reference),
             num(c.tolerance),
-            c.rule.text(),
+            md_cell(c.rule.text()),
             c.verdict().text(),
-            c.provenance,
+            md_cell(c.provenance),
             standing(provenance_md, c.provenance).text()
         )
         .unwrap();
