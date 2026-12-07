@@ -107,10 +107,22 @@ full text). That paper gives `D = 1.712 ± 0.002` for 2-D off-lattice DLA in
 a channel and states that it is the same as in radial geometry. It also
 states that DLA is the `eta = 1` case of the dielectric breakdown model.
 The "about 1.7" usually attributed to Niemeyer, Pietronero and Wiesmann,
-Phys. Rev. Lett. 52, 1033 (1984), doi:10.1103/PhysRevLett.52.1033, stays
-**[abstract]**: on 2026-11-07 the publisher's PDF returned HTTP 401, and
-OpenAlex, Semantic Scholar and Unpaywall list no open copy. No number is
-taken from it.
+Phys. Rev. Lett. 52, 1033 (1984), doi:10.1103/PhysRevLett.52.1033, is
+**[read]** since 2026-12-06 (#702, fleet paper library; text in full, Table I
+from the page image). Their simulation gives `D = 1.75 ± 0.02` for `eta = 1`:
+"The average over five large samples of about 5000 points each gives rise to
+a Hausdorff dimension `D = 1.75 ± 0.02`", with the authors' caveat that "the
+possibility of a larger systematic error due to the finite size of the
+systems considered cannot be excluded" (p. 1034). Table I adds `2` at
+`eta = 0`, `1.89 ± 0.01` at `0.5` and `1.68` at `2`. "About 1.7" is the
+experiment: a Lichtenberg figure, a surface leader discharge on a 2-mm glass
+plate in 0.3 MPa SF₆ with a 30 kV, 1 µs pulse (Fig. 1, p. 1033), "suggest[ing]
+a power-law behavior with `D ≈ 1.7`". The pass criterion and `D_DLA` are
+unchanged: the 1984 value is for samples of about 5000 points, so it says
+nothing at 1000 cells or below, and it prints no error split. frenkel's
+full-window `1.752 ± 0.010` (up to 1000 cells) and `D_inf = 1.740 ± 0.008`
+both lie within `1.75 ± 0.02`; the tension is with the off-lattice DLA
+asymptote, as section 3.3 says. No test reference changes.
 
 **Pass criterion** (issue #64): `|D - D_DLA| <= 2 sqrt(SE_D^2 + 0.002^2)`.
 
@@ -281,9 +293,11 @@ and L. M. Sander, Phys. Rev. A 35, 5233 (1987),
 doi:10.1103/PhysRevA.35.5233; S. Tolman and P. Meakin, Phys. Rev. A 40,
 428 (1989), doi:10.1103/PhysRevA.40.428; R. Evertsz, Phys. Rev. A 41, 1830
 (1990), doi:10.1103/PhysRevA.41.1830. Niemeyer, Pietronero and Wiesmann
-(1984) stays **[abstract]**. The lead that the original small-lattice DBM
-work put `D` "nearer 1.75" therefore stays **unverified**: no read source
-gives a lattice DBM or lattice DLA dimension at 1000 cells or below.
+(1984) is **[read]** (#702): its `1.75 ± 0.02` at `eta = 1` is for samples of
+about 5000 points, so the lead that the original lattice DBM work lies
+"nearer 1.75" is supported at that size, and still **no read source gives a
+lattice DBM or lattice DLA dimension at 1000 cells or below**. The lead
+therefore stays unverified at these sizes.
 
 **No matched reference exists, so outcome (a) of #188 is not available.**
 No read source gives a square-lattice value at these sizes with this
@@ -602,8 +616,10 @@ reachable contradicts it.
   DBM.
 - `dbm::run` weighs a candidate cell by its largest field to the grown set.
   A bond-based weighting (one weight per grown–free face) is another common
-  lattice form; whether the paper of Niemeyer et al. used it is unknown
-  here (**[abstract]**). The growth rule is #63's and is out of scope here.
+  lattice form, and it is the one Niemeyer et al. print: their Eq. (3)
+  normalises the potential difference over the bonds from the pattern to its
+  empty neighbours (**[read]**, #702). The growth rule is #63's and is out
+  of scope here.
   Section 3.1 shows that, on the ideal-conductor path, the largest-face
   rule equals the site-potential rule, and that testing the weight is
   deferred to #192.

@@ -19,7 +19,8 @@ own arithmetic on digitized points, not literature values.
 - **Magnitudes, SiO2:** β ≈ 0.9–1.4 at 1.2–2.2 nm, ≈ 2.0 at 3.5 nm,
   ≈ 2.7 at 5 nm (Wu et al., 140 °C, area-scaling method). Degraeve et al.'s
   series (as replotted by O'Connor) runs from β ≈ 1.1 at 2.2 nm to β ≈ 10 at
-  10.8 nm.
+  10.8 nm; the paper itself (read in #702) has no oxide thinner than 3.4 nm,
+  so its two thinnest points are not its data.
 - **Spread:** at the same thickness the sources differ by up to about 0.5 in
   β around 2–3 nm (Degraeve's replotted points sit below Wu's). The fitted
   slope dβ/dt_ox also differs between series: about 0.47 /nm (Wu, 1.2–5 nm)
@@ -29,7 +30,7 @@ own arithmetic on digitized points, not literature values.
   2.2–3.2 nm (Nicollian). O'Connor reports 1.5–2.4 at EOT ≈ 1.1–1.45 nm. The
   thickness here is EOT, not physical thickness.
 - **`a0` has no single literature value.** The reported values run from about
-  0.4 nm to about 3 nm, depending on the model it was fitted with: the
+  0.4 nm to about 3.5 nm, depending on the model it was fitted with: the
   statistic it was fitted to (N_BD, t_BD distribution, β, post-breakdown
   resistance), the neighbour rule, and the trap-generation exponent `m`. The
   range and how each value was obtained are in the `a0` table below.
@@ -47,21 +48,25 @@ own arithmetic on digitized points, not literature values.
 | Stathis2002 | J. H. Stathis, "Reliability limits for the gate insulator in CMOS technology," *IBM J. Res. Dev.* 46(2/3), 265–286 (2002), doi:10.1147/rd.462.0265 | [read] | `web.archive.org/web/20041001014903/http://www.research.ibm.com:80/journal/rd/462/stathis.pdf` (the 2008 snapshot is truncated) |
 | Nicollian2007 | P. E. Nicollian, *Physics of Trap Generation and Electrical Breakdown in Ultra-thin SiO2 and SiON Gate Dielectric Materials*, PhD thesis, University of Twente (2007), doi:10.3990/1.9789036525633 | [read] | `ris.utwente.nl/ws/files/6040695/thesis_P_Nicollian.pdf` |
 | OConnor2005 | R. O'Connor, *Electrical and Chemical Characterisation of Ultrathin Transistor Gate Dielectric Layers*, PhD thesis, Dublin City University (2005). Samples mostly supplied by IMEC (thesis acknowledgements). | [read] | `doras.dcu.ie/18132/` (scanned thesis; the text layer is OCR) |
-| Degraeve1995 | R. Degraeve, G. Groeseneken, R. Bellens, M. Depas, H. E. Maes, "A consistent model for the thickness dependence of intrinsic breakdown in ultra-thin oxides," *IEDM Tech. Dig.* 1995, doi:10.1109/IEDM.1995.499353 | [secondhand] via OConnor2005 (Fig. 3.8) and Stathis2002 | not read (paywalled). Page numbers differ between citing works: 863–866 (OConnor2005), 866 (Stathis2002), 866–869 (Wu2002) |
+| Stathis1999 | J. H. Stathis, "Percolation models for gate oxide breakdown," *J. Appl. Phys.* 86, 5757–5766 (1999), doi:10.1063/1.371590 | [read] (#702) | Fleet paper library (`10.1063_1.371590.pdf`): text in full; its `a0` fits, not a β series |
+| Suñé2001 | J. Suñé, "New physics-based analytic approach to the thin-oxide breakdown statistics," *IEEE Electron Device Lett.* 22(6), 296–298 (2001), doi:10.1109/55.924847 | [read] (#702) | Fleet paper library (`10.1109_55.924847.pdf`): text in full, math read from page images; its `a0` fit, not a β series |
+| Degraeve1995 | R. Degraeve, G. Groeseneken, R. Bellens, M. Depas, H. E. Maes, "A consistent model for the thickness dependence of intrinsic breakdown in ultra-thin oxides," *IEDM Tech. Dig.* 1995, pp. 863–866, doi:10.1109/IEDM.1995.499353 | [read] (#702); the series below stays [secondhand] via OConnor2005 (Fig. 3.8) | Fleet paper library (`10.1109_IEDM.1995.499353.pdf`). Its Fig. 6 has no oxide thinner than 3.4 nm, so the 2.18 and 2.79 nm points of the replot are not its data; the page range 863–866 is the paper's own |
 | Alam2000 | M. A. Alam, B. E. Weir, P. J. Silverman, Y. Ma, D. Hwang, "The statistical distribution of percolation resistance as a probe into the mechanics of ultra-thin oxide breakdown," *IEDM Tech. Dig.* 2000, 529–532 | [secondhand] via Stathis2002 | not read |
 | Degraeve1999 | R. Degraeve, B. Kaczer, G. Groeseneken, "Degradation and breakdown in thin oxide layers: mechanisms, models and reliability prediction," *Microelectron. Reliab.* 39, 1445–1460 (1999) | [secondhand] via OConnor2005 (§4.4) | not read |
 | Nicollian2006 | P. E. Nicollian, A. T. Krishnan, C. A. Chancellor, R. B. Khamankar, "The traps that cause breakdown in deeply scaled SiON dielectrics," *IEDM Tech. Dig.* 2006, 743 | [secondhand] via Nicollian2007, which reprints its figures | not read |
 | Cheung2022 | K. P. Cheung, "On the 'intrinsic' breakdown of thick gate oxide," *J. Appl. Phys.* 132(14) (2022), doi:10.1063/5.0118081 | [read] | PMC9805315 (author manuscript). A simulation paper; only its literature statement is used, see "Gaps" |
 
 Reading-list papers from `docs/roadmap.md` that this note does **not** use as
-data, because no open full text was found: Degraeve 1998 (*IEEE TED* 45, 904),
-Stathis 1999 (*J. Appl. Phys.* 86, 5757), Suñé 2001 (*IEEE EDL* 22, 296) and
-Lombardo 2005 (*J. Appl. Phys.* 98, 121301). They stay **[unchecked]**. Their
-bibliographic records (title, authors, volume, first page) agree with the
-roadmap entries in OpenAlex. Note that Wu2002's reference 13 gives Stathis's
-percolation paper as "*J. Appl. Phys.* 86, 904–911 (1998)". That is a
-mis-citation in Wu2002. Stathis2002 gives 86, 5757–5766 (1999), as the roadmap
-does. The roadmap is not changed.
+a β series: Degraeve 1998 (*IEEE TED* 45, 904) and Lombardo 2005 (*J. Appl.
+Phys.* 98, 121301) stay **[unchecked]** here (Lombardo 2005 is [read] in
+`docs/literature/m5-compliance-trend.md`). Stathis 1999 (*J. Appl. Phys.* 86,
+5757) and Suñé 2001 (*IEEE EDL* 22, 296) were read in #702 (2026-12-06) and
+are used for their `a0` fits in the table below. The
+bibliographic records (title, authors, volume, first page) of all five agree
+with the roadmap entries in OpenAlex. Note that Wu2002's reference 13 gives
+Stathis's percolation paper as "*J. Appl. Phys.* 86, 904–911 (1998)". That is
+a mis-citation in Wu2002. The paper itself is 86, 5757–5766 (1999), as the
+roadmap and Stathis2002 give. The roadmap is not changed.
 
 ## β against thickness: the measured series
 
@@ -191,8 +196,15 @@ stated beyond the thesis's general methods.
 OConnor2005 replots "Data of Degraeve et al" (its ref. 8, Degraeve1995) with
 its own data. These points are **[secondhand]** and **digitized** from the
 same scanned page with the same uncertainty (±0.1 nm, ±0.15 in β). The stress
-conditions are not given in OConnor2005. They need Degraeve1995 itself, which
-was not read.
+conditions are not given in OConnor2005. Degraeve1995 itself was read in #702
+(2026-12-06): its slopes are of the charge to breakdown under constant-current
+stress at 0.1 A/cm², for oxides of 3.4 nm (β about 2.2) and thicker, and its
+Fig. 6 prints no slope-against-thickness formula. Its thinnest oxide is
+3.4 nm, so the two points of the replot below that (2.18 and 2.79 nm) are not
+this paper's data, and where the replot took them from is unknown; its six
+thicker points agree with a by-eye reading of Fig. 6 within ±0.3. The series
+therefore stays **[secondhand]**, and its conditions are known only for the
+six thicker points.
 
 | t_ox (nm) | β |
 |---|---|
@@ -226,9 +238,12 @@ cannot be used in another without refitting.
 | Value | How it was obtained | Source | Mark |
 |---|---|---|---|
 | ≈ 3 nm | Percolation-model fit to the measured critical defect density N_BD against t_ox (SILC, CV stretch-out, normalised; 5×10⁻⁴ cm², room temperature). It is fitted together with a probability f ≈ 10⁻³ that a percolation path triggers destructive breakdown. The plateau below 3 nm is read as t_ox < a0 (one defect bridges the oxide). Uncertainty: not stated ("a0 ≈ 3 nm"). | Stathis2002, p. 272 and Fig. 9 | [read] |
-| 1.6–1.8 nm | Fits "to the distribution of breakdown times" (Degraeve1995) "or resistances" (Alam2000). Which value comes from which fit is not separated in Stathis2002. | as reported by Stathis2002, p. 272 | Stathis2002 [read]; Degraeve1995, Alam2000 [secondhand] |
+| 1.6–1.8 nm | Fits "to the distribution of breakdown times" (Degraeve1995) "or resistances" (Alam2000). Which value comes from which fit is not separated in Stathis2002. | as reported by Stathis2002, p. 272 | Stathis2002 [read]; Degraeve1995 [read] (#702: its simulation has one sphere radius, `r = 0.45 nm`, the row below, and its text gives no size of 1.6 to 1.8 nm); Alam2000 [secondhand] |
 | 0.9 nm | "percolation distance … as predicted by the percolation model", used in a trap-counting argument for 1.5 nm SiON. OConnor2005 argues that three-trap paths would need about 0.6 nm instead. | as reported by OConnor2005 §4.4, citing Degraeve1999 | [secondhand] |
 | ≈ 0.4 nm (4 Å) | Cell-based relation `β = m·t_ox/a0` inverted point by point as `a0 = m·t_ox/β`, with the trap-generation power-law exponent m = 0.26 measured by the same author, applied to SiON β against EOT. a0 rises with thickness (2.3 Å at 9.9 Å EOT) and levels at about 4 Å above about 20 Å. Above 20 Å the plotted points (Nicollian and Wu series) lie between 3.5 and 4.6 Å (digitized). The thesis also explains the rise at thin EOT: breakdown there needs a mix of interface and bulk traps, so no single size can be extracted from the slope. | Nicollian2007 §4.8.4, Fig. 4.56 and text p. 158–159 | [read] |
+| `2.34 nm` at `α = 1` (`1.17 nm` at `α = 0.5`), with an interfacial thickness `t_int = 1.23 nm` | Column model (cubic cells in vertical columns; breakdown when one column is fully defective). `β = α t_ox/a0` (Eq. (9)) fitted as a straight line to the measured Weibull slopes of Wu, Stathis and Han 2000. Uncertainty: not stated. A breakdown path efficiency of `1/200` is used for the critical defect density of Fig. 3. The paper calls oxides about one defect thick "an open problem" (p. 298). | Suñé2001, Eq. (9), p. 297 and Fig. 2 caption | [read] (#702) |
+| `2.7 ± 0.3 nm`; `3.5 nm` | Percolation simulation: random occupation of a cubic lattice, breakdown by a cluster joining both faces. `2.7 ± 0.3 nm` is fitted to measured Weibull slopes (p. 5762). `3.5 nm` is fitted to the critical defect density over the whole thickness range once a percolation path is given a `1/2000` chance of causing breakdown (p. 5763); the plateau below 3 nm corresponds to 2000 defects in `5×10⁻⁴ cm²`. | Stathis1999, Sec. IV, pp. 5759–5763 | [read] (#702) |
+| `r = 0.45 nm` (sphere radius, so `2r = 0.9 nm`) | Spheres of one radius placed at random in a `30 nm × 30 nm × t_ox` box; breakdown when overlapping spheres connect the interfaces. One radius reproduces the measured slopes of the **charge** to breakdown under constant-current stress at 0.1 A/cm² (Fig. 6), for oxides of 3.4 nm and thicker. | Degraeve1995, p. 863 and Figs. 2, 6 | [read] (#702) |
 
 The spread is mostly in `m`. In the cell-based form, β/t_ox fixes only the
 ratio a0/m. Nicollian's m ≈ 0.26–0.3 is lower than the "0.5 to 1.0 values
@@ -237,10 +252,12 @@ large, the same β data give a0 twice as large. OConnor2005 (§4.4) quotes
 m = 0.5–0.7 for 1.5–2.5 nm SiO2. The ≈ 3 nm value is the outlier. It is fitted
 to N_BD, not to β, and comes with an efficiency factor f ≈ 10⁻³.
 
-**Sourced range for #7:** `a0` from about 0.4 nm to about 3 nm, with the model
+**Sourced range for #7:** `a0` from about 0.4 nm to about 3.5 nm, with the model
 of each value as in the table. For a cell-based percolation core that is
-compared with β(t_ox), the relevant values are the β-fitted ones
-(0.4–1.8 nm). There a0 must be set together with the defect-generation
+compared with β(t_ox), the relevant values are the β-fitted ones, now 0.4 to
+3.0 nm (0.4 nm comes with `m` = 0.26; 2.34 nm and 2.7 ± 0.3 nm come from the
+column model and from a percolation simulation, Suñé2001 and Stathis1999,
+without a trap-generation exponent in the fit). There a0 must be set together with the defect-generation
 exponent, or the comparison must be made at fixed `t_ox/a0` as the roadmap's
 done-when states.
 
@@ -290,12 +307,13 @@ them.
 ## Gaps
 
 - **Primary SiO2 tables.** No source read here tabulates β against t_ox.
-  Every series is digitized. The tabulated primaries (Degraeve1995,
-  Degraeve 1998, Stathis 1999) are paywalled and were not read. Their numbers
-  and conditions are therefore only secondhand or absent. Wu, Stathis and
-  Han 2000 was read in #683 and is cited here for sample sizes and the
-  `T_OX` method; no β-against-`t_ox` table is taken from it. Reading Degraeve1995 would upgrade the Degraeve series and give
-  its conditions.
+  Every series is digitized. Degraeve1995, Stathis 1999 and Suñé 2001 were
+  read in #702: the first plots its series (Fig. 6) for oxides of 3.4 nm and
+  thicker only, under constant-current stress, and the other two give `a0`
+  fits, not a series. Degraeve 1998 is paywalled and stays [unchecked], so
+  the part of the replotted Degraeve series below 3.4 nm has no read source.
+  Wu, Stathis and Han 2000 was read in #683 and is cited here for sample
+  sizes and the `T_OX` method; no β-against-`t_ox` table is taken from it.
 - **Thickness definition.** Wu2002 does not state how T_OX was measured.
   Nicollian uses EOT for SiON. OConnor2005 mixes nm (SiO2) and EOT (SiON).
   Physical against electrical thickness can differ by several Å at 1–2 nm.

@@ -38,14 +38,16 @@ recomputed here, and neither is area scaling.
 |---|---|---|---|---|
 | Equation | `TF ∝ exp(−γ E_ox)`, `γ = p_eff / kT` | `TF ∝ exp(G / E_ox)` | `T_BD ∝ V^(−n)` (Eq. (4)) | `λ ∝ J · V^m` (`ζ ∝ E_max^m`, `E_max = qV`) |
 | Drive read | field (`DriveKind::Field`) | field (`Field`) | voltage (`Voltage`) | voltage and current density (`VoltageAndCurrent`) |
-| Temperature dependence | Arrhenius in `ΔH₀` and `γ ∝ 1/T` (Eqs. (21), (27), Figs. 9, 10); not exercised (isothermal grid) | none modelled (paper's statement unread) | `n` at 140 °C, assumed Arrhenius `E_a`; not exercised | none; valid at 140 °C only |
+| Temperature dependence | Arrhenius in `ΔH₀` and `γ ∝ 1/T` (Eqs. (21), (27), Figs. 9, 10); not exercised (isothermal grid) | none modelled (the paper prints no temperature term for `t_BD`) | `n` at 140 °C, assumed Arrhenius `E_a`; not exercised | none; valid at 140 °C only |
 | Extrapolation assumption (note section 7) | `ln TF` linear in `E_ox` down to the use field | `ln TF` linear in `1/E_ox`, which needs Fowler–Nordheim conduction at the use field | `n` at the use voltage equals `n` at the stress voltage; Wu et al. find `n` independent of `V` and `t_ox` (1.2–5.0 nm) | `ζ ∝ E_max^38` holds down to the use voltage; data stop at 1.9 V; ballistic (`t_ox` < 3 nm) |
 | Source | McPherson and Mogul, J. Appl. Phys. 84, 1513 (1998), doi:10.1063/1.368217 | Chen, Holland and Hu, IEEE Trans. Electron Devices 32, 413 (1985), doi:10.1109/T-ED.1985.21957 | Wu et al., IBM J. Res. Dev. 46, 287 (2002), doi:10.1147/rd.462.0287; Wu and Suñé, Microelectron. Reliab. 45, 1809 (2005) | Suñé and Wu, Phys. Rev. Lett. 92, 087601 (2004), doi:10.1103/PhysRevLett.92.087601 |
-| Citation mark (note section 2) | [read] (#96); the [re-derived] form is the paper's Eqs. (24), (27) | [abstract] | Wu 2002 [read]; Wu and Suñé 2005 [read] (#683) | [read] |
-| Validity bounds | **read, not applied**: data compared in Figs. 9, 10 span 9–11 MV/cm, 298–398 K, no `t_ox` stated (`FIGS_9_10_VALIDITY`); here only the form's own limit `0 ≤ E ≤ ΔH₀ / p_eff` | **unread**: only the domain `E > 0`, `t_ox > 0` | **read**: V 1.9–6.0 V, T 30–200 °C, `t_ox` 1.2–5.0 nm | **read**: V 1.9–3.5 V, J 6e1–3e6 A/m², T 140 °C, `t_ox` 1.4–3 nm |
+| Citation mark (note section 2) | [read] (#96); the [re-derived] form is the paper's Eqs. (24), (27) | [read] (#702): one `t_BD` slope, for a 7.9 nm oxide, not entered | Wu 2002 [read]; Wu and Suñé 2005 [read] (#683) | [read] |
+| Validity bounds | **read, not applied**: data compared in Figs. 9, 10 span 9–11 MV/cm, 298–398 K, no `t_ox` stated (`FIGS_9_10_VALIDITY`); here only the form's own limit `0 ≤ E ≤ ΔH₀ / p_eff` | **read, no range to apply**: the paper gives one slope, for a 7.9 nm oxide; here only the domain `E > 0`, `t_ox > 0` | **read**: V 1.9–6.0 V, T 30–200 °C, `t_ox` 1.2–5.0 nm | **read**: V 1.9–3.5 V, J 6e1–3e6 A/m², T 140 °C, `t_ox` 1.4–3 nm |
 | Separable | yes | yes | yes | no (reads `J`) |
 
-The 1/E paper is still [abstract] (note section 2.2, #95). The E-model paper
+The 1/E paper is [read] (#702; note section 2.2): it gives one `t_BD` slope,
+for a 7.9 nm oxide, which is not entered, so no number in this report comes
+from it. The E-model paper
 was read in full for #96 (note section 2.1): its law is the form used here, so
 no number in this report changed. No computed number in this report comes from
 either paper. One paper value is quoted for scale only: the paper's effective dipole moment `a = 7.2 e·Å`
@@ -180,8 +182,8 @@ hydrogen-release current at 1.0 V (`J(1.0 V)` = 41 A/m² < 6e1 A/m², flagged
 `use J`), and the 4.5 V stress is above the hydrogen-release range at every
 use voltage (flagged `stress V`). The values are still printed as computed.
 Only 2.0 V and 2.5 V use voltages, from 3.0 V and 3.5 V stresses, are inside
-every read bound. The E model and 1/E are never flagged, because their
-bounds are unread (section 2).
+every read bound. The E model is never flagged because its read bounds are
+opt-in, and 1/E because its paper gives no bounds to apply (section 2).
 
 **What this means for the two read laws.** For the power law, the paper
 supports a constant `n` down to 1.9 V (Fig. 6); below that the table is an

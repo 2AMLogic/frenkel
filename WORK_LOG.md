@@ -10,6 +10,9 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ### 2026-12-06
 
+- **PR #714**: docs: record the readings of the seventeen held papers
+- **Issue #707** (closed): Share parameter validation across three M2 rate-law constructors
+- **Issue #704** (closed): Share the checked sample-index limit between the table and quantile runners
 - **PR #712**: docs: fix the charge exponent in the SqrtE g provenance identity
 - **PR #711**: feat: add inter-conductor dielectric presets, cap-interface check and low-field spread
 - **Issue #359** (closed): M2/M8: breakdown of the dielectric between neighbouring conductors — sqrt-E and impact-damage laws, low-permittivity presets, lateral gaps

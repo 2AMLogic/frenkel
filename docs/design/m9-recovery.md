@@ -83,8 +83,19 @@ is still captured at rate `c` while it decays in the off phase, an extra
   (the barrier rises from 0.2 eV by `p0(2) (2+ε_r)/3 E`), so B persists into the
   next on phase. Reading with |E| makes the off field equivalent to the on
   field: no recovery in the off time. For `c` = 1e13 /s the two agree to 1e-4.
-  The [abstract] direction of Rosenbaum, Liu and Hu 1993 and Nafría et al.
-  1996 is therefore not reproduced by this model; no parameter was tuned.
+  The direction of Rosenbaum, Liu and Hu 1993 and Nafría et al. 1996
+  ([read], #702; notes on #259) is therefore not reproduced by this model;
+  no parameter was tuned. As read, that direction belongs to oxides of
+  8.5 nm and thicker under Fowler–Nordheim stress, above a field-dependent
+  knee frequency: Rosenbaum et al. (8.5 and 11 nm) report bipolar `t_BD`
+  rising from 2–3 to 20–50 times its unipolar value (p. 2293), and Nafría
+  et al. one 13.5 nm oxide gaining about 10 times at 18 V above about 1 kHz
+  (pp. 2221–2223). For oxides below 6 nm, Nafría et al. cite Hwang and Lee
+  1992 for the opposite direction, bipolar stress being worse than positive
+  dc or unipolar stress (p. 2224). That is the sign this model shows, for
+  the oxides frenkel models; the cited paper is itself unread, and whether
+  the roadmap's clause (c) is reworded for thin oxides is an operator
+  decision.
   The paper does not discuss a reversed field, so both readings are
   `assumed`; the likely missing physics is a field-direction-dependent
   dipole, not in Eq. (11).

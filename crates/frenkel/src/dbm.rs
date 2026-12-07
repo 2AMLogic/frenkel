@@ -15,12 +15,14 @@
 //!   of the dielectric breakdown model of L. Niemeyer, L. Pietronero and
 //!   H. J. Wiesmann, "Fractal dimension of dielectric breakdown", Phys. Rev.
 //!   Lett. 52, 1033 (1984), doi:10.1103/PhysRevLett.52.1033. Citation mark
-//!   **\[abstract\]**: only the bibliographic record and abstract were seen
-//!   (the publisher's full text returned HTTP 401 in the session that wrote
-//!   this module; the DOI, volume and pages were checked against the Crossref
-//!   record; re-tried for #178, where the DOI resolved to the abstract page
-//!   only). The form above is therefore **\[unchecked\]** against the
-//!   paper's equations, and no number is taken from the paper. `eta = 0`
+//!   **\[read\]** (#702, 2026-12-06): its Eq. (3), p. 1034, weights each
+//!   bond from the grown pattern to an empty neighbour by the potential
+//!   difference to the power `eta`, normalised over all such bonds, and adds
+//!   one bond per step, with the potential from the discrete Laplace
+//!   equation of its Eqs. (4)–(5). The form above is the cell-centred
+//!   reading of that rule; the paper's simulated dimension (`1.75 ± 0.02` at
+//!   `eta = 1`) is not used here, and `dbm_validation` keeps its reference.
+//!   `eta = 0`
 //!   weights every candidate equally; a large `eta` concentrates the growth
 //!   on the highest-field candidate.
 //! - **Optional threshold.** With a threshold `E_c` set, a cell is a
@@ -143,9 +145,13 @@
 //!   `V_0 + F_s s` at every point of the grown structure (section II,
 //!   pp. 1770–1771) instead of solving a finite-conductivity channel, so
 //!   it does not say where a channel's equipotential sits relative to a
-//!   lattice cell. Niemeyer, Pietronero and Wiesmann (1984) stays
-//!   **\[abstract\]**; Pietronero and Wiesmann (1984) and the Kupershtokh
-//!   streamer-growth models stay **\[unchecked\]**.
+//!   lattice cell. Niemeyer, Pietronero and Wiesmann (1984) is now
+//!   **\[read\]** (#702) and does not settle it either: its Eq. (3) is a
+//!   bond weight between a lattice site of the pattern and an empty
+//!   neighbour, and its Eqs. (4)–(5) solve for the site potentials, so it
+//!   too works on lattice points and bonds, not on cell-centred volumes.
+//!   Pietronero and Wiesmann (1984) and the Kupershtokh streamer-growth
+//!   models stay **\[unchecked\]**.
 //! - **Decision of 2026-11-07 (issue #187): keep the conventions as they
 //!   are.** On the evidence available on that date no full text of a
 //!   candidate source could be read. Revisited 2026-12-03 after the

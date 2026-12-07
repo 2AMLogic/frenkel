@@ -18,7 +18,7 @@ using a number from it. **[textbook]** results are derived in section 3.
 | E. Miranda, D. Jiménez and J. Suñé, "Progressive breakdown dynamics and entropy production in ultrathin SiO2 gate oxides," *Appl. Phys. Lett.* 98, 253504 (2011) | [read] |
 | F. Palumbo, S. Lombardo and M. Eizenberg, "Physical mechanism of progressive breakdown in gate oxides," *J. Appl. Phys.* 115, 224101 (2014), doi 10.1063/1.4882116 | [read]. All 8 pages checked both against the open repository copy (CONICET Digital, hdl:11336/35508, #119) and against the publisher PDF (`10.1063_1.4882116.pdf`, #683): Eq. (3) (p. 224101-5, `dI_BD/dt = (q V / (k_B T)) (f1 / t_ox²) D I_BD`), Eq. (5) and Eq. (6) (p. 224101-6, `T = f2 V I_BD / (2 π t_ox κ) + T_amb` for `r_1 = t_ox / 2 ≪ r_2`), Table I (p. 224101-6: `κ` = `30, ~30, 1.1, 1.4 W/(m K)` and `T_melt` = `2300, 2100, 3000, 1900 K` for `Al2O3 (9 nm, +5..+6 V)`, `Si3N4 (9 nm, +4.2..+4.7 V)`, `HfO2 (10 nm, +3..+4 V)` on `1.1 × 10⁻⁴ cm²` `n`-InGaAs at `300 K` CVS, `dI_BD/dt` over `1 nA..10 µA`, and `SiO2` / `2 nm` `SiOxNy` baseline `2..4.5 V`, Fig. 4), and text fit ranges on p. 224101-6 (`f1 = 1`, `f2 = 0.5` or `0.25`, `D(1000 K) ~ 10⁻¹³ cm²/s`, `E_act = 0.3..0.7 eV`, invalid above `1000–2000 K` local melting). |
 | B. Linder, S. Lombardo, J. H. Stathis, A. Vayshenker and D. J. Frank, IRPS 2003 (growth and scaling of oxide conduction after breakdown) | [secondhand], as reported by Palumbo et al. 2014: `dI_BD/dt = I_BD / tau`, a strong voltage dependence at low voltage, and a thickness dependence of one decade per 0.3 nm. The title and venue were seen in a bibliographic record only. |
-| S. Lombardo, J. H. Stathis, B. P. Linder, K. L. Pey, F. Palumbo and G. Tung, "Dielectric breakdown mechanisms in gate oxides," *J. Appl. Phys.* 98, 121301 (2005), doi 10.1063/1.2147714 | [abstract]. It describes progressive breakdown as gradual growth of the spot and of the gate leakage below a threshold stress voltage. **Full text was not reachable.** Attempts that failed: the publisher page (HTTP 403 for the DOI redirect and for the PDF URL), ResearchGate (403), academia.edu (403), and the CNR-IMM institutional record (no file attached). Nothing is taken from this review beyond its abstract. |
+| S. Lombardo, J. H. Stathis, B. P. Linder, K. L. Pey, F. Palumbo and G. Tung, "Dielectric breakdown mechanisms in gate oxides," *J. Appl. Phys.* 98, 121301 (2005), doi 10.1063/1.2147714 | [read] (#702, 2026-12-06; text in full, 37 pages, from the fleet paper library; figure values not re-read). Degradation rate about 5 decades/V (3 to 5 reported) for 1.7 to 4 V on 1.0, 1.5 and 2.2 nm oxides, one decade per 0.3 nm of thinning (p. 121301-20); a 200 mV series drop slows the observed rate ten times (p. 121301-21); soft against hard is set by the exponential voltage and thickness dependences of the growth time (p. 121301-24); compliance-limited stress "can be used to halt progressive BD growth at any intermediate level" (p. 121301-25). It gives no quantitative law for the final resistance against compliance current. Before that its full text was not reachable (publisher page HTTP 403, ResearchGate 403, academia.edu 403, CNR-IMM record without a file). |
 | H. S. Carslaw and J. C. Jaeger, *Conduction of Heat in Solids*, 2nd ed. (Oxford, 1959) | [textbook] |
 | S. V. Patankar, *Numerical Heat Transfer and Fluid Flow* (Hemisphere, 1980): cell-centred finite volumes, harmonic-mean face conductivity, fully implicit time step (section 3, "Option C revisited") | [textbook] |
 
@@ -117,14 +117,14 @@ the first one, because it is what the model must still assume.
 
 ### 2.2 What each source says about each dependence
 
-| Dependence asked for | Suñé and Wu 2005 [read] | Miranda et al. 2011 [read] | Palumbo et al. 2014 [read] | Lombardo review 2005 |
+| Dependence asked for | Suñé and Wu 2005 [read] | Miranda et al. 2011 [read] | Palumbo et al. 2014 [read] | Lombardo review 2005 [read] |
 |---|---|---|---|---|
-| Growth rate against voltage | Residual time grows as voltage falls (qualitative) | Not given. `alpha` is a free constant | Strong, super-linear; through `V` in the prefactor, through `T(V I_BD)` and through the spot I-V (Eqs. (3), (4), (6)) | not read |
-| Against current | Failure is defined at a current threshold | Current rises with `G_BD`; the series element limits it | `dI_BD/dt` is proportional to `I_BD` and `T` rises with `I_BD` (positive feedback) | not read |
-| Against temperature | Higher temperature favours the progressive regime (qualitative) | Not given | Arrhenius through `D = D0 exp(-E_act / k_B T)`, `E_act` about 0.3 to 0.7 eV, order of magnitude only | not read |
-| Against thickness and conductivity | Not given | Not given | `1/t_ox^2` in Eq. (3), `1/(t_ox kappa)` in Eq. (6) | not read |
-| Role of the compliance current in the final spot resistance | Not given | Saturation current set by the circuit's final resistance (`I_inf = G_S V`) | Not studied. All stresses were without compliance. Reports a runaway above 1 to 10 uA | not read |
-| Heating role | Not quantified | `P_BD` is computed; its effect on growth is not modelled | Central. Lumped spherical conduction to a fixed-temperature far field | not read |
+| Growth rate against voltage | Residual time grows as voltage falls (qualitative) | Not given. `alpha` is a free constant | Strong, super-linear; through `V` in the prefactor, through `T(V I_BD)` and through the spot I-V (Eqs. (3), (4), (6)) | `D_R` "drops exponentially with stress voltage at about 5 decades/V" (3 to 5 reported), for `1.7` to `4 V` on `1.0`, `1.5` and `2.2 nm` oxides (p. 121301-20) |
+| Against current | Failure is defined at a current threshold | Current rises with `G_BD`; the series element limits it | `dI_BD/dt` is proportional to `I_BD` and `T` rises with `I_BD` (positive feedback) | No law stated: progressive growth of the spot and of the gate leakage below a threshold voltage (pp. 121301-18, 121301-24) |
+| Against temperature | Higher temperature favours the progressive regime (qualitative) | Not given | Arrhenius through `D = D0 exp(-E_act / k_B T)`, `E_act` about 0.3 to 0.7 eV, order of magnitude only | Progressive time `∝ exp(−θT)` with `θ` about `0.01 °C⁻¹`: one order of magnitude in `D_R` per `100 °C` (p. 121301-21) |
+| Against thickness and conductivity | Not given | Not given | `1/t_ox^2` in Eq. (3), `1/(t_ox kappa)` in Eq. (6) | One decade in `D_R` per `0.3 nm` of thinning (p. 121301-20); a `200 mV` series drop slows the observed rate ten times and `400 mV` one hundred times (p. 121301-21); nothing on film conductivity |
+| Role of the compliance current in the final spot resistance | Not given | Saturation current set by the circuit's final resistance (`I_inf = G_S V`) | Not studied. All stresses were without compliance. Reports a runaway above 1 to 10 uA | Compliance-limited stress "can be used to halt progressive BD growth at any intermediate level" (p. 121301-25); no resistance against the limit |
+| Heating role | Not quantified | `P_BD` is computed; its effect on growth is not modelled | Central. Lumped spherical conduction to a fixed-temperature far field | A damage ladder from epitaxial damage to gate melting and burn-out, set by the current during breakdown (Fig. 40, p. 121301-25); growth against temperature not quantified |
 
 Honest summary of what is established and what is not:
 
@@ -142,8 +142,9 @@ Honest summary of what is established and what is not:
 - **Not established:** the reliability of the fitted `E_act`, `D0` and `f2`
   (the authors say they are order of magnitude), and the `a` exponent that
   links `dI/dt` to `dA/dt`.
-- The Lombardo 2005 review could not be read, so nothing in this note rests on
-  it. Where it is the only candidate source for an item, the item is listed as
+- The Lombardo 2005 review is [read] (#702) and states its trends in words
+  only, so nothing in sections 3 and 4 rests on it. Where it is the only
+  candidate source for an item, the item is listed as
   open in section 10.
 
 ## 3. Thermal model decision
