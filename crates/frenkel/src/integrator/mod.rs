@@ -1409,18 +1409,32 @@ pub(crate) fn gauss_legendre() -> GaussLegendre {
     GaussLegendre::new(QUADRATURE_ORDER).expect("fixed order is valid")
 }
 
-/// Runs sample `sample` of the run `seed`.
-#[must_use]
-pub fn run_sample(problem: &Problem<'_>, seed: u64, sample: u32) -> SampleResult {
+/// The ordinary seeded call: sample `sample` of the run `seed`, its variates
+/// from the streams of `seed`, and neither diagnostic recording. The one
+/// invocation [`run_sample`], [`run`] and
+/// [`run_quantiles`](streaming::run_quantiles) share, so a sample integrates
+/// the same through each. `gl` is passed in so a batch builds its rule once.
+fn seeded_sample(
+    problem: &Problem<'_>,
+    gl: &GaussLegendre,
+    seed: u64,
+    sample: u32,
+) -> SampleResult {
     integrate_sample(
         problem,
-        &gauss_legendre(),
+        gl,
         seed,
         sample,
         |c| variate(seed, sample, c),
         None,
         None,
     )
+}
+
+/// Runs sample `sample` of the run `seed`.
+#[must_use]
+pub fn run_sample(problem: &Problem<'_>, seed: u64, sample: u32) -> SampleResult {
+    seeded_sample(problem, &gauss_legendre(), seed, sample)
 }
 
 /// Runs sample `sample` of the run `seed`, as [`run_sample`], and also
@@ -1489,10 +1503,8 @@ pub fn run(
 ) -> Result<Vec<SampleResult>, IntegratorError> {
     let gl = gauss_legendre();
     check_cumulative(problem, &gl)?;
-    run_samples(first, count, |s| {
-        integrate_sample(problem, &gl, seed, s, |c| variate(seed, s, c), None, None)
-    })
-    .map_err(|TooManySamples { first, count }| IntegratorError::TooManySamples { first, count })
+    run_samples(first, count, |s| seeded_sample(problem, &gl, seed, s))
+        .map_err(|TooManySamples { first, count }| IntegratorError::TooManySamples { first, count })
 }
 
 #[cfg(test)]
