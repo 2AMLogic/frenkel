@@ -47,6 +47,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1.2"
 # SHA-256 for the sweep driver's run ids and output hashes (docs/design/m6-cli.md,
-# "Sweep"). 0.10.9 is the version already in Cargo.lock through geode-fem;
-# MIT OR Apache-2.0.
-sha2 = "0.10.9"
+# "Sweep"). 0.11 is the line the pinned lindhard brings (above), so one
+# RustCrypto hash stack is built. The 0.10 entries in Cargo.lock come with
+# geode-fem's lockfile, for packages the Linux build never compiles: pinned
+# to 0.10.9, `frenkel-cli` was the only dependent of `sha2 0.10.9` there and
+# built a second stack behind it. MIT OR Apache-2.0.
+sha2 = "0.11"
