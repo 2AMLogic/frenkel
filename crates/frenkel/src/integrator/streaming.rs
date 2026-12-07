@@ -48,8 +48,7 @@
 use rayon::prelude::*;
 
 use super::{
-    check_cumulative, gauss_legendre, integrate_sample, variate, IntegratorError, Problem,
-    SampleResult,
+    check_cumulative, gauss_legendre, seeded_sample, IntegratorError, Problem, SampleResult,
 };
 use crate::kinetics::OutOfRange;
 use crate::rng::last_sample_index;
@@ -190,15 +189,7 @@ pub fn run_quantiles(
             for offset in shard_range(count, shards, j) {
                 let sample =
                     first + u32::try_from(offset).expect("checked: the last index fits u32");
-                let r = integrate_sample(
-                    problem,
-                    &gl,
-                    seed,
-                    sample,
-                    |c| variate(seed, sample, c),
-                    None,
-                    None,
-                );
+                let r = seeded_sample(problem, &gl, seed, sample);
                 part.fold(r)?;
             }
             Ok(part)
