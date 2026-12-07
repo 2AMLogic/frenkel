@@ -83,10 +83,18 @@ pub fn uniform(rng: &mut ParticleRng) -> f64 {
 }
 
 /// Uniform draw on the open interval `(0, 1)`: [`uniform`] shifted to the
-/// midpoint of its `2^-53` grid cell (`+ ε/4`, with `ε = 2^-52`), so the result
-/// is never 0 or 1 and is safe for an inverse transform. Consumes one word.
+/// midpoint of its `2^-53` grid cell (`+ ε/4`, with `ε = 2^-52`) and capped at
+/// `1 − ε/2`, the largest `f64` below one. The cap binds for the largest word
+/// only: `1 − 2^-53 + 2^-54` lies halfway between `1 − 2^-53` and `1` and
+/// rounds to `1`, so the shift alone would return one there. The result is
+/// never 0 or 1 and is safe for an inverse transform. Consumes one word.
 pub fn open_unit_uniform(rng: &mut ParticleRng) -> f64 {
-    uniform(rng) + f64::EPSILON / 4.0
+    open_unit(uniform(rng))
+}
+
+/// [`open_unit_uniform`] of the [`uniform`] value `u`.
+fn open_unit(u: f64) -> f64 {
+    (u + f64::EPSILON / 4.0).min(1.0 - f64::EPSILON / 2.0)
 }
 
 /// Largest `|z|` a [`standard_normal`] draw from two 53-bit uniforms can
@@ -166,7 +174,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::{
-        mix64, run_samples, standard_normal, stream, stream_index, uniform, TooManySamples, Z_MAX,
+        mix64, open_unit, open_unit_uniform, run_samples, standard_normal, stream, stream_index,
+        uniform, TooManySamples, Z_MAX,
     };
 
     #[test]
@@ -254,6 +263,45 @@ mod tests {
         for _ in 0..10_000 {
             let u = uniform(&mut rng);
             assert!((0.0..1.0).contains(&u));
+        }
+    }
+
+    /// The value [`uniform`] returns for one raw word: its top 53 bits, scaled
+    /// by `2^-53` (`lindhard::rng::uniform`).
+    fn uniform_of_word(word: u64) -> f64 {
+        (word >> 11) as f64 * (1.0 / (1u64 << 53) as f64)
+    }
+
+    #[test]
+    fn open_unit_is_open_at_the_extreme_words() {
+        for word in [0, u64::MAX] {
+            let p = open_unit(uniform_of_word(word));
+            assert!(0.0 < p && p < 1.0, "word {word}: p = {p}");
+        }
+    }
+
+    #[test]
+    fn open_unit_changes_only_the_largest_word() {
+        let cells = 1u64 << 53;
+        let other = (0..64)
+            .chain(cells - 64..cells - 1)
+            .chain((0..cells - 1).step_by(1 << 40));
+        for m in other {
+            let u = uniform_of_word(m << 11);
+            assert_eq!(open_unit(u), u + f64::EPSILON / 4.0, "cell {m}");
+        }
+        let largest = uniform_of_word(u64::MAX);
+        assert_eq!(largest + f64::EPSILON / 4.0, 1.0);
+        assert_eq!(open_unit(largest), 1.0 - f64::EPSILON / 2.0);
+    }
+
+    #[test]
+    fn open_unit_uniform_consumes_one_word() {
+        let (mut a, mut b) = (stream(7, 3, 5), stream(7, 3, 5));
+        for _ in 0..10_000 {
+            let p = open_unit_uniform(&mut a);
+            assert_eq!(p, open_unit(uniform(&mut b)));
+            assert!(0.0 < p && p < 1.0, "p = {p}");
         }
     }
 
