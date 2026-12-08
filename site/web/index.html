@@ -10,8 +10,14 @@
   <meta property="og:description" content="Pinch the dielectric gap to surf approaching voltage spikes at 12× RAZOR EDGE without triggering a 2,000 K percolation filament zap. Real Rust physics in WASM.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://frenkel.2amlogic.com/">
+  <meta property="og:image" content="https://frenkel.2amlogic.com/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <meta name="twitter:site" content="@2amlogicinc">
+  <meta name="twitter:image" content="https://frenkel.2amlogic.com/og.png">
+  <link rel="icon" type="image/webp" href="./brand/2am.webp">
+  <link rel="alternate icon" type="image/svg+xml" href="./favicon.svg">
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
@@ -19,23 +25,11 @@
     <!-- TOP INSTRUMENT HEADER -->
     <header class="topbar">
       <div class="brand-cluster">
-        <a class="owl-sign" href="https://2amlogic.com" target="_blank" rel="noopener" aria-label="2AM Logic">
-          <svg class="owl-svg" viewBox="0 0 64 64" aria-hidden="true">
-            <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-              <path class="tube-cyan" d="M11 20 L18 10 L25 18 Q32 15 39 18 L46 10 L53 20 L50 44 Q45 54 32 55 Q19 54 14 44 Z" stroke-width="2.8"/>
-              <path class="tube-orange" d="M17 27 Q23.5 20.5 30 27 Q23.5 35 17 27 Z M34 27 Q40.5 20.5 47 27 Q40.5 35 34 27 Z" stroke-width="2.2"/>
-              <path class="tube-orange" d="M29 34 L32 42 L35 34 Z" stroke-width="2.2"/>
-              <path class="tube-orange" d="M20 44 Q25 47 28.5 45 M44 44 Q39 47 35.5 45" stroke-width="1.9"/>
-            </g>
-            <g class="owl-eyes-on">
-              <circle cx="23.5" cy="27.8" r="3.1" fill="#ff4d4d"/>
-              <circle cx="40.5" cy="27.8" r="3.1" fill="#ff4d4d"/>
-            </g>
-            <g class="owl-eyes-off owl-blink">
-              <circle cx="23.5" cy="27.8" r="3.4" fill="#0b0e13"/>
-              <circle cx="40.5" cy="27.8" r="3.4" fill="#0b0e13"/>
-            </g>
-          </svg>
+        <a id="topbar-owl" class="owl-sign" href="https://2amlogic.com" target="_blank" rel="noopener" aria-label="2AM Logic" data-owl-state="idle">
+          <span class="owl-stack" aria-hidden="true">
+            <img src="./brand/owl-hero.webp" alt="" class="owl-layer owl-on">
+            <img src="./brand/owl-hero-blink.webp" alt="" class="owl-layer owl-off">
+          </span>
         </a>
         <div class="brand-titles">
           <div class="brand-row">
@@ -128,6 +122,12 @@
         <div class="scope-frame">
           <canvas id="game-canvas" width="1160" height="540" aria-label="Interactive Gate Oxide Pinch Game Oscilloscope"></canvas>
 
+          <!-- AMBIENT BENCH NEON-TUBE OWL SIGN (night-950 radial blend, AESTHETIC.md) -->
+          <div id="bench-owl" class="bench-owl-watermark" aria-hidden="true" data-owl-state="idle">
+            <img src="./brand/owl-hero.webp" alt="" class="owl-layer owl-on">
+            <img src="./brand/owl-hero-blink.webp" alt="" class="owl-layer owl-off">
+          </div>
+
           <!-- STAGE-UP BANNER (cuts in/out cleanly on level transition) -->
           <div id="stage-toast" class="stage-toast hidden" aria-live="polite"></div>
 
@@ -154,10 +154,20 @@
           <!-- ZAP / GAME OVER TELEMETRY CARD -->
           <div id="zap-overlay" class="scope-overlay hidden">
             <div class="overlay-card zap-card">
-              <div class="mk-breakdown-banner">DIELECTRIC BREAKDOWN</div>
-              <div class="zap-header">
-                <span class="zap-lamp">⚡ PERCOLATION FILAMENT ZAP</span>
-                <span id="zap-seed-tag" class="zap-seed">SEED 0x2A07</span>
+              <div class="zap-top-row">
+                <div class="zap-title-stack">
+                  <div class="mk-breakdown-banner">DIELECTRIC BREAKDOWN</div>
+                  <div class="zap-header">
+                    <span class="zap-lamp">⚡ PERCOLATION FILAMENT ZAP</span>
+                    <span id="zap-seed-tag" class="zap-seed">SEED 0x2A07</span>
+                  </div>
+                </div>
+                <div id="zap-owl" class="zap-owl-sign" aria-hidden="true" data-owl-state="zap-watch">
+                  <span class="owl-stack">
+                    <img src="./brand/owl-hero.webp" alt="" class="owl-layer owl-on">
+                    <img src="./brand/owl-hero-blink.webp" alt="" class="owl-layer owl-off">
+                  </span>
+                </div>
               </div>
               <div class="zap-score-row">
                 <div>
@@ -193,6 +203,21 @@
                 <button id="btn-new-seed-overlay" class="btn btn-ghost">🎲 NEW WAFER SEED</button>
                 <button id="btn-share-link-overlay" class="btn btn-cyan">⚡ COPY CHALLENGE LINK</button>
                 <button id="btn-share-png-overlay" class="btn btn-ghost">📷 SCORECARD PNG</button>
+              </div>
+              <div class="brand-bridge">
+                <a href="https://2amlogic.com" target="_blank" rel="noopener" class="bridge-sticker-link" aria-label="Claim a 2AM Logic neon-owl sticker">
+                  <img src="./brand/sticker.webp" alt="2AM Logic die-cut neon owl sticker" class="bridge-sticker">
+                </a>
+                <div class="bridge-body">
+                  <div class="bridge-copy">
+                    <strong>Built by 2AM Logic</strong> — one applied-physics PhD + a 24/7 AI agent fleet in San Francisco building open chip, board, and physics instruments.
+                  </div>
+                  <div class="bridge-links">
+                    <a href="https://2amlogic.com" target="_blank" rel="noopener" class="bridge-cta">Claim a mailed neon-owl sticker &amp; watch the live 24/7 fleet → <code>2amlogic.com</code></a>
+                    <span class="sep">·</span>
+                    <a href="https://x.com/2amlogicinc" target="_blank" rel="noopener" class="bridge-x">@2amlogicinc</a>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -425,6 +450,44 @@
               <a href="https://2amlogic.com" target="_blank" rel="noopener" class="btn btn-ghost">2AMLOGIC.COM</a>
             </div>
           </div>
+
+          <div class="brand-bridge about-bridge">
+            <a href="https://2amlogic.com" target="_blank" rel="noopener" class="bridge-sticker-link" aria-label="Claim a 2AM Logic neon-owl sticker">
+              <img src="./brand/sticker.webp" alt="2AM Logic die-cut neon owl sticker" class="bridge-sticker">
+            </a>
+            <div class="bridge-body">
+              <div class="bridge-copy">
+                <strong>Built by 2AM Logic</strong> — one applied-physics PhD + a 24/7 AI agent fleet in San Francisco building open chip, board, and physics instruments.
+              </div>
+              <div class="bridge-links">
+                <a href="https://2amlogic.com" target="_blank" rel="noopener" class="bridge-cta">Claim a mailed neon-owl sticker &amp; watch the live 24/7 fleet → <code>2amlogic.com</code></a>
+                <span class="sep">·</span>
+                <a href="https://x.com/2amlogicinc" target="_blank" rel="noopener" class="bridge-x">@2amlogicinc</a>
+              </div>
+            </div>
+          </div>
+
+          <div class="instrument-rack" aria-label="2AM Logic Sibling Open Instruments">
+            <div class="about-eyebrow">04 // SIBLING 2AM LOGIC INSTRUMENTS</div>
+            <div class="rack-grid">
+              <a href="https://lindhard.org" target="_blank" rel="noopener" class="rack-chip">
+                <code>lindhard.org</code>
+                <span>Ion Cascade WASM</span>
+              </a>
+              <a href="https://klayout-tools.org/#gallery" target="_blank" rel="noopener" class="rack-chip">
+                <code>klayout-tools.org</code>
+                <span>40+ Open-PDK Chips</span>
+              </a>
+              <a href="https://kicad-tools.org/#demos" target="_blank" rel="noopener" class="rack-chip">
+                <code>kicad-tools.org</code>
+                <span>3D Routed Boards</span>
+              </a>
+              <a href="https://fasterhenry.org" target="_blank" rel="noopener" class="rack-chip">
+                <code>fasterhenry.org</code>
+                <span>3D PEEC Inductance</span>
+              </a>
+            </div>
+          </div>
         </article>
 
         <!-- PHYSICS OF THE GAME COLUMN -->
@@ -483,15 +546,24 @@
 
     <!-- FOOTER -->
     <footer class="footer">
-      <div>
-        <strong>frenkel</strong> · Clean-room MIT Rust dielectric breakdown engine (<code>#![forbid(unsafe_code)]</code>) running client-side in WebAssembly (&lt; 250 KB).
+      <div class="footer-left">
+        <strong>frenkel</strong> · Clean-room MIT Rust dielectric breakdown engine (<code>#![forbid(unsafe_code)]</code>) in WebAssembly (&lt; 250 KB).
         <button id="btn-footer-about" class="footer-link-btn" type="button">Who was Yakov Frenkel? →</button>
       </div>
-      <div class="footer-right">
-        <a href="https://github.com/2AMLogic/frenkel" target="_blank" rel="noopener">github.com/2AMLogic/frenkel</a>
+      <nav class="footer-rack" aria-label="Sibling Instruments">
+        <span class="rack-prefix">RACK //</span>
+        <a href="https://lindhard.org" target="_blank" rel="noopener" title="Ion Cascade Monte Carlo in WASM">lindhard.org</a>
         <span>·</span>
-        <a href="https://2amlogic.com" target="_blank" rel="noopener">2AM Logic · San Francisco</a>
-      </div>
+        <a href="https://klayout-tools.org/#gallery" target="_blank" rel="noopener" title="40+ Open-PDK Chips">klayout-tools.org</a>
+        <span>·</span>
+        <a href="https://kicad-tools.org/#demos" target="_blank" rel="noopener" title="3D Routed Boards">kicad-tools.org</a>
+        <span>·</span>
+        <a href="https://fasterhenry.org" target="_blank" rel="noopener" title="3D PEEC Solver">fasterhenry.org</a>
+        <span>·</span>
+        <a href="https://github.com/2AMLogic/frenkel" target="_blank" rel="noopener">github</a>
+        <span>·</span>
+        <a href="https://2amlogic.com" target="_blank" rel="noopener" class="footer-brand-link">2amlogic.com</a>
+      </nav>
     </footer>
   </div>
 

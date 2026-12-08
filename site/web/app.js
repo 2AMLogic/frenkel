@@ -7,7 +7,7 @@ import init, {
   run_weibull_lab,
 } from "./pkg/frenkel_wasm.js";
 import { FrenkelAudioEngine } from "./audio.js";
-import { renderScorecardPng } from "./scorecard.js";
+import { preloadScorecardOwl, renderScorecardPng } from "./scorecard.js";
 
 const MONO = '"JetBrains Mono", "SF Mono", "Menlo", "Consolas", monospace';
 const MIN_TOX = 1.0;
@@ -37,6 +37,9 @@ const state = {
   prevStageTransitions: 0,
   zapTimestampMs: 0,
   zapOverlayTimer: null,
+  owlState: "idle",
+  owlRecoverTimer: null,
+  owlImage: null,
   keysHeld: { up: false, down: false },
 
   // Lab state
@@ -67,6 +70,9 @@ const el = {
   btnAboutLab: document.getElementById("btn-about-lab"),
   btnFooterAbout: document.getElementById("btn-footer-about"),
   btnAudio: document.getElementById("btn-audio-toggle"),
+  topbarOwl: document.getElementById("topbar-owl"),
+  benchOwl: document.getElementById("bench-owl"),
+  zapOwl: document.getElementById("zap-owl"),
 
   hudScore: document.getElementById("hud-score"),
   hudMult: document.getElementById("hud-mult"),
@@ -284,6 +290,14 @@ function updateLabSliderLabels() {
   el.valLabCpar.textContent = `${Math.round(Number(el.labCpar.value))} fF`;
 }
 
+function setOwlState(nextState) {
+  if (state.owlState === nextState) return;
+  state.owlState = nextState;
+  for (const node of [el.topbarOwl, el.benchOwl, el.zapOwl]) {
+    if (node) node.dataset.owlState = nextState;
+  }
+}
+
 // ============================================================================
 // GAME SESSION LIFECYCLE
 // ============================================================================
@@ -293,6 +307,11 @@ function resetGameSession(autoStart = false) {
     clearTimeout(state.zapOverlayTimer);
     state.zapOverlayTimer = null;
   }
+  if (state.owlRecoverTimer) {
+    clearTimeout(state.owlRecoverTimer);
+    state.owlRecoverTimer = null;
+  }
+  setOwlState("idle");
   if (state.session) {
     state.session.free();
     state.session = null;
@@ -1182,6 +1201,12 @@ function animationTick(nowMs) {
       if (nextSnap.broken_down) {
         state.running = false;
         state.zapTimestampMs = nowMs;
+        // Hard breaker cut on the physical bench neon owl for 180 ms, then sputter back on
+        setOwlState("cut");
+        if (state.owlRecoverTimer) clearTimeout(state.owlRecoverTimer);
+        state.owlRecoverTimer = setTimeout(() => {
+          setOwlState("zap-watch");
+        }, 180);
         audio.playBreakdownZap();
         populateZapOverlay(nextSnap);
         // Let the player witness the stepped neon lightning bolt snap for 420 ms before showing the scorecard overlay
@@ -1189,6 +1214,7 @@ function animationTick(nowMs) {
           el.zapOverlay.classList.remove("hidden");
         }, 420);
       } else {
+        setOwlState(nextSnap.danger_ratio >= 0.88 ? "sputter" : "idle");
         audio.updateTelemetry(nextSnap.danger_ratio, nextSnap.level_index);
         if (nextSnap.defect_count > state.prevDefects) {
           audio.playTrapTick(
@@ -1625,6 +1651,7 @@ async function exportScorecardPng() {
       weibullCanvas: el.weibullCanvas,
       specimenCanvas: el.specimenCanvas,
       wasmBytesRaw: state.wasmBytesRaw,
+      owlImage: state.owlImage,
     });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -1664,6 +1691,11 @@ function setMode(nextMode) {
   if (!isGame) {
     audio.stopMusic();
     state.running = false;
+    if (state.owlRecoverTimer) {
+      clearTimeout(state.owlRecoverTimer);
+      state.owlRecoverTimer = null;
+    }
+    setOwlState("idle");
   }
   if (isLab) {
     if (!state.labData) {
@@ -1777,6 +1809,9 @@ function wireUiEvents() {
 }
 
 async function bootstrap() {
+  preloadScorecardOwl().then((img) => {
+    state.owlImage = img;
+  });
   readHashState();
   syncControlsFromState();
   wireUiEvents();
