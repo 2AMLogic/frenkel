@@ -828,16 +828,32 @@ code {
   flex-wrap: wrap;
 }
 
-.zap-bridge-compact {
-  margin-top: 0 !important;
-  padding: 5px 9px !important;
-  flex: 1;
-  min-width: 240px;
+.zap-brand-minimal {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  color: var(--fog-400);
 }
 
-.zap-bridge-compact .bridge-sticker {
-  width: 36px;
-  height: 36px;
+.zap-brand-minimal a {
+  color: var(--fog-400);
+  text-decoration: none;
+}
+
+.zap-brand-minimal a:hover {
+  color: var(--neon-cyan);
+  text-decoration: underline;
+}
+
+.inline-cyan {
+  color: var(--neon-cyan);
+  text-decoration: none;
+}
+
+.inline-cyan:hover {
+  text-decoration: underline;
 }
 
 /* VERTICAL CALIPER FADER */

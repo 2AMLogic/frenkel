@@ -615,7 +615,7 @@ function drawGameCanvas(nowMs) {
   );
   if (yClose - yCrit > 18) {
     ctx.fillStyle = "#ffa028";
-    ctx.fillText("12× RAZOR EDGE ZONE — AIM WAVE PEAKS HERE", hwLeft + 10, Math.min(H - padBot - 6, yClose - 4));
+    ctx.fillText("12× EDGE", hwLeft + 10, Math.min(H - padBot - 6, yClose - 4));
   }
 
   // Stage transition gate markers scrolling down the highway
@@ -704,8 +704,8 @@ function drawGameCanvas(nowMs) {
   // Header titles for left vs right panes
   ctx.font = `700 10px ${MONO}`;
   ctx.fillStyle = "#8d97a5";
-  ctx.fillText("MOS GATE CAPACITOR // 3D VOXEL OXIDE (PINCH / DRAG)", 16, 20);
-  ctx.fillText("APPROACHING GATE WAVEFORM V(t) // 3.5s LOOKAHEAD", hwLeft + 10, 20);
+  ctx.fillText("GATE CAPACITOR // PINCH OR DRAG", 16, 20);
+  ctx.fillText("GATE VOLTAGE V(t) // 3.5s", hwLeft + 10, 20);
 
   // --------------------------------------------------------------------------
   // LEFT 39%: INTERACTIVE PINCHED CAPACITOR + 2.5D VOXEL PERCOLATION SLAB
@@ -1644,22 +1644,21 @@ async function copyChallengeLink() {
   if (state.mode === "game" && state.snap) {
     const s = state.snap;
     const score = Math.round(s.score).toLocaleString("en-US");
-    const kb = state.wasmBytesRaw ? `${Math.round(state.wasmBytesRaw / 1024)}KB ` : "";
     if (s.broken_down && s.zap) {
-      text = `Scored ${score} pts surfing ${s.formula} (${s.closest_cut_mv_cm.toFixed(1)} MV/cm @ ${s.closest_cut_t_ox_nm.toFixed(2)} nm closest cut) before a ${Math.round(s.zap.t_spot_k)} K percolation filament zapped my gate in frenkel (Rust → ${kb}WASM). Beat seed ${s.seed_hex}: ${url}`;
+      text = `${score} pts on ${s.formula} (${s.closest_cut_mv_cm.toFixed(1)} MV/cm @ ${s.closest_cut_t_ox_nm.toFixed(2)} nm, ${Math.round(s.zap.t_spot_k)} K breakdown) — seed ${s.seed_hex}: ${url}`;
     } else {
-      text = `Surfing ${s.formula} gate-oxide percolation (${score} pts, ${s.closest_cut_mv_cm.toFixed(1)} MV/cm closest cut) in frenkel (Rust → ${kb}WASM). Beat seed ${s.seed_hex}: ${url}`;
+      text = `${score} pts on ${s.formula} (${s.closest_cut_mv_cm.toFixed(1)} MV/cm @ ${s.closest_cut_t_ox_nm.toFixed(2)} nm) — seed ${s.seed_hex}: ${url}`;
     }
   } else if (state.labData) {
     const d = state.labData;
-    text = `Simulated N=${d.samples} ${d.t_ox_nm.toFixed(1)} nm ${d.formula} 3D ${d.mode} breakdowns (β̂ = ${d.beta.toFixed(2)} [${d.beta_bounds[0].toFixed(2)}–${d.beta_bounds[1].toFixed(2)}], T_spot = ${Math.round(d.zap.t_spot_k)} K) in frenkel (Rust → WASM). Seed ${d.seed_hex}: ${url}`;
+    text = `frenkel ${d.formula} ${d.t_ox_nm.toFixed(1)} nm (N=${d.samples}, β̂=${d.beta.toFixed(2)}) — seed ${d.seed_hex}: ${url}`;
   } else {
-    text = `Pinch a live 3D CMOS gate oxide close to percolation breakdown in frenkel (Rust → WASM): ${url}`;
+    text = `frenkel — ${url}`;
   }
 
   try {
     await navigator.clipboard.writeText(text);
-    showToast("⚡ Copied X challenge text + reproducible #seed URL!");
+    showToast("Copied link");
   } catch (_) {
     showToast(url);
   }
@@ -1690,7 +1689,7 @@ async function exportScorecardPng() {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
-    showToast("📷 Downloaded 2400×1350 (2× DPR) Scorecard PNG!");
+    showToast("Scorecard PNG downloaded");
   } catch (err) {
     showToast(`PNG export error: ${err.message || err}`);
   }

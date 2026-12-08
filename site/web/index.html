@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <meta name="theme-color" content="#0b0e13">
-  <title>FRENKEL // Oxide Percolation &amp; Pinch-the-Gate Lab — 2AM Logic</title>
-  <meta name="description" content="Pinch a live CMOS gate oxide to surf approaching voltage waveforms close to 3D percolation breakdown — powered by frenkel (clean-room Rust compiled to WebAssembly).">
-  <meta property="og:title" content="FRENKEL // Oxide Percolation &amp; Pinch-the-Gate Lab">
-  <meta property="og:description" content="Pinch the dielectric gap to surf approaching voltage spikes at 12× RAZOR EDGE without triggering a 2,000 K percolation filament zap. Real Rust physics in WASM.">
+  <title>frenkel — 2AM Logic</title>
+  <meta name="description" content="Pinch a live CMOS gate oxide close to 3D percolation breakdown. Real-time Rust dielectric-breakdown engine in WebAssembly.">
+  <meta property="og:title" content="frenkel — Oxide Percolation &amp; Breakdown">
+  <meta property="og:description" content="Pinch a live CMOS gate dielectric to surf approaching voltage spikes without triggering 3D percolation breakdown. Rust → WebAssembly.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://frenkel.2amlogic.com/">
   <meta property="og:image" content="https://frenkel.2amlogic.com/og.png">
@@ -36,29 +36,28 @@
             <a class="wordmark neon-orange" href="https://2amlogic.com" target="_blank" rel="noopener">2AM LOGIC</a>
             <span class="sep">//</span>
             <span class="instrument-id">frenkel</span>
-            <span class="tagline neon-cyan">NO LATENCY</span>
           </div>
-          <div class="instrument-sub">OXIDE PERCOLATION &amp; DIELECTRIC BREAKDOWN INSTRUMENT · MIT RUST → WASM</div>
+          <div class="instrument-sub">DIELECTRIC BREAKDOWN · RUST → WASM</div>
         </div>
       </div>
 
       <nav class="mode-tabs" role="tablist" aria-label="Simulator Modes">
         <button id="tab-game" class="mode-tab active" role="tab" aria-selected="true" data-mode="game">
-          <span class="tab-num">01</span> OXIDE PINCH GAME
+          <span class="tab-num">01</span> GAME
         </button>
         <button id="tab-lab" class="mode-tab" role="tab" aria-selected="false" data-mode="lab">
-          <span class="tab-num">02</span> WEIBULL TDDB LAB
+          <span class="tab-num">02</span> WEIBULL LAB
         </button>
         <button id="tab-about" class="mode-tab" role="tab" aria-selected="false" data-mode="about">
-          <span class="tab-num">03</span> ABOUT &amp; PHYSICS
+          <span class="tab-num">03</span> ABOUT
         </button>
       </nav>
 
       <div class="ext-links">
-        <button id="btn-audio-toggle" class="chip-link audio-btn" type="button" aria-pressed="false" title="Toggle synthwave soundtrack and breakdown announcer">
+        <button id="btn-audio-toggle" class="chip-link audio-btn" type="button" aria-pressed="false" title="Toggle audio">
           🔊 SOUND ON
         </button>
-        <a href="https://github.com/2AMLogic/frenkel" target="_blank" rel="noopener" class="chip-link">GITHUB // MIT</a>
+        <a href="https://github.com/2AMLogic/frenkel" target="_blank" rel="noopener" class="chip-link">GITHUB</a>
         <a href="https://2amlogic.com" target="_blank" rel="noopener" class="chip-link">2AMLOGIC.COM</a>
       </div>
     </header>
@@ -134,19 +133,18 @@
           <!-- ATTRACT / START CALLOUT -->
           <div id="start-overlay" class="scope-overlay">
             <div class="overlay-card">
-              <div class="overlay-eyebrow">MODE 01 // REAL-TIME 3D PERCOLATION SURVIVAL</div>
-              <h1 class="overlay-title">PINCH THE OXIDE. CUT IT CLOSE. DON’T GET ZAPPED.</h1>
+              <div class="overlay-eyebrow">3D OXIDE PERCOLATION</div>
+              <h1 class="overlay-title">PINCH THE OXIDE.</h1>
               <p class="overlay-copy">
-                An approaching gate-voltage waveform <code>V(t)</code> drives a live 3D <code>frenkel</code> voxel dielectric.
-                <strong>Pinch thinner</strong> in voltage troughs to spike capacitance <code>C<sub>ox</sub></code> and hit the
-                <span class="orange-inline">12× RAZOR EDGE</span> zone — <strong>spread wider</strong> before voltage crests bridge a spanning percolation filament.
+                Thin the dielectric gap to raise capacitance and ride the <span class="orange-inline">12× EDGE</span>.
+                Open up before an incoming voltage spike arcs across.
               </p>
               <div class="control-pills">
-                <span class="pill">📱 2-FINGER PINCH OR DRAG PLATES</span>
-                <span class="pill">💻 TRACKPAD PINCH · DRAG · WHEEL · ↑/↓</span>
+                <span class="pill">PINCH / DRAG</span>
+                <span class="pill">WHEEL / ↑↓</span>
               </div>
               <div class="overlay-actions">
-                <button id="btn-start-game" class="btn btn-primary">▶ DROP GATE BIAS (START)</button>
+                <button id="btn-start-game" class="btn btn-primary">▶ START</button>
               </div>
             </div>
           </div>
@@ -186,7 +184,7 @@
                   🎲 NEW SEED
                 </button>
               </div>
-              <div class="zap-replay-hint">PRESS <code>SPACE</code> · <code>ENTER</code> · <code>R</code> — OR TAP BACKDROP TO REPLAY</div>
+              <div class="zap-replay-hint"><code>SPACE</code> · <code>ENTER</code> · <code>R</code> · OR TAP OUTSIDE</div>
 
               <div class="zap-specs">
                 <div class="spec-item">
@@ -194,7 +192,7 @@
                   <span id="zap-closest" class="spec-v">13.8 MV/cm @ 1.30 nm</span>
                 </div>
                 <div class="spec-item">
-                  <span class="spec-k">SPOT TEMP T<sub>spot</sub></span>
+                  <span class="spec-k">SPOT T<sub>spot</sub></span>
                   <span id="zap-tspot" class="spec-v red-text">1,940 K</span>
                 </div>
                 <div class="spec-item">
@@ -202,30 +200,20 @@
                   <span id="zap-rbd" class="spec-v">1.82 kΩ</span>
                 </div>
                 <div class="spec-item">
-                  <span class="spec-k">SPANNING PATH</span>
+                  <span class="spec-k">FILAMENT</span>
                   <span id="zap-defects" class="spec-v">42 VOXELS</span>
                 </div>
               </div>
 
               <div class="zap-bottom-row">
                 <div class="zap-share-actions">
-                  <button id="btn-share-link-overlay" class="btn btn-small btn-cyan" type="button">⚡ SHARE LINK</button>
-                  <button id="btn-share-png-overlay" class="btn btn-small btn-ghost" type="button">📷 SCORECARD PNG</button>
+                  <button id="btn-share-link-overlay" class="btn btn-small btn-cyan" type="button">SHARE LINK</button>
+                  <button id="btn-share-png-overlay" class="btn btn-small btn-ghost" type="button">SCORECARD PNG</button>
                 </div>
-                <div class="brand-bridge zap-bridge-compact">
-                  <a href="https://2amlogic.com" target="_blank" rel="noopener" class="bridge-sticker-link" aria-label="Claim a 2AM Logic neon-owl sticker">
-                    <img src="./brand/sticker.webp" alt="2AM Logic die-cut neon owl sticker" class="bridge-sticker">
-                  </a>
-                  <div class="bridge-body">
-                    <div class="bridge-copy">
-                      <strong>2AM Logic</strong> · SF AI hardware fleet
-                    </div>
-                    <div class="bridge-links">
-                      <a href="https://2amlogic.com" target="_blank" rel="noopener" class="bridge-cta">Get a mailed owl sticker → <code>2amlogic.com</code></a>
-                      <span class="sep">·</span>
-                      <a href="https://x.com/2amlogicinc" target="_blank" rel="noopener" class="bridge-x">@2amlogicinc</a>
-                    </div>
-                  </div>
+                <div class="zap-brand-minimal">
+                  <a href="https://2amlogic.com" target="_blank" rel="noopener">2amlogic.com</a>
+                  <span class="sep">·</span>
+                  <a href="https://x.com/2amlogicinc" target="_blank" rel="noopener">@2amlogicinc</a>
                 </div>
               </div>
             </div>
@@ -243,10 +231,10 @@
         </aside>
       </section>
 
-      <!-- CONTROL DECK & VIRAL X.COM SHARE BAR -->
+      <!-- CONTROL DECK & SHARE BAR -->
       <section class="control-deck">
         <div class="deck-group">
-          <span class="deck-label">STARTING DIELECTRIC</span>
+          <span class="deck-label">DIELECTRIC</span>
           <div class="stage-selector" id="stage-buttons" role="group" aria-label="Starting Dielectric Level">
             <button class="stage-btn active" data-level="0">01 SiO₂ <span>κ=3.9</span></button>
             <button class="stage-btn" data-level="1">02 SiON <span>κ=5.2</span></button>
@@ -256,26 +244,26 @@
         </div>
 
         <div class="deck-group">
-          <span class="deck-label">PROGRESSION &amp; WAFER SEED</span>
+          <span class="deck-label">SEED</span>
           <div class="seed-controls">
             <label class="toggle-chip" title="Auto-advance through SiO2 → SiON → Al2O3 → HfO2/SiO2 every 18s">
               <input id="chk-auto-advance" type="checkbox" checked>
-              <span>AUTO-ADVANCE STAGES</span>
+              <span>AUTO-ADVANCE</span>
             </label>
             <div class="seed-box">
               <span>SEED</span>
               <input id="input-seed" type="text" value="0x2A07" maxlength="10" aria-label="Deterministic Wafer Seed">
             </div>
-            <button id="btn-random-seed" class="btn btn-small">🎲 NEW SEED</button>
-            <button id="btn-reset-run" class="btn btn-small">↻ RESTART</button>
+            <button id="btn-random-seed" class="btn btn-small">NEW SEED</button>
+            <button id="btn-reset-run" class="btn btn-small">RESTART</button>
           </div>
         </div>
 
         <div class="deck-group share-group">
-          <span class="deck-label">CHALLENGE &amp; EXPORT</span>
+          <span class="deck-label">SHARE</span>
           <div class="share-buttons">
-            <button id="btn-copy-link" class="btn btn-cyan">⚡ COPY CHALLENGE LINK</button>
-            <button id="btn-download-png" class="btn btn-orange-outline">📷 SCORECARD PNG</button>
+            <button id="btn-copy-link" class="btn btn-cyan">COPY LINK</button>
+            <button id="btn-download-png" class="btn btn-orange-outline">SCORECARD PNG</button>
           </div>
         </div>
       </section>
@@ -417,75 +405,57 @@
       <div class="about-layout">
         <!-- BIO + ENGINE COLUMN -->
         <article class="about-card">
-          <div class="about-eyebrow">01 // THE NAMESAKE · IOFFE INSTITUTE (LENINGRAD)</div>
+          <div class="about-eyebrow">01 // NAMESAKE · IOFFE INSTITUTE</div>
           <h2 class="about-title">Yakov Il’ich Frenkel <span class="about-dates">(1894–1952)</span></h2>
           <p class="about-lead">
-            Condensed-matter theorist who gave solid-state physics its foundational vocabulary for microscopic crystal disorder, excitons, and high-field pre-breakdown transport in insulators.
+            Condensed-matter physicist who named the crystal point defects, excitons, and high-field trap conduction that underpin dielectric breakdown.
           </p>
 
           <div class="about-milestones">
             <div class="milestone-row">
               <span class="ms-year">1926</span>
               <div>
-                <strong>Frenkel Defect</strong> — Proposed that thermal agitation in a crystal lattice dislodges atoms from regular sites into interstitial positions, creating vacancy–interstitial pairs and establishing point-defect kinetics in solids.
+                <strong>Frenkel Defect</strong> — Thermal lattice displacement creating a vacancy–interstitial pair, founding point-defect kinetics in solids.
               </div>
             </div>
             <div class="milestone-row">
               <span class="ms-year">1938</span>
               <div>
-                <strong>Poole–Frenkel Effect</strong> (<em>Phys. Rev.</em> 54, 647) — In <em>“On Pre-Breakdown Phenomena in Insulators and Electronic Semi-Conductors”</em>, derived how an electric field <code>E</code> tilts the Coulomb potential around a localized trap and lowers its ionization barrier by
-                <code class="formula-chip">ΔΦ_PF = √(q³ E / π ε₀ ε_r)</code>,
-                explaining exponential pre-breakdown leakage in dielectrics.
+                <strong>Poole–Frenkel Effect</strong> (<em>Phys. Rev.</em> 54, 647) — Electric-field lowering of a localized trap’s Coulomb barrier,
+                <code class="formula-chip">ΔΦ_PF = √(q³ E / π ε₀ ε_r)</code>, driving pre-breakdown dielectric leakage.
               </div>
             </div>
             <div class="milestone-row">
               <span class="ms-year">1931–39</span>
               <div>
-                <strong>Excitons, Dislocations &amp; Fission</strong> — Introduced the <strong>Frenkel exciton</strong> (bound electron–hole excitation, 1931), the <strong>Frenkel–Kontorova</strong> nonlinear lattice dislocation model (1938), and an early liquid-drop theory of nuclear fission (1939).
+                <strong>Excitons &amp; Dislocations</strong> — Bound electron–hole excitations (<strong>Frenkel exciton</strong>, 1931), the <strong>Frenkel–Kontorova</strong> dislocation model (1938), and liquid-drop nuclear fission (1939).
               </div>
             </div>
           </div>
 
           <div class="about-engine-box">
-            <div class="about-eyebrow">03 // ABOUT THE ENGINE · 2AMLogic/frenkel (MIT)</div>
+            <div class="about-eyebrow">03 // ENGINE · 2AMLogic/frenkel (MIT)</div>
             <p>
-              Every frame in this instrument runs the real <code>#![forbid(unsafe_code)]</code> Rust
-              <strong>frenkel</strong> dielectric-breakdown engine compiled to client-side WebAssembly (&lt; 250 KB, zero server compute) — built clean-room from published device-physics papers with explicit parameter provenance tracking (<code>time_calibrated: false</code> where literature rate prefactors are uncalibrated).
+              Runs the clean-room Rust <strong>frenkel</strong> engine (<code>#![forbid(unsafe_code)]</code>) client-side in WebAssembly (&lt; 250 KB), built from published device-physics models by <a href="https://2amlogic.com" target="_blank" rel="noopener" class="inline-cyan">2AM Logic</a>.
             </p>
             <div class="about-cta-row">
-              <button id="btn-about-play" class="btn btn-primary" type="button">← PLAY OXIDE PINCH GAME</button>
-              <button id="btn-about-lab" class="btn btn-cyan" type="button">OPEN WEIBULL LAB</button>
-              <a href="https://github.com/2AMLogic/frenkel" target="_blank" rel="noopener" class="btn btn-ghost">GITHUB // MIT</a>
+              <button id="btn-about-play" class="btn btn-primary" type="button">← PLAY</button>
+              <button id="btn-about-lab" class="btn btn-cyan" type="button">WEIBULL LAB</button>
+              <a href="https://github.com/2AMLogic/frenkel" target="_blank" rel="noopener" class="btn btn-ghost">GITHUB</a>
               <a href="https://2amlogic.com" target="_blank" rel="noopener" class="btn btn-ghost">2AMLOGIC.COM</a>
             </div>
           </div>
 
-          <div class="brand-bridge about-bridge">
-            <a href="https://2amlogic.com" target="_blank" rel="noopener" class="bridge-sticker-link" aria-label="Claim a 2AM Logic neon-owl sticker">
-              <img src="./brand/sticker.webp" alt="2AM Logic die-cut neon owl sticker" class="bridge-sticker">
-            </a>
-            <div class="bridge-body">
-              <div class="bridge-copy">
-                <strong>Built by 2AM Logic</strong> — one applied-physics PhD + a 24/7 AI agent fleet in San Francisco building open chip, board, and physics instruments.
-              </div>
-              <div class="bridge-links">
-                <a href="https://2amlogic.com" target="_blank" rel="noopener" class="bridge-cta">Claim a mailed neon-owl sticker &amp; watch the live 24/7 fleet → <code>2amlogic.com</code></a>
-                <span class="sep">·</span>
-                <a href="https://x.com/2amlogicinc" target="_blank" rel="noopener" class="bridge-x">@2amlogicinc</a>
-              </div>
-            </div>
-          </div>
-
-          <div class="instrument-rack" aria-label="2AM Logic Sibling Open Instruments">
-            <div class="about-eyebrow">04 // SIBLING 2AM LOGIC INSTRUMENTS</div>
+          <div class="instrument-rack" aria-label="2AM Logic Instruments">
+            <div class="about-eyebrow">04 // MORE INSTRUMENTS</div>
             <div class="rack-grid">
               <a href="https://lindhard.org" target="_blank" rel="noopener" class="rack-chip">
                 <code>lindhard.org</code>
-                <span>Ion Cascade WASM</span>
+                <span>Ion Transport WASM</span>
               </a>
               <a href="https://klayout-tools.org/#gallery" target="_blank" rel="noopener" class="rack-chip">
                 <code>klayout-tools.org</code>
-                <span>40+ Open-PDK Chips</span>
+                <span>Open-PDK IC Layout</span>
               </a>
               <a href="https://kicad-tools.org/#demos" target="_blank" rel="noopener" class="rack-chip">
                 <code>kicad-tools.org</code>
@@ -501,48 +471,47 @@
 
         <!-- PHYSICS OF THE GAME COLUMN -->
         <article class="about-card">
-          <div class="about-eyebrow">02 // DEVICE PHYSICS · WHY CMOS GATE OXIDES BREAK DOWN</div>
-          <h2 class="about-title">From Nanometer Scaling to 2,000 K Percolation Filaments</h2>
+          <div class="about-eyebrow">02 // DEVICE PHYSICS</div>
+          <h2 class="about-title">Gate Oxide Scaling &amp; Percolation</h2>
 
           <div class="physics-cards">
             <div class="phys-item">
               <div class="phys-head">
                 <span class="phys-tag">C_ox = ε₀ κ / t_ox</span>
-                <strong>Why Designers Pinch the Gap</strong>
+                <strong>Why Pinch the Gap</strong>
               </div>
               <p>
-                Putting just <code>1.5 V</code> across a <code>1.5 nm</code> transistor gate oxide creates a
-                <strong>10 MV/cm (1 V/nm)</strong> electric field — more than <code>300×</code> the breakdown strength of air. Engineers push thickness down because thinner dielectric raises gate capacitance, strengthens channel control, and speeds switching.
+                <code>1.5 V</code> across a <code>1.5 nm</code> gate oxide produces <strong>10 MV/cm</strong> — over <code>300×</code> air’s breakdown strength. Thinner oxide raises gate capacitance and drive current, right up to the breakdown limit.
               </p>
             </div>
 
             <div class="phys-item">
               <div class="phys-head">
-                <span class="phys-tag">3D TDDB PERCOLATION</span>
-                <strong>Stochastic Trap Nucleation &amp; Weibull Slope β</strong>
+                <span class="phys-tag">3D PERCOLATION</span>
+                <strong>Stochastic Traps &amp; Weibull Slope β</strong>
               </div>
               <p>
-                Insulators don’t fail at a single deterministic voltage. High fields break <code>Si–O</code>, <code>Si–H</code>, and <code>Hf–O</code> bonds stochastically over time, nucleating 3D oxygen-vacancy traps. Breakdown triggers the instant random traps link into a continuous <strong>3D percolation path</strong> bridging gate to channel (Degraeve / Suñé model) — which is why thinner oxides need fewer stacked defects and show shallower Weibull slopes (<code>β</code>).
+                High fields nucleate 3D oxygen-vacancy traps stochastically over time. Breakdown fires when random traps bridge gate to channel (Degraeve / Suñé); thinner films require fewer stacked defects, yielding shallower Weibull slopes (<code>β</code>).
               </p>
             </div>
 
             <div class="phys-item">
               <div class="phys-head">
                 <span class="phys-tag">D = ε₁ E₁ = ε₂ E₂</span>
-                <strong>The High-κ Bilayer Twist (HfO₂ / SiO₂)</strong>
+                <strong>High-κ Bilayer (HfO₂ / SiO₂)</strong>
               </div>
               <p>
-                High-permittivity <code>HfO₂</code> (<code>κ ≈ 22</code> vs. <code>3.9</code> for <code>SiO₂</code>) delivers high capacitance without a paper-thin film, <strong>but</strong> Gauss’s law concentrates electric field <code>5.6×</code> harder inside the thin interfacial <code>SiO₂</code> layer while <code>HfO₂</code>’s narrower bandgap (<code>5.7 eV</code> vs. <code>9.0 eV</code>) accelerates bulk trap generation.
+                <code>HfO₂</code> (<code>κ ≈ 22</code>) boosts capacitance at thicker physical dimension, but Gauss’s law concentrates field <code>5.6×</code> into the interfacial <code>SiO₂</code> layer while <code>HfO₂</code>’s narrower bandgap (<code>5.7 eV</code>) accelerates bulk traps.
               </p>
             </div>
 
             <div class="phys-item">
               <div class="phys-head">
                 <span class="phys-tag">½ C V² → T_spot</span>
-                <strong>The Zap &amp; Electro-Thermal Runaway</strong>
+                <strong>Thermal Runaway</strong>
               </div>
               <p>
-                When the first nanoscale percolation bridge forms, local capacitance discharges stored <code>½ C V²</code> energy into a constriction a few nanometers wide, driving Carslaw–Jaeger Joule spot heating past <code>&gt; 1,500 K</code> in nanoseconds and fusing a permanent low-resistance filament — catastrophic gate failure in logic, or an intentional one-time-programmable CMOS antifuse when current compliance clamps it in time.
+                Once the first percolation path bridges the gap, stored <code>½ C V²</code> energy discharges through a nanometer constriction, heating it past <code>1,500 K</code> in nanoseconds into a permanent conductive filament.
               </p>
             </div>
           </div>
@@ -556,18 +525,17 @@
     <!-- FOOTER -->
     <footer class="footer">
       <div class="footer-left">
-        <strong>frenkel</strong> · Clean-room MIT Rust dielectric breakdown engine (<code>#![forbid(unsafe_code)]</code>) in WebAssembly (&lt; 250 KB).
-        <button id="btn-footer-about" class="footer-link-btn" type="button">Who was Yakov Frenkel? →</button>
+        <strong>frenkel</strong> · MIT Rust → WASM
+        <button id="btn-footer-about" class="footer-link-btn" type="button">Yakov Frenkel &amp; physics →</button>
       </div>
       <nav class="footer-rack" aria-label="Sibling Instruments">
-        <span class="rack-prefix">RACK //</span>
-        <a href="https://lindhard.org" target="_blank" rel="noopener" title="Ion Cascade Monte Carlo in WASM">lindhard.org</a>
+        <a href="https://lindhard.org" target="_blank" rel="noopener">lindhard.org</a>
         <span>·</span>
-        <a href="https://klayout-tools.org/#gallery" target="_blank" rel="noopener" title="40+ Open-PDK Chips">klayout-tools.org</a>
+        <a href="https://klayout-tools.org/#gallery" target="_blank" rel="noopener">klayout-tools.org</a>
         <span>·</span>
-        <a href="https://kicad-tools.org/#demos" target="_blank" rel="noopener" title="3D Routed Boards">kicad-tools.org</a>
+        <a href="https://kicad-tools.org/#demos" target="_blank" rel="noopener">kicad-tools.org</a>
         <span>·</span>
-        <a href="https://fasterhenry.org" target="_blank" rel="noopener" title="3D PEEC Solver">fasterhenry.org</a>
+        <a href="https://fasterhenry.org" target="_blank" rel="noopener">fasterhenry.org</a>
         <span>·</span>
         <a href="https://github.com/2AMLogic/frenkel" target="_blank" rel="noopener">github</a>
         <span>·</span>
