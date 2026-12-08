@@ -58,22 +58,30 @@ code {
 .orange-inline { color: var(--neon-orange); font-family: var(--mono); font-weight: 700; }
 .red-text { color: var(--neon-red); }
 
-/* Neon Owl Sign — hard-step blink ("Neon cuts, it doesn't fade") */
-.tube-cyan {
-  stroke: var(--neon-cyan);
-  filter: drop-shadow(0 0 4px rgb(62 224 232 / 0.75));
+/* Canonical 2AM Logic Neon-Tube Owl Sign ("Neon cuts, it doesn't fade" — AESTHETIC.md) */
+.owl-stack {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
 }
-.tube-orange {
-  stroke: var(--neon-orange);
-  filter: drop-shadow(0 0 4px rgb(255 160 40 / 0.75));
+
+.owl-layer {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  user-select: none;
+  -webkit-user-drag: none;
 }
-.owl-eyes-on {
-  filter: drop-shadow(0 0 5px rgb(255 77 77 / 0.9));
-}
-.owl-eyes-off {
+
+.owl-off {
+  position: absolute;
+  inset: 0;
   opacity: 0;
 }
 
+/* 1. Idle / Safe: 1 blink per ~9s cycle, hard steps + single sputter (matches 2amlogic.com) */
 @keyframes owl-blink {
   0%, 89.9% { opacity: 0; }
   90%, 92.4% { opacity: 1; }
@@ -82,23 +90,121 @@ code {
   96.1%, 100% { opacity: 0; }
 }
 
-.owl-blink {
+/* 2. 12x RAZOR EDGE (>88% breakdown field): high-voltage bench sag sputter (hard steps only) */
+@keyframes owl-razor-sputter {
+  0%   { opacity: 0; }
+  16%  { opacity: 1; }
+  31%  { opacity: 0; }
+  58%  { opacity: 1; }
+  71%  { opacity: 0; }
+  84%  { opacity: 1; }
+  94%  { opacity: 0; }
+  100% { opacity: 0; }
+}
+
+@keyframes owl-tube-sag {
+  0%   { opacity: 1; }
+  16%  { opacity: 0.68; }
+  31%  { opacity: 1; }
+  58%  { opacity: 0.54; }
+  71%  { opacity: 0.96; }
+  84%  { opacity: 0.62; }
+  94%  { opacity: 1; }
+  100% { opacity: 1; }
+}
+
+[data-owl-state="idle"] .owl-off {
   animation: owl-blink 9s linear infinite;
 }
 
+[data-owl-state="sputter"] .owl-off {
+  animation: owl-razor-sputter 0.52s steps(1, end) infinite;
+}
+
+[data-owl-state="sputter"] .owl-on {
+  animation: owl-tube-sag 0.52s steps(1, end) infinite;
+}
+
+/* 3a. 0-180 ms on DIELECTRIC BREAKDOWN zap: hard breaker cut */
+[data-owl-state="cut"] .owl-on {
+  opacity: 0.14;
+  animation: none;
+}
+
+[data-owl-state="cut"] .owl-off {
+  opacity: 1;
+  animation: none;
+}
+
+/* 3b. >180 ms after zap: sputters back on with red eyes watching over Game Over */
+[data-owl-state="zap-watch"] .owl-on {
+  opacity: 1;
+  animation: neon-sputter-in 0.36s steps(1, end) 1;
+  filter: drop-shadow(0 0 10px rgb(255 77 77 / 0.35));
+}
+
+[data-owl-state="zap-watch"] .owl-off {
+  opacity: 0;
+  animation: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .owl-blink {
-    animation: none;
+  [data-owl-state] .owl-on,
+  [data-owl-state] .owl-off {
+    animation: none !important;
+    transition: none !important;
+  }
+  [data-owl-state] .owl-on {
+    opacity: 1 !important;
+  }
+  [data-owl-state] .owl-off {
+    opacity: 0 !important;
   }
 }
 
 .chassis {
+  position: relative;
+  isolation: isolate;
   max-width: 1360px;
   margin: 0 auto;
   padding: 12px 16px 20px;
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+
+.bench-owl-watermark {
+  position: absolute;
+  top: 24px;
+  right: 26px;
+  width: 248px;
+  aspect-ratio: 1682 / 1318;
+  opacity: 0.22;
+  mix-blend-mode: lighten;
+  pointer-events: none;
+  user-select: none;
+  z-index: 3;
+  -webkit-mask-image: radial-gradient(closest-side, black 65%, transparent 115%);
+  mask-image: radial-gradient(closest-side, black 65%, transparent 115%);
+}
+
+.bench-owl-watermark[data-owl-state="sputter"] {
+  opacity: 0.30;
+}
+
+.bench-owl-watermark[data-owl-state="cut"] {
+  opacity: 0.04;
+}
+
+.bench-owl-watermark[data-owl-state="zap-watch"] {
+  opacity: 0.28;
+}
+
+.topbar,
+.mode-panel,
+.footer {
+  position: relative;
+  z-index: 1;
 }
 
 /* TOPBAR */
@@ -109,7 +215,7 @@ code {
   gap: 14px;
   flex-wrap: wrap;
   padding: 10px 14px;
-  background: var(--night-800);
+  background: rgb(22 27 36 / 0.92);
   border: 1px solid var(--night-700);
   border-radius: 6px;
 }
@@ -124,17 +230,18 @@ code {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 42px;
+  width: 50px;
   height: 42px;
+  padding: 2px;
   background: var(--night-950);
   border: 1px solid var(--night-700);
   border-radius: 6px;
   flex-shrink: 0;
+  overflow: hidden;
 }
 
-.owl-svg {
-  width: 36px;
-  height: 36px;
+.owl-sign:hover {
+  border-color: var(--neon-orange-dim);
 }
 
 .brand-row {
@@ -450,8 +557,9 @@ code {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 18px;
-  background: rgb(11 14 19 / 0.72);
+  padding: 14px;
+  overflow-y: auto;
+  background: rgb(11 14 19 / 0.76);
   z-index: 8;
 }
 
@@ -460,18 +568,45 @@ code {
 }
 
 .overlay-card {
-  max-width: 580px;
+  max-width: 610px;
   width: 100%;
+  margin: auto;
   background: rgb(22 27 36 / 0.96);
   border: 1px solid var(--night-700);
   border-top: 2px solid var(--neon-orange);
   border-radius: 6px;
-  padding: 20px 22px;
-  box-shadow: 0 20px 55px rgb(0 0 0 / 0.75);
+  padding: 16px 20px;
+  box-shadow: 0 20px 55px rgb(0 0 0 / 0.78);
 }
 
 .zap-card {
   border-top-color: var(--neon-red);
+}
+
+.zap-top-row {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.zap-title-stack {
+  flex: 1;
+  min-width: 0;
+}
+
+.zap-owl-sign {
+  width: 78px;
+  height: 64px;
+  padding: 3px;
+  background: var(--night-950);
+  border: 1px solid rgb(255 77 77 / 0.45);
+  border-radius: 6px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 @keyframes neon-sputter-in {
@@ -485,13 +620,13 @@ code {
 
 .mk-breakdown-banner {
   font-family: var(--mono);
-  font-size: 1.38rem;
+  font-size: 1.24rem;
   font-weight: 900;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.16em;
   text-align: center;
   color: var(--neon-red);
-  padding: 8px 12px;
-  margin-bottom: 12px;
+  padding: 6px 10px;
+  margin-bottom: 8px;
   background: rgb(255 77 77 / 0.1);
   border: 1px solid var(--neon-red);
   border-radius: 4px;
@@ -1205,6 +1340,123 @@ code {
   color: var(--fog-200);
 }
 
+/* POST-ZAP 2AM LOGIC BRAND BRIDGE & SIBLING INSTRUMENT RACK */
+.brand-bridge {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: var(--night-950);
+  border: 1px solid var(--night-700);
+  border-left: 2px solid var(--neon-orange);
+  border-radius: 5px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.about-bridge {
+  margin-top: 14px;
+}
+
+.bridge-sticker-link {
+  flex-shrink: 0;
+  display: block;
+}
+
+.bridge-sticker {
+  width: 54px;
+  height: 54px;
+  object-fit: contain;
+  display: block;
+  transform: rotate(-6deg);
+  filter: drop-shadow(0 0 12px rgb(255 160 40 / 0.28));
+}
+
+.bridge-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.bridge-copy {
+  font-size: 0.77rem;
+  line-height: 1.42;
+  color: var(--fog-200);
+}
+
+.bridge-copy strong {
+  color: var(--neon-orange);
+}
+
+.bridge-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.74rem;
+}
+
+.bridge-cta {
+  color: var(--neon-cyan);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.bridge-cta:hover {
+  color: var(--neon-orange);
+  text-decoration: underline;
+}
+
+.bridge-x {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  color: var(--fog-400);
+  text-decoration: none;
+}
+
+.bridge-x:hover {
+  color: var(--neon-cyan);
+}
+
+.instrument-rack {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--night-700);
+}
+
+.rack-grid {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.rack-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  background: var(--night-950);
+  border: 1px solid var(--night-700);
+  border-radius: 4px;
+  text-decoration: none;
+}
+
+.rack-chip:hover {
+  border-color: var(--neon-cyan-dim);
+}
+
+.rack-chip code {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--neon-cyan);
+}
+
+.rack-chip span {
+  font-size: 0.71rem;
+  color: var(--fog-400);
+}
+
 .footer-link-btn {
   background: none;
   border: none;
@@ -1259,10 +1511,26 @@ code {
   color: var(--neon-cyan);
 }
 
-.footer-right {
+.footer-rack {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 7px;
   align-items: center;
+}
+
+.rack-prefix {
+  font-family: var(--mono);
+  font-size: 0.66rem;
+  letter-spacing: 0.1em;
+  color: var(--fog-400);
+}
+
+.footer-brand-link {
+  color: var(--neon-orange) !important;
+}
+
+.footer-brand-link:hover {
+  color: var(--neon-cyan) !important;
 }
 
 /* MOBILE / X IN-APP WEBVIEW RESPONSIVENESS */
@@ -1304,6 +1572,13 @@ code {
     height: 220px;
   }
   .zap-specs {
+    grid-template-columns: 1fr;
+  }
+  .bench-owl-watermark,
+  .zap-owl-sign {
+    display: none;
+  }
+  .rack-grid {
     grid-template-columns: 1fr;
   }
   .ext-links .chip-link:not(.audio-btn) {

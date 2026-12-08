@@ -4,7 +4,47 @@
 const MONO = '"JetBrains Mono", "SF Mono", "Menlo", "Consolas", monospace';
 const SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
-function drawNeonOwl(ctx, x, y, size) {
+let cachedOwlPromise = null;
+
+export function preloadScorecardOwl() {
+  if (cachedOwlPromise) return cachedOwlPromise;
+  cachedOwlPromise = new Promise((resolve) => {
+    if (typeof Image === "undefined") {
+      resolve(null);
+      return;
+    }
+    const img = new Image();
+    img.decoding = "async";
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = new URL("./brand/owl-hero.webp", import.meta.url).href;
+  });
+  return cachedOwlPromise;
+}
+
+function drawOwlBadge(ctx, owlImg, x, y, w, h) {
+  if (owlImg && owlImg.complete && owlImg.naturalWidth > 0) {
+    ctx.save();
+    ctx.fillStyle = "#0b0e13";
+    ctx.strokeStyle = "#232a36";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, 7);
+    ctx.fill();
+    ctx.stroke();
+    ctx.clip();
+
+    const scale = Math.min((w - 4) / owlImg.naturalWidth, (h - 4) / owlImg.naturalHeight);
+    const dw = owlImg.naturalWidth * scale;
+    const dh = owlImg.naturalHeight * scale;
+    ctx.drawImage(owlImg, x + (w - dw) * 0.5, y + (h - dh) * 0.5, dw, dh);
+    ctx.restore();
+    return;
+  }
+  drawNeonOwlFallback(ctx, x, y, Math.min(w, h));
+}
+
+function drawNeonOwlFallback(ctx, x, y, size) {
   ctx.save();
   ctx.translate(x, y);
   const s = size / 64;
@@ -84,7 +124,13 @@ export async function renderScorecardPng({
   weibullCanvas,
   specimenCanvas,
   wasmBytesRaw,
+  owlImage,
 }) {
+  const resolvedOwl =
+    owlImage && owlImage.complete && owlImage.naturalWidth > 0
+      ? owlImage
+      : await preloadScorecardOwl();
+
   const W = 1200;
   const H = 675;
   const DPR = 2;
@@ -125,25 +171,25 @@ export async function renderScorecardPng({
   ctx.lineWidth = 1;
   ctx.strokeRect(30, 30, W - 60, 66);
 
-  drawNeonOwl(ctx, 44, 41, 44);
+  drawOwlBadge(ctx, resolvedOwl, 42, 39, 56, 48);
 
   ctx.save();
   ctx.font = `800 20px ${SANS}`;
   ctx.fillStyle = "#ffa028";
   ctx.shadowColor = "rgba(255, 160, 40, 0.7)";
   ctx.shadowBlur = 14;
-  ctx.fillText("2AM LOGIC", 102, 58);
+  ctx.fillText("2AM LOGIC", 110, 58);
   ctx.restore();
 
   ctx.font = `700 20px ${MONO}`;
   ctx.fillStyle = "#232a36";
-  ctx.fillText("//", 224, 58);
+  ctx.fillText("//", 232, 58);
   ctx.fillStyle = "#ffffff";
-  ctx.fillText("frenkel", 256, 58);
+  ctx.fillText("frenkel", 264, 58);
 
   ctx.font = `600 11px ${MONO}`;
   ctx.fillStyle = "#3ee0e8";
-  ctx.fillText("NO LATENCY", 354, 57);
+  ctx.fillText("NO LATENCY", 362, 57);
 
   ctx.font = `500 11px ${MONO}`;
   ctx.fillStyle = "#8d97a5";
@@ -151,7 +197,7 @@ export async function renderScorecardPng({
     mode === "lab"
       ? "MODE 02 // 3D PERCOLATION & WEIBULL TDDB MONTE CARLO LAB"
       : "MODE 01 // PINCH-THE-GATE 3D OXIDE PERCOLATION SURVIVAL",
-    102,
+    110,
     80
   );
 
@@ -223,6 +269,20 @@ export async function renderScorecardPng({
   // Top accent bar on telemetry column
   ctx.fillStyle = mode === "game" && gameSnap?.broken_down ? "#ff4d4d" : "#ffa028";
   ctx.fillRect(rx, ry, rw, 3);
+
+  // Canonical neon-tube owl ambient bench watermark in top-right of telemetry column
+  if (resolvedOwl && resolvedOwl.complete && resolvedOwl.naturalWidth > 0) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(rx + 1, ry + 3, rw - 2, 102);
+    ctx.clip();
+    ctx.globalCompositeOperation = "lighten";
+    ctx.globalAlpha = 0.34;
+    const ow = 122;
+    const oh = ow * (resolvedOwl.naturalHeight / resolvedOwl.naturalWidth);
+    ctx.drawImage(resolvedOwl, rx + rw - ow - 8, ry + 6, ow, oh);
+    ctx.restore();
+  }
 
   let rows = [];
   if (mode === "game" && gameSnap) {
