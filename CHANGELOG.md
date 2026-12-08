@@ -7,6 +7,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Published manual at <https://frenkel.2amlogic.com/manual/> (`book/`): an
+  mdBook whose chapters `{{#include}}` the documents under `docs/` (user
+  guide, architecture, every design note, Weibull statistics, validation and
+  data provenance) instead of copying them, with the rustdoc pages of the
+  workspace under `manual/api/`; a `MANUAL` link in the header, the About
+  panel and the footer of the browser game; and an internal-link check of the
+  built site in CI (`scripts/check-site-links.py`).
 - WebAssembly front end (`crates/frenkel-wasm`, `#![forbid(unsafe_code)]`,
   `< 250 KB` `.wasm`), optional `fieldmap` and `parallel` Cargo features on
   `crates/frenkel` (both enabled by default for full backwards compatibility),

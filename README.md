@@ -17,7 +17,8 @@ the pinned toolchain, the three `frenkel-cli` subcommands (`run`, `sweep` and
 `validate`) with a runnable command each, a table of every input under
 [`examples/`](examples) with the milestone it demonstrates, and the Python
 bindings. There is no release artifact yet, so building from source is the only
-way to install.
+way to install. The same guide, the design notes and the validation record are
+published as a manual at <https://frenkel.2amlogic.com/manual/>.
 
 ## Scope
 

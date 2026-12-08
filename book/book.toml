@@ -1,0 +1,22 @@
+[book]
+title = "frenkel"
+description = "Physics manual and user guide for frenkel, a clean-room Rust engine for simulating dielectric breakdown"
+authors = ["The frenkel contributors"]
+language = "en"
+src = "src"
+
+[build]
+# A chapter named in SUMMARY.md without a file stops the build; mdBook would
+# otherwise write an empty page for it.
+create-missing = false
+
+[preprocessor.resolve-links]
+# Expands the {{#include}} stubs with each included file's relative links
+# made valid for the published site (book/resolve-links.py).
+before = ["links"]
+command = "python3 resolve-links.py"
+
+[output.html]
+additional-css = ["theme/frenkel.css"]
+git-repository-url = "https://github.com/2AMLogic/frenkel"
+site-url = "/manual/"

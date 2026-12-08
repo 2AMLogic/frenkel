@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# Build the public frenkel browser physics web toy into site/dist, run the
-# headless Node WASM parity tests, and optionally deploy to Cloudflare Pages.
+# Build the public frenkel site into site/dist: the browser physics web toy at
+# the root, the manual under manual/ (the mdBook in book/, with the rustdoc
+# pages of the workspace at manual/api/), and run the headless Node WASM
+# parity tests. Optionally deploy to Cloudflare Pages.
 #
 #   scripts/deploy-site.sh --build-only    build and test only (CI / pre-deploy)
 #   scripts/deploy-site.sh --no-deploy     alias for --build-only
 #   scripts/deploy-site.sh                 build, test, and deploy to CF Pages
 #   scripts/deploy-site.sh --publish-only  deploy an existing site/dist
+#
+# The build needs mdbook and python3 on PATH. A missing one is an error, not a
+# site without its manual (book/README.md).
 #
 # Credentials come from CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the
 # environment, or from FRENKEL_CF_ENV_FILE (defaulting to
@@ -24,7 +29,7 @@ for arg in "$@"; do
     --build-only|--no-deploy) mode="build" ;;
     --publish-only) mode="publish" ;;
     -h|--help)
-      sed -n '2,14p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+      sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *)
@@ -34,9 +39,25 @@ for arg in "$@"; do
   esac
 done
 
+need() {
+  command -v "$1" >/dev/null 2>&1 || { echo "error: $1 is not on PATH; $2" >&2; exit 1; }
+}
+
+build_manual() {
+  mdbook build "$root/book" --dest-dir "$dist/manual"
+  cargo doc --workspace --no-deps --locked
+  local target_dir
+  target_dir="$(cargo metadata --format-version 1 --no-deps |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
+  mkdir -p "$dist/manual/api"
+  cp -R "$target_dir/doc/." "$dist/manual/api/"
+}
+
 build() {
   cd "$root"
   [ -f "$web/index.html" ] || { echo "error: missing $web/index.html" >&2; exit 1; }
+  need mdbook "it builds the manual in book/ (book/README.md)"
+  need python3 "book/resolve-links.py and scripts/check-site-links.py are python3"
 
   local tmp_node
   tmp_node="$(mktemp -d "${TMPDIR:-/tmp}/frenkel-wasm-node.XXXXXX")"
@@ -50,6 +71,7 @@ build() {
   cp -R "$web"/. "$dist/"
   "$root/crates/frenkel-wasm/build.sh" web "$dist/pkg"
   rm -f "$dist/pkg/.gitignore" "$dist/pkg/package.json"
+  build_manual
 
   local wasm="$dist/pkg/frenkel_wasm_bg.wasm"
   local raw gz
@@ -60,6 +82,7 @@ build() {
     echo "error: $wasm is ${raw} bytes (>= 256000 byte limit)" >&2
     exit 1
   fi
+  python3 "$root/scripts/check-site-links.py" "$dist"
   echo "site built cleanly in $dist"
 }
 

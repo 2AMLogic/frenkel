@@ -2,8 +2,9 @@ name: WASM
 
 # Builds the WebAssembly package of crates/frenkel-wasm, runs the headless Node
 # parity and physical-monotonicity tests, builds the static browser bundle via
-# scripts/deploy-site.sh --build-only, and enforces the < 250 KB raw .wasm
-# budget.
+# scripts/deploy-site.sh --build-only (the game at the root, the manual and the
+# rustdoc pages under manual/), so that its internal link check runs, and
+# enforces the < 250 KB raw .wasm budget.
 
 on:
   pull_request:
@@ -12,6 +13,14 @@ on:
       - "crates/frenkel-wasm/**"
       - "site/**"
       - "scripts/deploy-site.sh"
+      - "scripts/check-site-links.py"
+      # The manual: its sources, and the files outside it that its pages link to.
+      - "book/**"
+      - "docs/**"
+      - "examples/**"
+      - "CONTRIBUTING.md"
+      - "crates/frenkel-py/README.md"
+      - ".github/actions/install-mdbook/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - ".github/workflows/wasm.yml"
@@ -33,7 +42,9 @@ jobs:
   wasm:
     name: Build WASM, test under Node, and verify < 250 KB size
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The bundle build also runs `cargo doc --workspace` for manual/api/, which
+    # compiles the host dependencies the wasm build does not.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Install pinned toolchain and wasm32 target
@@ -50,6 +61,7 @@ jobs:
       - name: Install binaryen (wasm-opt)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends binaryen
       - uses: ./.github/actions/install-wasm-bindgen
+      - uses: ./.github/actions/install-mdbook
       - name: Check frenkel --no-default-features tests
         run: cargo test -p frenkel --no-default-features
       - name: Build Node WASM package
@@ -58,7 +70,7 @@ jobs:
         run: node --test crates/frenkel-wasm/tests/node/*.test.mjs
         env:
           FRENKEL_WASM_PKG: ${{ runner.temp }}/frenkel-wasm-node
-      - name: Build browser site bundle (--build-only)
+      - name: Build browser site bundle (--build-only) and check its internal links
         run: scripts/deploy-site.sh --build-only
       - name: Assert raw .wasm < 250 KB and report size
         run: |
