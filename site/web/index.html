@@ -1,0 +1,500 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#0b0e13">
+  <title>FRENKEL // Oxide Percolation &amp; Pinch-the-Gate Lab — 2AM Logic</title>
+  <meta name="description" content="Pinch a live CMOS gate oxide to surf approaching voltage waveforms close to 3D percolation breakdown — powered by frenkel (clean-room Rust compiled to WebAssembly).">
+  <meta property="og:title" content="FRENKEL // Oxide Percolation &amp; Pinch-the-Gate Lab">
+  <meta property="og:description" content="Pinch the dielectric gap to surf approaching voltage spikes at 12× RAZOR EDGE without triggering a 2,000 K percolation filament zap. Real Rust physics in WASM.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://frenkel.2amlogic.com/">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="chassis">
+    <!-- TOP INSTRUMENT HEADER -->
+    <header class="topbar">
+      <div class="brand-cluster">
+        <a class="owl-sign" href="https://2amlogic.com" target="_blank" rel="noopener" aria-label="2AM Logic">
+          <svg class="owl-svg" viewBox="0 0 64 64" aria-hidden="true">
+            <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+              <path class="tube-cyan" d="M11 20 L18 10 L25 18 Q32 15 39 18 L46 10 L53 20 L50 44 Q45 54 32 55 Q19 54 14 44 Z" stroke-width="2.8"/>
+              <path class="tube-orange" d="M17 27 Q23.5 20.5 30 27 Q23.5 35 17 27 Z M34 27 Q40.5 20.5 47 27 Q40.5 35 34 27 Z" stroke-width="2.2"/>
+              <path class="tube-orange" d="M29 34 L32 42 L35 34 Z" stroke-width="2.2"/>
+              <path class="tube-orange" d="M20 44 Q25 47 28.5 45 M44 44 Q39 47 35.5 45" stroke-width="1.9"/>
+            </g>
+            <g class="owl-eyes-on">
+              <circle cx="23.5" cy="27.8" r="3.1" fill="#ff4d4d"/>
+              <circle cx="40.5" cy="27.8" r="3.1" fill="#ff4d4d"/>
+            </g>
+            <g class="owl-eyes-off owl-blink">
+              <circle cx="23.5" cy="27.8" r="3.4" fill="#0b0e13"/>
+              <circle cx="40.5" cy="27.8" r="3.4" fill="#0b0e13"/>
+            </g>
+          </svg>
+        </a>
+        <div class="brand-titles">
+          <div class="brand-row">
+            <a class="wordmark neon-orange" href="https://2amlogic.com" target="_blank" rel="noopener">2AM LOGIC</a>
+            <span class="sep">//</span>
+            <span class="instrument-id">frenkel</span>
+            <span class="tagline neon-cyan">NO LATENCY</span>
+          </div>
+          <div class="instrument-sub">OXIDE PERCOLATION &amp; DIELECTRIC BREAKDOWN INSTRUMENT · MIT RUST → WASM</div>
+        </div>
+      </div>
+
+      <nav class="mode-tabs" role="tablist" aria-label="Simulator Modes">
+        <button id="tab-game" class="mode-tab active" role="tab" aria-selected="true" data-mode="game">
+          <span class="tab-num">01</span> OXIDE PINCH GAME
+        </button>
+        <button id="tab-lab" class="mode-tab" role="tab" aria-selected="false" data-mode="lab">
+          <span class="tab-num">02</span> WEIBULL TDDB LAB
+        </button>
+        <button id="tab-about" class="mode-tab" role="tab" aria-selected="false" data-mode="about">
+          <span class="tab-num">03</span> ABOUT &amp; PHYSICS
+        </button>
+      </nav>
+
+      <div class="ext-links">
+        <button id="btn-audio-toggle" class="chip-link audio-btn" type="button" aria-pressed="false" title="Toggle synthwave soundtrack and breakdown announcer">
+          🔊 SOUND ON
+        </button>
+        <a href="https://github.com/2AMLogic/frenkel" target="_blank" rel="noopener" class="chip-link">GITHUB // MIT</a>
+        <a href="https://2amlogic.com" target="_blank" rel="noopener" class="chip-link">2AMLOGIC.COM</a>
+      </div>
+    </header>
+
+    <!-- =================================================================== -->
+    <!-- MODE 01 // OXIDE PINCH GAME ("PINCH THE GATE, SURF THE WAVEFORM")   -->
+    <!-- =================================================================== -->
+    <main id="panel-game" class="mode-panel active" role="tabpanel" aria-labelledby="tab-game">
+      <!-- TELEMETRY HUD STRIP -->
+      <section class="hud-strip" aria-label="Live Oxide Telemetry">
+        <div class="hud-cell hud-score-cell">
+          <span class="hud-label">SCORE // CAPACITANCE × EDGE</span>
+          <div class="hud-value-row">
+            <span id="hud-score" class="hud-big neon-orange">0</span>
+            <span id="hud-mult" class="mult-badge zone-safe">1.0× SAFE</span>
+          </div>
+        </div>
+
+        <div class="hud-cell">
+          <span class="hud-label">DIELECTRIC STAGE</span>
+          <div class="hud-value-row">
+            <span id="hud-stage" class="hud-val cyan-text">LVL 01 // SiO₂</span>
+            <span id="hud-kappa" class="hud-sub">κ = 3.9</span>
+          </div>
+          <div class="stage-bar-track"><div id="hud-stage-bar" class="stage-bar-fill"></div></div>
+        </div>
+
+        <div class="hud-cell">
+          <span class="hud-label">OXIDE GAP t<sub>ox</sub> / EOT</span>
+          <div class="hud-value-row">
+            <span id="hud-tox" class="hud-val">3.40 nm</span>
+            <span id="hud-eot" class="hud-sub">EOT 3.40 nm</span>
+          </div>
+        </div>
+
+        <div class="hud-cell">
+          <span class="hud-label">PEAK FIELD E<sub>ox</sub></span>
+          <div class="hud-value-row">
+            <span id="hud-field" class="hud-val">4.8 MV/cm</span>
+            <span id="hud-traps" class="hud-sub">0 TRAPS</span>
+          </div>
+          <div class="danger-bar-track"><div id="hud-danger-bar" class="danger-bar-fill"></div></div>
+        </div>
+
+        <div class="hud-cell">
+          <span class="hud-label">C<sub>ox</sub> &amp; WKB J<sub>leak</sub></span>
+          <div class="hud-value-row">
+            <span id="hud-cox" class="hud-val">1.01 µF/cm²</span>
+            <span id="hud-leak" class="hud-sub">1.2e-9 A/cm²</span>
+          </div>
+        </div>
+
+        <div class="hud-cell hud-lamp-cell">
+          <span class="hud-label">GATE STATUS</span>
+          <div id="hud-fault-lamp" class="fault-lamp armed">READY // PINCH</div>
+        </div>
+      </section>
+
+      <!-- MAIN OSCILLOSCOPE + PINCH CAPACITOR STAGE -->
+      <section class="scope-deck">
+        <div class="scope-frame">
+          <canvas id="game-canvas" width="1160" height="540" aria-label="Interactive Gate Oxide Pinch Game Oscilloscope"></canvas>
+
+          <!-- STAGE-UP BANNER (cuts in/out cleanly on level transition) -->
+          <div id="stage-toast" class="stage-toast hidden" aria-live="polite"></div>
+
+          <!-- ATTRACT / START CALLOUT -->
+          <div id="start-overlay" class="scope-overlay">
+            <div class="overlay-card">
+              <div class="overlay-eyebrow">MODE 01 // REAL-TIME 3D PERCOLATION SURVIVAL</div>
+              <h1 class="overlay-title">PINCH THE OXIDE. CUT IT CLOSE. DON’T GET ZAPPED.</h1>
+              <p class="overlay-copy">
+                An approaching gate-voltage waveform <code>V(t)</code> drives a live 3D <code>frenkel</code> voxel dielectric.
+                <strong>Pinch thinner</strong> in voltage troughs to spike capacitance <code>C<sub>ox</sub></code> and hit the
+                <span class="orange-inline">12× RAZOR EDGE</span> zone — <strong>spread wider</strong> before voltage crests bridge a spanning percolation filament.
+              </p>
+              <div class="control-pills">
+                <span class="pill">📱 2-FINGER PINCH OR DRAG PLATES</span>
+                <span class="pill">💻 TRACKPAD PINCH · DRAG · WHEEL · ↑/↓</span>
+              </div>
+              <div class="overlay-actions">
+                <button id="btn-start-game" class="btn btn-primary">▶ DROP GATE BIAS (START)</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- ZAP / GAME OVER TELEMETRY CARD -->
+          <div id="zap-overlay" class="scope-overlay hidden">
+            <div class="overlay-card zap-card">
+              <div class="mk-breakdown-banner">DIELECTRIC BREAKDOWN</div>
+              <div class="zap-header">
+                <span class="zap-lamp">⚡ PERCOLATION FILAMENT ZAP</span>
+                <span id="zap-seed-tag" class="zap-seed">SEED 0x2A07</span>
+              </div>
+              <div class="zap-score-row">
+                <div>
+                  <div class="hud-label">FINAL SCORE</div>
+                  <div id="zap-score" class="zap-big-score neon-orange">0</div>
+                </div>
+                <div class="zap-stage-box">
+                  <div class="hud-label">DIELECTRIC REACHED</div>
+                  <div id="zap-stage" class="zap-stage-val">LVL 01 // SiO₂</div>
+                  <div id="zap-time" class="hud-sub">0.00 s SURVIVED</div>
+                </div>
+              </div>
+              <div class="zap-specs">
+                <div class="spec-item">
+                  <span class="spec-k">CLOSEST SURVIVED CUT</span>
+                  <span id="zap-closest" class="spec-v">13.8 MV/cm @ 1.30 nm</span>
+                </div>
+                <div class="spec-item">
+                  <span class="spec-k">LUMPED SPOT TEMP T<sub>spot</sub></span>
+                  <span id="zap-tspot" class="spec-v red-text">1,940 K</span>
+                </div>
+                <div class="spec-item">
+                  <span class="spec-k">POST-BD FILAMENT R<sub>BD</sub></span>
+                  <span id="zap-rbd" class="spec-v">1.82 kΩ</span>
+                </div>
+                <div class="spec-item">
+                  <span class="spec-k">SPANNING DEFECTS</span>
+                  <span id="zap-defects" class="spec-v">42 VOXELS</span>
+                </div>
+              </div>
+              <div class="overlay-actions">
+                <button id="btn-retry-game" class="btn btn-primary">↻ PLAY SAME SEED</button>
+                <button id="btn-new-seed-overlay" class="btn btn-ghost">🎲 NEW WAFER SEED</button>
+                <button id="btn-share-link-overlay" class="btn btn-cyan">⚡ COPY CHALLENGE LINK</button>
+                <button id="btn-share-png-overlay" class="btn btn-ghost">📷 SCORECARD PNG</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- VERTICAL TACTILE GAP CALIPER FADER (1-THUMB / MOUSE FALLBACK) -->
+        <aside class="caliper-rail" aria-label="Oxide Gap Thickness Fader">
+          <div class="caliper-top-label">8.0 nm<br><span>WIDE</span></div>
+          <div class="caliper-slider-wrap">
+            <input id="tox-fader" class="tox-fader" type="range" min="1.0" max="8.0" step="0.02" value="3.40" aria-label="Oxide thickness in nanometers">
+          </div>
+          <div id="caliper-readout" class="caliper-readout">3.40 nm</div>
+          <div class="caliper-bot-label">1.0 nm<br><span>PINCH</span></div>
+        </aside>
+      </section>
+
+      <!-- CONTROL DECK & VIRAL X.COM SHARE BAR -->
+      <section class="control-deck">
+        <div class="deck-group">
+          <span class="deck-label">STARTING DIELECTRIC</span>
+          <div class="stage-selector" id="stage-buttons" role="group" aria-label="Starting Dielectric Level">
+            <button class="stage-btn active" data-level="0">01 SiO₂ <span>κ=3.9</span></button>
+            <button class="stage-btn" data-level="1">02 SiON <span>κ=5.2</span></button>
+            <button class="stage-btn" data-level="2">03 Al₂O₃ <span>κ=9.0</span></button>
+            <button class="stage-btn" data-level="3">04 HfO₂/SiO₂ <span>22/3.9</span></button>
+          </div>
+        </div>
+
+        <div class="deck-group">
+          <span class="deck-label">PROGRESSION &amp; WAFER SEED</span>
+          <div class="seed-controls">
+            <label class="toggle-chip" title="Auto-advance through SiO2 → SiON → Al2O3 → HfO2/SiO2 every 18s">
+              <input id="chk-auto-advance" type="checkbox" checked>
+              <span>AUTO-ADVANCE STAGES</span>
+            </label>
+            <div class="seed-box">
+              <span>SEED</span>
+              <input id="input-seed" type="text" value="0x2A07" maxlength="10" aria-label="Deterministic Wafer Seed">
+            </div>
+            <button id="btn-random-seed" class="btn btn-small">🎲 NEW SEED</button>
+            <button id="btn-reset-run" class="btn btn-small">↻ RESTART</button>
+          </div>
+        </div>
+
+        <div class="deck-group share-group">
+          <span class="deck-label">CHALLENGE &amp; EXPORT</span>
+          <div class="share-buttons">
+            <button id="btn-copy-link" class="btn btn-cyan">⚡ COPY CHALLENGE LINK</button>
+            <button id="btn-download-png" class="btn btn-orange-outline">📷 SCORECARD PNG</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- =================================================================== -->
+    <!-- MODE 02 // WEIBULL & TDDB LAB (3D PERCOLATION / DBM EXPLORER)       -->
+    <!-- =================================================================== -->
+    <section id="panel-lab" class="mode-panel" role="tabpanel" aria-labelledby="tab-lab">
+      <div class="lab-grid">
+        <!-- LAB CONTROLS -->
+        <aside class="lab-controls">
+          <div class="lab-section-title">DIELECTRIC &amp; GROWTH SOLVER</div>
+          <div class="lab-field">
+            <label for="lab-dielectric">Dielectric Stack</label>
+            <select id="lab-dielectric">
+              <option value="sio2">SiO₂ — Thermal Gate Oxide (κ = 3.9)</option>
+              <option value="sion">SiON — Oxynitride (κ = 5.2)</option>
+              <option value="al2o3">Al₂O₃ — ALD Alumina (κ = 9.0)</option>
+              <option value="hfo2_sio2">HfO₂ / SiO₂ — High-κ Bilayer (κ = 22 / 3.9)</option>
+            </select>
+          </div>
+
+          <div class="lab-field">
+            <label for="lab-mode">3D Breakdown Physics</label>
+            <select id="lab-mode">
+              <option value="percolation">Uniform / Layered 3D Percolation</option>
+              <option value="dbm">3D Laplace Field-Enhanced (DBM Stencil)</option>
+            </select>
+          </div>
+
+          <div class="lab-field">
+            <div class="slider-head">
+              <label for="lab-tox">Oxide Thickness t<sub>ox</sub></label>
+              <span id="val-lab-tox" class="mono-val">3.0 nm</span>
+            </div>
+            <input id="lab-tox" type="range" min="1.0" max="6.0" step="0.5" value="3.0">
+          </div>
+
+          <div class="lab-field">
+            <div class="slider-head">
+              <label for="lab-voltage">Stress Voltage V<sub>stress</sub></label>
+              <span id="val-lab-voltage" class="mono-val">4.00 V</span>
+            </div>
+            <input id="lab-voltage" type="range" min="1.2" max="7.0" step="0.05" value="4.00">
+          </div>
+
+          <div class="lab-field">
+            <div class="slider-head">
+              <label for="lab-temp">Temperature T</label>
+              <span id="val-lab-temp" class="mono-val">360 K</span>
+            </div>
+            <input id="lab-temp" type="range" min="270" max="480" step="5" value="360">
+          </div>
+
+          <div class="lab-field">
+            <div class="slider-head">
+              <label for="lab-samples">Monte Carlo Samples N</label>
+              <span id="val-lab-samples" class="mono-val">48</span>
+            </div>
+            <input id="lab-samples" type="range" min="16" max="112" step="8" value="48">
+          </div>
+
+          <div class="lab-field">
+            <div class="slider-head">
+              <label for="lab-cpar">Parasitic Bitline C<sub>par</sub></label>
+              <span id="val-lab-cpar" class="mono-val">35 fF</span>
+            </div>
+            <input id="lab-cpar" type="range" min="5" max="250" step="5" value="35">
+          </div>
+
+          <div class="lab-actions">
+            <button id="btn-run-lab" class="btn btn-primary full-w">▶ RUN MONTE CARLO SWEEP</button>
+            <div class="lab-mini-btns">
+              <button id="btn-lab-seed" class="btn btn-small">🎲 NEW SEED</button>
+              <button id="btn-lab-copy" class="btn btn-cyan btn-small">⚡ COPY LINK</button>
+              <button id="btn-lab-png" class="btn btn-orange-outline btn-small">📷 PNG</button>
+            </div>
+          </div>
+        </aside>
+
+        <!-- LAB OSCILLOSCOPE WEIBULL PLOT + 3D SPECIMEN -->
+        <div class="lab-stage">
+          <div class="lab-kpis">
+            <div class="kpi-box">
+              <span class="hud-label">WEIBULL SLOPE β̂ (95% WILKS)</span>
+              <span id="lab-kpi-beta" class="kpi-val neon-orange">—</span>
+              <span id="lab-kpi-beta-ci" class="hud-sub">[— , —]</span>
+            </div>
+            <div class="kpi-box">
+              <span class="hud-label">CHARACTERISTIC SCALE η̂ (63.2%)</span>
+              <span id="lab-kpi-eta" class="kpi-val cyan-text">—</span>
+              <span id="lab-kpi-defects" class="hud-sub">MEAN DEFECTS: —</span>
+            </div>
+            <div class="kpi-box">
+              <span class="hud-label">STACK FIELD &amp; WKB J<sub>leak</sub></span>
+              <span id="lab-kpi-field" class="kpi-val">—</span>
+              <span id="lab-kpi-leak" class="hud-sub">—</span>
+            </div>
+            <div class="kpi-box">
+              <span class="hud-label">POST-BD SPOT T<sub>spot</sub> / R<sub>BD</sub></span>
+              <span id="lab-kpi-spot" class="kpi-val">—</span>
+              <span id="lab-kpi-rbd" class="hud-sub">—</span>
+            </div>
+          </div>
+
+          <div class="lab-canvases">
+            <div class="lab-canvas-card">
+              <div class="canvas-header">
+                <span>WEIBULL PROBABILITY PLOT // ln(−ln(1 − F)) vs log₁₀(t<sub>BD</sub>)</span>
+                <span id="lab-status" class="status-pill">READY</span>
+              </div>
+              <canvas id="weibull-canvas" width="640" height="390"></canvas>
+            </div>
+
+            <div class="lab-canvas-card">
+              <div class="canvas-header">
+                <span>3D SPECIMEN #0 // SPANNING BFS PERCOLATION PATH</span>
+                <span class="status-pill">DRAG TO ORBIT</span>
+              </div>
+              <canvas id="specimen-canvas" width="440" height="390"></canvas>
+            </div>
+          </div>
+
+          <div class="provenance-bar">
+            <span class="prov-tag">PROVENANCE // time_calibrated: false</span>
+            <span id="lab-prov-text">
+              Rate prefactor <code>lambda_ref</code> carries <code>Source::Assumed</code> where published TDDB acceleration papers omit uncalibrated raw <code>t_BD</code> tables; Weibull slope <code>β̂</code>, thickness scaling, and relative voltage/temperature acceleration are prefactor-invariant.
+            </span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- MODE 03 // ABOUT YAKOV FRENKEL & THE PHYSICS                        -->
+    <!-- =================================================================== -->
+    <section id="panel-about" class="mode-panel" role="tabpanel" aria-labelledby="tab-about">
+      <div class="about-layout">
+        <!-- BIO + ENGINE COLUMN -->
+        <article class="about-card">
+          <div class="about-eyebrow">01 // THE NAMESAKE · IOFFE INSTITUTE (LENINGRAD)</div>
+          <h2 class="about-title">Yakov Il’ich Frenkel <span class="about-dates">(1894–1952)</span></h2>
+          <p class="about-lead">
+            Condensed-matter theorist who gave solid-state physics its foundational vocabulary for microscopic crystal disorder, excitons, and high-field pre-breakdown transport in insulators.
+          </p>
+
+          <div class="about-milestones">
+            <div class="milestone-row">
+              <span class="ms-year">1926</span>
+              <div>
+                <strong>Frenkel Defect</strong> — Proposed that thermal agitation in a crystal lattice dislodges atoms from regular sites into interstitial positions, creating vacancy–interstitial pairs and establishing point-defect kinetics in solids.
+              </div>
+            </div>
+            <div class="milestone-row">
+              <span class="ms-year">1938</span>
+              <div>
+                <strong>Poole–Frenkel Effect</strong> (<em>Phys. Rev.</em> 54, 647) — In <em>“On Pre-Breakdown Phenomena in Insulators and Electronic Semi-Conductors”</em>, derived how an electric field <code>E</code> tilts the Coulomb potential around a localized trap and lowers its ionization barrier by
+                <code class="formula-chip">ΔΦ_PF = √(q³ E / π ε₀ ε_r)</code>,
+                explaining exponential pre-breakdown leakage in dielectrics.
+              </div>
+            </div>
+            <div class="milestone-row">
+              <span class="ms-year">1931–39</span>
+              <div>
+                <strong>Excitons, Dislocations &amp; Fission</strong> — Introduced the <strong>Frenkel exciton</strong> (bound electron–hole excitation, 1931), the <strong>Frenkel–Kontorova</strong> nonlinear lattice dislocation model (1938), and an early liquid-drop theory of nuclear fission (1939).
+              </div>
+            </div>
+          </div>
+
+          <div class="about-engine-box">
+            <div class="about-eyebrow">03 // ABOUT THE ENGINE · 2AMLogic/frenkel (MIT)</div>
+            <p>
+              Every frame in this instrument runs the real <code>#![forbid(unsafe_code)]</code> Rust
+              <strong>frenkel</strong> dielectric-breakdown engine compiled to client-side WebAssembly (&lt; 250 KB, zero server compute) — built clean-room from published device-physics papers with explicit parameter provenance tracking (<code>time_calibrated: false</code> where literature rate prefactors are uncalibrated).
+            </p>
+            <div class="about-cta-row">
+              <button id="btn-about-play" class="btn btn-primary" type="button">← PLAY OXIDE PINCH GAME</button>
+              <button id="btn-about-lab" class="btn btn-cyan" type="button">OPEN WEIBULL LAB</button>
+              <a href="https://github.com/2AMLogic/frenkel" target="_blank" rel="noopener" class="btn btn-ghost">GITHUB // MIT</a>
+              <a href="https://2amlogic.com" target="_blank" rel="noopener" class="btn btn-ghost">2AMLOGIC.COM</a>
+            </div>
+          </div>
+        </article>
+
+        <!-- PHYSICS OF THE GAME COLUMN -->
+        <article class="about-card">
+          <div class="about-eyebrow">02 // DEVICE PHYSICS · WHY CMOS GATE OXIDES BREAK DOWN</div>
+          <h2 class="about-title">From Nanometer Scaling to 2,000 K Percolation Filaments</h2>
+
+          <div class="physics-cards">
+            <div class="phys-item">
+              <div class="phys-head">
+                <span class="phys-tag">C_ox = ε₀ κ / t_ox</span>
+                <strong>Why Designers Pinch the Gap</strong>
+              </div>
+              <p>
+                Putting just <code>1.5 V</code> across a <code>1.5 nm</code> transistor gate oxide creates a
+                <strong>10 MV/cm (1 V/nm)</strong> electric field — more than <code>300×</code> the breakdown strength of air. Engineers push thickness down because thinner dielectric raises gate capacitance, strengthens channel control, and speeds switching.
+              </p>
+            </div>
+
+            <div class="phys-item">
+              <div class="phys-head">
+                <span class="phys-tag">3D TDDB PERCOLATION</span>
+                <strong>Stochastic Trap Nucleation &amp; Weibull Slope β</strong>
+              </div>
+              <p>
+                Insulators don’t fail at a single deterministic voltage. High fields break <code>Si–O</code>, <code>Si–H</code>, and <code>Hf–O</code> bonds stochastically over time, nucleating 3D oxygen-vacancy traps. Breakdown triggers the instant random traps link into a continuous <strong>3D percolation path</strong> bridging gate to channel (Degraeve / Suñé model) — which is why thinner oxides need fewer stacked defects and show shallower Weibull slopes (<code>β</code>).
+              </p>
+            </div>
+
+            <div class="phys-item">
+              <div class="phys-head">
+                <span class="phys-tag">D = ε₁ E₁ = ε₂ E₂</span>
+                <strong>The High-κ Bilayer Twist (HfO₂ / SiO₂)</strong>
+              </div>
+              <p>
+                High-permittivity <code>HfO₂</code> (<code>κ ≈ 22</code> vs. <code>3.9</code> for <code>SiO₂</code>) delivers high capacitance without a paper-thin film, <strong>but</strong> Gauss’s law concentrates electric field <code>5.6×</code> harder inside the thin interfacial <code>SiO₂</code> layer while <code>HfO₂</code>’s narrower bandgap (<code>5.7 eV</code> vs. <code>9.0 eV</code>) accelerates bulk trap generation.
+              </p>
+            </div>
+
+            <div class="phys-item">
+              <div class="phys-head">
+                <span class="phys-tag">½ C V² → T_spot</span>
+                <strong>The Zap &amp; Electro-Thermal Runaway</strong>
+              </div>
+              <p>
+                When the first nanoscale percolation bridge forms, local capacitance discharges stored <code>½ C V²</code> energy into a constriction a few nanometers wide, driving Carslaw–Jaeger Joule spot heating past <code>&gt; 1,500 K</code> in nanoseconds and fusing a permanent low-resistance filament — catastrophic gate failure in logic, or an intentional one-time-programmable CMOS antifuse when current compliance clamps it in time.
+              </p>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- TOAST NOTIFICATION -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- FOOTER -->
+    <footer class="footer">
+      <div>
+        <strong>frenkel</strong> · Clean-room MIT Rust dielectric breakdown engine (<code>#![forbid(unsafe_code)]</code>) running client-side in WebAssembly (&lt; 250 KB).
+        <button id="btn-footer-about" class="footer-link-btn" type="button">Who was Yakov Frenkel? →</button>
+      </div>
+      <div class="footer-right">
+        <a href="https://github.com/2AMLogic/frenkel" target="_blank" rel="noopener">github.com/2AMLogic/frenkel</a>
+        <span>·</span>
+        <a href="https://2amlogic.com" target="_blank" rel="noopener">2AM Logic · San Francisco</a>
+      </div>
+    </footer>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

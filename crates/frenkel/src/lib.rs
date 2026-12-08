@@ -14,7 +14,9 @@ pub mod dbm_landing;
 pub mod dbm_second_path;
 pub mod dbm_stats;
 pub mod dbm_validation;
+#[cfg(feature = "fieldmap")]
 pub mod edge_validation;
+#[cfg(feature = "fieldmap")]
 pub mod fieldmap;
 pub mod fields;
 pub mod gap;

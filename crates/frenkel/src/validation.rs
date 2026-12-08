@@ -103,8 +103,6 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{self, Write};
 
-use rayon::prelude::*;
-
 use crate::lattice::{Lattice, LatticeError, NeighbourRule};
 pub use crate::numerics::linear::{line_fit, LineFit};
 use crate::parameter::{Parameter, Source};
@@ -713,10 +711,10 @@ pub fn evaluate(
         .into_iter()
         .map(|r| r.defects)
         .collect();
-    let col: Vec<u32> = (0..samples)
-        .into_par_iter()
-        .map(|s| column_breakdown(&lattice, seed, s))
-        .collect();
+    let col: Vec<u32> = crate::rng::run_samples(0, u64::from(samples), |s| {
+        column_breakdown(&lattice, seed, s)
+    })
+    .expect("samples fits u32");
     let pathwise_bound = sim.iter().zip(&col).all(|(&a, &b)| a <= b);
     let k_mean = sim.iter().map(|&k| f64::from(k)).sum::<f64>() / f64::from(samples);
     let as_f64: Vec<f64> = sim.iter().map(|&k| f64::from(k)).collect();

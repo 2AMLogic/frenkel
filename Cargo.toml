@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/frenkel", "crates/frenkel-cli", "crates/frenkel-py"]
+members = ["crates/frenkel", "crates/frenkel-cli", "crates/frenkel-py", "crates/frenkel-wasm"]
 
 # Test builds are optimised: the Monte Carlo statistics tests are
 # compute-bound and ran ~19 min in CI at opt-level 0. A plain build setting;
@@ -11,6 +11,10 @@ members = ["crates/frenkel", "crates/frenkel-cli", "crates/frenkel-py"]
 [profile.test]
 opt-level = 2
 debug = false
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
 
 [workspace.package]
 version = "0.0.0"

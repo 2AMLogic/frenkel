@@ -127,6 +127,7 @@
 //! assert!((median - 5000.5).abs() <= bound, "{median} off by more than {bound}");
 //! ```
 
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
 /// Why a sketch refused its input.
@@ -564,13 +565,19 @@ impl StreamingQuantile {
         }
         // `collect` into a Vec keeps shard order, whatever order the shards
         // finish in.
+        let build_shard = |s: usize| -> Result<Self, StreamingQuantileError> {
+            let mut part = Self::new(k)?;
+            part.extend(stream(s))?;
+            Ok(part)
+        };
+        #[cfg(feature = "parallel")]
         let parts = (0..shards)
             .into_par_iter()
-            .map(|s| {
-                let mut part = Self::new(k)?;
-                part.extend(stream(s))?;
-                Ok(part)
-            })
+            .map(build_shard)
+            .collect::<Result<Vec<Self>, StreamingQuantileError>>()?;
+        #[cfg(not(feature = "parallel"))]
+        let parts = (0..shards)
+            .map(build_shard)
             .collect::<Result<Vec<Self>, StreamingQuantileError>>()?;
         let mut out = Self::new(k)?;
         for part in &parts {

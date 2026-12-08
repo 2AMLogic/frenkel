@@ -35,8 +35,10 @@ use crate::conduction::qpc::{
     ZERO_BIAS_MODES, ZERO_BIAS_REL_TOL, ZERO_BIAS_U, ZERO_BIAS_X,
 };
 use crate::constants::{ELEMENTARY_CHARGE, HBAR};
+#[cfg(feature = "fieldmap")]
 use crate::dbm_stats::Z_95;
 use crate::dbm_validation::{self, D_DLA, RADIAL_CI, RADIAL_CI_MAX_SE};
+#[cfg(feature = "fieldmap")]
 use crate::edge_validation as edge;
 use crate::integrator_validation as integ;
 use crate::markdown_table::table_cells;
@@ -186,6 +188,7 @@ const M2_RATING_KEY: &str = "`rating` test inputs";
 const M11_KEY: &str = "`weibull_coverage` inputs (#215)";
 const M7_DLA_KEY: &str = "`dbm_validation::D_DLA` and `D_DLA_UNCERTAINTY`";
 const M7_INPUTS_KEY: &str = "`dbm_validation` inputs (#64)";
+#[cfg(feature = "fieldmap")]
 const M3_KEY: &str = "M3 edge localisation inputs";
 const M4_G0_KEY: &str = "`conduction::qpc::CONDUCTANCE_QUANTUM`";
 const M4_MODES_KEY: &str = "QPC mode count `N`";
@@ -196,6 +199,7 @@ const M10_BINNED_KEY: &str = "M10 integrator validation inputs";
 const M10_ONE_LAYER_KEY: &str = "M10 one-layer exponential inputs";
 const M5_RISE_KEY: &str = "M5 trend: growth rate against spot temperature and spot voltage";
 const M8_STACK_KEY: &str = "`stack` test inputs (#212)";
+#[cfg(feature = "fieldmap")]
 const M8_DIVIDER_KEY: &str = "M3 multi-electrode stack test inputs";
 
 #[allow(clippy::cast_precision_loss)]
@@ -411,6 +415,7 @@ fn m2_rating(out: &mut Vec<Check>) -> Result<(), ReportError> {
 /// enhanced-field region by the amount the field ratio and the rate law
 /// predict (`docs/reports/m3-edge-localisation.md`). Calls
 /// [`edge::first_defects`] and [`edge::predicted`].
+#[cfg(feature = "fieldmap")]
 fn m3(out: &mut Vec<Check>) -> Result<(), ReportError> {
     let e = |what: &'static str| move |err: crate::fieldmap::FieldMapError| lib_err(what, err);
     let spec = edge::spec(true);
@@ -557,7 +562,7 @@ fn m5(out: &mut Vec<Check>) -> Result<(), ReportError> {
 }
 
 /// M8: the gate stacks. Calls [`stack::bilayer_result`],
-/// [`stack::interlayer_result`], [`stack::floating_plate_divider_error`] and
+/// [`stack::interlayer_result`], `stack::floating_plate_divider_error` and
 /// [`stack::determinism_differences`]. Every input and reference is
 /// `assumed` (illustrative test inputs; the references are computed from
 /// derivations, not from data), and the clause (c) rows are direction only.
@@ -615,6 +620,7 @@ fn m8(out: &mut Vec<Check>) -> Result<(), ReportError> {
         rule: Rule::AtMost,
         provenance: M8_STACK_KEY,
     });
+    #[cfg(feature = "fieldmap")]
     out.push(Check {
         id: "m8.floating_plate_divider",
         milestone: "M8",
@@ -832,6 +838,7 @@ pub fn checks(budget: Budget) -> Result<Vec<Check>, ReportError> {
     m1(&mut out)?;
     m2(&mut out);
     m2_rating(&mut out)?;
+    #[cfg(feature = "fieldmap")]
     m3(&mut out)?;
     m4(&mut out)?;
     m5(&mut out)?;

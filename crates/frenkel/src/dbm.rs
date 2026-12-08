@@ -371,7 +371,7 @@
 //!   from the previous step's potential (`docs/design/m7-growth.md`
 //!   section 2). The finite channel is a coefficient vector on that same
 //!   solver ("One owner", item 1). No growth-local solver exists, and
-//!   [`crate::fieldmap`]'s conducting solve is not used.
+//!   `crate::fieldmap`'s conducting solve is not used.
 //! - The draw of step `k` (counted from 0) is the first
 //!   [`crate::rng::uniform`] of [`crate::rng::stream`]`(seed, sample, k)`
 //!   (note section 3: address `(seed, sample, step)`, no generator state

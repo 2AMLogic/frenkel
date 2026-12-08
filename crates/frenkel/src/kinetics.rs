@@ -211,8 +211,8 @@ pub fn cell_rates(
 ///
 /// The one place where a per-cell drive array becomes per-cell rates (issue
 /// #174): [`cell_rates`] (per-cell temperature),
-/// [`crate::fieldmap::CellFields::rates`] and
-/// [`crate::fieldmap::multi_electrode::MultiElectrodeMap::rates`] (per-cell
+/// `crate::fieldmap::CellFields::rates` and
+/// `crate::fieldmap::multi_electrode::MultiElectrodeMap::rates` (per-cell
 /// field) build their drives and call this. Each rate is
 /// [`GenerationRate::rate`] of its drive, nothing else, so the outputs are
 /// those of a loop over the cells.

@@ -8,11 +8,60 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+default = ["fieldmap", "parallel"]
+fieldmap = ["dep:geode-core", "parallel"]
+parallel = ["dep:rayon"]
+
 [dependencies]
 branches.workspace = true
-geode-core.workspace = true
+geode-core = { workspace = true, optional = true }
 lindhard.workspace = true
-rayon.workspace = true
+rayon = { workspace = true, optional = true }
 
 [dev-dependencies]
 proptest = "1"
+
+[[example]]
+name = "m7_dbm_statistics"
+required-features = ["parallel"]
+
+[[example]]
+name = "percolation_bench"
+required-features = ["parallel"]
+
+[[example]]
+name = "percolation_validation"
+required-features = ["parallel"]
+
+[[test]]
+name = "determinism"
+required-features = ["parallel"]
+
+[[test]]
+name = "fieldmap"
+required-features = ["fieldmap"]
+
+[[test]]
+name = "fieldmap_breakdown_location"
+required-features = ["fieldmap"]
+
+[[test]]
+name = "fieldmap_conducting"
+required-features = ["fieldmap"]
+
+[[test]]
+name = "fieldmap_crossed_strips"
+required-features = ["fieldmap"]
+
+[[test]]
+name = "fieldmap_determinism"
+required-features = ["fieldmap"]
+
+[[test]]
+name = "floating_capacitance"
+required-features = ["fieldmap"]
+
+[[test]]
+name = "multi_electrode_stack"
+required-features = ["fieldmap"]

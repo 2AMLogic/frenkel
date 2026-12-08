@@ -7,6 +7,12 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- WebAssembly front end (`crates/frenkel-wasm`, `#![forbid(unsafe_code)]`,
+  `< 250 KB` `.wasm`), optional `fieldmap` and `parallel` Cargo features on
+  `crates/frenkel` (both enabled by default for full backwards compatibility),
+  pinned `wasm-bindgen` CI workflow (`.github/workflows/wasm.yml`), and the
+  static browser physics instrument and pinch-the-gate oxide percolation game
+  (`site/` + `scripts/deploy-site.sh`).
 - Material parameter sets for the dielectric between conductors and its
   cap (#374, M8). `materials::{SIO2, SICOH, SICNO, CAP_INTERFACE}` hold the
   dense SiO2-like dielectric (SiO2 and FSG), the carbon-doped SiCOH and

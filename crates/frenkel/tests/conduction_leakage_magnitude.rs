@@ -23,8 +23,8 @@ use frenkel::fields::Layer;
 use frenkel::lattice::NeighbourRule;
 use frenkel::parameter::Source;
 use frenkel::percolation::{run_sample, DefectOrder};
+use frenkel::rng::run_samples;
 use frenkel::testing::assert_f64_bits_identical_across_threads;
-use rayon::prelude::*;
 
 const Q: f64 = ELEMENTARY_CHARGE.value();
 const M0: f64 = ELECTRON_MASS.value();
@@ -90,38 +90,39 @@ fn ensemble(s: &StackIv) -> Vec<f64> {
     let g_spot = QuantumPointContact::new(p(1.0, "1"), p(0.1 * Q, "J"), p(20.0 / Q, "1/J"))
         .unwrap()
         .zero_bias_conductance();
-    (0..SAMPLES)
-        .into_par_iter()
-        .flat_map(|sample| {
-            let bd = run_sample(&lat, NeighbourRule::Face, 360, sample);
-            let order: Vec<u32> = DefectOrder::new(360, sample, lat.cell_count())
-                .take(bd.defects as usize)
-                .collect();
-            let half = &order[..order.len() / 2];
-            let stressed = s
-                .read_resistance(
-                    &StackState {
-                        defects: half,
-                        spot: None,
-                    },
-                    V_READ,
-                )
-                .unwrap();
-            let broken = s
-                .read_resistance(
-                    &StackState {
-                        defects: &order,
-                        spot: Some(Spot {
-                            path: &bd.path,
-                            g_spot,
-                        }),
-                    },
-                    V_READ,
-                )
-                .unwrap();
-            [stressed, broken]
-        })
-        .collect()
+    run_samples(0, u64::from(SAMPLES), |sample| {
+        let bd = run_sample(&lat, NeighbourRule::Face, 360, sample);
+        let order: Vec<u32> = DefectOrder::new(360, sample, lat.cell_count())
+            .take(bd.defects as usize)
+            .collect();
+        let half = &order[..order.len() / 2];
+        let stressed = s
+            .read_resistance(
+                &StackState {
+                    defects: half,
+                    spot: None,
+                },
+                V_READ,
+            )
+            .unwrap();
+        let broken = s
+            .read_resistance(
+                &StackState {
+                    defects: &order,
+                    spot: Some(Spot {
+                        path: &bd.path,
+                        g_spot,
+                    }),
+                },
+                V_READ,
+            )
+            .unwrap();
+        [stressed, broken]
+    })
+    .unwrap()
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn quantile(sorted: &[f64], q: f64) -> f64 {

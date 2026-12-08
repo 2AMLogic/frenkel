@@ -27,9 +27,9 @@ use frenkel::fields::{solve_stack_uncharged, Layer};
 use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation::{run_sample, DefectOrder};
+use frenkel::rng::run_samples;
 use frenkel::stats::summary::mean_and_standard_error;
 use frenkel::testing::assert_f64_bits_identical_across_threads;
-use rayon::prelude::*;
 
 const Q: f64 = ELEMENTARY_CHARGE.value();
 const M0: f64 = ELECTRON_MASS.value();
@@ -265,18 +265,18 @@ fn leakage_excess_is_linear_in_defect_count_and_thread_independent() {
 
     // Per sample: the excess at k, 2k, 4k (nested prefixes of one draw).
     let workload = || -> Vec<f64> {
-        (0..SAMPLES)
-            .into_par_iter()
-            .map(|sample| {
-                let order: Vec<u32> = DefectOrder::new(2026, sample, lat.cell_count())
-                    .take(4 * K)
-                    .collect();
-                [K, 2 * K, 4 * K]
-                    .map(|k| volt(&s, &none(&order[..k]), V).i_total - base)
-                    .to_vec()
-            })
-            .flatten()
-            .collect()
+        run_samples(0, u64::from(SAMPLES), |sample| {
+            let order: Vec<u32> = DefectOrder::new(2026, sample, lat.cell_count())
+                .take(4 * K)
+                .collect();
+            [K, 2 * K, 4 * K]
+                .map(|k| volt(&s, &none(&order[..k]), V).i_total - base)
+                .to_vec()
+        })
+        .unwrap()
+        .into_iter()
+        .flatten()
+        .collect()
     };
     let flat = assert_f64_bits_identical_across_threads(workload);
 

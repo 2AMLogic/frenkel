@@ -22,9 +22,9 @@ use frenkel::fields::Layer;
 use frenkel::lattice::Lattice;
 use frenkel::parameter::{Parameter, Source, UnitMismatch};
 use frenkel::percolation::DefectOrder;
+use frenkel::rng::run_samples;
 use frenkel::stats::summary::mean_and_standard_error;
 use frenkel::testing::assert_f64_bits_identical_across_threads;
-use rayon::prelude::*;
 
 const Q: f64 = ELEMENTARY_CHARGE.value();
 const M0: f64 = ELECTRON_MASS.value();
@@ -334,10 +334,10 @@ fn silc_mean_leakage_is_linear_in_defect_count_and_thread_independent() {
     for v in [1.0, -1.0] {
         let p = profile(&[(5e-9, 3.9, 3.0, 0.5)], v);
         let flat = assert_f64_bits_identical_across_threads(|| {
-            let per: Vec<Vec<f64>> = (0..samples)
-                .into_par_iter()
-                .map(|s| sample_currents(&t, &p, &lattice, 42, s, &ks))
-                .collect();
+            let per: Vec<Vec<f64>> = run_samples(0, u64::from(samples), |s| {
+                sample_currents(&t, &p, &lattice, 42, s, &ks)
+            })
+            .unwrap();
             per.into_iter().flatten().collect()
         });
         // Each defect's layer is uniform, so E[I(k)] = k * mean_layer i_trap.
