@@ -2,12 +2,10 @@
 
 ## The one hard rule: clean room
 
-frenkel is proprietary today and is intended to be relicensed under MIT at
-public release. So the code, comments, data tables and test fixtures in this
-tree must be either our own work from published methods, or ported from a
-permissively licensed source with its notice kept: everything here must stay
-relicensable under MIT. We learn from other codes, but **how** we may learn
-depends on each code's license.
+frenkel is licensed under MIT. So the code, comments, data tables and test
+fixtures in this tree must be either our own work from published methods, or
+ported from a permissively licensed source with its notice kept. We learn from
+other codes, but **how** we may learn depends on each code's license.
 
 **Check a code's license at its source before relying on the tier below.**
 This table is a starting list, not a ruling. A code not listed here is Tier C
@@ -96,14 +94,12 @@ paper.
 
 ## Disclosure
 
-This repository is **private today and planned to go public**. Treat
-everything in its history, its issues and its PRs as if it were already
-published, because making the repository public later publishes all of it at
-once. This project implements *published* physics. If you think you have
-devised a method that is genuinely new (one not found in the literature),
-stop and raise it with the operator **before** committing it, filing an issue
-about it, or describing it in a PR. Do not describe the operator's downstream
-applications in this repo either.
+This repository is **public under MIT** — every commit, issue and pull request
+is published immediately. This project implements *published* physics. If you
+think you have devised a method that is genuinely new (one not found in the
+literature), stop and raise it with the operator **before** committing it,
+filing an issue about it, or describing it in a PR. Do not describe the
+operator's downstream applications in this repo either.
 
 ## Everything else
 

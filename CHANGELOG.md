@@ -123,6 +123,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- Public release under MIT: `LICENSE`, the workspace `license` field in
+  `Cargo.toml` (inherited by all three crates), and
+  `crates/frenkel-py/pyproject.toml` are now `MIT`. `README.md`, `CLAUDE.md`
+  and `CONTRIBUTING.md` record that the repository is public under MIT with
+  the clean-room rules unchanged; `deny.toml` drops `[licenses.private]`; and
+  `.github/workflows/ci.yml` moves `lint`, `test` and `msrv` to
+  `ubuntu-latest`. No code or numeric result changed.
 - Licence (#611): `LICENSE` is now the canonical Two AM Logic proprietary text
   (2am#8353), and the `license` fields of the workspace (`Cargo.toml`, inherited
   by all three crates) and of `crates/frenkel-py/pyproject.toml` say

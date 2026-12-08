@@ -7,22 +7,8 @@ on:
   # Lets release.yml run the whole suite as its gate (one copy of the jobs).
   workflow_call:
 
-# Runner placement. The self-hosted placement below is temporary and holds
-# only while this repository is private, because private repositories get a
-# metered quota of GitHub-hosted minutes. The three long jobs (`lint`, `test`,
-# `msrv`) therefore run on the self-hosted `ci-spot` runners (with `clippy`,
-# `doc`, and `deny` folded into `lint` so they share one spot VM boot and one
-# `rust-cache`), while the jobs that finish in well under a minute (`fmt`,
-# `clean-room`, `assumed-one-spelling`, `data-provenance-paths`) stay on
-# `ubuntu-latest`: a job that
-# short uses too little of the quota to be worth moving. GitHub does not
-# meter hosted minutes for public repositories, so going public is the step
-# that moves the long jobs to `ubuntu-latest` and retires the fork guard.
-#
-# The `runs-on` expression is the fork guard. Runs that are not pull
-# requests, and pull requests opened from this repository itself, resolve to
-# the self-hosted runners; a pull request from a fork resolves to
-# `ubuntu-latest` and never reaches them. Keep the three copies identical.
+# All jobs run on GitHub-hosted `ubuntu-latest` runners (with `clippy`, `doc`,
+# and `deny` folded into `lint` so they share one VM boot and one `rust-cache`).
 #
 # A newer push to a PR supersedes the older run. Runs on main are never
 # cancelled, while queued main runs coalesce on `github.ref` instead of
@@ -44,7 +30,7 @@ jobs:
       - run: cargo fmt --check
 
   lint:
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","ci-spot"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Install pinned toolchain
@@ -65,7 +51,7 @@ jobs:
           command: check licenses sources advisories
 
   test:
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","ci-spot"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Install pinned toolchain
@@ -77,7 +63,7 @@ jobs:
       - run: cargo test --workspace
 
   msrv:
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","ci-spot"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Install the declared rust-version
