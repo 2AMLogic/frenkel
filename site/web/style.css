@@ -502,6 +502,12 @@ code {
   background: rgb(255 77 77 / 0.22);
   border-color: var(--neon-red);
   box-shadow: 0 0 14px rgb(255 77 77 / 0.65);
+  cursor: pointer;
+}
+
+.fault-lamp.zapped:hover {
+  background: rgb(255 160 40 / 0.28);
+  border-color: var(--neon-orange);
 }
 
 /* OSCILLOSCOPE DECK */
@@ -581,11 +587,13 @@ code {
 
 .zap-card {
   border-top-color: var(--neon-red);
+  max-width: 630px;
+  padding: 13px 16px;
 }
 
 .zap-top-row {
   display: flex;
-  align-items: stretch;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 10px;
@@ -597,8 +605,8 @@ code {
 }
 
 .zap-owl-sign {
-  width: 78px;
-  height: 64px;
+  width: 72px;
+  height: 60px;
   padding: 3px;
   background: var(--night-950);
   border: 1px solid rgb(255 77 77 / 0.45);
@@ -620,13 +628,13 @@ code {
 
 .mk-breakdown-banner {
   font-family: var(--mono);
-  font-size: 1.24rem;
+  font-size: 1.08rem;
   font-weight: 900;
   letter-spacing: 0.16em;
   text-align: center;
   color: var(--neon-red);
-  padding: 6px 10px;
-  margin-bottom: 8px;
+  padding: 4px 8px;
+  margin-bottom: 7px;
   background: rgb(255 77 77 / 0.1);
   border: 1px solid var(--neon-red);
   border-radius: 4px;
@@ -689,43 +697,24 @@ code {
   gap: 8px;
 }
 
-.zap-header {
+.zap-score-inline {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  margin-bottom: 12px;
+  gap: 12px;
 }
 
-.zap-lamp {
-  font-family: var(--mono);
-  font-size: 0.78rem;
-  font-weight: 800;
-  letter-spacing: 0.1em;
-  color: var(--neon-red);
-  text-shadow: 0 0 10px rgb(255 77 77 / 0.7);
-}
-
-.zap-seed {
-  font-family: var(--mono);
-  font-size: 0.74rem;
-  color: var(--fog-400);
-}
-
-.zap-score-row {
+.zap-score-left {
   display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px;
-  padding-bottom: 12px;
-  margin-bottom: 12px;
-  border-bottom: 1px solid var(--night-700);
+  align-items: baseline;
+  gap: 8px;
 }
 
 .zap-big-score {
   font-family: var(--mono);
-  font-size: 2.3rem;
+  font-size: 1.85rem;
   font-weight: 800;
-  line-height: 1.05;
+  line-height: 1;
 }
 
 .zap-stage-box {
@@ -734,23 +723,74 @@ code {
 
 .zap-stage-val {
   font-family: var(--mono);
-  font-size: 1rem;
+  font-size: 0.9rem;
   font-weight: 700;
+  color: var(--neon-cyan);
+}
+
+.zap-replay-bar {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0 5px;
+}
+
+.btn-replay-hero {
+  flex: 1.8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 0.98rem;
+  padding: 12px 16px;
+  box-shadow: 0 0 24px rgb(255 160 40 / 0.35);
+}
+
+.btn-replay-hero:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.replay-kbd {
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: rgb(11 14 19 / 0.22);
+  border: 1px solid rgb(11 14 19 / 0.35);
+}
+
+.btn-replay-seed {
+  flex: 0.85;
+  font-size: 0.82rem;
+  padding: 12px 12px;
+}
+
+.zap-replay-hint {
+  font-family: var(--mono);
+  font-size: 0.63rem;
+  letter-spacing: 0.07em;
+  color: var(--fog-400);
+  text-align: center;
+  margin-bottom: 9px;
+}
+
+.zap-replay-hint code {
   color: var(--neon-cyan);
 }
 
 .zap-specs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px 14px;
-  margin-bottom: 16px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 10px;
 }
 
 .spec-item {
   background: var(--night-950);
   border: 1px solid var(--night-700);
   border-radius: 4px;
-  padding: 7px 10px;
+  padding: 5px 8px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -758,15 +798,46 @@ code {
 
 .spec-k {
   font-family: var(--mono);
-  font-size: 0.62rem;
+  font-size: 0.58rem;
   color: var(--fog-400);
 }
 
 .spec-v {
   font-family: var(--mono);
-  font-size: 0.86rem;
+  font-size: 0.78rem;
   font-weight: 700;
   color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.zap-bottom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--night-700);
+}
+
+.zap-share-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.zap-bridge-compact {
+  margin-top: 0 !important;
+  padding: 5px 9px !important;
+  flex: 1;
+  min-width: 240px;
+}
+
+.zap-bridge-compact .bridge-sticker {
+  width: 36px;
+  height: 36px;
 }
 
 /* VERTICAL CALIPER FADER */
@@ -1572,7 +1643,17 @@ code {
     height: 220px;
   }
   .zap-specs {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .zap-replay-bar {
+    flex-wrap: wrap;
+  }
+  .btn-replay-hero {
+    flex: 1 1 100%;
+  }
+  .btn-replay-seed {
+    flex: 1 1 100%;
+    padding: 9px 12px;
   }
   .bench-owl-watermark,
   .zap-owl-sign {

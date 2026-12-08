@@ -157,9 +157,15 @@
               <div class="zap-top-row">
                 <div class="zap-title-stack">
                   <div class="mk-breakdown-banner">DIELECTRIC BREAKDOWN</div>
-                  <div class="zap-header">
-                    <span class="zap-lamp">⚡ PERCOLATION FILAMENT ZAP</span>
-                    <span id="zap-seed-tag" class="zap-seed">SEED 0x2A07</span>
+                  <div class="zap-score-inline">
+                    <div class="zap-score-left">
+                      <span class="hud-label">FINAL SCORE</span>
+                      <span id="zap-score" class="zap-big-score neon-orange">0</span>
+                    </div>
+                    <div class="zap-stage-box">
+                      <div id="zap-stage" class="zap-stage-val">LVL 01 // SiO₂</div>
+                      <div class="hud-sub"><span id="zap-time">0.00 s</span> · <span id="zap-seed-tag">SEED 0x2A07</span></div>
+                    </div>
                   </div>
                 </div>
                 <div id="zap-owl" class="zap-owl-sign" aria-hidden="true" data-owl-state="zap-watch">
@@ -169,53 +175,56 @@
                   </span>
                 </div>
               </div>
-              <div class="zap-score-row">
-                <div>
-                  <div class="hud-label">FINAL SCORE</div>
-                  <div id="zap-score" class="zap-big-score neon-orange">0</div>
-                </div>
-                <div class="zap-stage-box">
-                  <div class="hud-label">DIELECTRIC REACHED</div>
-                  <div id="zap-stage" class="zap-stage-val">LVL 01 // SiO₂</div>
-                  <div id="zap-time" class="hud-sub">0.00 s SURVIVED</div>
-                </div>
+
+              <!-- HERO 1-TAP REPLAY BAR (TOP & CENTER, ZERO SCROLLING) -->
+              <div class="zap-replay-bar">
+                <button id="btn-retry-game" class="btn btn-primary btn-replay-hero" type="button">
+                  <span>▶ PLAY AGAIN</span>
+                  <span class="replay-kbd">SPACE / TAP</span>
+                </button>
+                <button id="btn-new-seed-overlay" class="btn btn-cyan btn-replay-seed" type="button">
+                  🎲 NEW SEED
+                </button>
               </div>
+              <div class="zap-replay-hint">PRESS <code>SPACE</code> · <code>ENTER</code> · <code>R</code> — OR TAP BACKDROP TO REPLAY</div>
+
               <div class="zap-specs">
                 <div class="spec-item">
-                  <span class="spec-k">CLOSEST SURVIVED CUT</span>
+                  <span class="spec-k">CLOSEST CUT</span>
                   <span id="zap-closest" class="spec-v">13.8 MV/cm @ 1.30 nm</span>
                 </div>
                 <div class="spec-item">
-                  <span class="spec-k">LUMPED SPOT TEMP T<sub>spot</sub></span>
+                  <span class="spec-k">SPOT TEMP T<sub>spot</sub></span>
                   <span id="zap-tspot" class="spec-v red-text">1,940 K</span>
                 </div>
                 <div class="spec-item">
-                  <span class="spec-k">POST-BD FILAMENT R<sub>BD</sub></span>
+                  <span class="spec-k">FILAMENT R<sub>BD</sub></span>
                   <span id="zap-rbd" class="spec-v">1.82 kΩ</span>
                 </div>
                 <div class="spec-item">
-                  <span class="spec-k">SPANNING DEFECTS</span>
+                  <span class="spec-k">SPANNING PATH</span>
                   <span id="zap-defects" class="spec-v">42 VOXELS</span>
                 </div>
               </div>
-              <div class="overlay-actions">
-                <button id="btn-retry-game" class="btn btn-primary">↻ PLAY SAME SEED</button>
-                <button id="btn-new-seed-overlay" class="btn btn-ghost">🎲 NEW WAFER SEED</button>
-                <button id="btn-share-link-overlay" class="btn btn-cyan">⚡ COPY CHALLENGE LINK</button>
-                <button id="btn-share-png-overlay" class="btn btn-ghost">📷 SCORECARD PNG</button>
-              </div>
-              <div class="brand-bridge">
-                <a href="https://2amlogic.com" target="_blank" rel="noopener" class="bridge-sticker-link" aria-label="Claim a 2AM Logic neon-owl sticker">
-                  <img src="./brand/sticker.webp" alt="2AM Logic die-cut neon owl sticker" class="bridge-sticker">
-                </a>
-                <div class="bridge-body">
-                  <div class="bridge-copy">
-                    <strong>Built by 2AM Logic</strong> — one applied-physics PhD + a 24/7 AI agent fleet in San Francisco building open chip, board, and physics instruments.
-                  </div>
-                  <div class="bridge-links">
-                    <a href="https://2amlogic.com" target="_blank" rel="noopener" class="bridge-cta">Claim a mailed neon-owl sticker &amp; watch the live 24/7 fleet → <code>2amlogic.com</code></a>
-                    <span class="sep">·</span>
-                    <a href="https://x.com/2amlogicinc" target="_blank" rel="noopener" class="bridge-x">@2amlogicinc</a>
+
+              <div class="zap-bottom-row">
+                <div class="zap-share-actions">
+                  <button id="btn-share-link-overlay" class="btn btn-small btn-cyan" type="button">⚡ SHARE LINK</button>
+                  <button id="btn-share-png-overlay" class="btn btn-small btn-ghost" type="button">📷 SCORECARD PNG</button>
+                </div>
+                <div class="brand-bridge zap-bridge-compact">
+                  <a href="https://2amlogic.com" target="_blank" rel="noopener" class="bridge-sticker-link" aria-label="Claim a 2AM Logic neon-owl sticker">
+                    <img src="./brand/sticker.webp" alt="2AM Logic die-cut neon owl sticker" class="bridge-sticker">
+                  </a>
+                  <div class="bridge-body">
+                    <div class="bridge-copy">
+                      <strong>2AM Logic</strong> · SF AI hardware fleet
+                    </div>
+                    <div class="bridge-links">
+                      <a href="https://2amlogic.com" target="_blank" rel="noopener" class="bridge-cta">Get a mailed owl sticker → <code>2amlogic.com</code></a>
+                      <span class="sep">·</span>
+                      <a href="https://x.com/2amlogicinc" target="_blank" rel="noopener" class="bridge-x">@2amlogicinc</a>
+                    </div>
                   </div>
                 </div>
               </div>

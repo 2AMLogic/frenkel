@@ -29,6 +29,7 @@ const state = {
   // Game session & live state
   session: null,
   running: false, // false while waiting at start overlay
+  hasPlayedOnce: false,
   targetToxNm: 3.4,
   snap: null,
   lookaheadV: new Float64Array(180),
@@ -339,6 +340,7 @@ function resetGameSession(autoStart = false) {
 
   if (autoStart) {
     state.running = true;
+    state.hasPlayedOnce = true;
     el.startOverlay.classList.add("hidden");
     audio.startMusic(state.startLevel);
   } else {
@@ -356,9 +358,18 @@ function startLiveRunIfArmed() {
   if (state.snap && state.snap.broken_down) return;
   if (!state.running) {
     state.running = true;
+    state.hasPlayedOnce = true;
     el.startOverlay.classList.add("hidden");
     audio.startMusic(state.snap ? state.snap.level_index : state.startLevel);
   }
+}
+
+function canQuickReplayAfterZap() {
+  return (
+    state.mode === "game" &&
+    Boolean(state.snap?.broken_down) &&
+    performance.now() - (state.zapTimestampMs || 0) > 450
+  );
 }
 
 function setTargetTox(nm, triggerStart = true) {
@@ -424,13 +435,16 @@ function updateHud(snap) {
 
   if (snap.broken_down) {
     const tk = snap.zap ? `${Math.round(snap.zap.t_spot_k)} K` : "ZAP";
-    el.hudLamp.textContent = `⚡ ZAP · ${tk}`;
+    el.hudLamp.textContent = `↻ REPLAY · ${tk}`;
+    el.hudLamp.title = "Click to replay immediately";
     el.hudLamp.className = "fault-lamp zapped";
   } else if (state.running) {
     el.hudLamp.textContent = `LIVE · ${snap.elapsed_s.toFixed(1)}s`;
+    el.hudLamp.title = "";
     el.hudLamp.className = "fault-lamp live";
   } else {
     el.hudLamp.textContent = "READY // PINCH";
+    el.hudLamp.title = "";
     el.hudLamp.className = "fault-lamp armed";
   }
 }
@@ -439,18 +453,18 @@ function populateZapOverlay(snap) {
   el.zapSeedTag.textContent = `SEED ${snap.seed_hex}`;
   el.zapScore.textContent = Math.round(snap.score).toLocaleString("en-US");
   el.zapStage.textContent = `LVL 0${snap.level_index + 1} // ${snap.formula}`;
-  el.zapTime.textContent = `${snap.elapsed_s.toFixed(2)} s SURVIVED`;
+  el.zapTime.textContent = `${snap.elapsed_s.toFixed(2)}s`;
   el.zapClosest.textContent = `${snap.closest_cut_mv_cm.toFixed(1)} MV/cm @ ${snap.closest_cut_t_ox_nm.toFixed(2)} nm`;
   if (snap.zap) {
     el.zapTspot.textContent = `${Math.round(snap.zap.t_spot_k).toLocaleString("en-US")} K${
       snap.zap.melted ? " (MELT)" : ""
     }`;
-    el.zapRbd.textContent = `${formatResistance(snap.zap.r_bd_ohm)} (${snap.zap.i_bd_ua.toFixed(0)} µA)`;
+    el.zapRbd.textContent = formatResistance(snap.zap.r_bd_ohm);
   } else {
     el.zapTspot.textContent = "—";
     el.zapRbd.textContent = "—";
   }
-  el.zapDefects.textContent = `${snap.defect_count} VOXELS (${snap.breakdown_path.length}-CELL PATH)`;
+  el.zapDefects.textContent = `${snap.defect_count} (${snap.breakdown_path.length} HOP)`;
 }
 
 // ============================================================================
@@ -1137,13 +1151,17 @@ function installGameInputHandlers() {
     }
   });
 
-  // 4. Vertical Caliper Fader
+  // 4. Vertical Caliper Fader (also quick-restarts if moved after zap grace!)
   el.toxFader.addEventListener("input", () => {
     audio.unlock();
-    setTargetTox(Number.parseFloat(el.toxFader.value), true);
+    const val = Number.parseFloat(el.toxFader.value);
+    if (canQuickReplayAfterZap()) {
+      resetGameSession(true);
+    }
+    setTargetTox(val, true);
   });
 
-  // 5. Keyboard Fallback (Up/W = spread wider, Down/S = pinch thinner, Space = start/retry)
+  // 5. Keyboard Fallback (Up/W = spread wider, Down/S = pinch thinner, Space/Enter/R = start/retry)
   window.addEventListener("keydown", (e) => {
     if (state.mode !== "game") return;
     if (document.activeElement === el.inputSeed) return;
@@ -1157,10 +1175,20 @@ function installGameInputHandlers() {
       audio.unlock();
       state.keysHeld.down = true;
       startLiveRunIfArmed();
-    } else if (e.code === "Space") {
+    } else if (e.code === "Space" || e.code === "Enter" || e.code === "KeyR") {
+      // Let focused non-replay buttons handle Enter naturally if tabbed to
+      if (
+        e.code === "Enter" &&
+        document.activeElement &&
+        document.activeElement.tagName === "BUTTON" &&
+        document.activeElement !== el.btnRetryGame &&
+        document.activeElement !== el.btnStartGame
+      ) {
+        return;
+      }
       e.preventDefault();
       audio.unlock();
-      if (state.snap?.broken_down) {
+      if (state.snap?.broken_down || e.code === "KeyR") {
         resetGameSession(true);
       } else {
         startLiveRunIfArmed();
@@ -1209,10 +1237,11 @@ function animationTick(nowMs) {
         }, 180);
         audio.playBreakdownZap();
         populateZapOverlay(nextSnap);
-        // Let the player witness the stepped neon lightning bolt snap for 420 ms before showing the scorecard overlay
+        // Let the player see the lightning snap for 240 ms, then pop the compact replay card & focus Play Again
         state.zapOverlayTimer = setTimeout(() => {
           el.zapOverlay.classList.remove("hidden");
-        }, 420);
+          el.btnRetryGame.focus({ preventScroll: true });
+        }, 240);
       } else {
         setOwlState(nextSnap.danger_ratio >= 0.88 ? "sputter" : "idle");
         audio.updateTelemetry(nextSnap.danger_ratio, nextSnap.level_index);
@@ -1745,6 +1774,54 @@ function wireUiEvents() {
     resetGameSession(true);
   });
 
+  // Tapping / clicking the darkened backdrop (or starting a fresh 2-finger/trackpad pinch) replays immediately
+  el.zapOverlay.addEventListener("click", (e) => {
+    if (e.target === el.zapOverlay && canQuickReplayAfterZap()) {
+      audio.unlock();
+      resetGameSession(true);
+    }
+  });
+  el.zapOverlay.addEventListener(
+    "touchstart",
+    (e) => {
+      if (
+        e.touches.length >= 2 &&
+        state.mode === "game" &&
+        state.snap?.broken_down &&
+        performance.now() - (state.zapTimestampMs || 0) > 650
+      ) {
+        e.preventDefault();
+        audio.unlock();
+        resetGameSession(true);
+      }
+    },
+    { passive: false }
+  );
+  el.zapOverlay.addEventListener(
+    "wheel",
+    (e) => {
+      if (
+        e.ctrlKey &&
+        state.mode === "game" &&
+        state.snap?.broken_down &&
+        performance.now() - (state.zapTimestampMs || 0) > 650
+      ) {
+        e.preventDefault();
+        audio.unlock();
+        resetGameSession(true);
+      }
+    },
+    { passive: false }
+  );
+
+  // Clicking the top-right status lamp when zapped replays immediately
+  el.hudLamp.addEventListener("click", () => {
+    if (state.snap?.broken_down) {
+      audio.unlock();
+      resetGameSession(true);
+    }
+  });
+
   el.stageButtons.forEach((btn) => {
     btn.addEventListener("click", () => {
       audio.unlock();
@@ -1752,13 +1829,13 @@ function wireUiEvents() {
       el.stageButtons.forEach((b) =>
         b.classList.toggle("active", b === btn)
       );
-      resetGameSession(false);
+      resetGameSession(state.hasPlayedOnce);
     });
   });
 
   el.chkAutoAdvance.addEventListener("change", () => {
     state.autoAdvance = el.chkAutoAdvance.checked;
-    resetGameSession(false);
+    resetGameSession(state.running);
   });
 
   el.inputSeed.addEventListener("change", () => {
@@ -1766,7 +1843,7 @@ function wireUiEvents() {
     state.seedNum = parsed.num;
     state.seedHex = parsed.hex;
     el.inputSeed.value = parsed.hex;
-    resetGameSession(false);
+    resetGameSession(state.hasPlayedOnce);
   });
 
   el.btnRandomSeed.addEventListener("click", () => {
@@ -1775,7 +1852,7 @@ function wireUiEvents() {
     state.seedNum = next.num;
     state.seedHex = next.hex;
     el.inputSeed.value = next.hex;
-    resetGameSession(false);
+    resetGameSession(state.hasPlayedOnce);
   });
 
   el.btnResetRun.addEventListener("click", () => {

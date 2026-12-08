@@ -62,6 +62,7 @@ export class FrenkelAudioEngine {
       flawless: null,
     };
     this._voiceFetchStarted = false;
+    this._activeVoice = null;
   }
 
   _preloadAnnouncerClips() {
@@ -213,6 +214,7 @@ export class FrenkelAudioEngine {
   startMusic(stageIndex = 0) {
     this.unlock();
     if (!this.ctx) return;
+    this._stopActiveVoice();
     this.stageIndex = stageIndex;
     const now = this.ctx.currentTime;
     this.musicBus.gain.cancelScheduledValues(now);
@@ -311,8 +313,23 @@ export class FrenkelAudioEngine {
     }
   }
 
+  _stopActiveVoice() {
+    if (!this._activeVoice || !this.ctx) return;
+    const { src, gain } = this._activeVoice;
+    this._activeVoice = null;
+    try {
+      const now = this.ctx.currentTime;
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setTargetAtTime(0.0001, now, 0.012);
+      src.stop(now + 0.045);
+    } catch (_) {
+      // already stopped
+    }
+  }
+
   _playVoiceBuffer(audioBuffer, startTime, gainValue = 1.15) {
     if (!this.ctx || !audioBuffer || this.muted) return;
+    this._stopActiveVoice();
     const src = this.ctx.createBufferSource();
     src.buffer = audioBuffer;
     const g = this.ctx.createGain();
@@ -325,6 +342,12 @@ export class FrenkelAudioEngine {
       g.connect(wet);
       wet.connect(this.hallConvolver);
     }
+    this._activeVoice = { src, gain: g };
+    src.onended = () => {
+      if (this._activeVoice && this._activeVoice.src === src) {
+        this._activeVoice = null;
+      }
+    };
     src.start(startTime);
   }
 
