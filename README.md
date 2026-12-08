@@ -42,5 +42,4 @@ here.
 
 ## License
 
-Proprietary. Copyright Two AM Logic Inc. No licence is granted; see [LICENSE](LICENSE). This repository is private and stays private.
-The clean-room rules in CONTRIBUTING.md stay in force; the repository is intended to be relicensed under MIT at public release.
+MIT; see [`LICENSE`](LICENSE).

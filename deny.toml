@@ -13,7 +13,7 @@ confidence-threshold = 0.9
 # Scoped exceptions, one crate each, all transitive through the pinned
 # geode-fem (`geode-core`) and unmodified; none of their files enter this tree
 # (docs/design/m3-fields.md, "Decision"). `colored` is the only copyleft one:
-# MPL-2.0 is file-level copyleft, so frenkel's own code is unaffected.
+# MPL-2.0 is file-level copyleft, so frenkel's own MIT code is unaffected.
 # Remove the `colored` entry when geode-fem#1365 (an electrostatics-only build
 # without the Burn stack) lands upstream and the pin moves.
 exceptions = [
@@ -26,12 +26,6 @@ exceptions = [
     # frenkel-py bindings.
     { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "target-lexicon" },
 ]
-
-# The three workspace crates are private (`publish = false`) and carry
-# `LicenseRef-Proprietary` (LICENSE). The allow list is for third-party code,
-# so cargo-deny skips the workspace crates instead of checking them against it.
-[licenses.private]
-ignore = true
 
 # Advisories are checked in CI. Only the two accepted ones below are ignored,
 # by ID; there is no blanket `unmaintained = "none"`, so any new advisory still
