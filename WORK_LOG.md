@@ -10,6 +10,17 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ### 2026-12-07
 
+- **PR #733**: ci: fold lint jobs, cache msrv, and coalesce queued main runs
+- **PR #732**: fix(rng): keep open_unit_uniform strictly below one
+- **PR #730**: fix(deps): bump serde_json to 1.0.157 for RUSTSEC-2026-0649/0650
+- **PR #727**: refactor(rng): use open_unit_uniform in the weibull test and Type II example
+- **PR #726**: refactor(cli): share the thread-pool setup between run and validate
+- **PR #721**: chore: take sha2 at 0.11, lindhard's line, for one RustCrypto stack
+- **Issue #731** (closed): Keep the maximum open_unit_uniform draw below one
+- **Issue #728** (closed): deny: serde_json 1.0.154 hits RUSTSEC-2026-0649/0650 — the advisories gate is red on main and every PR
+- **Issue #725** (closed): Use open_unit_uniform in the two remaining inline copies
+- **Issue #724** (closed): Share Rayon pool setup between CLI run and validate
+- **Issue #719** (closed): Take sha2 at 0.11 (lindhard's line): the 0.10.9 pin alone puts six crates in the Linux build, and its Cargo.toml rationale does not hold there
 - **Issue #720** (closed): Share the seeded integrator call across sample and quantile runners
 - **Issue #715** (closed): Reuse the provenance row splitter to correct ten validation report entries
 - **Issue #706** (closed): Correct the charge exponent in the SqrtE coefficient provenance row
