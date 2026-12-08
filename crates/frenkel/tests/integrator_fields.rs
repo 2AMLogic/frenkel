@@ -25,6 +25,7 @@ mod common;
 
 use common::{lattice_with, p, result_bits};
 use frenkel::constants::BOLTZMANN;
+#[cfg(feature = "fieldmap")]
 use frenkel::fieldmap::{field_map, FieldMapSpec};
 use frenkel::integrator::{
     run, run_sample_with_events, variate, ConstantStress, IntegratorError, JouleFeedback, Path,
@@ -642,6 +643,7 @@ fn per_cell_time_change_takes_only_a_no_op_field_map() {
     }
 }
 
+#[cfg(feature = "fieldmap")]
 #[test]
 fn conductor_cells_never_fire_and_are_not_defects() {
     // A real field map: a recessed top electrode puts conductor cells in

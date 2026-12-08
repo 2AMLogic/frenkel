@@ -163,12 +163,18 @@ where
     T: Send,
     F: Fn(u32) -> T + Sync + Send,
 {
-    use rayon::prelude::*;
-
     let Some(last) = last_sample_index(first, count)? else {
         return Ok(Vec::new());
     };
-    Ok((first..=last).into_par_iter().map(f).collect())
+    #[cfg(feature = "parallel")]
+    {
+        use rayon::prelude::*;
+        Ok((first..=last).into_par_iter().map(f).collect())
+    }
+    #[cfg(not(feature = "parallel"))]
+    {
+        Ok((first..=last).map(f).collect())
+    }
 }
 
 #[cfg(test)]

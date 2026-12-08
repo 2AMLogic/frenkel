@@ -2877,6 +2877,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "frenkel-wasm"
+version = "0.0.0"
+dependencies = [
+ "frenkel",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "futures"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"

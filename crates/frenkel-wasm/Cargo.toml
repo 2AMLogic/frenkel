@@ -1,0 +1,19 @@
+[package]
+name = "frenkel-wasm"
+description = "WebAssembly front end for frenkel: real-time 3D oxide percolation game and Weibull TDDB lab"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+# `cdylib` emits the WebAssembly module; `rlib` lets native tests link the crate directly.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+frenkel = { path = "../frenkel", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+wasm-bindgen = "=0.2.130"

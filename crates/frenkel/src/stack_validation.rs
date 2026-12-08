@@ -15,8 +15,11 @@
 //! (`Source::Assumed`); rows: `docs/data-provenance.md`, "`stack` test inputs
 //! (#212)" and "M3 multi-electrode stack test inputs".
 
+#[cfg(feature = "fieldmap")]
 use crate::fieldmap::conductors::{Conductor, Plane};
+#[cfg(feature = "fieldmap")]
 use crate::fieldmap::multi_electrode::{multi_electrode_map, MultiElectrodeSpec};
+#[cfg(feature = "fieldmap")]
 use crate::fields::EPS0;
 use crate::integrator;
 use crate::integrator_validation::TestLaw;
@@ -362,6 +365,7 @@ pub fn interlayer_result() -> Result<InterlayerResult, StackCheckError> {
 }
 
 /// Every cell of layer `z`.
+#[cfg(feature = "fieldmap")]
 fn layer_cells(l: &Lattice, z: u32) -> Vec<u32> {
     let (nx, ny, _) = l.dims();
     (0..ny)
@@ -378,6 +382,7 @@ fn layer_cells(l: &Lattice, z: u32) -> Vec<u32> {
 /// # Errors
 ///
 /// [`StackCheckError`] if the field map fails.
+#[cfg(feature = "fieldmap")]
 pub fn floating_plate_divider_error() -> Result<f64, StackCheckError> {
     let l = lattice(FLOATING_N, 4);
     let conductors = vec![

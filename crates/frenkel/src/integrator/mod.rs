@@ -259,8 +259,8 @@
 //!
 //! [`Problem::with_fields`] gives every cell its own static field `E_i`
 //! (V/m), `None` for a conductor cell: the `as_slice()` of a
-//! [`crate::fieldmap::CellFields`] or a
-//! [`crate::fieldmap::multi_electrode::MultiElectrodeMap`]. The map is
+//! `crate::fieldmap::CellFields` or a
+//! `crate::fieldmap::multi_electrode::MultiElectrodeMap`. The map is
 //! read as the field at the stress's field at `t = 0`, `E_ref`, and cell `i`
 //! reads the stress's drive with its field `E(t)` replaced by
 //! `E(t) · E_i / E_ref` (only the voltage scale varies in time; the shape of
@@ -270,15 +270,15 @@
 //! rescaling is exact only if every cell field is proportional to the
 //! stress's voltage: every driven potential follows the stress and every
 //! floating conductor is uncharged. A two-electrode
-//! [`crate::fieldmap::CellFields`] always is. A
-//! [`crate::fieldmap::multi_electrode::MultiElectrodeMap`] is not when a
+//! `crate::fieldmap::CellFields` always is. A
+//! `crate::fieldmap::multi_electrode::MultiElectrodeMap` is not when a
 //! floating conductor carries a net charge `Q_F != 0` (the field is then
 //! affine, `a_i V + b_i Q_F`) or when several driven electrodes have
 //! potentials that do not all follow the stress (a fixed gate bias beside a
 //! ramped drain). Such a map is valid only while the stress stays at
 //! `E_ref`; for any other `E(t)` every cell field is wrong, and nothing
 //! here can tell, since only the slice is passed. Check
-//! [`crate::fieldmap::multi_electrode::MultiElectrodeMap::scales_linearly`]
+//! `crate::fieldmap::multi_electrode::MultiElectrodeMap::scales_linearly`
 //! first. Re-solving the map per time step is M4's.
 //!
 //! The cases mirror those of the temperature, chosen once, never silently:

@@ -72,11 +72,13 @@ pub fn within_ref(a: f64, b: f64, tol: f64) -> bool {
 /// Thread counts the determinism check runs on by default.
 pub const DEFAULT_THREAD_COUNTS: [usize; 3] = [1, 2, 8];
 
-/// Runs `f` on a fresh rayon pool of exactly `threads` threads.
+/// Runs `f` on a fresh rayon pool of exactly `threads` threads (or
+/// sequentially when the `parallel` feature is disabled).
 ///
 /// # Panics
 ///
 /// Panics if `threads` is zero or the pool cannot be built.
+#[cfg(feature = "parallel")]
 pub fn on_threads<T: Send>(threads: usize, f: impl FnOnce() -> T + Send) -> T {
     assert!(threads > 0, "thread count must be positive");
     rayon::ThreadPoolBuilder::new()
@@ -84,6 +86,17 @@ pub fn on_threads<T: Send>(threads: usize, f: impl FnOnce() -> T + Send) -> T {
         .build()
         .expect("rayon pool")
         .install(f)
+}
+
+/// Sequential fallback for `on_threads` when `parallel` is disabled.
+///
+/// # Panics
+///
+/// Panics if `threads` is zero.
+#[cfg(not(feature = "parallel"))]
+pub fn on_threads<T: Send>(threads: usize, f: impl FnOnce() -> T + Send) -> T {
+    assert!(threads > 0, "thread count must be positive");
+    f()
 }
 
 /// Runs `workload` on each of `thread_counts` and asserts every result equals
@@ -203,7 +216,7 @@ pub fn assert_embedded_block(
     );
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "parallel"))]
 mod tests {
     use super::{assert_identical_across_threads, on_threads};
 

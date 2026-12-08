@@ -45,6 +45,7 @@
 //! bit-identical on any thread count
 //! (`crates/frenkel/tests/streaming_integrator.rs`).
 
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
 use super::{
@@ -182,18 +183,23 @@ pub fn run_quantiles(
     let shards = SHARDS.min(count);
     // `collect` into a Vec keeps shard order, whatever order the shards
     // finish in.
+    let fold_shard = |j: u64| -> Result<QuantileRun, IntegratorError> {
+        let mut part = QuantileRun::empty(k)?;
+        for offset in shard_range(count, shards, j) {
+            let sample = first + u32::try_from(offset).expect("checked: the last index fits u32");
+            let r = seeded_sample(problem, &gl, seed, sample);
+            part.fold(r)?;
+        }
+        Ok(part)
+    };
+    #[cfg(feature = "parallel")]
     let parts = (0..shards)
         .into_par_iter()
-        .map(|j| {
-            let mut part = QuantileRun::empty(k)?;
-            for offset in shard_range(count, shards, j) {
-                let sample =
-                    first + u32::try_from(offset).expect("checked: the last index fits u32");
-                let r = seeded_sample(problem, &gl, seed, sample);
-                part.fold(r)?;
-            }
-            Ok(part)
-        })
+        .map(fold_shard)
+        .collect::<Result<Vec<QuantileRun>, IntegratorError>>()?;
+    #[cfg(not(feature = "parallel"))]
+    let parts = (0..shards)
+        .map(fold_shard)
         .collect::<Result<Vec<QuantileRun>, IntegratorError>>()?;
     let mut out = QuantileRun::empty(k)?;
     for part in &parts {

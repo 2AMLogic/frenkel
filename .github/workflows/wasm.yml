@@ -1,0 +1,74 @@
+name: WASM
+
+# Builds the WebAssembly package of crates/frenkel-wasm, runs the headless Node
+# parity and physical-monotonicity tests, builds the static browser bundle via
+# scripts/deploy-site.sh --build-only, and enforces the < 250 KB raw .wasm
+# budget.
+
+on:
+  pull_request:
+    paths:
+      - "crates/frenkel/**"
+      - "crates/frenkel-wasm/**"
+      - "site/**"
+      - "scripts/deploy-site.sh"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/wasm.yml"
+      - ".github/actions/install-wasm-bindgen/**"
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wasm-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  wasm:
+    name: Build WASM, test under Node, and verify < 250 KB size
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned toolchain and wasm32 target
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: wasm
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install binaryen (wasm-opt)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends binaryen
+      - uses: ./.github/actions/install-wasm-bindgen
+      - name: Check frenkel --no-default-features tests
+        run: cargo test -p frenkel --no-default-features
+      - name: Build Node WASM package
+        run: crates/frenkel-wasm/build.sh nodejs "$RUNNER_TEMP/frenkel-wasm-node"
+      - name: Run headless Node parity tests
+        run: node --test crates/frenkel-wasm/tests/node/*.test.mjs
+        env:
+          FRENKEL_WASM_PKG: ${{ runner.temp }}/frenkel-wasm-node
+      - name: Build browser site bundle (--build-only)
+        run: scripts/deploy-site.sh --build-only
+      - name: Assert raw .wasm < 250 KB and report size
+        run: |
+          set -euo pipefail
+          wasm="site/dist/pkg/frenkel_wasm_bg.wasm"
+          raw=$(stat -c %s "$wasm")
+          gz=$(gzip -9 -c "$wasm" | wc -c | tr -d ' ')
+          echo "frenkel_wasm_bg.wasm: $raw bytes raw, $gz bytes gzipped"
+          echo "frenkel_wasm_bg.wasm: $raw bytes raw, $gz bytes gzipped" >> "$GITHUB_STEP_SUMMARY"
+          if (( raw >= 256000 )); then
+            echo "::error::frenkel_wasm_bg.wasm is $raw bytes (>= 256000 bytes / 250 KB ceiling)" >&2
+            exit 1
+          fi

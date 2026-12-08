@@ -34,9 +34,9 @@ use frenkel::kinetics::hydrogen_release::HydrogenRelease;
 use frenkel::kinetics::{Drive, GenerationRate};
 use frenkel::lattice::NeighbourRule;
 use frenkel::parameter::Source;
+use frenkel::rng::run_samples;
 use frenkel::stress::{ConstantCurrent, ConstantCurrentError};
 use frenkel::testing::assert_f64_bits_identical_across_threads;
-use rayon::prelude::*;
 
 const Q: f64 = ELEMENTARY_CHARGE.value();
 const M0: f64 = ELECTRON_MASS.value();
@@ -281,17 +281,15 @@ fn target_unreachable_mid_run_stops_the_sample() {
 /// for none.
 fn flatten(cc: &ConstantCurrent<'_>, problem: &Problem<'_>, seed: u64, n: u32) -> Vec<f64> {
     let results: Vec<SampleResult> = run(problem, seed, 0, u64::from(n)).unwrap();
-    let v_bd: Vec<f64> = (0..n)
-        .into_par_iter()
-        .map(|sample| {
-            let (r, events) = run_sample_with_events(problem, seed, sample);
-            if r.t_bd.is_none() {
-                return -1.0;
-            }
-            let cells: Vec<u32> = events.iter().map(|e| e.cell).collect();
-            cc.operating_point(&cells[..cells.len() - 1]).unwrap().v_c
-        })
-        .collect();
+    let v_bd: Vec<f64> = run_samples(0, u64::from(n), |sample| {
+        let (r, events) = run_sample_with_events(problem, seed, sample);
+        if r.t_bd.is_none() {
+            return -1.0;
+        }
+        let cells: Vec<u32> = events.iter().map(|e| e.cell).collect();
+        cc.operating_point(&cells[..cells.len() - 1]).unwrap().v_c
+    })
+    .unwrap();
     results
         .iter()
         .zip(v_bd)

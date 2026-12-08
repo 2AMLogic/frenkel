@@ -191,6 +191,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+#[cfg(feature = "parallel")]
 use rayon::prelude::*;
 
 use crate::conduction::injection::Cathode;
@@ -1169,9 +1170,16 @@ impl StackIv {
             };
             // Parallel map into a Vec in column order, then a sequential sum:
             // bit-identical on any thread count.
+            #[cfg(feature = "parallel")]
             let per_column: Vec<Result<f64, ConductionError>> = prep
                 .defective
                 .par_iter()
+                .map(|d| self.column_density(&profile, d, &contacts))
+                .collect();
+            #[cfg(not(feature = "parallel"))]
+            let per_column: Vec<Result<f64, ConductionError>> = prep
+                .defective
+                .iter()
                 .map(|d| self.column_density(&profile, d, &contacts))
                 .collect();
             #[allow(clippy::cast_precision_loss)]

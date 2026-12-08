@@ -407,8 +407,8 @@ impl<'a> Problem<'a> {
 
     /// Gives every cell its own static field, V/m, one entry per lattice
     /// cell in lattice order, `None` for a conductor cell: the
-    /// [`crate::fieldmap::CellFields::as_slice`] (or
-    /// [`crate::fieldmap::multi_electrode::MultiElectrodeMap::as_slice`]) of
+    /// `crate::fieldmap::CellFields::as_slice` (or
+    /// `crate::fieldmap::multi_electrode::MultiElectrodeMap::as_slice`) of
     /// a map solved at the stress's field at `t = 0`, `E_ref`. Cell `i`
     /// reads the stress's drive with its field `E(t)` replaced by
     /// `E(t) · E_i / E_ref`, and a conductor cell never fires. Picks the case of the module
@@ -421,13 +421,13 @@ impl<'a> Problem<'a> {
     /// **The map must scale with the one applied voltage.** The rescaling
     /// is exact only if every driven potential of the map's problem is
     /// proportional to the stress's voltage and every floating conductor is
-    /// uncharged. For a [`crate::fieldmap::multi_electrode::MultiElectrodeMap`]
+    /// uncharged. For a `crate::fieldmap::multi_electrode::MultiElectrodeMap`
     /// with a charged floating conductor (field `a_i V + b_i Q_F`) or with
     /// several driven electrodes whose potentials do not all follow the
     /// stress, the map is valid only while the stress stays at `E_ref`, and
     /// every cell field is silently wrong otherwise: this function sees only
     /// the slice and cannot refuse it. Check
-    /// [`crate::fieldmap::multi_electrode::MultiElectrodeMap::scales_linearly`]
+    /// `crate::fieldmap::multi_electrode::MultiElectrodeMap::scales_linearly`
     /// before passing such a map. Re-solving the map per time step is M4's.
     /// Under a voltage-driven law every dielectric cell sees the same
     /// voltage, so the map only removes the conductor cells.

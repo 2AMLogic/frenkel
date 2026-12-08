@@ -26,12 +26,12 @@ use frenkel::integrator::{run_sample_with_events, Problem};
 use frenkel::kinetics::power_law::PowerLaw;
 use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::parameter::Source;
+use frenkel::rng::run_samples;
 use frenkel::stress::closed_loop::{
     delivered_energy, run_closed_loop, summarise, LoopConfig, LoopError, LoopOutcome, Termination,
 };
 use frenkel::stress::schedule::{repeat, Schedule, ScheduledStress, Segment, Terminal};
 use frenkel::testing::assert_identical_across_threads;
-use rayon::prelude::*;
 
 const Q: f64 = ELEMENTARY_CHARGE.value();
 const M0: f64 = ELECTRON_MASS.value();
@@ -417,18 +417,16 @@ fn results_are_bit_identical_on_1_2_and_8_threads() {
         ..config(&s)
     };
     let out = assert_identical_across_threads(&[1, 2, 8], || {
-        (0..SAMPLES)
-            .into_par_iter()
-            .map(|i| {
-                let o = closed(&s, &cfg, i);
-                (
-                    o.detected_at,
-                    o.crossing_time.map(f64::to_bits),
-                    o.resistance.map(f64::to_bits),
-                    o.stress_time.to_bits(),
-                )
-            })
-            .collect::<Vec<_>>()
+        run_samples(0, u64::from(SAMPLES), |i| {
+            let o = closed(&s, &cfg, i);
+            (
+                o.detected_at,
+                o.crossing_time.map(f64::to_bits),
+                o.resistance.map(f64::to_bits),
+                o.stress_time.to_bits(),
+            )
+        })
+        .unwrap()
     });
     assert_eq!(out.len(), SAMPLES as usize);
 }

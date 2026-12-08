@@ -5,13 +5,12 @@
 //! `cargo test -p frenkel --test weibull -- --nocapture` to read the numbers
 //! quoted in the doc note.
 
-use frenkel::rng::{open_unit_uniform, stream};
+use frenkel::rng::{open_unit_uniform, run_samples, stream};
 use frenkel::stats::weibull::{
     fit, scale_cdf_to_area, weibull_plot, write_plot_csv, Weibull, WeibullError, CONFIDENCE_LEVEL,
     PLOT_CSV_HEADER,
 };
 use frenkel::testing::assert_f64_bits_identical_across_threads;
-use rayon::prelude::*;
 
 const SEED: u64 = 0x5745_4942_554c_4c00; // "WEIBULL\0"
 const ETA: f64 = 2.0;
@@ -50,19 +49,17 @@ fn draw(beta: f64, n: usize, censor: bool, replicate: u32, cell: u32) -> (Vec<f6
 
 /// Per replicate: `[β̂, η̂, β covered, η covered]` (flags as 0/1).
 fn run_cell(beta: f64, n: usize, censor: bool, cell: u32, replicates: u32) -> Vec<[f64; 4]> {
-    (0..replicates)
-        .into_par_iter()
-        .map(|r| {
-            let (x, c) = draw(beta, n, censor, r, cell);
-            let f = fit(&x, &c).expect("fit");
-            [
-                f.beta,
-                f.eta,
-                f64::from(u8::from(f.beta_bounds.contains(beta))),
-                f64::from(u8::from(f.eta_bounds.contains(ETA))),
-            ]
-        })
-        .collect()
+    run_samples(0, u64::from(replicates), |r| {
+        let (x, c) = draw(beta, n, censor, r, cell);
+        let f = fit(&x, &c).expect("fit");
+        [
+            f.beta,
+            f.eta,
+            f64::from(u8::from(f.beta_bounds.contains(beta))),
+            f64::from(u8::from(f.eta_bounds.contains(ETA))),
+        ]
+    })
+    .unwrap()
 }
 
 struct CellSummary {
