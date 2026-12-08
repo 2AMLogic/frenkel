@@ -187,16 +187,12 @@ export async function renderScorecardPng({
   ctx.fillStyle = "#ffffff";
   ctx.fillText("frenkel", 264, 58);
 
-  ctx.font = `600 11px ${MONO}`;
-  ctx.fillStyle = "#3ee0e8";
-  ctx.fillText("NO LATENCY", 362, 57);
-
   ctx.font = `500 11px ${MONO}`;
   ctx.fillStyle = "#8d97a5";
   ctx.fillText(
     mode === "lab"
-      ? "MODE 02 // 3D PERCOLATION & WEIBULL TDDB MONTE CARLO LAB"
-      : "MODE 01 // PINCH-THE-GATE 3D OXIDE PERCOLATION SURVIVAL",
+      ? "WEIBULL TDDB LAB · 3D PERCOLATION"
+      : "OXIDE PINCH · 3D PERCOLATION",
     110,
     80
   );
@@ -206,13 +202,13 @@ export async function renderScorecardPng({
   ctx.fillStyle = "#0b0e13";
   ctx.strokeStyle = "#2aa8b0";
   ctx.beginPath();
-  ctx.roundRect(W - 270, 46, 224, 34, 4);
+  ctx.roundRect(W - 246, 46, 200, 34, 4);
   ctx.fill();
   ctx.stroke();
   ctx.font = `700 12px ${MONO}`;
   ctx.fillStyle = "#3ee0e8";
   ctx.textAlign = "center";
-  ctx.fillText(`2AM LOGIC // MIT · ${kbText}`, W - 158, 67);
+  ctx.fillText(`MIT RUST · ${kbText}`, W - 146, 67);
   ctx.textAlign = "left";
 
   // Left viewport bezel (710 x 495)
@@ -402,12 +398,12 @@ export async function renderScorecardPng({
 
   ctx.font = `700 12px ${MONO}`;
   ctx.fillStyle = "#3ee0e8";
-  ctx.fillText("BEAT THIS SEED → https://frenkel.2amlogic.com", 46, 635);
+  ctx.fillText("frenkel.2amlogic.com", 46, 635);
 
   ctx.font = `500 11px ${MONO}`;
   ctx.fillStyle = "#8d97a5";
   ctx.textAlign = "right";
-  ctx.fillText("github.com/2AMLogic/frenkel · #![forbid(unsafe_code)]", W - 46, 635);
+  ctx.fillText("2amlogic.com · github.com/2AMLogic/frenkel", W - 46, 635);
   ctx.textAlign = "left";
 
   return new Promise((resolve, reject) => {
