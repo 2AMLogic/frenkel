@@ -8,6 +8,13 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ## Entries
 
+### 2026-12-08
+
+- **PR #738**: fix(site): instant post-breakdown replay and minimalist instrument copy
+- **PR #737**: feat(site): integrate canonical 2AM neon-tube owl, og.png, and post-zap brand bridge
+- **PR #736**: feat: add frenkel-wasm, Pinch-the-Gate oxide percolation web toy, and ubuntu-latest CI
+- **PR #735**: chore: relicense under MIT for public release
+
 ### 2026-12-07
 
 - **PR #733**: ci: fold lint jobs, cache msrv, and coalesce queued main runs
