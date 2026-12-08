@@ -1,5 +1,6 @@
 /target/
 /site/dist/
+/book/book/
 **/*.rs.bk
 /validation/oracle-runs/
 __pycache__/

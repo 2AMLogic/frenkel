@@ -1,0 +1,16 @@
+/* frenkel manual: the site palette of site/web/style.css on mdBook's themes.
+   mdBook sets the theme as a class on <html>. Light and rust are the two
+   light themes and take a darker orange for contrast; coal, navy and ayu
+   take the neon orange the site uses on its dark background. */
+
+html.light,
+html.rust,
+html:not(.js) {
+  --links: #a65a00;
+}
+
+html.coal,
+html.navy,
+html.ayu {
+  --links: #ffa028;
+}
