@@ -3,7 +3,11 @@
 # the full radial + size blocks and the rim-check block of
 # docs/reports/m7-dbm-statistics.md against the library output. One invocation,
 # run on a dedicated Spot instance through `repo-script`; never on a shared host.
-# Output lands under dbm-report-check-out/ (the declared output).
+# Output lands under dbm-report-check-out/ (the declared output):
+#   driver.log, machine.txt, apt.log, rustup.log, build.log, rustc.txt,
+#   test.log, exit-status.txt (test harness status), wall-seconds.txt.
+# The script exits with the test harness's status, so a drifted report block
+# fails the job rather than looking like a pass.
 set -u
 out="dbm-report-check-out"
 mkdir -p "$out"
@@ -31,4 +35,4 @@ rc=$?
 echo "$rc" > "$out/exit-status.txt"
 echo "$(( $(date +%s) - start ))" > "$out/wall-seconds.txt"
 log "done rc=$rc"
-exit 0
+exit "$rc"
