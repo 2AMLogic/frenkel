@@ -88,6 +88,8 @@ build() {
 
 publish() {
   [ -f "$dist/index.html" ] || { echo "error: $dist/index.html missing; build first" >&2; exit 1; }
+  need python3 "scripts/check-site-links.py verifies the built bundle before deploy"
+  python3 "$root/scripts/check-site-links.py" "$dist"
 
   cd "$root"
   local branch

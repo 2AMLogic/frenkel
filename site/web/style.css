@@ -490,6 +490,12 @@ code {
 .fault-lamp.armed {
   color: var(--neon-cyan);
   border-color: var(--neon-cyan-dim);
+  cursor: pointer;
+}
+
+.fault-lamp.armed:hover {
+  border-color: var(--neon-cyan);
+  background: rgb(62 224 232 / 0.12);
 }
 
 .fault-lamp.live {
@@ -567,6 +573,16 @@ code {
   overflow-y: auto;
   background: rgb(11 14 19 / 0.76);
   z-index: 8;
+}
+
+/* Let clicks, drags, pinches, and wheel gestures anywhere on the start screen
+   pass straight through to #game-canvas while keeping ▶ START focusable/clickable. */
+#start-overlay {
+  pointer-events: none;
+}
+
+#start-overlay #btn-start-game {
+  pointer-events: auto;
 }
 
 .hidden {
@@ -892,7 +908,6 @@ code {
 .tox-fader {
   writing-mode: vertical-lr;
   direction: rtl;
-  appearance: slider-vertical;
   width: 28px;
   height: 290px;
   accent-color: var(--neon-cyan);
