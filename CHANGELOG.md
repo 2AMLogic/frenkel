@@ -159,6 +159,16 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- Browser game start-screen input and Pages bundle guardrails (`site/`,
+  `scripts/check-site-links.py`, `scripts/deploy-site.sh`): `#start-overlay`
+  now passes pointer and wheel gestures through to `#game-canvas` (while
+  keeping `#btn-start-game` clickable and focusable), queues an early click
+  made while `.wasm` is still fetching so the run starts on initialization,
+  and allows clicking the armed `READY // PINCH` status lamp to start.
+  `scripts/check-site-links.py` (now also run by `scripts/deploy-site.sh`
+  `publish()` before `wrangler pages deploy`) verifies that `pkg/frenkel_wasm.js`
+  and a valid `< 250 KB` `\0asm` binary at `pkg/frenkel_wasm_bg.wasm` are
+  present with no leftover `pkg/.gitignore`.
 - The validation report gave ten checks the standing `cited` where their
   `docs/data-provenance.md` row says `assumed:` (#715): the six M8 checks on
   the `stack` test inputs row (`m8.stack_survival_product_rule`,

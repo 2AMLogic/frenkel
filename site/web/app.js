@@ -29,6 +29,7 @@ const state = {
   // Game session & live state
   session: null,
   running: false, // false while waiting at start overlay
+  pendingAutoStart: false,
   hasPlayedOnce: false,
   targetToxNm: 3.4,
   snap: null,
@@ -354,7 +355,13 @@ function resetGameSession(autoStart = false) {
 }
 
 function startLiveRunIfArmed() {
-  if (!state.wasmReady || !state.session) return;
+  if (!state.wasmReady || !state.session) {
+    state.pendingAutoStart = true;
+    if (el.btnStartGame) el.btnStartGame.textContent = "LOADING…";
+    return;
+  }
+  state.pendingAutoStart = false;
+  if (el.btnStartGame) el.btnStartGame.textContent = "▶ START";
   if (state.snap && state.snap.broken_down) return;
   if (!state.running) {
     state.running = true;
@@ -444,7 +451,7 @@ function updateHud(snap) {
     el.hudLamp.className = "fault-lamp live";
   } else {
     el.hudLamp.textContent = "READY // PINCH";
-    el.hudLamp.title = "";
+    el.hudLamp.title = "Click to start";
     el.hudLamp.className = "fault-lamp armed";
   }
 }
@@ -1090,7 +1097,13 @@ function installGameInputHandlers() {
   );
 
   canvas.addEventListener("touchend", () => {
+    audio.unlock();
     touchMode = null;
+  });
+
+  canvas.addEventListener("click", () => {
+    audio.unlock();
+    startLiveRunIfArmed();
   });
 
   // 2. Desktop Mouse Pointer Drag on Plates or Highway Target Band
@@ -1120,23 +1133,21 @@ function installGameInputHandlers() {
   });
 
   // 3. MacBook Trackpad Pinch-to-Zoom (`e.ctrlKey` wheel) + Desktop Mouse Wheel
-  canvas.addEventListener(
-    "wheel",
-    (e) => {
-      e.preventDefault();
-      audio.unlock();
-      if (state.snap?.broken_down) return;
-      if (e.ctrlKey) {
-        // Trackpad 2-finger pinch: deltaY > 0 is pinch-in (thinner), deltaY < 0 is spread-out (wider)
-        const next = state.targetToxNm * Math.exp(-e.deltaY * 0.016);
-        setTargetTox(next, true);
-      } else {
-        const next = state.targetToxNm - e.deltaY * 0.0045;
-        setTargetTox(next, true);
-      }
-    },
-    { passive: false }
-  );
+  const handleScopeWheel = (e) => {
+    e.preventDefault();
+    audio.unlock();
+    if (state.snap?.broken_down) return;
+    if (e.ctrlKey) {
+      // Trackpad 2-finger pinch: deltaY > 0 is pinch-in (thinner), deltaY < 0 is spread-out (wider)
+      const next = state.targetToxNm * Math.exp(-e.deltaY * 0.016);
+      setTargetTox(next, true);
+    } else {
+      const next = state.targetToxNm - e.deltaY * 0.0045;
+      setTargetTox(next, true);
+    }
+  };
+  canvas.addEventListener("wheel", handleScopeWheel, { passive: false });
+  el.startOverlay.addEventListener("wheel", handleScopeWheel, { passive: false });
 
   // Safari GestureEvent fallback for trackpad pinch
   let gestureBaseTox = 3.4;
@@ -1813,11 +1824,14 @@ function wireUiEvents() {
     { passive: false }
   );
 
-  // Clicking the top-right status lamp when zapped replays immediately
+  // Clicking the top-right status lamp starts when armed or replays immediately when zapped
   el.hudLamp.addEventListener("click", () => {
     if (state.snap?.broken_down) {
       audio.unlock();
       resetGameSession(true);
+    } else if (!state.running) {
+      audio.unlock();
+      startLiveRunIfArmed();
     }
   });
 
@@ -1897,9 +1911,12 @@ async function bootstrap() {
   const wasmUrl = new URL("./pkg/frenkel_wasm_bg.wasm", import.meta.url);
   try {
     const headResp = await fetch(wasmUrl);
+    if (!headResp.ok) {
+      throw new Error(`HTTP ${headResp.status}`);
+    }
     const buf = await headResp.arrayBuffer();
     state.wasmBytesRaw = buf.byteLength;
-    await init(buf);
+    await init({ module_or_path: buf });
   } catch (_) {
     await init();
   }
@@ -1908,7 +1925,10 @@ async function bootstrap() {
   state.catalog = JSON.parse(dielectric_catalog());
   initLabWorker();
 
-  resetGameSession(false);
+  const autoStart = state.pendingAutoStart;
+  state.pendingAutoStart = false;
+  if (el.btnStartGame) el.btnStartGame.textContent = "▶ START";
+  resetGameSession(autoStart);
   if (state.mode === "lab" || state.mode === "about") {
     setMode(state.mode);
   }
@@ -1919,4 +1939,11 @@ async function bootstrap() {
   });
 }
 
-bootstrap();
+bootstrap().catch((err) => {
+  console.error("frenkel WASM bootstrap failed:", err);
+  if (el.hudLamp) {
+    el.hudLamp.textContent = "WASM LOAD ERR";
+    el.hudLamp.className = "fault-lamp zapped";
+  }
+  showToast(`Failed to load WASM engine: ${err?.message || err}`);
+});
