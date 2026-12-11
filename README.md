@@ -20,6 +20,9 @@ bindings. There is no release artifact yet, so building from source is the only
 way to install. The same guide, the design notes and the validation record are
 published as a manual at <https://frenkel.2amlogic.com/manual/>.
 
+Pinch the Gate runs a dielectric breakdown simulation in the browser using
+the [`frenkel-wasm` bindings](crates/frenkel-wasm/).
+
 ## Scope
 
 frenkel implements published physics of insulator wear-out and breakdown:

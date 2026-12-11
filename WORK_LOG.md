@@ -8,12 +8,27 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ## Entries
 
+### 2026-12-11
+
+- **PR #748**: refactor: report browser WASM size once after site validation
+- **PR #746**: fix(site): allow starting from anywhere on the scope overlay and guard WASM deploys
+- **PR #745**: chore: remove the duplicate Node WASM build and parity test CI steps
+- **Issue #747** (closed): Use one size gate for the browser WASM bundle
+- **Issue #744** (closed): Run the WASM Node parity suite once per CI job
+
+### 2026-12-10
+
+- **PR #742**: chore: record release check of dbm_stats report blocks (#190 item 4)
+- **Issue #190** (closed): M7 statistics: CI runtime of dbm_stats tests, tighter vacuity guard, RunTooShort field
+
 ### 2026-12-08
 
+- **PR #740**: feat: add mdBook manual at /manual/ and check site links in CI
 - **PR #738**: fix(site): instant post-breakdown replay and minimalist instrument copy
 - **PR #737**: feat(site): integrate canonical 2AM neon-tube owl, og.png, and post-zap brand bridge
 - **PR #736**: feat: add frenkel-wasm, Pinch-the-Gate oxide percolation web toy, and ubuntu-latest CI
 - **PR #735**: chore: relicense under MIT for public release
+- **Issue #739** (closed): Add published mdBook user & physics manual (modeled on lindhard)
 
 ### 2026-12-07
 
