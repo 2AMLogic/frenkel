@@ -72,17 +72,17 @@ build() {
   "$root/crates/frenkel-wasm/build.sh" web "$dist/pkg"
   rm -f "$dist/pkg/.gitignore" "$dist/pkg/package.json"
   build_manual
+  python3 "$root/scripts/check-site-links.py" "$dist"
 
   local wasm="$dist/pkg/frenkel_wasm_bg.wasm"
-  local raw gz
+  local raw gz size_line
   raw="$(wc -c < "$wasm" | tr -d ' ')"
   gz="$(gzip -9 -c "$wasm" | wc -c | tr -d ' ')"
-  echo "frenkel_wasm_bg.wasm: ${raw} bytes raw, ${gz} bytes gzipped"
-  if (( raw >= 256000 )); then
-    echo "error: $wasm is ${raw} bytes (>= 256000 byte limit)" >&2
-    exit 1
+  size_line="frenkel_wasm_bg.wasm: ${raw} bytes raw, ${gz} bytes gzipped"
+  echo "$size_line"
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    echo "$size_line" >> "$GITHUB_STEP_SUMMARY"
   fi
-  python3 "$root/scripts/check-site-links.py" "$dist"
   echo "site built cleanly in $dist"
 }
 

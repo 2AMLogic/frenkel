@@ -74,13 +74,23 @@ test("site/web/style.css passes start-overlay pointer events through to #game-ca
   );
 });
 
-test("scripts/check-site-links.py enforces valid WASM bundle and rejects missing, HTML-fallback, or gitignored pkg/", () => {
+test("scripts/check-site-links.py enforces the WASM size limit and rejects missing, HTML-fallback, or gitignored pkg/", () => {
   const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), "frenkel-site-check-"));
   try {
     const validDir = path.join(tmpBase, "valid");
     makeSyntheticSiteDist(validDir);
+    const wasmPath = path.join(validDir, "pkg/frenkel_wasm_bg.wasm");
+    fs.truncateSync(wasmPath, 255_999);
     const okRes = runCheckSiteLinks(validDir);
     assert.equal(okRes.status, 0, `expected valid dist to pass, stderr: ${okRes.stderr}`);
+
+    fs.truncateSync(wasmPath, 256_000);
+    const limitRes = runCheckSiteLinks(validDir);
+    assert.equal(limitRes.status, 1);
+    assert.match(
+      limitRes.stderr,
+      /pkg\/frenkel_wasm_bg\.wasm: 256000 bytes \(>= 256000 byte limit\)/
+    );
 
     // 1. Missing pkg/ (e.g. raw site/web deployed without wasm-bindgen output)
     const missingPkgDir = path.join(tmpBase, "missing-pkg");

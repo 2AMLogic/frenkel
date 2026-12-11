@@ -4,8 +4,7 @@ name: WASM
 # of crates/frenkel-wasm, runs the headless Node parity and
 # physical-monotonicity tests against it, then builds the static browser bundle
 # (the game at the root, the manual and the rustdoc pages under manual/) and
-# checks its internal links. Finally enforces the < 250 KB raw .wasm budget on
-# the browser package.
+# checks its internal links and browser WASM size before reporting the size.
 
 on:
   pull_request:
@@ -67,15 +66,3 @@ jobs:
         run: cargo test -p frenkel --no-default-features
       - name: Build browser site bundle (--build-only) with Node parity tests and link check
         run: scripts/deploy-site.sh --build-only
-      - name: Assert raw .wasm < 250 KB and report size
-        run: |
-          set -euo pipefail
-          wasm="site/dist/pkg/frenkel_wasm_bg.wasm"
-          raw=$(stat -c %s "$wasm")
-          gz=$(gzip -9 -c "$wasm" | wc -c | tr -d ' ')
-          echo "frenkel_wasm_bg.wasm: $raw bytes raw, $gz bytes gzipped"
-          echo "frenkel_wasm_bg.wasm: $raw bytes raw, $gz bytes gzipped" >> "$GITHUB_STEP_SUMMARY"
-          if (( raw >= 256000 )); then
-            echo "::error::frenkel_wasm_bg.wasm is $raw bytes (>= 256000 bytes / 250 KB ceiling)" >&2
-            exit 1
-          fi
