@@ -546,9 +546,27 @@ pub fn run_sample(problems: &[Problem<'_>], seed: u64, sample: u32) -> StackSamp
     )
 }
 
+/// Runs samples `first .. first + count` in parallel on prepared `problems`
+/// ([`Stack::problems`]); results are in sample order and bit-identical on
+/// any thread count (each sample is processed in one thread, as in
+/// [`crate::integrator::run`]).
+///
+/// # Errors
+///
+/// [`StackError::TooManySamples`].
+pub fn run_problems(
+    problems: &[Problem<'_>],
+    seed: u64,
+    first: u32,
+    count: u64,
+) -> Result<Vec<StackSample>, StackError> {
+    run_samples(first, count, |s| run_sample(problems, seed, s)).map_err(StackError::TooManySamples)
+}
+
 /// Runs samples `first .. first + count` in parallel; results are in sample
 /// order and bit-identical on any thread count (each sample is processed in
-/// one thread, as in [`crate::integrator::run`]).
+/// one thread, as in [`crate::integrator::run`]). Prepares [`Stack::problems`]
+/// and delegates to [`run_problems`].
 ///
 /// # Errors
 ///
@@ -561,8 +579,7 @@ pub fn run(
     count: u64,
 ) -> Result<Vec<StackSample>, StackError> {
     let problems = stack.problems()?;
-    run_samples(first, count, |s| run_sample(&problems, seed, s))
-        .map_err(StackError::TooManySamples)
+    run_problems(&problems, seed, first, count)
 }
 
 /// A population of stacks: every sample draws its thickness, area, edge
@@ -1410,5 +1427,35 @@ mod tests {
         let st = ConstantStress(with_flux).until(f64::INFINITY);
         let p = Problem::new(lat, rule, &inj, &st).unwrap();
         assert!(p.with_cell_drives(&[with_flux; 8]).is_ok());
+    }
+
+    #[test]
+    fn run_problems_matches_run_bit_for_bit_and_checks_sample_range() {
+        let law = power_law();
+        let layers = two_layers();
+        let rule = NeighbourRule::default();
+        for end in [f64::INFINITY, 0.25] {
+            let stack = Stack::new(&layers, rule, &[&law, &law], 5.0, 300.0, end).unwrap();
+            let problems = stack.problems().unwrap();
+            for first in [0, u32::MAX - 15] {
+                let got = run_problems(&problems, 7, first, 16).unwrap();
+                let want = run(&stack, 7, first, 16).unwrap();
+                assert_eq!(got.len(), want.len());
+                for (g, w) in got.iter().zip(&want) {
+                    assert_eq!(g, w);
+                    assert_eq!(g.t_bd.map(f64::to_bits), w.t_bd.map(f64::to_bits));
+                    for (gl, wl) in g.layer_results.iter().zip(&w.layer_results) {
+                        assert_eq!(gl.t_bd.map(f64::to_bits), wl.t_bd.map(f64::to_bits));
+                    }
+                }
+            }
+            assert_eq!(
+                run_problems(&problems, 7, u32::MAX, 2),
+                Err(StackError::TooManySamples(TooManySamples {
+                    first: u32::MAX,
+                    count: 2,
+                }))
+            );
+        }
     }
 }
