@@ -418,9 +418,10 @@ impl CoaxialStackSolution {
     /// Signed electrostatic potential `phi(radius)` at radius `radius` in
     /// `[r_inner, r_outer]`, in V.
     ///
-    /// Continuous across every internal shell interface. For extreme
-    /// thin-shell cases where `r_inner + total_thickness == r_inner` in `f64`,
-    /// prefer [`Self::potential_at_depth`] or [`Self::potential_in_shell`].
+    /// Returns stored values at exact boundaries and evaluates interior
+    /// points in depth coordinates. When several boundaries round to the same
+    /// radius, use [`Self::potential_at_depth`] or [`Self::potential_in_shell`]
+    /// to distinguish them.
     /// Returns `None` if `radius` is outside `[r_inner, r_outer]` or
     /// non-finite.
     #[must_use]
@@ -440,13 +441,7 @@ impl CoaxialStackSolution {
         if radius == self.shell_radii[j] {
             return Some(self.boundary_potential[j]);
         }
-        let rem = self.shell_radii[j + 1] - radius;
-        let w = self.tail_s[j + 1] + (rem / radius).ln_1p() / self.layers[j].eps_r;
-        Some(if w == 0.0 {
-            0.0
-        } else {
-            self.voltage * (w / self.s)
-        })
+        self.potential_at_depth(radius - self.r_inner)
     }
 
     /// Signed radial electric field `E_j(r_j + offset)` inside shell `layer`,
@@ -508,18 +503,22 @@ impl CoaxialStackSolution {
     /// Signed radial electric field at radius `radius` in
     /// `[r_inner, r_outer]`, in V/m.
     ///
-    /// Internal interfaces `radius == shell_radii[k]` (`0 < k < N`) belong to
-    /// shell `k` (`r_k^+`); the outer electrode `radius == r_outer` (when
-    /// `r_outer > r_inner`) belongs to shell `N - 1` (`r_n^-`). To query both
-    /// sides of an interface explicitly, use [`Self::field_at_radius_in_shell`],
-    /// [`Self::shell_boundary_field`], or [`Self::interface_field`].
+    /// The inner electrode belongs to shell `0` (`r_0^+`), even when another
+    /// boundary rounds to `r_inner`. Distinct internal interfaces
+    /// `radius == shell_radii[k]` (`0 < k < N`) belong to shell `k` (`r_k^+`).
+    /// The outer electrode belongs to shell `N - 1` (`r_n^-`) when
+    /// `r_outer > r_inner`. Query both sides of an interface with
+    /// [`Self::field_at_radius_in_shell`], [`Self::shell_boundary_field`], or
+    /// [`Self::interface_field`].
     #[must_use]
     pub fn field_at_radius(&self, radius: f64) -> Option<f64> {
         if !(radius.is_finite() && radius >= self.r_inner && radius <= self.r_outer) {
             return None;
         }
         let n = self.layers.len();
-        let layer = if radius == self.r_outer && self.r_outer > self.r_inner {
+        let layer = if radius == self.r_inner {
+            0
+        } else if radius == self.r_outer {
             n - 1
         } else {
             let idx = self.shell_radii.partition_point(|&b| b <= radius);
@@ -1338,6 +1337,10 @@ mod tests {
                 iface.above.to_bits(),
                 sol.shell_boundary_field[k + 1].inner.to_bits()
             );
+            assert_eq!(
+                sol.field_at_radius(r_if).unwrap().to_bits(),
+                iface.above.to_bits()
+            );
             assert!(rel_err(r_if * layers[k].eps_r * iface.below, flux_const) < 1e-13);
             assert!(rel_err(r_if * layers[k + 1].eps_r * iface.above, flux_const) < 1e-13);
             assert!(
@@ -1546,6 +1549,41 @@ mod tests {
             let mid_depth = 0.5 * sol.total_thickness();
             assert!(sol.potential_at_depth(mid_depth).unwrap().is_finite());
         }
+    }
+
+    #[test]
+    fn coaxial_radius_potential_matches_depth_in_a_thin_shell() {
+        let r_inner = 1.0e6_f64;
+        let thickness = 1.0e-9;
+        let sol =
+            solve_coaxial_stack_uncharged(&[Layer::new(thickness, 4.0)], r_param(r_inner), 1.0)
+                .unwrap();
+        let radius = f64::from_bits(r_inner.to_bits() + 4);
+        assert!(sol.r_inner < radius && radius < sol.r_outer);
+        let depth = radius - r_inner;
+
+        let expected = ((thickness - depth) / radius).ln_1p() / (thickness / r_inner).ln_1p();
+        let potential = sol.potential_at_radius(radius).unwrap();
+        assert!(
+            rel_err(potential, expected) < 1e-13,
+            "{potential} vs {expected}"
+        );
+        assert_eq!(
+            potential.to_bits(),
+            sol.potential_at_depth(depth).unwrap().to_bits()
+        );
+    }
+
+    #[test]
+    fn coaxial_radius_field_uses_first_shell_at_a_coincident_inner_boundary() {
+        let layers = [Layer::new(1.0e-9, 4.0), Layer::new(1.0e-6, 40.0)];
+        let sol = solve_coaxial_stack_uncharged(&layers, r_param(1.0e9), 1.0).unwrap();
+        assert_eq!(sol.shell_radii[1].to_bits(), sol.r_inner.to_bits());
+        assert!(sol.r_outer > sol.r_inner);
+
+        let field = sol.field_at_radius(sol.r_inner).unwrap();
+        assert_eq!(field.to_bits(), sol.shell_boundary_field[0].inner.to_bits());
+        assert_eq!(field.to_bits(), sol.field_at_depth(0.0).unwrap().to_bits());
     }
 
     #[test]
