@@ -18,8 +18,8 @@ use serde::Serialize;
 mod stack;
 
 pub use stack::{
-    InterfaceField, StackConductionSummary, StackLayerConduction, StackMcSummary,
-    StackMechanismWindow, StackSummary, WindowProvenance,
+    InterfaceField, ShellBoundaryField, StackConductionSummary, StackLayerConduction,
+    StackMcSummary, StackMechanismWindow, StackSummary, WindowProvenance,
 };
 
 /// Where a reported parameter came from.

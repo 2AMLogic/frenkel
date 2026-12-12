@@ -20,7 +20,7 @@ use frenkel::conduction::{
     Conduction, ConductionLayer, DirectTunnelling, DtQuadrature, DtWindow, ElectrodeOffsets,
     GradedLayer, Grading, ImageForce, Lowering, PooleFrenkel, TrapAssistedTunnelling,
 };
-use frenkel::fields::{self, Layer};
+use frenkel::fields::{self, Geometry, GeometrySolution, Layer};
 use frenkel::kinetics::{GenerationRate, OutOfRange, YieldBranch};
 use frenkel::lattice::Lattice;
 use frenkel::parameter::{Parameter, Source};
@@ -30,12 +30,12 @@ use frenkel::validation::SWEEP_A0;
 use super::{build_law, build_law_in, path_name, reported_user};
 use crate::error::CliError;
 use crate::input::{
-    GradingKeys, Number, RateLawSection, StackConductionInput, StackMcSection, StackSection,
-    DEFAULT_IMAGE_FORCE_PIECES,
+    GradingKeys, Number, RateLawSection, StackConductionInput, StackGeometry, StackMcSection,
+    StackSection, DEFAULT_IMAGE_FORCE_PIECES,
 };
 use crate::output::{
-    Column, InterfaceField, ReportedParameter, StackConductionSummary, StackLayerConduction,
-    StackMcSummary, StackMechanismWindow, StackSummary, WindowProvenance,
+    Column, InterfaceField, ReportedParameter, ShellBoundaryField, StackConductionSummary,
+    StackLayerConduction, StackMcSummary, StackMechanismWindow, StackSummary, WindowProvenance,
 };
 
 /// Solves `[stack]`: its summary and its parameters.
@@ -44,6 +44,18 @@ pub(super) fn run_stack(
 ) -> Result<(StackSummary, Vec<ReportedParameter>), CliError> {
     let mut reported = Vec::new();
     let voltage = reported_user(&mut reported, "stack.voltage", s.voltage, "V")?.value();
+    let geometry = match s.geometry_name() {
+        StackGeometry::Planar => Geometry::Planar,
+        StackGeometry::CoaxialCylindrical => {
+            let r_inner = reported_user(
+                &mut reported,
+                "stack.r_inner",
+                s.r_inner.expect("validated by Input::parse"),
+                "m",
+            )?;
+            Geometry::CoaxialCylindrical { r_inner }
+        }
+    };
     let mut layers = Vec::with_capacity(s.layers.len());
     for (i, l) in s.layers.iter().enumerate() {
         let t = reported_user(
@@ -70,21 +82,57 @@ pub(super) fn run_stack(
         )?;
         sheet.push(p.value());
     }
-    let sol = fields::solve_stack(&layers, voltage, &sheet)
+    let sol = fields::solve_stack_with_geometry(&layers, geometry, voltage, &sheet)
         .map_err(|e| CliError::Run(format!("[stack]: {e}")))?;
-    let summary = StackSummary {
-        voltage,
-        field: sol.field,
-        voltage_drop: sol.voltage_drop,
-        interface_field: sol
-            .interface_field
-            .iter()
-            .map(|f| InterfaceField {
-                below: f.below,
-                above: f.above,
-            })
-            .collect(),
-        capacitance_per_area: sol.capacitance_per_area,
+    let summary = match sol {
+        GeometrySolution::Planar(sol) => StackSummary {
+            geometry: None,
+            r_inner: None,
+            voltage,
+            shell_radii: None,
+            boundary_potential: None,
+            field: sol.field,
+            voltage_drop: sol.voltage_drop,
+            shell_boundary_field: None,
+            interface_field: sol
+                .interface_field
+                .iter()
+                .map(|f| InterfaceField {
+                    below: f.below,
+                    above: f.above,
+                })
+                .collect(),
+            capacitance_per_area: Some(sol.capacitance_per_area),
+            capacitance_per_length: None,
+        },
+        GeometrySolution::CoaxialCylindrical(sol) => StackSummary {
+            geometry: Some(StackGeometry::CoaxialCylindrical.name().to_owned()),
+            r_inner: Some(sol.r_inner),
+            voltage,
+            shell_radii: Some(sol.shell_radii),
+            boundary_potential: Some(sol.boundary_potential),
+            field: Vec::new(),
+            voltage_drop: sol.voltage_drop,
+            shell_boundary_field: Some(
+                sol.shell_boundary_field
+                    .iter()
+                    .map(|f| ShellBoundaryField {
+                        inner: f.inner,
+                        outer: f.outer,
+                    })
+                    .collect(),
+            ),
+            interface_field: sol
+                .interface_field
+                .iter()
+                .map(|f| InterfaceField {
+                    below: f.below,
+                    above: f.above,
+                })
+                .collect(),
+            capacitance_per_area: None,
+            capacitance_per_length: Some(sol.capacitance_per_length),
+        },
     };
     Ok((summary, reported))
 }

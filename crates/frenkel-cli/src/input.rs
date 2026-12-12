@@ -13,7 +13,9 @@ use crate::error::CliError;
 
 mod validate;
 
-use validate::{check_number, parse_law, parse_mode, parse_table, quantile_capacity};
+use validate::{
+    check_number, parse_geometry, parse_law, parse_mode, parse_table, quantile_capacity,
+};
 
 /// The schema versions this build reads.
 pub const SUPPORTED_VERSIONS: [u32; 1] = [1];
@@ -786,17 +788,64 @@ pub struct LayerInput {
     pub eps_r: Number,
 }
 
-/// `[stack]`: a planar dielectric stack solved in 1-D (M3).
+/// Coordinate geometry of a `[stack]` solve (`stack.geometry`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StackGeometry {
+    /// `planar`: parallel-plate stack with uniform field in each layer
+    /// (default).
+    Planar,
+    /// `coaxial_cylindrical`: charge-free concentric cylindrical shells
+    /// ordered from inner to outer around an inner electrode of radius
+    /// `stack.r_inner`.
+    CoaxialCylindrical,
+}
+
+impl StackGeometry {
+    /// Every geometry, in the order the error message lists them.
+    pub const ALL: [Self; 2] = [Self::Planar, Self::CoaxialCylindrical];
+
+    /// The name used in the input and the summary.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Planar => "planar",
+            Self::CoaxialCylindrical => "coaxial_cylindrical",
+        }
+    }
+}
+
+/// `[stack]`: a 1-D dielectric stack solved electrostatically (M3).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StackSection {
-    /// Applied voltage (V) on the electrode before the first layer.
+    /// Applied voltage (V) on the electrode before the first layer (inner
+    /// electrode for `geometry = "coaxial_cylindrical"`).
     pub voltage: Number,
-    /// Layers, from the electrode at `voltage` to the electrode at 0 V.
+    /// Layers (or concentric shells from inner to outer), from the electrode
+    /// at `voltage` to the grounded electrode at 0 V.
     pub layers: Vec<LayerInput>,
     /// Sheet charge density at each interface (C/m^2): none, or one fewer
-    /// than the layers. Default none.
+    /// than the layers. Default none. Nonzero sheet charge is refused for
+    /// `geometry = "coaxial_cylindrical"`.
     pub sheet_charge: Option<Vec<Number>>,
+    /// Coordinate geometry: `"planar"` (default) or `"coaxial_cylindrical"`.
+    pub geometry: Option<String>,
+    /// Inner electrode radius `r_inner` (m, finite and strictly positive);
+    /// required for `geometry = "coaxial_cylindrical"`, refused for planar.
+    pub r_inner: Option<Number>,
+}
+
+impl StackSection {
+    /// The coordinate geometry, once [`Input::parse`] has validated the
+    /// section.
+    ///
+    /// # Panics
+    ///
+    /// If called on a section that did not pass validation.
+    #[must_use]
+    pub fn geometry_name(&self) -> StackGeometry {
+        parse_geometry(self.geometry.as_deref()).expect("validated by Input::parse")
+    }
 }
 
 /// One layer of `[stack_mc]`: its own lattice and permittivity.

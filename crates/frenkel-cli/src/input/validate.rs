@@ -16,7 +16,8 @@ use crate::error::CliError;
 use super::{
     CircuitSection, GradingInput, GradingKeys, Input, IntegratorSection, IntegratorTable, LawName,
     LowTailMethod, LowTailSection, MechanismInput, Number, Quantity, RateLawSection, SegmentInput,
-    StackMcSection, StressMode, StressSection, UncertaintySection, SUPPORTED_VERSIONS,
+    StackGeometry, StackMcSection, StackSection, StressMode, StressSection, UncertaintySection,
+    SUPPORTED_VERSIONS,
 };
 
 fn names<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> String {
@@ -100,6 +101,20 @@ pub(super) fn parse_table(table: Option<&str>) -> Result<IntegratorTable, CliErr
             CliError::Invalid(format!(
                 "`integrator.table = \"{table}\"` is not supported; supported tables: {}",
                 names(&IntegratorTable::ALL, IntegratorTable::name)
+            ))
+        })
+}
+
+/// The value of `stack.geometry`, `planar` when the key is absent.
+pub(super) fn parse_geometry(geometry: Option<&str>) -> Result<StackGeometry, CliError> {
+    let geometry = geometry.unwrap_or("planar");
+    StackGeometry::ALL
+        .into_iter()
+        .find(|g| g.name() == geometry)
+        .ok_or_else(|| {
+            CliError::Invalid(format!(
+                "`stack.geometry = \"{geometry}\"` is not supported; supported geometries: {}",
+                names(&StackGeometry::ALL, StackGeometry::name)
             ))
         })
 }
@@ -247,14 +262,7 @@ impl Input {
             Self::validate_circuit(c)?;
         }
         if let Some(s) = &self.stack {
-            check_number("stack.voltage", s.voltage)?;
-            for (i, l) in s.layers.iter().enumerate() {
-                check_number(&format!("stack.layers[{i}].thickness"), l.thickness)?;
-                check_number(&format!("stack.layers[{i}].eps_r"), l.eps_r)?;
-            }
-            for (j, &q) in s.sheet_charge.iter().flatten().enumerate() {
-                check_number(&format!("stack.sheet_charge[{j}]"), q)?;
-            }
+            Self::validate_stack(s)?;
         }
         if let Some(l) = &self.lattice {
             for (key, n) in [
@@ -326,6 +334,47 @@ impl Input {
         }
         if let Some(u) = &self.uncertainty {
             self.validate_uncertainty(u)?;
+        }
+        Ok(())
+    }
+
+    fn validate_stack(s: &StackSection) -> Result<(), CliError> {
+        check_number("stack.voltage", s.voltage)?;
+        for (i, l) in s.layers.iter().enumerate() {
+            check_number(&format!("stack.layers[{i}].thickness"), l.thickness)?;
+            check_number(&format!("stack.layers[{i}].eps_r"), l.eps_r)?;
+        }
+        for (j, &q) in s.sheet_charge.iter().flatten().enumerate() {
+            check_number(&format!("stack.sheet_charge[{j}]"), q)?;
+        }
+        let geometry = parse_geometry(s.geometry.as_deref())?;
+        if let Some(r_inner) = s.r_inner {
+            check_number("stack.r_inner", r_inner)?;
+            if geometry == StackGeometry::Planar {
+                return Err(CliError::Invalid(
+                    "`stack.r_inner` does not apply when `stack.geometry = \"planar\"`".into(),
+                ));
+            }
+            if r_inner.value <= 0.0 {
+                return Err(CliError::Invalid(format!(
+                    "stack.r_inner must be positive and finite (in m), got {}",
+                    r_inner.value
+                )));
+            }
+        } else if geometry == StackGeometry::CoaxialCylindrical {
+            return Err(CliError::Invalid(
+                "`stack.r_inner` is required when `stack.geometry = \"coaxial_cylindrical\"`"
+                    .into(),
+            ));
+        }
+        if geometry == StackGeometry::CoaxialCylindrical
+            && s.sheet_charge.iter().flatten().any(|q| q.value != 0.0)
+        {
+            return Err(CliError::Invalid(
+                "stack.sheet_charge: nonzero sheet charge is not supported when \
+                 `stack.geometry = \"coaxial_cylindrical\"`"
+                    .into(),
+            ));
         }
         Ok(())
     }
