@@ -10,7 +10,7 @@ mod interlayer;
 
 use common::lattice;
 use frenkel::lattice::NeighbourRule;
-use frenkel::stack::{run, Stack, StackLayer};
+use frenkel::stack::{run, run_problems, Stack, StackLayer};
 use frenkel::stack_validation::{
     power_law, DETERMINISM_SAMPLES as SAMPLES, DETERMINISM_SEEDS as SEEDS,
 };
@@ -103,6 +103,47 @@ fn interlayer_sweep_samples_are_bit_identical_on_1_2_and_8_threads() {
                     interlayer_rows(eps_0, seed, end)
                 });
                 assert_eq!(r.len(), SAMPLES as usize);
+            }
+        }
+    }
+}
+
+#[test]
+fn run_problems_samples_are_bit_identical_on_1_2_and_8_threads() {
+    let law = power_law();
+    let layers = [
+        StackLayer {
+            lattice: lattice(6, 1),
+            eps_r: 8.0,
+        },
+        StackLayer {
+            lattice: lattice(6, 4),
+            eps_r: 4.0,
+        },
+    ];
+    let bits = |t: Option<f64>| t.map_or(u64::MAX, f64::to_bits);
+    for seed in SEEDS {
+        for first in [0, u32::MAX - (SAMPLES as u32 - 1)] {
+            for end in [f64::INFINITY, 0.25] {
+                let stack =
+                    Stack::new(&layers, NeighbourRule::Face, &[&law, &law], 5.0, 300.0, end)
+                        .unwrap();
+                let problems = stack.problems().unwrap();
+                let r = assert_identical_across_threads(&DEFAULT_THREAD_COUNTS, || {
+                    run_problems(&problems, seed, first, SAMPLES)
+                        .unwrap()
+                        .into_iter()
+                        .map(|s| {
+                            (
+                                s.sample,
+                                s.layer,
+                                bits(s.t_bd),
+                                s.layer_results.iter().map(|lr| bits(lr.t_bd)).collect(),
+                            )
+                        })
+                        .collect::<Rows>()
+                });
+                assert_eq!(r, rows(seed, first, end));
             }
         }
     }

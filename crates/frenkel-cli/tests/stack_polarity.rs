@@ -309,3 +309,26 @@ fn a_model_the_run_used_is_not_in_not_in_effect() {
         assert!(names.contains(&"non_ballistic_delivery"), "{names:?}");
     }
 }
+
+#[test]
+fn conduction_summary_paths_match_prepared_problems_in_layer_order() {
+    let base = stack(&example());
+    assert_eq!(
+        base["paths"],
+        serde_json::json!(["next_reaction", "next_reaction"])
+    );
+
+    let one_over_e = "{ area = 1.6e-17, thickness = 2.0e-9, eps_r = 3.9, \
+        barrier_offset = 3.0, mass_ratio = 0.5, \
+        rate_law = { law = \"one_over_e\", lambda_ref = 1.0e-3, E_ref = 5.0e8, G = 3.0e9 } }";
+    let mixed_01 = stack(&text(2.0, &[one_over_e, B], "", 4));
+    assert_eq!(
+        mixed_01["paths"],
+        serde_json::json!(["time_change", "next_reaction"])
+    );
+    let mixed_10 = stack(&text(2.0, &[B, one_over_e], "", 4));
+    assert_eq!(
+        mixed_10["paths"],
+        serde_json::json!(["next_reaction", "time_change"])
+    );
+}
