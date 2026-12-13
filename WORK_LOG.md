@@ -8,6 +8,11 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ## Entries
 
+### 2026-12-12
+
+- **PR #757**: refactor(stack): reuse prepared layer problems in stack_mc CLI
+- **Issue #756** (closed): Reuse prepared layer problems in the stack Monte Carlo CLI
+
 ### 2026-12-11
 
 - **PR #748**: refactor: report browser WASM size once after site validation
