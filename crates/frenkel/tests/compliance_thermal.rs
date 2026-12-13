@@ -527,6 +527,41 @@ fn warm_initial_field_conserves_energy_during_a_small_discharge() {
 }
 
 #[test]
+fn warm_film_cooling_over_a_long_run_conserves_energy() {
+    // Every medium cell starts warm while the sinks stay at ambient, so the
+    // stored and conducted energies nearly cancel over 10,000 steps.
+    let mut fx = multi_material_fixture(5.0e-9);
+    let grid = fx.field.grid();
+    for (i, t) in fx.initial.iter_mut().enumerate() {
+        let (_, _, z) = grid.coords(i);
+        if (1..=5).contains(&z) {
+            *t = 350.0;
+        }
+    }
+    let coupling = ThermalCoupling {
+        field: &fx.field,
+        initial: &fx.initial,
+        spot_cells: &fx.spot_cells,
+        series_cells: &fx.series_cells,
+        regions: &[&fx.spot_cells],
+    };
+    let result = discharge_thermal_with(
+        &source(5.0e-15, 2.0e-3, 2.0e3, 0.0),
+        |_, _| Ok(0.0),
+        &heating(),
+        2.0e-4,
+        1.0e-13,
+        10_000,
+        &limits(),
+        &coupling,
+    )
+    .unwrap();
+    assert!(result.thermal_balance.stored_energy_change < 0.0);
+    let residual = result.relative_thermal_energy_residual().unwrap();
+    assert!(residual < 1e-10, "warm-film residual {residual:e}");
+}
+
+#[test]
 fn sub_ulp_heat_deposits_accumulate_and_conduct_to_sinks() {
     let h: f64 = 100.0e-9;
     let rho_c = 2.0e6;

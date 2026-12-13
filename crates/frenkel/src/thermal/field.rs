@@ -589,7 +589,7 @@ impl HeatField {
         check_len("final_temperature", n, final_temperature.len())?;
         let h = self.grid.spacing();
         let vol = h * h * h;
-        let mut total = 0.0;
+        let mut total = EnergySum::default();
         for i in 0..n {
             if self.pinned[i].is_some() {
                 continue;
@@ -610,9 +610,35 @@ impl HeatField {
                 }
                 .into());
             }
-            total += self.rho_c[i] * vol * (t1 - t0);
+            total.add(self.rho_c[i] * vol * (t1 - t0));
         }
-        Ok(super::result("stored_energy_change", total)?)
+        Ok(super::result("stored_energy_change", total.value())?)
+    }
+}
+
+/// Neumaier's compensated running sum (Neumaier 1974 **\[paper\]**, "Rundungsfehleranalyse
+/// einiger Verfahren zur Summation endlicher Summen", ZAMM 54). Stored and
+/// conducted energy nearly cancel as a film cools, so a plain sum would leave
+/// a relative balance error well above the rounding of each term.
+#[derive(Debug, Clone, Copy, Default)]
+struct EnergySum {
+    sum: f64,
+    comp: f64,
+}
+
+impl EnergySum {
+    fn add(&mut self, x: f64) {
+        let t = self.sum + x;
+        self.comp += if self.sum.abs() >= x.abs() {
+            (self.sum - t) + x
+        } else {
+            (x - t) + self.sum
+        };
+        self.sum = t;
+    }
+
+    fn value(self) -> f64 {
+        self.sum + self.comp
     }
 }
 
@@ -710,7 +736,7 @@ pub struct ThermalTransient<'a> {
     regions: Vec<Vec<usize>>,
     region_peaks: Vec<f64>,
     channel_energies: Vec<f64>,
-    sink_energy: f64,
+    sink_energy: EnergySum,
     power_density_buf: Vec<f64>,
     powers_buf: Vec<f64>,
     energies_buf: Vec<f64>,
@@ -823,7 +849,7 @@ impl<'a> ThermalTransient<'a> {
             regions: validated_regions,
             region_peaks,
             channel_energies: vec![0.0; n_ch],
-            sink_energy: 0.0,
+            sink_energy: EnergySum::default(),
             power_density_buf: vec![0.0; n],
             powers_buf: vec![0.0; n_ch],
             energies_buf: vec![0.0; n_ch],
@@ -878,7 +904,9 @@ impl<'a> ThermalTransient<'a> {
         let phi_sink = self
             .field
             .sink_flow_from(|i, sink| (next[i] - sink) + remainder[i]);
-        let next_sink_energy = super::result("sink_energy", self.sink_energy + phi_sink * dt)?;
+        let mut next_sink_energy = self.sink_energy;
+        next_sink_energy.add(phi_sink * dt);
+        super::result("sink_energy", next_sink_energy.value())?;
         for (acc, &de) in self.channel_energies.iter().zip(&self.energies_buf) {
             super::result("energy", *acc + de)?;
         }
@@ -982,19 +1010,19 @@ impl<'a> ThermalTransient<'a> {
     pub fn balance(&self) -> ThermalBalance {
         let h = self.field.grid.spacing();
         let vol = h * h * h;
-        let mut stored_energy_change = 0.0;
+        let mut stored = EnergySum::default();
         for i in 0..self.field.grid.cell_count() {
             if self.field.pinned[i].is_none() {
                 let low_change = self.remainder[i] - self.initial_remainder.map_or(0.0, |r| r[i]);
                 let change = (self.temperature[i] - self.initial[i]) + low_change;
-                stored_energy_change += self.field.rho_c[i] * vol * change;
+                stored.add(self.field.rho_c[i] * vol * change);
             }
         }
         let deposited = self.channel_energies.iter().copied().sum();
         ThermalBalance {
             deposited,
-            stored_energy_change,
-            sink_energy: self.sink_energy,
+            stored_energy_change: stored.value(),
+            sink_energy: self.sink_energy.value(),
         }
     }
 }
