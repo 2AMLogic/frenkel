@@ -1539,6 +1539,32 @@ fn stack_mc_errors_name_the_key_path() {
     assert!(e.contains("volts"), "{e}");
 }
 
+#[test]
+fn stack_mc_summary_paths_and_errors_preserve_layer_order_and_sample_range() {
+    let json = summary(&example("stack_mc.toml"));
+    assert_eq!(
+        json["stack_mc"]["paths"],
+        serde_json::json!(["time_change", "time_change"])
+    );
+
+    let head = "voltage = 2.0\ntemperature = 300.0";
+    let missing_on_layer_1 = "{ area = 6.4e-17, thickness = 2.0e-9, eps_r = 5.0 }, \
+        { area = 6.4e-17, thickness = 3.0e-9, eps_r = 3.9, \
+        rate_law = { law = \"hydrogen_release\" } }";
+    let e = err(&stack_mc_text(head, missing_on_layer_1));
+    assert!(
+        e.contains("[stack_mc].layers[1]") && e.contains("current density"),
+        "{e}"
+    );
+
+    let overflow = stack_mc_text(&format!("{head}\nfirst_sample = {}", u32::MAX), TWO_LAYERS);
+    let e = err(&overflow);
+    assert!(
+        e.contains("[stack_mc]") && e.contains("TooManySamples"),
+        "{e}"
+    );
+}
+
 /// `examples/integrator.toml` with an `[initial_defects]` section appended.
 fn integrator_with(section: &str) -> String {
     format!("{}\n{section}\n", example("integrator.toml"))

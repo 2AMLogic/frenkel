@@ -498,14 +498,14 @@ pub(super) fn run_stack_mc(
         }
         None => (stack, None),
     };
-    let paths: Vec<String> = stack
-        .problems()
-        .map_err(|e| stack_error(&e))?
+    let problems = stack.problems().map_err(|e| stack_error(&e))?;
+    let paths: Vec<String> = problems
         .iter()
         .map(|p| path_name(p.path()).to_owned())
         .collect();
     let first = m.first_sample.unwrap_or(0);
-    let results = stack::run(&stack, m.seed, first, m.samples).map_err(|e| stack_error(&e))?;
+    let results =
+        stack::run_problems(&problems, m.seed, first, m.samples).map_err(|e| stack_error(&e))?;
 
     let n_layers = layers.len();
     let fractions = stack::layer_fractions(n_layers, results.iter().map(|r| r.layer));

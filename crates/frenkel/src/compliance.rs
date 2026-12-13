@@ -129,9 +129,26 @@
 //! conductance and no stored energy resets at the boundary; the state a
 //! segment ends in is [`CoupledDischarge::end`]. The lumped spot temperature
 //! is quasi-steady (no retained heat), so the spatial heat field
-//! ([`crate::thermal::field`]) is a separate observable that never feeds
-//! back into this transient. Design note:
-//! `docs/design/m7-continued-stress.md`.
+//! ([`crate::thermal::field`]) never feeds back into this transient. Design
+//! note: `docs/design/m7-continued-stress.md`.
+//!
+//! # Spatial transient heat coupling (issue #751)
+//!
+//! [`discharge_thermal`], [`discharge_thermal_with`],
+//! [`discharge_spot_thermal_with`], [`continue_discharge_thermal_with`] and
+//! [`continue_discharge_spot_thermal_with`] couple the circuit transient
+//! **one-way** into a multi-material [`crate::thermal::field::HeatField`] via
+//! [`ThermalCoupling`] and [`crate::thermal::field::ThermalTransient`]. Each
+//! circuit step's RK4 load (`E_load`) and series (`E_series`) Joule-energy
+//! increments are divided by `dt` and mapped uniformly by volume onto their
+//! designated medium cell sets (`spot_cells` and `series_cells`), advancing
+//! the backward-Euler heat solve alongside the discharge while
+//! recording per-region peak temperatures (`region_peaks`) and the closed
+//! backward-Euler thermal energy balance ([`CoupledThermalDischarge`]). The
+//! quasi-steady lumped spot temperature continues to drive the growth law, so
+//! the electrical trajectory is bit-identical to the uncoupled discharge. When
+//! parallel leakage `G_P > 0` is present, `E_load` includes both the path/barrier
+//! and parallel leakage dissipation across the spot node (`V_spot * i_source`).
 //!
 //! # Determinism
 //!
@@ -152,10 +169,12 @@ use crate::growth::{CircuitState, GrowthError, Trajectory};
 mod capacitive;
 
 pub use capacitive::{
-    continue_discharge_spot_with, continue_discharge_with, discharge, discharge_spot_with,
+    continue_discharge_spot_thermal_with, continue_discharge_spot_with,
+    continue_discharge_thermal_with, continue_discharge_with, discharge,
+    discharge_spot_thermal_with, discharge_spot_with, discharge_thermal, discharge_thermal_with,
     discharge_with, governing_limit, ContinuationError, CoupledDischarge, CoupledError,
-    CoupledReport, CoupledState, GoverningLimit, LimitComparison, ANALYTIC_REGRESSION_ONLY,
-    MODEL_PREDICTION,
+    CoupledReport, CoupledState, CoupledThermalDischarge, GoverningLimit, LimitComparison,
+    ThermalContinuation, ThermalCoupling, ANALYTIC_REGRESSION_ONLY, MODEL_PREDICTION,
 };
 
 /// M4's stack circuit, held at one defect set, breakdown path and drive, as
