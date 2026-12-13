@@ -20,6 +20,8 @@ All notable changes to this project are recorded here. The format follows
   continue_discharge_spot_thermal_with}` drive the heat field alongside the
   capacitive RK4 trajectory while preserving bit-identical electrical
   trajectories and determinism across 1, 2, and 8 threads.
+  Both continuation functions accept `coupling.resume_from(&previous)` to
+  carry sub-step heat into the next segment.
 - Published manual at <https://frenkel.2amlogic.com/manual/> (`book/`): an
   mdBook whose chapters `{{#include}}` the documents under `docs/` (user
   guide, architecture, every design note, Weibull statistics, validation and

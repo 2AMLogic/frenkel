@@ -293,13 +293,6 @@ fn coupled_discharge_with_barrier_leakage_and_continuation_conserves_energy() {
         &coupling,
     )
     .unwrap();
-    let coupling2 = ThermalCoupling {
-        field: &fx.field,
-        initial: &seg1.final_temperature,
-        spot_cells: &fx.spot_cells,
-        series_cells: &fx.series_cells,
-        regions: &regions,
-    };
     let seg2 = continue_discharge_spot_thermal_with(
         &seg1.discharge.end,
         &src,
@@ -310,7 +303,7 @@ fn coupled_discharge_with_barrier_leakage_and_continuation_conserves_energy() {
         dt,
         steps - split,
         &lim,
-        &coupling2,
+        coupling.resume_from(&seg1),
     )
     .unwrap();
     for (a, b) in seg2
@@ -419,6 +412,118 @@ fn small_discharge_heating_is_independent_of_prior_energy_counters() {
             "relative thermal energy residual {residual:e}"
         );
     }
+}
+
+#[test]
+fn restart_preserves_heat_across_the_segment_boundary() {
+    let material = Material::new(KAPPA_SIO2, p(2.0e6, unit::VOLUMETRIC_HEAT_CAPACITY)).unwrap();
+    let field = HeatField::new(
+        Grid::new(2, 1, 1, 20.0e-9).unwrap(),
+        vec![material],
+        vec![Cell::Medium(0), Cell::Sink(T0)],
+    )
+    .unwrap();
+    let coupling = ThermalCoupling {
+        field: &field,
+        initial: &[T0; 2],
+        spot_cells: &[0],
+        series_cells: &[],
+        regions: &[&[0]],
+    };
+    let src = source(5.0e-15, 2.0e-4, 0.0, 0.0);
+    let g = 2.0e-4;
+    let spot = PathBarrierSpot::new(1.0 / g, None).unwrap();
+    let dt = 1.0e-12;
+    let fixed = |_, _| Ok(0.0);
+    let run = |steps| {
+        discharge_thermal_with(&src, fixed, &heating(), g, dt, steps, &limits(), &coupling).unwrap()
+    };
+    let steps = 20_000;
+    let split = 100;
+    let whole = run(steps);
+    let first = run(split);
+    assert!(whole.relative_thermal_energy_residual().unwrap() < 1e-10);
+    assert!(first.thermal_balance.stored_energy_change > 0.0);
+    let resumed = coupling.resume_from(&first);
+    let start = &first.discharge.end;
+    let ohmic = continue_discharge_thermal_with(
+        start,
+        &src,
+        fixed,
+        &heating(),
+        dt,
+        steps - split,
+        &limits(),
+        resumed,
+    )
+    .unwrap();
+    // A zero-step handoff must carry the state while booking zero energy.
+    let handoff =
+        continue_discharge_thermal_with(start, &src, fixed, &heating(), dt, 0, &limits(), resumed)
+            .unwrap();
+    assert_eq!(handoff.thermal_balance.stored_energy_change, 0.0);
+    assert_eq!(handoff.thermal_balance.deposited, 0.0);
+    assert_eq!(handoff.thermal_balance.sink_energy, 0.0);
+    let path = continue_discharge_spot_thermal_with(
+        &handoff.discharge.end,
+        &src,
+        fixed,
+        &heating(),
+        &spot,
+        0.0,
+        dt,
+        steps - split,
+        &limits(),
+        coupling.resume_from(&handoff),
+    )
+    .unwrap();
+    for (driver, second) in [("ohmic", &ohmic), ("path", &path)] {
+        assert_eq!(second.final_temperature, whole.final_temperature);
+        // After this cooldown the cell has returned to ambient. Compute the
+        // joined balance from its endpoints independently of the segment reports.
+        assert_eq!(second.final_temperature, coupling.initial);
+        let deposited = first.discharge.delivered_energy + second.discharge.delivered_energy;
+        let sink = first.thermal_balance.sink_energy + second.thermal_balance.sink_energy;
+        let scale = whole.discharge.initial_energy;
+        assert!((deposited - whole.discharge.delivered_energy).abs() / scale < 1e-10);
+        let joined_residual = (deposited - sink).abs() / scale;
+        println!("{driver} restart relative residual {joined_residual:e}");
+        assert!(
+            joined_residual < 1e-10,
+            "joined residual {joined_residual:e}"
+        );
+        let stored = first.thermal_balance.stored_energy_change
+            + second.thermal_balance.stored_energy_change;
+        assert!((stored - whole.thermal_balance.stored_energy_change).abs() / scale < 1e-10);
+    }
+}
+
+#[test]
+fn warm_initial_field_conserves_energy_during_a_small_discharge() {
+    let mut fx = multi_material_fixture(5.0e-9);
+    fx.initial[fx.spot_cells[0]] = 350.0;
+    let coupling = ThermalCoupling {
+        field: &fx.field,
+        initial: &fx.initial,
+        spot_cells: &fx.spot_cells,
+        series_cells: &fx.series_cells,
+        regions: &[&fx.spot_cells],
+    };
+    let result = discharge_thermal_with(
+        &source(5.0e-15, 2.0e-3, 2.0e3, 0.0),
+        |_, _| Ok(0.0),
+        &heating(),
+        2.0e-4,
+        1.0e-13,
+        400,
+        &limits(),
+        &coupling,
+    )
+    .unwrap();
+    assert!(result.thermal_balance.stored_energy_change < 0.0);
+    let residual = result.relative_thermal_energy_residual().unwrap();
+    println!("warm-start relative residual {residual:e}");
+    assert!(residual < 1e-10, "warm-start residual {residual:e}");
 }
 
 #[test]

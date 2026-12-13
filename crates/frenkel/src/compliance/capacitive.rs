@@ -1153,6 +1153,41 @@ pub struct ThermalCoupling<'a> {
     pub regions: &'a [&'a [usize]],
 }
 
+impl<'a> ThermalCoupling<'a> {
+    /// Starts the next segment on the same cell layout using the previous
+    /// segment's final temperatures and their sub-step rounding remainders.
+    /// The source and monitor regions come from this coupling. Pass the
+    /// result to either thermal continuation function with `&previous.discharge.end`.
+    #[must_use]
+    pub fn resume_from(self, previous: &'a CoupledThermalDischarge) -> ThermalContinuation<'a> {
+        ThermalContinuation {
+            coupling: Self {
+                initial: &previous.final_temperature,
+                ..self
+            },
+            initial_remainder: Some(&previous.final_remainder),
+        }
+    }
+}
+
+/// Thermal inputs for a continuation segment. Pass `&coupling` for a new
+/// temperature field or `coupling.resume_from(&previous)` for a restart that
+/// preserves sub-step heat. Each segment reports its own peaks and balance.
+#[derive(Debug, Clone, Copy)]
+pub struct ThermalContinuation<'a> {
+    coupling: ThermalCoupling<'a>,
+    initial_remainder: Option<&'a [f64]>,
+}
+
+impl<'a> From<&ThermalCoupling<'a>> for ThermalContinuation<'a> {
+    fn from(coupling: &ThermalCoupling<'a>) -> Self {
+        Self {
+            coupling: *coupling,
+            initial_remainder: None,
+        }
+    }
+}
+
 /// The result of a capacitive discharge coupled one-way into a spatial
 /// [`HeatField`] (issue #751).
 #[derive(Debug, Clone, PartialEq)]
@@ -1161,8 +1196,10 @@ pub struct CoupledThermalDischarge {
     /// (bit-identical to the uncoupled discharge).
     pub discharge: CoupledDischarge,
     /// Final temperature of every cell after the last step, K (sink cells hold
-    /// their [`crate::thermal::field::Cell::Sink`] temperatures).
+    /// their [`crate::thermal::field::Cell::Sink`] temperatures). To retain
+    /// sub-step heat across segments, use [`ThermalCoupling::resume_from`].
     pub final_temperature: Vec<f64>,
+    final_remainder: Vec<f64>,
     /// Maximum cell temperature reached in each requested region across the
     /// initial field and every accepted thermal step, K, in the order of
     /// [`ThermalCoupling::regions`].
@@ -1214,7 +1251,7 @@ fn discharge_thermal_core<R>(
     dt: f64,
     steps: usize,
     limits: &ValidityLimits,
-    thermal: &ThermalCoupling<'_>,
+    continuation: ThermalContinuation<'_>,
 ) -> Result<CoupledThermalDischarge, CoupledError>
 where
     R: FnMut(f64, f64) -> Result<f64, GrowthError>,
@@ -1233,6 +1270,7 @@ where
     if g_p < 0.0 {
         return Err(GrowthError::Negative("G_P").into());
     }
+    let thermal = continuation.coupling;
     if thermal.spot_cells.is_empty() {
         return Err(HeatFieldError::EmptyCellSet { name: "spot_cells" }.into());
     }
@@ -1243,9 +1281,10 @@ where
         .into());
     }
 
-    let mut transient = ThermalTransient::new(
+    let mut transient = ThermalTransient::with_initial_remainder(
         thermal.field,
         thermal.initial,
+        continuation.initial_remainder,
         &[thermal.spot_cells, thermal.series_cells],
         thermal.regions,
     )?;
@@ -1259,13 +1298,17 @@ where
     }
 
     let thermal_balance = transient.balance();
-    let energies = transient.channel_energies();
+    let spot_energy = transient.channel_energies()[0];
+    let series_energy = transient.channel_energies()[1];
+    let region_peaks = transient.region_peaks().to_vec();
+    let (final_temperature, final_remainder) = transient.into_temperature_parts();
     Ok(CoupledThermalDischarge {
         discharge,
-        final_temperature: transient.temperature().to_vec(),
-        region_peaks: transient.region_peaks().to_vec(),
-        spot_energy: energies[0],
-        series_energy: energies[1],
+        final_temperature,
+        final_remainder,
+        region_peaks,
+        spot_energy,
+        series_energy,
         thermal_balance,
     })
 }
@@ -1306,7 +1349,16 @@ where
     require_charged_source(source)?;
     let start = CoupledState::charged(g_bd0, source.v0().value())?;
     discharge_thermal_core(
-        start, source, rate, heating, None, 0.0, dt, steps, limits, thermal,
+        start,
+        source,
+        rate,
+        heating,
+        None,
+        0.0,
+        dt,
+        steps,
+        limits,
+        thermal.into(),
     )
 }
 
@@ -1341,15 +1393,15 @@ pub fn discharge_thermal(
 /// [`continue_discharge_with`] coupled one-way into a spatial [`HeatField`]
 /// (issue #751).
 ///
-/// Starts the circuit from `start` and the spatial heat field from
-/// [`ThermalCoupling::initial`] (typically the earlier segment's
-/// [`CoupledThermalDischarge::final_temperature`], cooled across any pause).
+/// Starts the circuit from `start`. Use `coupling.resume_from(&previous)` to
+/// carry all stored heat across the boundary, or pass `&coupling` to supply
+/// a new starting temperature field (for example, after external cooling).
 ///
 /// # Errors
 ///
 /// As [`continue_discharge_with`], and [`CoupledError::ThermalField`].
 #[allow(clippy::too_many_arguments)]
-pub fn continue_discharge_thermal_with<R>(
+pub fn continue_discharge_thermal_with<'a, R>(
     start: &CoupledState,
     source: &CapacitiveSource,
     rate: R,
@@ -1357,14 +1409,23 @@ pub fn continue_discharge_thermal_with<R>(
     dt: f64,
     steps: usize,
     limits: &ValidityLimits,
-    thermal: &ThermalCoupling<'_>,
+    thermal: impl Into<ThermalContinuation<'a>>,
 ) -> Result<CoupledThermalDischarge, CoupledError>
 where
     R: FnMut(f64, f64) -> Result<f64, GrowthError>,
 {
     check_continuation(start, source)?;
     discharge_thermal_core(
-        *start, source, rate, heating, None, 0.0, dt, steps, limits, thermal,
+        *start,
+        source,
+        rate,
+        heating,
+        None,
+        0.0,
+        dt,
+        steps,
+        limits,
+        thermal.into(),
     )
 }
 
@@ -1406,18 +1467,20 @@ where
         dt,
         steps,
         limits,
-        thermal,
+        thermal.into(),
     )
 }
 
 /// [`continue_discharge_spot_with`] coupled one-way into a spatial
 /// [`HeatField`] (issue #751).
+/// Use [`ThermalCoupling::resume_from`] for a continuous thermal history as
+/// in [`continue_discharge_thermal_with`].
 ///
 /// # Errors
 ///
 /// As [`continue_discharge_spot_with`], and [`CoupledError::ThermalField`].
 #[allow(clippy::too_many_arguments)]
-pub fn continue_discharge_spot_thermal_with<R>(
+pub fn continue_discharge_spot_thermal_with<'a, R>(
     start: &CoupledState,
     source: &CapacitiveSource,
     rate: R,
@@ -1427,7 +1490,7 @@ pub fn continue_discharge_spot_thermal_with<R>(
     dt: f64,
     steps: usize,
     limits: &ValidityLimits,
-    thermal: &ThermalCoupling<'_>,
+    thermal: impl Into<ThermalContinuation<'a>>,
 ) -> Result<CoupledThermalDischarge, CoupledError>
 where
     R: FnMut(f64, f64) -> Result<f64, GrowthError>,
@@ -1443,6 +1506,6 @@ where
         dt,
         steps,
         limits,
-        thermal,
+        thermal.into(),
     )
 }

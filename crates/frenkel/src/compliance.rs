@@ -174,7 +174,7 @@ pub use capacitive::{
     discharge_spot_thermal_with, discharge_spot_with, discharge_thermal, discharge_thermal_with,
     discharge_with, governing_limit, ContinuationError, CoupledDischarge, CoupledError,
     CoupledReport, CoupledState, CoupledThermalDischarge, GoverningLimit, LimitComparison,
-    ThermalCoupling, ANALYTIC_REGRESSION_ONLY, MODEL_PREDICTION,
+    ThermalContinuation, ThermalCoupling, ANALYTIC_REGRESSION_ONLY, MODEL_PREDICTION,
 };
 
 /// M4's stack circuit, held at one defect set, breakdown path and drive, as

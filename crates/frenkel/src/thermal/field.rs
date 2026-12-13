@@ -288,7 +288,8 @@ fn check_len(name: &'static str, expected: usize, found: usize) -> Result<(), He
 
 impl HeatField {
     /// Builds the problem: one [`Cell`] per grid cell, in the grid's index
-    /// order. The solver settings are [`Settings::default`].
+    /// order. The steady solve uses [`Settings::default`]. Transient steps
+    /// use a relative residual tolerance of `1e-14`.
     ///
     /// # Errors
     ///
@@ -524,7 +525,14 @@ impl HeatField {
             source: &source,
             pinned: &pinned_zero,
         };
-        Ok(stencil::solve(&self.grid, &problem, None, self.settings)?.values)
+        // With a warm initial field, the diffusion term can dominate the
+        // Joule source. Resolve the increment tightly enough to measure the
+        // smaller deposited energy against the storage and sink terms.
+        let settings = Settings {
+            tolerance: 1e-14,
+            ..self.settings
+        };
+        Ok(stencil::solve(&self.grid, &problem, None, settings)?.values)
     }
 
     /// The heat flow (W) from the medium into all sink cells for a
@@ -694,6 +702,7 @@ fn fill_power_density(
 pub struct ThermalTransient<'a> {
     field: &'a HeatField,
     initial: Vec<f64>,
+    initial_remainder: Option<&'a [f64]>,
     temperature: Vec<f64>,
     // Low part of the temperature in kelvin. It is zero on fixed sinks.
     remainder: Vec<f64>,
@@ -732,8 +741,27 @@ impl<'a> ThermalTransient<'a> {
         channels: &[&[usize]],
         regions: &[&[usize]],
     ) -> Result<Self, HeatFieldError> {
+        Self::with_initial_remainder(field, initial, None, channels, regions)
+    }
+
+    pub(crate) fn with_initial_remainder(
+        field: &'a HeatField,
+        initial: &[f64],
+        initial_remainder: Option<&'a [f64]>,
+        channels: &[&[usize]],
+        regions: &[&[usize]],
+    ) -> Result<Self, HeatFieldError> {
         let n = field.grid.cell_count();
         let t0 = field.normalized_temperature(initial)?;
+        let mut remainder = vec![0.0; n];
+        if let Some(low) = initial_remainder {
+            check_len("temperature_remainder", n, low.len())?;
+            for (i, value) in remainder.iter_mut().enumerate() {
+                if field.pinned[i].is_none() {
+                    *value = low[i];
+                }
+            }
+        }
 
         let mut seen = vec![false; n];
         let mut validated_channels = Vec::with_capacity(channels.len());
@@ -789,7 +817,8 @@ impl<'a> ThermalTransient<'a> {
             field,
             temperature: t0.clone(),
             initial: t0,
-            remainder: vec![0.0; n],
+            initial_remainder,
+            remainder,
             channels: validated_channels,
             regions: validated_regions,
             region_peaks,
@@ -930,6 +959,10 @@ impl<'a> ThermalTransient<'a> {
         &self.temperature
     }
 
+    pub(crate) fn into_temperature_parts(self) -> (Vec<f64>, Vec<f64>) {
+        (self.temperature, self.remainder)
+    }
+
     /// Maximum cell temperature reached in each monitored region across the
     /// initial field and every accepted step, K.
     #[must_use]
@@ -952,9 +985,9 @@ impl<'a> ThermalTransient<'a> {
         let mut stored_energy_change = 0.0;
         for i in 0..self.field.grid.cell_count() {
             if self.field.pinned[i].is_none() {
-                stored_energy_change += self.field.rho_c[i]
-                    * vol
-                    * ((self.temperature[i] - self.initial[i]) + self.remainder[i]);
+                let low_change = self.remainder[i] - self.initial_remainder.map_or(0.0, |r| r[i]);
+                let change = (self.temperature[i] - self.initial[i]) + low_change;
+                stored_energy_change += self.field.rho_c[i] * vol * change;
             }
         }
         let deposited = self.channel_energies.iter().copied().sum();
