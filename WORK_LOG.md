@@ -8,6 +8,11 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ## Entries
 
+### 2026-12-13
+
+- **PR #760**: feat: couple capacitive-discharge Joule power into HeatField::step
+- **Issue #751** (closed): M5/M7: Couple capacitive-discharge transient Joule power into spatially resolved HeatField::step
+
 ### 2026-12-12
 
 - **PR #757**: refactor(stack): reuse prepared layer problems in stack_mc CLI
