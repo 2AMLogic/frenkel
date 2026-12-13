@@ -4,16 +4,20 @@
 //! continuation across a stress-segment boundary ([`continue_discharge_with`],
 //! [`continue_discharge_spot_with`], issue #345); the solve for the spot
 //! voltage behind a surviving barrier ([`discharge_spot_with`], issue #596);
-//! and the `R C alpha` rule for which limit governs ([`governing_limit`]).
+//! one-way coupling of the transient Joule power into a spatial
+//! [`HeatField`] ([`discharge_thermal`], [`discharge_thermal_with`],
+//! [`discharge_spot_thermal_with`], [`continue_discharge_thermal_with`],
+//! [`continue_discharge_spot_thermal_with`], issue #751); and the `R C alpha`
+//! rule for which limit governs ([`governing_limit`]).
 //!
 //! This is a private submodule of [`super`]: every public item here is
 //! re-exported there, so the public paths stay `crate::compliance::*`. The
 //! model, what it assumes and its sources are in the parent module's docs
 //! ("Capacitive discharge through a growing spot", "Continued stress across a
-//! segment boundary"). Design notes: `docs/design/m5-thermal.md` section 4,
-//! "Capacitive discharge through a growing spot";
-//! `docs/design/m4-post-breakdown-barrier.md` section 8 (the barrier
-//! transient); and `docs/design/m7-continued-stress.md`.
+//! segment boundary", "Spatial transient heat coupling"). Design notes:
+//! `docs/design/m5-thermal.md` section 4, "Capacitive discharge through a
+//! growing spot"; `docs/design/m4-post-breakdown-barrier.md` section 8 (the
+//! barrier transient); and `docs/design/m7-continued-stress.md`.
 //!
 //! No source read gives a magnitude for the final resistance against the
 //! stored energy, so nothing here is calibrated to data: every result carries
@@ -28,6 +32,7 @@ use crate::conduction::stack::{SOLVE_ABSOLUTE_FLOOR, SOLVE_MAX_ITER, SOLVE_RELAT
 use crate::growth::{GrowthError, GrowthLaw, SpotHeating, Trajectory, ValidityLimits};
 use crate::numerics::{bisect_rel, RootError};
 use crate::stress::capacitive::{CapacitiveError, CapacitiveSource};
+use crate::thermal::field::{HeatField, HeatFieldError, ThermalBalance, ThermalTransient};
 
 // ---------------------------------------------------------------------------
 // Capacitive discharge through a growing spot (issue #371)
@@ -48,6 +53,9 @@ pub enum CoupledError {
     /// A stress segment cannot start from the given [`CoupledState`]
     /// (issue #345).
     Continuation(ContinuationError),
+    /// The spatial heat field refused an input or a thermal step failed
+    /// (issue #751).
+    ThermalField(HeatFieldError),
 }
 
 impl fmt::Display for CoupledError {
@@ -57,6 +65,7 @@ impl fmt::Display for CoupledError {
             Self::Capacitive(e) => write!(f, "{e}"),
             Self::Barrier(e) => write!(f, "{e}"),
             Self::Continuation(e) => write!(f, "{e}"),
+            Self::ThermalField(e) => write!(f, "{e}"),
         }
     }
 }
@@ -84,6 +93,12 @@ impl From<CapacitiveError> for CoupledError {
 impl From<ContinuationError> for CoupledError {
     fn from(e: ContinuationError) -> Self {
         Self::Continuation(e)
+    }
+}
+
+impl From<HeatFieldError> for CoupledError {
+    fn from(e: HeatFieldError) -> Self {
+        Self::ThermalField(e)
     }
 }
 
@@ -512,7 +527,7 @@ where
 fn discharge_core<R>(
     start: CoupledState,
     source: &CapacitiveSource,
-    mut rate: R,
+    rate: R,
     heating: &SpotHeating,
     barrier: Option<&BarrierTable>,
     g_p: f64,
@@ -523,7 +538,34 @@ fn discharge_core<R>(
 where
     R: FnMut(f64, f64) -> Result<f64, GrowthError>,
 {
-    use crate::numerics::ode::{integrate_rk4, OdeError};
+    Ok(discharge_core_states(
+        start, source, rate, heating, barrier, g_p, dt, steps, limits,
+    )?
+    .0)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn discharge_core_states<R>(
+    start: CoupledState,
+    source: &CapacitiveSource,
+    mut rate: R,
+    heating: &SpotHeating,
+    barrier: Option<&BarrierTable>,
+    g_p: f64,
+    dt: f64,
+    steps: usize,
+    limits: &ValidityLimits,
+) -> Result<
+    (
+        CoupledDischarge,
+        Vec<[f64; crate::stress::capacitive::N + 1]>,
+    ),
+    CoupledError,
+>
+where
+    R: FnMut(f64, f64) -> Result<f64, GrowthError>,
+{
+    use crate::numerics::ode::{integrate_rk4_with_step_integrals, OdeError};
     use crate::stress::capacitive as cap;
 
     if !dt.is_finite() {
@@ -614,16 +656,13 @@ where
     };
 
     let mut first_error: Option<CoupledError> = None;
-    // The RK4 state of `start`, the state vector of the comment above.
+    // Voltage, current and conductance carry across steps. The last four
+    // components integrate powers over a single interval, starting from zero.
     let mut y0 = [0.0; M];
     y0[0] = start.g_bd.ln();
     y0[1 + cap::V] = start.cap_voltage;
     y0[1 + cap::I] = start.inductor_current;
-    y0[1 + cap::E_LOAD] = start.delivered;
-    y0[1 + cap::E_SERIES] = start.series;
-    y0[1 + cap::E_SUPPLY] = start.supplied;
-    y0[1 + cap::E_CHARGE] = start.charge;
-    let states = integrate_rk4(
+    let states = integrate_rk4_with_step_integrals(
         |_, y: &[f64; M]| {
             let mut d = [f64::NAN; M];
             match eval(y) {
@@ -642,6 +681,7 @@ where
         y0,
         dt,
         steps,
+        1 + cap::E_LOAD,
     );
     let states = match states {
         Ok(s) => s,
@@ -657,7 +697,11 @@ where
     let mut peak_current = 0.0_f64;
     let mut peak_path_current = 0.0_f64;
     let mut worst_split = 0.0_f64;
+    let mut segment_energy = [0.0; 4];
     for (k, y) in states.iter().enumerate() {
+        for (sum, de) in segment_energy.iter_mut().zip(&y[1 + cap::E_LOAD..]) {
+            *sum += de;
+        }
         let (st, t_spot, alpha) = eval(y)?;
         peak_current = peak_current.max(st.i_s.abs());
         peak_path_current = peak_path_current.max(st.i_path.abs());
@@ -685,43 +729,52 @@ where
     let (c, l) = (source.c().value(), source.l().value());
     let (v0, i0) = (start.cap_voltage, start.inductor_current);
     let (v_end, i_state) = (last[1 + cap::V], last[1 + cap::I]);
-    let (delivered, series, supplied, charge) = (
-        last[1 + cap::E_LOAD],
-        last[1 + cap::E_SERIES],
-        last[1 + cap::E_SUPPLY],
-        last[1 + cap::E_CHARGE],
-    );
-    Ok(CoupledDischarge {
-        start,
-        end: CoupledState {
-            t: start.t + (steps as f64) * dt,
-            g_bd: last[0].exp(),
-            cap_voltage: v_end,
-            inductor_current: i_state,
-            delivered,
-            series,
-            supplied,
-            charge,
+    let [delivered_energy, series_dissipation, supplied_energy, charge_dissipation] =
+        segment_energy;
+    let delivered = start.delivered + delivered_energy;
+    let series = start.series + series_dissipation;
+    let supplied = start.supplied + supplied_energy;
+    let charge = start.charge + charge_dissipation;
+    if ![delivered, series, supplied, charge]
+        .iter()
+        .all(|e| e.is_finite())
+    {
+        return Err(GrowthError::Ode(OdeError::NonFinite).into());
+    }
+    Ok((
+        CoupledDischarge {
+            start,
+            end: CoupledState {
+                t: start.t + (steps as f64) * dt,
+                g_bd: last[0].exp(),
+                cap_voltage: v_end,
+                inductor_current: i_state,
+                delivered,
+                series,
+                supplied,
+                charge,
+            },
+            trajectory: Trajectory { samples },
+            cap_voltage,
+            source_current,
+            path_current,
+            peak_current,
+            peak_path_current,
+            continuity_residual: if peak_current > 0.0 {
+                worst_split / peak_current
+            } else {
+                0.0
+            },
+            delivered_energy,
+            series_dissipation,
+            supplied_energy,
+            charge_dissipation,
+            remaining_energy: 0.5 * c * v_end * v_end,
+            inductor_energy: 0.5 * l * i_end * i_end,
+            initial_energy: 0.5 * c * v0 * v0 + 0.5 * l * i0 * i0,
         },
-        trajectory: Trajectory { samples },
-        cap_voltage,
-        source_current,
-        path_current,
-        peak_current,
-        peak_path_current,
-        continuity_residual: if peak_current > 0.0 {
-            worst_split / peak_current
-        } else {
-            0.0
-        },
-        delivered_energy: delivered - start.delivered,
-        series_dissipation: series - start.series,
-        supplied_energy: supplied - start.supplied,
-        charge_dissipation: charge - start.charge,
-        remaining_energy: 0.5 * c * v_end * v_end,
-        inductor_energy: 0.5 * l * i_end * i_end,
-        initial_energy: 0.5 * c * v0 * v0 + 0.5 * l * i0 * i0,
-    })
+        states,
+    ))
 }
 
 /// The loop at one state of the coupled transient.
@@ -1048,4 +1101,411 @@ pub fn governing_limit(r_series: f64, c: f64, alpha: f64) -> Result<LimitCompari
             GoverningLimit::CurrentLimit
         },
     })
+}
+
+/// Spatial heat-field coupling for a capacitive discharge transient
+/// (issue #751).
+///
+/// # Source mapping and one-way coupling
+///
+/// Over each circuit interval `[t_k, t_k + dt]`, RK4 integrates the load
+/// and series powers to obtain `dE_spot` and `dE_series` directly. The average
+/// powers `P_spot = dE_spot / dt` and `P_series = dE_series / dt` are distributed
+/// uniformly by volume onto `spot_cells` and `series_cells`.
+/// Each cell `c` in a channel of `K` cells receives volumetric power density
+/// `P / (K h^3)` (W/m^3), so summing `q_c h^3 dt` over the channel recovers
+/// its RK4 energy increment identically. Distinct channels may overlap (their
+/// densities add), while duplicate cells within one channel, out-of-range
+/// indices, and [`crate::thermal::field::Cell::Sink`] cells are rejected.
+///
+/// The spot source channel uses the circuit's full electrical load energy
+/// `E_load` (`V_spot * i_source`, matching
+/// [`CoupledDischarge::delivered_energy`]). When parallel leakage `G_P > 0` is
+/// present (`i_source = i_path + G_P V_spot`), `E_load` includes **both** the
+/// breakdown path/barrier dissipation (`V_spot * i_path`) and the parallel
+/// leakage dissipation across the spot node (`G_P V_spot^2`), so
+/// `E_load + E_series` closes the circuit-to-grid Joule energy balance.
+///
+/// Coupling is strictly one-way from the circuit to [`HeatField`]: the
+/// existing quasi-steady lumped spot temperature ([`SpotHeating::t_spot`],
+/// driven by `f2 * |V_spot * i_path|`) continues to drive the growth law, so
+/// the electrical trajectory is bit-identical to the uncoupled discharge.
+#[derive(Debug, Clone, Copy)]
+pub struct ThermalCoupling<'a> {
+    /// The multi-material finite-volume heat grid.
+    pub field: &'a HeatField,
+    /// Initial temperature of every cell, K (length
+    /// `field.grid().cell_count()`). Sink cells are pinned to their
+    /// [`crate::thermal::field::Cell::Sink`] temperatures regardless of what
+    /// `initial` holds there.
+    pub initial: &'a [f64],
+    /// Designated medium cells receiving the spot (load) Joule power
+    /// `P_spot(t)`. Must be non-empty, in-bounds, distinct, and contain no
+    /// sink cells.
+    pub spot_cells: &'a [usize],
+    /// Designated medium cells receiving the series-resistance Joule power
+    /// `P_series(t)`. Must be in-bounds, distinct, and contain no sink cells;
+    /// may be empty only when `source.r() == 0`.
+    pub series_cells: &'a [usize],
+    /// Cell sets whose maximum transient temperature `max_t T_region(t)` is
+    /// tracked across the initial field and every accepted thermal step. Each
+    /// region must be non-empty and in-bounds.
+    pub regions: &'a [&'a [usize]],
+}
+
+impl<'a> ThermalCoupling<'a> {
+    /// Starts the next segment on the same cell layout using the previous
+    /// segment's final temperatures and their sub-step rounding remainders.
+    /// The source and monitor regions come from this coupling. Pass the
+    /// result to either thermal continuation function with `&previous.discharge.end`.
+    #[must_use]
+    pub fn resume_from(self, previous: &'a CoupledThermalDischarge) -> ThermalContinuation<'a> {
+        ThermalContinuation {
+            coupling: Self {
+                initial: &previous.final_temperature,
+                ..self
+            },
+            initial_remainder: Some(&previous.final_remainder),
+        }
+    }
+}
+
+/// Thermal inputs for a continuation segment. Pass `&coupling` for a new
+/// temperature field or `coupling.resume_from(&previous)` for a restart that
+/// preserves sub-step heat. Each segment reports its own peaks and balance.
+#[derive(Debug, Clone, Copy)]
+pub struct ThermalContinuation<'a> {
+    coupling: ThermalCoupling<'a>,
+    initial_remainder: Option<&'a [f64]>,
+}
+
+impl<'a> From<&ThermalCoupling<'a>> for ThermalContinuation<'a> {
+    fn from(coupling: &ThermalCoupling<'a>) -> Self {
+        Self {
+            coupling: *coupling,
+            initial_remainder: None,
+        }
+    }
+}
+
+/// The result of a capacitive discharge coupled one-way into a spatial
+/// [`HeatField`] (issue #751).
+#[derive(Debug, Clone, PartialEq)]
+pub struct CoupledThermalDischarge {
+    /// The electrical capacitive-discharge trajectory and energy account
+    /// (bit-identical to the uncoupled discharge).
+    pub discharge: CoupledDischarge,
+    /// Final temperature of every cell after the last step, K (sink cells hold
+    /// their [`crate::thermal::field::Cell::Sink`] temperatures). To retain
+    /// sub-step heat across segments, use [`ThermalCoupling::resume_from`].
+    pub final_temperature: Vec<f64>,
+    final_remainder: Vec<f64>,
+    /// Maximum cell temperature reached in each requested region across the
+    /// initial field and every accepted thermal step, K, in the order of
+    /// [`ThermalCoupling::regions`].
+    pub region_peaks: Vec<f64>,
+    /// Total Joule energy mapped into [`ThermalCoupling::spot_cells`], J
+    /// (sum of per-step RK4 `E_load` increments; agrees with
+    /// [`CoupledDischarge::delivered_energy`] to rounding).
+    pub spot_energy: f64,
+    /// Total Joule energy mapped into [`ThermalCoupling::series_cells`], J
+    /// (sum of per-step RK4 `E_series` increments; agrees with
+    /// [`CoupledDischarge::series_dissipation`] to rounding).
+    pub series_energy: f64,
+    /// Closed backward-Euler thermal energy balance of the spatial grid:
+    /// deposited energy, medium stored-energy change `Delta U_grid`, and
+    /// cumulative end-of-step sink heat flow.
+    pub thermal_balance: ThermalBalance,
+}
+
+impl CoupledThermalDischarge {
+    /// `(discharge.delivered_energy + discharge.series_dissipation) -
+    /// (thermal_balance.stored_energy_change + thermal_balance.sink_energy)`,
+    /// J: zero in exact arithmetic.
+    #[must_use]
+    pub fn thermal_energy_residual(&self) -> f64 {
+        (self.discharge.delivered_energy + self.discharge.series_dissipation)
+            - (self.thermal_balance.stored_energy_change + self.thermal_balance.sink_energy)
+    }
+
+    /// `|thermal_energy_residual| / discharge.initial_energy`, or `None` when
+    /// `discharge.initial_energy == 0.0`.
+    #[must_use]
+    pub fn relative_thermal_energy_residual(&self) -> Option<f64> {
+        if self.discharge.initial_energy == 0.0 {
+            None
+        } else {
+            Some(self.thermal_energy_residual().abs() / self.discharge.initial_energy)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn discharge_thermal_core<R>(
+    start: CoupledState,
+    source: &CapacitiveSource,
+    rate: R,
+    heating: &SpotHeating,
+    barrier: Option<&BarrierTable>,
+    g_p: f64,
+    dt: f64,
+    steps: usize,
+    limits: &ValidityLimits,
+    continuation: ThermalContinuation<'_>,
+) -> Result<CoupledThermalDischarge, CoupledError>
+where
+    R: FnMut(f64, f64) -> Result<f64, GrowthError>,
+{
+    use crate::stress::capacitive as cap;
+
+    if !dt.is_finite() {
+        return Err(GrowthError::NotFinite("dt").into());
+    }
+    if dt <= 0.0 {
+        return Err(GrowthError::NotPositive("dt").into());
+    }
+    if !g_p.is_finite() {
+        return Err(GrowthError::NotFinite("G_P").into());
+    }
+    if g_p < 0.0 {
+        return Err(GrowthError::Negative("G_P").into());
+    }
+    let thermal = continuation.coupling;
+    if thermal.spot_cells.is_empty() {
+        return Err(HeatFieldError::EmptyCellSet { name: "spot_cells" }.into());
+    }
+    if source.r().value() > 0.0 && thermal.series_cells.is_empty() {
+        return Err(HeatFieldError::EmptyCellSet {
+            name: "series_cells",
+        }
+        .into());
+    }
+
+    let mut transient = ThermalTransient::with_initial_remainder(
+        thermal.field,
+        thermal.initial,
+        continuation.initial_remainder,
+        &[thermal.spot_cells, thermal.series_cells],
+        thermal.regions,
+    )?;
+
+    let (discharge, states) = discharge_core_states(
+        start, source, rate, heating, barrier, g_p, dt, steps, limits,
+    )?;
+
+    for y in &states[1..] {
+        transient.step_energies(dt, &[y[1 + cap::E_LOAD], y[1 + cap::E_SERIES]])?;
+    }
+
+    let thermal_balance = transient.balance();
+    let spot_energy = transient.channel_energies()[0];
+    let series_energy = transient.channel_energies()[1];
+    let region_peaks = transient.region_peaks().to_vec();
+    let (final_temperature, final_remainder) = transient.into_temperature_parts();
+    Ok(CoupledThermalDischarge {
+        discharge,
+        final_temperature,
+        final_remainder,
+        region_peaks,
+        spot_energy,
+        series_energy,
+        thermal_balance,
+    })
+}
+
+/// [`discharge_with`] coupled one-way into a spatial [`HeatField`]
+/// (issue #751).
+///
+/// Advances the coupled capacitive discharge through the exact same RK4 step
+/// as [`discharge_with`], then advances [`ThermalTransient`] over each interval
+/// using the per-step RK4 load and series energy increments divided by `dt`.
+/// See [`ThermalCoupling`] for the volume-weighted source mapping, one-way
+/// coupling contract, and parallel-leakage accounting.
+///
+/// # Errors
+///
+/// As [`discharge_with`], and [`CoupledError::ThermalField`] for invalid
+/// source cells, regions, initial temperatures, or a failed thermal solve.
+#[allow(clippy::too_many_arguments)]
+pub fn discharge_thermal_with<R>(
+    source: &CapacitiveSource,
+    rate: R,
+    heating: &SpotHeating,
+    g_bd0: f64,
+    dt: f64,
+    steps: usize,
+    limits: &ValidityLimits,
+    thermal: &ThermalCoupling<'_>,
+) -> Result<CoupledThermalDischarge, CoupledError>
+where
+    R: FnMut(f64, f64) -> Result<f64, GrowthError>,
+{
+    if !g_bd0.is_finite() {
+        return Err(GrowthError::NotFinite("G_BD0").into());
+    }
+    if g_bd0 <= 0.0 {
+        return Err(GrowthError::NotPositive("G_BD0").into());
+    }
+    require_charged_source(source)?;
+    let start = CoupledState::charged(g_bd0, source.v0().value())?;
+    discharge_thermal_core(
+        start,
+        source,
+        rate,
+        heating,
+        None,
+        0.0,
+        dt,
+        steps,
+        limits,
+        thermal.into(),
+    )
+}
+
+/// [`discharge`] coupled one-way into a spatial [`HeatField`] (issue #751).
+///
+/// # Errors
+///
+/// As [`discharge_thermal_with`].
+#[allow(clippy::too_many_arguments)]
+pub fn discharge_thermal(
+    source: &CapacitiveSource,
+    law: &GrowthLaw,
+    heating: &SpotHeating,
+    g_bd0: f64,
+    dt: f64,
+    steps: usize,
+    limits: &ValidityLimits,
+    thermal: &ThermalCoupling<'_>,
+) -> Result<CoupledThermalDischarge, CoupledError> {
+    discharge_thermal_with(
+        source,
+        |t, v| law.alpha(t, v),
+        heating,
+        g_bd0,
+        dt,
+        steps,
+        limits,
+        thermal,
+    )
+}
+
+/// [`continue_discharge_with`] coupled one-way into a spatial [`HeatField`]
+/// (issue #751).
+///
+/// Starts the circuit from `start`. Use `coupling.resume_from(&previous)` to
+/// carry all stored heat across the boundary, or pass `&coupling` to supply
+/// a new starting temperature field (for example, after external cooling).
+///
+/// # Errors
+///
+/// As [`continue_discharge_with`], and [`CoupledError::ThermalField`].
+#[allow(clippy::too_many_arguments)]
+pub fn continue_discharge_thermal_with<'a, R>(
+    start: &CoupledState,
+    source: &CapacitiveSource,
+    rate: R,
+    heating: &SpotHeating,
+    dt: f64,
+    steps: usize,
+    limits: &ValidityLimits,
+    thermal: impl Into<ThermalContinuation<'a>>,
+) -> Result<CoupledThermalDischarge, CoupledError>
+where
+    R: FnMut(f64, f64) -> Result<f64, GrowthError>,
+{
+    check_continuation(start, source)?;
+    discharge_thermal_core(
+        *start,
+        source,
+        rate,
+        heating,
+        None,
+        0.0,
+        dt,
+        steps,
+        limits,
+        thermal.into(),
+    )
+}
+
+/// [`discharge_spot_with`] coupled one-way into a spatial [`HeatField`]
+/// (issue #751).
+///
+/// The spot channel receives the full electrical load energy `E_load`
+/// (`V_spot * i_source = V_spot * i_path + G_P V_spot^2`), which includes
+/// parallel leakage dissipation across the spot node when `g_parallel > 0`
+/// (see [`ThermalCoupling`]).
+///
+/// # Errors
+///
+/// As [`discharge_spot_with`], and [`CoupledError::ThermalField`].
+#[allow(clippy::too_many_arguments)]
+pub fn discharge_spot_thermal_with<R>(
+    source: &CapacitiveSource,
+    rate: R,
+    heating: &SpotHeating,
+    spot: &PathBarrierSpot,
+    g_parallel: f64,
+    dt: f64,
+    steps: usize,
+    limits: &ValidityLimits,
+    thermal: &ThermalCoupling<'_>,
+) -> Result<CoupledThermalDischarge, CoupledError>
+where
+    R: FnMut(f64, f64) -> Result<f64, GrowthError>,
+{
+    require_charged_source(source)?;
+    let start = CoupledState::charged(1.0 / spot.r_path(), source.v0().value())?;
+    discharge_thermal_core(
+        start,
+        source,
+        rate,
+        heating,
+        spot.barrier(),
+        g_parallel,
+        dt,
+        steps,
+        limits,
+        thermal.into(),
+    )
+}
+
+/// [`continue_discharge_spot_with`] coupled one-way into a spatial
+/// [`HeatField`] (issue #751).
+/// Use [`ThermalCoupling::resume_from`] for a continuous thermal history as
+/// in [`continue_discharge_thermal_with`].
+///
+/// # Errors
+///
+/// As [`continue_discharge_spot_with`], and [`CoupledError::ThermalField`].
+#[allow(clippy::too_many_arguments)]
+pub fn continue_discharge_spot_thermal_with<'a, R>(
+    start: &CoupledState,
+    source: &CapacitiveSource,
+    rate: R,
+    heating: &SpotHeating,
+    spot: &PathBarrierSpot,
+    g_parallel: f64,
+    dt: f64,
+    steps: usize,
+    limits: &ValidityLimits,
+    thermal: impl Into<ThermalContinuation<'a>>,
+) -> Result<CoupledThermalDischarge, CoupledError>
+where
+    R: FnMut(f64, f64) -> Result<f64, GrowthError>,
+{
+    check_continuation(start, source)?;
+    discharge_thermal_core(
+        *start,
+        source,
+        rate,
+        heating,
+        spot.barrier(),
+        g_parallel,
+        dt,
+        steps,
+        limits,
+        thermal.into(),
+    )
 }
