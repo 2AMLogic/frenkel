@@ -5,25 +5,62 @@ use serde::Serialize;
 /// Field on both sides of one interface (V/m).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct InterfaceField {
-    /// In the layer on the high-potential side.
+    /// In the layer on the inner / `V`-electrode side.
     pub below: f64,
-    /// In the layer on the low-potential side.
+    /// In the layer on the outer / grounded-electrode side.
     pub above: f64,
 }
 
-/// Summary of the 1-D stack solve (`frenkel::fields::StackSolution`).
+/// One-sided radial field at the inner and outer faces of a cylindrical shell
+/// (V/m).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct ShellBoundaryField {
+    /// Radial field on the inner face of the shell (`r_j^+`).
+    pub inner: f64,
+    /// Radial field on the outer face of the shell (`r_{j+1}^-`).
+    pub outer: f64,
+}
+
+/// Summary of the 1-D stack solve (`frenkel::fields::StackSolution` or
+/// `frenkel::fields::CoaxialStackSolution`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StackSummary {
-    /// Applied voltage (V).
+    /// Coordinate geometry when non-planar (`"coaxial_cylindrical"`). Omitted
+    /// for planar stacks so planar JSON output is unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub geometry: Option<String>,
+    /// Inner electrode radius (m), present for coaxial cylindrical geometry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub r_inner: Option<f64>,
+    /// Applied signed voltage (V).
     pub voltage: f64,
-    /// Field in each layer (V/m), in layer order.
+    /// Shell boundary radii `[r_0, ..., r_n]` (m), present for coaxial
+    /// cylindrical geometry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shell_radii: Option<Vec<f64>>,
+    /// Signed potential `[phi(r_0), ..., phi(r_n)]` at each shell boundary
+    /// (V), present for coaxial cylindrical geometry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub boundary_potential: Option<Vec<f64>>,
+    /// Uniform field in each layer (V/m), in layer order; planar geometry
+    /// only.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub field: Vec<f64>,
-    /// Potential drop across each layer (V).
+    /// Potential drop across each layer or shell (V).
     pub voltage_drop: Vec<f64>,
-    /// Field on both sides of each interface.
+    /// One-sided radial boundary fields `{ inner, outer }` of each shell
+    /// (V/m), present for coaxial cylindrical geometry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shell_boundary_field: Option<Vec<ShellBoundaryField>>,
+    /// Field on both sides of each internal interface (V/m).
     pub interface_field: Vec<InterfaceField>,
-    /// Capacitance per unit area (F/m^2).
-    pub capacitance_per_area: f64,
+    /// Capacitance per unit area (F/m^2), present for planar geometry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capacitance_per_area: Option<f64>,
+    /// Capacitance per unit axial length (F/m), present for coaxial
+    /// cylindrical geometry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capacitance_per_length: Option<f64>,
 }
 
 /// Summary of the layered-stack Monte Carlo (`frenkel::stack`).

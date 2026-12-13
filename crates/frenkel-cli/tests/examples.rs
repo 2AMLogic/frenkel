@@ -682,9 +682,11 @@ fn stack_cli_matches_solve_stack() {
         assert_eq!(b(&got.field), b(&want.field));
         assert_eq!(b(&got.voltage_drop), b(&want.voltage_drop));
         assert_eq!(
-            got.capacitance_per_area.to_bits(),
+            got.capacitance_per_area.unwrap().to_bits(),
             want.capacitance_per_area.to_bits()
         );
+        assert!(got.capacitance_per_length.is_none());
+        assert!(got.geometry.is_none());
         let iface = |f: &[(f64, f64)]| {
             f.iter()
                 .flat_map(|p| [p.0.to_bits(), p.1.to_bits()])
@@ -2031,4 +2033,189 @@ fn closed_loop_refusals_name_the_key() {
         .to_owned();
     let e = err(&text);
     assert!(e.contains("[circuit]"), "{e}");
+}
+
+// ---- #752: coaxial cylindrical geometry in [stack] ----
+
+#[test]
+fn stack_cli_coaxial_cylindrical_matches_closed_form_and_preserves_planar() {
+    let planar = run_text(&example("stack.toml")).unwrap();
+    let planar_explicit =
+        run_text(&example("stack.toml").replace("[stack]", "[stack]\ngeometry = \"planar\""))
+            .unwrap();
+    assert_eq!(planar.summary_json(), planar_explicit.summary_json());
+    let planar_json: serde_json::Value = serde_json::from_str(&planar.summary_json()).unwrap();
+    let ps = &planar_json["stack"];
+    assert!(ps.get("geometry").is_none());
+    assert!(ps.get("r_inner").is_none());
+    assert!(ps.get("capacitance_per_length").is_none());
+    assert!(ps.get("shell_radii").is_none());
+    assert!(ps.get("boundary_potential").is_none());
+    assert!(ps.get("shell_boundary_field").is_none());
+    assert!(ps["capacitance_per_area"].as_f64().is_some());
+
+    let coaxial_toml = "\
+schema_version = 1
+
+[stack]
+geometry = \"coaxial_cylindrical\"
+r_inner = 10.0e-9
+voltage = 1.5
+layers = [
+  { thickness = 1.0e-9, eps_r = 3.9 },
+  { thickness = 2.0e-9, eps_r = 22.0 },
+]
+";
+    let report = run_text(coaxial_toml).unwrap();
+    let (json, csv) = report_on_disk("stack-coaxial", &report);
+    assert!(csv.is_none(), "coaxial [stack] writes no samples.csv");
+    assert_summary_has_no_non_finite_number(&json, "summary");
+
+    let s = &json["stack"];
+    assert_eq!(s["geometry"], "coaxial_cylindrical");
+    assert_eq!(s["r_inner"].as_f64().unwrap(), 10.0e-9);
+    assert_eq!(s["voltage"].as_f64().unwrap(), 1.5);
+    assert!(s.get("capacitance_per_area").is_none());
+    assert!(s.get("field").is_none());
+
+    let r0 = 10.0e-9_f64;
+    let r1 = r0 + 1.0e-9;
+    let r2 = r1 + 2.0e-9;
+    let s_factor = (1.0e-9 / r0).ln_1p() / 3.9 + (2.0e-9 / r1).ln_1p() / 22.0;
+    let c_per_l = 2.0 * std::f64::consts::PI * fields::EPS0 / s_factor;
+    let e0_in = 1.5 / (3.9 * r0 * s_factor);
+    let e0_out = 1.5 / (3.9 * r1 * s_factor);
+    let e1_in = 1.5 / (22.0 * r1 * s_factor);
+    let e1_out = 1.5 / (22.0 * r2 * s_factor);
+
+    let c_got = s["capacitance_per_length"].as_f64().unwrap();
+    assert!(
+        frenkel::testing::rel_err(c_got, c_per_l) < 1e-13,
+        "C/L mismatch: got {c_got}, want {c_per_l}"
+    );
+    let sbf = s["shell_boundary_field"].as_array().unwrap();
+    assert_eq!(sbf.len(), 2);
+    assert!(frenkel::testing::rel_err(sbf[0]["inner"].as_f64().unwrap(), e0_in) < 1e-13);
+    assert!(frenkel::testing::rel_err(sbf[0]["outer"].as_f64().unwrap(), e0_out) < 1e-13);
+    assert!(frenkel::testing::rel_err(sbf[1]["inner"].as_f64().unwrap(), e1_in) < 1e-13);
+    assert!(frenkel::testing::rel_err(sbf[1]["outer"].as_f64().unwrap(), e1_out) < 1e-13);
+
+    let iface = s["interface_field"].as_array().unwrap();
+    assert_eq!(iface.len(), 1);
+    assert!(frenkel::testing::rel_err(iface[0]["below"].as_f64().unwrap(), e0_out) < 1e-13);
+    assert!(frenkel::testing::rel_err(iface[0]["above"].as_f64().unwrap(), e1_in) < 1e-13);
+
+    let p_r_inner = param(&json, "stack.r_inner");
+    assert_eq!(p_r_inner["source"], "user");
+    assert_eq!(p_r_inner["unit"], "m");
+    assert_eq!(p_r_inner["value"].as_f64().unwrap(), 10.0e-9);
+
+    // Bit-for-bit equality against the library coaxial solver (in memory and
+    // through JSON round-trip), across positive, negative and zero voltage.
+    let layers = [Layer::new(1.0e-9, 3.9), Layer::new(2.0e-9, 22.0)];
+    let bits_vec = |xs: &[f64]| xs.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    for v in [1.5, -1.5, 0.0] {
+        let toml = coaxial_toml.replace("voltage = 1.5", &format!("voltage = {v}"));
+        let rep = run_text(&toml).unwrap();
+        let got = rep.summary.stack.as_ref().unwrap();
+        let want =
+            fields::solve_coaxial_stack_uncharged(&layers, Parameter::assumed(10.0e-9, "m"), v)
+                .unwrap();
+        assert_eq!(
+            got.capacitance_per_length.unwrap().to_bits(),
+            want.capacitance_per_length.to_bits()
+        );
+        assert!(got.capacitance_per_area.is_none());
+        assert_eq!(bits_vec(&got.voltage_drop), bits_vec(&want.voltage_drop));
+        assert_eq!(
+            bits_vec(got.boundary_potential.as_ref().unwrap()),
+            bits_vec(&want.boundary_potential)
+        );
+        assert_eq!(
+            bits_vec(got.shell_radii.as_ref().unwrap()),
+            bits_vec(&want.shell_radii)
+        );
+        let got_sbf: Vec<u64> = got
+            .shell_boundary_field
+            .as_ref()
+            .unwrap()
+            .iter()
+            .flat_map(|f| [f.inner.to_bits(), f.outer.to_bits()])
+            .collect();
+        let want_sbf: Vec<u64> = want
+            .shell_boundary_field
+            .iter()
+            .flat_map(|f| [f.inner.to_bits(), f.outer.to_bits()])
+            .collect();
+        assert_eq!(got_sbf, want_sbf);
+
+        let j: serde_json::Value = serde_json::from_str(&rep.summary_json()).unwrap();
+        assert_summary_has_no_non_finite_number(&j, "summary");
+        assert_eq!(
+            j["stack"]["capacitance_per_length"]
+                .as_f64()
+                .unwrap()
+                .to_bits(),
+            want.capacitance_per_length.to_bits()
+        );
+    }
+
+    // Uncertainty on r_inner is preserved in parameters.
+    let with_unc = coaxial_toml.replace(
+        "r_inner = 10.0e-9",
+        "r_inner = { value = 10.0e-9, uncertainty = 1.0e-10 }",
+    );
+    let json_unc = summary(&with_unc);
+    assert_eq!(param(&json_unc, "stack.r_inner")["uncertainty"], 1.0e-10);
+
+    let (json_det, _) = assert_output_identical_across_threads(coaxial_toml);
+    assert_eq!(json_det, report.summary_json());
+}
+
+#[test]
+fn stack_cli_coaxial_validation_rejects_bad_radius_and_sheet_charge() {
+    let base = |extra: &str| {
+        format!(
+            "schema_version = 1\n[stack]\nvoltage = 1.5\n{extra}\
+             layers = [{{ thickness = 1.0e-9, eps_r = 3.9 }}, {{ thickness = 2.0e-9, eps_r = 22.0 }}]\n"
+        )
+    };
+    let e = err(&base("geometry = \"spherical\"\n"));
+    assert!(
+        e.contains("stack.geometry") && e.contains("coaxial_cylindrical"),
+        "{e}"
+    );
+    let e = err(&base("geometry = \"coaxial_cylindrical\"\n"));
+    assert!(e.contains("stack.r_inner"), "{e}");
+    let e = err(&base("r_inner = 10.0e-9\n"));
+    assert!(e.contains("stack.r_inner"), "{e}");
+    let e = err(&base("geometry = \"planar\"\nr_inner = 10.0e-9\n"));
+    assert!(e.contains("stack.r_inner"), "{e}");
+    for bad in [
+        "0.0",
+        "-1.0e-9",
+        "nan",
+        "inf",
+        "-inf",
+        "{ value = 10.0e-9, uncertainty = -1.0e-10 }",
+    ] {
+        let e = err(&base(&format!(
+            "geometry = \"coaxial_cylindrical\"\nr_inner = {bad}\n"
+        )));
+        assert!(e.contains("stack.r_inner"), "{bad}: {e}");
+    }
+    let e = err(&base(
+        "geometry = \"coaxial_cylindrical\"\nr_inner = 10.0e-9\nsheet_charge = [1.0e-3]\n",
+    ));
+    assert!(e.contains("stack.sheet_charge"), "{e}");
+
+    let zero_charge = run_text(&base(
+        "geometry = \"coaxial_cylindrical\"\nr_inner = 10.0e-9\nsheet_charge = [0.0]\n",
+    ))
+    .unwrap();
+    let no_charge = run_text(&base(
+        "geometry = \"coaxial_cylindrical\"\nr_inner = 10.0e-9\n",
+    ))
+    .unwrap();
+    assert_eq!(zero_charge.summary.stack, no_charge.summary.stack);
 }

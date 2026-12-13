@@ -7,6 +7,20 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Coaxial cylindrical 1-D dielectric stack solver (#752, M3). `fields::Geometry`
+  adds `Geometry::CoaxialCylindrical { r_inner: Parameter }` alongside the
+  `Geometry::Planar` default, with `fields::solve_coaxial_stack_uncharged`,
+  `fields::solve_stack_with_geometry`, `fields::solve_stack_uncharged_with_geometry`,
+  `fields::CoaxialStackSolution`, `fields::ShellBoundaryField` and
+  `fields::GeometrySolution`. For charge-free concentric shells ordered from
+  inner to outer, computes `S = sum_j ln_1p(d_j / r_j) / eps_j`,
+  `E_j(r) = V / (eps_j r S)` and `C/L = 2 pi eps0 / S` (F/m), exposing signed
+  potential, shell voltage drops, one-sided radial boundary fields and
+  radius/depth/shell query accessors while preserving planar `C/A` (F/m^2).
+  `frenkel-cli`'s `[stack]` section adds optional `geometry` (`"planar"` or
+  `"coaxial_cylindrical"`) and `r_inner` (m, finite and positive), rejects
+  nonzero `sheet_charge` in cylindrical geometry and leaves planar inputs and
+  JSON output unchanged when `geometry` is omitted.
 - One-way coupling of capacitive-discharge transient Joule power into the
   spatially resolved multi-material heat solver (#751, M5/M7):
   `thermal::field::ThermalTransient` maps channel powers or RK4 interval
