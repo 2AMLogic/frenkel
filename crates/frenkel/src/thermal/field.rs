@@ -453,41 +453,57 @@ impl HeatField {
     ) -> Result<Vec<f64>, HeatFieldError> {
         positive("dt", dt)?;
         self.check_source(power_density)?;
+        let mut temperature = self.normalized_temperature(temperature)?;
+        let delta =
+            self.step_increment(power_density, dt, |i, j| temperature[i] - temperature[j])?;
+        for (t, change) in temperature.iter_mut().zip(delta) {
+            *t = super::result("temperature", *t + change)?;
+        }
+        Ok(temperature)
+    }
+
+    fn normalized_temperature(&self, temperature: &[f64]) -> Result<Vec<f64>, HeatFieldError> {
         let n = self.grid.cell_count();
         check_len("temperature", n, temperature.len())?;
-
-        let mut t_ref = vec![0.0; n];
-        let mut pinned_zero = vec![None; n];
-        let mut shift = vec![0.0; n];
-        for i in 0..n {
+        let mut normalized = temperature.to_vec();
+        for (i, t) in normalized.iter_mut().enumerate() {
             if let Some(t_sink) = self.pinned[i] {
-                t_ref[i] = t_sink;
-                pinned_zero[i] = Some(0.0);
-                continue;
-            }
-            let t = temperature[i];
-            if !t.is_finite() {
+                *t = t_sink;
+            } else if !t.is_finite() {
                 return Err(StencilError::NotFinite {
                     name: "temperature",
                     cell: i,
                 }
                 .into());
             }
-            let m = self.rho_c[i] / dt;
-            if !m.is_finite() {
-                return Err(ThermalError::Overflow("rho_c / dt").into());
-            }
-            t_ref[i] = t;
-            shift[i] = m;
         }
+        Ok(normalized)
+    }
 
+    // Backward Euler needs only face temperature differences to find the
+    // increment. The caller supplies those differences in its working precision.
+    fn step_increment(
+        &self,
+        power_density: &[f64],
+        dt: f64,
+        difference: impl Fn(usize, usize) -> f64,
+    ) -> Result<Vec<f64>, HeatFieldError> {
+        let n = self.grid.cell_count();
+        let mut pinned_zero = vec![None; n];
+        let mut shift = vec![0.0; n];
         let h = self.grid.spacing();
         let inv_h2 = 1.0 / (h * h);
         let mut source = vec![0.0; n];
         for i in 0..n {
             if self.pinned[i].is_some() {
+                pinned_zero[i] = Some(0.0);
                 continue;
             }
+            let m = self.rho_c[i] / dt;
+            if !m.is_finite() {
+                return Err(ThermalError::Overflow("rho_c / dt").into());
+            }
+            shift[i] = m;
             let ci = self.kappa[i];
             let mut div_flux = 0.0;
             for j in self.grid.neighbours(i) {
@@ -497,7 +513,7 @@ impl HeatField {
                     let cj = self.kappa[j];
                     2.0 * ci * cj / (ci + cj)
                 };
-                div_flux += (cij * inv_h2) * (t_ref[i] - t_ref[j]);
+                div_flux += (cij * inv_h2) * difference(i, j);
             }
             source[i] = power_density[i] - div_flux;
         }
@@ -508,20 +524,7 @@ impl HeatField {
             source: &source,
             pinned: &pinned_zero,
         };
-        let delta = stencil::solve(&self.grid, &problem, None, self.settings)?.values;
-        let mut out = vec![0.0; n];
-        for i in 0..n {
-            if let Some(t_sink) = self.pinned[i] {
-                out[i] = t_sink;
-            } else {
-                let next = t_ref[i] + delta[i];
-                if !next.is_finite() {
-                    return Err(ThermalError::Overflow("temperature").into());
-                }
-                out[i] = next;
-            }
-        }
-        Ok(out)
+        Ok(stencil::solve(&self.grid, &problem, None, self.settings)?.values)
     }
 
     /// The heat flow (W) from the medium into all sink cells for a
@@ -536,19 +539,23 @@ impl HeatField {
     /// the grid.
     pub fn sink_heat_flow(&self, temperature: &[f64]) -> Result<f64, HeatFieldError> {
         check_len("temperature", self.grid.cell_count(), temperature.len())?;
+        Ok(self.sink_flow_from(|i, sink| temperature[i] - sink))
+    }
+
+    fn sink_flow_from(&self, difference: impl Fn(usize, f64) -> f64) -> f64 {
         let h = self.grid.spacing();
         let mut total = 0.0;
-        for (i, &t_i) in temperature.iter().enumerate() {
+        for i in 0..self.grid.cell_count() {
             if self.pinned[i].is_some() {
                 continue;
             }
             for j in self.grid.neighbours(i) {
                 if let Some(t_sink) = self.pinned[j] {
-                    total += self.kappa[i] * h * (t_i - t_sink);
+                    total += self.kappa[i] * h * difference(i, t_sink);
                 }
             }
         }
-        Ok(total)
+        total
     }
 
     /// Change in thermal energy stored in the medium (J) between `initial` and
@@ -678,16 +685,18 @@ fn fill_power_density(
 /// the same cell twice, name a cell outside the grid, or target a
 /// [`Cell::Sink`].
 ///
-/// Every accepted step calls [`HeatField::step`], integrates the end-of-step
-/// [`HeatField::sink_heat_flow`] over `dt` (matching backward Euler), and
-/// updates each requested region's maximum cell temperature across the initial
-/// field and every accepted step. On error, the transient state is left
-/// unchanged.
+/// Uses the backward-Euler update of [`HeatField::step`], retaining the rounding
+/// remainder of each cell temperature across steps. Both the stored energy and
+/// the end-of-step sink flux include this remainder. Region peaks include the
+/// initial field and every accepted step. On error, the transient state is
+/// left unchanged.
 #[derive(Debug, Clone)]
 pub struct ThermalTransient<'a> {
     field: &'a HeatField,
     initial: Vec<f64>,
     temperature: Vec<f64>,
+    // Low part of the temperature in kelvin. It is zero on fixed sinks.
+    remainder: Vec<f64>,
     channels: Vec<Vec<usize>>,
     regions: Vec<Vec<usize>>,
     region_peaks: Vec<f64>,
@@ -724,24 +733,7 @@ impl<'a> ThermalTransient<'a> {
         regions: &[&[usize]],
     ) -> Result<Self, HeatFieldError> {
         let n = field.grid.cell_count();
-        check_len("temperature", n, initial.len())?;
-
-        let mut t0 = vec![0.0; n];
-        for i in 0..n {
-            if let Some(t_sink) = field.pinned[i] {
-                t0[i] = t_sink;
-            } else {
-                let t = initial[i];
-                if !t.is_finite() {
-                    return Err(StencilError::NotFinite {
-                        name: "temperature",
-                        cell: i,
-                    }
-                    .into());
-                }
-                t0[i] = t;
-            }
-        }
+        let t0 = field.normalized_temperature(initial)?;
 
         let mut seen = vec![false; n];
         let mut validated_channels = Vec::with_capacity(channels.len());
@@ -797,6 +789,7 @@ impl<'a> ThermalTransient<'a> {
             field,
             temperature: t0.clone(),
             initial: t0,
+            remainder: vec![0.0; n],
             channels: validated_channels,
             regions: validated_regions,
             region_peaks,
@@ -834,15 +827,34 @@ impl<'a> ThermalTransient<'a> {
             &self.powers_buf,
             &mut self.power_density_buf,
         )?;
-        let next = self
+        let mut next = self
             .field
-            .step(&self.temperature, &self.power_density_buf, dt)?;
-        let phi_sink = self.field.sink_heat_flow(&next)?;
+            .step_increment(&self.power_density_buf, dt, |i, j| {
+                (self.temperature[i] - self.temperature[j])
+                    + (self.remainder[i] - self.remainder[j])
+            })?;
+        let mut remainder = Vec::with_capacity(next.len());
+        for (i, value) in next.iter_mut().enumerate() {
+            let t = self.temperature[i];
+            let change = *value + self.remainder[i];
+            *value = super::result("temperature", t + change)?;
+            // Recover the rounding error of t + change by subtracting the
+            // larger addend first (FastTwoSum).
+            remainder.push(if t.abs() >= change.abs() {
+                (t - *value) + change
+            } else {
+                (change - *value) + t
+            });
+        }
+        let phi_sink = self
+            .field
+            .sink_flow_from(|i, sink| (next[i] - sink) + remainder[i]);
         let next_sink_energy = super::result("sink_energy", self.sink_energy + phi_sink * dt)?;
         for (acc, &de) in self.channel_energies.iter().zip(&self.energies_buf) {
             super::result("energy", *acc + de)?;
         }
         self.temperature = next;
+        self.remainder = remainder;
         self.sink_energy = next_sink_energy;
         for (acc, &de) in self.channel_energies.iter_mut().zip(&self.energies_buf) {
             *acc += de;
@@ -931,7 +943,8 @@ impl<'a> ThermalTransient<'a> {
         &self.channel_energies
     }
 
-    /// Closed thermal energy balance across all accepted steps.
+    /// Closed thermal energy balance across all accepted steps. Stored energy
+    /// includes temperature changes below the precision of the kelvin output.
     #[must_use]
     pub fn balance(&self) -> ThermalBalance {
         let h = self.field.grid.spacing();
@@ -939,8 +952,9 @@ impl<'a> ThermalTransient<'a> {
         let mut stored_energy_change = 0.0;
         for i in 0..self.field.grid.cell_count() {
             if self.field.pinned[i].is_none() {
-                stored_energy_change +=
-                    self.field.rho_c[i] * vol * (self.temperature[i] - self.initial[i]);
+                stored_energy_change += self.field.rho_c[i]
+                    * vol
+                    * ((self.temperature[i] - self.initial[i]) + self.remainder[i]);
             }
         }
         let deposited = self.channel_energies.iter().copied().sum();

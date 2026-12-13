@@ -180,14 +180,11 @@ fn multi_material_coupled_discharge_conserves_thermal_energy_and_tracks_peaks() 
     assert!(rel_err_ref(coupled.spot_energy, coupled.discharge.delivered_energy) < 1e-13);
     assert!(rel_err_ref(coupled.series_energy, coupled.discharge.series_dissipation) < 1e-13);
 
+    // Reconstruct storage independently from the rounded kelvin output.
     let stored_check = fx
         .field
         .stored_energy_change(&fx.initial, &coupled.final_temperature)
         .unwrap();
-    assert_eq!(
-        coupled.thermal_balance.stored_energy_change.to_bits(),
-        stored_check.to_bits()
-    );
     assert!(
         coupled.thermal_balance.sink_energy > 0.0,
         "heat must reach the fixed-temperature sinks"
@@ -361,6 +358,108 @@ fn coupled_discharge_with_barrier_leakage_and_continuation_conserves_energy() {
     assert_eq!(zero_cont.relative_thermal_energy_residual(), None);
     assert_eq!(zero_cont.thermal_energy_residual(), 0.0);
     assert_eq!(zero_cont.final_temperature, fx.initial);
+}
+
+#[test]
+fn small_discharge_heating_is_independent_of_prior_energy_counters() {
+    let fx = multi_material_fixture(5.0e-9);
+    let src = source(5.0e-15, 2.0e-3, 2.0e3, 0.0);
+    let regions: [&[usize]; 1] = [&fx.spot_cells];
+    let coupling = ThermalCoupling {
+        field: &fx.field,
+        initial: &fx.initial,
+        spot_cells: &fx.spot_cells,
+        series_cells: &fx.series_cells,
+        regions: &regions,
+    };
+    let start = CoupledState::charged(2.0e-4, 2.0e-3).unwrap();
+    for (dt, steps) in [(1.0e-15, 10_000), (1.0e-14, 4000)] {
+        let run = |s: &CoupledState| {
+            continue_discharge_thermal_with(
+                s,
+                &src,
+                |_, _| Ok(0.0),
+                &heating(),
+                dt,
+                steps,
+                &limits(),
+                &coupling,
+            )
+            .unwrap()
+        };
+        let fresh = run(&start);
+        let prior = CoupledState {
+            delivered: 1.0e-8,
+            series: 1.0e-8,
+            ..start
+        };
+        let continued = run(&prior);
+        assert!(fresh.spot_energy > 0.0 && fresh.series_energy > 0.0);
+        assert!(fresh.region_peaks[0] > T0);
+        assert_eq!(continued.spot_energy, fresh.spot_energy);
+        assert_eq!(continued.series_energy, fresh.series_energy);
+        assert_eq!(continued.final_temperature, fresh.final_temperature);
+        assert_eq!(continued.region_peaks, fresh.region_peaks);
+        assert_eq!(continued.thermal_balance, fresh.thermal_balance);
+        assert_eq!(continued.discharge.delivered_energy, fresh.spot_energy);
+        assert_eq!(continued.discharge.series_dissipation, fresh.series_energy);
+        assert_eq!(
+            continued.discharge.end.delivered,
+            prior.delivered + fresh.spot_energy
+        );
+        assert_eq!(
+            continued.discharge.end.series,
+            prior.series + fresh.series_energy
+        );
+        let released = fresh.discharge.initial_energy - fresh.discharge.remaining_energy;
+        assert!(rel_err_ref(fresh.spot_energy + fresh.series_energy, released) < 1e-10);
+        let residual = continued.relative_thermal_energy_residual().unwrap();
+        assert!(
+            residual < 1e-10,
+            "relative thermal energy residual {residual:e}"
+        );
+    }
+}
+
+#[test]
+fn sub_ulp_heat_deposits_accumulate_and_conduct_to_sinks() {
+    let h: f64 = 100.0e-9;
+    let rho_c = 2.0e6;
+    let material = Material::new(KAPPA_SIO2, p(rho_c, unit::VOLUMETRIC_HEAT_CAPACITY)).unwrap();
+    let capacity = rho_c * h.powi(3);
+    let dt = 1.0e-15;
+    let power = 4.0e-14;
+    let energy = power * dt;
+    let insulated = HeatField::new(
+        Grid::new(1, 1, 1, h).unwrap(),
+        vec![material],
+        vec![Cell::Medium(0)],
+    )
+    .unwrap();
+    let mut tr = ThermalTransient::new(&insulated, &[T0], &[&[0]], &[&[0]]).unwrap();
+    for _ in 0..1000 {
+        tr.step_powers(dt, &[power]).unwrap();
+    }
+    let deposited = 1000.0 * energy;
+    assert_eq!(tr.temperature()[0], T0 + deposited / capacity);
+    assert_eq!(tr.region_peaks(), tr.temperature());
+    assert!(rel_err_ref(tr.balance().stored_energy_change, deposited) < 1e-12);
+    assert_eq!(tr.balance().sink_energy, 0.0);
+
+    // A fixed sink conducts even before the first rise rounds to a new kelvin value.
+    let cooled = HeatField::new(
+        Grid::new(2, 1, 1, h).unwrap(),
+        vec![material],
+        vec![Cell::Medium(0), Cell::Sink(T0)],
+    )
+    .unwrap();
+    let mut tr = ThermalTransient::new(&cooled, &[T0; 2], &[&[0]], &[]).unwrap();
+    tr.step_energies(dt, &[energy]).unwrap();
+    let conductance = KAPPA_SIO2.value() * h;
+    let rise = energy / (capacity + dt * conductance);
+    assert_eq!(tr.temperature(), &[T0; 2]);
+    assert!(rel_err_ref(tr.balance().sink_energy, dt * conductance * rise) < 1e-12);
+    assert!(rel_err_ref(tr.balance().stored_energy_change, capacity * rise) < 1e-12);
 }
 
 #[test]

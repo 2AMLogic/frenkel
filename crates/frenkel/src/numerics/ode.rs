@@ -131,11 +131,29 @@ where
 /// states would need more than [`MAX_STATE_BYTES`] (checked before any
 /// allocation).
 pub fn integrate_rk4<const N: usize, F>(
+    f: F,
+    t0: f64,
+    y0: [f64; N],
+    h: f64,
+    steps: usize,
+) -> Result<Vec<[f64; N]>, OdeError>
+where
+    F: FnMut(f64, &[f64; N]) -> [f64; N],
+{
+    integrate_rk4_with_step_integrals(f, t0, y0, h, steps, N)
+}
+
+/// As `integrate_rk4`, with trailing components that integrate observables over
+/// one interval. Their derivatives must be independent of the integral values.
+/// Clear them before each RK4 step so the returned states retain the weighted
+/// increments even when they are much smaller than a running total.
+pub(crate) fn integrate_rk4_with_step_integrals<const N: usize, F>(
     mut f: F,
     t0: f64,
     y0: [f64; N],
     h: f64,
     steps: usize,
+    first_integral: usize,
 ) -> Result<Vec<[f64; N]>, OdeError>
 where
     F: FnMut(f64, &[f64; N]) -> [f64; N],
@@ -149,6 +167,7 @@ where
     let mut y = y0;
     for k in 0..steps {
         let t = t0 + (k as f64) * h;
+        y[first_integral..].fill(0.0);
         y = rk4_step(&mut f, t, &y, h)?;
         out.push(y);
     }

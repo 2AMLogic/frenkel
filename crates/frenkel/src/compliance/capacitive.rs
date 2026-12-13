@@ -565,7 +565,7 @@ fn discharge_core_states<R>(
 where
     R: FnMut(f64, f64) -> Result<f64, GrowthError>,
 {
-    use crate::numerics::ode::{integrate_rk4, OdeError};
+    use crate::numerics::ode::{integrate_rk4_with_step_integrals, OdeError};
     use crate::stress::capacitive as cap;
 
     if !dt.is_finite() {
@@ -656,16 +656,13 @@ where
     };
 
     let mut first_error: Option<CoupledError> = None;
-    // The RK4 state of `start`, the state vector of the comment above.
+    // Voltage, current and conductance carry across steps. The last four
+    // components integrate powers over a single interval, starting from zero.
     let mut y0 = [0.0; M];
     y0[0] = start.g_bd.ln();
     y0[1 + cap::V] = start.cap_voltage;
     y0[1 + cap::I] = start.inductor_current;
-    y0[1 + cap::E_LOAD] = start.delivered;
-    y0[1 + cap::E_SERIES] = start.series;
-    y0[1 + cap::E_SUPPLY] = start.supplied;
-    y0[1 + cap::E_CHARGE] = start.charge;
-    let states = integrate_rk4(
+    let states = integrate_rk4_with_step_integrals(
         |_, y: &[f64; M]| {
             let mut d = [f64::NAN; M];
             match eval(y) {
@@ -684,6 +681,7 @@ where
         y0,
         dt,
         steps,
+        1 + cap::E_LOAD,
     );
     let states = match states {
         Ok(s) => s,
@@ -699,7 +697,11 @@ where
     let mut peak_current = 0.0_f64;
     let mut peak_path_current = 0.0_f64;
     let mut worst_split = 0.0_f64;
+    let mut segment_energy = [0.0; 4];
     for (k, y) in states.iter().enumerate() {
+        for (sum, de) in segment_energy.iter_mut().zip(&y[1 + cap::E_LOAD..]) {
+            *sum += de;
+        }
         let (st, t_spot, alpha) = eval(y)?;
         peak_current = peak_current.max(st.i_s.abs());
         peak_path_current = peak_path_current.max(st.i_path.abs());
@@ -727,12 +729,18 @@ where
     let (c, l) = (source.c().value(), source.l().value());
     let (v0, i0) = (start.cap_voltage, start.inductor_current);
     let (v_end, i_state) = (last[1 + cap::V], last[1 + cap::I]);
-    let (delivered, series, supplied, charge) = (
-        last[1 + cap::E_LOAD],
-        last[1 + cap::E_SERIES],
-        last[1 + cap::E_SUPPLY],
-        last[1 + cap::E_CHARGE],
-    );
+    let [delivered_energy, series_dissipation, supplied_energy, charge_dissipation] =
+        segment_energy;
+    let delivered = start.delivered + delivered_energy;
+    let series = start.series + series_dissipation;
+    let supplied = start.supplied + supplied_energy;
+    let charge = start.charge + charge_dissipation;
+    if ![delivered, series, supplied, charge]
+        .iter()
+        .all(|e| e.is_finite())
+    {
+        return Err(GrowthError::Ode(OdeError::NonFinite).into());
+    }
     Ok((
         CoupledDischarge {
             start,
@@ -757,10 +765,10 @@ where
             } else {
                 0.0
             },
-            delivered_energy: delivered - start.delivered,
-            series_dissipation: series - start.series,
-            supplied_energy: supplied - start.supplied,
-            charge_dissipation: charge - start.charge,
+            delivered_energy,
+            series_dissipation,
+            supplied_energy,
+            charge_dissipation,
             remaining_energy: 0.5 * c * v_end * v_end,
             inductor_energy: 0.5 * l * i_end * i_end,
             initial_energy: 0.5 * c * v0 * v0 + 0.5 * l * i0 * i0,
@@ -1100,12 +1108,11 @@ pub fn governing_limit(r_series: f64, c: f64, alpha: f64) -> Result<LimitCompari
 ///
 /// # Source mapping and one-way coupling
 ///
-/// Over each circuit interval `[t_k, t_k + dt]`, the RK4 energy increments
-/// `dE_spot = E_load(k + 1) - E_load(k)` and
-/// `dE_series = E_series(k + 1) - E_series(k)` are converted to average
-/// channel powers `P_spot = dE_spot / dt` and `P_series = dE_series / dt` and
-/// distributed uniformly by cell volume onto `spot_cells` and `series_cells`:
-/// each cell `c` in a channel of `K` cells receives volumetric power density
+/// Over each circuit interval `[t_k, t_k + dt]`, RK4 integrates the load
+/// and series powers to obtain `dE_spot` and `dE_series` directly. The average
+/// powers `P_spot = dE_spot / dt` and `P_series = dE_series / dt` are distributed
+/// uniformly by volume onto `spot_cells` and `series_cells`.
+/// Each cell `c` in a channel of `K` cells receives volumetric power density
 /// `P / (K h^3)` (W/m^3), so summing `q_c h^3 dt` over the channel recovers
 /// its RK4 energy increment identically. Distinct channels may overlap (their
 /// densities add), while duplicate cells within one channel, out-of-range
@@ -1247,10 +1254,8 @@ where
         start, source, rate, heating, barrier, g_p, dt, steps, limits,
     )?;
 
-    for k in 0..steps {
-        let de_spot = states[k + 1][1 + cap::E_LOAD] - states[k][1 + cap::E_LOAD];
-        let de_series = states[k + 1][1 + cap::E_SERIES] - states[k][1 + cap::E_SERIES];
-        transient.step_energies(dt, &[de_spot, de_series])?;
+    for y in &states[1..] {
+        transient.step_energies(dt, &[y[1 + cap::E_LOAD], y[1 + cap::E_SERIES]])?;
     }
 
     let thermal_balance = transient.balance();
@@ -1269,7 +1274,7 @@ where
 /// (issue #751).
 ///
 /// Advances the coupled capacitive discharge through the exact same RK4 step
-/// as [`discharge_with`], then steps [`HeatField::step`] over each interval
+/// as [`discharge_with`], then advances [`ThermalTransient`] over each interval
 /// using the per-step RK4 load and series energy increments divided by `dt`.
 /// See [`ThermalCoupling`] for the volume-weighted source mapping, one-way
 /// coupling contract, and parallel-leakage accounting.

@@ -9,16 +9,15 @@ All notable changes to this project are recorded here. The format follows
 
 - One-way coupling of capacitive-discharge transient Joule power into the
   spatially resolved multi-material heat solver (#751, M5/M7):
-  `thermal::field::{ThermalTransient, ThermalBalance}` and
-  `HeatField::stored_energy_change` map per-channel powers or RK4 energy
-  increments uniformly by cell volume onto validated medium cell sets, step
-  `HeatField::step` (now solved in incremental `delta = T_new - T_ref` form
-  for accurate sub-picosecond calorimetry and tight energy balance), track
-  per-region peak transient temperatures, and close the discrete backward-Euler
-  thermal energy balance. `compliance::{ThermalCoupling,
+  `thermal::field::ThermalTransient` maps channel powers or RK4 interval
+  energies uniformly by volume onto validated medium cells. It retains sub-step
+  temperature changes when computing heat storage and sink flow, and tracks
+  peak temperature by region. `ThermalBalance` reports the backward-Euler
+  energy balance, and `HeatField::stored_energy_change` computes storage from
+  two temperature fields. `compliance::{ThermalCoupling,
   CoupledThermalDischarge, discharge_thermal, discharge_thermal_with,
   discharge_spot_thermal_with, continue_discharge_thermal_with,
-  continue_discharge_spot_thermal_with}` drive `HeatField::step` alongside the
+  continue_discharge_spot_thermal_with}` drive the heat field alongside the
   capacitive RK4 trajectory while preserving bit-identical electrical
   trajectories and determinism across 1, 2, and 8 threads.
 - Published manual at <https://frenkel.2amlogic.com/manual/> (`book/`): an

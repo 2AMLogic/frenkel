@@ -142,7 +142,7 @@
 //! circuit step's RK4 load (`E_load`) and series (`E_series`) Joule-energy
 //! increments are divided by `dt` and mapped uniformly by volume onto their
 //! designated medium cell sets (`spot_cells` and `series_cells`), advancing
-//! [`crate::thermal::field::HeatField::step`] alongside the discharge while
+//! the backward-Euler heat solve alongside the discharge while
 //! recording per-region peak temperatures (`region_peaks`) and the closed
 //! backward-Euler thermal energy balance ([`CoupledThermalDischarge`]). The
 //! quasi-steady lumped spot temperature continues to drive the growth law, so
