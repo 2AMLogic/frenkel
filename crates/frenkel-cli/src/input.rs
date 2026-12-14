@@ -844,7 +844,7 @@ impl StackSection {
     /// If called on a section that did not pass validation.
     #[must_use]
     pub fn geometry_name(&self) -> StackGeometry {
-        parse_geometry(self.geometry.as_deref()).expect("validated by Input::parse")
+        parse_geometry("stack", self.geometry.as_deref()).expect("validated by Input::parse")
     }
 }
 
@@ -991,6 +991,27 @@ pub struct StackMcSection {
     /// The conduction solve. Absent: the fields are those of the uncharged
     /// stack and the laws get no flux or energy.
     pub conduction: Option<StackConductionInput>,
+    /// Coordinate geometry: `"planar"` (default) or `"coaxial_cylindrical"`
+    /// (the spelling of `[stack]`). Coaxial, the layers are concentric
+    /// shells and every cell layer of a layer is a sub-slab of its shell
+    /// under its local radial field, potential drop and volume.
+    pub geometry: Option<String>,
+    /// Inner electrode radius `r_inner` (m, finite and strictly positive);
+    /// required for `geometry = "coaxial_cylindrical"`, refused for planar.
+    pub r_inner: Option<Number>,
+}
+
+impl StackMcSection {
+    /// The coordinate geometry, once [`Input::parse`] has validated the
+    /// section.
+    ///
+    /// # Panics
+    ///
+    /// If called on a section that did not pass validation.
+    #[must_use]
+    pub fn geometry_name(&self) -> StackGeometry {
+        parse_geometry("stack_mc", self.geometry.as_deref()).expect("validated by Input::parse")
+    }
 }
 
 /// `[circuit]`: the stress delivered through a source resistance or a current

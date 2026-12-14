@@ -75,6 +75,7 @@ pub(super) fn per_cell_hazards<V: Fn(u32) -> f64>(
     temperatures: Option<&[f64]>,
     fields: Option<Fields<'_>>,
     cell_drives: Option<&[Drive]>,
+    cell_weights: Option<&[f64]>,
     delta: f64,
     feedback: Option<Feedback<'_>>,
     variates: &V,
@@ -135,7 +136,10 @@ pub(super) fn per_cell_hazards<V: Fn(u32) -> f64>(
             let Some(d) = cell_drive(&drive, c, temps.as_deref(), fields, cell_drives) else {
                 continue;
             };
-            *rate = law.rate(&d);
+            // The weight of a cell (a positive finite `f64`, `1` where the
+            // map has none) multiplies its rate: the same product in every
+            // sample and on every thread.
+            *rate = law.rate(&d) * cell_weights.map_or(1.0, |w| w[c]);
             if *rate > 0.0 {
                 let tau = t + left[c] / *rate;
                 if tau.is_finite() && tau <= barrier {

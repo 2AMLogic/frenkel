@@ -290,9 +290,15 @@ under that constant field, and a sample's `t_BD` is the earliest layer's.
 | `[stack_mc].seed`, `samples`, `first_sample` | as `[integrator]` | |
 | `[stack_mc].neighbour_rule` | as `[lattice]`, default `face` | One rule for every layer. |
 | `[stack_mc].layers` | array of `{ a0, area, thickness, eps_r, rate_law }` | Each builds one `StackLayer` with its own `Lattice`. `a0` is optional (default `SWEEP_A0`, `assumed`); `area` m^2, `thickness` m, `eps_r` dimensionless. `rate_law` is optional: a table with the keys of `[rate_law]` (not `power_law`) for this layer's own law; without it the layer uses `[rate_law]` (#438). |
+| `[stack_mc].geometry` | `"planar"` (default) or `"coaxial_cylindrical"`, optional | The coordinate geometry of `[stack]` (#752), through `Stack::with_geometry` (#754). Coaxial, the layers are concentric shells and every cell layer of a layer is a sub-slab of its shell under its local radial field, potential drop and volume (`docs/design/m8-stacks.md`, section 14); `[stack_mc.conduction]` runs in the same geometry. |
+| `[stack_mc].r_inner` | number, m, finite and positive | Required for `geometry = "coaxial_cylindrical"`, refused for planar, checked as `[stack].r_inner`. Reported as `stack_mc.r_inner`. |
 
 `[stack_mc]` needs `[rate_law]` and takes its lattices from its own
-`layers`, so it has no `[lattice]` and no `[stress]`. It cannot be combined
+`layers`, so it has no `[lattice]` and no `[stress]`. With `geometry =
+"coaxial_cylindrical"` the summary carries `geometry` and `r_inner` (both
+omitted for planar runs) and every layer runs on `per_cell_hazards`;
+`stack_mc.conduction.image_force`, planar only, is refused with that
+geometry by its key path. It cannot be combined
 with `[lattice]`, `[percolation]`, `[integrator]` or `[stress]`, nor with
 `[weibull].samples`: `samples.csv` holds one table, one row per sample.
 `[weibull]` without `samples` needs `[percolation]` and so is refused too.

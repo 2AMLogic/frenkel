@@ -6,7 +6,10 @@
 //! the rate law of `[rate_law]`, or the own law of a layer, at one voltage
 //! and one temperature; `[stack_mc.conduction]` adds the conduction solve of
 //! [`solve_stack_conduction`], whose flux, energies, fields and current
-//! density feed the laws and the Monte Carlo.
+//! density feed the laws and the Monte Carlo. `stack_mc.geometry` puts both
+//! in a coaxial cylindrical geometry (the keys of `[stack]`), where every
+//! cell layer of a shell is a sub-slab under its local radial field and
+//! volume.
 //!
 //! Each runner returns what the section adds to the report: its summary, the
 //! parameters it reports and, for `[stack_mc]`, its CSV columns.
@@ -38,24 +41,35 @@ use crate::output::{
     StackLayerConduction, StackMcSummary, StackMechanismWindow, StackSummary, WindowProvenance,
 };
 
+/// The [`Geometry`] of the `[stack]` or `[stack_mc]` section `section`, from
+/// its validated `geometry` and `r_inner` keys; the radius is reported as
+/// `{section}.r_inner` in metres.
+fn section_geometry(
+    section: &str,
+    geometry: StackGeometry,
+    r_inner: Option<Number>,
+    reported: &mut Vec<ReportedParameter>,
+) -> Result<Geometry, CliError> {
+    Ok(match geometry {
+        StackGeometry::Planar => Geometry::Planar,
+        StackGeometry::CoaxialCylindrical => Geometry::CoaxialCylindrical {
+            r_inner: reported_user(
+                reported,
+                &format!("{section}.r_inner"),
+                r_inner.expect("validated by Input::parse"),
+                "m",
+            )?,
+        },
+    })
+}
+
 /// Solves `[stack]`: its summary and its parameters.
 pub(super) fn run_stack(
     s: &StackSection,
 ) -> Result<(StackSummary, Vec<ReportedParameter>), CliError> {
     let mut reported = Vec::new();
     let voltage = reported_user(&mut reported, "stack.voltage", s.voltage, "V")?.value();
-    let geometry = match s.geometry_name() {
-        StackGeometry::Planar => Geometry::Planar,
-        StackGeometry::CoaxialCylindrical => {
-            let r_inner = reported_user(
-                &mut reported,
-                "stack.r_inner",
-                s.r_inner.expect("validated by Input::parse"),
-                "m",
-            )?;
-            Geometry::CoaxialCylindrical { r_inner }
-        }
-    };
+    let geometry = section_geometry("stack", s.geometry_name(), s.r_inner, &mut reported)?;
     let mut layers = Vec::with_capacity(s.layers.len());
     for (i, l) in s.layers.iter().enumerate() {
         let t = reported_user(
@@ -160,6 +174,11 @@ fn stack_error(e: &StackError) -> CliError {
         StackError::LayersDiffer { layer } => {
             format!("[stack_mc].layers[{layer}]: cell size or lateral size differs from layer 0")
         }
+        // The CLI builds the stack and its conduction solve in one geometry,
+        // so this is unreachable from the input; the message names the key.
+        StackError::ConductionGeometry { .. } => {
+            "[stack_mc.conduction]: the solve is in another geometry than [stack_mc]".to_owned()
+        }
     })
 }
 
@@ -176,15 +195,18 @@ type StackMcOutput = (
 /// order (issues #521, #584).
 type MechanismWindows = Vec<Option<(DtWindow, WindowProvenance)>>;
 
-/// The conduction solve of `[stack_mc.conduction]` at the signed `voltage`:
-/// one call of `StackIv::injection_by_group`, whose flux, energies, fields
-/// and current density feed the laws and the Monte Carlo.
+/// The conduction solve of `[stack_mc.conduction]` at the signed `voltage`
+/// in the geometry of `[stack_mc]`: one call of `StackIv::injection_by_group`,
+/// whose flux, energies, fields and current density feed the laws and the
+/// Monte Carlo, and whose radial solution (coaxial) the depth drives.
+#[allow(clippy::too_many_arguments)]
 fn solve_stack_conduction(
     c: &StackConductionInput,
     m: &StackMcSection,
     layers: &[StackLayer],
     voltage: f64,
     temperature: f64,
+    geometry: Geometry,
     reported: &mut Vec<ReportedParameter>,
 ) -> Result<(GroupInjection, MechanismWindows), CliError> {
     let invalid = |what: &str, e: &dyn std::fmt::Display| {
@@ -347,7 +369,8 @@ fn solve_stack_conduction(
     let circuit = SeriesCircuit::new(assumed(0.0, "ohm"), assumed(0.0, "S"))
         .map_err(|e| invalid("circuit", &e))?;
     let mut iv = StackIv::new(conduction_layers, lattice, mechanisms, temperature, circuit)
-        .map_err(|e| invalid("stack", &e))?;
+        .map_err(|e| invalid("stack", &e))?
+        .with_geometry(geometry);
     if let Some(e) = &c.electrodes {
         let origin = reported_user(reported, "stack_mc.conduction.electrodes[0]", e[0], "eV")?;
         let far = reported_user(reported, "stack_mc.conduction.electrodes[1]", e[1], "eV")?;
@@ -427,6 +450,8 @@ pub(super) fn run_stack_mc(
         Some(n) => reported_user(&mut reported, "stack_mc.end_time", n, "s")?.value(),
         None => f64::INFINITY,
     };
+    let section = m.geometry_name();
+    let geometry = section_geometry("stack_mc", section, m.r_inner, &mut reported)?;
     let mut layers = Vec::with_capacity(m.layers.len());
     // A layer's own law, if it has one; the others use the top-level `law`.
     let mut own_laws: Vec<Option<Box<dyn GenerationRate>>> = Vec::with_capacity(m.layers.len());
@@ -475,11 +500,20 @@ pub(super) fn run_stack_mc(
         temperature,
         end_time,
     )
+    .map_err(|e| stack_error(&e))?
+    .with_geometry(geometry)
     .map_err(|e| stack_error(&e))?;
     let (stack, solve) = match &m.conduction {
         Some(c) => {
-            let (solve, windows) =
-                solve_stack_conduction(c, m, &layers, voltage, temperature, &mut reported)?;
+            let (solve, windows) = solve_stack_conduction(
+                c,
+                m,
+                &layers,
+                voltage,
+                temperature,
+                geometry,
+                &mut reported,
+            )?;
             for (j, w) in windows
                 .iter()
                 .enumerate()
@@ -610,6 +644,8 @@ pub(super) fn run_stack_mc(
     });
     let summary = StackMcSummary {
         law: r.law_name().name().to_owned(),
+        geometry: (section != StackGeometry::Planar).then(|| section.name().to_owned()),
+        r_inner: stack.r_inner(),
         voltage,
         layer_field: stack.layer_fields().to_vec(),
         paths,

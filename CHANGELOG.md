@@ -39,6 +39,27 @@ All notable changes to this project are recorded here. The format follows
   are planar only and refuse a coaxial stack with an explicit
   `PlanarOnlyOption` error. Planar inputs and results are unchanged bit for
   bit; radial outputs are bit-identical across 1, 2 and 8 threads.
+- Radial sub-slab hazards in the coaxial stack Monte Carlo (#754, M8).
+  `Stack::with_geometry` puts the layered breakdown run on the shared radial
+  solve (#752): each cell layer of a shell is a sub-slab whose cells read the
+  local field at their mid-depth and the potential drop across the sub-slab
+  (`Problem::with_cell_drives`), and the cylindrical volume measure relative
+  to a reference face area at the inner electrode,
+  `(r_lo + r_hi) / (2 r_inner)` (`CoaxialStackSolution::volume_ratio_between`),
+  is their hazard weight through the new `Problem::with_cell_weights`
+  (a per-cell factor on the rate; a map of ones changes nothing).
+  `CoaxialStackSolution::voltage_drop_between` sums a drop over the shells a
+  slab spans. `GroupInjection::radial` carries the conduction solve's radial
+  solution at its effective bias (`PotentialProfile::effective_bias`, the
+  applied voltage plus the built-in rise), so `Stack::with_conduction` keeps
+  the built-in field in the depth drives; a solve in the other geometry is
+  `StackError::ConductionGeometry`. The median time to breakdown approaches
+  the planar one with a relative error bounded by a constant times
+  `total thickness / r_inner`. `frenkel-cli`'s `[stack_mc]` adds the
+  `geometry` and `r_inner` keys of `[stack]` (image force refused with the
+  coaxial geometry by key path) and reports `geometry` and `r_inner` in its
+  summary. Planar inputs and results are unchanged bit for bit; radial
+  samples are bit-identical across 1, 2 and 8 threads.
 - One-way coupling of capacitive-discharge transient Joule power into the
   spatially resolved multi-material heat solver (#751, M5/M7):
   `thermal::field::ThermalTransient` maps channel powers or RK4 interval

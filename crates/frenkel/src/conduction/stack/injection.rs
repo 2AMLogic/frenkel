@@ -32,6 +32,7 @@ use crate::conduction::{
     ConductionError, DirectTunnelling, DtWindow, ElectrodeOffsets, PotentialProfile,
 };
 use crate::constants::ELEMENTARY_CHARGE;
+use crate::fields::{solve_coaxial_stack_uncharged, CoaxialStackSolution};
 use crate::parameter::{unit, Parameter};
 
 use super::{Geometry, SemiconductorSide, StackError, StackIv, StackState};
@@ -125,6 +126,14 @@ pub struct GroupInjection {
     /// Energy delivered at the anode-side interface of each group, J: the
     /// entry of the group's sub-layer that touches the anode side.
     pub energy: Vec<f64>,
+    /// The radial solution of a coaxial solve ([`StackIv::with_geometry`]):
+    /// the conduction stack's shells at the solve's effective bias, the
+    /// applied voltage plus the built-in rise of unequal electrodes and
+    /// interface steps, so its local fields include the built-in field as the
+    /// `field` entries do. `Stack::with_conduction` reads the
+    /// depth-dependent drives of its cells from it (issue #754). `None` for
+    /// a planar stack.
+    pub radial: Option<Box<CoaxialStackSolution>>,
 }
 
 /// Energy loss of the injected carriers in the conduction band, an optional
@@ -322,6 +331,19 @@ impl StackIv {
             return Ok(g);
         }
         let inj = self.injection(state, v_c)?;
+        // A coaxial solve carries its radial solution at the effective bias
+        // of its profile: both solves are linear in the voltage, so one
+        // solve at that bias holds the applied and the built-in field.
+        let radial = match self.symmetry {
+            Geometry::Planar => None,
+            Geometry::CoaxialCylindrical { r_inner } => {
+                Some(Box::new(solve_coaxial_stack_uncharged(
+                    &self.geometry,
+                    r_inner,
+                    self.profile(v_c)?.effective_bias(),
+                )?))
+            }
+        };
         let mut field = Vec::with_capacity(groups.len());
         let mut energy = Vec::with_capacity(groups.len());
         let mut first = 0;
@@ -356,6 +378,7 @@ impl StackIv {
             current_density: inj.current_density,
             field,
             energy,
+            radial,
         })
     }
 

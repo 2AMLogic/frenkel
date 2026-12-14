@@ -1,6 +1,6 @@
 # M8 design note: multilayer stacks, first slice
 
-Status: written for issue #212; section 6 added for issue #240; section 10 for issue #438; section 13 for issue #374. Roadmap: `docs/roadmap.md`, milestone M8.
+Status: written for issue #212; section 6 added for issue #240; section 10 for issue #438; section 13 for issue #374; section 14 for issue #754. Roadmap: `docs/roadmap.md`, milestone M8.
 
 M3 solves the field in each layer of a 1-D stack (`fields::solve_stack`).
 M1 and M2 simulate one lattice with one cell size and one rate law. This
@@ -586,3 +586,119 @@ Report and the measured comparison: `docs/reports/m8-interconductor.md`.
 **Sources.** Chen et al., IEEE Int. Reliability Physics Symp. Proc. 2006,
 p. 46, doi:10.1109/RELPHY.2006.251190, and Suzumura et al., ibid. p. 484,
 doi:10.1109/RELPHY.2006.251266: both **[read]** (#372, #374).
+
+## 14. Coaxial cylindrical shells: radial sub-slab hazards (#754)
+
+**What it adds.** `Stack::with_geometry` puts a stack on the shared radial
+solve of M3 (#752, `fields::solve_coaxial_stack_uncharged`) instead of the
+planar one; `[stack_mc]` selects it with the keys of `[stack]`
+(`geometry = "coaxial_cylindrical"`, `r_inner`). Planar stacks, inputs and
+results are unchanged bit for bit: `Stack::new` stays planar and
+`with_geometry(Geometry::Planar)` on a fresh stack is the stack `new` gives.
+
+**Sub-slabs.** The field of a shell is not uniform: `E_r(r) = V / (eps_j r S)`
+falls as `1 / r`. The lattice of a layer keeps its `nx x ny` columns and its
+`nz = t_j / a0` cell layers, and cell layer `k` is the **sub-slab** of its
+shell from radial depth `k a0` to `(k + 1) a0` (the last ends at the shell's
+outer face). `Stack::problems` gives every cell its own drive through
+`Problem::with_cell_drives` (section 11): the field at the sub-slab's
+mid-depth (`field_at_depth`), the potential drop across it
+(`voltage_drop_between`, which sums `sub_shell_voltage_drop` over the shells
+the slab spans), both as magnitudes as after `with_conduction` (note,
+section 4), and the layer's other entries (flux, energy, current density).
+The nominal drive of a layer (`Stack::drives`) is its shell's, the drop over
+the shell and its mean field; `Stack::layer_fields` stays signed. A
+non-uniform map runs on `Path::PerCellHazards`. Mid-depth sampling of a
+smooth `1 / r` field is second order in the cell thickness, as the depth
+steps of section 11 were.
+
+**The cylindrical volume measure (decision).** A law's rate is per cell, and
+a cell stands for a volume of dielectric. The lattice's `nx x ny` columns
+are the columns of a patch of **reference face area `A_ref` on the inner
+electrode**, the layer's `Lattice::area`: the lateral cell count is kept at
+every radius, so the farther a column lies from the axis the more dielectric
+it stands for. The sub-slab from `r_lo` to `r_hi` is the sector of angular
+width `A_ref / (2 pi r_inner)` and unit axial length between the two radii:
+
+```text
+V = pi (r_hi^2 - r_lo^2) A_ref / (2 pi r_inner) = A_ref (r_hi - r_lo) (r_hi + r_lo) / (2 r_inner)
+```
+
+against `A_ref (r_hi - r_lo)` for a planar slab: a ratio
+`(r_hi + r_lo) / (2 r_inner)` (`volume_ratio_between`, evaluated as
+`1 + (z_lo + z_hi) / (2 r_inner)` in depth coordinates, 1 at the inner
+electrode). That ratio is the **hazard weight** of the sub-slab's cells
+(`Problem::with_cell_weights`, new: the rate of a cell is `w_i` times the
+rate at its drive, on `Path::PerCellHazards`; a map that is all `1` is no
+map). The reference is the same in the planar comparison below, where the
+weight is 1 everywhere. **Rejected:** rescaling the flux or the current
+density per cell; those are per unit area of the cathode and are the
+conduction solve's (M4, section 18), and a field-driven law reads neither.
+
+**Conduction in the same geometry.** `StackIv::with_geometry` (#753) and
+`Stack::with_geometry` take the same `Geometry`, and `GroupInjection` gains
+`radial`: the conduction stack's radial solution at the solve's effective
+bias (`PotentialProfile::effective_bias`: the applied voltage plus the
+built-in rise of unequal electrodes and interface steps), the one solve that
+holds the applied and the built-in field together. `Stack::with_conduction`
+reads the sub-slab drives from it, so the built-in field is in the local
+fields as it is in the layer fields (section 13), at equilibrium too, and a
+graded layer's sub-slabs span its conduction shells. A solve made in the
+other geometry is refused (`StackError::ConductionGeometry`). In the CLI
+image-force lowering, planar only (#753), is refused with the coaxial
+geometry by its key path.
+
+**Convergence to planar.** With the same thickness, material, stress and
+reference area, every sub-slab drive and weight tends to the planar ones as
+`r_inner -> ∞`: `S = sum ln_1p(d_j / r_j) / eps_j = S_planar (1 + O(d / r_0))`
+and the weight is `1 + O(d / r_0)`, so the median time to breakdown
+approaches the planar one with a relative difference of `O(d / r_inner)`
+(first order, with a nonzero leading term: for a law that reads no field the
+mean weight over a shell is `1 + d / (2 r_0)`).
+
+**Checked** (`crates/frenkel/tests/stack_radial.rs`,
+`crates/frenkel/tests/integrator_weights.rs`,
+`crates/frenkel-cli/tests/examples.rs`; every number illustrative,
+`assumed`; no dataset is added):
+
+- two shells of 4 and 2 cells around 10 nm: every cell's drive is the
+  closed-form field at its mid-radius and the closed-form drop across its
+  sub-slab, its weight `(r_lo + r_hi) / (2 r_inner)`, to `1e-12`; a deeper
+  cell layer has the lower field and the larger weight; the nominal drives
+  are the shells';
+- a one-column lattice, with the field law `(E / 1 GV/m)^4` and with the
+  voltage law: every cell fires at `E_i / (w_i rate_i)`, its variate over its
+  weighted rate, on the event list, to `1e-12`;
+- convergence: one 4 nm shell of four 1 nm cell layers, `6 x 6` columns,
+  4000 samples, seed and sample indices matched, at `d / r_inner` = 1/2 to
+  1/16: the relative error of the median against the planar run is 0.132,
+  0.088, 0.052, 0.029, 0.016, that is 0.26 to 0.50 times `d / r_inner`:
+  bounded by `1.0 d / r_inner`, above `0.1 d / r_inner`, and falling by a
+  factor below 0.8 per doubling of the radius;
+- the weights: a map of `1` is no map bit for bit; a uniform weight `w`
+  divides every time by `w` under a constant stress and scales the
+  cumulative hazard by `w` across a breakpoint; the count, value, ramp and
+  binned refusals are typed errors;
+- the conduction solve: `GroupInjection::radial` is the solve at
+  `V - V_fb`, the cells read it with unequal electrodes at bias and at
+  equilibrium (the built-in field alone), a graded layer's four sub-slabs
+  sum to its drop, the other geometry is refused both ways, and a planar
+  stack keeps uniform layers under a planar solve;
+- Fowler–Nordheim as the mechanism (one 5 nm shell around 20 nm at -6 V, the
+  inner electrode injecting): the flux is the mechanism's radial current
+  density over `q`, and the cells read the same radial solution;
+- `t_BD`, the failing layer and each layer's `t_BD` are bit-identical on 1,
+  2 and 8 threads, with and without an end time and with the conduction
+  solve (`assert_f64_bits_identical_across_threads`);
+- the CLI: `[stack_mc]` with the radial geometry is the library run bit for
+  bit, with and without `[stack_mc.conduction]`; geometry omitted equals
+  `geometry = "planar"` and the summary carries neither key; `stack_mc.r_inner`
+  is reported with its source, unit and uncertainty; the validation names
+  `stack_mc.geometry`, `stack_mc.r_inner` and
+  `stack_mc.conduction.image_force`.
+
+**Not modelled.** A percolation path across a shell interface on one lattice
+reads the nominal drives (`Stack::one_lattice`, the shell means), not the
+sub-slabs. A cell of the lateral grid is a sector of growing width, so the
+lateral neighbour relation is that of the reference patch at every radius;
+no curvature of the path is added. `StackPopulation` (section 9) is planar.

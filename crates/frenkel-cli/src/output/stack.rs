@@ -68,10 +68,19 @@ pub struct StackSummary {
 pub struct StackMcSummary {
     /// The input name of the law (`rate_law.law`).
     pub law: String,
+    /// Coordinate geometry when non-planar (`"coaxial_cylindrical"`).
+    /// Omitted for planar runs so planar JSON output is unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub geometry: Option<String>,
+    /// Inner electrode radius (m), present for coaxial cylindrical geometry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub r_inner: Option<f64>,
     /// Applied voltage (V).
     pub voltage: f64,
-    /// Uniform field in each layer (V/m), in layer order
-    /// (`Stack::layer_fields`).
+    /// The field of each layer (V/m), in layer order
+    /// (`Stack::layer_fields`): uniform in a planar stack, the signed mean
+    /// over the radial path of a shell in a coaxial one, where the cells
+    /// read their sub-slab's local field.
     pub layer_field: Vec<f64>,
     /// The integration path the library chose for each layer.
     pub paths: Vec<String>,
@@ -183,7 +192,9 @@ pub struct StackConductionSummary {
 /// One layer's share of the conduction solve.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StackLayerConduction {
-    /// Field the law read (V/m, signed; the mean over a graded layer).
+    /// Field the law read (V/m, signed; the mean over a graded layer, and
+    /// over the radial path of a coaxial shell, where the cells read their
+    /// sub-slab's local field).
     pub field: f64,
     /// Energy the carriers deliver at the layer's anode-side interface (J).
     pub energy: f64,

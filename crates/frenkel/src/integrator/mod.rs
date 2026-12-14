@@ -255,6 +255,30 @@
 //! combined with [`Problem::with_fields`]. Design:
 //! `docs/design/m8-stacks.md`, section 11.
 //!
+//! # Per-cell hazard weight (issue #754)
+//!
+//! [`Problem::with_cell_weights`] gives every cell its own static hazard
+//! weight `w_i`, a positive finite `f64`: the rate of cell `i` is
+//! `w_i · rate(drive_i)`, the drive being the stress's own or the cell's
+//! ([`Problem::with_cell_drives`]). A cell then fires when its weighted
+//! hazard `∫ w_i rate_i` reaches its variate `E_i`, which is the shared
+//! clock's `E_i / h_i` key of the per-cell temperature and field weights
+//! with `h_i = w_i`, so a weight is the same statement as a weight there and
+//! is not tied to a declared scaling. Its use is a geometry whose cells
+//! stand for different volumes: in a coaxial stack a column of the lattice
+//! covers more area the farther it lies from the axis, by
+//! `(r_outer + r_inner) / (2 r_inner)`
+//! ([`crate::fields::CoaxialStackSolution::volume_ratio_between`]).
+//!
+//! A map that is all exactly `1` changes nothing, bit for bit. Any other map
+//! runs on [`Path::PerCellHazards`] under a piecewise-constant stress
+//! (state-dependent or not: the weight multiplies whatever rate the current
+//! drive gives, at every refresh); a ramp is refused with
+//! [`IntegratorError::CellWeightsStress`], as are [`Path::PerCellTimeChange`]
+//! and [`Path::BinnedHazards`] ([`IntegratorError::CellWeightsPath`]). A
+//! uniform map off `1` runs there too rather than on a rescaled shared clock.
+//! Weights do not enter the validity checks, which read drives.
+//!
 //! # Per-cell field (issue #174)
 //!
 //! [`Problem::with_fields`] gives every cell its own static field `E_i`
@@ -828,6 +852,25 @@ struct CellDrives<'a> {
     uniform: bool,
 }
 
+/// The per-cell hazard weights of a [`Problem`]
+/// ([`Problem::with_cell_weights`]), validated once: every weight is a
+/// positive finite `f64`, and at least one differs from `1` (a map that is
+/// all `1` is not stored). Borrowed, like [`CellDrives`], so that
+/// [`Problem`] stays `Copy`.
+#[derive(Clone, Copy)]
+struct CellWeights<'a> {
+    /// `w_i`, the factor on the rate of each lattice cell, in lattice order.
+    weights: &'a [f64],
+}
+
+impl fmt::Debug for CellWeights<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CellWeights")
+            .field("cells", &self.weights.len())
+            .finish()
+    }
+}
+
 impl fmt::Debug for CellDrives<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CellDrives")
@@ -1131,6 +1174,7 @@ fn integrate_sample<V: Fn(u32) -> f64>(
         binned: _,
         initial,
         cell_drives,
+        cell_weights,
     } = *problem;
     let clock = |d: Drive| problem.clock(d);
     // Keys of the shared clock: `E_i`, or `E_i / h_i` with weights, each
@@ -1358,6 +1402,7 @@ fn integrate_sample<V: Fn(u32) -> f64>(
                 thermal.map(|th| th.temperatures),
                 fields,
                 cell_drives.map(|m| m.drives),
+                cell_weights.map(|w| w.weights),
                 refresh_tolerance,
                 feedback,
                 &variates,

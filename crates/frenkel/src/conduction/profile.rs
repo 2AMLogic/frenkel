@@ -589,6 +589,10 @@ pub struct PotentialProfile {
     /// Kept so that a refined or lowered copy ([`Self::with_image_force`])
     /// still reports the applied bias.
     pub(super) bias_energy: f64,
+    /// The rise of the built-in potential energy over the stack,
+    /// `w_far - w_origin - sum(steps)` in J: the second solve of unequal
+    /// electrodes and of the interface steps. `0.0` without either.
+    pub(super) built_in_rise: f64,
     /// The coaxial cylindrical shape of the pieces; `None` for a planar
     /// profile.
     pub(super) radial: Option<Radial>,
@@ -912,12 +916,13 @@ impl PotentialProfile {
         }
         let has_steps = steps.is_some();
         let mut w_far = 0.0;
+        let mut rise_bi = 0.0;
         let mut u_bi: Option<Vec<f64>> = None;
         if electrodes.is_some() || has_steps {
             let (w_origin, wf) =
                 electrodes.map_or((0.0, 0.0), |e| (e.at_origin.value(), e.at_far_end.value()));
             w_far = wf - total;
-            let rise_bi = wf - w_origin - total;
+            rise_bi = wf - w_origin - total;
             if rise_bi != 0.0 {
                 let geo: Vec<Layer> = layers.iter().map(ConductionLayer::layer).collect();
                 let mut u = vec![0.0; n + 1];
@@ -1004,6 +1009,7 @@ impl PotentialProfile {
             boundaries,
             segments,
             bias_energy,
+            built_in_rise: rise_bi,
             radial,
         })
     }
@@ -1156,6 +1162,17 @@ impl PotentialProfile {
     /// [`ElectrodeOffsets`] is not part of it.
     pub(crate) fn bias_energy(&self) -> f64 {
         self.bias_energy
+    }
+
+    /// The signed voltage the electrostatic potential of the profile adds up
+    /// to, in V: [`Self::applied_voltage`] plus the built-in rise of unequal
+    /// electrodes and interface steps, `(w_far - w_origin - sum(steps)) / q`.
+    /// Both solves being linear in the voltage, a stack solve at this bias
+    /// gives the potential of the profile, the applied and the built-in field
+    /// together (issue #754: the depth-dependent drives of a coaxial
+    /// breakdown run read it).
+    pub(super) fn effective_bias(&self) -> f64 {
+        self.applied_voltage() + self.built_in_rise / constants::ELEMENTARY_CHARGE.value()
     }
 
     /// Index into [`Self::segments`] of the piece containing `z` (same
