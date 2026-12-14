@@ -109,10 +109,11 @@
 //! - **Space.** The per-segment WKB integral is the one shared with the
 //!   trap-assisted channel (crate-private `conduction::wkb`, #122): each
 //!   segment is cut at its exact turning point and integrated in
-//!   `σ = sqrt(U − E)`, where `sqrt(U − E) dz` becomes a polynomial in `σ`,
-//!   written so that it neither cancels on a nearly flat segment nor needs a
-//!   switch to a plain rule in `z`. The rule of order `space_order >= 2` is
-//!   then exact up to rounding.
+//!   `σ = sqrt(U − E)`. For planar segments the transformed integrand is
+//!   polynomial, so `space_order >= 2` is exact up to rounding. In coaxial
+//!   shells the transformed integrand includes a radial exponential weight.
+//!   Check convergence by increasing `space_order`, especially for large
+//!   ratios of shell thickness to inner radius.
 //! - **Energy.** Composite Gauss–Legendre of order `energy_order` (default 8)
 //!   on panels no wider than `panel_width` (default 0.02 eV). Panel edges are
 //!   placed at the window ends, at both Fermi levels (`ε = 0`, `ε = −q|V|`)
@@ -750,6 +751,7 @@ impl Conduction for DirectTunnelling {
     ) -> Result<(f64, Option<DtWindow>), ConductionError> {
         check_temperature(temperature)?;
         check_defects(profile, defects)?;
+        self.check_geometry(profile.geometry())?;
         let (j, w) = self.current_density_with_window(profile, temperature, contacts)?;
         if j.is_finite() {
             Ok((j, Some(w)))

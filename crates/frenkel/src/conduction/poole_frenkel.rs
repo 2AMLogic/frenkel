@@ -28,6 +28,11 @@
 //!   emission in one layer of a stack, and how it combines with the other
 //!   layers in series, is not decided here (the combined I–V is #18), so a
 //!   multilayer profile returns [`ConductionError::OutsideRegime`].
+//! - **Planar only (issue #753).** The formula takes one uniform field, `F`
+//!   for the whole layer. In a coaxial shell the field falls as `1 / r` and
+//!   a local-field form integrated over the shell is not decided here, so a
+//!   coaxial profile returns [`ConductionError::PlanarOnlyOption`] rather
+//!   than a value at the mean field.
 //! - **Lowering below the trap depth.** The formula is for a barrier lowered
 //!   but not removed. When `s β sqrt(F) >= φ_T` the barrier is gone and this
 //!   returns [`ConductionError::OutsideRegime`].
@@ -50,6 +55,7 @@ use crate::conduction::{
     positive_parameter, ColumnDefect, Conduction, ConductionError, PotentialProfile,
 };
 use crate::constants;
+use crate::fields::Geometry;
 use crate::parameter::{Parameter, Source};
 
 /// Formula reference of `β`.
@@ -188,6 +194,15 @@ impl PooleFrenkel {
 }
 
 impl Conduction for PooleFrenkel {
+    fn check_geometry(&self, geometry: Geometry) -> Result<(), ConductionError> {
+        if geometry != Geometry::Planar {
+            return Err(ConductionError::PlanarOnlyOption {
+                option: "Poole-Frenkel (one uniform field per layer)",
+            });
+        }
+        Ok(())
+    }
+
     /// `J = q μN_c F exp(-(φ_T - s β sqrt F)/(k_B T))` in A/m^2 with
     /// `F = |V|/t` of the one layer; exactly `0.0` at `V = 0`.
     fn current_density_checked(
@@ -196,6 +211,7 @@ impl Conduction for PooleFrenkel {
         _defects: &[ColumnDefect],
         temperature: f64,
     ) -> Result<f64, ConductionError> {
+        self.check_geometry(profile.geometry())?;
         let segs = profile.segments();
         if segs.len() != 1 {
             return Err(ConductionError::OutsideRegime {

@@ -32,10 +32,9 @@ use crate::conduction::{
     ConductionError, DirectTunnelling, DtWindow, ElectrodeOffsets, PotentialProfile,
 };
 use crate::constants::ELEMENTARY_CHARGE;
-use crate::fields::solve_stack_uncharged;
 use crate::parameter::{unit, Parameter};
 
-use super::{SemiconductorSide, StackError, StackIv, StackState};
+use super::{Geometry, SemiconductorSide, StackError, StackIv, StackState};
 
 /// What a polarity-dependent generation law reads from the conduction solve,
 /// at one stack voltage (issue #444; design note `docs/design/m2-kinetics.md`,
@@ -79,10 +78,14 @@ pub struct Injection {
     /// profile the current is computed on, so it includes the built-in field
     /// of unequal electrodes ([`ElectrodeOffsets`]). Image-force lowering is
     /// not part of it (it is a correction to the barrier seen by a carrier,
-    /// not a field of the dielectric).
+    /// not a field of the dielectric). In a coaxial stack
+    /// ([`StackIv::with_geometry`]) the field of a shell is not uniform: the
+    /// entry is its mean over the radial path, the potential drop over the
+    /// thickness (the local field is [`PotentialProfile::local_slope`]).
     pub layer_field: Vec<f64>,
     /// The current density of the intact columns, A/m^2, non-negative
-    /// (`|i_columns| / A`, `A` the lateral area of the lattice).
+    /// (`|i_columns| / A`, `A` the lateral area of the lattice, taken on
+    /// the cathode surface of a coaxial stack).
     pub current_density: f64,
     /// True when the cathode is the electrode at `z = L`.
     pub cathode_at_far_end: bool,
@@ -243,9 +246,15 @@ impl StackIv {
     /// semiconductor electrode (its surface potential differs between
     /// accumulation and depletion), nor an interface step (signed and
     /// directional), nor a hole channel (the shortcut reverses only the
-    /// electron-side quantities).
+    /// electron-side quantities). A coaxial stack is never mirror symmetric:
+    /// its inner and outer electrodes lie at different radii, so the field
+    /// at one is not the field at the other (issue #753).
     fn is_mirror_symmetric(&self) -> bool {
-        if self.semiconductor.is_some() || self.interface_steps.is_some() || self.holes.is_some() {
+        if self.semiconductor.is_some()
+            || self.interface_steps.is_some()
+            || self.holes.is_some()
+            || self.symmetry != Geometry::Planar
+        {
             return false;
         }
         let equal_electrodes = self
@@ -442,14 +451,14 @@ impl StackIv {
                     .map_err(|_| ConductionError::InvalidAffinityOffset(-p.value()))
             };
             let hole_offsets = ElectrodeOffsets::new(flip(e.at_origin())?, flip(e.at_far_end())?)?;
-            let sol = solve_stack_uncharged(&self.geometry, -self.profile_voltage(v_c)?)?;
+            let sol = self.solve_fields(-self.profile_voltage(v_c)?)?;
             return Ok(Some((
                 dt,
-                PotentialProfile::with_electrodes(&views, &sol, &hole_offsets)?,
+                Self::profile_over(&views, &sol, Some(&hole_offsets), None)?,
             )));
         }
-        let sol = solve_stack_uncharged(&self.geometry, -v_c)?;
-        Ok(Some((dt, PotentialProfile::new(&views, &sol)?)))
+        let sol = self.solve_fields(-v_c)?;
+        Ok(Some((dt, Self::profile_over(&views, &sol, None, None)?)))
     }
 
     /// The hole problem at stack voltage `v_c` solved once for both of its
@@ -491,6 +500,7 @@ impl StackIv {
     /// # Errors
     ///
     /// [`StackError::InvalidVoltage`] for a non-finite `v_c`,
+    /// a geometry error for an incompatible option,
     /// [`ConductionError::MissingValenceBand`] for a layer without hole
     /// inputs, [`ConductionError::HolesWithSemiconductor`],
     /// [`ConductionError::HolesWithElectrodeOffsets`],
@@ -500,6 +510,7 @@ impl StackIv {
         if !v_c.is_finite() {
             return Err(StackError::InvalidVoltage(v_c));
         }
+        self.check_symmetry_options()?;
         if v_c == 0.0 {
             return Ok(0.0);
         }
@@ -512,7 +523,9 @@ impl StackIv {
     /// What the conduction solve delivers to a generation law at stack
     /// voltage `v_c` for `state`: the carrier flux injected at the cathode and
     /// the energy the carriers deliver at the anode-side interface of each
-    /// layer (see [`Injection`]). `v_c = 0` gives zero flux and zero energies.
+    /// layer (see [`Injection`]). At `v_c = 0`, flux, current density and
+    /// delivered energies are zero. Coaxial reports still include the built-in
+    /// shell fields, and planar reports give zero fields at equilibrium.
     ///
     /// # Errors
     ///
@@ -532,14 +545,18 @@ impl StackIv {
             hole_layer_energy: vec![0.0; n],
             ballistic_energy: vec![0.0; n],
         };
-        if v_c == 0.0 {
+        let at_equilibrium = v_c == 0.0;
+        if at_equilibrium && self.symmetry == Geometry::Planar {
             return Ok(inj);
         }
         let profile = self.profile(v_c)?;
-        let q = ELEMENTARY_CHARGE.value();
-        for (f, s) in inj.layer_field.iter_mut().zip(profile.segments()) {
-            *f = s.slope() / q;
+        for (piece, field) in inj.layer_field.iter_mut().enumerate() {
+            *field = profile.mean_field(piece);
         }
+        if at_equilibrium {
+            return Ok(inj);
+        }
+        let q = ELEMENTARY_CHARGE.value();
         // No electron cathode (zero profile drive) leaves the electron
         // quantities at zero but not the holes, whose source is fixed by the
         // terminal voltage (issue #520).

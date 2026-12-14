@@ -16,6 +16,12 @@
 //! - [`Conduction`]: the calling convention of a mechanism, current density
 //!   from `(profile, defects, temperature)`.
 //!
+//! In a coaxial cylindrical stack (issue #753) the same
+//! [`PotentialProfile`] carries shells instead of layers and `U` is
+//! logarithmic in each ([`PotentialProfile::coaxial`]); the mechanisms
+//! integrate the radial WKB action through the shared `wkb` module, so no
+//! entry point of the [`Conduction`] trait changes.
+//!
 //! The pre-breakdown mechanisms of design note sections 2.1 to 2.3 (#14) are
 //! submodules: [`fowler_nordheim`], [`direct_tunnelling`] and
 //! [`poole_frenkel`]. Trap-assisted tunnelling (section 2.4, #15) is
@@ -122,7 +128,7 @@ mod profile;
 pub mod semiconductor;
 
 pub use direct_tunnelling::{DirectTunnelling, DtQuadrature, DtWindow, SupplyContacts};
-pub use fowler_nordheim::{FnCoefficients, FowlerNordheim};
+pub use fowler_nordheim::{FnCoefficients, FnRadialCoefficients, FowlerNordheim};
 pub use graded::{GradedLayer, Grading};
 pub use image_force::{BarrierHeights, ImageForce};
 pub use poole_frenkel::{Lowering, PooleFrenkel};
@@ -131,7 +137,7 @@ pub use profile::{
     SOLUTION_CONSISTENCY_TOLERANCE,
 };
 
-use crate::fields::FieldError;
+use crate::fields::{FieldError, Geometry};
 use crate::parameter::{Parameter, UnitMismatch};
 
 /// Why a conduction type could not be built or a current not evaluated.
@@ -156,6 +162,13 @@ pub enum ConductionError {
         /// Number of per-layer fields in the solution.
         fields: usize,
     },
+    /// A coaxial solution must supply one potential at each shell boundary.
+    BoundaryCountMismatch {
+        /// Number of shells plus one.
+        expected: usize,
+        /// Number of boundary potentials supplied.
+        actual: usize,
+    },
     /// A value of `U` came out non-finite.
     NonFiniteProfile,
     /// A layer thickness is not finite and strictly positive, in m.
@@ -165,10 +178,13 @@ pub enum ConductionError {
         /// The rejected thickness, in m.
         thickness: f64,
     },
-    /// The [`crate::fields::StackSolution`] does not belong to the stack: in
-    /// `layer`, the field times the thickness disagrees with the solution's
-    /// voltage drop beyond [`SOLUTION_CONSISTENCY_TOLERANCE`], or the solution
-    /// has no voltage drop for it.
+    /// The [`crate::fields::StackSolution`] (or, for a coaxial profile, the
+    /// shells of the [`crate::fields::CoaxialStackSolution`]) does not belong
+    /// to the stack: in `layer`, the field times the thickness disagrees with
+    /// the solution's voltage drop beyond [`SOLUTION_CONSISTENCY_TOLERANCE`],
+    /// or the solution has no voltage drop for it; for a coaxial solution,
+    /// the shell of that index differs in thickness or permittivity from the
+    /// conduction layer.
     InconsistentSolution {
         /// Index of the first inconsistent layer.
         layer: usize,
@@ -243,6 +259,14 @@ pub enum ConductionError {
         /// `k_B T` above the cathode Fermi level.
         window_kt: f64,
     },
+    /// A planar-only option (mechanism or profile refinement) was given a
+    /// coaxial cylindrical profile; `option` names it. Its formula assumes a
+    /// uniform field per layer or a planar image potential, which a radial
+    /// barrier does not have (issue #753).
+    PlanarOnlyOption {
+        /// The option that was selected.
+        option: &'static str,
+    },
 }
 
 impl fmt::Display for ConductionError {
@@ -257,6 +281,9 @@ impl fmt::Display for ConductionError {
             Self::LayerCountMismatch { layers, fields } => write!(
                 f,
                 "{layers} conduction layers but {fields} per-layer fields in the stack solution"
+            ),
+            Self::BoundaryCountMismatch { expected, actual } => write!(
+                f, "expected {expected} shell boundary potentials, got {actual}"
             ),
             Self::NonFiniteProfile => write!(f, "the potential profile is not finite"),
             Self::InvalidThickness { layer, thickness } => write!(
@@ -309,6 +336,10 @@ impl fmt::Display for ConductionError {
                 "the energy window reached its cap of {window_kt} k_B T with the \
                  omitted tail not shown negligible: the value would be a lower \
                  bound, not a result (give an explicit window to accept it)"
+            ),
+            Self::PlanarOnlyOption { option } => write!(
+                f,
+                "{option} is defined for planar stacks only, not for a coaxial cylindrical one"
             ),
         }
     }
@@ -413,9 +444,20 @@ pub fn check_defects(
 /// [`Conduction::current_density`], which validates the inputs first; an
 /// implementation should not override it.
 pub trait Conduction: Sync {
+    /// Checks whether the mechanism supports the geometry. Stacks and the
+    /// validated current-density methods call this even at zero bias.
+    ///
+    /// # Errors
+    ///
+    /// A geometry-specific mechanism returns its configuration error here.
+    fn check_geometry(&self, _geometry: Geometry) -> Result<(), ConductionError> {
+        Ok(())
+    }
+
     /// The current density for inputs already validated by
-    /// [`Conduction::current_density`]: `temperature` is finite and positive
-    /// and every defect lies in `[0, L]`.
+    /// [`Conduction::current_density`]: `temperature` is finite and positive,
+    /// every defect lies in `[0, L]`, and the mechanism supports the
+    /// profile's geometry.
     ///
     /// # Errors
     ///
@@ -482,6 +524,7 @@ pub trait Conduction: Sync {
     ) -> Result<f64, ConductionError> {
         check_temperature(temperature)?;
         check_defects(profile, defects)?;
+        self.check_geometry(profile.geometry())?;
         let j = self.current_density_checked_contacts(profile, defects, temperature, contacts)?;
         if j.is_finite() {
             Ok(j)
@@ -529,6 +572,7 @@ pub trait Conduction: Sync {
     ) -> Result<f64, ConductionError> {
         check_temperature(temperature)?;
         check_defects(profile, defects)?;
+        self.check_geometry(profile.geometry())?;
         let j =
             self.current_density_checked_floored(profile, defects, temperature, supply_floor)?;
         if j.is_finite() {
@@ -548,8 +592,9 @@ pub trait Conduction: Sync {
     ///
     /// [`ConductionError::InvalidTemperature`] for a temperature that is not
     /// finite and positive, [`ConductionError::InvalidDefect`] for a defect
-    /// outside the stack, [`ConductionError::NonFiniteResult`] if the
-    /// mechanism returns a non-finite value, and any error of the mechanism.
+    /// outside the stack, the mechanism's geometry error for an unsupported
+    /// profile, [`ConductionError::NonFiniteResult`] if the mechanism returns
+    /// a non-finite value, and any other error of the mechanism.
     fn current_density(
         &self,
         profile: &PotentialProfile,
@@ -558,6 +603,7 @@ pub trait Conduction: Sync {
     ) -> Result<f64, ConductionError> {
         check_temperature(temperature)?;
         check_defects(profile, defects)?;
+        self.check_geometry(profile.geometry())?;
         let j = self.current_density_checked(profile, defects, temperature)?;
         if j.is_finite() {
             Ok(j)

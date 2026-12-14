@@ -16,11 +16,17 @@
 //! The three fields of [`PotentialProfile`] are `pub(super)` so that
 //! [`super::image_force`] can give the type its inherent methods, the barrier
 //! heights and the image-force refinement, without a public accessor for the
-//! raw pieces.
+//! raw pieces. The fourth, `radial`, is the coaxial cylindrical shape of the
+//! pieces (issue #753): `None` for a planar profile, whose every result then
+//! is bit for bit what it was before.
 
+use super::injection::Cathode;
 use super::ConductionError;
 use crate::constants;
-use crate::fields::{solve_stack_uncharged, Layer, StackSolution};
+use crate::fields::{
+    solve_coaxial_stack_uncharged, solve_stack_uncharged, CoaxialStackSolution, Geometry,
+    GeometrySolution, Layer, StackSolution,
+};
 use crate::parameter::{unit, Parameter, Source};
 
 /// Relative tolerance of the check that `field * thickness` equals the
@@ -421,11 +427,16 @@ impl InterfaceSteps {
     }
 }
 
-/// One linear piece of a [`PotentialProfile`]: a whole layer.
+/// One piece of a [`PotentialProfile`]: a whole layer, or one interval of a
+/// layer refined by [`PotentialProfile::with_image_force`].
 ///
-/// `U` is linear on `[z_start, z_end]`, so an integral of any function of
-/// `U` over the layer can run on this interval alone, for example with
-/// [`crate::numerics::GaussLegendre::integrate`].
+/// The stored end values `u_start`, `u_end` are `U` on this layer's side of
+/// each interface. In a planar profile `U` is linear between them, so an
+/// integral of any function of `U` over the layer can run on this interval
+/// alone, for example with [`crate::numerics::GaussLegendre::integrate`]. In
+/// a coaxial profile ([`PotentialProfile::coaxial`]) the piece is a shell and
+/// `U` is affine in `ln r` instead: [`Self::value`] is the planar shape only,
+/// [`PotentialProfile::value`] is right for either.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Segment {
     /// Index of the layer (same order as the stack solve).
@@ -455,19 +466,119 @@ impl Segment {
     pub fn slope(&self) -> f64 {
         (self.u_end - self.u_start) / (self.z_end - self.z_start)
     }
+
+    /// `U` at `z` on the coaxial (logarithmic) shape of this piece, in J.
+    ///
+    /// `r_start` is the inner radius of the shell and `log_term` its
+    /// `k = ln_1p(d / r_start)`. With `t = ln_1p((z - z_start) / r_start)`
+    /// the potential of a charge-free shell is affine in `t`
+    /// ([`crate::fields::CoaxialStackSolution::potential_in_shell`]), so
+    ///
+    /// ```text
+    /// U(z) = u_start - (u_start - u_end) * t / k
+    /// ```
+    ///
+    /// which is [`Self::value`] as `r_start -> inf` (`t / k -> (z - z_start) / d`).
+    /// Both logarithms are `ln_1p` of a small ratio, so a thin shell far from
+    /// the axis keeps full precision. The stored end values are returned
+    /// exactly at the ends.
+    #[must_use]
+    pub(super) fn log_value(&self, z: f64, r_start: f64, log_term: f64) -> f64 {
+        if z == self.z_start {
+            return self.u_start;
+        }
+        if z == self.z_end {
+            return self.u_end;
+        }
+        let t = ((z - self.z_start) / r_start).ln_1p();
+        self.u_start - (self.u_start - self.u_end) * (t / log_term)
+    }
+}
+
+/// The coaxial cylindrical shape of a [`PotentialProfile`] (issue #753).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Radial {
+    /// The [`Geometry::CoaxialCylindrical`] value, with the provenance of
+    /// `r_inner`.
+    geometry: Geometry,
+    /// Signed terminal voltage of the radial solve, excluding built-in fields.
+    voltage: f64,
+    /// Inner electrode radius `r_0`, in m.
+    r_inner: f64,
+    /// `k_j = ln_1p(d_j / r_j)` of each piece, with `r_j = r_0 + z_start`
+    /// its inner radius.
+    log_terms: Vec<f64>,
+    /// Signed drop across each shell, including the built-in field, in V.
+    voltage_drop: Vec<f64>,
+}
+
+impl Radial {
+    /// The inner electrode radius `r_0`, in m.
+    pub(super) const fn r_inner(&self) -> f64 {
+        self.r_inner
+    }
+
+    /// The logarithmic term `k_j` of piece `piece`.
+    pub(super) fn log_term(&self, piece: usize) -> f64 {
+        self.log_terms[piece]
+    }
+
+    /// [`Segment::log_value`] on piece `piece`.
+    fn value(&self, piece: usize, seg: &Segment, z: f64) -> f64 {
+        seg.log_value(z, self.r_inner + seg.z_start, self.log_terms[piece])
+    }
+
+    /// `q E_r(r) = q ΔV_j / (k_j r)` from the electrostatic solve. Subtracting
+    /// the barrier energies at the shell ends would lose small voltage drops.
+    fn slope(&self, piece: usize, z: f64) -> f64 {
+        let r = self.r_inner + z;
+        constants::ELEMENTARY_CHARGE.value()
+            * (self.voltage_drop[piece] / (self.log_terms[piece] * r))
+    }
 }
 
 /// The electron potential energy `U(z)` along one column, in J.
 ///
-/// Exactly piecewise linear: one [`Segment`] per layer, with a step at each
-/// interface equal to the difference of the barrier offsets. There is no grid
+/// Exactly piecewise linear in a planar stack: one [`Segment`] per layer,
+/// with a step at each interface equal to the difference of the barrier
+/// offsets. Exactly piecewise logarithmic in a coaxial cylindrical one
+/// ([`Self::coaxial`]; see "Coaxial cylindrical shells"). There is no grid
 /// and no discretisation parameter. See the module docs for the coordinate,
 /// the zero of energy and the sign convention.
 ///
-/// The profile depends only on the conduction layers and one
-/// [`StackSolution`]. A non-uniform geometry (design note section 5, M3
-/// input 2) can therefore supply one `StackSolution` per column once M3
-/// fixes how per-cell fields are sampled; that interface is not defined here.
+/// The profile depends only on the conduction layers and one stack solution
+/// ([`StackSolution`], or [`CoaxialStackSolution`] for a coaxial stack). A
+/// non-uniform geometry (design note section 5, M3 input 2) can therefore
+/// supply one solution per column once M3 fixes how per-cell fields are
+/// sampled; that interface is not defined here.
+///
+/// # Coaxial cylindrical shells (issue #753)
+///
+/// Built from the shared charge-free radial solve of [`crate::fields`]
+/// (issue #752) by [`Self::coaxial`] or [`Self::with_geometry`]. `z` is the
+/// radial depth outward from the inner electrode, the electrode at the
+/// applied potential `V`: `z = 0` is `r = r_inner` and `z = L` is `r_outer`,
+/// the grounded electrode. In shell `j` the electrostatic potential follows
+/// the logarithmic form of the radial solution, so with `r_j = r_inner +
+/// z_start` and `k_j = ln_1p(d_j / r_j)`
+///
+/// ```text
+/// U(z) = u_start - (u_start - u_end) * ln_1p((z - z_start) / r_j) / k_j
+/// ```
+///
+/// and the local slope `dU/dz = q E_r(r)` falls as `1 / r` within a shell
+/// ([`Self::local_slope`]); the [`Segment::slope`] of a shell is its mean
+/// over the radial path. The cathode convention is unchanged: for `V > 0`
+/// the outer electrode injects and electrons travel inwards, for `V < 0` the
+/// inner one injects. The two electrodes are not each other's mirror image
+/// (their radii differ), so even a symmetric layer stack carries different
+/// currents at `V` and `-V`, by `O(L / r_inner)`.
+///
+/// **Reference surface of the current density.** A mechanism's `J` is
+/// referred to the injecting shell boundary, the cathode surface of radius
+/// [`Self::cathode_radius`]. In a steady state the current per unit axial
+/// length is the same at every radius, `I/L = 2 pi r J(r)`, so the density at
+/// another radius `r` is `J(r) = (r_cathode / r) J`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PotentialProfile {
     /// `n + 1` layer boundaries, from `0` to the total thickness.
@@ -478,6 +589,19 @@ pub struct PotentialProfile {
     /// Kept so that a refined or lowered copy ([`Self::with_image_force`])
     /// still reports the applied bias.
     pub(super) bias_energy: f64,
+    /// The coaxial cylindrical shape of the pieces; `None` for a planar
+    /// profile.
+    pub(super) radial: Option<Radial>,
+}
+
+/// The electrostatic solution a [`PotentialProfile`] is built from: the
+/// per-layer fields of a planar stack, or the shell boundaries of a
+/// charge-free coaxial one.
+enum Shape<'a> {
+    /// [`StackSolution`] of the planar stack.
+    Planar(&'a StackSolution),
+    /// [`CoaxialStackSolution`] of the shell stack.
+    Coaxial(&'a CoaxialStackSolution),
 }
 
 impl PotentialProfile {
@@ -504,7 +628,7 @@ impl PotentialProfile {
         layers: &[ConductionLayer],
         solution: &StackSolution,
     ) -> Result<Self, ConductionError> {
-        Self::build(layers, solution, None, None)
+        Self::build(layers, Shape::Planar(solution), None, None)
     }
 
     /// Like [`Self::new`], for electrodes with different barrier shifts.
@@ -545,7 +669,7 @@ impl PotentialProfile {
         solution: &StackSolution,
         electrodes: &ElectrodeOffsets,
     ) -> Result<Self, ConductionError> {
-        Self::build(layers, solution, Some(electrodes), None)
+        Self::build(layers, Shape::Planar(solution), Some(electrodes), None)
     }
 
     /// Like [`Self::with_electrodes`] (or [`Self::new`] for `electrodes =
@@ -572,29 +696,119 @@ impl PotentialProfile {
         electrodes: Option<&ElectrodeOffsets>,
         steps: &InterfaceSteps,
     ) -> Result<Self, ConductionError> {
-        Self::build(layers, solution, electrodes, Some(steps))
+        Self::build(layers, Shape::Planar(solution), electrodes, Some(steps))
+    }
+
+    /// Builds the profile of a charge-free coaxial cylindrical shell stack
+    /// from the conduction layers and the shared radial solution
+    /// ([`crate::fields::solve_coaxial_stack_uncharged`]) of the same stack
+    /// under the applied bias (issue #753).
+    ///
+    /// `layers[i].layer()` must be the `i`-th shell passed to the radial
+    /// solve, inner to outer: `z = 0` is the inner electrode at `V` and
+    /// `z = L` the grounded outer electrode. In each shell `U` follows the
+    /// logarithmic potential (the type docs). As with [`Self::new`], nothing
+    /// is solved here.
+    ///
+    /// # Errors
+    ///
+    /// [`ConductionError::EmptyStack`] for no layers,
+    /// [`ConductionError::LayerCountMismatch`] when `solution` has a
+    /// different number of shells or per-shell voltage drops,
+    /// [`ConductionError::BoundaryCountMismatch`] for the wrong number of
+    /// boundary potentials, [`ConductionError::InvalidThickness`] for
+    /// a layer thickness that is not finite and positive,
+    /// [`ConductionError::InconsistentSolution`] when a shell of `solution`
+    /// differs in thickness or permittivity from the conduction layer of the
+    /// same index (a solution of a different stack), and
+    /// [`ConductionError::NonFiniteProfile`] when a value of `U` is not
+    /// finite.
+    pub fn coaxial(
+        layers: &[ConductionLayer],
+        solution: &CoaxialStackSolution,
+    ) -> Result<Self, ConductionError> {
+        Self::build(layers, Shape::Coaxial(solution), None, None)
+    }
+
+    /// Builds the profile for the geometry `solution` was solved in
+    /// ([`crate::fields::solve_stack_uncharged_with_geometry`]), with the
+    /// optional [`ElectrodeOffsets`] and [`InterfaceSteps`]. A planar
+    /// solution gives [`Self::with_interface_steps`] (and so [`Self::new`]
+    /// and [`Self::with_electrodes`] for the `None`s); a coaxial one gives
+    /// the same construction on the logarithmic shells, where the built-in
+    /// field of unequal electrodes is the radial solve at `-V_fb` and so
+    /// divides over the shells as the applied voltage does.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::with_interface_steps`] for a planar solution and as
+    /// [`Self::coaxial`] (with [`ConductionError::InterfaceStepCount`] and
+    /// [`ConductionError::Field`]) for a coaxial one.
+    pub fn with_geometry(
+        layers: &[ConductionLayer],
+        solution: &GeometrySolution,
+        electrodes: Option<&ElectrodeOffsets>,
+        steps: Option<&InterfaceSteps>,
+    ) -> Result<Self, ConductionError> {
+        match solution {
+            GeometrySolution::Planar(sol) => match (electrodes, steps) {
+                (e, Some(st)) => Self::build(layers, Shape::Planar(sol), e, Some(st)),
+                (Some(e), None) => Self::build(layers, Shape::Planar(sol), Some(e), None),
+                (None, None) => Self::build(layers, Shape::Planar(sol), None, None),
+            },
+            GeometrySolution::CoaxialCylindrical(sol) => {
+                Self::build(layers, Shape::Coaxial(sol), electrodes, steps)
+            }
+        }
     }
 
     fn build(
         layers: &[ConductionLayer],
-        solution: &StackSolution,
+        shape: Shape<'_>,
         electrodes: Option<&ElectrodeOffsets>,
         steps: Option<&InterfaceSteps>,
     ) -> Result<Self, ConductionError> {
         if layers.is_empty() {
             return Err(ConductionError::EmptyStack);
         }
-        if solution.field.len() != layers.len() {
-            return Err(ConductionError::LayerCountMismatch {
-                layers: layers.len(),
-                fields: solution.field.len(),
-            });
-        }
-        if solution.voltage_drop.len() != layers.len() {
-            return Err(ConductionError::LayerCountMismatch {
-                layers: layers.len(),
-                fields: solution.voltage_drop.len(),
-            });
+        match &shape {
+            Shape::Planar(solution) => {
+                if solution.field.len() != layers.len() {
+                    return Err(ConductionError::LayerCountMismatch {
+                        layers: layers.len(),
+                        fields: solution.field.len(),
+                    });
+                }
+                if solution.voltage_drop.len() != layers.len() {
+                    return Err(ConductionError::LayerCountMismatch {
+                        layers: layers.len(),
+                        fields: solution.voltage_drop.len(),
+                    });
+                }
+            }
+            Shape::Coaxial(solution) => {
+                if solution.layers().len() != layers.len() {
+                    return Err(ConductionError::LayerCountMismatch {
+                        layers: layers.len(),
+                        fields: solution.layers().len(),
+                    });
+                }
+                if !solution.voltage.is_finite() {
+                    return Err(ConductionError::NonFiniteProfile);
+                }
+                if solution.boundary_potential.len() != layers.len() + 1 {
+                    return Err(ConductionError::BoundaryCountMismatch {
+                        expected: layers.len() + 1,
+                        actual: solution.boundary_potential.len(),
+                    });
+                }
+                if solution.voltage_drop.len() != layers.len() {
+                    return Err(ConductionError::LayerCountMismatch {
+                        layers: layers.len(),
+                        fields: solution.voltage_drop.len(),
+                    });
+                }
+            }
         }
         for (i, l) in layers.iter().enumerate() {
             let t = l.layer.thickness;
@@ -605,15 +819,29 @@ impl PotentialProfile {
                 });
             }
         }
-        for (i, l) in layers.iter().enumerate() {
-            let drop = solution.field[i] * l.layer.thickness;
-            let given = solution.voltage_drop[i];
-            let scale = drop.abs().max(given.abs());
-            // `==` admits equal infinities, which then fail as non-finite.
-            let consistent =
-                drop == given || (drop - given).abs() <= SOLUTION_CONSISTENCY_TOLERANCE * scale;
-            if !consistent {
-                return Err(ConductionError::InconsistentSolution { layer: i });
+        match &shape {
+            Shape::Planar(solution) => {
+                for (i, l) in layers.iter().enumerate() {
+                    let drop = solution.field[i] * l.layer.thickness;
+                    let given = solution.voltage_drop[i];
+                    let scale = drop.abs().max(given.abs());
+                    // `==` admits equal infinities, which then fail as non-finite.
+                    let consistent = drop == given
+                        || (drop - given).abs() <= SOLUTION_CONSISTENCY_TOLERANCE * scale;
+                    if !consistent {
+                        return Err(ConductionError::InconsistentSolution { layer: i });
+                    }
+                }
+            }
+            // A radial solve has no per-shell field to compare with: the
+            // solution carries its shells, so a mismatch of thickness or
+            // permittivity is a solution of another stack.
+            Shape::Coaxial(solution) => {
+                for (i, l) in layers.iter().enumerate() {
+                    if solution.layers()[i] != l.layer() {
+                        return Err(ConductionError::InconsistentSolution { layer: i });
+                    }
+                }
             }
         }
         let q = constants::ELEMENTARY_CHARGE.value();
@@ -626,24 +854,43 @@ impl PotentialProfile {
             boundaries.push(z);
         }
 
-        // -q phi at each boundary. phi(L) = 0 and phi(z_i) = sum_{j >= i}
-        // E_j t_j, accumulated from the grounded end so U_pot(L) is exactly 0.
+        // `n + 1` values of `-q phi` at the boundaries, `U_pot(L)` exactly 0.
         let n = layers.len();
-        let mut u_pot = vec![0.0; n + 1];
-        for i in (0..n).rev() {
-            u_pot[i] = u_pot[i + 1] - q * solution.field[i] * layers[i].layer.thickness;
-        }
+        let (u_pot, mut radial_drop) = match &shape {
+            // phi(L) = 0 and phi(z_i) = sum_{j >= i} E_j t_j, accumulated
+            // from the grounded end.
+            Shape::Planar(solution) => {
+                let mut u_pot = vec![0.0; n + 1];
+                for i in (0..n).rev() {
+                    u_pot[i] = u_pot[i + 1] - q * solution.field[i] * layers[i].layer.thickness;
+                }
+                (u_pot, Vec::new())
+            }
+            // phi at each shell boundary, as the radial solution reports it
+            // (`phi(r_n) = 0`).
+            Shape::Coaxial(solution) => (
+                solution
+                    .boundary_potential
+                    .iter()
+                    .map(|phi| -q * phi)
+                    .collect(),
+                solution.voltage_drop.clone(),
+            ),
+        };
 
-        // The rise caused by the applied voltage alone: the sum of the
-        // per-layer rises of `offset + u_pot`, before any electrode offset.
-        let bias_energy: f64 = layers
-            .iter()
-            .enumerate()
-            .map(|(i, l)| {
-                let offset = l.affinity_offset.value();
-                (offset + u_pot[i + 1]) - (offset + u_pot[i])
-            })
-            .sum();
+        // Keep the planar bias convention. The radial solve supplies the
+        // signed voltage directly, even below the precision of a barrier offset.
+        let bias_energy: f64 = match &shape {
+            Shape::Coaxial(sol) => q * sol.voltage,
+            Shape::Planar(_) => layers
+                .iter()
+                .enumerate()
+                .map(|(i, l)| {
+                    let offset = l.affinity_offset.value();
+                    (offset + u_pot[i + 1]) - (offset + u_pot[i])
+                })
+                .sum(),
+        };
 
         // Electrode offsets (module docs): `w_far` raises every barrier, and
         // the built-in potential energy `u_bi` (`U_bi(L) = 0`, a rise of
@@ -673,11 +920,31 @@ impl PotentialProfile {
             let rise_bi = wf - w_origin - total;
             if rise_bi != 0.0 {
                 let geo: Vec<Layer> = layers.iter().map(ConductionLayer::layer).collect();
-                let bi =
-                    solve_stack_uncharged(&geo, rise_bi / q).map_err(ConductionError::Field)?;
                 let mut u = vec![0.0; n + 1];
-                for i in (0..n).rev() {
-                    u[i] = u[i + 1] - q * bi.field[i] * layers[i].layer.thickness;
+                match &shape {
+                    Shape::Planar(_) => {
+                        let bi = solve_stack_uncharged(&geo, rise_bi / q)
+                            .map_err(ConductionError::Field)?;
+                        for i in (0..n).rev() {
+                            u[i] = u[i + 1] - q * bi.field[i] * layers[i].layer.thickness;
+                        }
+                    }
+                    // The built-in field divides over the shells as the
+                    // applied voltage does: the same radial solve at `-V_fb`.
+                    Shape::Coaxial(sol) => {
+                        let bi = solve_coaxial_stack_uncharged(
+                            &geo,
+                            sol.r_inner_parameter(),
+                            rise_bi / q,
+                        )
+                        .map_err(ConductionError::Field)?;
+                        for (drop, built_in) in radial_drop.iter_mut().zip(bi.voltage_drop) {
+                            *drop += built_in;
+                        }
+                        for (i, phi) in bi.boundary_potential[..n].iter().enumerate() {
+                            u[i] = -q * phi;
+                        }
+                    }
                 }
                 u_bi = Some(u);
             }
@@ -709,16 +976,35 @@ impl PotentialProfile {
             .collect();
 
         let finite = boundaries.iter().all(|b| b.is_finite())
+            && radial_drop.iter().all(|v| v.is_finite())
             && segments
                 .iter()
                 .all(|s| s.u_start.is_finite() && s.u_end.is_finite());
         if !finite {
             return Err(ConductionError::NonFiniteProfile);
         }
+        // The logarithmic term of each shell, `ln_1p(d_j / r_j)` with the
+        // running inner radius the radial solve used.
+        let radial = match &shape {
+            Shape::Planar(_) => None,
+            Shape::Coaxial(sol) => Some(Radial {
+                geometry: sol.geometry(),
+                voltage: sol.voltage,
+                r_inner: sol.r_inner,
+                voltage_drop: radial_drop,
+                log_terms: (0..n)
+                    .map(|i| {
+                        let r_j = sol.r_inner + boundaries[i];
+                        (layers[i].layer.thickness / r_j).ln_1p()
+                    })
+                    .collect(),
+            }),
+        };
         Ok(Self {
             boundaries,
             segments,
             bias_energy,
+            radial,
         })
     }
 
@@ -762,14 +1048,84 @@ impl PotentialProfile {
         Ok(self.segments[piece].layer)
     }
 
-    /// `U(z)`, in J, with the interface rule of [`Self::layer_index`].
+    /// `U(z)`, in J, with the interface rule of [`Self::layer_index`]: the
+    /// linear piece of a planar profile, the logarithmic shell of a coaxial
+    /// one.
     ///
     /// # Errors
     ///
     /// [`ConductionError::OutsideStack`] when `z` is outside `[0, L]`.
     pub fn value(&self, z: f64) -> Result<f64, ConductionError> {
         self.layer_index(z)?;
-        Ok(self.segments[self.piece_index(z)].value(z))
+        let piece = self.piece_index(z);
+        let seg = &self.segments[piece];
+        Ok(match &self.radial {
+            None => seg.value(z),
+            Some(radial) => radial.value(piece, seg, z),
+        })
+    }
+
+    /// Mean electric field in a profile segment, including any built-in field.
+    pub(super) fn mean_field(&self, piece: usize) -> f64 {
+        let seg = &self.segments[piece];
+        match &self.radial {
+            Some(radial) => radial.voltage_drop[piece] / (seg.z_end - seg.z_start),
+            None => seg.slope() / constants::ELEMENTARY_CHARGE.value(),
+        }
+    }
+
+    /// The slope `dU/dz` at `z`, in J/m, with the interface rule of
+    /// [`Self::layer_index`]: the constant slope of the layer in a planar
+    /// profile and, in a coaxial one, the local slope `q E_r(r)` of the
+    /// logarithmic potential, which falls as `1 / r` within a shell.
+    ///
+    /// # Errors
+    ///
+    /// [`ConductionError::OutsideStack`] when `z` is outside `[0, L]`.
+    pub fn local_slope(&self, z: f64) -> Result<f64, ConductionError> {
+        self.layer_index(z)?;
+        let piece = self.piece_index(z);
+        let seg = &self.segments[piece];
+        Ok(match &self.radial {
+            None => seg.slope(),
+            Some(radial) => radial.slope(piece, z),
+        })
+    }
+
+    /// The [`Geometry`] of the stack: the [`Geometry::CoaxialCylindrical`]
+    /// value, with its inner radius, for a coaxial profile
+    /// ([`Self::coaxial`]) and [`Geometry::Planar`] otherwise.
+    #[must_use]
+    pub fn geometry(&self) -> Geometry {
+        self.radial
+            .as_ref()
+            .map_or(Geometry::Planar, |r| r.geometry)
+    }
+
+    /// True for a coaxial cylindrical profile ([`Self::geometry`]).
+    #[must_use]
+    pub fn is_coaxial(&self) -> bool {
+        self.radial.is_some()
+    }
+
+    /// The radius of the injecting electrode of a coaxial profile, in m: the
+    /// reference surface of its current density. It is `r_inner` when the
+    /// inner electrode is the cathode (`V < 0`) and `r_outer` when the outer
+    /// one is (`V > 0`); `None` for a planar profile or at zero applied
+    /// voltage, when there is no cathode.
+    ///
+    /// The current per unit axial length through that surface is
+    /// `2 pi r_cathode J` for a mechanism's `J`, and the density at another
+    /// radius `r` is `J(r) = (r_cathode / r) J`.
+    #[must_use]
+    pub fn cathode_radius(&self) -> Option<f64> {
+        let radial = self.radial.as_ref()?;
+        let cathode = Cathode::of(self)?;
+        Some(if cathode.at_far_end {
+            radial.r_inner + self.thickness()
+        } else {
+            radial.r_inner
+        })
     }
 
     /// The effective mass at `z`, in kg, with the interface rule of
@@ -789,7 +1145,10 @@ impl PotentialProfile {
     /// [`ElectrodeOffsets`] is not counted: this is the terminal voltage.
     #[must_use]
     pub fn applied_voltage(&self) -> f64 {
-        self.bias_energy / constants::ELEMENTARY_CHARGE.value()
+        match &self.radial {
+            Some(radial) => radial.voltage,
+            None => self.bias_energy / constants::ELEMENTARY_CHARGE.value(),
+        }
     }
 
     /// `qV`, the rise of `U` caused by the applied voltage alone, in J. Its

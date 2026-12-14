@@ -16,6 +16,12 @@
 //! - `V = 0`: no cathode. Every mechanism returns exactly `0.0` before
 //!   asking for one.
 //!
+//! In a coaxial cylindrical stack (issue #753) `z = 0` is the inner electrode
+//! at `V` and `z = L` the grounded outer one, and the rule reads the same:
+//! for `V > 0` the outer electrode injects and electrons travel inwards,
+//! for `V < 0` the inner one injects. The two electrodes are at different
+//! radii, so a symmetric stack is no longer its own mirror image.
+//!
 //! This is the map stated in the `conduction` module docs ("Coordinate and
 //! sign convention") and in the design note `docs/design/m4-conduction.md`
 //! section 1 ("Two coordinates"). The helper is shared by the M4
@@ -49,13 +55,13 @@ impl Cathode {
     /// ([`PotentialProfile::bias_energy`]). The built-in field of unequal
     /// electrodes is not part of it, so `V = 0` has no cathode.
     pub(crate) fn of(profile: &PotentialProfile) -> Option<Self> {
-        let rise = profile.bias_energy();
-        if rise == 0.0 {
+        let voltage = profile.applied_voltage();
+        if voltage == 0.0 {
             return None;
         }
         // V > 0: cathode at z = L, Fermi level 0. V < 0: cathode at z = 0,
         // Fermi level -qV = q|V| = -rise.
-        Some(Self::at_side(profile, rise > 0.0))
+        Some(Self::at_side(profile, voltage > 0.0))
     }
 
     /// The electrode at `z = L` (`at_far_end`) or `z = 0` taken as the source
