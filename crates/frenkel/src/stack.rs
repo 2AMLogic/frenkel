@@ -63,11 +63,13 @@
 //! hazard weight of the sub-slab's cells ([`Problem::with_cell_weights`]):
 //! the cell's rate at its local drive is scaled by its volume relative to
 //! a planar cell of equal thickness. As `r_inner -> ∞` the weights tend to
-//! 1 and the fields tend to the planar fields. For a smooth field-only
-//! law at nonzero rate, the median breakdown time approaches the planar
-//! result with relative error `O(total thickness / r_inner)` at matched
-//! thickness, material, stress and reference area. The local voltage tends
-//! to the planar field times the sub-slab thickness. The planar stack uses
+//! 1 and the cell fields tend to the planar field magnitudes. An uncoupled
+//! planar stack supplies signed fields. For a smooth field-only law at
+//! positive rate, the median breakdown time approaches the planar result
+//! with relative error `O(total thickness / r_inner)` when the field signs
+//! agree or the law uses only the magnitude, at matched thickness, material,
+//! stress and reference area. The local voltage tends to the planar field
+//! magnitude times the sub-slab thickness. The planar stack uses
 //! the full layer drop, so voltage-dependent rates generally have a
 //! different limit for layers with multiple cells through their thickness
 //! (`docs/design/m8-stacks.md`, section 14).

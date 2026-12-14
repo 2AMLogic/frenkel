@@ -2,10 +2,11 @@
 //! `Stack::with_geometry` reads every cell layer of a shell as a sub-slab of
 //! the shared radial solve, with its local field, its potential drop and the
 //! cylindrical volume measure as a hazard weight
-//! (`Problem::with_cell_weights`); for a field-only law the median time to
-//! breakdown approaches the planar one as `O(d / r_inner)`. Radial samples
-//! are bit-identical across thread counts, and conduction feeds the depth
-//! drives with the built-in field of unequal electrodes.
+//! (`Problem::with_cell_weights`). At positive bias the field-only fixture's
+//! median time to breakdown approaches the planar one as `O(d / r_inner)`.
+//! At negative bias the uncoupled planar and coaxial drives differ in sign.
+//! Radial samples are bit-identical across thread counts, and conduction feeds
+//! the depth drives with the built-in field of unequal electrodes.
 //!
 //! Every input is illustrative (`Source::Assumed`), not material data. The
 //! independent references below are the closed forms of
@@ -268,6 +269,23 @@ fn field_driven_median_approaches_the_planar_result_at_first_order() {
         assert!(error >= 0.1 * x, "x = {x}: {error:e}");
         assert!(error < 0.8 * previous, "x = {x}: {error:e} vs {previous:e}");
         previous = error;
+    }
+}
+
+#[test]
+fn at_negative_bias_the_uncoupled_radial_field_approaches_the_planar_magnitude() {
+    let law = frenkel::integrator_validation::thermochemical();
+    let layers = [layer(1, 4, 4.0)];
+    let planar = stack(&layers, &[&law], -2.0);
+    let planar_drive = planar.drives()[0];
+    let field = planar_drive.field.unwrap();
+    assert!(field < 0.0);
+    let limit = law.rate(&planar_drive.with_field(field.abs()));
+    assert!(limit > law.rate(&planar_drive));
+    let radial = planar.with_geometry(coaxial(1.0)).unwrap();
+    for drive in &radial.cell_drives()[0] {
+        assert!(close(drive.field.unwrap(), field.abs(), 1.0e-8));
+        assert!(close(law.rate(drive), limit, 1.0e-8));
     }
 }
 

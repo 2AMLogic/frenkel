@@ -16,6 +16,7 @@ use frenkel::constants::ELEMENTARY_CHARGE;
 use frenkel::initial_defects::{DefectKind, InitialDefects};
 use frenkel::integrator::{
     run, run_sample_with_events, variate, ConstantStress, IntegratorError, Path, Problem, Stress,
+    StressFailure,
 };
 use frenkel::integrator_validation::{hot_spot, thermochemical, FieldRamp, Rising, Step};
 use frenkel::kinetics::injection_energy::InjectionEnergy;
@@ -75,6 +76,44 @@ fn clearing_weights_restores_the_path_for_the_remaining_options() {
         run(&cleared_mapped, SEED, 0, 32).unwrap(),
         run(&mapped, SEED, 0, 32).unwrap()
     );
+}
+
+#[test]
+fn a_weighted_cell_stops_before_firing_when_the_initial_stress_fails() {
+    struct NoOperatingPoint;
+
+    impl Stress for NoOperatingPoint {
+        fn drive(&self, _time: f64, _defects: u32) -> Drive {
+            Drive::new(400.0).with_field(5.0e8)
+        }
+
+        fn try_drive_at(&self, time: f64, defects: &[u32]) -> Result<Drive, StressFailure> {
+            assert_eq!(time, 0.0);
+            assert!(defects.is_empty());
+            Err(StressFailure::NoOperatingPoint { defects: 0 })
+        }
+
+        fn is_piecewise_constant(&self) -> bool {
+            true
+        }
+
+        fn is_state_dependent(&self) -> bool {
+            true
+        }
+    }
+
+    let law = thermochemical();
+    let plain = Problem::new(lattice(1, 1), NeighbourRule::Face, &law, &NoOperatingPoint).unwrap();
+    let weighted = plain.with_cell_weights(&[2.0]).unwrap();
+    assert_eq!(weighted.path(), Path::PerCellHazards);
+    let (result, events) = run_sample_with_events(&weighted, SEED, 0);
+    assert_eq!(
+        result.stress_failure,
+        Some(StressFailure::NoOperatingPoint { defects: 0 })
+    );
+    assert_eq!(result.defects, 0);
+    assert_eq!(result.t_bd, None);
+    assert!(events.is_empty());
 }
 
 struct InjectionStep {

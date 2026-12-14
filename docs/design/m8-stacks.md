@@ -652,21 +652,27 @@ In the CLI, image-force lowering is available only for planar geometry
 (#753).
 
 **Convergence to planar.** With matched thickness, material, stress and
-reference area, the radial field approaches the planar field with a
-relative correction of `O(d / r_inner)` and the weight approaches 1 at
-the same order, where `d` is the total thickness. For a smooth field-only
-law with positive rates this gives a relative median breakdown-time error
-of `O(d / r_inner)`. Other laws share the planar limit when the drive
-entries they read approach their planar values.
+reference area, the radial cell's field approaches the planar field
+magnitude with a relative correction of `O(d / r_inner)`. The weight
+approaches 1 at the same order, where `d` is the total thickness. For a
+smooth field-only law with positive rates, the relative median breakdown-time
+error is `O(d / r_inner)` when the field signs agree or the law uses only
+the magnitude. In an uncoupled stack at negative voltage, the planar drive
+supplies a negative field and the coaxial drive supplies its local magnitude.
+A sign-sensitive law can therefore give different medians even as curvature
+vanishes. With conduction, both drives use field magnitudes. Other laws
+share the planar limit when the drive entries they read approach their
+planar values.
 
 For a sub-slab in a uniform layer of thickness `d_j`, its drop tends to
-the planar field times the sub-slab thickness. The regular planar
-`Stack` gives every cell the full layer drop. The voltage drives agree for
-one cell through the layer thickness, or in a comparison that uses the same
-sub-slab drop on the planar side. A voltage-sensitive law in a multi-cell
-layer generally approaches a different median under the usual planar
-convention. For example, with 5 V across four equal cells of one layer, the
-radial drive approaches 1.25 V per cell while the regular planar drive is 5 V.
+the planar field magnitude times the sub-slab thickness. The regular planar
+`Stack` gives every cell the full layer drop. With matching voltage signs,
+the limiting voltage drives agree for one cell through the layer thickness
+or in a comparison that uses the same sub-slab drop on the planar side.
+A voltage-sensitive law in a multi-cell layer generally approaches a
+different median under the usual planar convention. For example, with 5 V
+across four equal cells of one layer, the radial drive approaches 1.25 V per
+cell while the regular planar drive is 5 V.
 
 **Checked** (`crates/frenkel/tests/stack_radial.rs`,
 `crates/frenkel/tests/integrator_weights.rs`,

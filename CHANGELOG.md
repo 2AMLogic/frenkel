@@ -55,9 +55,11 @@ All notable changes to this project are recorded here. The format follows
   the built-in field in the depth drives and checks matching geometry,
   radius and layer depths. For a smooth field-only law with positive rates,
   the median breakdown time approaches the planar one with relative error
-  `O(total thickness / r_inner)`. Voltage-dependent laws keep the local
-  sub-slab drop, which differs from the full planar layer drop in multi-cell
-  layers. `frenkel-cli`'s `[stack_mc]` adds the
+  `O(total thickness / r_inner)` when the field signs agree or the law uses
+  only the magnitude. At negative bias the uncoupled planar drive keeps the
+  field sign and the coaxial cells use its magnitude. Voltage-dependent laws
+  keep the local sub-slab drop, which differs from the full planar layer drop
+  in multi-cell layers. `frenkel-cli`'s `[stack_mc]` adds the
   `geometry` and `r_inner` keys of `[stack]` (image force refused with the
   coaxial geometry by key path) and reports `geometry` and `r_inner` in its
   summary. Planar inputs and results are unchanged bit for bit; radial
