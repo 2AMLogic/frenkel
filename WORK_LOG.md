@@ -10,6 +10,8 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ### 2026-12-14
 
+- **PR #764**: feat: drive coaxial stack breakdown from radial sub-slab hazards
+- **Issue #754** (closed): M8: Use radial sub-slab hazards in coaxial stack breakdown Monte Carlo
 - **PR #762**: feat: add radial WKB tunnelling through coaxial dielectric shells
 - **Issue #753** (closed): M4: Integrate direct and Fowler–Nordheim WKB through coaxial shells
 
