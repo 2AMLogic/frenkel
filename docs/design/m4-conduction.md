@@ -989,3 +989,97 @@ Fermi-level supply, as for electrons), poly-gate depletion. The sign
 convention of the hole-side shift is derived here from the band picture and is
 `unverified` against a published hole-barrier table for a metal-oxide-silicon
 stack.
+
+## 18. Coaxial cylindrical shells: the radial tunnelling path (#753)
+
+**What it adds.** A `PotentialProfile` can be built from the shared
+charge-free radial solve of M3 (#752, `fields::CoaxialStackSolution`):
+`PotentialProfile::coaxial`, or `PotentialProfile::with_geometry` with the
+electrode offsets and interface steps of sections 1 and 14, whose built-in
+field is then the same radial solve at `-V_fb`. `StackIv::with_geometry` puts
+the stack I–V of section 4 in that geometry. Planar profiles, inputs and
+results are unchanged bit for bit.
+
+**Profile.** `z` is the radial depth from the inner electrode (at `V`) to the
+grounded outer one, the coordinate of the M3 solve. In shell `j` the
+electrostatic potential is the logarithmic one of #752, so with
+`r_j = r_inner + z_start` and `k_j = ln_1p(d_j / r_j)`
+
+```text
+U(z) = u_start - (u_start - u_end) ln_1p((z - z_start) / r_j) / k_j
+```
+
+and `dU/dz = q E_r(r)` falls as `1/r` in the shell (`local_slope`); the slope
+of a segment is its mean over the radial path. The cathode rule of section 1
+is unchanged: `V > 0` injects from the outer electrode inwards, `V < 0` from
+the inner one. The electrodes are not each other's mirror image, so a
+symmetric layer stack carries different currents at `V` and `-V`, by
+`O(L / r_inner)`, and the mirror shortcut of the stack is not taken.
+
+**Action.** The WKB exponent of section 2.2 is `2 ∫ κ dr` along the physical
+radial distance. With `t = ln(r / r_j)`, `dr = r dt` and `U` affine in `t`,
+so `g = U - E` is linear in `t` as it is linear in `z` for a planar layer:
+
+```text
+∫ sqrt(g) dr = ∫ sqrt(g) r_j e^t dt
+```
+
+which is the planar integral with the smooth weight `r_j e^t`. The
+substitution `σ = sqrt(g)` is made in `t`; on the forbidden stretch of a piece
+
+```text
+∫ sqrt(g) dr = (r_hi k_j / |dU|) ∫ 2 σ² e^{t(σ)} dσ,   t(σ) = t_hi + (hi - σ²) k_j / dU
+```
+
+with `dU = u_start - u_end` and `hi`, `t_hi`, `r_hi` the larger end value of
+`g` with its coordinate and radius. The turning point is exact (a zero of the
+linear `g(t)`), a material interface is a piece boundary with its own mass and
+its own `k_j`, and the integrand is `σ²` times an exponential that varies by
+at most `e^{len_t}` over the stretch. The one Gauss–Legendre rule (section 8)
+is used at the order the channel already has; order 16 agrees with a direct
+integration of the logarithmic barrier to `1e-12` on shells with
+`r_outer / r_inner` from 1.05 to 10, and with order 64 to `1e-13`. The
+trap-assisted channel (section 2.4) takes the same integral from an electrode
+to a trap.
+
+**Reference surface.** A mechanism's current density is referred to the
+injecting shell boundary, the cathode (`PotentialProfile::cathode_radius`). In
+a steady state the current per unit axial length is the same at every radius,
+`I/L = 2 π r J(r)`, so `J(r) = (r_cathode / r) J`. \[textbook\]: charge
+conservation, `div J = 0`, in cylindrical symmetry. The stack multiplies the
+column densities by the lateral area `a0²` of the lattice as in a planar
+stack, so its currents are those through a patch of the cathode surface of
+that area; the current per unit axial length of the whole circumference is
+`2 π r_cathode J`.
+
+**Fowler–Nordheim.** The closed form of section 2.1 takes a uniform field and
+is refused for a coaxial profile. The radial path keeps the WKB picture:
+
+```text
+J = A F_inj² exp(-S),   S = 2 ∫ κ dr at the cathode Fermi level
+```
+
+with `F_inj = |dU/dz| / q` the local field at the injecting shell boundary and
+`A` the prefactor of section 2.1, the supply of the emitting electrode. This
+form is \[re-derived\]: the derivation of section 2.1 with the barrier exponent
+replaced by the exact radial action. No paper on emission from a cylindrical
+surface was read. As `r_inner -> ∞`, `F_inj -> F` and `S -> B / F`, so the
+path tends to the closed form. The regime checks are those of section 2.1.
+
+**Planar limit, measured** (`crates/frenkel/tests/conduction_stack.rs`): each
+radial current density tends to the planar one with a first-order difference
+of either sign, and the geometric mean of the two polarities has no
+first-order term. On one 4 nm shell (3 eV, 0.5 m0, at 1 V) the
+direct-tunnelling density differs by `+3.66e-2` with the inner electrode
+injecting and `-3.53e-2` with the outer one, at `L / r_inner = 0.05`, and the
+difference halves at every doubling of the radius. For Fowler–Nordheim (5 nm,
+3 eV, 6 V) the same points are `+0.43` and `-0.30`: the same order, with the
+exponential sensitivity of section 2.1 to the local field.
+
+**Planar-only options.** Image-force lowering (section 2.2a, the two-plane
+image potential), a semiconductor electrode (section 15, planar MIS
+electrostatics), Poole–Frenkel (section 2.3, one uniform field) and the
+closed-form Fowler–Nordheim coefficients are refused with an explicit error
+(`ConductionError::PlanarOnlyOption`, `StackError::PlanarOnlyOption`) instead
+of being evaluated at a mean field. A local-field Poole–Frenkel form
+integrated over a shell is not decided here.

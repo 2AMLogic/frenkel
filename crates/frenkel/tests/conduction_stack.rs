@@ -10,26 +10,34 @@
 
 mod common;
 
-use common::{lattice, p, profile, rel};
+use common::{lattice, layer, p, profile, rel};
+use frenkel::conduction::fowler_nordheim::{FN_FORMULA, FN_RADIAL_FORMULA};
 use frenkel::conduction::qpc::{
     BranchThreshold, QpcError, QuantumPointContact, SpotBranch, CONDUCTANCE_QUANTUM,
 };
+use frenkel::conduction::semiconductor::{Doping, SemiconductorElectrode, DENSITY_UNIT};
 use frenkel::conduction::stack::{
-    cell_column_defect, Drive, EnergyLoss, IvPoint, SeriesCircuit, Spot, SpotModel, StackError,
-    StackIv, StackState,
+    cell_column_defect, Drive, EnergyLoss, IvPoint, SemiconductorSide, SeriesCircuit, Spot,
+    SpotModel, StackError, StackIv, StackState,
 };
 use frenkel::conduction::{
     ColumnDefect, Conduction, ConductionError, ConductionLayer, DirectTunnelling, DtQuadrature,
-    ElectrodeOffsets, Lowering, PooleFrenkel, PotentialProfile, TrapAssistedTunnelling,
+    ElectrodeOffsets, FowlerNordheim, ImageForce, InterfaceSteps, Lowering, PooleFrenkel,
+    PotentialProfile, TrapAssistedTunnelling,
 };
-use frenkel::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE};
-use frenkel::fields::{solve_stack_uncharged, Layer};
+use frenkel::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE, HBAR};
+use frenkel::fields::{
+    solve_coaxial_stack_uncharged, solve_stack_uncharged, CoaxialStackSolution, Geometry,
+    GeometrySolution, Layer,
+};
 use frenkel::lattice::{Lattice, NeighbourRule};
+use frenkel::numerics::GaussLegendre;
 use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation::{run_sample, DefectOrder};
 use frenkel::rng::run_samples;
 use frenkel::stats::summary::mean_and_standard_error;
 use frenkel::testing::assert_f64_bits_identical_across_threads;
+use std::f64::consts::TAU;
 
 const Q: f64 = ELEMENTARY_CHARGE.value();
 const M0: f64 = ELECTRON_MASS.value();
@@ -1362,4 +1370,789 @@ fn a_step_behind_a_band_edge_above_the_cathode_fermi_level_gets_zero_energy() {
         let zero = s.injection(&clean(), 0.0).unwrap();
         assert_eq!(zero.layer_energy, vec![0.0, 0.0]);
     }
+}
+
+// ---- Coaxial cylindrical shells (#753) ----------------------------------
+// Every value below is illustrative (`Source::Assumed`), not material data.
+
+/// A coaxial geometry of inner radius `r` (m).
+fn coaxial(r: f64) -> Geometry {
+    Geometry::coaxial_cylindrical(p(r, "m"))
+}
+
+/// The shared radial solve of `layers` at bias `v` around radius `r`.
+fn coaxial_solution(layers: &[ConductionLayer], r: f64, v: f64) -> CoaxialStackSolution {
+    let geo: Vec<Layer> = layers.iter().map(ConductionLayer::layer).collect();
+    solve_coaxial_stack_uncharged(&geo, p(r, "m"), v).unwrap()
+}
+
+/// The coaxial profile of `layers` at bias `v` around radius `r`.
+fn radial(layers: &[ConductionLayer], r: f64, v: f64) -> PotentialProfile {
+    PotentialProfile::coaxial(layers, &coaxial_solution(layers, r, v)).unwrap()
+}
+
+/// `2 ∫ κ dx` over the radial depth `[lo, hi]` at `energy`, an independent
+/// numerical integral of the logarithmic barrier: `U` is read through the
+/// shared solve's own shell query, and the integration is composite
+/// Gauss–Legendre of order 8 in the radial offset, on 16 uniform panels or,
+/// where a shell holds a turning point, on panels bisected 60 times toward
+/// it. Nothing here is shared with the profile or the WKB module.
+fn graded_action(
+    layers: &[ConductionLayer],
+    sol: &CoaxialStackSolution,
+    energy: f64,
+    lo: f64,
+    hi: f64,
+) -> f64 {
+    let hbar = HBAR.value();
+    let rule = GaussLegendre::new(8).unwrap();
+    let mut total = 0.0;
+    let mut depth = 0.0;
+    for (j, l) in layers.iter().enumerate() {
+        let d = l.layer().thickness;
+        // The part of `[lo, hi]` in this shell, as offsets from its inner radius.
+        let a = (lo - depth).clamp(0.0, d);
+        let b = (hi - depth).clamp(0.0, d);
+        depth += d;
+        if b <= a {
+            continue;
+        }
+        let g = |x: f64| {
+            l.affinity_offset().value() - Q * sol.potential_in_shell(j, x).unwrap() - energy
+        };
+        let kappa = |x: f64| (2.0 * l.effective_mass().value() * g(x).max(0.0)).sqrt() / hbar;
+        let (ga, gb) = (g(a), g(b));
+        let mut nodes = vec![a];
+        if ga * gb <= 0.0 {
+            // The turning point: `U − E` is monotone in a shell, so bisection
+            // on it finds the radius where it vanishes.
+            let (mut xa, mut xb) = (a, b);
+            for _ in 0..200 {
+                let xm = 0.5 * (xa + xb);
+                if g(xm) * ga > 0.0 {
+                    xa = xm;
+                } else {
+                    xb = xm;
+                }
+            }
+            let x_t = 0.5 * (xa + xb);
+            for far in [a, b] {
+                let step = (x_t - far).signum();
+                let mut width = (x_t - far).abs() / 2.0;
+                let mut x = far;
+                for _ in 0..60 {
+                    x += step * width;
+                    nodes.push(x);
+                    width /= 2.0;
+                }
+            }
+        } else {
+            for i in 1..16 {
+                nodes.push(a + (b - a) * f64::from(i) / 16.0);
+            }
+        }
+        nodes.push(b);
+        nodes.sort_by(f64::total_cmp);
+        total += nodes
+            .windows(2)
+            .map(|w| rule.integrate(kappa, w[0], w[1]))
+            .sum::<f64>();
+    }
+    2.0 * total
+}
+
+#[test]
+fn coaxial_profile_follows_the_shared_radial_solution() {
+    // Two shells with a permittivity, a barrier and a mass jump around an
+    // inner electrode of 20 nm radius.
+    let layers = asymmetric();
+    let r = 20e-9;
+    let geo: Vec<Layer> = layers.iter().map(ConductionLayer::layer).collect();
+    for v in [-1.5, 1.5, 0.0] {
+        let sol = coaxial_solution(&layers, r, v);
+        let profile = PotentialProfile::coaxial(&layers, &sol).unwrap();
+        assert_eq!(profile.geometry(), coaxial(r));
+        assert!(profile.is_coaxial());
+        assert_eq!(profile.thickness(), 4e-9);
+        assert_eq!(profile.boundaries(), [0.0, 2e-9, 4e-9].as_slice());
+        assert!(rel(profile.applied_voltage(), v) <= 1e-15 || v == 0.0);
+
+        // `U(z) = ΔE_j − q φ(r)` with `φ` from the solve's own query.
+        for k in 0..=400 {
+            let z = profile.thickness() * f64::from(k) / 400.0;
+            let j = profile.layer_index(z).unwrap();
+            let want = layers[j].affinity_offset().value() - Q * sol.potential_at_depth(z).unwrap();
+            let got = profile.value(z).unwrap();
+            assert!(
+                (got - want).abs() <= 1e-12 * Q,
+                "v = {v}, z = {z}: {got} vs {want}"
+            );
+        }
+        if v == 0.0 {
+            assert_eq!(profile.cathode_radius(), None);
+            continue;
+        }
+        // The local slope is `q E_r(r)`, falling as 1/r inside a shell; the
+        // slope of a shell is its mean over the radial path.
+        for z in [0.0, 5e-10, 1e-9, 2e-9, 3e-9, 4e-9] {
+            let local = profile.local_slope(z).unwrap();
+            assert!(rel(local, Q * sol.field_at_depth(z).unwrap()) <= 1e-12);
+        }
+        for (j, seg) in profile.segments().iter().enumerate() {
+            let mean = seg.slope() / Q;
+            assert!(
+                (mean - sol.voltage_drop[j] / geo[j].thickness).abs()
+                    <= 1e-12 * (v.abs() / geo[j].thickness).max(1e-300)
+            );
+            let mid = profile.boundaries()[j] + 0.5 * geo[j].thickness;
+            assert!(rel(mean, profile.local_slope(mid).unwrap() / Q) > 1e-4);
+        }
+        // Reference surface: the injecting electrode is the inner one at
+        // `-V` and the outer one at `+V`.
+        let expected = if v < 0.0 { r } else { r + 4e-9 };
+        assert!(rel(profile.cathode_radius().unwrap(), expected) <= 1e-15);
+    }
+
+    // The geometry dispatcher gives the planar constructors bit for bit.
+    let sol = solve_stack_uncharged(&geo, 1.5).unwrap();
+    let planar = PotentialProfile::new(&layers, &sol).unwrap();
+    assert_eq!(planar.geometry(), Geometry::Planar);
+    assert_eq!(planar.cathode_radius(), None);
+    let e = offsets(0.3, -0.2);
+    assert_eq!(
+        PotentialProfile::with_geometry(
+            &layers,
+            &GeometrySolution::Planar(sol.clone()),
+            None,
+            None
+        )
+        .unwrap(),
+        planar
+    );
+    assert_eq!(
+        PotentialProfile::with_geometry(
+            &layers,
+            &GeometrySolution::Planar(sol.clone()),
+            Some(&e),
+            None
+        )
+        .unwrap(),
+        electrode_profile(&layers, 1.5, &e)
+    );
+
+    // A solution of another stack is refused.
+    let other = vec![
+        ConductionLayer::from_ev(
+            Layer::new(2e-9, 3.9),
+            3.0,
+            Source::Assumed,
+            0.5,
+            Source::Assumed,
+        )
+        .unwrap(),
+        ConductionLayer::from_ev(
+            Layer::new(2e-9, 21.0),
+            1.5,
+            Source::Assumed,
+            0.3,
+            Source::Assumed,
+        )
+        .unwrap(),
+    ];
+    let sol = coaxial_solution(&layers, r, 1.5);
+    assert_eq!(
+        PotentialProfile::coaxial(&other, &sol),
+        Err(ConductionError::InconsistentSolution { layer: 1 })
+    );
+    assert_eq!(
+        PotentialProfile::coaxial(&other[..1], &sol),
+        Err(ConductionError::LayerCountMismatch {
+            layers: 1,
+            fields: 2
+        })
+    );
+}
+
+#[test]
+fn radial_wkb_action_matches_an_independent_integral_of_the_logarithmic_barrier() {
+    // Two shells with a permittivity, a barrier and a mass jump around an
+    // inner electrode of 20 nm radius, at both polarities: the inner
+    // electrode injects at `-V` and the outer one at `+V`.
+    let layers = asymmetric();
+    let r = 20e-9;
+    let v = 1.2;
+    for v in [-v, v] {
+        let sol = coaxial_solution(&layers, r, v);
+        let profile = PotentialProfile::coaxial(&layers, &sol).unwrap();
+        let segs = profile.segments();
+        let ends: Vec<f64> = segs.iter().flat_map(|s| [s.u_start, s.u_end]).collect();
+        // The cathode Fermi level on the profile's `U` scale: 0 for `V > 0`
+        // (the electrode at `z = L`) and `q|V|` for `V < 0` (the electrode
+        // at `z = 0`).
+        let cathode_fermi = if v > 0.0 { 0.0 } else { -Q * v };
+        let cases = [
+            (
+                ends.iter().copied().fold(f64::INFINITY, f64::min) - 0.5 * Q,
+                "entirely forbidden path",
+            ),
+            (
+                0.5 * (segs[0].u_start + segs[0].u_end),
+                "turning point inside the first shell",
+            ),
+            (
+                0.5 * (segs[1].u_start + segs[1].u_end),
+                "turning point inside the second shell",
+            ),
+            (cathode_fermi, "cathode Fermi level"),
+        ];
+        for (energy, name) in cases {
+            let got = dt().wkb_exponent(&profile, energy);
+            let want = graded_action(&layers, &sol, energy, 0.0, profile.thickness());
+            assert!(
+                got > 0.0 && rel(got, want) <= 1e-11,
+                "v = {v}, {name}: {got} vs {want}"
+            );
+            // A path cut inside a shell: each part is right on its own and
+            // the two sum to the whole path.
+            let cut = 1e-9;
+            let low = tat().wkb_exponent(&profile, energy, 0.0, cut);
+            let high = tat().wkb_exponent(&profile, energy, cut, profile.thickness());
+            assert!(
+                (low + high - got).abs() <= 1e-12 * got,
+                "v = {v}, {name}: parts {low} + {high}"
+            );
+            assert!(rel(low, graded_action(&layers, &sol, energy, 0.0, cut)) <= 1e-11);
+            assert!(
+                rel(
+                    high,
+                    graded_action(&layers, &sol, energy, cut, profile.thickness())
+                ) <= 1e-11
+            );
+        }
+    }
+}
+
+#[test]
+fn radial_action_and_cathode_depend_on_the_polarity() {
+    // A symmetric single shell is its own mirror image in a planar stack and
+    // is not in a coaxial one: the inner electrode sits where the field is
+    // higher, so the same barrier is thinner when it injects.
+    let layers = single(4);
+    let v = 1.0;
+    let up = profile(&layers, v);
+    let down = profile(&layers, -v);
+    // The cathode Fermi level on the profile's `U` scale: 0 for `V > 0`
+    // (the electrode at `z = L`), `q|V|` for `V < 0` (the electrode at `z = 0`).
+    let e_f = |bias: f64| if bias > 0.0 { 0.0 } else { Q * bias.abs() };
+    let planar_up = dt().wkb_exponent(&up, e_f(v));
+    let planar_down = dt().wkb_exponent(&down, e_f(-v));
+    assert_eq!(planar_up.to_bits(), planar_down.to_bits());
+
+    let r = 20e-9;
+    let outer = radial(&layers, r, v);
+    let inner = radial(&layers, r, -v);
+    assert_eq!(inner.cathode_radius(), Some(r));
+    assert_eq!(outer.cathode_radius(), Some(r + 4e-9));
+    let s_outer = dt().wkb_exponent(&outer, e_f(v));
+    let s_inner = dt().wkb_exponent(&inner, e_f(-v));
+    assert!(
+        s_inner < planar_up && planar_up < s_outer,
+        "{s_inner} < {planar_up} < {s_outer}"
+    );
+    // Each against the independent integral, at the Fermi level of the
+    // electrode that injects.
+    for (sign, pr) in [(-v, &inner), (v, &outer)] {
+        let sol = coaxial_solution(&layers, r, sign);
+        let e = if sign < 0.0 { Q * v } else { 0.0 };
+        let s = dt().wkb_exponent(pr, e);
+        assert!(rel(s, graded_action(&layers, &sol, e, 0.0, pr.thickness())) <= 1e-11);
+    }
+}
+
+#[test]
+fn radial_current_densities_converge_to_planar_at_first_order() {
+    // Two 4 nm shells in the direct-tunnelling regime. Each radial current
+    // density is referred to its own injecting shell boundary (the reference
+    // surface) and the planar one to any plane: that is the consistent
+    // normalization. The difference is `O(L / r_inner)` of either sign and
+    // halves when the radius doubles; the geometric mean of the two
+    // polarities has no first-order term.
+    let fixtures = [
+        (vec![layer(4e-9, 3.0, 0.5)], 1.0, "3 eV, 0.5 m0 at 1 V"),
+        (vec![layer(4e-9, 3.9, 0.4)], 2.0, "3.9 eV, 0.4 m0 at 2 V"),
+    ];
+    for (layers, v, name) in fixtures {
+        let d = 4e-9;
+        let j_planar = dt().current_density(&profile(&layers, v), &[], T).unwrap();
+        let mut previous: Option<(f64, f64, f64)> = None;
+        for k in 0..5 {
+            let r = d * 20.0 * f64::from(1 << k);
+            let inner = radial(&layers, r, -v);
+            let outer = radial(&layers, r, v);
+            assert_eq!(inner.cathode_radius(), Some(r));
+            let j_inner = dt().current_density(&inner, &[], T).unwrap();
+            let j_outer = dt().current_density(&outer, &[], T).unwrap();
+            let (e_inner, e_outer) = (j_inner / j_planar - 1.0, j_outer / j_planar - 1.0);
+            let e_mean = (j_inner * j_outer).sqrt() / j_planar - 1.0;
+            // The current per unit axial length of the whole circumference
+            // through the reference surface, `I/L = 2 π r_cathode J`.
+            let per_length = TAU * inner.cathode_radius().unwrap() * j_inner;
+            assert!(rel(per_length, TAU * r * j_inner) <= 1e-15);
+            // The inner boundary has the higher field and the thinner barrier.
+            assert!(
+                e_inner > 0.0 && e_outer < 0.0,
+                "{name}: {e_inner} {e_outer}"
+            );
+            if let Some((p_inner, p_outer, p_mean)) = previous {
+                // A second-order term of about 2 % at `L / r = 0.05`; a
+                // second-order deviation would not halve but quarter.
+                assert!(
+                    rel(0.5 * p_inner, e_inner) <= 0.05,
+                    "{name}, inner: {p_inner} -> {e_inner}"
+                );
+                assert!(
+                    rel(0.5 * p_outer, e_outer) <= 0.05,
+                    "{name}, outer: {p_outer} -> {e_outer}"
+                );
+                assert!(
+                    e_mean.abs() <= 0.3 * p_mean.abs(),
+                    "{name}, mean: {p_mean} -> {e_mean}"
+                );
+            }
+            assert!(
+                e_mean.abs() < 0.01 * e_inner.abs(),
+                "{name}: {e_mean} vs {e_inner}"
+            );
+            previous = Some((e_inner, e_outer, e_mean));
+        }
+        let (e_inner, _, _) = previous.unwrap();
+        assert!(e_inner < 0.01, "{name}: {e_inner}");
+    }
+}
+
+#[test]
+fn fowler_nordheim_radial_path_uses_the_local_field_and_the_radial_action() {
+    let layers = single(5);
+    let t = 5e-9;
+    let v = 6.0;
+    let r = 20e-9;
+    for v in [-v, v] {
+        let sol = coaxial_solution(&layers, r, v);
+        let profile = PotentialProfile::coaxial(&layers, &sol).unwrap();
+        let c = FowlerNordheim.radial_coefficients(&profile).unwrap();
+        assert_eq!(c.a.source(), Source::Formula(FN_RADIAL_FORMULA));
+        assert!((c.barrier / Q - 3.0).abs() < 1e-12);
+        assert_eq!(c.effective_mass, 0.5 * M0);
+        // The local field at the injecting shell boundary: the inner one for
+        // `-V`, the outer one for `+V`. Neither is the mean field.
+        let at = if v < 0.0 { 0.0 } else { t };
+        assert!(rel(c.field, sol.field_at_depth(at).unwrap().abs()) <= 1e-12);
+        assert!(rel(c.field, sol.voltage_drop[0] / t) > 0.02);
+        // The radial WKB action at the cathode Fermi level.
+        let e_f = if v < 0.0 { -Q * v } else { 0.0 };
+        assert!(rel(c.action, graded_action(&layers, &sol, e_f, 0.0, t)) <= 1e-11);
+        let j = FowlerNordheim.current_density(&profile, &[], T).unwrap();
+        assert!(rel(j, c.a.value() * c.field * c.field * (-c.action).exp()) <= 1e-12);
+        // The closed form does not hold for a coaxial profile.
+        assert!(matches!(
+            FowlerNordheim.coefficients(&profile),
+            Err(ConductionError::PlanarOnlyOption { .. })
+        ));
+    }
+    // The planar single-layer regime of `coefficients` is untouched.
+    let planar = profile(&layers, -v);
+    let closed = FowlerNordheim.coefficients(&planar).unwrap();
+    assert_eq!(closed.a.source(), Source::Formula(FN_FORMULA));
+    let j_closed = FowlerNordheim.current_density(&planar, &[], T).unwrap();
+    assert!(
+        (j_closed
+            - closed.a.value()
+                * closed.field
+                * closed.field
+                * (-closed.b.value() / closed.field).exp())
+        .abs()
+            <= 1e-12 * j_closed
+    );
+
+    // As the radius grows the radial path tends to the closed form, the
+    // action to `B / F`, with a first-order difference of either sign.
+    let mut previous: Option<(f64, f64)> = None;
+    for k in 0..4 {
+        let r = t * 20.0 * f64::from(1 << k);
+        let inner = radial(&layers, r, -v);
+        let outer = radial(&layers, r, v);
+        let (j_inner, j_outer) = (
+            FowlerNordheim.current_density(&inner, &[], T).unwrap(),
+            FowlerNordheim.current_density(&outer, &[], T).unwrap(),
+        );
+        assert!(
+            j_inner > j_closed && j_closed > j_outer,
+            "{j_inner} {j_closed} {j_outer}"
+        );
+        let (e_inner, e_outer) = (j_inner / j_closed - 1.0, j_outer / j_closed - 1.0);
+        let (c_inner, c_outer) = (
+            FowlerNordheim.radial_coefficients(&inner).unwrap(),
+            FowlerNordheim.radial_coefficients(&outer).unwrap(),
+        );
+        assert!(c_inner.field > closed.field && closed.field > c_outer.field);
+        let planar_action = closed.b.value() / closed.field;
+        assert!(c_inner.action < planar_action && planar_action < c_outer.action);
+        if let Some((p_inner, p_outer)) = previous {
+            // Fowler–Nordheim is exponentially sensitive to the local field, so
+            // the second-order term is still a few percent at `L / r = 0.05`.
+            assert!(
+                rel(0.5 * p_inner, e_inner) <= 0.15,
+                "inner: {p_inner} -> {e_inner}"
+            );
+            assert!(
+                rel(0.5 * p_outer, e_outer) <= 0.15,
+                "outer: {p_outer} -> {e_outer}"
+            );
+        }
+        previous = Some((e_inner, e_outer));
+    }
+
+    // Regime checks of the closed form carry over.
+    let multi = radial(&asymmetric(), r, -v);
+    assert!(matches!(
+        FowlerNordheim.current_density(&multi, &[], T),
+        Err(ConductionError::OutsideRegime { .. })
+    ));
+    let trapezoid = radial(&layers, r, -2.0);
+    assert!(matches!(
+        FowlerNordheim.current_density(&trapezoid, &[], T),
+        Err(ConductionError::OutsideRegime { .. })
+    ));
+    assert_eq!(
+        FowlerNordheim.current_density(&radial(&layers, r, 0.0), &[], T),
+        Ok(0.0)
+    );
+    assert!(matches!(
+        FowlerNordheim.radial_coefficients(&planar),
+        Err(ConductionError::OutsideRegime { .. })
+    ));
+}
+
+#[test]
+fn stack_carries_direct_and_fowler_nordheim_current_in_coaxial_geometry() {
+    let layers = single(5);
+    let lat = lattice(3, 5);
+    let r = 20e-9;
+    let (nx, ny, _) = lat.dims();
+    let area = A0 * A0 * f64::from(nx * ny);
+    let fresh = none(&[]);
+    let build = |mechanisms: Vec<Box<dyn Conduction>>| {
+        StackIv::new(layers.clone(), lat, mechanisms, T, circuit(0.0, 0.0))
+            .unwrap()
+            .with_geometry(coaxial(r))
+    };
+    // The signed-voltage stack entry point: the current of the intact
+    // columns is the lattice area times the column density referred to the
+    // cathode surface, with the sign of the stack voltage.
+    let stack = build(vec![Box::new(dt())]);
+    assert_eq!(stack.geometry(), coaxial(r));
+    assert_eq!(
+        stack.solve(&fresh, Drive::Voltage(0.0)).unwrap().i_total,
+        0.0
+    );
+    for v in [-1.0, 1.0] {
+        let point = stack.solve(&fresh, Drive::Voltage(v)).unwrap();
+        let profile = radial(&layers, r, v);
+        let j = dt().current_density(&profile, &[], T).unwrap();
+        // The magnitude is the lattice area times the column density; the
+        // sign is the stack voltage's.
+        assert!(
+            rel(point.i_columns.abs(), area * j) <= 1e-12,
+            "v = {v}: {} vs {}",
+            point.i_columns,
+            area * j
+        );
+        assert_eq!(point.i_columns.signum(), v.signum());
+        assert_eq!(point.i_total, point.i_columns);
+        // `I/L = 2π r_cathode J`: the current per unit axial length of the
+        // whole circumference through the reference surface.
+        let per_length = TAU * profile.cathode_radius().unwrap() * j;
+        assert!(
+            (per_length - TAU * profile.cathode_radius().unwrap() / area * point.i_columns.abs())
+                .abs()
+                <= 1e-12 * per_length
+        );
+        let inj = stack.injection(&fresh, v).unwrap();
+        assert_eq!(inj.cathode_at_far_end, v > 0.0);
+        assert!(rel(inj.current_density, j) <= 1e-12);
+        assert!(rel(inj.flux, j / Q) <= 1e-12);
+        // The shell's field is reported as its mean over the radial path.
+        let sol = coaxial_solution(&layers, r, v);
+        assert!(rel(inj.layer_field[0], sol.voltage_drop[0] / 5e-9) <= 1e-12);
+    }
+    // The mirror shortcut is not taken: the inner electrode injects at `-V`
+    // with the thinner barrier, so a symmetric layer is not symmetric here.
+    let up = stack.solve(&fresh, Drive::Voltage(1.0)).unwrap().i_total;
+    let down = stack.solve(&fresh, Drive::Voltage(-1.0)).unwrap().i_total;
+    assert!(down.abs() > up && up > 0.0, "{down} vs {up}");
+
+    // Fowler–Nordheim as a mechanism, in its triangular regime.
+    let stack = build(vec![Box::new(FowlerNordheim)]);
+    for v in [-6.0, 6.0] {
+        let point = stack.solve(&fresh, Drive::Voltage(v)).unwrap();
+        let profile = radial(&layers, r, v);
+        let j = FowlerNordheim.current_density(&profile, &[], T).unwrap();
+        assert!(rel(point.i_columns.abs(), area * j) <= 1e-12);
+        assert_eq!(point.i_columns.signum(), v.signum());
+    }
+    // Below the triangular regime the mechanism refuses through the stack.
+    assert!(matches!(
+        stack.solve(&fresh, Drive::Voltage(-2.0)),
+        Err(StackError::Conduction(
+            ConductionError::OutsideRegime { .. }
+        ))
+    ));
+
+    // Planar is the default, and saying so changes nothing bit for bit.
+    let planar_stack =
+        || StackIv::new(layers.clone(), lat, dt_only(), T, circuit(0.0, 0.0)).unwrap();
+    let planar = planar_stack();
+    assert_eq!(planar.geometry(), Geometry::Planar);
+    let explicit = planar_stack().with_geometry(Geometry::Planar);
+    for v in [-1.0, 0.5, 2.0] {
+        let a = planar.solve(&fresh, Drive::Voltage(v)).unwrap();
+        let b = explicit.solve(&fresh, Drive::Voltage(v)).unwrap();
+        assert_eq!(a, b);
+    }
+    // With defects the defective columns are read in the same geometry.
+    let stack = build(vec![Box::new(dt()), Box::new(tat_deep())]);
+    let defect_state = StackState {
+        defects: &[0, 4, 8],
+        spot: None,
+    };
+    let stressed = stack
+        .solve(&defect_state, Drive::Voltage(1.0))
+        .unwrap()
+        .i_total;
+    let intact = stack.solve(&fresh, Drive::Voltage(1.0)).unwrap().i_total;
+    assert!(stressed > intact);
+}
+
+#[test]
+fn planar_only_options_are_refused_with_coaxial_geometry() {
+    let layers = single(5);
+    let lat = lattice(3, 5);
+    let fresh = none(&[]);
+    let build = |mechanisms: Vec<Box<dyn Conduction>>| {
+        StackIv::new(layers.clone(), lat, mechanisms, T, circuit(0.0, 0.0))
+            .unwrap()
+            .with_geometry(coaxial(20e-9))
+    };
+    // Image-force lowering: the planar two-electrode image potential.
+    let model = ImageForce::new(2.5).unwrap();
+    let stack = build(dt_only()).with_image_force(model, 8);
+    let image = Err(StackError::PlanarOnlyOption {
+        option: "image-force lowering (StackIv::with_image_force)",
+    });
+    assert_eq!(
+        stack.solve(&fresh, Drive::Voltage(1.0)).map(|p| p.i_total),
+        image
+    );
+    assert_eq!(stack.at_stack_voltage(&fresh, 0.0).map(|p| p.v_c), image);
+    assert!(matches!(
+        stack.injection(&fresh, 1.0),
+        Err(StackError::PlanarOnlyOption { .. })
+    ));
+    assert!(matches!(
+        stack.mechanism_windows(1.0, &[1]),
+        Err(StackError::PlanarOnlyOption { .. })
+    ));
+    assert!(matches!(
+        stack.injection_by_group(&fresh, -1.0, &[1]),
+        Err(StackError::PlanarOnlyOption { .. })
+    ));
+    // A semiconductor electrode: planar MIS electrostatics. Illustrative
+    // silicon-like values, as in the unit tests of the stack.
+    let si = SemiconductorElectrode::new(
+        p(1.12 * Q, "J"),
+        p(4.05 * Q, "J"),
+        Doping::P,
+        p(1e21, DENSITY_UNIT),
+        p(11.7, "1"),
+        p(1.0e16, DENSITY_UNIT),
+    )
+    .unwrap();
+    let gate = p(si.work_function(T), "J");
+    let stack = build(dt_only())
+        .with_semiconductor(si, SemiconductorSide::AtFarEnd, gate, gate)
+        .unwrap();
+    assert!(matches!(
+        stack.solve(&fresh, Drive::Voltage(1.0)),
+        Err(StackError::PlanarOnlyOption {
+            option: "semiconductor electrode (StackIv::with_semiconductor)"
+        })
+    ));
+    // Poole–Frenkel: one uniform field per layer.
+    let stack = build(vec![Box::new(pf())]);
+    assert!(matches!(
+        stack.solve(&fresh, Drive::Voltage(1.0)),
+        Err(StackError::Conduction(
+            ConductionError::PlanarOnlyOption { .. }
+        ))
+    ));
+    // The same options on the profile itself.
+    let profile = radial(&layers, 20e-9, 1.0);
+    assert!(matches!(
+        profile.with_image_force(&model, 8),
+        Err(ConductionError::PlanarOnlyOption { .. })
+    ));
+    assert!(matches!(
+        model.barrier_heights(&profile),
+        Err(ConductionError::PlanarOnlyOption { .. })
+    ));
+    // Nothing planar-only: electrode offsets and interface steps take the
+    // built-in field from the same radial solve.
+    let two = asymmetric();
+    let steps = InterfaceSteps::from_ev(&[(0.2, Source::Assumed)]).unwrap();
+    let sol = solve_coaxial_stack_uncharged(&[two[0].layer(), two[1].layer()], p(20e-9, "m"), 1.0)
+        .unwrap();
+    let boxed = GeometrySolution::CoaxialCylindrical(Box::new(sol));
+    assert!(
+        PotentialProfile::with_geometry(&two, &boxed, Some(&offsets(0.3, -0.2)), Some(&steps))
+            .is_ok()
+    );
+    assert_eq!(
+        PotentialProfile::with_geometry(
+            &two,
+            &boxed,
+            None,
+            Some(&InterfaceSteps::from_ev(&[]).unwrap())
+        ),
+        Err(ConductionError::InterfaceStepCount {
+            interfaces: 1,
+            steps: 0
+        })
+    );
+    let message = StackError::PlanarOnlyOption {
+        option: "image-force lowering (StackIv::with_image_force)",
+    }
+    .to_string();
+    assert!(
+        message.contains("planar") && message.contains("coaxial"),
+        "{message}"
+    );
+}
+
+#[test]
+fn coaxial_profile_takes_electrode_offsets_and_the_hole_channel() {
+    // Unequal electrodes add the built-in field of a second radial solve, so
+    // the shell barriers at the two electrodes are the documented ones.
+    let layers = asymmetric();
+    let (r, v) = (20e-9, -1.5);
+    let e = offsets(0.3, -0.2);
+    let sol = coaxial_solution(&layers, r, v);
+    let plain = PotentialProfile::coaxial(&layers, &sol).unwrap();
+    let boxed = GeometrySolution::CoaxialCylindrical(Box::new(sol.clone()));
+    assert_eq!(
+        PotentialProfile::with_geometry(&layers, &boxed, Some(&offsets(0.0, 0.0)), None).unwrap(),
+        plain
+    );
+    let with = PotentialProfile::with_geometry(&layers, &boxed, Some(&e), None).unwrap();
+    let segs = with.segments();
+    assert!(
+        rel(
+            segs[0].u_start + Q * v,
+            layers[0].affinity_offset().value() + 0.3 * Q
+        ) <= 1e-12
+    );
+    assert!(rel(segs[1].u_end, layers[1].affinity_offset().value() - 0.2 * Q) <= 1e-12);
+    // The interior follows the one radial solve at `V − V_fb`.
+    let geo: Vec<Layer> = layers.iter().map(ConductionLayer::layer).collect();
+    let total = solve_coaxial_stack_uncharged(&geo, p(r, "m"), v - 0.5).unwrap();
+    for k in 0..=200 {
+        let z = with.thickness() * f64::from(k) / 200.0;
+        let j = with.layer_index(z).unwrap();
+        let want = layers[j].affinity_offset().value()
+            - 0.2 * Q
+            - Q * total.potential_at_depth(z).unwrap();
+        assert!((with.value(z).unwrap() - want).abs() <= 1e-12 * Q);
+    }
+    assert!(rel(with.applied_voltage(), v) <= 1e-15);
+
+    // The hole channel of the stack is built in the same geometry: with
+    // valence inputs equal to the conduction ones, the hole current at `-V`
+    // is the electron current at `+V` (the hole problem is the electron
+    // problem under the reversed voltage), and it is not the electron
+    // current at the same voltage.
+    let film = ConductionLayer::from_ev(
+        Layer::new(4e-9, 3.9),
+        3.0,
+        Source::Assumed,
+        0.5,
+        Source::Assumed,
+    )
+    .unwrap()
+    .with_valence_band_ev(3.0, Source::Assumed, 0.5, Source::Assumed)
+    .unwrap();
+    let stack = StackIv::new(vec![film], lattice(2, 4), Vec::new(), T, circuit(0.0, 0.0))
+        .unwrap()
+        .with_holes(dt())
+        .with_geometry(coaxial(r));
+    let j_hole_down = stack.hole_current_density(-1.0).unwrap();
+    let j_hole_up = stack.hole_current_density(1.0).unwrap();
+    let film = [film];
+    let j_electron_up = dt()
+        .current_density(&radial(&film, r, 1.0), &[], T)
+        .unwrap();
+    let j_electron_down = dt()
+        .current_density(&radial(&film, r, -1.0), &[], T)
+        .unwrap();
+    assert!(rel(j_hole_down, -j_electron_up) <= 1e-12);
+    assert!(rel(j_hole_up, j_electron_down) <= 1e-12);
+    assert!(rel(j_hole_down.abs(), j_electron_down) > 1e-4);
+    let inj = stack.injection(&none(&[]), -1.0).unwrap();
+    assert!(rel(inj.hole_flux, j_electron_up / Q) <= 1e-12);
+    assert_eq!(stack.hole_current_density(0.0), Ok(0.0));
+}
+
+#[test]
+fn coaxial_outputs_are_bit_identical_across_threads() {
+    // A stack with defective columns in both tunnelling channels, and the
+    // radial densities and actions on their own.
+    let layers = single(3);
+    let stack = StackIv::new(
+        layers.clone(),
+        lattice(4, 3),
+        vec![Box::new(dt_coarse()), Box::new(tat_deep())],
+        T,
+        circuit(0.0, 0.0),
+    )
+    .unwrap()
+    .with_geometry(coaxial(10e-9));
+    let state = StackState {
+        defects: &[0, 5, 9, 11],
+        spot: None,
+    };
+    let out = assert_f64_bits_identical_across_threads(|| {
+        let mut v: Vec<f64> = [-1.0, -0.5, 0.5, 1.0, 2.0]
+            .iter()
+            .map(|&x| stack.solve(&state, Drive::Voltage(x)).unwrap().i_total)
+            .collect();
+        let injection = stack.injection_by_group(&state, 1.0, &[1]).unwrap();
+        v.extend([injection.flux, injection.field[0]]);
+        for bias in [-1.0, 1.0] {
+            let profile = radial(&layers, 10e-9, bias);
+            let e_f = if bias > 0.0 { 0.0 } else { Q * bias.abs() };
+            v.push(dt().wkb_exponent(&profile, e_f));
+            v.push(dt().current_density(&profile, &[], T).unwrap());
+        }
+        let film = single(5);
+        for bias in [-6.0, 6.0] {
+            let profile = radial(&film, 10e-9, bias);
+            let c = FowlerNordheim.radial_coefficients(&profile).unwrap();
+            v.extend([
+                c.field,
+                c.action,
+                FowlerNordheim.current_density(&profile, &[], T).unwrap(),
+            ]);
+        }
+        v
+    });
+    assert_eq!(out.len(), 17);
+    assert!(out.iter().all(|x| x.is_finite() && *x != 0.0), "{out:?}");
 }

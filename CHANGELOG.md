@@ -21,6 +21,22 @@ All notable changes to this project are recorded here. The format follows
   `"coaxial_cylindrical"`) and `r_inner` (m, finite and positive), rejects
   nonzero `sheet_charge` in cylindrical geometry and leaves planar inputs and
   JSON output unchanged when `geometry` is omitted.
+- Radial direct and Fowler–Nordheim tunnelling through coaxial dielectric
+  shells (#753, M4). `PotentialProfile::coaxial` and
+  `PotentialProfile::with_geometry` build the conduction profile from the
+  shared charge-free radial solve (#752), with `U` affine in `ln r` inside each
+  shell, and `StackIv::with_geometry` selects the geometry of the stack I–V
+  under a signed voltage. The shared WKB integral evaluates the action `2 ∫ κ dr`
+  along the radial distance with exact turning points and per-shell masses,
+  and converges to the planar action at `O(L / r_inner)`. Fowler–Nordheim
+  gains a radial path, `A F_inj^2 exp(-S)` with the local field at the
+  injecting shell boundary (`FnRadialCoefficients`). The current density is
+  referred to the injecting shell boundary (`2 π r J = I/L`;
+  `PotentialProfile::cathode_radius`). Image-force lowering, a semiconductor
+  electrode, Poole–Frenkel and the closed-form Fowler–Nordheim coefficients
+  are planar only and refuse a coaxial stack with an explicit
+  `PlanarOnlyOption` error. Planar inputs and results are unchanged bit for
+  bit; radial outputs are bit-identical across 1, 2 and 8 threads.
 - One-way coupling of capacitive-discharge transient Joule power into the
   spatially resolved multi-material heat solver (#751, M5/M7):
   `thermal::field::ThermalTransient` maps channel powers or RK4 interval
