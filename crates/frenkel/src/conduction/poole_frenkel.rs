@@ -28,6 +28,11 @@
 //!   emission in one layer of a stack, and how it combines with the other
 //!   layers in series, is not decided here (the combined I–V is #18), so a
 //!   multilayer profile returns [`ConductionError::OutsideRegime`].
+//! - **Planar only (issue #753).** The formula takes one uniform field, `F`
+//!   for the whole layer. In a coaxial shell the field falls as `1 / r` and
+//!   a local-field form integrated over the shell is not decided here, so a
+//!   coaxial profile returns [`ConductionError::PlanarOnlyOption`] rather
+//!   than a value at the mean field.
 //! - **Lowering below the trap depth.** The formula is for a barrier lowered
 //!   but not removed. When `s β sqrt(F) >= φ_T` the barrier is gone and this
 //!   returns [`ConductionError::OutsideRegime`].
@@ -201,6 +206,11 @@ impl Conduction for PooleFrenkel {
             return Err(ConductionError::OutsideRegime {
                 mechanism: NAME,
                 reason: "single-layer profile required",
+            });
+        }
+        if profile.is_coaxial() {
+            return Err(ConductionError::PlanarOnlyOption {
+                option: "Poole-Frenkel (one uniform field per layer)",
             });
         }
         let field = segs[0].slope().abs() / constants::ELEMENTARY_CHARGE.value();

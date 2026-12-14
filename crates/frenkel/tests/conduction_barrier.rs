@@ -100,7 +100,7 @@ fn zero_bias_barrier_maximum_is_analytic() {
     let m = ImageForce::new(eps).unwrap();
     let p = profile(&[layer(t, phi, 0.5)], 0.0);
     let want = phi * Q - 4.6 * m.lambda(t);
-    let h = m.barrier_heights(&p);
+    let h = m.barrier_heights(&p).unwrap();
     assert!(rel_err_ref(h.from_zl, want) < 1e-9 && rel_err_ref(h.from_z0, want) < 1e-9);
     // Without lowering it is the offset.
     let h0 = p.barrier_heights();
@@ -141,7 +141,7 @@ fn barrier_height_against_bias_matches_a_scan_in_both_polarities() {
     let mut prev = f64::INFINITY;
     for v in [0.0, 0.5, 1.0, 2.0, 3.0] {
         let p = profile(&[layer(15e-9, 3.0, 0.5)], v);
-        let h = m.barrier_heights(&p);
+        let h = m.barrier_heights(&p).unwrap();
         println!("{v:4.1}  {:.4}", h.from_zl / Q);
         assert!(rel_err_ref(h.from_zl, scan_max(&p, &m)) < 1e-6, "V = {v}");
         // The barrier seen from z = L falls as the bias rises.
@@ -152,7 +152,7 @@ fn barrier_height_against_bias_matches_a_scan_in_both_polarities() {
         // Field reversal: the mirrored bias gives the same maximum of U and
         // a Fermi-level swap.
         let pn = profile(&[layer(15e-9, 3.0, 0.5)], -v);
-        let hn = m.barrier_heights(&pn);
+        let hn = m.barrier_heights(&pn).unwrap();
         assert!(
             rel_err_ref(hn.from_z0, h.from_zl) < 1e-6 || v == 0.0,
             "V = {v}"
@@ -166,7 +166,7 @@ fn thin_layer_barrier_collapses_to_the_fermi_level_not_below() {
     let m = ImageForce::new(2.5).unwrap();
     let p = profile(&[layer(0.4e-9, 1.0, 0.5)], 0.0);
     assert!(4.6 * m.lambda(0.4e-9) > Q);
-    let h = m.barrier_heights(&p);
+    let h = m.barrier_heights(&p).unwrap();
     assert!(h.from_zl >= 0.0 && h.from_zl < Q, "{}", h.from_zl / Q);
     let lp = p.with_image_force(&m, 100).unwrap();
     for g in lp.segments() {
@@ -639,7 +639,7 @@ fn brewer_fig3_fall_with_bias_is_read_and_compared() {
         let m = ImageForce::new(eps).unwrap();
         let at = |v: f64| {
             let p = profile(&[layer(15e-9, 3.0, 0.5)], v - 0.7);
-            m.barrier_heights(&p).from_zl / Q
+            m.barrier_heights(&p).unwrap().from_zl / Q
         };
         at(0.8) - at(v)
     };

@@ -205,7 +205,9 @@ use crate::conduction::{
     SupplyContacts,
 };
 use crate::constants::{ELEMENTARY_CHARGE, VACUUM_PERMITTIVITY};
-use crate::fields::{solve_stack_uncharged, FieldError, Layer};
+use crate::fields::{
+    solve_stack_uncharged_with_geometry, FieldError, Geometry, GeometrySolution, Layer,
+};
 use crate::lattice::{Lattice, INTEGER_TOLERANCE};
 use crate::numerics::{bisect_rel, RootError};
 use crate::parameter::{unit, Parameter, UnitMismatch};
@@ -331,6 +333,13 @@ pub enum StackError {
     Semiconductor(SemiconductorError),
     /// The stack field solve refused, unchanged.
     Field(FieldError),
+    /// A planar-only option of the stack was selected together with a
+    /// coaxial cylindrical geometry ([`StackIv::with_geometry`]); `option`
+    /// names it. Reported when the stack is evaluated.
+    PlanarOnlyOption {
+        /// The option that was selected.
+        option: &'static str,
+    },
     /// The root finder failed for a reason other than a stored model error.
     Root(RootError),
 }
@@ -390,6 +399,10 @@ impl fmt::Display for StackError {
             Self::Conduction(e) => write!(f, "conduction: {e}"),
             Self::Qpc(e) => write!(f, "spot: {e}"),
             Self::Field(e) => write!(f, "field solve: {e}"),
+            Self::PlanarOnlyOption { option } => write!(
+                f,
+                "{option} is defined for planar stacks only, not for a coaxial cylindrical one"
+            ),
             Self::Semiconductor(e) => write!(f, "semiconductor electrode: {e}"),
             Self::Root(e) => write!(f, "root finder: {e}"),
         }
@@ -620,6 +633,9 @@ struct Prepared {
 pub struct StackIv {
     layers: Vec<ConductionLayer>,
     geometry: Vec<Layer>,
+    /// The coordinate geometry of the stack ([`StackIv::with_geometry`]):
+    /// planar by default, or coaxial cylindrical shells.
+    symmetry: Geometry,
     lattice: Lattice,
     mechanisms: Vec<Box<dyn Conduction>>,
     temperature: f64,
@@ -708,6 +724,7 @@ impl StackIv {
         Ok(Self {
             layers,
             geometry,
+            symmetry: Geometry::Planar,
             lattice,
             mechanisms,
             temperature,
@@ -739,6 +756,53 @@ impl StackIv {
         }
     }
 
+    /// The same stack in a coaxial cylindrical geometry
+    /// ([`Geometry::CoaxialCylindrical`], issue #753): the layers become
+    /// concentric shells, inner to outer, around the inner electrode at the
+    /// stack voltage `v_c`, and the profile of every column is the shared
+    /// radial solution of [`crate::fields`] (issue #752). Without this call
+    /// the stack is planar and every result is unchanged.
+    ///
+    /// The direct-tunnelling and trap-assisted channels then integrate the
+    /// radial WKB action along the radial distance, and Fowler–Nordheim, as a
+    /// mechanism, takes its radial path (see [`super::fowler_nordheim`]).
+    /// **Reference surface of the current density:** a mechanism's `J` is
+    /// referred to the injecting shell boundary, the cathode (`v_c < 0`: the
+    /// inner electrode, `r_inner`; `v_c > 0`: the outer one, `r_outer`). The
+    /// columns are summed with the lateral area `a0²` of the lattice as in a
+    /// planar stack, so [`IvPoint::i_columns`] is the current through a
+    /// patch of the cathode surface of the lattice's area; the current per
+    /// unit axial length of the whole circumference is `2π r_cathode J`,
+    /// with `J` the column density and `r_cathode` the
+    /// [`PotentialProfile::cathode_radius`] of the stack's profile.
+    ///
+    /// The two electrodes are not each other's mirror image, so a symmetric
+    /// layer stack gives different currents at `v_c` and `−v_c`, by
+    /// `O(L / r_inner)`; the mirror shortcut of [`Self::injection_by_group`]
+    /// is not taken.
+    ///
+    /// **Planar-only options are refused when the stack is evaluated**, with
+    /// [`StackError::PlanarOnlyOption`]: image-force lowering
+    /// ([`Self::with_image_force`]), whose image potential is the planar
+    /// two-electrode form, and a semiconductor electrode
+    /// ([`Self::with_semiconductor`]), whose electrostatics is planar. The
+    /// Poole–Frenkel mechanism refuses a coaxial profile through
+    /// [`StackError::Conduction`].
+    #[must_use]
+    pub fn with_geometry(self, geometry: Geometry) -> Self {
+        Self {
+            symmetry: geometry,
+            ..self
+        }
+    }
+
+    /// The coordinate geometry of the stack: [`Geometry::Planar`] unless
+    /// [`Self::with_geometry`] was called.
+    #[must_use]
+    pub fn geometry(&self) -> Geometry {
+        self.symmetry
+    }
+
     /// The same stack with the spot's conduction laws set.
     #[must_use]
     pub fn with_spot_model(self, spot_model: SpotModel) -> Self {
@@ -765,6 +829,9 @@ impl StackIv {
     /// ([`PotentialProfile::with_image_force`]). The fields and the delivered
     /// energies of [`Self::injection`] are read from the profile without the
     /// lowering. Without this call results are unchanged.
+    ///
+    /// Planar only: with a coaxial geometry ([`Self::with_geometry`]) every
+    /// evaluation returns [`StackError::PlanarOnlyOption`] (issue #753).
     #[must_use]
     pub fn with_image_force(self, model: ImageForce, pieces: usize) -> Self {
         Self {
@@ -814,6 +881,9 @@ impl StackIv {
     /// # Errors
     ///
     /// [`StackError::Conduction`] for a wrong unit label of a work function.
+    /// With a coaxial geometry ([`Self::with_geometry`]) the electrode is
+    /// planar only, and every evaluation returns [`StackError::PlanarOnlyOption`]
+    /// (issue #753).
     pub fn with_semiconductor(
         self,
         electrode: SemiconductorElectrode,
@@ -964,6 +1034,7 @@ impl StackIv {
 
     /// Checks `state` and arranges its defects by column.
     fn prepare(&self, state: &StackState<'_>) -> Result<Prepared, StackError> {
+        self.check_symmetry_options()?;
         let (nx, ny, _) = self.lattice.dims();
         let column_of = |(ix, iy): (u32, u32)| u64::from(ix) + u64::from(nx) * u64::from(iy);
 
@@ -1004,16 +1075,59 @@ impl StackIv {
         })
     }
 
-    /// The potential profile of the stack at stack voltage `v_c`.
+    /// The potential profile of the stack at stack voltage `v_c`, in the
+    /// geometry of the stack ([`Self::with_geometry`]).
     fn profile(&self, v_c: f64) -> Result<PotentialProfile, StackError> {
-        let sol = solve_stack_uncharged(&self.geometry, self.profile_voltage(v_c)?)?;
-        Ok(match (&self.electrodes, &self.interface_steps) {
-            (e, Some(st)) => {
-                PotentialProfile::with_interface_steps(&self.layers, &sol, e.as_ref(), st)?
-            }
-            (Some(e), None) => PotentialProfile::with_electrodes(&self.layers, &sol, e)?,
-            (None, None) => PotentialProfile::new(&self.layers, &sol)?,
-        })
+        let sol = self.solve_fields(self.profile_voltage(v_c)?)?;
+        Self::profile_over(
+            &self.layers,
+            &sol,
+            self.electrodes.as_ref(),
+            self.interface_steps.as_ref(),
+        )
+    }
+
+    /// The uncharged stack solve at `voltage`, in the geometry of the stack.
+    fn solve_fields(&self, voltage: f64) -> Result<GeometrySolution, StackError> {
+        Ok(solve_stack_uncharged_with_geometry(
+            &self.geometry,
+            self.symmetry,
+            voltage,
+        )?)
+    }
+
+    /// The profile of conduction layers `layers` over the stack solve `sol`
+    /// (in the geometry it was solved in), with the electrode offsets and the
+    /// interface steps.
+    fn profile_over(
+        layers: &[ConductionLayer],
+        sol: &GeometrySolution,
+        electrodes: Option<&ElectrodeOffsets>,
+        steps: Option<&InterfaceSteps>,
+    ) -> Result<PotentialProfile, StackError> {
+        Ok(PotentialProfile::with_geometry(
+            layers, sol, electrodes, steps,
+        )?)
+    }
+
+    /// [`StackError::PlanarOnlyOption`] for a planar-only option of a coaxial
+    /// cylindrical stack ([`Self::with_geometry`]); nothing to check for a
+    /// planar stack, whose options are all defined.
+    fn check_symmetry_options(&self) -> Result<(), StackError> {
+        if self.symmetry == Geometry::Planar {
+            return Ok(());
+        }
+        if self.image_force.is_some() {
+            return Err(StackError::PlanarOnlyOption {
+                option: "image-force lowering (StackIv::with_image_force)",
+            });
+        }
+        if self.semiconductor.is_some() {
+            return Err(StackError::PlanarOnlyOption {
+                option: "semiconductor electrode (StackIv::with_semiconductor)",
+            });
+        }
+        Ok(())
     }
 
     /// The profile the conduction mechanisms integrate over: [`Self::profile`]
@@ -1036,6 +1150,7 @@ impl StackIv {
         &self,
         v_c: f64,
     ) -> Result<(PotentialProfile, SupplyContacts), StackError> {
+        self.check_symmetry_options()?;
         let profile = self.current_profile(v_c)?;
         let contacts = match Cathode::of(&profile) {
             Some(c) => self

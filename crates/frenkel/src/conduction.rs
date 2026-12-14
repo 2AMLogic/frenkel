@@ -16,6 +16,12 @@
 //! - [`Conduction`]: the calling convention of a mechanism, current density
 //!   from `(profile, defects, temperature)`.
 //!
+//! In a coaxial cylindrical stack (issue #753) the same
+//! [`PotentialProfile`] carries shells instead of layers and `U` is
+//! logarithmic in each ([`PotentialProfile::coaxial`]); the mechanisms
+//! integrate the radial WKB action through the shared `wkb` module, so no
+//! entry point of the [`Conduction`] trait changes.
+//!
 //! The pre-breakdown mechanisms of design note sections 2.1 to 2.3 (#14) are
 //! submodules: [`fowler_nordheim`], [`direct_tunnelling`] and
 //! [`poole_frenkel`]. Trap-assisted tunnelling (section 2.4, #15) is
@@ -122,7 +128,7 @@ mod profile;
 pub mod semiconductor;
 
 pub use direct_tunnelling::{DirectTunnelling, DtQuadrature, DtWindow, SupplyContacts};
-pub use fowler_nordheim::{FnCoefficients, FowlerNordheim};
+pub use fowler_nordheim::{FnCoefficients, FnRadialCoefficients, FowlerNordheim};
 pub use graded::{GradedLayer, Grading};
 pub use image_force::{BarrierHeights, ImageForce};
 pub use poole_frenkel::{Lowering, PooleFrenkel};
@@ -165,10 +171,13 @@ pub enum ConductionError {
         /// The rejected thickness, in m.
         thickness: f64,
     },
-    /// The [`crate::fields::StackSolution`] does not belong to the stack: in
-    /// `layer`, the field times the thickness disagrees with the solution's
-    /// voltage drop beyond [`SOLUTION_CONSISTENCY_TOLERANCE`], or the solution
-    /// has no voltage drop for it.
+    /// The [`crate::fields::StackSolution`] (or, for a coaxial profile, the
+    /// shells of the [`crate::fields::CoaxialStackSolution`]) does not belong
+    /// to the stack: in `layer`, the field times the thickness disagrees with
+    /// the solution's voltage drop beyond [`SOLUTION_CONSISTENCY_TOLERANCE`],
+    /// or the solution has no voltage drop for it; for a coaxial solution,
+    /// the shell of that index differs in thickness or permittivity from the
+    /// conduction layer.
     InconsistentSolution {
         /// Index of the first inconsistent layer.
         layer: usize,
@@ -243,6 +252,14 @@ pub enum ConductionError {
         /// `k_B T` above the cathode Fermi level.
         window_kt: f64,
     },
+    /// A planar-only option (mechanism or profile refinement) was given a
+    /// coaxial cylindrical profile; `option` names it. Its formula assumes a
+    /// uniform field per layer or a planar image potential, which a radial
+    /// barrier does not have (issue #753).
+    PlanarOnlyOption {
+        /// The option that was selected.
+        option: &'static str,
+    },
 }
 
 impl fmt::Display for ConductionError {
@@ -309,6 +326,10 @@ impl fmt::Display for ConductionError {
                 "the energy window reached its cap of {window_kt} k_B T with the \
                  omitted tail not shown negligible: the value would be a lower \
                  bound, not a result (give an explicit window to accept it)"
+            ),
+            Self::PlanarOnlyOption { option } => write!(
+                f,
+                "{option} is defined for planar stacks only, not for a coaxial cylindrical one"
             ),
         }
     }

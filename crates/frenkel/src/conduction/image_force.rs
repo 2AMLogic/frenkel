@@ -157,8 +157,20 @@ impl ImageForce {
     /// `dU/dz + dV_i/dz`, which is strictly decreasing in `x`, so a sign
     /// change brackets it and [`bisect_rel`] finds it. Without lowering the
     /// maximum is the largest layer-end value.
-    #[must_use]
-    pub fn barrier_heights(&self, profile: &PotentialProfile) -> BarrierHeights {
+    ///
+    /// # Errors
+    ///
+    /// [`ConductionError::PlanarOnlyOption`] for a coaxial profile: the
+    /// image potential is the planar two-electrode form (issue #753).
+    pub fn barrier_heights(
+        &self,
+        profile: &PotentialProfile,
+    ) -> Result<BarrierHeights, ConductionError> {
+        if profile.is_coaxial() {
+            return Err(ConductionError::PlanarOnlyOption {
+                option: "image-force barrier heights (ImageForce::barrier_heights)",
+            });
+        }
         let s = profile.thickness();
         let ef0 = -profile.bias_energy();
         let c = SIMMONS_COEFFICIENT * self.lambda(s) * s * s;
@@ -177,10 +189,10 @@ impl ImageForce {
             }
             max_u = max_u.max(best);
         }
-        BarrierHeights {
+        Ok(BarrierHeights {
             from_z0: max_u - ef0,
             from_zl: max_u,
-        }
+        })
     }
 }
 
@@ -213,7 +225,9 @@ impl PotentialProfile {
     ///
     /// # Errors
     ///
-    /// [`ConductionError::InvalidParameter`] for `pieces < 2`, and
+    /// [`ConductionError::InvalidParameter`] for `pieces < 2`,
+    /// [`ConductionError::PlanarOnlyOption`] for a coaxial profile (the
+    /// image potential is the planar two-electrode form; issue #753), and
     /// [`ConductionError::NonFiniteProfile`] if a value is not finite.
     pub fn with_image_force(
         &self,
@@ -224,6 +238,11 @@ impl PotentialProfile {
             return Err(ConductionError::InvalidParameter {
                 name: "pieces",
                 value: pieces as f64,
+            });
+        }
+        if self.is_coaxial() {
+            return Err(ConductionError::PlanarOnlyOption {
+                option: "image-force lowering (PotentialProfile::with_image_force)",
             });
         }
         let s = self.thickness();
@@ -264,6 +283,7 @@ impl PotentialProfile {
             boundaries,
             segments,
             bias_energy: self.bias_energy,
+            radial: None,
         })
     }
 }
