@@ -6,7 +6,10 @@
 //! the rate law of `[rate_law]`, or the own law of a layer, at one voltage
 //! and one temperature; `[stack_mc.conduction]` adds the conduction solve of
 //! [`solve_stack_conduction`], whose flux, energies, fields and current
-//! density feed the laws and the Monte Carlo.
+//! density feed the laws and the Monte Carlo. `stack_mc.geometry` puts both
+//! in a coaxial cylindrical geometry (the keys of `[stack]`), where every
+//! cell layer of a shell is a sub-slab under its local radial field and
+//! volume.
 //!
 //! Each runner returns what the section adds to the report: its summary, the
 //! parameters it reports and, for `[stack_mc]`, its CSV columns.
@@ -38,24 +41,35 @@ use crate::output::{
     StackLayerConduction, StackMcSummary, StackMechanismWindow, StackSummary, WindowProvenance,
 };
 
+/// The [`Geometry`] of the `[stack]` or `[stack_mc]` section `section`, from
+/// its validated `geometry` and `r_inner` keys; the radius is reported as
+/// `{section}.r_inner` in metres.
+fn section_geometry(
+    section: &str,
+    geometry: StackGeometry,
+    r_inner: Option<Number>,
+    reported: &mut Vec<ReportedParameter>,
+) -> Result<Geometry, CliError> {
+    Ok(match geometry {
+        StackGeometry::Planar => Geometry::Planar,
+        StackGeometry::CoaxialCylindrical => Geometry::CoaxialCylindrical {
+            r_inner: reported_user(
+                reported,
+                &format!("{section}.r_inner"),
+                r_inner.expect("validated by Input::parse"),
+                "m",
+            )?,
+        },
+    })
+}
+
 /// Solves `[stack]`: its summary and its parameters.
 pub(super) fn run_stack(
     s: &StackSection,
 ) -> Result<(StackSummary, Vec<ReportedParameter>), CliError> {
     let mut reported = Vec::new();
     let voltage = reported_user(&mut reported, "stack.voltage", s.voltage, "V")?.value();
-    let geometry = match s.geometry_name() {
-        StackGeometry::Planar => Geometry::Planar,
-        StackGeometry::CoaxialCylindrical => {
-            let r_inner = reported_user(
-                &mut reported,
-                "stack.r_inner",
-                s.r_inner.expect("validated by Input::parse"),
-                "m",
-            )?;
-            Geometry::CoaxialCylindrical { r_inner }
-        }
-    };
+    let geometry = section_geometry("stack", s.geometry_name(), s.r_inner, &mut reported)?;
     let mut layers = Vec::with_capacity(s.layers.len());
     for (i, l) in s.layers.iter().enumerate() {
         let t = reported_user(
@@ -160,6 +174,17 @@ fn stack_error(e: &StackError) -> CliError {
         StackError::LayersDiffer { layer } => {
             format!("[stack_mc].layers[{layer}]: cell size or lateral size differs from layer 0")
         }
+        // The CLI builds the stack and its conduction solve in one geometry,
+        // so this is unreachable from the input; the message names the key.
+        StackError::ConductionGeometry { .. } => {
+            "[stack_mc.conduction]: the solve is in another geometry than [stack_mc]".to_owned()
+        }
+        StackError::ConductionRadius { expected, found } => format!(
+            "[stack_mc.conduction]: inner radius {found:e} m differs from [stack_mc] radius {expected:e} m"
+        ),
+        StackError::ConductionDepth { layer, expected, found } => format!(
+            "[stack_mc.conduction]: group {layer} outer depth {found:?} differs from [stack_mc] depth {expected:e} m"
+        ),
     })
 }
 
@@ -176,15 +201,18 @@ type StackMcOutput = (
 /// order (issues #521, #584).
 type MechanismWindows = Vec<Option<(DtWindow, WindowProvenance)>>;
 
-/// The conduction solve of `[stack_mc.conduction]` at the signed `voltage`:
-/// one call of `StackIv::injection_by_group`, whose flux, energies, fields
-/// and current density feed the laws and the Monte Carlo.
+/// The conduction solve of `[stack_mc.conduction]` at the signed `voltage`
+/// in the geometry of `[stack_mc]`: one call of `StackIv::injection_by_group`,
+/// whose flux, energies, fields and current density feed the laws and the
+/// Monte Carlo, and whose radial solution (coaxial) the depth drives.
+#[allow(clippy::too_many_arguments)]
 fn solve_stack_conduction(
     c: &StackConductionInput,
     m: &StackMcSection,
     layers: &[StackLayer],
     voltage: f64,
     temperature: f64,
+    geometry: Geometry,
     reported: &mut Vec<ReportedParameter>,
 ) -> Result<(GroupInjection, MechanismWindows), CliError> {
     let invalid = |what: &str, e: &dyn std::fmt::Display| {
@@ -347,7 +375,8 @@ fn solve_stack_conduction(
     let circuit = SeriesCircuit::new(assumed(0.0, "ohm"), assumed(0.0, "S"))
         .map_err(|e| invalid("circuit", &e))?;
     let mut iv = StackIv::new(conduction_layers, lattice, mechanisms, temperature, circuit)
-        .map_err(|e| invalid("stack", &e))?;
+        .map_err(|e| invalid("stack", &e))?
+        .with_geometry(geometry);
     if let Some(e) = &c.electrodes {
         let origin = reported_user(reported, "stack_mc.conduction.electrodes[0]", e[0], "eV")?;
         let far = reported_user(reported, "stack_mc.conduction.electrodes[1]", e[1], "eV")?;
@@ -427,6 +456,8 @@ pub(super) fn run_stack_mc(
         Some(n) => reported_user(&mut reported, "stack_mc.end_time", n, "s")?.value(),
         None => f64::INFINITY,
     };
+    let section = m.geometry_name();
+    let geometry = section_geometry("stack_mc", section, m.r_inner, &mut reported)?;
     let mut layers = Vec::with_capacity(m.layers.len());
     // A layer's own law, if it has one; the others use the top-level `law`.
     let mut own_laws: Vec<Option<Box<dyn GenerationRate>>> = Vec::with_capacity(m.layers.len());
@@ -475,11 +506,20 @@ pub(super) fn run_stack_mc(
         temperature,
         end_time,
     )
+    .map_err(|e| stack_error(&e))?
+    .with_geometry(geometry)
     .map_err(|e| stack_error(&e))?;
     let (stack, solve) = match &m.conduction {
         Some(c) => {
-            let (solve, windows) =
-                solve_stack_conduction(c, m, &layers, voltage, temperature, &mut reported)?;
+            let (solve, windows) = solve_stack_conduction(
+                c,
+                m,
+                &layers,
+                voltage,
+                temperature,
+                geometry,
+                &mut reported,
+            )?;
             for (j, w) in windows
                 .iter()
                 .enumerate()
@@ -560,24 +600,9 @@ pub(super) fn run_stack_mc(
             .map(|(i, _)| i);
         let layer_conduction = (0..n_layers)
             .map(|i| {
-                let drive = &stack.drives()[i];
-                let law = stack.laws()[i];
-                let flags: Vec<String> = law
-                    .validity()
-                    .check(drive)
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect();
                 (
                     format!("layer_{i}"),
-                    StackLayerConduction {
-                        field: stack.layer_fields()[i],
-                        energy: solve.energy[i],
-                        rate: law.rate(drive),
-                        yield_branch: law.yield_branch(drive).map(yield_branch_token),
-                        out_of_range_count: flags.len(),
-                        out_of_range: flags,
-                    },
+                    layer_conduction_summary(&stack, i, solve.energy[i]),
                 )
             })
             .collect();
@@ -610,6 +635,8 @@ pub(super) fn run_stack_mc(
     });
     let summary = StackMcSummary {
         law: r.law_name().name().to_owned(),
+        geometry: (section != StackGeometry::Planar).then(|| section.name().to_owned()),
+        r_inner: stack.r_inner(),
         voltage,
         layer_field: stack.layer_fields().to_vec(),
         paths,
@@ -645,6 +672,54 @@ pub(super) fn run_stack_mc(
     Ok((summary, reported, columns))
 }
 
+fn layer_conduction_summary(stack: &Stack<'_>, i: usize, energy: f64) -> StackLayerConduction {
+    let law = stack.laws()[i];
+    let validity = law.validity();
+    // A coaxial sub-slab gives the same drive and weight to all of its
+    // lateral cells, so one evaluation per depth gives the cell mean.
+    let (drives, weights, stride, count) = if let Some(drives) = stack.cell_drives().get(i) {
+        let (nx, ny, nz) = stack.layers()[i].lattice.dims();
+        (
+            drives.as_slice(),
+            Some(&stack.cell_weights()[i]),
+            (nx * ny) as usize,
+            f64::from(nz),
+        )
+    } else {
+        (std::slice::from_ref(&stack.drives()[i]), None, 1, 1.0)
+    };
+    let mut rate = 0.0;
+    let mut branches = Vec::new();
+    let mut flags: Vec<OutOfRange> = Vec::new();
+    for (cell, drive) in drives.iter().enumerate().step_by(stride) {
+        let weight = weights.map_or(1.0, |w| w[cell]);
+        rate += law.rate(drive) * weight / count;
+        if let Some(branch) = law.yield_branch(drive) {
+            if !branches.contains(&branch) {
+                branches.push(branch);
+            }
+        }
+        for flag in validity.check(drive) {
+            if !flags.iter().any(|f| f.quantity == flag.quantity) {
+                flags.push(flag);
+            }
+        }
+    }
+    let (yield_branch, yield_branches) = match branches.as_slice() {
+        [branch] => (Some(yield_branch_token(*branch)), Vec::new()),
+        _ => (None, branches.into_iter().map(yield_branch_token).collect()),
+    };
+    StackLayerConduction {
+        field: stack.layer_fields()[i],
+        energy,
+        rate,
+        yield_branch,
+        yield_branches,
+        out_of_range_count: flags.len(),
+        out_of_range: flags.iter().map(ToString::to_string).collect(),
+    }
+}
+
 /// The models of the conduction and breakdown chain that a `[stack_mc]` run
 /// can use beyond the ones it always uses. Each flag says whether the run
 /// used that model; [`not_in_effect`] lists the names of those it did not.
@@ -668,7 +743,7 @@ impl ConductionModels {
     /// What the `[stack_mc.conduction]` run builds today: one lattice per
     /// layer, ballistic delivery, electrons only, no interface step, metal
     /// electrodes. The yield above 3.5 eV is not a flag: it is a branch of
-    /// the law, reported per layer as `yield_branch`.
+    /// the law, reported per layer in the yield branch fields.
     const STACK_MC: Self = Self {
         one_lattice: false,
         non_ballistic_delivery: false,

@@ -21,7 +21,7 @@ use std::fmt;
 
 use super::per_cell::envelope_holds;
 use super::{
-    overlay, BinnedRefusal, CellDrives, Cumulative, Feedback, Fields, IntegratorError,
+    overlay, BinnedRefusal, CellDrives, CellWeights, Cumulative, Feedback, Fields, IntegratorError,
     JouleFeedback, Path, Stress, Thermal, BOUND_BINS,
 };
 use crate::initial_defects::InitialDefects;
@@ -51,6 +51,8 @@ pub struct Problem<'a> {
     pub(super) initial: Option<&'a InitialDefects>,
     /// The per-cell drive map of [`Problem::with_cell_drives`].
     pub(super) cell_drives: Option<CellDrives<'a>>,
+    /// The per-cell hazard weights of [`Problem::with_cell_weights`].
+    pub(super) cell_weights: Option<CellWeights<'a>>,
 }
 
 impl fmt::Debug for Problem<'_> {
@@ -68,6 +70,7 @@ impl fmt::Debug for Problem<'_> {
             .field("binned", &self.binned)
             .field("initial_defects", &self.initial)
             .field("cell_drives", &self.cell_drives)
+            .field("cell_weights", &self.cell_weights)
             .finish()
     }
 }
@@ -91,11 +94,7 @@ impl<'a> Problem<'a> {
         stress: &'a dyn Stress,
     ) -> Result<Self, IntegratorError> {
         law.drive_kind().check(&stress.drive_at(0.0, &[]))?;
-        let path = if law.is_separable() && !stress.is_state_dependent() {
-            Path::TimeChange
-        } else {
-            Path::NextReaction
-        };
+        let path = Self::base_path(law, stress);
         if path == Path::NextReaction && !stress.is_piecewise_constant() {
             return Err(IntegratorError::NotPiecewiseConstant);
         }
@@ -113,7 +112,17 @@ impl<'a> Problem<'a> {
             binned: false,
             initial: None,
             cell_drives: None,
+            cell_weights: None,
         })
+    }
+
+    /// The path before any cell maps or feedback are applied.
+    fn base_path(law: &dyn GenerationRate, stress: &dyn Stress) -> Path {
+        if law.is_separable() && !stress.is_state_dependent() {
+            Path::TimeChange
+        } else {
+            Path::NextReaction
+        }
     }
 
     /// Starts every sample from the defect population `initial`
@@ -274,6 +283,99 @@ impl<'a> Problem<'a> {
         match self.path {
             Path::PerCellTimeChange | Path::BinnedHazards => {
                 Err(IntegratorError::CellDrivesPath(self.path))
+            }
+            _ => {
+                self.path = Path::PerCellHazards;
+                Ok(())
+            }
+        }
+    }
+
+    /// Gives every cell its own static hazard weight `w_i`, one entry per
+    /// lattice cell in lattice order (module documentation, "Per-cell hazard
+    /// weight"): the rate of cell `i` is `w_i` times the rate at its drive,
+    /// the stress's own or the cell's ([`Problem::with_cell_drives`]). For a
+    /// geometry whose cells stand for different volumes: in a coaxial stack
+    /// a column of the lattice covers more area the farther it lies from
+    /// the axis.
+    ///
+    /// - A map that is all exactly `1` changes nothing, bit for bit: the
+    ///   path is the one without a map.
+    /// - Any other map, uniform or not, puts the problem on
+    ///   [`Path::PerCellHazards`], where each vacant cell's rate is
+    ///   `w_i · rate(drive_i)` at every segment and refresh. The stress must
+    ///   then be piecewise constant; it may be state-dependent. The order of
+    ///   the builders does not matter: a later call that moves the problem
+    ///   to a path that cannot take the map is refused.
+    ///
+    /// # Errors
+    ///
+    /// [`IntegratorError::CellWeightCount`] for the wrong length,
+    /// [`IntegratorError::BadCellWeight`] for a weight that is not a
+    /// positive finite `f64`, [`IntegratorError::CellWeightsStress`] under a
+    /// stress that is not piecewise constant, and
+    /// [`IntegratorError::CellWeightsPath`] on [`Path::PerCellTimeChange`]
+    /// or [`Path::BinnedHazards`].
+    pub fn with_cell_weights(mut self, weights: &'a [f64]) -> Result<Self, IntegratorError> {
+        let cells = self.lattice.cell_count() as usize;
+        if weights.len() != cells {
+            return Err(IntegratorError::CellWeightCount {
+                expected: cells,
+                found: weights.len(),
+            });
+        }
+        if let Some(i) = weights.iter().position(|&w| !(w.is_finite() && w > 0.0)) {
+            return Err(IntegratorError::BadCellWeight {
+                cell: u32::try_from(i).expect("lattice cells fit u32"),
+                value: weights[i],
+            });
+        }
+        let weights = weights
+            .iter()
+            .any(|&w| w != 1.0)
+            .then_some(CellWeights { weights });
+        if self.cell_weights.is_some() && weights.is_none() {
+            // The remaining options may still need a per-cell path. Active
+            // weights require a piecewise-constant stress, so a thermal map
+            // that needs its own clocks can use PerCellHazards.
+            let thermal_hazards = self.thermal.is_some_and(|t| t.min != t.max)
+                && self.law.temperature_scaling() == TemperatureScaling::General;
+            let field_hazards = self.fields.is_some_and(|f| {
+                let mut dielectric = f.fields.iter().flatten();
+                f.exponent.is_none()
+                    && dielectric
+                        .next()
+                        .is_some_and(|first| dielectric.any(|field| field != first))
+            });
+            self.path = if self.feedback.is_some() || thermal_hazards || field_hazards {
+                Path::PerCellHazards
+            } else {
+                Self::base_path(self.law, self.stress)
+            };
+            self.check_field_weights()?;
+        }
+        self.cell_weights = weights;
+        self.recheck_binned()
+    }
+
+    /// Run by every builder that ends in [`Problem::recheck_binned`]: with a
+    /// per-cell hazard weight map ([`Problem::with_cell_weights`]) that is
+    /// not all `1`, puts the problem on [`Path::PerCellHazards`] (the only
+    /// path that reads a weight per cell) or refuses what cannot take it. A
+    /// no-op without a map.
+    fn check_cell_weights(&mut self) -> Result<(), IntegratorError> {
+        if self.cell_weights.is_none() {
+            return Ok(());
+        }
+        if !self.stress.is_piecewise_constant() {
+            return Err(IntegratorError::CellWeightsStress);
+        }
+        if self.binned {
+            return Err(IntegratorError::CellWeightsPath(Path::BinnedHazards));
+        }
+        match self.path {
+            Path::PerCellTimeChange | Path::BinnedHazards => {
+                Err(IntegratorError::CellWeightsPath(self.path))
             }
             _ => {
                 self.path = Path::PerCellHazards;
@@ -706,6 +808,7 @@ impl<'a> Problem<'a> {
     /// it covers and sets [`Path::BinnedHazards`]; a no-op otherwise.
     fn recheck_binned(mut self) -> Result<Self, IntegratorError> {
         self.check_cell_drives()?;
+        self.check_cell_weights()?;
         if !self.binned {
             return self.check_initial_path();
         }

@@ -64,6 +64,13 @@
 //! every interface (`phi(r_0) = V`, `phi(r_n) = 0`) and `r eps_j E_j(r) = V / S`
 //! is conserved across shells and permittivity jumps.
 //!
+//! A slab between two radial depths is queried as a whole:
+//! [`CoaxialStackSolution::voltage_drop_between`] sums
+//! [`CoaxialStackSolution::sub_shell_voltage_drop`] over the shells the slab
+//! spans, and [`CoaxialStackSolution::volume_ratio_between`] is the volume of
+//! the cylindrical slab over that of a planar slab of the same reference face
+//! area at the inner electrode, `(r_outer + r_inner) / (2 r_inner)`.
+//!
 //! # Sources
 //!
 //! - L. D. Landau and E. M. Lifshitz, *Electrodynamics of Continuous Media*,
@@ -558,6 +565,79 @@ impl CoaxialStackSolution {
         let delta = offset_outer - offset_inner;
         let term = (delta / r_a).ln_1p() / l.eps_r;
         Some(self.voltage * (term / self.s))
+    }
+
+    /// Signed potential drop `phi(r_inner + depth_inner) - phi(r_inner + depth_outer)`
+    /// between two radial depths, in V: the part of the stack voltage across
+    /// the slab `[depth_inner, depth_outer]`, which may span several shells.
+    ///
+    /// Each shell's part is [`Self::sub_shell_voltage_drop`] of the slab, so a
+    /// thin slab keeps full precision. The drops over the slabs that tile
+    /// `[0, total_thickness]` sum to the applied voltage. Returns `None` if
+    /// the depths do not satisfy `0 <= depth_inner <= depth_outer <=
+    /// total_thickness`, or are not finite.
+    #[must_use]
+    pub fn voltage_drop_between(&self, depth_inner: f64, depth_outer: f64) -> Option<f64> {
+        let total = self.total_thickness();
+        if !(depth_inner.is_finite()
+            && depth_outer.is_finite()
+            && depth_inner >= 0.0
+            && depth_inner <= depth_outer
+            && depth_outer <= total)
+        {
+            return None;
+        }
+        let mut drop = 0.0;
+        for (j, l) in self.layers.iter().enumerate() {
+            let start = self.depth_boundaries[j];
+            let end = self.depth_boundaries[j + 1];
+            if end <= depth_inner {
+                continue;
+            }
+            if start >= depth_outer {
+                break;
+            }
+            // The shell's own thickness bounds the offsets: its running
+            // boundaries differ from it by rounding.
+            let a = (depth_inner - start).clamp(0.0, l.thickness);
+            let b = (depth_outer - start).clamp(0.0, l.thickness);
+            drop += self.sub_shell_voltage_drop(j, a, b)?;
+        }
+        Some(drop)
+    }
+
+    /// Ratio of the volume of the cylindrical slab between two radial depths
+    /// to the volume of a planar slab of the same thickness and the same
+    /// reference face area.
+    ///
+    /// The reference is a face area `A_ref` on the inner electrode: the slab
+    /// from radius `r_lo` to `r_hi` is a sector with angle
+    /// `A_ref / (r_inner L)` for axial length `L`, so its volume is
+    ///
+    /// ```text
+    /// V = pi (r_hi^2 - r_lo^2) L A_ref / (2 pi r_inner L)
+    ///   = A_ref (r_hi - r_lo) (r_hi + r_lo) / (2 r_inner)
+    /// ```
+    ///
+    /// and the ratio to `A_ref (r_hi - r_lo)` is
+    /// `(r_hi + r_lo) / (2 r_inner)`, evaluated as
+    /// `1 + (depth_inner + depth_outer) / (2 r_inner)` in depth coordinates so
+    /// a thin stack far from the axis keeps full precision. It is 1 at the
+    /// inner electrode and grows linearly with the depth. Returns `None` if
+    /// the depths do not satisfy `0 <= depth_inner <= depth_outer <=
+    /// total_thickness`, or are not finite.
+    #[must_use]
+    pub fn volume_ratio_between(&self, depth_inner: f64, depth_outer: f64) -> Option<f64> {
+        let total = self.total_thickness();
+        if !(depth_inner.is_finite()
+            && depth_outer.is_finite()
+            && depth_inner >= 0.0
+            && depth_inner <= depth_outer
+            && depth_outer <= total)
+        {
+            return None;
+        }
+        Some(1.0 + (depth_inner + depth_outer) / (2.0 * self.r_inner))
     }
 
     fn eval_field(&self, layer: usize, radius: f64) -> f64 {
@@ -1458,6 +1538,87 @@ mod tests {
             assert_eq!(zero.potential_in_shell(j, u).unwrap(), 0.0);
             assert_eq!(zero.sub_shell_voltage_drop(j, 0.0, u).unwrap(), 0.0);
         }
+    }
+
+    #[test]
+    fn coaxial_slab_drop_and_volume_ratio_between_two_depths() {
+        let layers = five_layer();
+        let r0 = 10.0e-9;
+        let v = 2.3;
+        let sol = solve_coaxial_stack_uncharged(&layers, r_param(r0), v).unwrap();
+        let total = sol.total_thickness();
+        // Independent closed form: `int E dr` over the shells the slab spans.
+        let mut radii = vec![r0];
+        for l in &layers {
+            radii.push(radii.last().unwrap() + l.thickness);
+        }
+        let s: f64 = layers
+            .iter()
+            .enumerate()
+            .map(|(j, l)| (radii[j + 1] / radii[j]).ln() / l.eps_r)
+            .sum();
+        let drop_ref = |a: f64, b: f64| {
+            let mut d = 0.0;
+            for (j, l) in layers.iter().enumerate() {
+                let (lo, hi) = ((r0 + a).max(radii[j]), (r0 + b).min(radii[j + 1]));
+                if hi > lo {
+                    d += v * (hi / lo).ln() / l.eps_r / s;
+                }
+            }
+            d
+        };
+        // Forty slabs that tile the stack, several across interfaces: each
+        // is the closed form and together they carry the whole voltage.
+        let n = 40;
+        let mut sum = 0.0;
+        for k in 0..n {
+            let a = total * f64::from(k) / f64::from(n);
+            let b = if k + 1 == n {
+                total
+            } else {
+                total * f64::from(k + 1) / f64::from(n)
+            };
+            let d = sol.voltage_drop_between(a, b).unwrap();
+            assert!(rel_err(d, drop_ref(a, b)) < 1e-12, "{k}: {d}");
+            sum += d;
+        }
+        assert!(rel_err(sum, v) < 1e-12);
+        for (a, b) in [(0.0, total), (1e-9, 3e-9), (0.0, 0.5e-9), (6.9e-9, 7.1e-9)] {
+            let d = sol.voltage_drop_between(a, b).unwrap();
+            assert!(rel_err(d, drop_ref(a, b)) < 1e-12, "({a}, {b}): {d}");
+        }
+        assert_eq!(sol.voltage_drop_between(2e-9, 2e-9), Some(0.0));
+        for (a, b) in [
+            (-1e-9, 1e-9),
+            (0.0, total * 1.01),
+            (3e-9, 2e-9),
+            (total, 0.0),
+        ] {
+            assert_eq!(sol.voltage_drop_between(a, b), None, "({a}, {b})");
+            assert_eq!(sol.volume_ratio_between(a, b), None, "({a}, {b})");
+        }
+        assert_eq!(sol.voltage_drop_between(f64::NAN, 1.0), None);
+        assert_eq!(sol.volume_ratio_between(0.0, f64::INFINITY), None);
+        // The volume ratio is `(r_a + r_b) / (2 r_inner)`: the cylindrical
+        // volume `A (r_b^2 - r_a^2) / (2 r_inner)` of a slab of reference
+        // face area `A` over the planar `A (r_b - r_a)`, and 1 at the inner
+        // electrode.
+        for (a, b) in [(0.0, 1e-9), (0.0, total), (2e-9, 5e-9), (total, total)] {
+            let w = sol.volume_ratio_between(a, b).unwrap();
+            let cylinder = ((r0 + b).powi(2) - (r0 + a).powi(2)) / (2.0 * r0);
+            assert!(rel_err((b - a) * w, cylinder) < 1e-14, "({a}, {b})");
+            assert!(rel_err(w, 1.0 + (a + b) / (2.0 * r0)) < 1e-15);
+        }
+        assert_eq!(sol.volume_ratio_between(0.0, 0.0), Some(1.0));
+        // A thin stack far from the axis keeps the first-order term.
+        let far =
+            solve_coaxial_stack_uncharged(&[Layer::new(1.0e-9, 3.9)], r_param(1.0e3), v).unwrap();
+        let w = far.volume_ratio_between(0.0, 1.0e-9).unwrap();
+        assert!(
+            (w - 1.0 - 5.0e-13).abs() <= f64::EPSILON,
+            "{w:e}: {}",
+            w - 1.0
+        );
     }
 
     #[test]

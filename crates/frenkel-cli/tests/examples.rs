@@ -3,12 +3,16 @@
 
 use std::path::Path;
 
-use frenkel::fields::{self, Layer};
+use frenkel::conduction::stack::{GroupInjection, SeriesCircuit, StackIv, StackState};
+use frenkel::conduction::{Conduction, ConductionLayer, DirectTunnelling};
+use frenkel::fields::{self, Geometry, Layer};
 use frenkel::integrator::{self, Problem};
+use frenkel::kinetics::injection_energy::InjectionEnergy;
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::power_law::PowerLaw;
+use frenkel::kinetics::GenerationRate;
 use frenkel::lattice::{Lattice, NeighbourRule};
-use frenkel::parameter::Parameter;
+use frenkel::parameter::{Parameter, Source};
 use frenkel::stack::{self, Stack, StackLayer};
 use frenkel::stats::weibull;
 use frenkel::stress::{ConstantVoltage, PulsedStress};
@@ -2218,4 +2222,383 @@ fn stack_cli_coaxial_validation_rejects_bad_radius_and_sheet_charge() {
     ))
     .unwrap();
     assert_eq!(zero_charge.summary.stack, no_charge.summary.stack);
+}
+
+// ---- #754: coaxial cylindrical geometry in [stack_mc] ----
+
+fn assumed(v: f64, unit: &'static str) -> Parameter {
+    Parameter::assumed(v, unit)
+}
+
+fn geometry(r_inner: f64) -> Geometry {
+    Geometry::coaxial_cylindrical(assumed(r_inner, "m"))
+}
+
+/// `examples/stack_mc.toml` on the library, planar or around `r_inner`.
+fn stack_mc_around(r_inner: Option<f64>) -> Vec<stack::StackSample> {
+    let layer = |t: f64, eps_r: f64| StackLayer {
+        lattice: Lattice::from_parameters(
+            assumed(1.0e-9, "m"),
+            assumed(6.4e-17, "m^2"),
+            assumed(t, "m"),
+        )
+        .unwrap(),
+        eps_r,
+    };
+    let layers = [layer(2.0e-9, 5.0), layer(3.0e-9, 3.9)];
+    let law = OneOverE::try_new(1.0e-3, 5.0e8, 3.0e9).unwrap();
+    let s = Stack::new(
+        &layers,
+        NeighbourRule::Face,
+        &[&law, &law],
+        2.0,
+        398.15,
+        1.0e6,
+    )
+    .unwrap();
+    let s = match r_inner {
+        None => s,
+        Some(r) => s.with_geometry(geometry(r)).unwrap(),
+    };
+    stack::run(&s, 1, 0, 64).unwrap()
+}
+
+/// `examples/stack_mc_polarity.toml` around `r_inner` on the library: the
+/// conduction solve and the breakdown stack in the same geometry.
+fn stack_mc_polarity_around(r_inner: f64, v: f64) -> (Vec<stack::StackSample>, GroupInjection) {
+    let conduction_layer = |t: f64, eps_r: f64, phi: f64, mass: f64| {
+        ConductionLayer::from_ev(
+            Layer::new(t, eps_r),
+            phi,
+            Source::Assumed,
+            mass,
+            Source::Assumed,
+        )
+        .unwrap()
+    };
+    let lattice = |t: f64| {
+        Lattice::from_parameters(
+            assumed(1.0e-9, "m"),
+            assumed(1.6e-17, "m^2"),
+            assumed(t, "m"),
+        )
+        .unwrap()
+    };
+    let dt = DirectTunnelling::new(
+        assumed(8.01088317e-19, "J"),
+        assumed(9.1093837139e-31, "kg"),
+    )
+    .unwrap();
+    let mechanisms: Vec<Box<dyn Conduction>> = vec![Box::new(dt)];
+    let iv = StackIv::new(
+        vec![
+            conduction_layer(2.0e-9, 3.9, 3.0, 0.5),
+            conduction_layer(2.0e-9, 20.0, 1.5, 0.3),
+        ],
+        lattice(4.0e-9),
+        mechanisms,
+        413.15,
+        SeriesCircuit::new(assumed(0.0, "ohm"), assumed(0.0, "S")).unwrap(),
+    )
+    .unwrap()
+    .with_geometry(geometry(r_inner));
+    let solve = iv
+        .injection_by_group(
+            &StackState {
+                defects: &[],
+                spot: None,
+            },
+            v,
+            &[1, 1],
+        )
+        .unwrap();
+    let layer = |eps_r: f64| StackLayer {
+        lattice: lattice(2.0e-9),
+        eps_r,
+    };
+    let law = InjectionEnergy::new();
+    let laws: [&dyn GenerationRate; 2] = [&law, &law];
+    let s = Stack::new(
+        &[layer(3.9), layer(20.0)],
+        NeighbourRule::Face,
+        &laws,
+        v,
+        413.15,
+        f64::INFINITY,
+    )
+    .unwrap()
+    .with_geometry(geometry(r_inner))
+    .unwrap()
+    .with_conduction(&solve)
+    .unwrap();
+    (stack::run(&s, 1, 0, 64).unwrap(), solve)
+}
+
+fn all_paths_per_cell_hazards(json: &serde_json::Value) -> bool {
+    let paths = json["stack_mc"]["paths"].as_array().unwrap();
+    !paths.is_empty() && paths.iter().all(|p| p == "per_cell_hazards")
+}
+
+#[test]
+fn stack_mc_cli_coaxial_matches_the_library_and_preserves_planar() {
+    let planar = run_text(&example("stack_mc.toml")).unwrap();
+    let explicit = run_text(
+        &example("stack_mc.toml").replace("[stack_mc]\n", "[stack_mc]\ngeometry = \"planar\"\n"),
+    )
+    .unwrap();
+    assert_eq!(planar.summary_json(), explicit.summary_json());
+    assert_eq!(planar.samples_csv(), explicit.samples_csv());
+    let json: serde_json::Value = serde_json::from_str(&planar.summary_json()).unwrap();
+    let s = &json["stack_mc"];
+    assert!(s.get("geometry").is_none() && s.get("r_inner").is_none());
+    assert!(json["parameters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|p| p["name"] != "stack_mc.r_inner"));
+    assert!(!all_paths_per_cell_hazards(&json));
+
+    // Without conduction: the sub-slab drives of the stack's own radial
+    // solve, bit for bit the library's, and the same on 1, 2 and 8 threads.
+    let coaxial_toml = example("stack_mc.toml").replace(
+        "[stack_mc]\n",
+        "[stack_mc]\ngeometry = \"coaxial_cylindrical\"\nr_inner = 10.0e-9\n",
+    );
+    let report = run_text(&coaxial_toml).unwrap();
+    let (json, csv) = report_on_disk("stack_mc-coaxial", &report);
+    let csv = csv.expect("stack_mc writes samples.csv");
+    assert_summary_has_no_non_finite_number(&json, "summary");
+    let s = &json["stack_mc"];
+    assert_eq!(s["geometry"], "coaxial_cylindrical");
+    assert_eq!(s["r_inner"].as_f64().unwrap(), 10.0e-9);
+    assert!(all_paths_per_cell_hazards(&json));
+    let p = param(&json, "stack_mc.r_inner");
+    assert_eq!(p["source"], "user");
+    assert_eq!(p["unit"], "m");
+    assert_eq!(p["value"].as_f64().unwrap(), 10.0e-9);
+    let lib = stack_mc_around(Some(10.0e-9));
+    assert_eq!(
+        bits(&column(&csv, "t_BD")),
+        lib.iter()
+            .map(|r| r.t_bd.unwrap_or(1.0e6).to_bits())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        column(&csv, "layer"),
+        lib.iter()
+            .map(|r| r.layer.unwrap().to_string())
+            .collect::<Vec<_>>()
+    );
+    for i in 0..2 {
+        assert_eq!(
+            column(&csv, &format!("defects_{i}")),
+            lib.iter()
+                .map(|r| r.layer_results[i].defects.to_string())
+                .collect::<Vec<_>>()
+        );
+    }
+    let (json_det, csv_det) = assert_output_identical_across_threads(&coaxial_toml);
+    assert_eq!(json_det, report.summary_json());
+    assert_eq!(csv_det, csv);
+    // The geometry moves the answer: the field falls with the radius and the
+    // volume grows, so no sample keeps its planar time.
+    let planar_csv = run_text(&example("stack_mc.toml")).unwrap().samples_csv();
+    assert_ne!(
+        bits(&column(&csv, "t_BD")),
+        bits(&column(&planar_csv, "t_BD"))
+    );
+    // Uncertainty on the radius is preserved.
+    let with_unc = coaxial_toml.replace(
+        "r_inner = 10.0e-9",
+        "r_inner = { value = 10.0e-9, uncertainty = 1.0e-10 }",
+    );
+    assert_eq!(
+        param(&summary(&with_unc), "stack_mc.r_inner")["uncertainty"],
+        1.0e-10
+    );
+}
+
+#[test]
+fn stack_mc_cli_coaxial_conduction_feeds_the_depth_drives() {
+    // With `[stack_mc.conduction]` the solve runs in the same geometry and
+    // its radial solution, built-in field included, is what the cells read.
+    let base = example("stack_mc_polarity.toml");
+    let coaxial_toml = base.replace(
+        "[stack_mc]\n",
+        "[stack_mc]\ngeometry = \"coaxial_cylindrical\"\nr_inner = 20.0e-9\n",
+    );
+    for v in [2.0, -2.0] {
+        let text = coaxial_toml.replace("voltage = 2.0 ", &format!("voltage = {v:?} "));
+        let report = run_text(&text).unwrap();
+        let (json, csv) = report_on_disk("stack_mc-coaxial-conduction", &report);
+        let csv = csv.expect("stack_mc writes samples.csv");
+        assert_summary_has_no_non_finite_number(&json, "summary");
+        let s = &json["stack_mc"];
+        assert_eq!(s["geometry"], "coaxial_cylindrical");
+        assert_eq!(s["r_inner"].as_f64().unwrap(), 20.0e-9);
+        assert!(all_paths_per_cell_hazards(&json));
+        let (lib, solve) = stack_mc_polarity_around(20.0e-9, v);
+        assert_eq!(
+            bits(&column(&csv, "t_BD")),
+            lib.iter()
+                .map(|r| r.t_bd.unwrap().to_bits())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(
+            column(&csv, "layer"),
+            lib.iter()
+                .map(|r| r.layer.unwrap().to_string())
+                .collect::<Vec<_>>()
+        );
+        let fields = s["layer_field"].as_array().unwrap();
+        for (f, &want) in fields.iter().zip(&solve.field) {
+            assert_eq!(f.as_f64().unwrap().to_bits(), want.to_bits());
+        }
+        assert!(s["conduction"]["median_t_bd"].as_f64().is_some());
+    }
+    // Planar keeps its results: the polarity example is unchanged by an
+    // explicit planar geometry, with and without conduction.
+    let plain = run_text(&base).unwrap();
+    let explicit =
+        run_text(&base.replace("[stack_mc]\n", "[stack_mc]\ngeometry = \"planar\"\n")).unwrap();
+    assert_eq!(plain.summary_json(), explicit.summary_json());
+    assert_eq!(plain.samples_csv(), explicit.samples_csv());
+    assert!(!all_paths_per_cell_hazards(
+        &serde_json::from_str(&plain.summary_json()).unwrap()
+    ));
+    let (json_det, _) = assert_output_identical_across_threads(&coaxial_toml);
+    assert_eq!(json_det, run_text(&coaxial_toml).unwrap().summary_json());
+}
+
+#[test]
+fn stack_mc_cli_coaxial_conduction_reports_cell_rates_and_yield_branches() {
+    use frenkel::kinetics::hydrogen_release::HydrogenRelease;
+    use frenkel::kinetics::{Drive, GenerationRate};
+    use frenkel::testing::within_ref;
+
+    let input = |voltage: f64, depths: u32| {
+        format!(
+            r#"
+schema_version = 1
+[rate_law]
+law = "hydrogen_release"
+[stack_mc]
+geometry = "coaxial_cylindrical"
+r_inner = 20e-9
+voltage = {voltage}
+temperature = 413.15
+seed = 754
+samples = 4
+layers = [{{ area = 4e-18, a0 = 1e-9, thickness = {depths}e-9, eps_r = 3.9, barrier_offset = 3.0, mass_ratio = 0.5 }}]
+[stack_mc.conduction]
+mechanisms = [{{ kind = "direct_tunnelling", fermi_energy = 8.01088317e-19, transverse_mass = 9.1093837139e-31 }}]
+"#
+        )
+    };
+
+    let json = summary(&input(5.0, 3));
+    let conduction = &json["stack_mc"]["conduction"];
+    let layer = &conduction["layers"]["layer_0"];
+    assert_eq!(layer["yield_branch"], "power_law");
+    assert!(layer.get("yield_branches").is_none());
+    let flags = layer["out_of_range"].as_array().unwrap();
+    assert!(flags
+        .iter()
+        .any(|f| f.as_str().unwrap().starts_with("voltage ")));
+    assert_eq!(layer["out_of_range_count"], flags.len());
+
+    let law = HydrogenRelease::new();
+    let j = conduction["current_density"].as_f64().unwrap();
+    let expected_rate = (0..3)
+        .map(|k| {
+            let radius = 20.0 + f64::from(k);
+            let drop = 5.0 * (1.0 / radius).ln_1p() / (3.0_f64 / 20.0).ln_1p();
+            let weight = (radius + 0.5) / 20.0;
+            weight
+                * law.rate(
+                    &Drive::new(413.15)
+                        .with_voltage(drop)
+                        .with_current_density(j),
+                )
+        })
+        .sum::<f64>()
+        / 3.0;
+    assert!(expected_rate > 0.0);
+    assert!(within_ref(
+        layer["rate"].as_f64().unwrap(),
+        expected_rate,
+        1.0e-12
+    ));
+
+    let json = summary(&input(7.0, 2));
+    let layer = &json["stack_mc"]["conduction"]["layers"]["layer_0"];
+    assert!(layer.get("yield_branch").is_none());
+    assert_eq!(
+        layer["yield_branches"],
+        serde_json::json!(["tabulated_high_energy", "power_law"])
+    );
+}
+
+#[test]
+fn stack_mc_cli_coaxial_validation_names_the_keys() {
+    let base = |extra: &str| {
+        stack_mc_text(
+            "voltage = 2.0\ntemperature = 398.15",
+            "{ area = 6.4e-17, thickness = 2.0e-9, eps_r = 5.0 }, \
+             { area = 6.4e-17, thickness = 3.0e-9, eps_r = 3.9 }",
+        )
+        .replace("[stack_mc]\n", &format!("[stack_mc]\n{extra}"))
+    };
+    let e = err(&base("geometry = \"spherical\"\n"));
+    assert!(
+        e.contains("stack_mc.geometry") && e.contains("coaxial_cylindrical"),
+        "{e}"
+    );
+    let e = err(&base("geometry = \"coaxial_cylindrical\"\n"));
+    assert!(e.contains("stack_mc.r_inner"), "{e}");
+    let e = err(&base("r_inner = 10.0e-9\n"));
+    assert!(e.contains("stack_mc.r_inner"), "{e}");
+    let e = err(&base("geometry = \"planar\"\nr_inner = 10.0e-9\n"));
+    assert!(e.contains("stack_mc.r_inner"), "{e}");
+    for bad in [
+        "0.0",
+        "-1.0e-9",
+        "nan",
+        "inf",
+        "-inf",
+        "{ value = 10.0e-9, uncertainty = -1.0e-10 }",
+    ] {
+        let e = err(&base(&format!(
+            "geometry = \"coaxial_cylindrical\"\nr_inner = {bad}\n"
+        )));
+        assert!(e.contains("stack_mc.r_inner"), "{bad}: {e}");
+    }
+    // A valid radius runs.
+    run_text(&base(
+        "geometry = \"coaxial_cylindrical\"\nr_inner = 10.0e-9\n",
+    ))
+    .unwrap();
+
+    // Image-force lowering is planar only: refused with the coaxial
+    // geometry by the key path, accepted with the planar one.
+    let conduction = |extra: &str| {
+        format!(
+            "schema_version = 1\n[rate_law]\nlaw = \"injection_energy\"\n[stack_mc]\n\
+             {extra}voltage = 2.0\ntemperature = 413.15\nseed = 1\nsamples = 4\nlayers = [\n\
+             {{ area = 1.6e-17, thickness = 2.0e-9, eps_r = 3.9, barrier_offset = 3.0, \
+             mass_ratio = 0.5 }},\n\
+             {{ area = 1.6e-17, thickness = 2.0e-9, eps_r = 20.0, barrier_offset = 1.5, \
+             mass_ratio = 0.3 }},\n]\n\
+             [stack_mc.conduction]\nmechanisms = [{{ kind = \"direct_tunnelling\", \
+             fermi_energy = 8.01088317e-19, transverse_mass = 9.1093837139e-31 }}]\n\
+             image_force = {{ optical_permittivity = 2.5 }}\n"
+        )
+    };
+    let coaxial = "geometry = \"coaxial_cylindrical\"\nr_inner = 20.0e-9\n";
+    let e = err(&conduction(coaxial));
+    assert!(
+        e.contains("stack_mc.conduction.image_force") && e.contains("planar"),
+        "{e}"
+    );
+    run_text(&conduction("")).unwrap();
 }

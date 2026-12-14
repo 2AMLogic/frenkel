@@ -294,6 +294,7 @@ impl PotentialProfile {
             boundaries,
             segments,
             bias_energy: self.bias_energy,
+            built_in_rise: self.built_in_rise,
             radial: None,
         })
     }

@@ -105,18 +105,54 @@ pub(super) fn parse_table(table: Option<&str>) -> Result<IntegratorTable, CliErr
         })
 }
 
-/// The value of `stack.geometry`, `planar` when the key is absent.
-pub(super) fn parse_geometry(geometry: Option<&str>) -> Result<StackGeometry, CliError> {
+/// The value of `section.geometry` (`stack` or `stack_mc`), `planar` when
+/// the key is absent.
+pub(super) fn parse_geometry(
+    section: &str,
+    geometry: Option<&str>,
+) -> Result<StackGeometry, CliError> {
     let geometry = geometry.unwrap_or("planar");
     StackGeometry::ALL
         .into_iter()
         .find(|g| g.name() == geometry)
         .ok_or_else(|| {
             CliError::Invalid(format!(
-                "`stack.geometry = \"{geometry}\"` is not supported; supported geometries: {}",
+                "`{section}.geometry = \"{geometry}\"` is not supported; supported geometries: {}",
                 names(&StackGeometry::ALL, StackGeometry::name)
             ))
         })
+}
+
+/// The inner radius `r_inner` of a section of geometry `geometry`: checked
+/// to be finite, refused for a planar section and required for a coaxial
+/// cylindrical one. The messages name `{section}.r_inner`.
+fn check_r_inner(
+    section: &str,
+    r_inner: Option<Number>,
+    geometry: StackGeometry,
+) -> Result<(), CliError> {
+    let key = format!("{section}.r_inner");
+    let Some(r) = r_inner else {
+        if geometry == StackGeometry::CoaxialCylindrical {
+            return Err(CliError::Invalid(format!(
+                "`{key}` is required when `{section}.geometry = \"coaxial_cylindrical\"`"
+            )));
+        }
+        return Ok(());
+    };
+    check_number(&key, r)?;
+    if geometry == StackGeometry::Planar {
+        return Err(CliError::Invalid(format!(
+            "`{key}` does not apply when `{section}.geometry = \"planar\"`"
+        )));
+    }
+    if r.value <= 0.0 {
+        return Err(CliError::Invalid(format!(
+            "`{key}` must be positive and finite (in m), got {}",
+            r.value
+        )));
+    }
+    Ok(())
 }
 
 /// `integrator.quantile_capacity` (#697): a bare even integer of at least
@@ -347,26 +383,8 @@ impl Input {
         for (j, &q) in s.sheet_charge.iter().flatten().enumerate() {
             check_number(&format!("stack.sheet_charge[{j}]"), q)?;
         }
-        let geometry = parse_geometry(s.geometry.as_deref())?;
-        if let Some(r_inner) = s.r_inner {
-            check_number("stack.r_inner", r_inner)?;
-            if geometry == StackGeometry::Planar {
-                return Err(CliError::Invalid(
-                    "`stack.r_inner` does not apply when `stack.geometry = \"planar\"`".into(),
-                ));
-            }
-            if r_inner.value <= 0.0 {
-                return Err(CliError::Invalid(format!(
-                    "stack.r_inner must be positive and finite (in m), got {}",
-                    r_inner.value
-                )));
-            }
-        } else if geometry == StackGeometry::CoaxialCylindrical {
-            return Err(CliError::Invalid(
-                "`stack.r_inner` is required when `stack.geometry = \"coaxial_cylindrical\"`"
-                    .into(),
-            ));
-        }
+        let geometry = parse_geometry("stack", s.geometry.as_deref())?;
+        check_r_inner("stack", s.r_inner, geometry)?;
         if geometry == StackGeometry::CoaxialCylindrical
             && s.sheet_charge.iter().flatten().any(|q| q.value != 0.0)
         {
@@ -892,6 +910,20 @@ impl Input {
                     check_number(&format!("stack_mc.layers[{i}].{key}"), n)?;
                 }
             }
+        }
+        // The same geometry keys as `[stack]`, with the same checks.
+        let geometry = parse_geometry("stack_mc", m.geometry.as_deref())?;
+        check_r_inner("stack_mc", m.r_inner, geometry)?;
+        if geometry == StackGeometry::CoaxialCylindrical
+            && m.conduction
+                .as_ref()
+                .is_some_and(|c| c.image_force.is_some())
+        {
+            return Err(CliError::Invalid(
+                "stack_mc.conduction.image_force: image-force lowering is defined for planar \
+                 stacks only, not when `stack_mc.geometry = \"coaxial_cylindrical\"`"
+                    .into(),
+            ));
         }
         self.validate_stack_conduction(m)
     }

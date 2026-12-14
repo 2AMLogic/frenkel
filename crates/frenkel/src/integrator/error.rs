@@ -312,6 +312,29 @@ pub enum IntegratorError {
     /// A non-uniform per-cell drive map on a path that cannot take it
     /// ([`Path::PerCellTimeChange`], [`Path::BinnedHazards`]).
     CellDrivesPath(Path),
+    /// [`Problem::with_cell_weights`](super::Problem::with_cell_weights)
+    /// was given the wrong number of weights.
+    CellWeightCount {
+        /// Cells in the lattice.
+        expected: usize,
+        /// Weights given.
+        found: usize,
+    },
+    /// A per-cell hazard weight is not finite and positive.
+    BadCellWeight {
+        /// The cell.
+        cell: u32,
+        /// The value.
+        value: f64,
+    },
+    /// A per-cell hazard weight map that is not all `1` under a stress that
+    /// is not piecewise constant (a ramp): [`Path::PerCellHazards`], the only
+    /// path that reads a weight per cell, needs a drive that is constant
+    /// between breakpoints.
+    CellWeightsStress,
+    /// A per-cell hazard weight map that is not all `1` on a path that cannot
+    /// take it ([`Path::PerCellTimeChange`], [`Path::BinnedHazards`]).
+    CellWeightsPath(Path),
     /// The quantile sketch of
     /// [`run_quantiles`](super::run_quantiles) refused its input: a capacity
     /// that is odd or below 2, or a `t_BD` that is not finite, which no
@@ -436,6 +459,21 @@ impl fmt::Display for IntegratorError {
             Self::CellDrivesPath(p) => write!(
                 f,
                 "a non-uniform per-cell drive map is not supported on the {p:?} path"
+            ),
+            Self::CellWeightCount { expected, found } => {
+                write!(f, "{found} cell weights for {expected} cells")
+            }
+            Self::BadCellWeight { cell, value } => write!(
+                f,
+                "hazard weight {value} of cell {cell} is not finite and positive"
+            ),
+            Self::CellWeightsStress => f.write_str(
+                "a per-cell hazard weight map that is not all 1 needs a stress that is \
+                 constant between breakpoints",
+            ),
+            Self::CellWeightsPath(p) => write!(
+                f,
+                "a per-cell hazard weight map that is not all 1 is not supported on the {p:?} path"
             ),
             Self::Quantile(e) => write!(f, "streaming quantile sketch refused: {e}"),
         }

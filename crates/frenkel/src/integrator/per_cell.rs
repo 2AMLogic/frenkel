@@ -55,6 +55,8 @@ fn drive_moved(old: &Drive, new: &Drive, delta: f64) -> bool {
         || opt(old.field, new.field)
         || opt(old.voltage, new.voltage)
         || opt(old.current_density, new.current_density)
+        || opt(old.injected_flux, new.injected_flux)
+        || opt(old.carrier_energy, new.carrier_energy)
 }
 
 /// [`super::Path::PerCellHazards`]: one unconsumed hazard `E_i − H_i` per vacant
@@ -75,6 +77,7 @@ pub(super) fn per_cell_hazards<V: Fn(u32) -> f64>(
     temperatures: Option<&[f64]>,
     fields: Option<Fields<'_>>,
     cell_drives: Option<&[Drive]>,
+    cell_weights: Option<&[f64]>,
     delta: f64,
     feedback: Option<Feedback<'_>>,
     variates: &V,
@@ -85,7 +88,17 @@ pub(super) fn per_cell_hazards<V: Fn(u32) -> f64>(
 ) {
     use std::cmp::Reverse;
     let end = stress.end_time();
-    let has_current = stress.drive_at(0.0, &[]).current_density.is_some();
+    let (mut t, mut q, mut n) = (0.0_f64, 0.0_f64, 0_u32);
+    let mut drive = match stress.try_drive_at(t, &[]) {
+        Ok(d) => d,
+        Err(failure) => {
+            result.stress_failure = Some(failure);
+            return;
+        }
+    };
+    let has_current = drive.current_density.is_some();
+    report.check(&drive);
+    let mut checked = drive;
     let state_dependent = stress.is_state_dependent();
     // The temperature field of the segment: the caller's, until a Joule
     // refresh replaces it (issue #172). `None` without a temperature field.
@@ -104,12 +117,6 @@ pub(super) fn per_cell_hazards<V: Fn(u32) -> f64>(
     let mut defects: Vec<u32> = Vec::new();
     let mut next_bp = stress.breakpoints().iter().copied().filter(|&b| b > 0.0);
     let mut barrier = next_bp.next().unwrap_or(f64::INFINITY).min(end);
-    let (mut t, mut q, mut n) = (0.0_f64, 0.0_f64, 0_u32);
-    // The drive at `t`, on which the rates of the segment are evaluated, and
-    // the last drive validity was checked at.
-    let mut drive = stress.drive(t, 0);
-    report.check(&drive);
-    let mut checked = drive;
     if let Some(fb) = feedback {
         match fb.model.power(&drive, &[]) {
             Ok(p) => p_last = p,
@@ -135,7 +142,10 @@ pub(super) fn per_cell_hazards<V: Fn(u32) -> f64>(
             let Some(d) = cell_drive(&drive, c, temps.as_deref(), fields, cell_drives) else {
                 continue;
             };
-            *rate = law.rate(&d);
+            // The weight of a cell (a positive finite `f64`, `1` where the
+            // map has none) multiplies its rate: the same product in every
+            // sample and on every thread.
+            *rate = law.rate(&d) * cell_weights.map_or(1.0, |w| w[c]);
             if *rate > 0.0 {
                 let tau = t + left[c] / *rate;
                 if tau.is_finite() && tau <= barrier {

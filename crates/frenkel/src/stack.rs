@@ -28,8 +28,71 @@
 //! one-layer stack is bit-identical to the plain integrator run), and no
 //! change to `rng.rs` is needed. Two different run seeds can still alias a
 //! layer of one with a layer of the other; the layers of one run cannot.
+//!
+//! # Coaxial cylindrical shells (issue #754)
+//!
+//! [`Stack::with_geometry`] puts the layers on the shared radial solve of
+//! [`crate::fields`] ([`Geometry::CoaxialCylindrical`], issue #752) instead of
+//! the planar one. The field of a shell is not uniform: it falls as `1 / r`.
+//! Each cell layer of a layer's lattice is then a **sub-slab** of its shell,
+//! from radial depth `k a0` to `(k + 1) a0`, and [`Stack::problems`] gives
+//! every cell its own drive through [`Problem::with_cell_drives`]: the local
+//! field at the sub-slab's mid-depth
+//! ([`CoaxialStackSolution::field_at_depth`]) and the potential drop across
+//! the sub-slab ([`CoaxialStackSolution::voltage_drop_between`]), both as
+//! magnitudes as after [`Stack::with_conduction`]. The other entries of a
+//! cell's drive are its layer's. A non-uniform map runs on
+//! [`integrator::Path::PerCellHazards`].
+//!
+//! **The cylindrical volume measure.** A column of the lattice keeps its
+//! lateral cell count at every radius, so the farther a cell lies from the
+//! axis the more dielectric it stands for. The reference is a face area
+//! `A_ref` on the inner electrode, the area the layer's lattice covers
+//! (`Lattice::area`): the lattice's `nx × ny` columns are the columns of a
+//! patch of that area, and the sub-slab of cell layer `k` of shell `j`, from
+//! radius `r_lo` to `r_hi`, is a sector with angle `A_ref / (r_inner L)`
+//! for axial length `L`. Its volume is
+//!
+//! ```text
+//! V = A_ref (r_hi - r_lo) (r_hi + r_lo) / (2 r_inner)
+//! ```
+//!
+//! against `A_ref (r_hi - r_lo)` for a planar slab, a ratio
+//! `(r_hi + r_lo) / (2 r_inner)`
+//! ([`CoaxialStackSolution::volume_ratio_between`]). That ratio is the
+//! hazard weight of the sub-slab's cells ([`Problem::with_cell_weights`]):
+//! the cell's rate at its local drive is scaled by its volume relative to
+//! a planar cell of equal thickness. As `r_inner -> ∞` the weights tend to 1.
+//! The convergence test compares a single uniform layer at positive bias
+//! without conduction, matching thickness, material, stress and reference
+//! area across geometries. For the test's smooth field-only law with
+//! positive rates, the median breakdown time approaches the planar result
+//! with relative error `O(total thickness / r_inner)`.
+//!
+//! Field-driven convergence requires matching limiting fields at each cell
+//! in the law's sign convention. At negative bias without conduction, the
+//! planar drive uses signed fields and the coaxial drive uses magnitudes.
+//! With conduction, both drives use magnitudes. In a graded group, coaxial
+//! cells read their local fields and planar cells all read the group mean.
+//! At zero applied bias, the coaxial drive retains any built-in field and
+//! planar conduction reports zero field.
+//!
+//! In a uniform layer, the local voltage tends to the limiting cell field
+//! magnitude times the sub-slab thickness. The planar stack uses the full
+//! layer drop, so voltage-dependent rates generally have a different limit
+//! for layers with multiple cells through their thickness
+//! (`docs/design/m8-stacks.md`, section 14).
+//!
+//! The nominal drive of a coaxial layer ([`Stack::drives`]) is its shell's:
+//! the mean field, the drop across the shell, as magnitudes; the cell drives
+//! replace them for the Monte Carlo. [`Stack::layer_fields`] stays signed.
+//! With a conduction solve ([`Stack::with_conduction`]) the radial solution
+//! is the solve's: the conduction stack's shells at its effective bias, so
+//! the built-in field of unequal electrodes is in the local fields as it is
+//! in the layer fields. [`OneLattice`] reads the nominal drives, the shell
+//! means, and is not depth-resolved.
 
-use crate::fields::{self, FieldError, Layer};
+use crate::fields::{self, CoaxialStackSolution, FieldError, Geometry, Layer};
 use crate::integrator::{
     self, ConstantStress, ConstantUntil, IntegratorError, Problem, SampleResult,
 };
@@ -93,6 +156,29 @@ pub enum StackError {
         /// The layer that differs.
         layer: usize,
     },
+    /// [`Stack::with_conduction`] was given the solve of a stack in another
+    /// geometry than this one's: a coaxial stack needs the solve of a coaxial
+    /// stack, which carries its radial solution ([`Stack::with_geometry`]),
+    /// and a planar one the solve of a planar stack. `coaxial` says whether
+    /// the stack is coaxial.
+    ConductionGeometry { coaxial: bool },
+    /// The coaxial conduction solve used a different inner radius.
+    ConductionRadius {
+        /// Inner radius of the breakdown stack (m).
+        expected: f64,
+        /// Inner radius of the conduction solve (m).
+        found: f64,
+    },
+    /// The outer depth of a coaxial conduction group disagrees with its
+    /// breakdown layer.
+    ConductionDepth {
+        /// Index of the breakdown layer.
+        layer: usize,
+        /// Outer depth of the layer (m).
+        expected: f64,
+        /// Outer depth of the conduction group (m), if available.
+        found: Option<f64>,
+    },
 }
 
 /// A layered stack at a constant voltage and temperature.
@@ -106,6 +192,17 @@ pub struct Stack<'a> {
     /// The nominal drive of each layer, kept so a sample can rescale its field.
     drives: Vec<Drive>,
     end_time: f64,
+    /// The applied voltage, kept for [`Stack::with_geometry`].
+    voltage: f64,
+    /// The radial solution a coaxial stack reads its sub-slab drives from
+    /// ([`Stack::with_geometry`]); `None` for a planar stack.
+    radial: Option<Box<CoaxialStackSolution>>,
+    /// Per layer, one drive per lattice cell in lattice order
+    /// ([`Stack::cell_drives`]); empty for a planar stack.
+    cell_drives: Vec<Vec<Drive>>,
+    /// Per layer, one hazard weight per lattice cell
+    /// ([`Stack::cell_weights`]); empty for a planar stack.
+    cell_weights: Vec<Vec<f64>>,
 }
 
 impl<'a> Stack<'a> {
@@ -159,7 +256,188 @@ impl<'a> Stack<'a> {
             stresses,
             drives,
             end_time,
+            voltage,
+            radial: None,
+            cell_drives: Vec::new(),
+            cell_weights: Vec::new(),
         })
+    }
+
+    /// The same stack in the coordinate geometry `geometry`
+    /// ([`Geometry::Planar`], the default, or [`Geometry::CoaxialCylindrical`]
+    /// with its inner radius): the fields are solved there, on the same
+    /// layers at the same voltage, and every layer's field and voltage
+    /// entries follow. The other entries of the drives (flux, energy, current
+    /// density) are kept, so this may be called before or after
+    /// [`Stack::with_injection`]. Call it before [`Stack::with_conduction`],
+    /// which brings the radial solution of its own solve.
+    ///
+    /// Planar, the drive entries are signed as in [`Stack::new`] and a fresh
+    /// stack is the one [`Stack::new`] gives, bit for bit. Coaxial, the laws
+    /// read magnitudes as after [`Stack::with_conduction`]: the nominal drive
+    /// of a layer is its shell's, the mean field and the drop across the
+    /// shell, and the cells of each cell layer get the drive of their
+    /// sub-slab (the module documentation, "Coaxial cylindrical shells").
+    /// [`Stack::layer_fields`] stays signed, the shell means.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::Field`] for a stack the solver refuses: in particular
+    /// an inner radius with a unit other than `"m"` or a value that is not
+    /// finite and strictly positive ([`FieldError::WrongUnit"],
+    /// [`FieldError::InvalidInnerRadius`]).
+    pub fn with_geometry(mut self, geometry: Geometry) -> Result<Self, StackError> {
+        let fl: Vec<Layer> = self
+            .layers
+            .iter()
+            .map(|l| Layer::new(l.lattice.thickness().value(), l.eps_r))
+            .collect();
+        // (field reported per layer, (field, voltage) of each layer's drive)
+        let (fields, drives): (Vec<f64>, Vec<(f64, f64)>) = match geometry {
+            Geometry::Planar => {
+                let sol =
+                    fields::solve_stack_uncharged(&fl, self.voltage).map_err(StackError::Field)?;
+                let drives = sol
+                    .field
+                    .iter()
+                    .zip(&self.layers)
+                    .map(|(&e, l)| (e, e * l.lattice.thickness().value()))
+                    .collect();
+                self.radial = None;
+                (sol.field, drives)
+            }
+            Geometry::CoaxialCylindrical { r_inner } => {
+                let sol = fields::solve_coaxial_stack_uncharged(&fl, r_inner, self.voltage)
+                    .map_err(StackError::Field)?;
+                let means: Vec<f64> = sol
+                    .voltage_drop
+                    .iter()
+                    .zip(&self.layers)
+                    .map(|(&v, l)| v / l.lattice.thickness().value())
+                    .collect();
+                let drives = means
+                    .iter()
+                    .zip(&sol.voltage_drop)
+                    .map(|(&e, &v)| (e.abs(), v.abs()))
+                    .collect();
+                self.radial = Some(Box::new(sol));
+                (means, drives)
+            }
+        };
+        for (d, &(e, v)) in self.drives.iter_mut().zip(&drives) {
+            d.field = Some(e);
+            d.voltage = Some(v);
+        }
+        self.fields = fields;
+        self.restress();
+        self.build_sub_slabs();
+        Ok(self)
+    }
+
+    /// The coordinate geometry of the stack ([`Stack::with_geometry`]):
+    /// [`Geometry::Planar`] unless it was made coaxial, else
+    /// [`Geometry::CoaxialCylindrical`] with its inner radius.
+    #[must_use]
+    pub fn geometry(&self) -> Geometry {
+        match &self.radial {
+            None => Geometry::Planar,
+            Some(sol) => sol.geometry(),
+        }
+    }
+
+    /// The inner electrode radius of a coaxial stack, in m; `None` for a
+    /// planar one.
+    #[must_use]
+    pub fn r_inner(&self) -> Option<f64> {
+        self.radial.as_ref().map(|s| s.r_inner)
+    }
+
+    /// The radial solution a coaxial stack reads its sub-slab drives from;
+    /// `None` for a planar one.
+    #[must_use]
+    pub fn radial_solution(&self) -> Option<&CoaxialStackSolution> {
+        self.radial.as_deref()
+    }
+
+    /// Per layer, the drive of every lattice cell in lattice order, where a
+    /// coaxial stack's cells differ by cell layer (the module documentation,
+    /// "Coaxial cylindrical shells"); empty for a planar stack, whose layers
+    /// are uniform.
+    #[must_use]
+    pub fn cell_drives(&self) -> &[Vec<Drive>] {
+        &self.cell_drives
+    }
+
+    /// Per layer, the hazard weight of every lattice cell in lattice order:
+    /// the cylindrical volume ratio of its sub-slab to a planar slab of the
+    /// same reference face area at the inner electrode. Empty for a planar
+    /// stack.
+    #[must_use]
+    pub fn cell_weights(&self) -> &[Vec<f64>] {
+        &self.cell_weights
+    }
+
+    /// Fixes each layer's stress from its drive.
+    fn restress(&mut self) {
+        self.stresses = self
+            .drives
+            .iter()
+            .map(|&d| ConstantStress(d).until(self.end_time))
+            .collect();
+    }
+
+    /// The sub-slab drives and hazard weights of a coaxial stack from its
+    /// radial solution and the layers' nominal drives; clears them for a
+    /// planar one. Run by every builder that changes either.
+    fn build_sub_slabs(&mut self) {
+        let Some(sol) = &self.radial else {
+            self.cell_drives.clear();
+            self.cell_weights.clear();
+            return;
+        };
+        let total = sol.total_thickness();
+        self.cell_drives.clear();
+        self.cell_weights.clear();
+        let mut start = 0.0_f64;
+        for (l, nominal) in self.layers.iter().zip(&self.drives) {
+            let lattice = &l.lattice;
+            let (nx, ny, nz) = lattice.dims();
+            let a0 = lattice.a0().value();
+            let outer = (start + lattice.thickness().value()).min(total);
+            let mut drives = Vec::with_capacity(lattice.cell_count() as usize);
+            let mut weights = Vec::with_capacity(lattice.cell_count() as usize);
+            for k in 0..nz {
+                let lo = (start + f64::from(k) * a0).min(total);
+                let hi = if k + 1 == nz {
+                    outer
+                } else {
+                    start + f64::from(k + 1) * a0
+                };
+                // Within the solution's stack: a user layer's running depth
+                // and a graded conduction stack's boundaries may differ by
+                // rounding.
+                let hi = hi.clamp(lo, total);
+                let field = sol
+                    .field_at_depth(0.5 * (lo + hi))
+                    .expect("a sub-slab of the stack");
+                let voltage = sol
+                    .voltage_drop_between(lo, hi)
+                    .expect("a sub-slab of the stack");
+                let weight = sol
+                    .volume_ratio_between(lo, hi)
+                    .expect("a sub-slab of the stack");
+                let drive = Drive {
+                    field: Some(field.abs()),
+                    voltage: Some(voltage.abs()),
+                    ..*nominal
+                };
+                drives.extend(std::iter::repeat_n(drive, (nx * ny) as usize));
+                weights.extend(std::iter::repeat_n(weight, (nx * ny) as usize));
+            }
+            self.cell_drives.push(drives);
+            self.cell_weights.push(weights);
+            start += lattice.thickness().value();
+        }
     }
 
     /// The same stack with the drives a polarity-dependent law reads: the
@@ -184,11 +462,8 @@ impl<'a> Stack<'a> {
         for (d, &e) in self.drives.iter_mut().zip(energies) {
             *d = d.with_injected_flux(flux).with_carrier_energy(e);
         }
-        self.stresses = self
-            .drives
-            .iter()
-            .map(|&d| ConstantStress(d).until(self.end_time))
-            .collect();
+        self.restress();
+        self.build_sub_slabs();
         Ok(self)
     }
 
@@ -205,10 +480,21 @@ impl<'a> Stack<'a> {
     /// terminal voltage. The sign enters through the flux and the energies.
     /// [`Self::layer_fields`] stays signed.
     ///
+    /// In a coaxial stack ([`Self::with_geometry`]) the sub-slab drives of
+    /// the cells come from the solve's own radial solution
+    /// ([`crate::conduction::stack::GroupInjection::radial`]): the conduction
+    /// stack's shells at the solve's effective bias, so the built-in field of
+    /// unequal electrodes is in the local fields as it is in the layer
+    /// fields. The solve must match this stack's geometry. For coaxial
+    /// stacks its inner radius and group boundaries must also match the
+    /// breakdown layers. A conduction group can contain several shells.
+    ///
     /// # Errors
     ///
     /// [`StackError::InjectionCount`] if the solve is not for this many
-    /// layers.
+    /// layers; [`StackError::ConductionGeometry`] if the solve was made in
+    /// the other geometry; [`StackError::ConductionRadius`] or
+    /// [`StackError::ConductionDepth`] for mismatched coaxial dimensions.
     pub fn with_conduction(
         mut self,
         solve: &crate::conduction::stack::GroupInjection,
@@ -219,6 +505,39 @@ impl<'a> Stack<'a> {
                 energies: solve.energy.len(),
                 layers: n,
             });
+        }
+        let coaxial = self.radial.is_some();
+        if coaxial != solve.radial.is_some() {
+            return Err(StackError::ConductionGeometry { coaxial });
+        }
+        if let (Some(stack), Some(radial)) = (&self.radial, &solve.radial) {
+            let expected = stack.r_inner;
+            let found = radial.r_inner;
+            if expected != found {
+                return Err(StackError::ConductionRadius { expected, found });
+            }
+            let depths = radial.depth_boundaries();
+            // A graded layer is summed as several shells in the conduction
+            // solve and as one layer here. Allow roundoff from both sums.
+            #[allow(clippy::cast_precision_loss)] // No stack has 2^53 shells.
+            let tolerance = 4.0 * f64::EPSILON * depths.len() as f64;
+            let mut expected = 0.0;
+            for (layer, stack_layer) in self.layers.iter().enumerate() {
+                expected += stack_layer.lattice.thickness().value();
+                let found = solve
+                    .radial_group_ends
+                    .get(layer)
+                    .filter(|&&end| layer + 1 < n || end == depths.len() - 1)
+                    .and_then(|&end| depths.get(end))
+                    .copied();
+                if !found.is_some_and(|depth| (depth - expected).abs() <= tolerance * expected) {
+                    return Err(StackError::ConductionDepth {
+                        layer,
+                        expected,
+                        found,
+                    });
+                }
+            }
         }
         for (i, d) in self.drives.iter_mut().enumerate() {
             let e = solve.field[i].abs();
@@ -231,11 +550,11 @@ impl<'a> Stack<'a> {
                 .with_carrier_energy(solve.energy[i]);
         }
         self.fields.clone_from(&solve.field);
-        self.stresses = self
-            .drives
-            .iter()
-            .map(|&d| ConstantStress(d).until(self.end_time))
-            .collect();
+        if let Some(sol) = &solve.radial {
+            self.radial = Some(sol.clone());
+        }
+        self.restress();
+        self.build_sub_slabs();
         Ok(self)
     }
 
@@ -245,7 +564,10 @@ impl<'a> Stack<'a> {
         &self.drives
     }
 
-    /// The uniform field (V/m) of each layer.
+    /// The field of each layer (V/m): uniform in a planar stack, the signed
+    /// mean over the radial path of a shell in a coaxial one
+    /// ([`Self::with_geometry`]), where the local field is the cells'
+    /// ([`Self::cell_drives`]).
     #[must_use]
     pub fn layer_fields(&self) -> &[f64] {
         &self.fields
@@ -265,6 +587,13 @@ impl<'a> Stack<'a> {
 
     /// One integrator [`Problem`] per layer, borrowing the stack.
     ///
+    /// Planar, each is the layer's lattice under its nominal stress. In a
+    /// coaxial stack ([`Self::with_geometry`]) every cell additionally reads
+    /// the drive of its sub-slab ([`Self::cell_drives`]) with its hazard
+    /// weight ([`Self::cell_weights`]), so the path is
+    /// [`integrator::Path::PerCellHazards`] (the module documentation, "Coaxial
+    /// cylindrical shells").
+    ///
     /// # Errors
     ///
     /// [`StackError::Integrator`] naming the layer.
@@ -275,7 +604,13 @@ impl<'a> Stack<'a> {
             .zip(&self.laws)
             .enumerate()
             .map(|(layer, ((l, s), &law))| {
-                Problem::new(l.lattice, self.rule, law, s)
+                let problem = Problem::new(l.lattice, self.rule, law, s);
+                if self.radial.is_none() {
+                    return problem.map_err(|error| StackError::Integrator { layer, error });
+                }
+                problem
+                    .and_then(|p| p.with_cell_drives(&self.cell_drives[layer]))
+                    .and_then(|p| p.with_cell_weights(&self.cell_weights[layer]))
                     .map_err(|error| StackError::Integrator { layer, error })
             })
             .collect()
@@ -288,7 +623,9 @@ impl<'a> Stack<'a> {
     /// must then cross the whole stack, where [`run`] gives each layer its
     /// own lattice and takes the minimum. One rate law `law` serves every
     /// layer: the layers differ by their drives (design note
-    /// `docs/design/m8-stacks.md`, section 11).
+    /// `docs/design/m8-stacks.md`, section 11). The drives are the layers'
+    /// nominal ones ([`Stack::drives`]): in a coaxial stack the shell means,
+    /// not the sub-slab drives of [`Stack::problems`].
     ///
     /// # Errors
     ///

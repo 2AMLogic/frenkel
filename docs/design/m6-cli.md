@@ -290,9 +290,15 @@ under that constant field, and a sample's `t_BD` is the earliest layer's.
 | `[stack_mc].seed`, `samples`, `first_sample` | as `[integrator]` | |
 | `[stack_mc].neighbour_rule` | as `[lattice]`, default `face` | One rule for every layer. |
 | `[stack_mc].layers` | array of `{ a0, area, thickness, eps_r, rate_law }` | Each builds one `StackLayer` with its own `Lattice`. `a0` is optional (default `SWEEP_A0`, `assumed`); `area` m^2, `thickness` m, `eps_r` dimensionless. `rate_law` is optional: a table with the keys of `[rate_law]` (not `power_law`) for this layer's own law; without it the layer uses `[rate_law]` (#438). |
+| `[stack_mc].geometry` | `"planar"` (default) or `"coaxial_cylindrical"`, optional | The coordinate geometry of `[stack]` (#752), through `Stack::with_geometry` (#754). Coaxial, the layers are concentric shells and every cell layer of a layer is a sub-slab of its shell under its local radial field, potential drop and volume (`docs/design/m8-stacks.md`, section 14); `[stack_mc.conduction]` runs in the same geometry. |
+| `[stack_mc].r_inner` | number, m, finite and positive | Required for `geometry = "coaxial_cylindrical"`, refused for planar, checked as `[stack].r_inner`. Reported as `stack_mc.r_inner`. |
 
 `[stack_mc]` needs `[rate_law]` and takes its lattices from its own
-`layers`, so it has no `[lattice]` and no `[stress]`. It cannot be combined
+`layers`, so it has no `[lattice]` and no `[stress]`. With `geometry =
+"coaxial_cylindrical"` the summary carries `geometry` and `r_inner` (both
+omitted for planar runs) and every layer runs on `per_cell_hazards`;
+`stack_mc.conduction.image_force`, planar only, is refused with that
+geometry by its key path. It cannot be combined
 with `[lattice]`, `[percolation]`, `[integrator]` or `[stress]`, nor with
 `[weibull].samples`: `samples.csv` holds one table, one row per sample.
 `[weibull]` without `samples` needs `[percolation]` and so is refused too.
@@ -371,11 +377,14 @@ rounding of the profile arithmetic.
 `summary.json` gains `stack_mc.conduction`: `current_density`, `injected_flux`,
 `median_t_bd` and `failing_layer` (the entry `n/2` of the sorted times and the
 modal first-failing layer), `layers.layer_<i>.{field, energy, rate,
-yield_branch, out_of_range_count, out_of_range}` (`yield_branch` is
-`power_law` or `tabulated_high_energy`, the branch of the hydrogen-release
-yield at the layer's delivered energy, and is absent for a law with one form;
-the out-of-range entries are the drive quantities outside the layer's law's
-validated range), `mechanism_windows.mechanism_<j>.{window_kt_used, truncated, provenance}`
+yield_branch, out_of_range_count, out_of_range}`. The yield branch is
+`power_law` or `tabulated_high_energy` when the law distinguishes branches.
+For coaxial geometry, `rate` is the mean of the cell rates with their
+cylindrical hazard weights. The layer reports `yield_branch` when the cells
+share a branch, and `yield_branches` when the cells span both branches.
+The out-of-range entries give one offending drive value per quantity across
+the cells. The report also contains
+`mechanism_windows.mechanism_<j>.{window_kt_used, truncated, provenance}`
 for each `direct_tunnelling` mechanism (the energy window it integrated to,
 in `k_B T` above the cathode Fermi level, and whether the part above it was
 not shown negligible — only an explicit window can set the flag: a set flag
