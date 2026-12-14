@@ -523,7 +523,9 @@ impl StackIv {
     /// What the conduction solve delivers to a generation law at stack
     /// voltage `v_c` for `state`: the carrier flux injected at the cathode and
     /// the energy the carriers deliver at the anode-side interface of each
-    /// layer (see [`Injection`]). `v_c = 0` gives zero flux and zero energies.
+    /// layer (see [`Injection`]). At `v_c = 0`, flux, current density and
+    /// delivered energies are zero. Coaxial reports still include the built-in
+    /// shell fields, and planar reports give zero fields at equilibrium.
     ///
     /// # Errors
     ///
@@ -543,14 +545,18 @@ impl StackIv {
             hole_layer_energy: vec![0.0; n],
             ballistic_energy: vec![0.0; n],
         };
-        if v_c == 0.0 {
+        let at_equilibrium = v_c == 0.0;
+        if at_equilibrium && self.symmetry == Geometry::Planar {
             return Ok(inj);
         }
         let profile = self.profile(v_c)?;
-        let q = ELEMENTARY_CHARGE.value();
         for (piece, field) in inj.layer_field.iter_mut().enumerate() {
             *field = profile.mean_field(piece);
         }
+        if at_equilibrium {
+            return Ok(inj);
+        }
+        let q = ELEMENTARY_CHARGE.value();
         // No electron cathode (zero profile drive) leaves the electron
         // quantities at zero but not the holes, whose source is fixed by the
         // terminal voltage (issue #520).

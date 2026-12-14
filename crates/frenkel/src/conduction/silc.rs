@@ -245,15 +245,15 @@
 //! # Numerics
 //!
 //! Each exponent is a sum over the profile's [`Segment`](super::Segment)s,
-//! each clipped to the side of the trap being integrated. The per-segment integral is the one
-//! shared with the direct-tunnelling channel (crate-private
-//! `conduction::wkb`, #122): `g = U − E_abs` is linear in a segment, the
-//! piece is cut at its exact turning point, and the substitution
-//! `σ = sqrt(g)` turns `∫ sqrt(g) dz` into a polynomial in `σ`, written so
-//! that it does not cancel on a nearly flat piece. It uses [`GaussLegendre`]
-//! only (design note section 8), of order [`DEFAULT_QUADRATURE_ORDER`] unless
-//! set, and is exact up to rounding for any order of at least 2; the tests
-//! show the result converged against order 64.
+//! each clipped to the side of the trap being integrated. The per-segment
+//! integral is shared with the direct-tunnelling channel (crate-private
+//! `conduction::wkb`, #122). Each piece is cut at its exact turning point
+//! and integrated with [`GaussLegendre`] in `σ = sqrt(U − E_abs)` at
+//! [`DEFAULT_QUADRATURE_ORDER`] unless configured otherwise. For planar
+//! segments the transformed integrand is polynomial, so an order of at
+//! least 2 is exact up to rounding. In coaxial shells it includes a radial
+//! exponential weight. Check convergence with a higher order, especially
+//! for large ratios of shell thickness to inner radius.
 //!
 //! Rates are combined in logarithms,
 //! `ln i = ln(q ν0) − max(e_in, e_out) − ln(1 + exp(−|e_in − e_out|))` with
@@ -297,8 +297,8 @@ use crate::numerics::GaussLegendre;
 use crate::parameter::{unit, Parameter};
 
 /// Gauss–Legendre order used unless [`TrapAssistedTunnelling::with_quadrature_order`]
-/// sets another. The `σ`-substituted integrand is a polynomial of degree 2,
-/// integrated exactly by any order of at least 2.
+/// sets another. For planar segments the `σ`-substituted integrand is a
+/// polynomial of degree 2, integrated exactly by any order of at least 2.
 pub const DEFAULT_QUADRATURE_ORDER: usize = 16;
 
 /// The two tunnelling exponents of one trap and the attempt frequency.

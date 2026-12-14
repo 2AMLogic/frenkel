@@ -444,7 +444,8 @@ pub fn check_defects(
 /// [`Conduction::current_density`], which validates the inputs first; an
 /// implementation should not override it.
 pub trait Conduction: Sync {
-    /// Checks whether the mechanism supports the stack geometry, including at zero bias.
+    /// Checks whether the mechanism supports the geometry. Stacks and the
+    /// validated current-density methods call this even at zero bias.
     ///
     /// # Errors
     ///
@@ -454,8 +455,9 @@ pub trait Conduction: Sync {
     }
 
     /// The current density for inputs already validated by
-    /// [`Conduction::current_density`]: `temperature` is finite and positive
-    /// and every defect lies in `[0, L]`.
+    /// [`Conduction::current_density`]: `temperature` is finite and positive,
+    /// every defect lies in `[0, L]`, and the mechanism supports the
+    /// profile's geometry.
     ///
     /// # Errors
     ///
@@ -522,6 +524,7 @@ pub trait Conduction: Sync {
     ) -> Result<f64, ConductionError> {
         check_temperature(temperature)?;
         check_defects(profile, defects)?;
+        self.check_geometry(profile.geometry())?;
         let j = self.current_density_checked_contacts(profile, defects, temperature, contacts)?;
         if j.is_finite() {
             Ok(j)
@@ -569,6 +572,7 @@ pub trait Conduction: Sync {
     ) -> Result<f64, ConductionError> {
         check_temperature(temperature)?;
         check_defects(profile, defects)?;
+        self.check_geometry(profile.geometry())?;
         let j =
             self.current_density_checked_floored(profile, defects, temperature, supply_floor)?;
         if j.is_finite() {
@@ -588,8 +592,9 @@ pub trait Conduction: Sync {
     ///
     /// [`ConductionError::InvalidTemperature`] for a temperature that is not
     /// finite and positive, [`ConductionError::InvalidDefect`] for a defect
-    /// outside the stack, [`ConductionError::NonFiniteResult`] if the
-    /// mechanism returns a non-finite value, and any error of the mechanism.
+    /// outside the stack, the mechanism's geometry error for an unsupported
+    /// profile, [`ConductionError::NonFiniteResult`] if the mechanism returns
+    /// a non-finite value, and any other error of the mechanism.
     fn current_density(
         &self,
         profile: &PotentialProfile,
@@ -598,6 +603,7 @@ pub trait Conduction: Sync {
     ) -> Result<f64, ConductionError> {
         check_temperature(temperature)?;
         check_defects(profile, defects)?;
+        self.check_geometry(profile.geometry())?;
         let j = self.current_density_checked(profile, defects, temperature)?;
         if j.is_finite() {
             Ok(j)

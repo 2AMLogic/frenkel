@@ -23,7 +23,7 @@ use frenkel::conduction::stack::{
 use frenkel::conduction::{
     ColumnDefect, Conduction, ConductionError, ConductionLayer, DirectTunnelling, DtQuadrature,
     ElectrodeOffsets, FowlerNordheim, ImageForce, InterfaceSteps, Lowering, PooleFrenkel,
-    PotentialProfile, TrapAssistedTunnelling,
+    PotentialProfile, SupplyContacts, TrapAssistedTunnelling,
 };
 use frenkel::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE, HBAR};
 use frenkel::fields::{
@@ -2049,6 +2049,60 @@ fn stack_carries_direct_and_fowler_nordheim_current_in_coaxial_geometry() {
 }
 
 #[test]
+fn direct_mechanism_queries_check_geometry_before_evaluation() {
+    struct PlanarOnly;
+
+    impl Conduction for PlanarOnly {
+        fn check_geometry(&self, geometry: Geometry) -> Result<(), ConductionError> {
+            match geometry {
+                Geometry::Planar => Ok(()),
+                _ => Err(ConductionError::PlanarOnlyOption {
+                    option: "test mechanism",
+                }),
+            }
+        }
+
+        fn current_density_checked(
+            &self,
+            _profile: &PotentialProfile,
+            _defects: &[ColumnDefect],
+            _temperature: f64,
+        ) -> Result<f64, ConductionError> {
+            Ok(1.0)
+        }
+    }
+
+    let layers = single(4);
+    let planar = profile(&layers, 1.0);
+    let coaxial = radial(&layers, 20e-9, 1.0);
+    let equilibrium = radial(&layers, 20e-9, 0.0);
+    let mechanism: &dyn Conduction = &PlanarOnly;
+    let contacts = SupplyContacts::default();
+    let incompatible = Err(ConductionError::PlanarOnlyOption {
+        option: "test mechanism",
+    });
+    for (profile, expected) in [
+        (&planar, Ok(1.0)),
+        (&coaxial, incompatible),
+        (&equilibrium, incompatible),
+    ] {
+        assert_eq!(mechanism.current_density(profile, &[], T), expected);
+        assert_eq!(
+            mechanism.current_density_floored(profile, &[], T, Some(0.0)),
+            expected
+        );
+        assert_eq!(
+            mechanism.current_density_contacts(profile, &[], T, &contacts),
+            expected
+        );
+        assert_eq!(
+            mechanism.current_density_contacts_with_window(profile, &[], T, &contacts),
+            expected.map(|current| (current, None))
+        );
+    }
+}
+
+#[test]
 fn planar_only_options_are_refused_with_coaxial_geometry() {
     let layers = vec![single(5)[0]
         .with_valence_band_ev(3.0, Source::Assumed, 0.5, Source::Assumed)
@@ -2247,6 +2301,45 @@ fn coaxial_profile_takes_electrode_offsets_and_the_hole_channel() {
     let inj = stack.injection(&none(&[]), -1.0).unwrap();
     assert!(rel(inj.hole_flux, j_electron_up / Q) <= 1e-12);
     assert_eq!(stack.hole_current_density(0.0), Ok(0.0));
+}
+
+#[test]
+fn coaxial_injection_reports_built_in_shell_fields_at_equilibrium() {
+    let r = 20e-9;
+    let built_in_voltage = -0.5;
+    let fresh = none(&[]);
+    for layers in [single(4), asymmetric()] {
+        let solution = coaxial_solution(&layers, r, built_in_voltage);
+        let stack = stack(layers.clone(), lattice(2, 4), dt_only(), 0.0, 0.0)
+            .with_electrodes(offsets(0.3, -0.2))
+            .with_geometry(coaxial(r));
+        let n = layers.len();
+        let injection = stack.injection(&fresh, 0.0).unwrap();
+        for (index, layer) in layers.iter().enumerate() {
+            let expected = solution.voltage_drop[index] / layer.layer().thickness;
+            assert!(rel(injection.layer_field[index], expected) <= 1e-12);
+        }
+        assert_eq!(injection.flux, 0.0);
+        assert_eq!(injection.current_density, 0.0);
+        assert_eq!(injection.hole_flux, 0.0);
+        assert_eq!(injection.layer_energy, vec![0.0; n]);
+        assert_eq!(injection.ballistic_energy, vec![0.0; n]);
+        assert_eq!(injection.hole_layer_energy, vec![0.0; n]);
+
+        let grouped = stack.injection_by_group(&fresh, 0.0, &[n]).unwrap();
+        let thickness: f64 = layers.iter().map(|layer| layer.layer().thickness).sum();
+        let expected = solution.voltage_drop.iter().sum::<f64>() / thickness;
+        assert!(rel(grouped.field[0], expected) <= 1e-12);
+        assert_eq!(grouped.flux, 0.0);
+        assert_eq!(grouped.current_density, 0.0);
+        assert_eq!(grouped.energy, vec![0.0]);
+
+        let planar = stack.with_geometry(Geometry::Planar);
+        assert_eq!(
+            planar.injection(&fresh, 0.0).unwrap().layer_field,
+            vec![0.0; n]
+        );
+    }
 }
 
 #[test]
