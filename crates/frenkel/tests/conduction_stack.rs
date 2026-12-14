@@ -27,12 +27,12 @@ use frenkel::conduction::{
 };
 use frenkel::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE, HBAR};
 use frenkel::fields::{
-    solve_coaxial_stack_uncharged, solve_stack_uncharged, CoaxialStackSolution, Geometry,
-    GeometrySolution, Layer,
+    solve_coaxial_stack_uncharged, solve_stack_uncharged, CoaxialStackSolution, FieldError,
+    Geometry, GeometrySolution, Layer,
 };
 use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::numerics::GaussLegendre;
-use frenkel::parameter::{Parameter, Source};
+use frenkel::parameter::{Parameter, Source, UnitMismatch};
 use frenkel::percolation::{run_sample, DefectOrder};
 use frenkel::rng::run_samples;
 use frenkel::stats::summary::mean_and_standard_error;
@@ -2098,6 +2098,53 @@ fn direct_mechanism_queries_check_geometry_before_evaluation() {
         assert_eq!(
             mechanism.current_density_contacts_with_window(profile, &[], T, &contacts),
             expected.map(|current| (current, None))
+        );
+    }
+}
+
+#[test]
+fn coaxial_stack_validates_radius_before_equilibrium_returns() {
+    let film = single(4)[0]
+        .with_valence_band_ev(3.0, Source::Assumed, 0.5, Source::Assumed)
+        .unwrap();
+    let fresh = none(&[]);
+    let cases = [
+        (
+            p(20.0, "nm"),
+            Err(StackError::Field(FieldError::WrongUnit(UnitMismatch {
+                name: "r_inner",
+                expected: "m",
+                found: "nm",
+            }))),
+        ),
+        (
+            p(0.0, "m"),
+            Err(StackError::Field(FieldError::InvalidInnerRadius(0.0))),
+        ),
+        (p(20e-9, "m"), Ok(())),
+    ];
+    for (radius, expected) in cases {
+        let stack = stack(vec![film], lattice(2, 4), dt_only(), 0.0, 0.0)
+            .with_holes(dt())
+            .with_geometry(Geometry::coaxial_cylindrical(radius));
+        for v in [0.0, 1.0] {
+            assert_eq!(stack.solve(&fresh, Drive::Voltage(v)).map(drop), expected);
+            assert_eq!(stack.at_stack_voltage(&fresh, v).map(drop), expected);
+            assert_eq!(stack.hole_current_density(v).map(drop), expected);
+            assert_eq!(stack.injection(&fresh, v).map(drop), expected);
+            assert_eq!(
+                stack.injection_by_group(&fresh, v, &[1]).map(drop),
+                expected
+            );
+            assert_eq!(stack.mechanism_windows(v, &[1]).map(drop), expected);
+        }
+        let drive = Drive::Current {
+            i_target: 0.0,
+            v_max: 1.0,
+        };
+        assert_eq!(
+            stack.solve(&fresh, drive).map(|point| point.i_total),
+            expected.map(|()| 0.0),
         );
     }
 }

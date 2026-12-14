@@ -206,7 +206,8 @@ use crate::conduction::{
 };
 use crate::constants::{ELEMENTARY_CHARGE, VACUUM_PERMITTIVITY};
 use crate::fields::{
-    solve_stack_uncharged_with_geometry, FieldError, Geometry, GeometrySolution, Layer,
+    solve_stack_uncharged_with_geometry, validate_r_inner, FieldError, Geometry, GeometrySolution,
+    Layer,
 };
 use crate::lattice::{Lattice, INTEGER_TOLERANCE};
 use crate::numerics::{bisect_rel, RootError};
@@ -762,6 +763,8 @@ impl StackIv {
     /// stack voltage `v_c`, and the profile of every column is the shared
     /// radial solution of [`crate::fields`] (issue #752). Without this call
     /// the stack is planar and every result is unchanged.
+    /// The inner radius is validated when the stack is evaluated, including
+    /// at zero bias.
     ///
     /// The direct-tunnelling and trap-assisted channels then integrate the
     /// radial WKB action along the radial distance, and Fowler–Nordheim, as a
@@ -1111,9 +1114,10 @@ impl StackIv {
         )?)
     }
 
-    /// Checks stack options and mechanism geometry before evaluating any bias.
+    /// Checks the geometry, stack options and mechanisms before evaluating any bias.
     fn check_symmetry_options(&self) -> Result<(), StackError> {
-        if self.symmetry != Geometry::Planar {
+        if let Geometry::CoaxialCylindrical { r_inner } = self.symmetry {
+            validate_r_inner(r_inner)?;
             if self.image_force.is_some() {
                 return Err(StackError::PlanarOnlyOption {
                     option: "image-force lowering (StackIv::with_image_force)",

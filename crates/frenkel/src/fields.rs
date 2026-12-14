@@ -681,7 +681,7 @@ fn validate_sheet_charge(layer_count: usize, sheet_charge: &[f64]) -> Result<(),
     Ok(())
 }
 
-fn validate_r_inner(r_inner: Parameter) -> Result<f64, FieldError> {
+pub(crate) fn validate_r_inner(r_inner: Parameter) -> Result<f64, FieldError> {
     let r0 = r_inner.expect_unit("r_inner", unit::LENGTH)?;
     if !(r0.is_finite() && r0 > 0.0) {
         return Err(FieldError::InvalidInnerRadius(r0));
