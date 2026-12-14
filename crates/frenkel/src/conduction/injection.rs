@@ -55,13 +55,13 @@ impl Cathode {
     /// ([`PotentialProfile::bias_energy`]). The built-in field of unequal
     /// electrodes is not part of it, so `V = 0` has no cathode.
     pub(crate) fn of(profile: &PotentialProfile) -> Option<Self> {
-        let rise = profile.bias_energy();
-        if rise == 0.0 {
+        let voltage = profile.applied_voltage();
+        if voltage == 0.0 {
             return None;
         }
         // V > 0: cathode at z = L, Fermi level 0. V < 0: cathode at z = 0,
         // Fermi level -qV = q|V| = -rise.
-        Some(Self::at_side(profile, rise > 0.0))
+        Some(Self::at_side(profile, voltage > 0.0))
     }
 
     /// The electrode at `z = L` (`at_far_end`) or `z = 0` taken as the source

@@ -70,7 +70,7 @@
 //! `t ∈ [0, k]`,
 //!
 //! ```text
-//! ∫ sqrt(g) dx = (r_hi k / |ΔU|) ∫ 2 σ² e^{t(σ)} dσ,   t(σ) = t_hi + (hi − σ²) k / ΔU
+//! ∫ sqrt(g) dx = (r_hi k / |ΔU|) ∫ 2 σ² e^{t(σ) − t_hi} dσ,   t(σ) = t_hi + (hi − σ²) k / ΔU
 //! ```
 //!
 //! where `hi` is the larger end value of `g`, `t_hi` and `r_hi` its

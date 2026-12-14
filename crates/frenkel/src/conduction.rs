@@ -137,7 +137,7 @@ pub use profile::{
     SOLUTION_CONSISTENCY_TOLERANCE,
 };
 
-use crate::fields::FieldError;
+use crate::fields::{FieldError, Geometry};
 use crate::parameter::{Parameter, UnitMismatch};
 
 /// Why a conduction type could not be built or a current not evaluated.
@@ -161,6 +161,13 @@ pub enum ConductionError {
         layers: usize,
         /// Number of per-layer fields in the solution.
         fields: usize,
+    },
+    /// A coaxial solution must supply one potential at each shell boundary.
+    BoundaryCountMismatch {
+        /// Number of shells plus one.
+        expected: usize,
+        /// Number of boundary potentials supplied.
+        actual: usize,
     },
     /// A value of `U` came out non-finite.
     NonFiniteProfile,
@@ -274,6 +281,9 @@ impl fmt::Display for ConductionError {
             Self::LayerCountMismatch { layers, fields } => write!(
                 f,
                 "{layers} conduction layers but {fields} per-layer fields in the stack solution"
+            ),
+            Self::BoundaryCountMismatch { expected, actual } => write!(
+                f, "expected {expected} shell boundary potentials, got {actual}"
             ),
             Self::NonFiniteProfile => write!(f, "the potential profile is not finite"),
             Self::InvalidThickness { layer, thickness } => write!(
@@ -434,6 +444,15 @@ pub fn check_defects(
 /// [`Conduction::current_density`], which validates the inputs first; an
 /// implementation should not override it.
 pub trait Conduction: Sync {
+    /// Checks whether the mechanism supports the stack geometry, including at zero bias.
+    ///
+    /// # Errors
+    ///
+    /// A geometry-specific mechanism returns its configuration error here.
+    fn check_geometry(&self, _geometry: Geometry) -> Result<(), ConductionError> {
+        Ok(())
+    }
+
     /// The current density for inputs already validated by
     /// [`Conduction::current_density`]: `temperature` is finite and positive
     /// and every defect lies in `[0, L]`.

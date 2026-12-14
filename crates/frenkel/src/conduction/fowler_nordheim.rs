@@ -40,8 +40,8 @@
 //!
 //! # Regime and what is left out
 //!
-//! - **Single layer only.** `A` and `B` are defined for one barrier of one
-//!   mass. A multilayer profile returns [`ConductionError::OutsideRegime`];
+//! - **Planar closed form, single layer only.** `A` and `B` describe one
+//!   barrier with one effective mass. A multilayer planar profile returns [`ConductionError::OutsideRegime`];
 //!   the direct-tunnelling integral ([`super::direct_tunnelling`]) handles
 //!   stacks.
 //! - **Triangular barrier only.** The barrier is triangular when the electron
@@ -76,7 +76,7 @@
 //!
 //! # Coaxial cylindrical shells (issue #753)
 //!
-//! A coaxial single-shell profile ([`PotentialProfile::coaxial`]) has no
+//! A coaxial shell profile ([`PotentialProfile::coaxial`]) has no
 //! uniform field, so the closed form does not hold as written, and
 //! [`FowlerNordheim::coefficients`] refuses it. The radial path,
 //! [`FowlerNordheim::radial_coefficients`], keeps the WKB picture:
@@ -85,21 +85,19 @@
 //! J = A F_inj^2 exp(−S),   S = 2 ∫ κ dr  at the cathode Fermi level
 //! ```
 //!
-//! `S` is the radial WKB action over the shell (crate-private
+//! `S` is the radial WKB action across all shells (crate-private
 //! `conduction::wkb`, the one shared with the other tunnelling channels) and
 //! `F_inj` the local field magnitude at the injecting shell boundary,
 //! `|dU/dz| / q` there ([`PotentialProfile::local_slope`]). `A` is the same
-//! prefactor as above: it is the supply of the emitting electrode, a property
-//! of its surface, not of the barrier beyond it. The current density is
-//! referred to that injecting shell boundary (the type docs of
+//! prefactor as above, using the barrier and mass of the injecting shell.
+//! The current density is referred to its boundary (the type docs of
 //! [`PotentialProfile`]). This form is \[re-derived\]: the derivation of the
 //! design note, section 2.1, with the barrier exponent replaced by the exact
 //! radial action; no paper on emission from a cylindrical surface was read.
-//! As `r_inner -> inf`, `F_inj -> F` and `S -> B / F`, so the radial path
-//! tends to the closed form with an `O(L / r_inner)` difference (tested).
-//! The regime checks are those of the closed form: one layer, a barrier at
-//! the injecting interface, and the anode-side barrier below the cathode
-//! Fermi level.
+//! For a single shell as `r_inner -> inf`, `F_inj -> F` and `S -> B / F`.
+//! The difference from the closed form is `O(L / r_inner)` (tested).
+//! The injecting interface must present a barrier and the anode-side barrier
+//! must lie below the cathode Fermi level.
 
 use crate::conduction::injection::Cathode;
 use crate::conduction::wkb;
@@ -160,13 +158,13 @@ pub struct FnCoefficients {
 }
 
 /// The quantities of the radial Fowler–Nordheim path for one biased
-/// single-shell coaxial profile (module docs, "Coaxial cylindrical shells").
+/// coaxial shell profile (module docs, "Coaxial cylindrical shells").
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FnRadialCoefficients {
     /// Barrier at the injecting shell boundary `φ_B`, in J (read from the
     /// profile).
     pub barrier: f64,
-    /// Effective mass `m_ox` of the shell, in kg (read from the profile).
+    /// Effective mass `m_ox` of the injecting shell, in kg (read from the profile).
     pub effective_mass: f64,
     /// Local field magnitude `F_inj = |dU/dz| / q` at the injecting shell
     /// boundary, in V/m.
@@ -205,14 +203,14 @@ impl FowlerNordheim {
         &self,
         profile: &PotentialProfile,
     ) -> Result<FnCoefficients, ConductionError> {
-        let segs = profile.segments();
-        if segs.len() != 1 {
-            return Err(outside("single-layer profile required"));
-        }
         if profile.is_coaxial() {
             return Err(ConductionError::PlanarOnlyOption {
                 option: "FowlerNordheim::coefficients (the closed form; radial_coefficients for a coaxial profile)",
             });
+        }
+        let segs = profile.segments();
+        if segs.len() != 1 {
+            return Err(outside("single-layer profile required"));
         }
         let seg = segs[0];
         let cathode = Cathode::of(profile).ok_or_else(|| outside("zero applied voltage"))?;
@@ -247,26 +245,22 @@ impl FowlerNordheim {
     }
 
     /// `φ_B`, `m_ox`, `F_inj`, the radial WKB action and `A` for a biased
-    /// single-shell coaxial profile (module docs, "Coaxial cylindrical
+    /// coaxial shell profile (module docs, "Coaxial cylindrical
     /// shells"). The action is `2 ∫ κ dr` at the cathode Fermi level over
-    /// the whole shell, evaluated with the shared WKB integral in a
+    /// the full shell stack, evaluated with the shared WKB integral in a
     /// [`GaussLegendre`] rule of order 16; `F_inj` is the local field at the
     /// injecting shell boundary, the inner one for `V < 0` and the outer one
     /// for `V > 0`.
     ///
     /// # Errors
     ///
-    /// [`ConductionError::OutsideRegime`] for a multilayer or a planar
-    /// profile, for `V = 0`, for `φ_B <= 0`, and for `q |V_ox| <= φ_B`
-    /// (trapezoidal barrier).
+    /// [`ConductionError::OutsideRegime`] for a planar profile, for `V = 0`,
+    /// for `φ_B <= 0`, or when the anode barrier is at or above the cathode
+    /// Fermi level.
     pub fn radial_coefficients(
         &self,
         profile: &PotentialProfile,
     ) -> Result<FnRadialCoefficients, ConductionError> {
-        let segs = profile.segments();
-        if segs.len() != 1 {
-            return Err(outside("single-layer profile required"));
-        }
         if !profile.is_coaxial() {
             return Err(outside("coaxial profile required"));
         }
@@ -276,16 +270,14 @@ impl FowlerNordheim {
         if cathode.barrier <= 0.0 {
             return Err(outside("no barrier: phi_B <= 0"));
         }
-        // q|V_ox| <= phi_B  <=>  the barrier at the anode interface is still
-        // at or above the cathode Fermi level (trapezoidal).
         if cathode.anode_side_barrier >= 0.0 {
-            return Err(outside("trapezoidal barrier: q|V_ox| <= phi_B"));
+            return Err(outside("anode barrier at or above the cathode Fermi level"));
         }
         let q = constants::ELEMENTARY_CHARGE.value();
         let thickness = profile.thickness();
         let at = if cathode.at_far_end { thickness } else { 0.0 };
         let field = profile.local_slope(at)?.abs() / q;
-        let m_ox = segs[0].effective_mass;
+        let m_ox = profile.effective_mass(at)?;
         let phi = cathode.barrier;
         let rule = GaussLegendre::new(RADIAL_ACTION_ORDER).map_err(|_| {
             ConductionError::InvalidParameter {
@@ -329,7 +321,7 @@ impl Conduction for FowlerNordheim {
         _defects: &[ColumnDefect],
         _temperature: f64,
     ) -> Result<f64, ConductionError> {
-        if profile.segments().len() != 1 {
+        if !profile.is_coaxial() && profile.segments().len() != 1 {
             return Err(outside("single-layer profile required"));
         }
         if Cathode::of(profile).is_none() {

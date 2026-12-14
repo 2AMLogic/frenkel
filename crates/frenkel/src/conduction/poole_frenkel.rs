@@ -55,6 +55,7 @@ use crate::conduction::{
     positive_parameter, ColumnDefect, Conduction, ConductionError, PotentialProfile,
 };
 use crate::constants;
+use crate::fields::Geometry;
 use crate::parameter::{Parameter, Source};
 
 /// Formula reference of `β`.
@@ -193,6 +194,15 @@ impl PooleFrenkel {
 }
 
 impl Conduction for PooleFrenkel {
+    fn check_geometry(&self, geometry: Geometry) -> Result<(), ConductionError> {
+        if geometry != Geometry::Planar {
+            return Err(ConductionError::PlanarOnlyOption {
+                option: "Poole-Frenkel (one uniform field per layer)",
+            });
+        }
+        Ok(())
+    }
+
     /// `J = q μN_c F exp(-(φ_T - s β sqrt F)/(k_B T))` in A/m^2 with
     /// `F = |V|/t` of the one layer; exactly `0.0` at `V = 0`.
     fn current_density_checked(
@@ -201,16 +211,12 @@ impl Conduction for PooleFrenkel {
         _defects: &[ColumnDefect],
         temperature: f64,
     ) -> Result<f64, ConductionError> {
+        self.check_geometry(profile.geometry())?;
         let segs = profile.segments();
         if segs.len() != 1 {
             return Err(ConductionError::OutsideRegime {
                 mechanism: NAME,
                 reason: "single-layer profile required",
-            });
-        }
-        if profile.is_coaxial() {
-            return Err(ConductionError::PlanarOnlyOption {
-                option: "Poole-Frenkel (one uniform field per layer)",
             });
         }
         let field = segs[0].slope().abs() / constants::ELEMENTARY_CHARGE.value();

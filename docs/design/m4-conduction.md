@@ -1028,7 +1028,7 @@ which is the planar integral with the smooth weight `r_j e^t`. The
 substitution `σ = sqrt(g)` is made in `t`; on the forbidden stretch of a piece
 
 ```text
-∫ sqrt(g) dr = (r_hi k_j / |dU|) ∫ 2 σ² e^{t(σ)} dσ,   t(σ) = t_hi + (hi - σ²) k_j / dU
+∫ sqrt(g) dr = (r_hi k_j / |dU|) ∫ 2 σ² e^{t(σ) − t_hi} dσ,   t(σ) = t_hi + (hi - σ²) k_j / dU
 ```
 
 with `dU = u_start - u_end` and `hi`, `t_hi`, `r_hi` the larger end value of
@@ -1060,11 +1060,13 @@ J = A F_inj² exp(-S),   S = 2 ∫ κ dr at the cathode Fermi level
 ```
 
 with `F_inj = |dU/dz| / q` the local field at the injecting shell boundary and
-`A` the prefactor of section 2.1, the supply of the emitting electrode. This
-form is \[re-derived\]: the derivation of section 2.1 with the barrier exponent
-replaced by the exact radial action. No paper on emission from a cylindrical
-surface was read. As `r_inner -> ∞`, `F_inj -> F` and `S -> B / F`, so the
-path tends to the closed form. The regime checks are those of section 2.1.
+`A` the prefactor of section 2.1, using the mass and barrier of the injecting
+shell. The action sums the forbidden parts of every shell with its own mass.
+This form is \[re-derived\] from section 2.1 using the radial action for the
+exponent. No paper on emission from a cylindrical surface was read. For a
+single shell as `r_inner -> ∞`, `F_inj -> F` and `S -> B / F`, so the path
+tends to the closed form. The injecting barrier
+must be positive and the anode barrier must lie below the cathode Fermi level.
 
 **Planar limit, measured** (`crates/frenkel/tests/conduction_stack.rs`): each
 radial current density tends to the planar one with a first-order difference

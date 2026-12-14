@@ -500,6 +500,7 @@ impl StackIv {
     /// # Errors
     ///
     /// [`StackError::InvalidVoltage`] for a non-finite `v_c`,
+    /// a geometry error for an incompatible option,
     /// [`ConductionError::MissingValenceBand`] for a layer without hole
     /// inputs, [`ConductionError::HolesWithSemiconductor`],
     /// [`ConductionError::HolesWithElectrodeOffsets`],
@@ -509,6 +510,7 @@ impl StackIv {
         if !v_c.is_finite() {
             return Err(StackError::InvalidVoltage(v_c));
         }
+        self.check_symmetry_options()?;
         if v_c == 0.0 {
             return Ok(0.0);
         }
@@ -546,8 +548,8 @@ impl StackIv {
         }
         let profile = self.profile(v_c)?;
         let q = ELEMENTARY_CHARGE.value();
-        for (f, s) in inj.layer_field.iter_mut().zip(profile.segments()) {
-            *f = s.slope() / q;
+        for (piece, field) in inj.layer_field.iter_mut().enumerate() {
+            *field = profile.mean_field(piece);
         }
         // No electron cathode (zero profile drive) leaves the electron
         // quantities at zero but not the holes, whose source is fixed by the

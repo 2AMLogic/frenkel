@@ -158,11 +158,22 @@ impl ImageForce {
     /// change brackets it and [`bisect_rel`] finds it. Without lowering the
     /// maximum is the largest layer-end value.
     ///
+    /// # Panics
+    ///
+    /// Panics for a coaxial profile. Use [`Self::try_barrier_heights`] when
+    /// the profile geometry is chosen at runtime.
+    #[must_use]
+    pub fn barrier_heights(&self, profile: &PotentialProfile) -> BarrierHeights {
+        self.try_barrier_heights(profile)
+            .expect("image-force barrier heights require a planar profile")
+    }
+
+    /// Computes the image-lowered barrier heights for a planar profile.
+    ///
     /// # Errors
     ///
-    /// [`ConductionError::PlanarOnlyOption`] for a coaxial profile: the
-    /// image potential is the planar two-electrode form (issue #753).
-    pub fn barrier_heights(
+    /// [`ConductionError::PlanarOnlyOption`] for a coaxial profile.
+    pub fn try_barrier_heights(
         &self,
         profile: &PotentialProfile,
     ) -> Result<BarrierHeights, ConductionError> {

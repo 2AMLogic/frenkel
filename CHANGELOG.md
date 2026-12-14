@@ -30,7 +30,9 @@ All notable changes to this project are recorded here. The format follows
   along the radial distance with exact turning points and per-shell masses,
   and converges to the planar action at `O(L / r_inner)`. Fowler–Nordheim
   gains a radial path, `A F_inj^2 exp(-S)` with the local field at the
-  injecting shell boundary (`FnRadialCoefficients`). The current density is
+  injecting shell boundary (`FnRadialCoefficients`) and the action through
+  all shells. `ImageForce::try_barrier_heights` checks the geometry while
+  `barrier_heights` keeps its planar signature. The current density is
   referred to the injecting shell boundary (`2 π r J = I/L`;
   `PotentialProfile::cathode_radius`). Image-force lowering, a semiconductor
   electrode, Poole–Frenkel and the closed-form Fowler–Nordheim coefficients

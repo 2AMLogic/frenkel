@@ -1812,10 +1812,10 @@ fn fowler_nordheim_radial_path_uses_the_local_field_and_the_radial_action() {
         previous = Some((e_inner, e_outer));
     }
 
-    // Regime checks of the closed form carry over.
-    let multi = radial(&asymmetric(), r, -v);
+    // The planar closed form still requires one layer.
+    let planar_multi = profile(&asymmetric(), -v);
     assert!(matches!(
-        FowlerNordheim.current_density(&multi, &[], T),
+        FowlerNordheim.current_density(&planar_multi, &[], T),
         Err(ConductionError::OutsideRegime { .. })
     ));
     let trapezoid = radial(&layers, r, -2.0);
@@ -1831,6 +1831,121 @@ fn fowler_nordheim_radial_path_uses_the_local_field_and_the_radial_action() {
         FowlerNordheim.radial_coefficients(&planar),
         Err(ConductionError::OutsideRegime { .. })
     ));
+}
+
+#[test]
+fn radial_fowler_nordheim_crosses_shell_boundaries_at_both_polarities() {
+    let r = 20e-9;
+    let whole = single(4);
+    let split = vec![single(2)[0]; 2];
+    let fresh = none(&[]);
+    let stack = |layers: &[ConductionLayer]| {
+        StackIv::new(
+            layers.to_vec(),
+            lattice(2, 4),
+            vec![Box::new(FowlerNordheim)],
+            T,
+            circuit(0.0, 0.0),
+        )
+        .unwrap()
+        .with_geometry(coaxial(r))
+    };
+    let whole_stack = stack(&whole);
+    let split_stack = stack(&split);
+    for v in [-6.0, 6.0] {
+        let current = whole_stack
+            .solve(&fresh, Drive::Voltage(v))
+            .unwrap()
+            .i_total;
+        let divided = split_stack
+            .solve(&fresh, Drive::Voltage(v))
+            .unwrap()
+            .i_total;
+        assert_eq!(current.signum(), v.signum());
+        assert!(rel(divided, current) <= 1e-12);
+    }
+    // Both shells contribute forbidden distance at the cathode Fermi level.
+    let mut layers = split;
+    layers[1] = ConductionLayer::from_ev(
+        Layer::new(2e-9, 5.0),
+        2.5,
+        Source::Assumed,
+        0.3,
+        Source::Assumed,
+    )
+    .unwrap();
+    let stack = stack(&layers);
+    for v in [-3.2, 3.2] {
+        let sol = coaxial_solution(&layers, r, v);
+        let profile = PotentialProfile::coaxial(&layers, &sol).unwrap();
+        let c = FowlerNordheim.radial_coefficients(&profile).unwrap();
+        let (shell, field, ef) = if v < 0.0 {
+            (0, sol.shell_boundary_field[0].inner, -Q * v)
+        } else {
+            (1, sol.shell_boundary_field[1].outer, 0.0)
+        };
+        let mass = layers[shell].effective_mass().value();
+        let barrier = layers[shell].affinity_offset().value();
+        let a = frenkel::conduction::fowler_nordheim::prefactor_a(barrier, mass);
+        let inner = graded_action(&layers, &sol, ef, 0.0, 2e-9);
+        let outer = graded_action(&layers, &sol, ef, 2e-9, 4e-9);
+        assert!(inner > 0.0 && outer > 0.0);
+        assert_eq!(c.effective_mass, mass);
+        assert!(rel(c.barrier, barrier) <= 1e-12);
+        assert!(rel(c.field, field.abs()) <= 1e-12);
+        assert!(rel(c.action, inner + outer) <= 1e-11);
+        let expected = v.signum() * (4.0 * A0 * A0) * a * field.powi(2) * (-(inner + outer)).exp();
+        assert!(
+            rel(
+                stack.solve(&fresh, Drive::Voltage(v)).unwrap().i_total,
+                expected
+            ) <= 1e-10
+        );
+    }
+}
+
+#[test]
+fn tiny_radial_bias_preserves_the_cathode_and_electric_field() {
+    let layers = single(4);
+    let r = 20e-9;
+    let stack = StackIv::new(layers.clone(), lattice(2, 4), vec![], T, circuit(0.0, 0.0))
+        .unwrap()
+        .with_geometry(coaxial(r));
+    for v in [-1e-16, 1e-16] {
+        let sol = coaxial_solution(&layers, r, v);
+        let profile = PotentialProfile::coaxial(&layers, &sol).unwrap();
+        assert_eq!(profile.applied_voltage(), v);
+        assert_eq!(
+            profile.cathode_radius(),
+            Some(if v < 0.0 { r } else { r + 4e-9 })
+        );
+        for z in [0.0, 2e-9, 4e-9] {
+            assert!(
+                rel(
+                    profile.local_slope(z).unwrap() / Q,
+                    sol.field_at_depth(z).unwrap()
+                ) < 1e-14
+            );
+        }
+        let injection = stack.injection(&none(&[]), v).unwrap();
+        assert!(rel(injection.layer_field[0], sol.voltage_drop[0] / 4e-9) < 1e-14);
+    }
+}
+
+#[test]
+fn coaxial_profile_rejects_malformed_boundary_counts() {
+    let layers = single(4);
+    for count in [0, 1, 3] {
+        let mut sol = coaxial_solution(&layers, 20e-9, 1.0);
+        sol.boundary_potential.resize(count, 0.0);
+        assert_eq!(
+            PotentialProfile::coaxial(&layers, &sol),
+            Err(ConductionError::BoundaryCountMismatch {
+                expected: 2,
+                actual: count
+            })
+        );
+    }
 }
 
 #[test]
@@ -1935,13 +2050,16 @@ fn stack_carries_direct_and_fowler_nordheim_current_in_coaxial_geometry() {
 
 #[test]
 fn planar_only_options_are_refused_with_coaxial_geometry() {
-    let layers = single(5);
+    let layers = vec![single(5)[0]
+        .with_valence_band_ev(3.0, Source::Assumed, 0.5, Source::Assumed)
+        .unwrap()];
     let lat = lattice(3, 5);
     let fresh = none(&[]);
     let build = |mechanisms: Vec<Box<dyn Conduction>>| {
         StackIv::new(layers.clone(), lat, mechanisms, T, circuit(0.0, 0.0))
             .unwrap()
             .with_geometry(coaxial(20e-9))
+            .with_holes(dt())
     };
     // Image-force lowering: the planar two-electrode image potential.
     let model = ImageForce::new(2.5).unwrap();
@@ -1966,6 +2084,9 @@ fn planar_only_options_are_refused_with_coaxial_geometry() {
         stack.injection_by_group(&fresh, -1.0, &[1]),
         Err(StackError::PlanarOnlyOption { .. })
     ));
+    for v in [0.0, 1.0] {
+        assert_eq!(stack.hole_current_density(v), image);
+    }
     // A semiconductor electrode: planar MIS electrostatics. Illustrative
     // silicon-like values, as in the unit tests of the stack.
     let si = SemiconductorElectrode::new(
@@ -1987,14 +2108,26 @@ fn planar_only_options_are_refused_with_coaxial_geometry() {
             option: "semiconductor electrode (StackIv::with_semiconductor)"
         })
     ));
+    for v in [0.0, 1.0] {
+        assert!(matches!(
+            stack.semiconductor_state(v),
+            Err(StackError::PlanarOnlyOption { .. })
+        ));
+        assert!(matches!(
+            stack.hole_current_density(v),
+            Err(StackError::PlanarOnlyOption { .. })
+        ));
+    }
     // Poole–Frenkel: one uniform field per layer.
     let stack = build(vec![Box::new(pf())]);
-    assert!(matches!(
-        stack.solve(&fresh, Drive::Voltage(1.0)),
-        Err(StackError::Conduction(
-            ConductionError::PlanarOnlyOption { .. }
-        ))
-    ));
+    for v in [-1.0, 0.0, 1.0] {
+        assert!(matches!(
+            stack.solve(&fresh, Drive::Voltage(v)),
+            Err(StackError::Conduction(
+                ConductionError::PlanarOnlyOption { .. }
+            ))
+        ));
+    }
     // The same options on the profile itself.
     let profile = radial(&layers, 20e-9, 1.0);
     assert!(matches!(
@@ -2002,7 +2135,7 @@ fn planar_only_options_are_refused_with_coaxial_geometry() {
         Err(ConductionError::PlanarOnlyOption { .. })
     ));
     assert!(matches!(
-        model.barrier_heights(&profile),
+        model.try_barrier_heights(&profile),
         Err(ConductionError::PlanarOnlyOption { .. })
     ));
     // Nothing planar-only: electrode offsets and interface steps take the
@@ -2071,6 +2204,12 @@ fn coaxial_profile_takes_electrode_offsets_and_the_hole_channel() {
             - 0.2 * Q
             - Q * total.potential_at_depth(z).unwrap();
         assert!((with.value(z).unwrap() - want).abs() <= 1e-12 * Q);
+        assert!(
+            rel(
+                with.local_slope(z).unwrap() / Q,
+                total.field_at_depth(z).unwrap()
+            ) <= 1e-12
+        );
     }
     assert!(rel(with.applied_voltage(), v) <= 1e-15);
 

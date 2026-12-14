@@ -972,12 +972,13 @@ impl StackIv {
     ///
     /// # Errors
     ///
-    /// [`StackError::InvalidVoltage`] for a non-finite `v_c`, and
-    /// [`StackError::Semiconductor`].
+    /// [`StackError::InvalidVoltage`] for a non-finite `v_c`, a geometry
+    /// error for an incompatible option, or [`StackError::Semiconductor`].
     pub fn semiconductor_state(&self, v_c: f64) -> Result<Option<SurfaceState>, StackError> {
         if !v_c.is_finite() {
             return Err(StackError::InvalidVoltage(v_c));
         }
+        self.check_symmetry_options()?;
         let Some(g) = &self.semiconductor else {
             return Ok(None);
         };
@@ -1110,22 +1111,22 @@ impl StackIv {
         )?)
     }
 
-    /// [`StackError::PlanarOnlyOption`] for a planar-only option of a coaxial
-    /// cylindrical stack ([`Self::with_geometry`]); nothing to check for a
-    /// planar stack, whose options are all defined.
+    /// Checks stack options and mechanism geometry before evaluating any bias.
     fn check_symmetry_options(&self) -> Result<(), StackError> {
-        if self.symmetry == Geometry::Planar {
-            return Ok(());
+        if self.symmetry != Geometry::Planar {
+            if self.image_force.is_some() {
+                return Err(StackError::PlanarOnlyOption {
+                    option: "image-force lowering (StackIv::with_image_force)",
+                });
+            }
+            if self.semiconductor.is_some() {
+                return Err(StackError::PlanarOnlyOption {
+                    option: "semiconductor electrode (StackIv::with_semiconductor)",
+                });
+            }
         }
-        if self.image_force.is_some() {
-            return Err(StackError::PlanarOnlyOption {
-                option: "image-force lowering (StackIv::with_image_force)",
-            });
-        }
-        if self.semiconductor.is_some() {
-            return Err(StackError::PlanarOnlyOption {
-                option: "semiconductor electrode (StackIv::with_semiconductor)",
-            });
+        for mechanism in &self.mechanisms {
+            mechanism.check_geometry(self.symmetry)?;
         }
         Ok(())
     }

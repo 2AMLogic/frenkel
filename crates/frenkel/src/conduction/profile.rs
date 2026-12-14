@@ -493,16 +493,6 @@ impl Segment {
         let t = ((z - self.z_start) / r_start).ln_1p();
         self.u_start - (self.u_start - self.u_end) * (t / log_term)
     }
-
-    /// The local slope `dU/dz` at `z` on the coaxial (logarithmic) shape, in
-    /// J/m: `-(u_start - u_end) / (k r)` with `r = r_start + (z - z_start)`
-    /// the radius at `z`. It is `q E_r(r)` of the shell, equal to
-    /// [`Self::slope`] times `d / (k r)`, so it falls as `1 / r`.
-    #[must_use]
-    pub(super) fn log_slope(&self, z: f64, r_start: f64, log_term: f64) -> f64 {
-        let r = r_start + (z - self.z_start);
-        -(self.u_start - self.u_end) / (log_term * r)
-    }
 }
 
 /// The coaxial cylindrical shape of a [`PotentialProfile`] (issue #753).
@@ -511,11 +501,15 @@ pub(super) struct Radial {
     /// The [`Geometry::CoaxialCylindrical`] value, with the provenance of
     /// `r_inner`.
     geometry: Geometry,
+    /// Signed terminal voltage of the radial solve, excluding built-in fields.
+    voltage: f64,
     /// Inner electrode radius `r_0`, in m.
     r_inner: f64,
     /// `k_j = ln_1p(d_j / r_j)` of each piece, with `r_j = r_0 + z_start`
     /// its inner radius.
     log_terms: Vec<f64>,
+    /// Signed drop across each shell, including the built-in field, in V.
+    voltage_drop: Vec<f64>,
 }
 
 impl Radial {
@@ -534,9 +528,12 @@ impl Radial {
         seg.log_value(z, self.r_inner + seg.z_start, self.log_terms[piece])
     }
 
-    /// [`Segment::log_slope`] on piece `piece`.
-    fn slope(&self, piece: usize, seg: &Segment, z: f64) -> f64 {
-        seg.log_slope(z, self.r_inner + seg.z_start, self.log_terms[piece])
+    /// `q E_r(r) = q ΔV_j / (k_j r)` from the electrostatic solve. Subtracting
+    /// the barrier energies at the shell ends would lose small voltage drops.
+    fn slope(&self, piece: usize, z: f64) -> f64 {
+        let r = self.r_inner + z;
+        constants::ELEMENTARY_CHARGE.value()
+            * (self.voltage_drop[piece] / (self.log_terms[piece] * r))
     }
 }
 
@@ -717,7 +714,9 @@ impl PotentialProfile {
     ///
     /// [`ConductionError::EmptyStack`] for no layers,
     /// [`ConductionError::LayerCountMismatch`] when `solution` has a
-    /// different number of shells, [`ConductionError::InvalidThickness`] for
+    /// different number of shells or per-shell voltage drops,
+    /// [`ConductionError::BoundaryCountMismatch`] for the wrong number of
+    /// boundary potentials, [`ConductionError::InvalidThickness`] for
     /// a layer thickness that is not finite and positive,
     /// [`ConductionError::InconsistentSolution`] when a shell of `solution`
     /// differs in thickness or permittivity from the conduction layer of the
@@ -794,6 +793,21 @@ impl PotentialProfile {
                         fields: solution.layers().len(),
                     });
                 }
+                if !solution.voltage.is_finite() {
+                    return Err(ConductionError::NonFiniteProfile);
+                }
+                if solution.boundary_potential.len() != layers.len() + 1 {
+                    return Err(ConductionError::BoundaryCountMismatch {
+                        expected: layers.len() + 1,
+                        actual: solution.boundary_potential.len(),
+                    });
+                }
+                if solution.voltage_drop.len() != layers.len() {
+                    return Err(ConductionError::LayerCountMismatch {
+                        layers: layers.len(),
+                        fields: solution.voltage_drop.len(),
+                    });
+                }
             }
         }
         for (i, l) in layers.iter().enumerate() {
@@ -842,7 +856,7 @@ impl PotentialProfile {
 
         // `n + 1` values of `-q phi` at the boundaries, `U_pot(L)` exactly 0.
         let n = layers.len();
-        let u_pot: Vec<f64> = match &shape {
+        let (u_pot, mut radial_drop) = match &shape {
             // phi(L) = 0 and phi(z_i) = sum_{j >= i} E_j t_j, accumulated
             // from the grounded end.
             Shape::Planar(solution) => {
@@ -850,29 +864,33 @@ impl PotentialProfile {
                 for i in (0..n).rev() {
                     u_pot[i] = u_pot[i + 1] - q * solution.field[i] * layers[i].layer.thickness;
                 }
-                u_pot
+                (u_pot, Vec::new())
             }
             // phi at each shell boundary, as the radial solution reports it
             // (`phi(r_n) = 0`).
-            Shape::Coaxial(solution) => {
-                let mut u_pot = vec![0.0; n + 1];
-                for (i, phi) in solution.boundary_potential[..n].iter().enumerate() {
-                    u_pot[i] = -q * phi;
-                }
-                u_pot
-            }
+            Shape::Coaxial(solution) => (
+                solution
+                    .boundary_potential
+                    .iter()
+                    .map(|phi| -q * phi)
+                    .collect(),
+                solution.voltage_drop.clone(),
+            ),
         };
 
-        // The rise caused by the applied voltage alone: the sum of the
-        // per-layer rises of `offset + u_pot`, before any electrode offset.
-        let bias_energy: f64 = layers
-            .iter()
-            .enumerate()
-            .map(|(i, l)| {
-                let offset = l.affinity_offset.value();
-                (offset + u_pot[i + 1]) - (offset + u_pot[i])
-            })
-            .sum();
+        // Keep the planar bias convention. The radial solve supplies the
+        // signed voltage directly, even below the precision of a barrier offset.
+        let bias_energy: f64 = match &shape {
+            Shape::Coaxial(sol) => q * sol.voltage,
+            Shape::Planar(_) => layers
+                .iter()
+                .enumerate()
+                .map(|(i, l)| {
+                    let offset = l.affinity_offset.value();
+                    (offset + u_pot[i + 1]) - (offset + u_pot[i])
+                })
+                .sum(),
+        };
 
         // Electrode offsets (module docs): `w_far` raises every barrier, and
         // the built-in potential energy `u_bi` (`U_bi(L) = 0`, a rise of
@@ -920,6 +938,9 @@ impl PotentialProfile {
                             rise_bi / q,
                         )
                         .map_err(ConductionError::Field)?;
+                        for (drop, built_in) in radial_drop.iter_mut().zip(bi.voltage_drop) {
+                            *drop += built_in;
+                        }
                         for (i, phi) in bi.boundary_potential[..n].iter().enumerate() {
                             u[i] = -q * phi;
                         }
@@ -955,6 +976,7 @@ impl PotentialProfile {
             .collect();
 
         let finite = boundaries.iter().all(|b| b.is_finite())
+            && radial_drop.iter().all(|v| v.is_finite())
             && segments
                 .iter()
                 .all(|s| s.u_start.is_finite() && s.u_end.is_finite());
@@ -967,7 +989,9 @@ impl PotentialProfile {
             Shape::Planar(_) => None,
             Shape::Coaxial(sol) => Some(Radial {
                 geometry: sol.geometry(),
+                voltage: sol.voltage,
                 r_inner: sol.r_inner,
+                voltage_drop: radial_drop,
                 log_terms: (0..n)
                     .map(|i| {
                         let r_j = sol.r_inner + boundaries[i];
@@ -1041,6 +1065,15 @@ impl PotentialProfile {
         })
     }
 
+    /// Mean electric field in a profile segment, including any built-in field.
+    pub(super) fn mean_field(&self, piece: usize) -> f64 {
+        let seg = &self.segments[piece];
+        match &self.radial {
+            Some(radial) => radial.voltage_drop[piece] / (seg.z_end - seg.z_start),
+            None => seg.slope() / constants::ELEMENTARY_CHARGE.value(),
+        }
+    }
+
     /// The slope `dU/dz` at `z`, in J/m, with the interface rule of
     /// [`Self::layer_index`]: the constant slope of the layer in a planar
     /// profile and, in a coaxial one, the local slope `q E_r(r)` of the
@@ -1055,7 +1088,7 @@ impl PotentialProfile {
         let seg = &self.segments[piece];
         Ok(match &self.radial {
             None => seg.slope(),
-            Some(radial) => radial.slope(piece, seg, z),
+            Some(radial) => radial.slope(piece, z),
         })
     }
 
@@ -1112,7 +1145,10 @@ impl PotentialProfile {
     /// [`ElectrodeOffsets`] is not counted: this is the terminal voltage.
     #[must_use]
     pub fn applied_voltage(&self) -> f64 {
-        self.bias_energy / constants::ELEMENTARY_CHARGE.value()
+        match &self.radial {
+            Some(radial) => radial.voltage,
+            None => self.bias_energy / constants::ELEMENTARY_CHARGE.value(),
+        }
     }
 
     /// `qV`, the rise of `U` caused by the applied voltage alone, in J. Its
