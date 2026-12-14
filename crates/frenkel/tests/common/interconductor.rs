@@ -207,6 +207,7 @@ pub fn cap_interface_stack<'a>(
         field: vec![field; layers.len()],
         energy: vec![0.0; layers.len()],
         radial: None,
+        radial_group_ends: Vec::new(),
     };
     Stack::new(
         layers,

@@ -179,6 +179,12 @@ fn stack_error(e: &StackError) -> CliError {
         StackError::ConductionGeometry { .. } => {
             "[stack_mc.conduction]: the solve is in another geometry than [stack_mc]".to_owned()
         }
+        StackError::ConductionRadius { expected, found } => format!(
+            "[stack_mc.conduction]: inner radius {found:e} m differs from [stack_mc] radius {expected:e} m"
+        ),
+        StackError::ConductionDepth { layer, expected, found } => format!(
+            "[stack_mc.conduction]: group {layer} outer depth {found:?} differs from [stack_mc] depth {expected:e} m"
+        ),
     })
 }
 
@@ -594,24 +600,9 @@ pub(super) fn run_stack_mc(
             .map(|(i, _)| i);
         let layer_conduction = (0..n_layers)
             .map(|i| {
-                let drive = &stack.drives()[i];
-                let law = stack.laws()[i];
-                let flags: Vec<String> = law
-                    .validity()
-                    .check(drive)
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect();
                 (
                     format!("layer_{i}"),
-                    StackLayerConduction {
-                        field: stack.layer_fields()[i],
-                        energy: solve.energy[i],
-                        rate: law.rate(drive),
-                        yield_branch: law.yield_branch(drive).map(yield_branch_token),
-                        out_of_range_count: flags.len(),
-                        out_of_range: flags,
-                    },
+                    layer_conduction_summary(&stack, i, solve.energy[i]),
                 )
             })
             .collect();
@@ -681,6 +672,54 @@ pub(super) fn run_stack_mc(
     Ok((summary, reported, columns))
 }
 
+fn layer_conduction_summary(stack: &Stack<'_>, i: usize, energy: f64) -> StackLayerConduction {
+    let law = stack.laws()[i];
+    let validity = law.validity();
+    // A coaxial sub-slab gives the same drive and weight to all of its
+    // lateral cells, so one evaluation per depth gives the cell mean.
+    let (drives, weights, stride, count) = if let Some(drives) = stack.cell_drives().get(i) {
+        let (nx, ny, nz) = stack.layers()[i].lattice.dims();
+        (
+            drives.as_slice(),
+            Some(&stack.cell_weights()[i]),
+            (nx * ny) as usize,
+            f64::from(nz),
+        )
+    } else {
+        (std::slice::from_ref(&stack.drives()[i]), None, 1, 1.0)
+    };
+    let mut rate = 0.0;
+    let mut branches = Vec::new();
+    let mut flags: Vec<OutOfRange> = Vec::new();
+    for (cell, drive) in drives.iter().enumerate().step_by(stride) {
+        let weight = weights.map_or(1.0, |w| w[cell]);
+        rate += law.rate(drive) * weight / count;
+        if let Some(branch) = law.yield_branch(drive) {
+            if !branches.contains(&branch) {
+                branches.push(branch);
+            }
+        }
+        for flag in validity.check(drive) {
+            if !flags.iter().any(|f| f.quantity == flag.quantity) {
+                flags.push(flag);
+            }
+        }
+    }
+    let (yield_branch, yield_branches) = match branches.as_slice() {
+        [branch] => (Some(yield_branch_token(*branch)), Vec::new()),
+        _ => (None, branches.into_iter().map(yield_branch_token).collect()),
+    };
+    StackLayerConduction {
+        field: stack.layer_fields()[i],
+        energy,
+        rate,
+        yield_branch,
+        yield_branches,
+        out_of_range_count: flags.len(),
+        out_of_range: flags.iter().map(ToString::to_string).collect(),
+    }
+}
+
 /// The models of the conduction and breakdown chain that a `[stack_mc]` run
 /// can use beyond the ones it always uses. Each flag says whether the run
 /// used that model; [`not_in_effect`] lists the names of those it did not.
@@ -704,7 +743,7 @@ impl ConductionModels {
     /// What the `[stack_mc.conduction]` run builds today: one lattice per
     /// layer, ballistic delivery, electrons only, no interface step, metal
     /// electrodes. The yield above 3.5 eV is not a flag: it is a branch of
-    /// the law, reported per layer as `yield_branch`.
+    /// the law, reported per layer in the yield branch fields.
     const STACK_MC: Self = Self {
         one_lattice: false,
         non_ballistic_delivery: false,

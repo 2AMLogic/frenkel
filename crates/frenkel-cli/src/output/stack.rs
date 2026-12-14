@@ -185,28 +185,29 @@ pub struct StackConductionSummary {
     pub mechanism_windows: std::collections::BTreeMap<String, StackMechanismWindow>,
     /// Physics the run does not include, by name, derived from the models
     /// the run used. A model the run used is never listed; the yield above
-    /// 3.5 eV is one of them, reported per layer as `yield_branch`.
+    /// 3.5 eV is one of them, reported per layer in the yield branch fields.
     pub not_in_effect: Vec<String>,
 }
 
 /// One layer's share of the conduction solve.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StackLayerConduction {
-    /// Field the law read (V/m, signed; the mean over a graded layer, and
-    /// over the radial path of a coaxial shell, where the cells read their
-    /// sub-slab's local field).
+    /// Signed layer field (V/m), averaged over a graded or coaxial layer.
     pub field: f64,
     /// Energy the carriers deliver at the layer's anode-side interface (J).
     pub energy: f64,
-    /// Rate per vacant cell (1/s).
+    /// Rate per vacant cell (1/s), averaged over coaxial cells with the
+    /// cylindrical hazard weight applied to each cell's rate.
     pub rate: f64,
-    /// Branch of the law's yield used at this layer's drive: `power_law` or
-    /// `tabulated_high_energy`. Absent for a law with one form and for a
-    /// drive without a carrier energy.
+    /// The single yield branch used in the layer, when the law reports one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub yield_branch: Option<String>,
-    /// Number of drive quantities outside the law's validated range.
+    /// The branches used when the layer spans multiple yield branches.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub yield_branches: Vec<String>,
+    /// Number of drive quantities outside the law's validated range in at
+    /// least one cell.
     pub out_of_range_count: usize,
-    /// Each of them, as text.
+    /// The first offending cell drive value for each quantity, as text.
     pub out_of_range: Vec<String>,
 }

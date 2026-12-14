@@ -52,10 +52,12 @@ All notable changes to this project are recorded here. The format follows
   slab spans. `GroupInjection::radial` carries the conduction solve's radial
   solution at its effective bias (`PotentialProfile::effective_bias`, the
   applied voltage plus the built-in rise), so `Stack::with_conduction` keeps
-  the built-in field in the depth drives; a solve in the other geometry is
-  `StackError::ConductionGeometry`. The median time to breakdown approaches
-  the planar one with a relative error bounded by a constant times
-  `total thickness / r_inner`. `frenkel-cli`'s `[stack_mc]` adds the
+  the built-in field in the depth drives and checks matching geometry,
+  radius and layer depths. For a smooth field-only law with positive rates,
+  the median breakdown time approaches the planar one with relative error
+  `O(total thickness / r_inner)`. Voltage-dependent laws keep the local
+  sub-slab drop, which differs from the full planar layer drop in multi-cell
+  layers. `frenkel-cli`'s `[stack_mc]` adds the
   `geometry` and `r_inner` keys of `[stack]` (image force refused with the
   coaxial geometry by key path) and reports `geometry` and `r_inner` in its
   summary. Planar inputs and results are unchanged bit for bit; radial

@@ -94,11 +94,7 @@ impl<'a> Problem<'a> {
         stress: &'a dyn Stress,
     ) -> Result<Self, IntegratorError> {
         law.drive_kind().check(&stress.drive_at(0.0, &[]))?;
-        let path = if law.is_separable() && !stress.is_state_dependent() {
-            Path::TimeChange
-        } else {
-            Path::NextReaction
-        };
+        let path = Self::base_path(law, stress);
         if path == Path::NextReaction && !stress.is_piecewise_constant() {
             return Err(IntegratorError::NotPiecewiseConstant);
         }
@@ -118,6 +114,15 @@ impl<'a> Problem<'a> {
             cell_drives: None,
             cell_weights: None,
         })
+    }
+
+    /// The path before any cell maps or feedback are applied.
+    fn base_path(law: &dyn GenerationRate, stress: &dyn Stress) -> Path {
+        if law.is_separable() && !stress.is_state_dependent() {
+            Path::TimeChange
+        } else {
+            Path::NextReaction
+        }
     }
 
     /// Starts every sample from the defect population `initial`
@@ -325,11 +330,31 @@ impl<'a> Problem<'a> {
                 value: weights[i],
             });
         }
-        // A map that is all exactly `1` is no map.
-        self.cell_weights = weights
+        let weights = weights
             .iter()
             .any(|&w| w != 1.0)
             .then_some(CellWeights { weights });
+        if self.cell_weights.is_some() && weights.is_none() {
+            // The remaining options may still need a per-cell path. Active
+            // weights require a piecewise-constant stress, so a thermal map
+            // that needs its own clocks can use PerCellHazards.
+            let thermal_hazards = self.thermal.is_some_and(|t| t.min != t.max)
+                && self.law.temperature_scaling() == TemperatureScaling::General;
+            let field_hazards = self.fields.is_some_and(|f| {
+                let mut dielectric = f.fields.iter().flatten();
+                f.exponent.is_none()
+                    && dielectric
+                        .next()
+                        .is_some_and(|first| dielectric.any(|field| field != first))
+            });
+            self.path = if self.feedback.is_some() || thermal_hazards || field_hazards {
+                Path::PerCellHazards
+            } else {
+                Self::base_path(self.law, self.stress)
+            };
+            self.check_field_weights()?;
+        }
+        self.cell_weights = weights;
         self.recheck_binned()
     }
 

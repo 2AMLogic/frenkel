@@ -617,11 +617,13 @@ a cell stands for a volume of dielectric. The lattice's `nx x ny` columns
 are the columns of a patch of **reference face area `A_ref` on the inner
 electrode**, the layer's `Lattice::area`: the lateral cell count is kept at
 every radius, so the farther a column lies from the axis the more dielectric
-it stands for. The sub-slab from `r_lo` to `r_hi` is the sector of angular
-width `A_ref / (2 pi r_inner)` and unit axial length between the two radii:
+it stands for. For axial length `L`, the sub-slab from `r_lo` to `r_hi`
+has angle `A_ref / (r_inner L)` and occupies a fraction
+`A_ref / (2 pi r_inner L)` of the annulus.
 
 ```text
-V = pi (r_hi^2 - r_lo^2) A_ref / (2 pi r_inner) = A_ref (r_hi - r_lo) (r_hi + r_lo) / (2 r_inner)
+V = pi (r_hi^2 - r_lo^2) L A_ref / (2 pi r_inner L)
+  = A_ref (r_hi - r_lo) (r_hi + r_lo) / (2 r_inner)
 ```
 
 against `A_ref (r_hi - r_lo)` for a planar slab: a ratio
@@ -643,18 +645,28 @@ built-in rise of unequal electrodes and interface steps), the one solve that
 holds the applied and the built-in field together. `Stack::with_conduction`
 reads the sub-slab drives from it, so the built-in field is in the local
 fields as it is in the layer fields (section 13), at equilibrium too, and a
-graded layer's sub-slabs span its conduction shells. A solve made in the
-other geometry is refused (`StackError::ConductionGeometry`). In the CLI
-image-force lowering, planar only (#753), is refused with the coaxial
-geometry by its key path.
+graded layer's sub-slabs span its conduction shells. The solve must match
+the stack geometry, inner radius and outer depth of each layer group.
+The depth comparison allows for rounding when summing graded subdivisions.
+In the CLI, image-force lowering is available only for planar geometry
+(#753).
 
-**Convergence to planar.** With the same thickness, material, stress and
-reference area, every sub-slab drive and weight tends to the planar ones as
-`r_inner -> ∞`: `S = sum ln_1p(d_j / r_j) / eps_j = S_planar (1 + O(d / r_0))`
-and the weight is `1 + O(d / r_0)`, so the median time to breakdown
-approaches the planar one with a relative difference of `O(d / r_inner)`
-(first order, with a nonzero leading term: for a law that reads no field the
-mean weight over a shell is `1 + d / (2 r_0)`).
+**Convergence to planar.** With matched thickness, material, stress and
+reference area, the radial field approaches the planar field with a
+relative correction of `O(d / r_inner)` and the weight approaches 1 at
+the same order, where `d` is the total thickness. For a smooth field-only
+law with positive rates this gives a relative median breakdown-time error
+of `O(d / r_inner)`. Other laws share the planar limit when the drive
+entries they read approach their planar values.
+
+For a sub-slab in a uniform layer of thickness `d_j`, its drop tends to
+the planar field times the sub-slab thickness. The regular planar
+`Stack` gives every cell the full layer drop. The voltage drives agree for
+one cell through the layer thickness, or in a comparison that uses the same
+sub-slab drop on the planar side. A voltage-sensitive law in a multi-cell
+layer generally approaches a different median under the usual planar
+convention. For example, with 5 V across four equal cells of one layer, the
+radial drive approaches 1.25 V per cell while the regular planar drive is 5 V.
 
 **Checked** (`crates/frenkel/tests/stack_radial.rs`,
 `crates/frenkel/tests/integrator_weights.rs`,
@@ -669,21 +681,24 @@ mean weight over a shell is `1 + d / (2 r_0)`).
 - a one-column lattice, with the field law `(E / 1 GV/m)^4` and with the
   voltage law: every cell fires at `E_i / (w_i rate_i)`, its variate over its
   weighted rate, on the event list, to `1e-12`;
-- convergence: one 4 nm shell of four 1 nm cell layers, `6 x 6` columns,
+- field-driven convergence: one 4 nm shell of four 1 nm cell layers, `6 x 6` columns,
   4000 samples, seed and sample indices matched, at `d / r_inner` = 1/2 to
   1/16: the relative error of the median against the planar run is 0.132,
   0.088, 0.052, 0.029, 0.016, that is 0.26 to 0.50 times `d / r_inner`:
   bounded by `1.0 d / r_inner`, above `0.1 d / r_inner`, and falling by a
   factor below 0.8 per doubling of the radius;
+- voltage-driven convergence: the one-column, four-cell power-law fixture
+  approaches the median predicted from a 1.25 V cell drive at 1 mm and
+  1 m inner radius, using the same seeds and samples as the 5 V planar run;
 - the weights: a map of `1` is no map bit for bit; a uniform weight `w`
   divides every time by `w` under a constant stress and scales the
   cumulative hazard by `w` across a breakpoint; the count, value, ramp and
   binned refusals are typed errors;
 - the conduction solve: `GroupInjection::radial` is the solve at
   `V - V_fb`, the cells read it with unequal electrodes at bias and at
-  equilibrium (the built-in field alone), a graded layer's four sub-slabs
-  sum to its drop, the other geometry is refused both ways, and a planar
-  stack keeps uniform layers under a planar solve;
+  equilibrium (the built-in field alone), and a graded layer's four sub-slabs
+  sum to its drop across ten shells. Tests cover geometry, radius and
+  depth mismatches and planar coupling;
 - Fowler–Nordheim as the mechanism (one 5 nm shell around 20 nm at -6 V, the
   inner electrode injecting): the flux is the mechanism's radial current
   density over `q`, and the cells read the same radial solution;
@@ -693,7 +708,9 @@ mean weight over a shell is `1 + d / (2 r_0)`).
 - the CLI: `[stack_mc]` with the radial geometry is the library run bit for
   bit, with and without `[stack_mc.conduction]`; geometry omitted equals
   `geometry = "planar"` and the summary carries neither key; `stack_mc.r_inner`
-  is reported with its source, unit and uncertainty; the validation names
+  is reported with its source, unit and uncertainty. Coaxial conduction
+  reports the mean weighted cell rate and the branches and drive validity
+  flags observed across the sub-slabs. The validation names
   `stack_mc.geometry`, `stack_mc.r_inner` and
   `stack_mc.conduction.image_force`.
 

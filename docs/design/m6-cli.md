@@ -377,11 +377,14 @@ rounding of the profile arithmetic.
 `summary.json` gains `stack_mc.conduction`: `current_density`, `injected_flux`,
 `median_t_bd` and `failing_layer` (the entry `n/2` of the sorted times and the
 modal first-failing layer), `layers.layer_<i>.{field, energy, rate,
-yield_branch, out_of_range_count, out_of_range}` (`yield_branch` is
-`power_law` or `tabulated_high_energy`, the branch of the hydrogen-release
-yield at the layer's delivered energy, and is absent for a law with one form;
-the out-of-range entries are the drive quantities outside the layer's law's
-validated range), `mechanism_windows.mechanism_<j>.{window_kt_used, truncated, provenance}`
+yield_branch, out_of_range_count, out_of_range}`. The yield branch is
+`power_law` or `tabulated_high_energy` when the law distinguishes branches.
+For coaxial geometry, `rate` is the mean of the cell rates with their
+cylindrical hazard weights. The layer reports `yield_branch` when the cells
+share a branch, and `yield_branches` when the cells span both branches.
+The out-of-range entries give one offending drive value per quantity across
+the cells. The report also contains
+`mechanism_windows.mechanism_<j>.{window_kt_used, truncated, provenance}`
 for each `direct_tunnelling` mechanism (the energy window it integrated to,
 in `k_B T` above the cathode Fermi level, and whether the part above it was
 not shown negligible — only an explicit window can set the flag: a set flag

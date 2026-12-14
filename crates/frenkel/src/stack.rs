@@ -50,8 +50,8 @@
 //! `A_ref` on the inner electrode, the area the layer's lattice covers
 //! (`Lattice::area`): the lattice's `nx × ny` columns are the columns of a
 //! patch of that area, and the sub-slab of cell layer `k` of shell `j`, from
-//! radius `r_lo` to `r_hi`, is the sector of angular width
-//! `A_ref / (2 pi r_inner)` between them. Its volume is
+//! radius `r_lo` to `r_hi`, is a sector with angle `A_ref / (r_inner L)`
+//! for axial length `L`. Its volume is
 //!
 //! ```text
 //! V = A_ref (r_hi - r_lo) (r_hi + r_lo) / (2 r_inner)
@@ -61,12 +61,15 @@
 //! `(r_hi + r_lo) / (2 r_inner)`
 //! ([`CoaxialStackSolution::volume_ratio_between`]). That ratio is the
 //! hazard weight of the sub-slab's cells ([`Problem::with_cell_weights`]):
-//! the rate of a cell is its local field's rate times the volume it stands
-//! for, relative to a cell at the inner electrode. A planar stack is the
-//! limit `r_inner -> ∞`, where every weight is `1` and the local field the
-//! layer's: with the same thickness, material, stress and reference area the
-//! median time to breakdown approaches the planar one with a relative
-//! difference of `O(total thickness / r_inner)`
+//! the cell's rate at its local drive is scaled by its volume relative to
+//! a planar cell of equal thickness. As `r_inner -> ∞` the weights tend to
+//! 1 and the fields tend to the planar fields. For a smooth field-only
+//! law at nonzero rate, the median breakdown time approaches the planar
+//! result with relative error `O(total thickness / r_inner)` at matched
+//! thickness, material, stress and reference area. The local voltage tends
+//! to the planar field times the sub-slab thickness. The planar stack uses
+//! the full layer drop, so voltage-dependent rates generally have a
+//! different limit for layers with multiple cells through their thickness
 //! (`docs/design/m8-stacks.md`, section 14).
 //!
 //! The nominal drive of a coaxial layer ([`Stack::drives`]) is its shell's:
@@ -148,6 +151,23 @@ pub enum StackError {
     /// and a planar one the solve of a planar stack. `coaxial` says whether
     /// the stack is coaxial.
     ConductionGeometry { coaxial: bool },
+    /// The coaxial conduction solve used a different inner radius.
+    ConductionRadius {
+        /// Inner radius of the breakdown stack (m).
+        expected: f64,
+        /// Inner radius of the conduction solve (m).
+        found: f64,
+    },
+    /// The outer depth of a coaxial conduction group disagrees with its
+    /// breakdown layer.
+    ConductionDepth {
+        /// Index of the breakdown layer.
+        layer: usize,
+        /// Outer depth of the layer (m).
+        expected: f64,
+        /// Outer depth of the conduction group (m), if available.
+        found: Option<f64>,
+    },
 }
 
 /// A layered stack at a constant voltage and temperature.
@@ -376,7 +396,7 @@ impl<'a> Stack<'a> {
             let mut drives = Vec::with_capacity(lattice.cell_count() as usize);
             let mut weights = Vec::with_capacity(lattice.cell_count() as usize);
             for k in 0..nz {
-                let lo = start + f64::from(k) * a0;
+                let lo = (start + f64::from(k) * a0).min(total);
                 let hi = if k + 1 == nz {
                     outer
                 } else {
@@ -385,7 +405,7 @@ impl<'a> Stack<'a> {
                 // Within the solution's stack: a user layer's running depth
                 // and a graded conduction stack's boundaries may differ by
                 // rounding.
-                let (lo, hi) = (lo.min(total), hi.clamp(lo, total));
+                let hi = hi.clamp(lo, total);
                 let field = sol
                     .field_at_depth(0.5 * (lo + hi))
                     .expect("a sub-slab of the stack");
@@ -454,13 +474,16 @@ impl<'a> Stack<'a> {
     /// ([`crate::conduction::stack::GroupInjection::radial`]): the conduction
     /// stack's shells at the solve's effective bias, so the built-in field of
     /// unequal electrodes is in the local fields as it is in the layer
-    /// fields. The solve must be the one of a stack in this stack's geometry.
+    /// fields. The solve must match this stack's geometry. For coaxial
+    /// stacks its inner radius and group boundaries must also match the
+    /// breakdown layers. A conduction group can contain several shells.
     ///
     /// # Errors
     ///
     /// [`StackError::InjectionCount`] if the solve is not for this many
     /// layers; [`StackError::ConductionGeometry`] if the solve was made in
-    /// the other geometry.
+    /// the other geometry; [`StackError::ConductionRadius`] or
+    /// [`StackError::ConductionDepth`] for mismatched coaxial dimensions.
     pub fn with_conduction(
         mut self,
         solve: &crate::conduction::stack::GroupInjection,
@@ -475,6 +498,35 @@ impl<'a> Stack<'a> {
         let coaxial = self.radial.is_some();
         if coaxial != solve.radial.is_some() {
             return Err(StackError::ConductionGeometry { coaxial });
+        }
+        if let (Some(stack), Some(radial)) = (&self.radial, &solve.radial) {
+            let expected = stack.r_inner;
+            let found = radial.r_inner;
+            if expected != found {
+                return Err(StackError::ConductionRadius { expected, found });
+            }
+            let depths = radial.depth_boundaries();
+            // A graded layer is summed as several shells in the conduction
+            // solve and as one layer here. Allow roundoff from both sums.
+            #[allow(clippy::cast_precision_loss)] // No stack has 2^53 shells.
+            let tolerance = 4.0 * f64::EPSILON * depths.len() as f64;
+            let mut expected = 0.0;
+            for (layer, stack_layer) in self.layers.iter().enumerate() {
+                expected += stack_layer.lattice.thickness().value();
+                let found = solve
+                    .radial_group_ends
+                    .get(layer)
+                    .filter(|&&end| layer + 1 < n || end == depths.len() - 1)
+                    .and_then(|&end| depths.get(end))
+                    .copied();
+                if !found.is_some_and(|depth| (depth - expected).abs() <= tolerance * expected) {
+                    return Err(StackError::ConductionDepth {
+                        layer,
+                        expected,
+                        found,
+                    });
+                }
+            }
         }
         for (i, d) in self.drives.iter_mut().enumerate() {
             let e = solve.field[i].abs();

@@ -12,10 +12,13 @@
 mod common;
 
 use common::{field_power, lattice};
+use frenkel::constants::ELEMENTARY_CHARGE;
+use frenkel::initial_defects::{DefectKind, InitialDefects};
 use frenkel::integrator::{
     run, run_sample_with_events, variate, ConstantStress, IntegratorError, Path, Problem, Stress,
 };
 use frenkel::integrator_validation::{hot_spot, thermochemical, FieldRamp, Rising, Step};
+use frenkel::kinetics::injection_energy::InjectionEnergy;
 use frenkel::kinetics::{Drive, GenerationRate};
 use frenkel::lattice::NeighbourRule;
 use frenkel::testing::within_ref as close;
@@ -41,6 +44,87 @@ fn a_map_of_ones_is_no_map_bit_for_bit() {
         run(&plain, SEED, 0, 32).unwrap(),
         run(&ones, SEED, 0, 32).unwrap()
     );
+}
+
+#[test]
+fn clearing_weights_restores_the_path_for_the_remaining_options() {
+    let l = lattice(1, 2);
+    let law = field_power(4.0);
+    let stress = constant();
+    let plain = Problem::new(l, NeighbourRule::Face, &law, &stress).unwrap();
+    let weighted = plain.with_cell_weights(&[2.0, 2.0]).unwrap();
+    let cleared = weighted.with_cell_weights(&[1.0, 1.0]).unwrap();
+    assert_eq!(cleared.path(), Path::TimeChange);
+    let initial = InitialDefects::cells(DefectKind::NeutralTrap, vec![0]);
+    let seeded = plain.with_initial_defects(&initial).unwrap();
+    let cleared_seeded = cleared.with_initial_defects(&initial).unwrap();
+    assert_eq!(
+        run(&cleared_seeded, SEED, 0, 32).unwrap(),
+        run(&seeded, SEED, 0, 32).unwrap()
+    );
+
+    let drives = [stress.0, stress.0.with_field(2.0e9)];
+    let mapped = plain.with_cell_drives(&drives).unwrap();
+    let cleared_mapped = weighted
+        .with_cell_drives(&drives)
+        .unwrap()
+        .with_cell_weights(&[1.0, 1.0])
+        .unwrap();
+    assert_eq!(cleared_mapped.path(), Path::PerCellHazards);
+    assert_eq!(
+        run(&cleared_mapped, SEED, 0, 32).unwrap(),
+        run(&mapped, SEED, 0, 32).unwrap()
+    );
+}
+
+struct InjectionStep {
+    before: Drive,
+    after: Drive,
+}
+
+impl Stress for InjectionStep {
+    fn drive(&self, _time: f64, defects: u32) -> Drive {
+        if defects == 0 {
+            self.before
+        } else {
+            self.after
+        }
+    }
+
+    fn is_piecewise_constant(&self) -> bool {
+        true
+    }
+
+    fn is_state_dependent(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_weighted_hazard_refreshes_when_flux_or_carrier_energy_changes() {
+    let law = InjectionEnergy::new();
+    let l = lattice(1, 2);
+    let before = Drive::new(413.15)
+        .with_injected_flux(1.0e24)
+        .with_carrier_energy(3.0 * ELEMENTARY_CHARGE.value());
+    for after in [
+        before.with_injected_flux(0.0),
+        before.with_carrier_energy(0.0),
+    ] {
+        let stress = InjectionStep { before, after };
+        let plain = Problem::new(l, NeighbourRule::Face, &law, &stress).unwrap();
+        let weighted = plain.with_cell_weights(&[2.0, 2.0]).unwrap();
+        let (result, events) = run_sample_with_events(&weighted, SEED, 0);
+        let (_, plain_events) = run_sample_with_events(&plain, SEED, 0);
+        assert_eq!(result.t_bd, None, "{after:?}");
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].cell, plain_events[0].cell);
+        assert!(close(events[0].time * 2.0, plain_events[0].time, 1.0e-13));
+        assert_eq!(
+            weighted.with_cell_weights(&[1.0, 1.0]).unwrap().path(),
+            Path::NextReaction
+        );
+    }
 }
 
 #[test]

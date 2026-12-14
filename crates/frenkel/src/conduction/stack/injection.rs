@@ -134,6 +134,9 @@ pub struct GroupInjection {
     /// depth-dependent drives of its cells from it (issue #754). `None` for
     /// a planar stack.
     pub radial: Option<Box<CoaxialStackSolution>>,
+    /// Indices into the radial solution's depth boundaries of the outer
+    /// face of each group. Empty for a planar stack.
+    pub radial_group_ends: Vec<usize>,
 }
 
 /// Energy loss of the injected carriers in the conduction band, an optional
@@ -346,6 +349,7 @@ impl StackIv {
         };
         let mut field = Vec::with_capacity(groups.len());
         let mut energy = Vec::with_capacity(groups.len());
+        let mut radial_group_ends = Vec::new();
         let mut first = 0;
         for &n in groups {
             let range = first..first + n;
@@ -371,6 +375,9 @@ impl StackIv {
             };
             energy.push(inj.layer_energy[k]);
             first += n;
+            if radial.is_some() {
+                radial_group_ends.push(first);
+            }
         }
         Ok(GroupInjection {
             v_c,
@@ -379,6 +386,7 @@ impl StackIv {
             field,
             energy,
             radial,
+            radial_group_ends,
         })
     }
 

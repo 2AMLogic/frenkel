@@ -611,16 +611,16 @@ impl CoaxialStackSolution {
     /// reference face area.
     ///
     /// The reference is a face area `A_ref` on the inner electrode: the slab
-    /// is the sector of angular width `A_ref / (2 pi r_inner)` and axial
-    /// length 1, so its volume is
+    /// from radius `r_lo` to `r_hi` is a sector with angle
+    /// `A_ref / (r_inner L)` for axial length `L`, so its volume is
     ///
     /// ```text
-    /// V = pi (r_outer^2 - r_inner^2) A_ref / (2 pi r_inner)
-    ///   = A_ref (r_outer - r_inner) (r_outer + r_inner) / (2 r_inner)
+    /// V = pi (r_hi^2 - r_lo^2) L A_ref / (2 pi r_inner L)
+    ///   = A_ref (r_hi - r_lo) (r_hi + r_lo) / (2 r_inner)
     /// ```
     ///
-    /// and the ratio to `A_ref (r_outer - r_inner)` is
-    /// `(r_outer + r_inner) / (2 r_inner)`, evaluated as
+    /// and the ratio to `A_ref (r_hi - r_lo)` is
+    /// `(r_hi + r_lo) / (2 r_inner)`, evaluated as
     /// `1 + (depth_inner + depth_outer) / (2 r_inner)` in depth coordinates so
     /// a thin stack far from the axis keeps full precision. It is 1 at the
     /// inner electrode and grows linearly with the depth. Returns `None` if

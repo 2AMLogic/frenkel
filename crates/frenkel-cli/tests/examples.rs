@@ -2471,6 +2471,75 @@ fn stack_mc_cli_coaxial_conduction_feeds_the_depth_drives() {
 }
 
 #[test]
+fn stack_mc_cli_coaxial_conduction_reports_cell_rates_and_yield_branches() {
+    use frenkel::kinetics::hydrogen_release::HydrogenRelease;
+    use frenkel::kinetics::{Drive, GenerationRate};
+    use frenkel::testing::within_ref;
+
+    let input = |voltage: f64, depths: u32| {
+        format!(
+            r#"
+schema_version = 1
+[rate_law]
+law = "hydrogen_release"
+[stack_mc]
+geometry = "coaxial_cylindrical"
+r_inner = 20e-9
+voltage = {voltage}
+temperature = 413.15
+seed = 754
+samples = 4
+layers = [{{ area = 4e-18, a0 = 1e-9, thickness = {depths}e-9, eps_r = 3.9, barrier_offset = 3.0, mass_ratio = 0.5 }}]
+[stack_mc.conduction]
+mechanisms = [{{ kind = "direct_tunnelling", fermi_energy = 8.01088317e-19, transverse_mass = 9.1093837139e-31 }}]
+"#
+        )
+    };
+
+    let json = summary(&input(5.0, 3));
+    let conduction = &json["stack_mc"]["conduction"];
+    let layer = &conduction["layers"]["layer_0"];
+    assert_eq!(layer["yield_branch"], "power_law");
+    assert!(layer.get("yield_branches").is_none());
+    let flags = layer["out_of_range"].as_array().unwrap();
+    assert!(flags
+        .iter()
+        .any(|f| f.as_str().unwrap().starts_with("voltage ")));
+    assert_eq!(layer["out_of_range_count"], flags.len());
+
+    let law = HydrogenRelease::new();
+    let j = conduction["current_density"].as_f64().unwrap();
+    let expected_rate = (0..3)
+        .map(|k| {
+            let radius = 20.0 + f64::from(k);
+            let drop = 5.0 * (1.0 / radius).ln_1p() / (3.0_f64 / 20.0).ln_1p();
+            let weight = (radius + 0.5) / 20.0;
+            weight
+                * law.rate(
+                    &Drive::new(413.15)
+                        .with_voltage(drop)
+                        .with_current_density(j),
+                )
+        })
+        .sum::<f64>()
+        / 3.0;
+    assert!(expected_rate > 0.0);
+    assert!(within_ref(
+        layer["rate"].as_f64().unwrap(),
+        expected_rate,
+        1.0e-12
+    ));
+
+    let json = summary(&input(7.0, 2));
+    let layer = &json["stack_mc"]["conduction"]["layers"]["layer_0"];
+    assert!(layer.get("yield_branch").is_none());
+    assert_eq!(
+        layer["yield_branches"],
+        serde_json::json!(["tabulated_high_energy", "power_law"])
+    );
+}
+
+#[test]
 fn stack_mc_cli_coaxial_validation_names_the_keys() {
     let base = |extra: &str| {
         stack_mc_text(

@@ -55,6 +55,8 @@ fn drive_moved(old: &Drive, new: &Drive, delta: f64) -> bool {
         || opt(old.field, new.field)
         || opt(old.voltage, new.voltage)
         || opt(old.current_density, new.current_density)
+        || opt(old.injected_flux, new.injected_flux)
+        || opt(old.carrier_energy, new.carrier_energy)
 }
 
 /// [`super::Path::PerCellHazards`]: one unconsumed hazard `E_i − H_i` per vacant

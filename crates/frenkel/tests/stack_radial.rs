@@ -2,10 +2,10 @@
 //! `Stack::with_geometry` reads every cell layer of a shell as a sub-slab of
 //! the shared radial solve, with its local field, its potential drop and the
 //! cylindrical volume measure as a hazard weight
-//! (`Problem::with_cell_weights`); the median time to breakdown approaches
-//! the planar one as `O(d / r_inner)`; the radial samples are bit-identical
-//! across thread counts; and a conduction solve in the same geometry feeds
-//! the depth drives with the built-in field of unequal electrodes.
+//! (`Problem::with_cell_weights`); for a field-only law the median time to
+//! breakdown approaches the planar one as `O(d / r_inner)`. Radial samples
+//! are bit-identical across thread counts, and conduction feeds the depth
+//! drives with the built-in field of unequal electrodes.
 //!
 //! Every input is illustrative (`Source::Assumed`), not material data. The
 //! independent references below are the closed forms of
@@ -239,7 +239,7 @@ fn a_column_fires_each_sub_slab_at_its_variate_over_its_weighted_rate() {
 }
 
 #[test]
-fn median_time_approaches_the_planar_result_at_first_order_in_thickness_over_radius() {
+fn field_driven_median_approaches_the_planar_result_at_first_order() {
     // One 4 nm shell of four 1 nm cell layers: the same lattice, voltage,
     // temperature and law in both geometries, and the same seed and sample
     // indices. The reference face area is the lattice's area, on the inner
@@ -268,6 +268,37 @@ fn median_time_approaches_the_planar_result_at_first_order_in_thickness_over_rad
         assert!(error >= 0.1 * x, "x = {x}: {error:e}");
         assert!(error < 0.8 * previous, "x = {x}: {error:e} vs {previous:e}");
         previous = error;
+    }
+}
+
+#[test]
+fn voltage_driven_median_approaches_the_limit_for_a_sub_slab_drop() {
+    let d = 4.0e-9;
+    let v = 5.0;
+    let law = PowerLaw::new(d).unwrap();
+    let laws: [&dyn GenerationRate; 1] = [&law];
+    let layers = [layer(1, 4, 4.0)];
+    let planar = stack(&layers, &laws, v);
+    let t_planar = median(&sorted_times(&run(&planar, SEED, 0, 128).unwrap()));
+    // With equal cell rates, matched samples scale inversely with rate.
+    // A large radius gives each cell one quarter of the layer voltage.
+    let rate = |voltage| law.rate(&Drive::new(T).with_voltage(voltage));
+    let limit = t_planar * (rate(v) / rate(v / 4.0));
+    assert!(limit > t_planar * 1.0e20);
+    for radius in [1.0e-3, 1.0] {
+        let radial = stack(&layers, &laws, v)
+            .with_geometry(coaxial(radius))
+            .unwrap();
+        assert!(radial.cell_drives()[0].iter().all(|drive| close(
+            drive.voltage.unwrap(),
+            v / 4.0,
+            1.0e-5
+        )));
+        let t_radial = median(&sorted_times(&run(&radial, SEED, 0, 128).unwrap()));
+        assert!(
+            close(t_radial, limit, 1.0e-3),
+            "r = {radius}: {t_radial:e} vs {limit:e}"
+        );
     }
 }
 
@@ -339,6 +370,51 @@ fn iv_with(
         SeriesCircuit::new(Parameter::assumed(0.0, "ohm"), Parameter::assumed(0.0, "S")).unwrap(),
     )
     .unwrap()
+}
+
+#[test]
+fn coaxial_conduction_requires_matching_radius_and_group_boundaries() {
+    let (r, v) = (10.0e-9, 2.0);
+    let law = InjectionEnergy::new();
+    let layers = [layer(4, 4, 3.9)];
+    let breakdown = || {
+        stack(&layers, &[&law], v)
+            .with_geometry(coaxial(r))
+            .unwrap()
+    };
+    let conduction = |radius, cells| {
+        iv(
+            vec![conduction_layer(f64::from(cells) * CELL, 3.9, 3.0, 0.5)],
+            cells,
+            T,
+        )
+        .with_geometry(coaxial(radius))
+        .injection_by_group(&FRESH, v, &[1])
+        .unwrap()
+    };
+    assert!(matches!(
+        breakdown().with_conduction(&conduction(20.0e-9, 4)),
+        Err(StackError::ConductionRadius { .. })
+    ));
+    for cells in [1, 5] {
+        assert!(matches!(
+            breakdown().with_conduction(&conduction(r, cells)),
+            Err(StackError::ConductionDepth { layer: 0, .. })
+        ));
+    }
+    // Equal total thickness can still assign a shell to the wrong group.
+    let layers = [layer(4, 1, 3.9), layer(4, 3, 3.9)];
+    let wrong_boundary = iv(vec![conduction_layer(2.0e-9, 3.9, 3.0, 0.5); 2], 4, T)
+        .with_geometry(coaxial(r))
+        .injection_by_group(&FRESH, v, &[1, 1])
+        .unwrap();
+    let matched_total = stack(&layers, &[&law, &law], v)
+        .with_geometry(coaxial(r))
+        .unwrap();
+    assert!(matches!(
+        matched_total.with_conduction(&wrong_boundary),
+        Err(StackError::ConductionDepth { layer: 0, .. })
+    ));
 }
 
 fn asymmetric() -> Vec<ConductionLayer> {
@@ -549,7 +625,7 @@ fn a_graded_layer_s_sub_slabs_span_its_conduction_shells() {
             end: 20.0,
             bow: 0.0,
         },
-        4,
+        10,
         Source::Assumed,
     )
     .unwrap();
@@ -557,10 +633,14 @@ fn a_graded_layer_s_sub_slabs_span_its_conduction_shells() {
     conduction.push(conduction_layer(2.0e-9, 20.0, 1.5, 0.3));
     let solve = iv(conduction, 6, temperature)
         .with_geometry(coaxial(r))
-        .injection_by_group(&FRESH, v, &[4, 1])
+        .injection_by_group(&FRESH, v, &[10, 1])
         .unwrap();
     let radial = solve.radial.as_ref().unwrap();
-    assert_eq!(radial.layers().len(), 5);
+    assert_eq!(radial.layers().len(), 11);
+    assert_ne!(
+        radial.depth_boundaries()[10].to_bits(),
+        4.0e-9_f64.to_bits()
+    );
     let law = InjectionEnergy::new();
     let laws: [&dyn GenerationRate; 2] = [&law, &law];
     let layers = [layer(4, 4, 3.9), layer(4, 2, 20.0)];
@@ -576,7 +656,7 @@ fn a_graded_layer_s_sub_slabs_span_its_conduction_shells() {
     );
     let st = uniform.with_conduction(&solve).unwrap();
     check_cells_against(&st, &layers, radial);
-    // The four sub-slabs of the graded layer tile its four conduction
+    // The four sub-slabs of the graded layer tile its ten conduction
     // shells: their drops sum to the layer's drop in the solve.
     let first_layer: Vec<f64> = (0..4)
         .map(|k| {
@@ -585,7 +665,7 @@ fn a_graded_layer_s_sub_slabs_span_its_conduction_shells() {
                 .unwrap()
         })
         .collect();
-    let want: f64 = radial.voltage_drop[..4].iter().sum();
+    let want: f64 = radial.voltage_drop[..10].iter().sum();
     assert!(
         close(first_layer.iter().sum::<f64>(), want, 1.0e-12),
         "{first_layer:?} vs {want:e}"
