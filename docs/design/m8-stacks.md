@@ -651,24 +651,30 @@ The depth comparison allows for rounding when summing graded subdivisions.
 In the CLI, image-force lowering is available only for planar geometry
 (#753).
 
-**Convergence to planar.** With matched thickness, material, stress and
-reference area, the radial cell's field approaches the planar field
-magnitude with a relative correction of `O(d / r_inner)`. The weight
-approaches 1 at the same order, where `d` is the total thickness. For a
-smooth field-only law with positive rates, the relative median breakdown-time
-error is `O(d / r_inner)` when the field signs agree or the law uses only
-the magnitude. In an uncoupled stack at negative voltage, the planar drive
-supplies a negative field and the coaxial drive supplies its local magnitude.
-A sign-sensitive law can therefore give different medians even as curvature
-vanishes. With conduction, both drives use field magnitudes. Other laws
-share the planar limit when the drive entries they read approach their
+**Convergence to planar.** The hazard weights approach 1 with a correction
+of `O(d / r_inner)`, where `d` is the total thickness. The convergence test
+uses a single uniform layer at positive bias without conduction, with
+matched thickness, material, stress and reference area. In that comparison,
+the coaxial fields differ from their planar counterparts by a relative
+`O(d / r_inner)`, and the test's smooth field-only law with positive rates
+gives a relative median breakdown-time error of the same order.
+
+Field-driven convergence requires matching limiting fields at each cell in
+the law's sign convention. At negative bias without conduction, the planar
+drive supplies a signed field and the coaxial drive supplies its magnitude,
+so a sign-sensitive law can give different medians. Both conduction-coupled
+drives use magnitudes. In a graded group, coaxial cells read their local
+fields and planar cells all read the group's mean field. At zero applied
+bias, coaxial cells retain any built-in field and planar conduction reports
+zero field. These differences can persist as curvature vanishes. Laws
+that read other drive entries also require those entries to approach their
 planar values.
 
-For a sub-slab in a uniform layer of thickness `d_j`, its drop tends to
-the planar field magnitude times the sub-slab thickness. The regular planar
-`Stack` gives every cell the full layer drop. With matching voltage signs,
-the limiting voltage drives agree for one cell through the layer thickness
-or in a comparison that uses the same sub-slab drop on the planar side.
+In a uniform layer, the sub-slab drop tends to the limiting local field
+magnitude times the sub-slab thickness. The regular planar `Stack` gives every
+cell the full layer drop. With matching limiting fields and voltage signs,
+the voltage drives agree in the limit for one cell through the layer
+thickness or in a comparison that uses the same sub-slab drop on the planar side.
 A voltage-sensitive law in a multi-cell layer generally approaches a
 different median under the usual planar convention. For example, with 5 V
 across four equal cells of one layer, the radial drive approaches 1.25 V per

@@ -53,17 +53,21 @@ All notable changes to this project are recorded here. The format follows
   solution at its effective bias (`PotentialProfile::effective_bias`, the
   applied voltage plus the built-in rise), so `Stack::with_conduction` keeps
   the built-in field in the depth drives and checks matching geometry,
-  radius and layer depths. For a smooth field-only law with positive rates,
-  the median breakdown time approaches the planar one with relative error
-  `O(total thickness / r_inner)` when the field signs agree or the law uses
-  only the magnitude. At negative bias the uncoupled planar drive keeps the
-  field sign and the coaxial cells use its magnitude. Voltage-dependent laws
-  keep the local sub-slab drop, which differs from the full planar layer drop
-  in multi-cell layers. `frenkel-cli`'s `[stack_mc]` adds the
-  `geometry` and `r_inner` keys of `[stack]` (image force refused with the
-  coaxial geometry by key path) and reports `geometry` and `r_inner` in its
-  summary. Planar inputs and results are unchanged bit for bit; radial
-  samples are bit-identical across 1, 2 and 8 threads.
+  radius and layer depths. The matched uniform-layer test at positive bias
+  without conduction gives relative median breakdown-time error
+  `O(total thickness / r_inner)` for its smooth field-only law. Field-driven
+  convergence requires matching limiting fields at each cell in the law's
+  sign convention. Coaxial conduction retains local fields in graded groups
+  and any built-in field at equilibrium. Planar conduction uses group-mean
+  fields and reports zero field at equilibrium. At negative bias the
+  uncoupled planar drive keeps the field sign and the coaxial cells use its
+  magnitude. Voltage-dependent laws keep the local sub-slab drop, which
+  differs from the full planar layer drop in multi-cell layers.
+  `frenkel-cli`'s `[stack_mc]` adds the `geometry` and `r_inner` keys of
+  `[stack]` (image force refused with the coaxial geometry by key path)
+  and reports `geometry` and `r_inner` in its summary. Planar inputs and
+  results are unchanged bit for bit; radial samples are bit-identical
+  across 1, 2 and 8 threads.
 - One-way coupling of capacitive-discharge transient Joule power into the
   spatially resolved multi-material heat solver (#751, M5/M7):
   `thermal::field::ThermalTransient` maps channel powers or RK4 interval

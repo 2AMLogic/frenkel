@@ -62,16 +62,25 @@
 //! ([`CoaxialStackSolution::volume_ratio_between`]). That ratio is the
 //! hazard weight of the sub-slab's cells ([`Problem::with_cell_weights`]):
 //! the cell's rate at its local drive is scaled by its volume relative to
-//! a planar cell of equal thickness. As `r_inner -> ∞` the weights tend to
-//! 1 and the cell fields tend to the planar field magnitudes. An uncoupled
-//! planar stack supplies signed fields. For a smooth field-only law at
-//! positive rate, the median breakdown time approaches the planar result
-//! with relative error `O(total thickness / r_inner)` when the field signs
-//! agree or the law uses only the magnitude, at matched thickness, material,
-//! stress and reference area. The local voltage tends to the planar field
-//! magnitude times the sub-slab thickness. The planar stack uses
-//! the full layer drop, so voltage-dependent rates generally have a
-//! different limit for layers with multiple cells through their thickness
+//! a planar cell of equal thickness. As `r_inner -> ∞` the weights tend to 1.
+//! The convergence test compares a single uniform layer at positive bias
+//! without conduction, matching thickness, material, stress and reference
+//! area across geometries. For the test's smooth field-only law with
+//! positive rates, the median breakdown time approaches the planar result
+//! with relative error `O(total thickness / r_inner)`.
+//!
+//! Field-driven convergence requires matching limiting fields at each cell
+//! in the law's sign convention. At negative bias without conduction, the
+//! planar drive uses signed fields and the coaxial drive uses magnitudes.
+//! With conduction, both drives use magnitudes. In a graded group, coaxial
+//! cells read their local fields and planar cells all read the group mean.
+//! At zero applied bias, the coaxial drive retains any built-in field and
+//! planar conduction reports zero field.
+//!
+//! In a uniform layer, the local voltage tends to the limiting cell field
+//! magnitude times the sub-slab thickness. The planar stack uses the full
+//! layer drop, so voltage-dependent rates generally have a different limit
+//! for layers with multiple cells through their thickness
 //! (`docs/design/m8-stacks.md`, section 14).
 //!
 //! The nominal drive of a coaxial layer ([`Stack::drives`]) is its shell's:
