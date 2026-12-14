@@ -8,10 +8,17 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ## Entries
 
+### 2026-12-14
+
+- **PR #762**: feat: add radial WKB tunnelling through coaxial dielectric shells
+- **Issue #753** (closed): M4: Integrate direct and Fowler–Nordheim WKB through coaxial shells
+
 ### 2026-12-13
 
 - **PR #760**: feat: couple capacitive-discharge Joule power into HeatField::step
+- **PR #755**: feat: add 1-D coaxial cylindrical multilayer stack field solver
 - **Issue #751** (closed): M5/M7: Couple capacitive-discharge transient Joule power into spatially resolved HeatField::step
+- **Issue #752** (closed): M3: Solve charge-free coaxial dielectric shells in 1-D
 
 ### 2026-12-12
 
