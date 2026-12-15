@@ -7,6 +7,21 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Suñé 2001 comparison for the M1 validation (#768, M1). `validation::SUNE_2001_SETS`
+  and `validation::SUNE_2001_T_INT` carry the paper's fitted cell sizes
+  (`a0` = 2.34 nm at `α` = 1, 1.17 nm at `α` = 0.5) and interfacial thickness
+  (`t_int` = 1.23 nm) as cited parameters. `validation::slope_rows` and
+  `validation::weibit_rows` compare each sweep point with the paper's Eq. (9)
+  slope and Eq. (5) Weibit, with Eqs. (3)–(4) and the exact fixed-count column
+  model as references; `validation::weibit`, `validation::weibit_survival`,
+  `validation::weibit_secant_slope`, `ColumnModel::weibit_poisson`,
+  `ColumnModel::weibit_independent`, `ColumnModel::quantile_fraction_poisson`
+  and `ColumnModel::quantile_fraction_independent` support them, and
+  `validation::PointResult` gains `k_sorted`. The
+  `percolation_validation` example writes
+  `docs/validation/percolation_sune_slope.csv` and
+  `docs/validation/percolation_sune_weibit.csv`, byte-identical on 1, 2 and 8
+  threads; the results are in `docs/validation/percolation.md`, section 11.
 - Coaxial cylindrical 1-D dielectric stack solver (#752, M3). `fields::Geometry`
   adds `Geometry::CoaxialCylindrical { r_inner: Parameter }` alongside the
   `Geometry::Planar` default, with `fields::solve_coaxial_stack_uncharged`,
