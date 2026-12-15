@@ -201,6 +201,7 @@ const M5_RISE_KEY: &str = "M5 trend: growth rate against spot temperature and sp
 const M8_STACK_KEY: &str = "`stack` test inputs (#212)";
 #[cfg(feature = "fieldmap")]
 const M8_DIVIDER_KEY: &str = "M3 multi-electrode stack test inputs";
+const COAXIAL_KEY: &str = "Coaxial cylindrical validation inputs (#774)";
 
 #[allow(clippy::cast_precision_loss)]
 fn count(n: usize) -> f64 {
@@ -474,6 +475,58 @@ fn m3(out: &mut Vec<Check>) -> Result<(), ReportError> {
     Ok(())
 }
 
+/// M3: the coaxial cylindrical shell stack against Gauss's law and the
+/// closed form (`fields` module documentation, "Coaxial cylindrical model";
+/// `docs/design/m8-stacks.md`, section 14). Calls
+/// [`stack::coaxial_electrostatics_result`]. Not behind `fieldmap`: the
+/// solve is closed-form and needs no field map. Every input is `assumed` and
+/// each reference is computed in the check.
+fn m3_coaxial(out: &mut Vec<Check>) -> Result<(), ReportError> {
+    let e = stack::coaxial_electrostatics_result()
+        .map_err(|e| lib_err("M3 coaxial electrostatics", e.0))?;
+    out.push(Check {
+        id: "m3.coaxial_displacement_continuous",
+        milestone: "M3",
+        clause: "in a charge-free coaxial stack r eps_j E_j(r) is the same on both sides of every shell boundary (Gauss's law, a textbook result; five shells of four permittivity jumps around 10 nm at 2.3 V, assumed inputs): largest relative jump over the four boundaries",
+        observed: e.displacement_jump,
+        reference: 0.0,
+        tolerance: stack::COAXIAL_REL_TOL,
+        rule: Rule::AtMost,
+        provenance: COAXIAL_KEY,
+    });
+    out.push(Check {
+        id: "m3.coaxial_voltage_conserved",
+        milestone: "M3",
+        clause: "the shell drops of the coaxial solve sum to the applied voltage (assumed inputs; tolerance: floating-point rounding)",
+        observed: e.voltage_sum,
+        reference: stack::COAXIAL_VOLTAGE,
+        tolerance: stack::COAXIAL_VOLTAGE_TOL,
+        rule: Rule::Within,
+        provenance: COAXIAL_KEY,
+    });
+    out.push(Check {
+        id: "m3.coaxial_capacitance_closed_form",
+        milestone: "M3",
+        clause: "C/L equals 2 pi eps0 / sum_i ln(r_{i+1} / r_i) / eps_i with the logarithms taken of the radii (cylindrical capacitors in series, derived in the fields module; assumed inputs): relative error",
+        observed: e.capacitance_error,
+        reference: 0.0,
+        tolerance: stack::COAXIAL_REL_TOL,
+        rule: Rule::AtMost,
+        provenance: COAXIAL_KEY,
+    });
+    out.push(Check {
+        id: "m3.coaxial_planar_limit",
+        milestone: "M3",
+        clause: "the capacitance per area (C/L) / (2 pi r_inner) approaches the planar C/A in proportion to d / r_inner, d the total thickness (the planar limit of the coaxial stack; assumed inputs): largest relative error per unit d / r_inner over r_inner / d = 10, 1e2, 1e3, 1e4 and 1e5",
+        observed: e.planar_error_per_order,
+        reference: 0.0,
+        tolerance: stack::COAXIAL_FIRST_ORDER_FACTOR,
+        rule: Rule::AtMost,
+        provenance: COAXIAL_KEY,
+    });
+    Ok(())
+}
+
 fn sigma(x: f64) -> f64 {
     1.0 / (1.0 + (-x).exp())
 }
@@ -562,10 +615,13 @@ fn m5(out: &mut Vec<Check>) -> Result<(), ReportError> {
 }
 
 /// M8: the gate stacks. Calls [`stack::bilayer_result`],
-/// [`stack::interlayer_result`], `stack::floating_plate_divider_error` and
-/// [`stack::determinism_differences`]. Every input and reference is
+/// [`stack::interlayer_result`], `stack::floating_plate_divider_error`,
+/// [`stack::determinism_differences`] and, on the coaxial cylindrical shells,
+/// [`stack::coaxial_median_result`], [`stack::coaxial_current_result`] and
+/// [`stack::coaxial_determinism_differences`]. Every input and reference is
 /// `assumed` (illustrative test inputs; the references are computed from
-/// derivations, not from data), and the clause (c) rows are direction only.
+/// derivations, not from data), and the clause (c) rows and the small-radius
+/// coaxial rows are direction only.
 fn m8(out: &mut Vec<Check>) -> Result<(), ReportError> {
     let se = |what: &'static str| move |e: stack::StackCheckError| lib_err(what, e.0);
     let b = stack::bilayer_result().map_err(se("M8 bilayer"))?;
@@ -640,6 +696,62 @@ fn m8(out: &mut Vec<Check>) -> Result<(), ReportError> {
         tolerance: 0.0,
         rule: Rule::Within,
         provenance: M8_STACK_KEY,
+    });
+    // Coaxial cylindrical shells: the radial per-layer Monte Carlo path
+    // (docs/design/m8-stacks.md, section 14) against the planar stack.
+    let m = stack::coaxial_median_result().map_err(se("M8 coaxial median"))?;
+    out.push(Check {
+        id: "m8.coaxial_median_shorter_near",
+        milestone: "M8",
+        clause: "direction only (docs/design/m8-stacks.md section 14; assumed inputs, the stub law (E / 1 GV/m)^4): a 4 nm shell around an inner electrode of its own thickness breaks down sooner than the planar one, with the thickness, material, stress, reference area, seed and sample indices matched, since the field at the inner electrode is the higher (floor minus the relative drop of the median at r_inner = d)",
+        observed: stack::COAXIAL_MEDIAN_DROP_MIN + m.near,
+        reference: 0.0,
+        tolerance: 0.0,
+        rule: Rule::AtMost,
+        provenance: COAXIAL_KEY,
+    });
+    out.push(Check {
+        id: "m8.coaxial_median_planar_far",
+        milestone: "M8",
+        clause: "the coaxial median approaches the planar one as O(d / r_inner) (assumed inputs): relative difference of the medians at r_inner = 100 d",
+        observed: m.far.abs(),
+        reference: 0.0,
+        tolerance: stack::COAXIAL_MEDIAN_REL_TOL,
+        rule: Rule::AtMost,
+        provenance: COAXIAL_KEY,
+    });
+    let c = stack::coaxial_current_result().map_err(se("M8 coaxial current"))?;
+    out.push(Check {
+        id: "m8.coaxial_current_rises_near",
+        milestone: "M8",
+        clause: "direction only (docs/design/m4-conduction.md section 18; assumed inputs): the direct-tunnelling current density at the injecting inner surface of a 4 nm shell at -1 V rises as the radius falls, since the inner boundary has the higher field and the thinner barrier (floor minus the relative rise at r_inner = L)",
+        observed: stack::COAXIAL_CURRENT_RISE_MIN - c.near,
+        reference: 0.0,
+        tolerance: 0.0,
+        rule: Rule::AtMost,
+        provenance: COAXIAL_KEY,
+    });
+    out.push(Check {
+        id: "m8.coaxial_current_planar_far",
+        milestone: "M8",
+        clause: "the radial current density at the injecting inner surface approaches the planar one as O(L / r_inner) (assumed inputs): relative difference at r_inner = 320 L",
+        observed: c.far.abs(),
+        reference: 0.0,
+        tolerance: stack::COAXIAL_CURRENT_REL_TOL,
+        rule: Rule::AtMost,
+        provenance: COAXIAL_KEY,
+    });
+    out.push(Check {
+        id: "m8.coaxial_thread_determinism",
+        milestone: "M8",
+        clause: "the radial samples (t_BD, first layer, each layer's t_BD) of the coaxial per-layer path around r_inner = d have the same bits on 1, 2 and 8 threads (assumed inputs; samples that differ, exact)",
+        observed: count(
+            stack::coaxial_determinism_differences().map_err(se("M8 coaxial determinism"))?,
+        ),
+        reference: 0.0,
+        tolerance: 0.0,
+        rule: Rule::Within,
+        provenance: COAXIAL_KEY,
     });
     Ok(())
 }
@@ -840,6 +952,7 @@ pub fn checks(budget: Budget) -> Result<Vec<Check>, ReportError> {
     m2_rating(&mut out)?;
     #[cfg(feature = "fieldmap")]
     m3(&mut out)?;
+    m3_coaxial(&mut out)?;
     m4(&mut out)?;
     m5(&mut out)?;
     m7(&mut out)?;

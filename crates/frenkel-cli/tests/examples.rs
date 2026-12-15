@@ -2224,6 +2224,101 @@ fn stack_cli_coaxial_validation_rejects_bad_radius_and_sheet_charge() {
     assert_eq!(zero_charge.summary.stack, no_charge.summary.stack);
 }
 
+// ---- #774: the committed coaxial example ----
+
+#[test]
+fn stack_coaxial_example_matches_the_library_and_is_identical_across_threads() {
+    // `examples/stack_coaxial.toml` through the CLI front end: a parseable
+    // coaxial `StackSummary`, no samples.csv, the library solve bit for bit
+    // in memory and through JSON, and the same serialized summary on 1, 2
+    // and 8 threads.
+    let text = example("stack_coaxial.toml");
+    let report = run_text(&text).unwrap();
+    let (json, csv) = report_on_disk("stack_coaxial", &report);
+    assert!(csv.is_none(), "a coaxial [stack] writes no samples.csv");
+    assert_summary_has_no_non_finite_number(&json, "summary");
+    assert_eq!(json["schema_version"], 1);
+    let s = &json["stack"];
+    assert_eq!(s["geometry"], "coaxial_cylindrical");
+    assert_eq!(s["r_inner"].as_f64().unwrap(), 10.0e-9);
+    assert_eq!(s["voltage"].as_f64().unwrap(), 1.5);
+    assert!(s.get("capacitance_per_area").is_none());
+    assert!(s.get("field").is_none());
+
+    // The closed form from the radii: S = sum_i ln(r_{i+1} / r_i) / eps_i,
+    // C/L = 2 pi eps0 / S; the shell drops sum to the applied voltage; the
+    // field falls outward through the inner shell.
+    let (r0, r1, r2) = (10.0e-9_f64, 11.0e-9, 13.0e-9);
+    let s_factor = (r1 / r0).ln() / 3.9 + (r2 / r1).ln() / 22.0;
+    let c_per_l = 2.0 * std::f64::consts::PI * fields::EPS0 / s_factor;
+    assert!(
+        frenkel::testing::rel_err(s["capacitance_per_length"].as_f64().unwrap(), c_per_l) < 1e-13
+    );
+    let drops: Vec<f64> = s["voltage_drop"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d.as_f64().unwrap())
+        .collect();
+    assert_eq!(drops.len(), 2);
+    assert!((drops.iter().sum::<f64>() - 1.5).abs() < 1e-12);
+    for (key, n) in [
+        ("shell_radii", 3),
+        ("boundary_potential", 3),
+        ("shell_boundary_field", 2),
+        ("interface_field", 1),
+    ] {
+        assert_eq!(s[key].as_array().unwrap().len(), n, "{key}");
+    }
+    let sbf = s["shell_boundary_field"].as_array().unwrap();
+    assert!(sbf[0]["inner"].as_f64().unwrap() > sbf[0]["outer"].as_f64().unwrap());
+
+    // Bit for bit the library solve, in memory and through JSON.
+    let layers = [Layer::new(1.0e-9, 3.9), Layer::new(2.0e-9, 22.0)];
+    let want =
+        fields::solve_coaxial_stack_uncharged(&layers, Parameter::assumed(10.0e-9, "m"), 1.5)
+            .unwrap();
+    let got = report.summary.stack.as_ref().unwrap();
+    assert_eq!(got.geometry.as_deref(), Some("coaxial_cylindrical"));
+    assert_eq!(got.r_inner, Some(10.0e-9));
+    assert!(got.capacitance_per_area.is_none() && got.field.is_empty());
+    assert_eq!(
+        got.capacitance_per_length.unwrap().to_bits(),
+        want.capacitance_per_length.to_bits()
+    );
+    let bits_vec = |xs: &[f64]| xs.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+    assert_eq!(bits_vec(&got.voltage_drop), bits_vec(&want.voltage_drop));
+    assert_eq!(
+        bits_vec(got.shell_radii.as_ref().unwrap()),
+        bits_vec(&want.shell_radii)
+    );
+    assert_eq!(
+        bits_vec(got.boundary_potential.as_ref().unwrap()),
+        bits_vec(&want.boundary_potential)
+    );
+    let got_sbf: Vec<u64> = got
+        .shell_boundary_field
+        .as_ref()
+        .unwrap()
+        .iter()
+        .flat_map(|f| [f.inner.to_bits(), f.outer.to_bits()])
+        .collect();
+    let want_sbf: Vec<u64> = want
+        .shell_boundary_field
+        .iter()
+        .flat_map(|f| [f.inner.to_bits(), f.outer.to_bits()])
+        .collect();
+    assert_eq!(got_sbf, want_sbf);
+    let p = param(&json, "stack.r_inner");
+    assert_eq!(p["source"], "user");
+    assert_eq!(p["unit"], "m");
+
+    // Identical serialized summaries on 1, 2 and 8 threads.
+    let (json_det, csv_det) = assert_output_identical_across_threads(&text);
+    assert_eq!(json_det, report.summary_json());
+    assert_eq!(csv_det, report.samples_csv());
+}
+
 // ---- #754: coaxial cylindrical geometry in [stack_mc] ----
 
 fn assumed(v: f64, unit: &'static str) -> Parameter {

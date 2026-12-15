@@ -110,8 +110,8 @@ It writes:
 - **`samples.csv`** — a header and one row per sample. For this input the
   columns are `sample,defects,N_BD`. An input whose sections produce no
   per-sample rows writes no `samples.csv` at all; of the examples below,
-  `circuit.toml`, `low_tail_splitting.toml` and `stack.toml` are the three that
-  write only `summary.json`.
+  `circuit.toml`, `low_tail_splitting.toml`, `stack.toml` and
+  `stack_coaxial.toml` are the four that write only `summary.json`.
 
 Columns a section does not produce are absent rather than blank, and a sample
 stopped before breakdown is a row with `censored = true` rather than a dropped
@@ -206,7 +206,7 @@ are [`data-provenance.md`](data-provenance.md).
 
 ## The examples
 
-Fifteen inputs are committed under [`examples/`](../examples). Fourteen are
+Sixteen inputs are committed under [`examples/`](../examples). Fifteen are
 `run` inputs, one is the `sweep` file above. Each file's leading comment names
 the milestone it demonstrates and what its numbers do and do not mean; the
 table is the short form of those comments.
@@ -222,6 +222,7 @@ contains.
 | [`examples/weibull.toml`](../examples/weibull.toml) | M1 | A maximum-likelihood Weibull fit of breakdown data you supply, with censored values marked. No simulation: the fit alone. | `weibull` |
 | [`examples/integrator.toml`](../examples/integrator.toml) | M2 | Time to breakdown under constant-voltage stress, by the power-law voltage acceleration of Wu et al. (2002). `time_calibrated = false`. | `integrator` |
 | [`examples/stack.toml`](../examples/stack.toml) | M3 | The field in each layer of a planar two-layer stack, solved in 1-D from continuity of the normal displacement field. One solve, no samples. | `stack` |
+| [`examples/stack_coaxial.toml`](../examples/stack_coaxial.toml) | M3 | The same two layers as concentric shells around an inner electrode (`geometry = "coaxial_cylindrical"`, `r_inner` in metres): the field falls as `1 / r` through each shell and the capacitance is per unit axial length. One solve, no samples. | `stack` |
 | [`examples/circuit.toml`](../examples/circuit.toml) | M5/M6 | A breakdown spot grown through a current limit (compliance), reported at the stop of its growth. The lower the limit, the higher the final spot resistance. | `circuit` |
 | [`examples/pulsed.toml`](../examples/pulsed.toml) | M8 | Time to breakdown under a unipolar pulsed stress: `v_on` for `duty × period` of each period, `v_off` for the rest, until `horizon`. `time_calibrated = false`. | `integrator` |
 | [`examples/stack_mc.toml`](../examples/stack_mc.toml) | M8 | Breakdown of a two-layer stack at constant voltage: each layer runs its own Monte Carlo under its own field, and the stack breaks down when its first layer does. `samples.csv` says which layer that was. | `stack_mc` |
