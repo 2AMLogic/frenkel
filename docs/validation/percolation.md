@@ -395,10 +395,12 @@ The roadmap's done-when names "the published analytic cell-based model
 (Suñé 2001)". That paper is [read] since #702 (2026-12-06): its model is the
 column model of section 2, with Eqs. (3)–(5) and Eq. (9), `β = α t_ox/a0`,
 fitted to measured slopes at `a0 = 2.34 nm` and `t_int = 1.23 nm`. Section 11
-compares the sweep with it at those parameters. Eq. (9) is reproduced within
-statistical error at `n` = 2 under every rule and at `n` = 3–4 under the
-diagonal rules, at the largest sweep area; the Eq. (5) Weibit only under
-Face at `n` = 2. Beyond that the departures are the ones section 6 lists.
+compares the sweep with it at those parameters. At the largest sweep area,
+the 95 % intervals contain Eq. (9) at `n` = 2 under all rules, at `n` = 3,
+4 and 6–9 under FaceEdge, and at `n` = 3 under FaceEdgeCorner. The Eq. (5)
+Weibit is compatible at all three inspected counts under Face at `n` = 2
+and at the 10 % count under Face at `n` = 3. Section 6 describes the
+departures.
 Against the column model derived here the bound and identity checks hold
 everywhere. `β_N = n` holds at large area for small `n`, and every other
 departure is explained by the neighbour rule or finite size, apart from the
@@ -429,8 +431,8 @@ independent cells, "considering only straight vertical paths" (p. 296):
   weakest link over the columns;
 - Eq. (4): the Weibit is `W = ln(-ln(1 - F_BD))`;
 - Eq. (5): for small `F^n` at breakdown, `W = ln M + n ln F`, "universal"
-  in `F`: a Weibull distribution of slope `n` in `ln F`, whose scale, the
-  paper's mean breakdown fraction, is `M^(-1/n)` (p. 296).
+  in `F`: a Weibull distribution of slope `n` in `ln F`, with scale
+  `M^(-1/n)` at the 63.2 % breakdown quantile (p. 296).
 
 This is the column model of section 2 with `F = p`: Eq. (3) is the Bernoulli
 ensemble `S_p(p) = (1 - p^n)^M`, Eq. (5) its large-`M` limit `exp(-M p^n)`.
@@ -445,20 +447,21 @@ Eq. (5) becomes a Weibull distribution in the injected charge `Q` (Eq. (8))
 of slope (Eq. (9)) `β = α t_ox/a0 = α n`. Fitted to the measured Weibull
 slopes of Wu, Stathis and Han 2000 (Fig. 2, p. 297), `a0 = 2.34 nm` at
 `α = 1`, `a0 = 1.17 nm` at `α = 0.5`, with an interfacial thickness
-`t_int = 1.23 nm`: the measured line is `β = (t_ox + t_int)/a0`, the oxide
-behaving as if thicker than `t_ox` by `t_int` (p. 297). Both fitted sets are
-one line in `t_ox`, `(t_ox + 1.23 nm)/2.34 nm`.
+`t_int = 1.23 nm`. The measured line is `β = α (t_ox + t_int)/a0`, with
+effective thickness `t_ox + t_int` (p. 297). Both fitted sets give the
+same line in `t_ox`, `(t_ox + 1.23 nm)/2.34 nm`.
 
 The mapping, on matched axes and geometries:
 
-- **Geometry.** A sweep lattice of `M = side²` columns and `n` layers *is*
-  the paper's lattice: cells of edge `a0`, straight columns, no lateral
-  links. By Eq. (6) it is an oxide `t_ox = n a0` thick and `A = M a0²` in
+- **Geometry.** The sweep and column reference share a lattice of
+  `M = side²` columns and `n` layers of cells of edge `a0`. The reference
+  counts straight columns and the sweep allows paths under the chosen
+  neighbour rule. By Eq. (6) the oxide is `t_ox = n a0` thick and `A = M a0²` in
   area. By Fig. 2 it is the oxide `t_ox = n a0 - t_int`, whose effective
   thickness `t_ox + t_int` is `n a0` (table 11.1).
 - **Axes.** M1 has no charge axis. The sweep's defect fraction `p = k/K` is
   the paper's `F`, and the Weibit is compared in `ln p`. With Eq. (7),
-  `ln Q = (ln F - α ln Q0)/α`, so a Weibull slope against `ln Q` is `α`
+  `ln Q = ln Q0 + (ln F)/α`, so a Weibull slope against `ln Q` is `α`
   times the slope against `ln F`: the simulated slope on the paper's axis is
   `α β_N`, Eq. (9) is `α n`, and the two sets give the same slope comparison
   at the same lattice. The sets differ only in which oxide a lattice stands
@@ -494,22 +497,28 @@ an atomic-force tip (p. 296) is tested below at `M` = 16.
 
 - **Slope.** `α β_N` with its 95 % profile-likelihood bounds (section 3)
   against Eq. (9), `α n`, at the same lattice. Agreement means the bounds
-  contain `α n`. Also reported: `α` times the secant slope of the empirical
-  Weibit through its 10 % and 90 % points, which is what a Weibull plot of
-  the samples shows. It has no threshold of its own.
+  contain `α n`. The CSV also gives the empirical secant on the charge axis:
+  `α` times the change in observed Weibit from the empirical 10 % to 90 %
+  count divided by the change in log defect fraction. For FaceEdgeCorner
+  at side 4 and `n` = 2, those counts are 2 and 6 and the observed survivals are
+  0.7970 and 0.0525, giving a secant of 2.3339 at `α` = 1.
 - **Weibit.** At each percentile `f` of 10 %, 63.2 % and 90 %: the empirical
   quantile `k̂`, the smallest `k` with `S_emp(k) ≤ 1 - f`, where the
   empirical Weibit `W_emp = ln(-ln S_emp(k̂))` is `ln(-ln(1 - f))` up to the
   discreteness of the counts. Each reference is evaluated at the same `k̂`:
   Eq. (5) gives `exp(-M (k̂/K)^n)`, Eqs. (3)–(4) `(1 - (k̂/K)^n)^M`, and
   `S(k̂)` is exact. Reported: `ΔW = W_emp - W_ref` and
-  `ΔS = S_ref(k̂) - S_emp(k̂)`.
+  `ΔS = S_ref(k̂) - S_emp(k̂)`. The two analytic reference Weibits are
+  evaluated in log space so they stay finite even when their survivals
+  round to an endpoint. The CSV's `weibit` field gives the nominal
+  percentile Weibit, and `S_emp` gives the observed survival.
 - **Thresholds.** Weibit: `|ΔS| ≤ ε₂ = sqrt(ln(2/α)/2N)` = 0.0304, the
-  two-sided DKW threshold of section 3. In Weibit units the band is
-  `ε₂ / ((1 - F)(-ln(1 - F)))`: 0.083 at 63.2 %, 0.13 at 90 % and 0.32 at
-  10 %. Each rule and side has 27 Weibit checks (9 layer counts, `n` = 1
-  excluded); at `α` = 0.05 at most about 1.4 of them pass by chance under
-  a wrong reference.
+  two-sided DKW threshold of section 3. If the reference is the true
+  distribution, DKW bounds the probability of exceeding this band
+  anywhere by 5 %. A pass indicates compatibility at the inspected
+  count. The first-order Weibit half-width at nominal survival `S = 1 - f`
+  is `ε₂ / (S (-ln S))`, about 0.083 at 63.2 %, 0.13 at 90 %, and 0.32 at
+  10 %. The decisions use the survival band directly.
 - **Degenerate.** At `n` = 1 every sample fails at the first defect under
   every rule (section 4). The slope has no fit and the empirical Weibit is
   undefined; those rows are reported as degenerate and counted nowhere.
@@ -528,19 +537,19 @@ The last three columns are the secant slopes.
 
 | `n` | Eq. (9) | Fig. 2 at `t_ox = n a0` | Face | FaceEdge | FaceEdgeCorner | secant Face | secant FaceEdge | secant FaceEdgeCorner |
 |---|---|---|---|---|---|---|---|---|
-| 2 | 2 | 2.53 | 2.0669 (1.9967–2.1382) Eq. 9 | 2.0577 (1.9882–2.1285) Eq. 9 | 2.0662 (1.9960–2.1378) Eq. 9 | 2.07 | 2.07 | 1.99 |
-| 3 | 3 | 3.53 | 3.1839 (3.0757–3.2939) | 3.0806 (2.9764–3.1866) Eq. 9 | 2.9529 (2.8536–3.0538) Eq. 9 | 3.11 | 3.11 | 3.00 |
-| 4 | 4 | 4.53 | 4.5544 (4.4000–4.7113) | 4.0492 (3.9129–4.1877) Eq. 9 | 3.8233 (3.6940–3.9547) | 4.48 | 4.16 | 3.89 |
-| 5 | 5 | 5.53 | 6.0807 (5.8745–6.2904) | 4.6936 (4.5356–4.8541) | 4.5978 (4.4429–4.7551) | 6.07 | 4.74 | 4.73 |
-| 6 | 6 | 6.53 | 7.6675 (7.4057–7.9339) | 5.9000 (5.7003–6.1031) Eq. 9 | 5.5925 (5.4045–5.7837) | 7.49 | 5.92 | 5.59 |
-| 7 | 7 | 7.53 | 9.1876 (8.8771–9.5032) | 6.7940 (6.5632–7.0288) Eq. 9 | 6.5283 (6.3108–6.7492) | 8.95 | 6.89 | 6.74 |
-| 8 | 8 | 8.53 | 10.7773 (10.4138–11.1469) | 8.0876 (7.8129–8.3670) Eq. 9 | 7.0862 (6.8488–7.3274) | 10.93 | 8.05 | 7.09 |
-| 9 | 9 | 9.53 | 12.0644 (11.6590–12.4764) | 8.7219 (8.4244–9.0243) Eq. 9 | 7.7879 (7.5251–8.0552) | 12.21 | 8.53 | 7.72 |
-| 10 | 10 | 10.53 | 13.1200 (12.6768–13.5707) | 9.5710 (9.2484–9.8988) | 8.6620 (8.3702–8.9586) | 12.95 | 9.50 | 8.59 |
+| 2 | 2 | 2.53 | 2.0669 (1.9967–2.1382) Eq. 9 | 2.0577 (1.9882–2.1285) Eq. 9 | 2.0662 (1.9960–2.1378) Eq. 9 | 2.04 | 2.04 | 1.96 |
+| 3 | 3 | 3.53 | 3.1839 (3.0757–3.2939) | 3.0806 (2.9764–3.1866) Eq. 9 | 2.9529 (2.8536–3.0538) Eq. 9 | 3.10 | 3.11 | 2.98 |
+| 4 | 4 | 4.53 | 4.5544 (4.4000–4.7113) | 4.0492 (3.9129–4.1877) Eq. 9 | 3.8233 (3.6940–3.9547) | 4.48 | 4.17 | 3.89 |
+| 5 | 5 | 5.53 | 6.0807 (5.8745–6.2904) | 4.6936 (4.5356–4.8541) | 4.5978 (4.4429–4.7551) | 6.06 | 4.74 | 4.70 |
+| 6 | 6 | 6.53 | 7.6675 (7.4057–7.9339) | 5.9000 (5.7003–6.1031) Eq. 9 | 5.5925 (5.4045–5.7837) | 7.48 | 5.91 | 5.57 |
+| 7 | 7 | 7.53 | 9.1876 (8.8771–9.5032) | 6.7940 (6.5632–7.0288) Eq. 9 | 6.5283 (6.3108–6.7492) | 8.96 | 6.89 | 6.74 |
+| 8 | 8 | 8.53 | 10.7773 (10.4138–11.1469) | 8.0876 (7.8129–8.3670) Eq. 9 | 7.0862 (6.8488–7.3274) | 10.93 | 8.04 | 7.09 |
+| 9 | 9 | 9.53 | 12.0644 (11.6590–12.4764) | 8.7219 (8.4244–9.0243) Eq. 9 | 7.7879 (7.5251–8.0552) | 12.21 | 8.54 | 7.72 |
+| 10 | 10 | 10.53 | 13.1200 (12.6768–13.5707) | 9.5710 (9.2484–9.8988) | 8.6620 (8.3702–8.9586) | 12.95 | 9.50 | 8.60 |
 
-Counts of agreement over every side. "Eq. 9" counts layer counts `n` = 2
-to 10 whose bounds contain `n`; the passing `n` are listed. The Weibit
-columns count checks out of 27 against each reference.
+Counts of compatibility over every side. "Eq. 9" counts the intervals
+that contain `n` for layers 2 to 10 and lists those layer counts. The
+Weibit columns count passes out of 27 inspected counts against each reference.
 
 | Rule | Side | Eq. 9 (`n` that pass) | Eq. (5) | Eqs. (3)–(4) | exact `S(k)` |
 |---|---|---|---|---|---|
@@ -558,8 +567,8 @@ columns count checks out of 27 against each reference.
 | FaceEdgeCorner | 64 | 2 of 9 (2, 3) | 0 | 0 | 0 |
 
 The four Weibit passes of Face, from side 16 up, are `n` = 2 at all three
-percentiles and `n` = 3 at 10 %. The single Eq. (9) passes under Face at
-sides 4 and 8 are crossings, not agreement: at side 4 the Face slope rises
+percentiles and `n` = 3 at 10 %. Face has one interval that contains
+Eq. (9) at each of sides 4 and 8. At side 4 the fitted slope crosses the line
 through `n` near `n` = 6 (5.63 at `n` = 5, 6.16 at 6, 6.62 at 7, against a
 line of slope 1) and saturates at 7.5 (section 6, item 1); at side 8 near
 `n` = 8 (7.33, 8.12, 8.57 at `n` = 7, 8, 9).
@@ -569,18 +578,21 @@ and 90 %, with the DKW decision (`✓` within `ε₂`):
 
 | `n` | Face | FaceEdge | FaceEdgeCorner | `p̂_63 / M^(-1/n)`, Face | FaceEdge | FaceEdgeCorner |
 |---|---|---|---|---|---|---|
-| 2 | −0.017 ✓, 0.004 ✓, 0.045 ✓ | 1.53, 1.59, 1.59 | 2.23, 2.17, 2.17 | 1.00 | 0.45 | 0.34 |
+| 2 | −0.017 ✓, 0.004 ✓, 0.044 ✓ | 1.53, 1.59, 1.59 | 2.23, 2.17, 2.17 | 1.00 | 0.46 | 0.34 |
 | 3 | 0.16 ✓, 0.18, 0.27 | 3.11, 3.17, 3.22 | 4.24, 4.26, 4.22 | 0.94 | 0.35 | 0.24 |
 | 4 | 0.51, 0.73, 0.84 | 4.66, 4.74, 4.78 | 6.36, 6.29, 6.28 | 0.83 | 0.31 | 0.21 |
 | 5 | 1.06, 1.46, 1.60 | 6.58, 6.45, 6.42 | 8.49, 8.38, 8.30 | 0.75 | 0.28 | 0.19 |
-| 6 | 1.81, 2.24, 2.42 | 8.18, 8.13, 8.13 | 10.62, 10.45, 10.38 | 0.69 | 0.26 | 0.17 |
+| 6 | 1.81, 2.24, 2.42 | 8.18, 8.13, 8.13 | 10.62, 10.45, 10.38 | 0.69 | 0.26 | 0.18 |
 | 7 | 2.65, 3.14, 3.33 | 9.86, 9.81, 9.81 | 12.60, 12.59, 12.48 | 0.64 | 0.25 | 0.17 |
 | 8 | 3.43, 4.05, 4.26 | 11.54, 11.53, 11.56 | 14.92, 14.65, 14.53 | 0.60 | 0.24 | 0.16 |
 | 9 | 4.39, 5.01, 5.20 | 13.51, 13.35, 13.34 | 17.11, 16.78, 16.59 | 0.57 | 0.23 | 0.16 |
 | 10 | 5.49, 6.04, 6.20 | 15.30, 15.18, 15.14 | 19.26, 18.91, 18.76 | 0.55 | 0.22 | 0.15 |
 
-`p̂_63 / M^(-1/n)` is the ratio of the empirical 63.2 % fraction to the
-Eq. (5) scale, `exp(-ΔW_63/n)`. Under Face at `n` = 2 the simulated 63.2 %
+`p̂_63 / M^(-1/n)` is the empirical 63.2 % fraction `k̂/K` divided by the
+Eq. (5) scale. It equals `exp(W_5(k̂/K)/n)` because the nominal 63.2 %
+Weibit is zero. At side 4, Face at `n` = 2 gives a ratio of 1.00 from
+`k̂/K = 8/32`, even though the observed survival at that count is 0.322.
+At side 64, under Face at `n` = 2 the simulated 63.2 %
 point is `k̂` = 128 of 8192 cells against the Eq. (5) value 128.0
 (`S_emp` = 0.3665, `S_5` = 0.3679). Against the exact `S(k)` the 63.2 %
 offsets are −0.004 (`n` = 2), 0.18, 0.73, 1.46, 2.25, 3.15, 4.05, 5.02 and
@@ -599,27 +611,28 @@ at 10 %, 63.2 % and 90 %; and the fixed-count shift, independent cells to
 | 32 | 1024 | 0.000, 0.000, 0.001 | −0.04, 0.02, 0.04 | −0.01, 0.00, 0.01 | −0.01, 0.00, 0.01 |
 | 64 | 4096 | 0.000, 0.000, 0.000 | −0.02, 0.01, 0.02 | 0.00, 0.00, 0.00 | 0.00, 0.00, 0.00 |
 
-At side 4 the references part company where the counts are coarse. Under
-Face at `n` = 2 and 63.2 %, Eq. (5) has `S_5(k̂) = 0.368` against
-`S_emp = 0.322`, `|ΔS| = 0.046 > ε₂`: refused; the exact `S(8) = 0.313`,
-`|ΔS| = 0.008`: accepted. The two references are 0.15 apart in Weibit at
-`k̂` = 8 on this 32-cell lattice (`K = 16 × 2`): 0.12 of fixed-count shift
-and 0.03 of Poisson shift. From side 16 on, all three references decide
-alike at every point. In survival units the Poisson shift is
-`(1 - 1/M)^M - e^-1` at 63.2 %: −0.012 at `M` = 16 and below −0.0002 at
-`M` = 4096, inside `ε₂` everywhere. The fixed count turns a verdict only at
-side 4 (the case above); from side 8 on it is inside the band at 63.2 %,
-and from side 16 on at every percentile. Neither limits the agreement
-counted above, which the simulator's own departures decide.
+At side 4 under Face at `n` = 2 and 63.2 %, the empirical survival is
+0.3215, Eq. (5) gives 0.3679, independent cells give 0.3561, and the exact
+fixed-count survival is 0.3132. Only the fixed-count reference is within
+`ε₂`. The same switch occurs at 90 %. At `n` = 3 and 10 %, the fixed-count
+reference falls outside the band while both analytic references pass.
+
+At side 8 under Face at `n` = 2 and 63.2 %, the empirical survival is
+0.3295, Eq. (5) gives 0.3679, independent cells give 0.3650, and the exact
+fixed-count survival is 0.3430. Only the fixed-count reference is within
+`ε₂`. It also passes at 90 %, where the corresponding survivals are
+0.0895, 0.1266, 0.1224, and 0.0892. From side 16 on, all three references
+give the same decision at every inspected count. The Poisson and
+independent-cell references give the same decisions at all five sides.
 
 ### 11.4 What limits agreement
 
 1. **Eq. (9) holds in the dilute limit of the sweep.** At `M` = 4096 the
    simulated slope is `n` within statistical error at `n` = 2 under every
    rule, at `n` = 3 under FaceEdge and FaceEdgeCorner and at `n` = 4 under
-   FaceEdge. The secant slopes agree with the fitted ones to within 0.11
+   FaceEdge. The secant slopes agree with the fitted ones to within 0.12
    there. At `n` = 2 the breakdown fraction is `p* = M^(-1/2)` = 1.6 %,
-   and the paper's assumption for Eq. (5), a small `F` at breakdown, holds.
+   so `F^n` is small enough for the Poisson approximation at that scale.
 2. **Lateral paths carry Face above the paper.** From `n` = 3 the Face slope
    exceeds `n`: 3.18 (95 % 3.08–3.29), 4.55, 6.08 at `n` = 3, 4, 5, and
    13.1 at `n` = 10. The Eq. (5) Weibit moves with it, by 0.18 at 63.2 %
@@ -635,18 +648,17 @@ counted above, which the simulator's own departures decide.
    at `n` = 2 is 1.59 and 2.17, against `(n - 1) ln 5` = 1.61 and
    `(n - 1) ln 9` = 2.20: the minimal-path count of section 2. Under
    FaceEdgeCorner the slope contains `n` at `n` = 2 and 3 and then falls
-   below it, by 0.18 to 1.34 from `n` = 4 on. Under FaceEdge it contains
-   `n` at `n` = 2 to 4, runs 0.31 to 0.43 below at `n` = 5 and 10, and
-   crosses the bounds at `n` = 6 to 9 (`β_N - n` between −0.28 and +0.09,
-   against bounds of ±0.2 to ±0.3): not a match. The paper's lattice has
-   no diagonal neighbours, so this is the simulator leaving the paper's
-   geometry, in slope as well as in scale.
-4. **Finite size.** At sides 4 to 8 almost nothing agrees except the
-   crossings noted above. From side 16 on, Face passes the same four
-   Weibit checks at every side, and no Eq. (9) check until side 64,
-   `n` = 2: the Face
-   slope at `n` = 2 is 2.11 (2.04–2.19) at side 16 and 2.07 (2.00–2.14)
-   at side 64, approaching `n` as the area grows (section 6, item 2).
+   below it, by 0.18 to 1.34 from `n` = 4 on. Under FaceEdge the intervals
+   contain `n` at `n` = 2 to 4 and 6 to 9. At 6 to 9, the fitted slopes
+   vary between 0.28 below and 0.09 above `n`, and the Weibit differences
+   remain outside the DKW band. The shifts in scale reflect the diagonal
+   paths available in the sweep.
+4. **Finite size.** Face has different Weibit decisions under the
+   independent-cell and fixed-count references at sides 4 and 8. From
+   side 16 on, it passes the same four Weibit checks at every side.
+   At `n` = 2, the Face slope approaches `n` as area grows, from
+   2.11 (2.04–2.19) at side 16 to 2.07 (2.00–2.14) at side 64
+   (section 6, item 2).
 5. **One defect thick (p. 298).** At `n` = 1 the fit is degenerate under
    every rule. Eq. (5) at `n` = 1 is a Weibull of slope 1 in `F` with its
    63.2 % point at `1/M`, a broad distribution that independent cells give;
@@ -655,31 +667,32 @@ counted above, which the simulator's own departures decide.
    `e^-1`). The paper: oxides "with thickness comparable to the size of one
    defect remain an open problem", for "neither this approach nor the
    percolation model" (p. 298). With `a0` = 2.34 nm the one-layer oxide is
-   2.34 nm by Eq. (6) and 1.11 nm by Fig. 2, inside the fitted range; with
-   `a0` = 1.17 nm the Fig. 2 mapping has no one-layer oxide (table 11.1).
+   2.34 nm by Eq. (6) and 1.11 nm by Fig. 2, below the fitted range.
+   With `a0` = 1.17 nm the Fig. 2 mapping gives a negative physical
+   thickness for one layer (table 11.1).
 6. **The fitted range is a few layers.** Wu's oxides of Fig. 2, 1.65 to
-   4.96 nm (the literature note), are `n` = 1–2 with `a0` = 2.34 nm and
-   `n` = 2–5 with `a0` = 1.17 nm (table 11.1). In that range, at
-   `M` = 4096, Eq. (9) holds at `n` = 2 under every rule and at `n` = 3–4
-   under the diagonal rules; it fails from `n` = 3 under Face and from
-   `n` = 4 under FaceEdgeCorner, and the Eq. (5) Weibit holds at `n` = 2
-   under Face only.
+   4.96 nm (the literature note), correspond under the Fig. 2 mapping to
+   `n` = 2 with `a0` = 2.34 nm and `n` = 3–5 with `a0` = 1.17 nm (table
+   11.1). At `M` = 4096, the intervals contain Eq. (9) at the first set's
+   two-layer point under every rule, and at the second set's three-layer
+   point under both diagonal rules and four-layer point under FaceEdge.
+   Face passes all three Weibit checks at the first set's two-layer
+   point and the 10 % check at the second set's three-layer point.
 7. **The interfacial thickness.** Fig. 2 puts the measured slope
-   `t_int/a0` = 0.526 above Eq. (9) at every `t_ox`. Read with Eq. (6)
-   (`t_ox = n a0`), the simulated slope `n` would miss the measured line by
+   `α t_int/a0` = 0.526 above Eq. (9) at every `t_ox`. Read with Eq. (6)
+   (`t_ox = n a0`), a simulated slope of `α n` lies below the measured line by
    that 0.526 at every thickness; read with Fig. 2 (`t_ox = n a0 - t_int`),
    the measured line is Eq. (9) and the comparison is the one above. The
    two Fig. 2 passes under Face, at `n` = 4 (`a0` = 2.34 nm) and `n` = 5
    (`a0` = 1.17 nm), are lateral inflation meeting the offset by
    coincidence. The sweep says nothing about `t_int` itself: M1 has no
    interfacial layer, and the offset stays open item 4 of section 6.
-8. **Area.** The paper's Poisson approximation is exact to a Weibit shift
-   of 0.032 at `M` = 16 and 0.0001 at `M` = 4096, below the threshold
-   everywhere. The fixed count adds at most 0.28 at `M` = 16 and `n` = 2,
-   beyond the band only there, 0.14 at `M` = 64 and 0.02 at `M` = 4096.
-   Agreement is limited by the neighbour rule and by finite `M` in the
-   simulator, not by the approximations of the paper or the ensemble of
-   the sweep.
+8. **Area.** At the nominal Eq. (5) 63.2 % fraction, the Poisson shift is
+   about 0.032 in Weibit at `M` = 16 and 0.0001 at `M` = 4096. At the
+   inspected counts, changing the reference ensemble affects the DKW
+   decision through side 8. From side 16 on, the same compatibility
+   pattern holds under all three column references. The neighbour rule
+   and finite area in the simulation still affect both slope and scale.
 
 Nothing was tuned: the paper's values enter as cited parameters, the
 thresholds are those of section 3, and no `a0` is adopted.
@@ -705,13 +718,11 @@ The example run with `--threads 1`, `2` and `8` writes the same bytes.
 
 ### 11.6 Verdict
 
-The done-when's first clause, simulated β against `t_ox/a0` reproducing
-Suñé 2001 within statistical error, holds where the paper's own
-approximations hold in the sweep: straight paths and a small `F` at
-breakdown, which at the largest sweep area means `n` = 2 under every rule
-and `n` = 3–4 under the diagonal rules, with the Eq. (5) Weibit at `n` = 2
-under Face. It does not hold for thicker lattices, where Face rises above
-Eq. (9) and the diagonal rules fall below it, nor in location outside
-Face. Those are the departures of section 6, whose magnitude at device area
-is the open item; the paper's approximations and the sweep's ensemble
-account for none of them.
+At the largest sweep area, the dilute two-layer case gives slope intervals
+that contain Eq. (9) under all three rules. Face is the only rule compatible
+with Eq. (5) at all three inspected counts there. The additional Eq. (9)
+intervals for thicker FaceEdge and FaceEdgeCorner lattices in section 11.3
+come with substantial Weibit offsets. Face at three layers passes the
+10 % Weibit check alone. The change to fixed defect counts affects the
+smallest two areas. M1 remains partly done because the magnitude of the
+departures at device area is still open.

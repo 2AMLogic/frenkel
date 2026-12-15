@@ -181,7 +181,7 @@ each milestone says which.
 | Milestone | Status | What is open |
 |-----------|--------|--------------|
 | M0 Foundations | **done** | — |
-| M1 Percolation core | partly | The Suñé 2001 comparison is run (#768, [`validation/percolation.md`](validation/percolation.md) § 11): at the largest sweep area the simulated β against `t_ox/a0` matches its Eq. (9) within statistical error at `n` = 2 under every neighbour rule and at `n` = 3–4 under the diagonal rules, and its Eq. (5) Weibit under Face at `n` = 2; beyond that lateral paths and finite area carry the slope away from Eq. (9), and the magnitude at device area is open; a starting defect population is in (#398, time-change and next-reaction paths only) |
+| M1 Percolation core | partly | At the largest sweep area, the two-layer slope intervals contain Suñé 2001 Eq. (9) under every rule, and Face passes all three Eq. (5) Weibit checks (#768, [`validation/percolation.md`](validation/percolation.md) § 11). Thicker lattices show Weibit departures. The magnitude at device area is open. A starting defect population is supported by the time-change and next-reaction paths (#398). |
 | M2 Kinetics and TDDB | partly | 1/E law has a sourced field coefficient for `Q_BD` only (Chen 1986, [read]) and no `t_BD` `G`: Chen, Holland and Hu 1985 ([read], #702) gives one slope, for a 7.9 nm oxide, with no prefactor, Fowler–Nordheim `B` or temperature term; `λ_ref` is assumed for every law (calibration is M11); the √E and impact-damage laws are in, reproduce their papers (#372, [read]) and are in the [comparison report](reports/m2-model-comparison.md#4-inter-conductor-comparison-laws-sources-and-anchor) (#769), where the impact-damage row rests on the figure-fit constants of a simulation illustration and the 0.5 MV/cm use point is an extrapolation for both |
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (waits on geode-fem) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
@@ -267,16 +267,15 @@ the done-when names, simulated β against `t_ox/a0` and against Suñé's
 Eqs. (3)–(5) and Eq. (9) at those two parameter sets, is run (#768,
 `docs/validation/percolation.md`, section 11), with the sweep lattice as the
 paper's lattice (`t_ox = n a0`, `A = M a0²`) and the slope on its charge
-axis (`α β_N` against `α n`). Eq. (9) is reproduced within statistical error
-at `n` = 2 under every neighbour rule and at `n` = 3–4 under the diagonal
-rules at the largest sweep area (`M` = 4096), and the Eq. (5) Weibit under
-Face at `n` = 2 only. For thicker lattices the simulated slope rises above
-Eq. (9) under Face and falls below it under the diagonal rules, where the
-paper's straight-path and small-`F` approximations fail at that area; the
-paper's Poisson approximation and the sweep's fixed defect count shift the
-Weibit by less than the threshold beyond the smallest sweep area. Whether the agreement extends to device
-area is the open item above. The first clause of the done-when therefore
-holds in the dilute limit of the sweep only, and M1 is not marked done.
+axis (`α β_N` against `α n`). At the largest sweep area (`M` = 4096), the
+95 % intervals contain Eq. (9) at `n` = 2 under every rule, at `n` = 3, 4
+and 6–9 under FaceEdge, and at `n` = 3 under FaceEdgeCorner. The Eq. (5)
+Weibit is compatible at all three inspected counts under Face at `n` = 2
+and at the 10 % count under Face at `n` = 3. Lateral paths affect slopes
+and scale. The exact fixed-count reference changes some decisions at
+sides 4 and 8. From side 16 on, all three references give the same
+decision at every inspected count. M1 remains partly done while the
+magnitude at device area remains open.
 
 ## M2 — Defect-generation kinetics and TDDB
 
