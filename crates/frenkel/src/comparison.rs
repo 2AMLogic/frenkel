@@ -107,14 +107,16 @@
 //! so for `r < 1` the order E < √E < 1/E is the functional form alone. The
 //! impact-damage law brings its own constants; its two exponent terms are
 //! equal at [`ImpactDamage::crossover_field`], and below it the `a / E` term
-//! steepens the law as the field falls. Every ratio is evaluated through
-//! [`GenerationRate::rate`], and a use field outside a law's source field
-//! range is flagged as an extrapolation
+//! steepens the law as the field falls. Ratios are evaluated through
+//! [`GenerationRate::rate`]. The ordering and decades use the log ratios
+//! directly so they can distinguish ratios that overflow. A use field
+//! outside a law's source field range is flagged as an extrapolation
 //! ([`InterconductorPoint::extrapolates`]).
 //!
 //! Every grid and anchor value is a [`Parameter`] with a row in
 //! `docs/data-provenance.md`.
 
+use std::f64::consts::LN_10;
 use std::fmt::Write as _;
 
 use crate::constants::{BOLTZMANN, ELEMENTARY_CHARGE};
@@ -452,7 +454,15 @@ impl Row {
     /// does for the inter-conductor laws.
     #[must_use]
     pub fn ordering(&self) -> String {
-        ordering(self.points.iter().map(|p| (p.ratio, p.law.short())))
+        ordering(
+            self.points.iter().map(|p| (p.ratio, p.law.short())),
+            |a, b| {
+                a == b
+                    || (a.is_finite()
+                        && b.is_finite()
+                        && (a - b).abs() <= TIE_REL_TOL * a.abs().max(b.abs()))
+            },
+        )
     }
 
     /// `log10` of the 1/E ratio over the E-model ratio: how many decades
@@ -463,23 +473,21 @@ impl Row {
     }
 }
 
-/// Ratios ordered shortest first, with ties (relative difference below
-/// [`TIE_REL_TOL`]) joined by `=` and listed in the order given, e.g.
-/// `E < P = H < 1/E`. Listing a tie in a fixed order keeps the text
-/// independent of the last bits of the tied values.
-fn ordering<'a>(laws: impl Iterator<Item = (f64, &'a str)>) -> String {
+/// Laws ordered by increasing value, with ties joined by `=` in input order
+/// to keep the text independent of the last bits of tied values.
+fn ordering<'a>(
+    laws: impl Iterator<Item = (f64, &'a str)>,
+    is_tie: impl Fn(f64, f64) -> bool,
+) -> String {
     let entries: Vec<(f64, &str)> = laws.collect();
     let mut sorted: Vec<usize> = (0..entries.len()).collect();
     sorted.sort_by(|&a, &b| entries[a].0.total_cmp(&entries[b].0));
     let mut groups: Vec<Vec<usize>> = Vec::new();
     for i in sorted {
-        let tied = groups.last().and_then(|g| g.last()).is_some_and(|&last| {
-            let (a, b) = (entries[i].0, entries[last].0);
-            a == b
-                || (a.is_finite()
-                    && b.is_finite()
-                    && (a - b).abs() <= TIE_REL_TOL * a.abs().max(b.abs()))
-        });
+        let tied = groups
+            .last()
+            .and_then(|g| g.last())
+            .is_some_and(|&last| is_tie(entries[i].0, entries[last].0));
         if tied {
             groups.last_mut().expect("non-empty").push(i);
         } else {
@@ -556,9 +564,9 @@ pub const INTERCONDUCTOR_TEMPERATURE: Parameter =
 pub const INTERCONDUCTOR_STRESS_FIELD: Parameter =
     Parameter::new(5.0e8, "V/m", Source::Citation(sqrt_e::CHEN2006), None);
 
-/// Use field `E_u` of the inter-conductor comparison, V/m: 0.5 MV/cm, the
-/// lowest field of the extrapolation of Lloyd et al. 2006, Fig. 3
-/// (p. 1645). Assumed as the use condition, as in the #374 preset: below
+/// Use field `E_u` of the inter-conductor comparison, V/m: 0.5 MV/cm,
+/// approximately the lowest Impact Model marker in Lloyd et al. 2006,
+/// Fig. 3 (p. 1645). Assumed as the use condition, as in the #374 preset: below
 /// the source range of both low-k laws, so both ratios are extrapolations.
 pub const INTERCONDUCTOR_USE_FIELD: Parameter = Parameter::assumed(5.0e7, "V/m");
 
@@ -821,19 +829,21 @@ pub struct InterconductorPoint {
     /// The law.
     pub law: InterconductorLaw,
     /// `t_use / t_stress = AF(stress → use) = λ(E_s) / λ(E_u)`.
+    /// Use [`Self::decades`] when this ratio is outside the range of `f64`.
     pub ratio: f64,
     /// Entries of the stress drive outside the law's validity.
     pub out_at_stress: Vec<OutOfRange>,
     /// Entries of the use drive outside the law's validity.
     pub out_at_use: Vec<OutOfRange>,
+    ln_ratio: f64,
 }
 
 impl InterconductorPoint {
-    /// `log10` of [`InterconductorPoint::ratio`]: how many decades the law
-    /// moves from the stress field to the use field.
+    /// Base-10 log of the lifetime ratio, computed from the logarithmic
+    /// rate law. It can be finite when [`Self::ratio`] overflows.
     #[must_use]
     pub fn decades(&self) -> f64 {
-        self.ratio.log10()
+        self.ln_ratio / LN_10
     }
 
     /// True if either drive is outside the law's validity.
@@ -877,9 +887,27 @@ impl InterconductorComparison {
 
     /// The laws ordered by `t_use / t_stress`, shortest first, with ties
     /// joined by `=`, as [`Row::ordering`] does for the gate-oxide laws.
+    /// Reports an indeterminate order if multiple log ratios overflow at a
+    /// positive use field.
     #[must_use]
     pub fn ordering(&self) -> String {
-        ordering(self.points.iter().map(|p| (p.ratio, p.law.short())))
+        if self.use_field > 0.0
+            && self
+                .points
+                .iter()
+                .filter(|p| p.ln_ratio == f64::INFINITY)
+                .count()
+                > 1
+        {
+            return "indeterminate (multiple log ratios overflow)".to_owned();
+        }
+        // For a <= b, the relative difference 1 - a/b is within tolerance
+        // when ln(b) - ln(a) <= -ln(1 - tolerance).
+        let log_tie_tol = -(-TIE_REL_TOL).ln_1p();
+        ordering(
+            self.points.iter().map(|p| (p.ln_ratio, p.law.short())),
+            |a, b| a == b || (a - b).abs() <= log_tie_tol,
+        )
     }
 }
 
@@ -896,16 +924,34 @@ pub fn compare_interconductor(stress_field: f64, use_field: f64) -> Interconduct
     let laws = InterconductorLaws::new(stress_field);
     let stress = interconductor_drive(stress_field);
     let usage = interconductor_drive(use_field);
+    let temperature = INTERCONDUCTOR_TEMPERATURE.value();
     let points = InterconductorLaw::ALL.map(|law| {
         let rate = laws.get(law);
         rate.drive_kind()
             .check(&stress)
             .expect("the inter-conductor drive sets every entry");
+        let ratio = rate.rate(&stress) / rate.rate(&usage);
+        // The reference is the stress field, so ln(t_use / t_stress) = -ln AF.
+        // Keep the rate evaluation's handling of negative and NaN fields.
+        let ln_ratio = if use_field >= 0.0 {
+            let field = use_field.abs(); // Treat signed zero as zero field.
+            -match law {
+                InterconductorLaw::SqrtE => laws.sqrt_e().ln_acceleration(field, temperature),
+                InterconductorLaw::ImpactDamage => laws.impact_damage().ln_acceleration(field),
+                InterconductorLaw::ThermochemicalE => {
+                    laws.e_model().ln_acceleration(field, temperature)
+                }
+                InterconductorLaw::OneOverE => laws.one_over_e().ln_acceleration(field),
+            }
+        } else {
+            ratio.ln()
+        };
         InterconductorPoint {
             law,
-            ratio: rate.rate(&stress) / rate.rate(&usage),
+            ratio,
             out_at_stress: interconductor_out_of_range(rate, stress_field),
             out_at_use: interconductor_out_of_range(rate, use_field),
+            ln_ratio,
         }
     });
     InterconductorComparison {

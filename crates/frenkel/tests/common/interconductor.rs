@@ -34,9 +34,9 @@ pub const E_REF: f64 = 5.0e8;
 /// Reference temperature, K: 150 °C, the temperature of Fig. 1, of the
 /// 150 °C point of Fig. 4 and of Table 2.
 pub const T_REF: f64 = 423.15;
-/// Use field of the low-field comparison, V/m: 0.5 MV/cm, the lowest field
-/// of the extrapolation of Lloyd et al. 2006, Fig. 3. Assumed as the use
-/// condition; it is outside the measured range of every law compared.
+/// Use field of the low-field comparison, V/m: 0.5 MV/cm, approximately the
+/// lowest Impact Model marker in Lloyd et al. 2006, Fig. 3. This assumed
+/// use condition is outside the source ranges of the laws compared.
 pub const E_USE: f64 = 5.0e7;
 /// Unit label of `g` in [`SqrtE::new`].
 pub const G_UNIT: &str = "J (m/V)^(1/2)";

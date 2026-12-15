@@ -423,11 +423,40 @@ fn interconductor_order_is_e_then_sqrt_e_then_one_over_e() {
     assert!(low.point(InterconductorLaw::ImpactDamage).ratio.is_finite());
     assert_eq!(low.point(InterconductorLaw::OneOverE).ratio, f64::INFINITY);
     assert_eq!(low.ordering(), "E < √E < ID < 1/E");
-    // At zero field both ID and 1/E give a zero rate and an infinite ratio.
+
+    let overflow = compare_interconductor(e_s, 4.0e6);
+    let markdown = render_interconductor_markdown(&overflow);
+    for (law, expected_decades) in [
+        (InterconductorLaw::ImpactDamage, 331.763),
+        (InterconductorLaw::OneOverE, 1357.585),
+    ] {
+        let point = overflow.point(law);
+        assert_eq!(point.ratio, f64::INFINITY);
+        assert!(
+            (point.decades() - expected_decades).abs() < 0.001,
+            "{law:?}: {} decades",
+            point.decades()
+        );
+        assert!(markdown.contains(&format!(
+            "| {} | inf | {:.2} |",
+            law.label(),
+            point.decades()
+        )));
+    }
+    assert!(markdown.contains("Shortest to longest: E < √E < ID < 1/E."));
+
+    // The log ratios can also overflow for sufficiently small positive fields.
     assert_eq!(
-        compare_interconductor(e_s, 0.0).ordering(),
-        "E < √E < ID = 1/E"
+        compare_interconductor(e_s, f64::MIN_POSITIVE).ordering(),
+        "indeterminate (multiple log ratios overflow)"
     );
+    // At zero field both ID and 1/E give a zero rate and an infinite ratio.
+    for use_field in [0.0, -0.0] {
+        assert_eq!(
+            compare_interconductor(e_s, use_field).ordering(),
+            "E < √E < ID = 1/E"
+        );
+    }
 }
 
 #[test]
