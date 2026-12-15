@@ -47,10 +47,11 @@ pub const FIG4_GAMMA_150C: f64 = 5.021;
 /// `gamma` of the impact-damage curve of Lloyd et al. 2006, Fig. 3 (p. 1645),
 /// in `(m/V)^(1/2)`: the least-squares fit to the square markers (row
 /// "J. R. Lloyd et al. 2006 Fig. 3 impact-damage curve fit"). Constants of
-/// the paper's illustration, not material data.
-pub const LLOYD_FIG3_GAMMA: f64 = 1.38646e-3;
+/// the paper's illustration, not material data. Defined once, for the
+/// inter-conductor comparison of #769; the same values as the #374 preset.
+pub const LLOYD_FIG3_GAMMA: f64 = frenkel::comparison::LLOYD_FIG3_GAMMA.value();
 /// `a` of the same curve, V/m.
-pub const LLOYD_FIG3_A: f64 = 2.94700e9;
+pub const LLOYD_FIG3_A: f64 = frenkel::comparison::LLOYD_FIG3_A.value();
 /// Cell edge of the test lattices, m. Assumed test geometry (the 1 nm cell
 /// of every M8 test), not a sourced cell size of SiCOH.
 pub const A0: f64 = 1.0e-9;

@@ -2,8 +2,9 @@
 //!
 //! Checked here:
 //!
-//! - the table in `docs/reports/m2-model-comparison.md` between its marker
-//!   comments is `render_markdown(&table())` byte for byte;
+//! - the tables in `docs/reports/m2-model-comparison.md` between its marker
+//!   comments are `render_markdown(&table())` byte for byte: the gate-oxide
+//!   tables, then the inter-conductor table;
 //! - the table is bit-identical on repeat runs;
 //! - the anchor: every law's `d ln λ / d ln V` at each `V_s` is 44 to
 //!   [`SLOPE_TOL`];
@@ -13,7 +14,12 @@
 //!   the hydrogen-release bound gives a finite ratio;
 //! - the three separable laws through `integrator::run` under
 //!   `stress::ConstantVoltage`: `t_BD(use) / t_BD(stress)` equals the table's
-//!   ratio for the same variates, bit-identically on 1, 2 and 8 threads.
+//!   ratio for the same variates, bit-identically on 1, 2 and 8 threads;
+//! - the inter-conductor comparison: the E-model and 1/E comparators share
+//!   the √E law's field slope at the stress field, every ratio equals its
+//!   closed form and the decades of M8 section 5, the use field is flagged
+//!   as an extrapolation for both low-k laws, E < √E < 1/E at every use
+//!   field below the stress field, and the integrator reproduces the ratios.
 //!
 //! Every input is a constant of `frenkel::comparison` with a row in
 //! `docs/data-provenance.md`; the lattice is illustrative and `assumed`.
@@ -22,11 +28,16 @@ mod common;
 
 use common::lattice;
 use frenkel::comparison::{
-    compare, current_density, drive, local_log_slope, render_markdown, table, AnchoredLaws, Law,
-    ANCHOR_SLOPE, ORDER_TOL, OXIDE_THICKNESS, SLOPE_TOL, STRESS_VOLTAGES, TEMPERATURE,
-    USE_VOLTAGES,
+    compare, compare_interconductor, current_density, drive, interconductor_anchor_slope,
+    interconductor_comparison, local_log_field_slope, local_log_slope,
+    render_interconductor_markdown, render_markdown, table, AnchoredLaws, InterconductorLaw,
+    InterconductorLaws, Law, ANCHOR_SLOPE, INTERCONDUCTOR_STRESS_FIELD, INTERCONDUCTOR_TEMPERATURE,
+    INTERCONDUCTOR_USE_FIELD, LLOYD_FIG3_A, LLOYD_FIG3_GAMMA, ORDER_TOL, OXIDE_THICKNESS,
+    SLOPE_TOL, STRESS_VOLTAGES, TEMPERATURE, USE_VOLTAGES,
 };
+use frenkel::constants::BOLTZMANN;
 use frenkel::integrator::{run, Problem};
+use frenkel::kinetics::sqrt_e::chen_2006;
 use frenkel::kinetics::{GenerationRate, Quantity};
 use frenkel::lattice::NeighbourRule;
 use frenkel::stress::ConstantVoltage;
@@ -41,6 +52,10 @@ const END: &str = "<!-- m2-model-comparison:end -->";
 /// a hundredfold margin.
 const INTEGRATOR_REL_TOL: f64 = 1.0e-11;
 
+/// Relative agreement of an inter-conductor ratio with its closed form.
+/// Assumed: the rounding of the rate evaluations (about 1e-14).
+const CLOSED_FORM_REL_TOL: f64 = 1.0e-12;
+
 #[test]
 fn report_table_is_the_library_output() {
     let start = REPORT.find(BEGIN).expect("begin marker in the report") + BEGIN.len();
@@ -52,6 +67,26 @@ fn report_table_is_the_library_output() {
         "docs/reports/m2-model-comparison.md is stale; regenerate it with \
          `cargo run --example m2_model_comparison`.\n--- embedded\n{embedded}\n--- generated\n{generated}"
     );
+    // The expanded output is the gate-oxide tables, unchanged in shape,
+    // followed by the inter-conductor table alone.
+    let interconductor = render_interconductor_markdown(&interconductor_comparison());
+    let gate_oxide = generated
+        .strip_suffix(&interconductor)
+        .expect("render_markdown ends with the inter-conductor table");
+    assert!(gate_oxide.starts_with("Anchor at each stress voltage"));
+    let gate_oxide_rows = gate_oxide
+        .lines()
+        .filter(|l| {
+            STRESS_VOLTAGES
+                .iter()
+                .any(|vs| l.starts_with(&format!("| {vs} |")))
+        })
+        .count();
+    assert_eq!(
+        gate_oxide_rows,
+        STRESS_VOLTAGES.len() * (1 + USE_VOLTAGES.len())
+    );
+    assert!(interconductor.contains("**OUT: use E, extrapolation**"));
 }
 
 fn ratios(rows: &[frenkel::comparison::Row]) -> Vec<f64> {
@@ -218,6 +253,196 @@ fn integrator_ratio_equals_the_table_for_separable_laws() {
                     );
                 }
             }
+        }
+    }
+    assert!(it.next().is_none());
+}
+
+#[test]
+fn interconductor_comparators_share_the_sqrt_e_slope_at_the_stress_field() {
+    let e_s = INTERCONDUCTOR_STRESS_FIELD.value();
+    let laws = InterconductorLaws::new(e_s);
+    let anchor = interconductor_anchor_slope(e_s);
+    for law in [
+        InterconductorLaw::SqrtE,
+        InterconductorLaw::ThermochemicalE,
+        InterconductorLaw::OneOverE,
+    ] {
+        let slope = local_log_field_slope(laws.get(law), e_s);
+        assert!((slope - anchor).abs() < SLOPE_TOL, "{law:?}: {slope}");
+    }
+    // Impact damage brings its own constants, not the anchor: its slope at
+    // E_s is 1 + γ √E_s / 2 + a / E_s (the derivative of its ln AF).
+    let impact = local_log_field_slope(laws.get(InterconductorLaw::ImpactDamage), e_s);
+    let expected = 1.0 + LLOYD_FIG3_GAMMA.value() * e_s.sqrt() / 2.0 + LLOYD_FIG3_A.value() / e_s;
+    assert!((impact - expected).abs() < SLOPE_TOL, "{impact}");
+    assert!((impact - anchor).abs() > 1.0);
+}
+
+#[test]
+fn interconductor_ratios_are_the_closed_forms_and_the_m8_point() {
+    let c = interconductor_comparison();
+    let (e_s, e_u) = (c.stress_field, c.use_field);
+    assert_eq!(e_u / e_s, 0.1);
+    let k_t = BOLTZMANN.value() * INTERCONDUCTOR_TEMPERATURE.value();
+    let s = interconductor_anchor_slope(e_s);
+    let close = |got: f64, expected: f64, what: &str| {
+        assert!(
+            (got / expected - 1.0).abs() < CLOSED_FORM_REL_TOL,
+            "{what}: {got} against {expected}"
+        );
+    };
+    // √E, Schottky form, isothermal: exp[(Ea(E_u) − Ea(E_s)) / kT].
+    let g = chen_2006::g_fit().value();
+    let sqrt_e = (g * (e_s.sqrt() - e_u.sqrt()) / k_t).exp();
+    close(c.point(InterconductorLaw::SqrtE).ratio, sqrt_e, "sqrt E");
+    // Impact damage: (E_s / E_u) · exp[γ (√E_s − √E_u) + a (1/E_u − 1/E_s)].
+    let impact = (e_s / e_u)
+        * (LLOYD_FIG3_GAMMA.value() * (e_s.sqrt() - e_u.sqrt())
+            + LLOYD_FIG3_A.value() * (1.0 / e_u - 1.0 / e_s))
+            .exp();
+    close(
+        c.point(InterconductorLaw::ImpactDamage).ratio,
+        impact,
+        "impact damage",
+    );
+    // E and 1/E under the anchor: exp[s (1 − r)] and exp[s (1/r − 1)].
+    let r = e_u / e_s;
+    close(
+        c.point(InterconductorLaw::ThermochemicalE).ratio,
+        (s * (1.0 - r)).exp(),
+        "E model",
+    );
+    close(
+        c.point(InterconductorLaw::OneOverE).ratio,
+        (s * (1.0 / r - 1.0)).exp(),
+        "1/E",
+    );
+    // The comparison point of M8 section 5: 14.97 and 33.24 decades.
+    for (law, decades) in [
+        (InterconductorLaw::SqrtE, 14.97),
+        (InterconductorLaw::ImpactDamage, 33.24),
+    ] {
+        assert!((c.point(law).decades() - decades).abs() < 0.005, "{law:?}");
+    }
+}
+
+#[test]
+fn interconductor_use_point_is_an_extrapolation_for_the_low_k_laws() {
+    let c = interconductor_comparison();
+    for law in [InterconductorLaw::SqrtE, InterconductorLaw::ImpactDamage] {
+        let p = c.point(law);
+        assert!(p.is_flagged() && p.extrapolates(), "{law:?}");
+        assert!(p.out_at_use.iter().any(|o| o.quantity == Quantity::Field));
+        assert!(p.out_at_stress.is_empty(), "{law:?}: stress inside");
+        assert!(law.bounds_applied());
+    }
+    // The two ranges differ in kind: measured for √E, simulated for impact damage.
+    assert!(InterconductorLaw::SqrtE
+        .source_range()
+        .starts_with("measured"));
+    assert!(InterconductorLaw::ImpactDamage
+        .source_range()
+        .starts_with("simulated"));
+    // Neither comparator has low-k bounds: no flag, and no bound applied.
+    for law in [
+        InterconductorLaw::ThermochemicalE,
+        InterconductorLaw::OneOverE,
+    ] {
+        assert!(!c.point(law).is_flagged(), "{law:?}");
+        assert!(!c.point(law).extrapolates());
+        assert!(!law.bounds_applied());
+        assert!(law.source_range().starts_with("none applicable"));
+    }
+    // 3.0 MV/cm lies inside the Table 1 range and the Fig. 3 fit range:
+    // nothing is flagged there.
+    let inside = compare_interconductor(INTERCONDUCTOR_STRESS_FIELD.value(), 3.0e8);
+    assert!(inside.points.iter().all(|p| !p.is_flagged()));
+    // The flag is not a clamp: the ratios are the closed forms (test above).
+    assert_eq!(INTERCONDUCTOR_USE_FIELD.value(), 5.0e7);
+}
+
+#[test]
+fn interconductor_order_is_e_then_sqrt_e_then_one_over_e() {
+    let e_s = INTERCONDUCTOR_STRESS_FIELD.value();
+    let s = interconductor_anchor_slope(e_s);
+    for e_u in [5.0e7, 1.0e8, 2.0e8, 3.0e8, 4.5e8] {
+        let c = compare_interconductor(e_s, e_u);
+        let e = c.point(InterconductorLaw::ThermochemicalE).ratio;
+        let sqrt_e = c.point(InterconductorLaw::SqrtE).ratio;
+        let inv = c.point(InterconductorLaw::OneOverE).ratio;
+        assert!(e < sqrt_e && sqrt_e < inv, "{e_u} V/m");
+        // The E-model ratio follows the anchor alone: s (1 − r).
+        let r = e_u / e_s;
+        assert!((e / (s * (1.0 - r)).exp() - 1.0).abs() < CLOSED_FORM_REL_TOL);
+    }
+    // Impact damage sits where its own constants put it: flatter than √E
+    // near the stress field, steeper below about 3.1 MV/cm where its a/E
+    // term takes over, and at the reported use field between √E and 1/E.
+    assert_eq!(interconductor_comparison().ordering(), "E < √E < ID < 1/E");
+    let near = compare_interconductor(e_s, 4.0e8);
+    assert!(
+        near.point(InterconductorLaw::ImpactDamage).ratio
+            < near.point(InterconductorLaw::SqrtE).ratio
+    );
+    // Equal fields: every ratio is 1 and the laws tie.
+    let same = compare_interconductor(e_s, e_s);
+    assert!(same.points.iter().all(|p| p.ratio == 1.0));
+    assert_eq!(same.ordering(), "√E = ID = E = 1/E");
+}
+
+#[test]
+fn interconductor_table_is_bit_identical_on_repeat() {
+    let render = || render_interconductor_markdown(&interconductor_comparison());
+    assert_eq!(render(), render());
+    let a = interconductor_comparison();
+    let b = interconductor_comparison();
+    for (x, y) in a.points.iter().zip(&b.points) {
+        assert_eq!(x.ratio.to_bits(), y.ratio.to_bits());
+    }
+}
+
+#[test]
+fn integrator_ratio_equals_the_interconductor_table() {
+    // A voltage of `field` volts across a 1 m slab gives the field `field`
+    // V/m; the inter-conductor laws read the field and the temperature only.
+    fn t_bd(law: &dyn GenerationRate, field: f64, count: u64) -> Vec<f64> {
+        let cv = ConstantVoltage::new(field, 1.0, INTERCONDUCTOR_TEMPERATURE.value());
+        let gamma = cv.cumulative(law);
+        let problem = Problem::new(lattice(4, 3), NeighbourRule::Face, law, &cv)
+            .unwrap()
+            .with_cumulative(&gamma);
+        run(&problem, 769, 0, count)
+            .unwrap()
+            .iter()
+            .map(|r| r.t_bd.expect("breaks down"))
+            .collect()
+    }
+    let count = 6;
+    let e_s = INTERCONDUCTOR_STRESS_FIELD.value();
+    let e_u = INTERCONDUCTOR_USE_FIELD.value();
+    let out = assert_f64_bits_identical_across_threads(|| {
+        let mut out = Vec::new();
+        let laws = InterconductorLaws::new(e_s);
+        for law in InterconductorLaw::ALL {
+            let rate = laws.get(law);
+            assert!(rate.is_separable());
+            let stress = t_bd(rate, e_s, count);
+            let usage = t_bd(rate, e_u, count);
+            out.extend(usage.iter().zip(&stress).map(|(u, s)| u / s));
+        }
+        out
+    });
+    let c = interconductor_comparison();
+    let mut it = out.iter();
+    for law in InterconductorLaw::ALL {
+        let expected = c.point(law).ratio;
+        for _ in 0..count {
+            let got = *it.next().unwrap();
+            assert!(
+                (got / expected - 1.0).abs() < INTEGRATOR_REL_TOL,
+                "{law:?}: integrator {got}, table {expected}"
+            );
         }
     }
     assert!(it.next().is_none());

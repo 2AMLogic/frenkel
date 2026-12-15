@@ -231,8 +231,11 @@ bounds are those of that fit carried along.
   fitted-permittivity check, which rests on one paper's reading of one fit.
 - **Two parallel slabs, no cross-interface path.** As everywhere in `stack`,
   a path stays inside its layer.
-- **Not in the comparison report.** The two laws of #372 remain outside
-  `comparison::Law` and `stats::projection`.
+- **In the comparison report since #769, not in `comparison::Law`.** The
+  point of section 5 is the inter-conductor table of
+  [`m2-model-comparison.md`](m2-model-comparison.md) (section 4), on these
+  constants. The two laws of #372 remain outside `comparison::Law` and
+  `stats::projection`, which iterate the four gate-oxide laws.
 - **Lloyd et al.'s Cu-diffusion extension** (their Eqs. (3) to (8b)), which
   removes the long low-field lifetimes, is not modelled (#372) and is not in
   the interval.
