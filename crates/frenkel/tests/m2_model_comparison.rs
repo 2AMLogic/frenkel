@@ -344,7 +344,7 @@ fn interconductor_use_point_is_an_extrapolation_for_the_low_k_laws() {
     assert!(InterconductorLaw::ImpactDamage
         .source_range()
         .starts_with("simulated"));
-    // Neither comparator has low-k bounds: no flag, and no bound applied.
+    // Both fields are inside the comparators' model domains.
     for law in [
         InterconductorLaw::ThermochemicalE,
         InterconductorLaw::OneOverE,
@@ -360,6 +360,35 @@ fn interconductor_use_point_is_an_extrapolation_for_the_low_k_laws() {
     assert!(inside.points.iter().all(|p| !p.is_flagged()));
     // The flag is not a clamp: the ratios are the closed forms (test above).
     assert_eq!(INTERCONDUCTOR_USE_FIELD.value(), 5.0e7);
+}
+
+#[test]
+fn interconductor_comparator_domain_violations_are_flagged() {
+    let stress = INTERCONDUCTOR_STRESS_FIELD.value();
+    for (law, use_field, field_bound) in [
+        (InterconductorLaw::ThermochemicalE, 1.2e9, "E 0 to "), // above ΔH₀ / p_eff
+        (InterconductorLaw::OneOverE, 0.0, "E > 0 V/m"),        // 1/E is undefined
+    ] {
+        let comparison = compare_interconductor(stress, use_field);
+        let point = comparison.point(law);
+        assert!(point.out_at_stress.is_empty());
+        assert!(point
+            .out_at_use
+            .iter()
+            .any(|o| o.quantity == Quantity::Field));
+        assert!(!point.extrapolates());
+
+        let markdown = render_interconductor_markdown(&comparison);
+        let row = markdown
+            .lines()
+            .find(|line| line.contains(law.label()))
+            .unwrap();
+        assert!(
+            row.contains("none applicable") && row.contains(field_bound),
+            "{row}"
+        );
+        assert!(row.ends_with("**OUT: use E** (model domain) |"), "{row}");
+    }
 }
 
 #[test]
@@ -389,6 +418,16 @@ fn interconductor_order_is_e_then_sqrt_e_then_one_over_e() {
     let same = compare_interconductor(e_s, e_s);
     assert!(same.points.iter().all(|p| p.ratio == 1.0));
     assert_eq!(same.ordering(), "√E = ID = E = 1/E");
+
+    let low = compare_interconductor(e_s, 1.0e7);
+    assert!(low.point(InterconductorLaw::ImpactDamage).ratio.is_finite());
+    assert_eq!(low.point(InterconductorLaw::OneOverE).ratio, f64::INFINITY);
+    assert_eq!(low.ordering(), "E < √E < ID < 1/E");
+    // At zero field both ID and 1/E give a zero rate and an infinite ratio.
+    assert_eq!(
+        compare_interconductor(e_s, 0.0).ordering(),
+        "E < √E < ID = 1/E"
+    );
 }
 
 #[test]

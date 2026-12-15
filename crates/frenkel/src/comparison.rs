@@ -67,8 +67,8 @@
 //! use drive, and with [`Validity::check_thickness`](crate::kinetics::Validity::check_thickness). A point outside a law's
 //! validity is flagged and still shows its computed value; nothing is clamped
 //! or dropped. Whether a law is checked against bounds read from its paper
-//! is [`Law::bounds_read`]: for the E model and 1/E it is not, so "no flag"
-//! there means "no bound applied", not "valid". (The E model's compared
+//! is [`Law::bounds_read`]. For the E model and 1/E, a point passes when it
+//! satisfies the model domain. (The E model's compared
 //! range is read, [`FIGS_9_10_VALIDITY`](crate::kinetics::thermochemical_e::FIGS_9_10_VALIDITY),
 //! but the anchored law here keeps the form's own limit; see
 //! [`Law::bounds_read`].)
@@ -100,7 +100,7 @@
 //!   `p_eff = s k T / E_s` and `G = s E_s` ([`InterconductorLaws::new`]).
 //!   Neither paper gives a range for a low-k dielectric, so neither
 //!   comparator is checked against source bounds
-//!   ([`InterconductorLaw::bounds_applied`]).
+//!   ([`InterconductorLaw::bounds_applied`]). Both retain their model-domain checks.
 //!
 //! With `r = E_u / E_s` the exponents of `t_use / t_stress` under that
 //! anchor are `s (1 − r)` (E), `2 s (1 − √r)` (√E) and `s (1/r − 1)` (1/E),
@@ -471,11 +471,14 @@ fn ordering<'a>(laws: impl Iterator<Item = (f64, &'a str)>) -> String {
     let entries: Vec<(f64, &str)> = laws.collect();
     let mut sorted: Vec<usize> = (0..entries.len()).collect();
     sorted.sort_by(|&a, &b| entries[a].0.total_cmp(&entries[b].0));
-    let ratio = |i: usize| entries[i].0;
     let mut groups: Vec<Vec<usize>> = Vec::new();
     for i in sorted {
         let tied = groups.last().and_then(|g| g.last()).is_some_and(|&last| {
-            (ratio(i) - ratio(last)).abs() <= TIE_REL_TOL * ratio(i).abs().max(ratio(last).abs())
+            let (a, b) = (entries[i].0, entries[last].0);
+            a == b
+                || (a.is_finite()
+                    && b.is_finite()
+                    && (a - b).abs() <= TIE_REL_TOL * a.abs().max(b.abs()))
         });
         if tied {
             groups.last_mut().expect("non-empty").push(i);
@@ -839,13 +842,14 @@ impl InterconductorPoint {
         !(self.out_at_stress.is_empty() && self.out_at_use.is_empty())
     }
 
-    /// True if the use field is outside the law's field bounds: the ratio
-    /// extrapolates the law beyond the range its bounds describe.
+    /// True if the use field is outside the measured or simulated source range.
     #[must_use]
     pub fn extrapolates(&self) -> bool {
-        self.out_at_use
-            .iter()
-            .any(|o| o.quantity == Quantity::Field)
+        self.law.bounds_applied()
+            && self
+                .out_at_use
+                .iter()
+                .any(|o| o.quantity == Quantity::Field)
     }
 }
 
@@ -933,34 +937,35 @@ fn number(v: f64) -> String {
     }
 }
 
-/// The limits of one quantity in a `Source bounds` cell, e.g.
+/// The limits of one quantity in a bounds cell, e.g.
 /// `E 2.25e8 to 5.5e8 V/m` or `T unbounded`.
 fn limits(name: &str, unit: &str, bounds: &Bounds) -> String {
     match (bounds.min, bounds.max) {
         (None, None) => format!("{name} unbounded"),
         (Some(lo), Some(hi)) => format!("{name} {} to {} {unit}", number(lo), number(hi)),
+        (Some(f64::MIN_POSITIVE), None) => format!("{name} > 0 {unit} (positive normal values)"),
         (Some(lo), None) => format!("{name} {} {unit} and above", number(lo)),
         (None, Some(hi)) => format!("{name} {} {unit} and below", number(hi)),
     }
 }
 
-/// The `Source bounds` cell of `law`: what the range behind its bounds is
-/// (measured, simulated, none) and, for a law checked against bounds, the
-/// field and temperature limits applied.
+/// The source of the range and the field and temperature limits actually checked.
 fn interconductor_bounds(law: InterconductorLaw, validity: &Validity) -> String {
     let kind = law.source_range();
-    if !law.bounds_applied() {
-        return format!("{kind}; no bound applied");
-    }
+    let domain = if law.bounds_applied() {
+        ""
+    } else {
+        ". Model domain"
+    };
     format!(
-        "{kind}: {}, {}",
+        "{kind}{domain}: {}, {}",
         limits("E", "V/m", &validity.field),
         limits("T", "K", &validity.temperature)
     )
 }
 
 /// The `Flags` cell of `point`: the out-of-range entries, with
-/// `extrapolation` when the use field is outside the law's field bounds.
+/// `extrapolation` when the use field is outside the law's source range.
 fn interconductor_flags(point: &InterconductorPoint) -> String {
     let mut parts = Vec::new();
     if !point.out_at_use.is_empty() {
@@ -977,10 +982,15 @@ fn interconductor_flags(point: &InterconductorPoint) -> String {
         if point.law.bounds_applied() {
             "inside the source bounds".to_owned()
         } else {
-            "no bound applied".to_owned()
+            "inside the model domain".to_owned()
         }
     } else {
-        format!("**OUT: {}**", parts.join("; "))
+        let warning = format!("**OUT: {}**", parts.join("; "));
+        if point.law.bounds_applied() {
+            warning
+        } else {
+            format!("{warning} (model domain)")
+        }
     }
 }
 
@@ -1015,7 +1025,7 @@ pub fn render_interconductor_markdown(comparison: &InterconductorComparison) -> 
         interconductor_p_eff(e_s),
         interconductor_g(e_s),
     );
-    s.push_str("| Law | `t_use / t_stress` | decades | slope at `E_s` | Source bounds | Flags |\n");
+    s.push_str("| Law | `t_use / t_stress` | decades | slope at `E_s` | Source bounds or model domain | Flags |\n");
     s.push_str("|---|---|---|---|---|---|\n");
     for point in &comparison.points {
         let rate = laws.get(point.law);

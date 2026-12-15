@@ -69,9 +69,9 @@ thickness range from its paper. The E model's compared range is read (9 to
 11 MV/cm, 298 to 398 K, no thickness stated; Kimura's data as reported in
 McPherson and Mogul 1998, Figs. 9 and 10) but is opt-in
 (`ThermochemicalE::with_validity`), and the anchored law here keeps the form's
-own limit: at the grid's 413.15 K every point would lie outside that range. So
-for those two laws a cell without **OUT** means "no bound applied", not
-"inside the tested range".
+own limit. At the grid's 413.15 K every point would lie outside the paper's
+range. For those two laws a cell without **OUT** means both drives satisfy
+the model domain.
 
 ## 3. Grid and anchor of the gate-oxide comparison
 
@@ -240,12 +240,12 @@ Inter-conductor comparison (the dielectric between neighbouring conductors; `t_u
 
 Stress `E_s` = 5.0000e8 V/m, use `E_u` = 5.0000e7 V/m (`E_u / E_s` = 0.1000), `T` = 423.15 K. The E-model and 1/E comparators are anchored to the √E law's slope at `E_s`, `d ln λ / d ln E` = 25.21 (`p_eff = s k T / E_s` = 2.9456e-28 C m, `G = s E_s` = 1.2605e10 V/m).
 
-| Law | `t_use / t_stress` | decades | slope at `E_s` | Source bounds | Flags |
+| Law | `t_use / t_stress` | decades | slope at `E_s` | Source bounds or model domain | Flags |
 |---|---|---|---|---|---|
 | √E (Chen et al. 2006, Fig. 3 fit) | 9.381e14 | 14.97 | 25.21 | measured, Chen et al. 2006 Table 1 (stress matrix): E 2.25e8 to 5.5e8 V/m, T 348.15 to 568.15 K | **OUT: use E, extrapolation** |
 | impact damage (Lloyd et al. 2006, Fig. 3 fit) | 1.754e33 | 33.24 | 22.40 | simulated, Lloyd et al. 2006 Fig. 3 (fit range): E 2e8 to 5e8 V/m, T unbounded | **OUT: use E, extrapolation** |
-| E model (comparator) | 7.136e9 | 9.85 | 25.21 | none applicable for low-k (the read range, 9 to 11 MV/cm in SiO₂, is opt-in); no bound applied | no bound applied |
-| 1/E (comparator) | 3.423e98 | 98.53 | 25.21 | none applicable (the paper gives no range); no bound applied | no bound applied |
+| E model (comparator) | 7.136e9 | 9.85 | 25.21 | none applicable for low-k (the read range, 9 to 11 MV/cm in SiO₂, is opt-in). Model domain: E 0 to 1087856586.440842 V/m, T > 0 K (positive normal values) | inside the model domain |
+| 1/E (comparator) | 3.423e98 | 98.53 | 25.21 | none applicable (the paper gives no range). Model domain: E > 0 V/m (positive normal values), T unbounded | inside the model domain |
 
 Shortest to longest: E < √E < ID < 1/E.
 <!-- m2-model-comparison:end -->
@@ -281,8 +281,8 @@ hydrogen-release current at 1.0 V (`J(1.0 V)` = 41 A/m² < 6e1 A/m², flagged
 `use J`), and the 4.5 V stress is above the hydrogen-release range at every
 use voltage (flagged `stress V`). The values are still printed as computed.
 Only 2.0 V and 2.5 V use voltages, from 3.0 V and 3.5 V stresses, are inside
-every read bound. The E model is never flagged because its read bounds are
-opt-in, and 1/E because its paper gives no bounds to apply (section 2).
+every read bound. Every grid point satisfies the E and 1/E model domains.
+The comparison applies only those domain checks to these two laws (section 2).
 
 **What this means for the two read laws.** For the power law, the paper
 supports a constant `n` down to 1.9 V (Fig. 6); below that the table is an
@@ -299,7 +299,7 @@ decades) for impact damage on the constants of Lloyd et al.'s illustration,
 3.4e98 (98.5 decades) for 1/E. The two low-k rows reproduce M8 section 5
 (9.4e14 and 14.97 decades; 1.8e33 and 33.24 decades) from the same
 constants. Between the three laws on one slope the spread is the functional
-form alone: at `r = 0.1` the √E law is `s (1 − √r)² = 5.1` decades above
+form alone. At `r = 0.1` the √E law is `s (1 − √r)² / ln(10) ≈ 5.1` decades above
 the E model and 83.6 decades below 1/E, and the test asserts `E < √E < 1/E`
 at every use field below the stress field (`1 − r < 2 (1 − √r) < 1/r − 1`
 for `r < 1`). The same convexity ordering as the gate-oxide grid, section
@@ -334,8 +334,9 @@ model-coefficient and Fig. 4 candidates of M8 section 5 give 7.98 and
 empirical bounds. The E model's read range (9 to 11 MV/cm, 298 to 398 K,
 SiO₂) is opt-in and not applied; it would flag every point of this
 comparison, and its SiO₂ data say nothing about a low-k dielectric. The 1/E
-paper gives no range at all. Their rows carry no `OUT` because no bound is
-applied, and their 1/E row, 98.5 decades, is the `exp(G / E)` form leaving
+paper gives no range at all. Both fields satisfy the E-model barrier limit
+and the positive-field requirement of 1/E, so neither row carries an `OUT`
+flag. The 98.5 decades in the 1/E row come from the `exp(G / E)` form leaving
 a 5 MV/cm anchor at the √E law's slope: the form's paper bases it on
 Fowler–Nordheim conduction (note section 7), which nothing here establishes
 for a low-k dielectric at 0.5 MV/cm. Which law is right at use conditions for
