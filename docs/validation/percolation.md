@@ -34,13 +34,10 @@ generator. Citation marks follow `CONTRIBUTING.md`.
   defect fraction of the Bernoulli ensemble, `S = (1 - p)^M`. It does not hold
   for the integer count `k`.
 - **Slope.** The simulated `β_N` rises with `n` under every rule and at every
-  area. At side 64 (`M` = 4096) and `n ≤ 3` it agrees with `β = n` within the
-  95 % bounds for every rule, except Face at `n = 3` (3.18, bounds
-  3.08–3.29). For larger `n`, `β_N` departs from `n`. Under Face it rises
-  above `n` (13.1 at `n = 10`). Under the larger neighbourhoods it falls below
-  `n` (9.6 and 8.7). Small areas pull every rule down (side 4: 4.4–7.5 at
-  `n = 10`). Each departure is explained below by lateral paths or by finite
-  size. One remains open: how `β_N` behaves at device-scale `M`.
+  area. At side 64 and `n` = 10, the slopes are 13.1 under Face, 9.6 under
+  FaceEdge and 8.7 under FaceEdgeCorner. At side 4 and the same thickness,
+  they range from 4.4 to 7.5. Sections 5 and 6 discuss the effects of lateral
+  paths and finite size. The slope at device-scale `M` remains open.
 - **Measured trend.** With `β_t = m · β_N` and `m` as an input, the measured
   slopes `dβ_t/dt_ox` give `a0 = m · s / (dβ_t/dt_ox)`, where `s = dβ_N/dn`.
   Over the sourced range `m` = 0.26–1 and the column slope `s = 1`: Wu2002
@@ -53,20 +50,17 @@ generator. Citation marks follow `CONTRIBUTING.md`.
 - **Suñé 2001, at its fitted parameters (section 11).** The sweep is the
   paper's lattice, so the comparison is exact in geometry: a lattice of `n`
   layers is an oxide `n a0` thick and `M a0²` in area, and the simulated
-  slope on the paper's charge axis is `α β_N` against Eq. (9), `α n`. At the
-  largest area (`M` = 4096) the 95 % bounds contain Eq. (9) at `n` = 2 under
-  every rule, at `n` = 3–4 under FaceEdge and `n` = 3 under FaceEdgeCorner;
-  under Face the slope is above `n` from `n` = 3 on, under the diagonal rules
-  below it from `n` = 4–5 on. The Eq. (5) Weibit (the location, scale
-  `M^(-1/n)`) agrees within the DKW threshold only under Face at `n` = 2,
-  all three percentiles, and at `n` = 3 in its lower tail. At `n` = 1 every
-  sample fails at the first defect: the fit is degenerate and the paper's own
-  open regime (p. 298). The Poisson approximation (Eq. (3) to Eq. (5))
-  shifts the Weibit by at most 0.08 at the smallest area, inside the DKW
-  band; the sweep's fixed defect count by up to 0.28 there, beyond the band
-  in the upper tail of a 32-cell lattice, by 0.14 at side 8 and by less than
-  0.08 from side 16 on. Neither limits the agreement beyond the smallest
-  area. Nothing was tuned.
+  slope on the paper's charge axis is `α β_N` against Eq. (9), `α n`. At
+  side 64 (`M` = 4096), the 95 % intervals contain Eq. (9) at `n` = 2 under
+  every rule, at `n` = 3, 4 and 6–9 under FaceEdge, and at `n` = 3 under
+  FaceEdgeCorner. At that side, only Face passes the Eq. (5) survival checks
+  against the DKW band, at all three inspected percentiles for `n` = 2 and
+  at 10 % for `n` = 3. Switching from independent cells to the exact
+  fixed-count reference changes five Face decisions across sides 4 and 8,
+  including the 63.2 % and 90 % checks at side 8 and `n` = 2. All three
+  references give the same decisions from side 16 on. At `n` = 1, every
+  sample fails at the first defect and the fit is degenerate. This thickness
+  is an open regime in the paper (p. 298).
 
 ## 1. What is compared
 
@@ -487,11 +481,12 @@ same as Eq. (9).
 | 6 | 14.04 | 12.81 | 6.00 | 7.02 | 5.79 | 3.00 |
 
 Areas `A = M a0²`: at sides 4, 8, 16, 32, 64, 8.8e-13, 3.5e-12, 1.4e-11,
-5.6e-11 and 2.2e-10 cm² for set 1, and a quarter of each for set 2. The
-devices behind Fig. 2 are of about 1e-5 cm² and less (the literature note),
-so even the largest sweep area is at least 4e4 times smaller; the paper's
-remark that the Poisson approximation fails only "in extreme cases" such as
-an atomic-force tip (p. 296) is tested below at `M` = 16.
+5.6e-11 and 2.2e-10 cm² for set 1, and a quarter of each for set 2. A
+reference device area of 1e-5 cm² is about 44,600 times the largest simulated
+area (2.2428e-10 cm²). The literature note reports that Wu2000 used areas
+below 1e-5 cm² for thinner oxides, so those devices give smaller ratios.
+The paper's remark that the Poisson approximation fails only "in extreme
+cases" such as an atomic-force tip (p. 296) is tested below at `M` = 16.
 
 ### 11.2 Method
 
@@ -643,16 +638,16 @@ independent-cell references give the same decisions at all five sides.
    3 and 4 for `M` = 4096. The paper keeps "only straight vertical paths"
    (p. 296) and says it "ignores the possibility of meandering breakdown
    paths" (p. 298). Agreement ends where that approximation does.
-3. **Diagonal neighbours carry the scale away from Eq. (5), and the slope
-   below `n`.** Under FaceEdge and FaceEdgeCorner the 63.2 % Weibit offset
-   at `n` = 2 is 1.59 and 2.17, against `(n - 1) ln 5` = 1.61 and
-   `(n - 1) ln 9` = 2.20: the minimal-path count of section 2. Under
-   FaceEdgeCorner the slope contains `n` at `n` = 2 and 3 and then falls
-   below it, by 0.18 to 1.34 from `n` = 4 on. Under FaceEdge the intervals
-   contain `n` at `n` = 2 to 4 and 6 to 9. At 6 to 9, the fitted slopes
-   vary between 0.28 below and 0.09 above `n`, and the Weibit differences
-   remain outside the DKW band. The shifts in scale reflect the diagonal
-   paths available in the sweep.
+3. **Diagonal neighbours shift the scale away from Eq. (5).** Under
+   FaceEdge and FaceEdgeCorner the 63.2 % Weibit offset at `n` = 2 is 1.59
+   and 2.17, against `(n - 1) ln 5` = 1.61 and `(n - 1) ln 9` = 2.20, from
+   the minimal-path count of section 2. Under FaceEdgeCorner the slope
+   intervals contain `n` at `n` = 2 and 3, and the estimates fall 0.18 to
+   1.34 below `n` from `n` = 4 on. Under FaceEdge the intervals contain `n`
+   at `n` = 2 to 4 and 6 to 9. At 6 to 9, the fitted slopes vary between
+   0.28 below and 0.09 above `n`, and the Weibit differences remain outside
+   the DKW band. The shifts in scale reflect the diagonal paths available
+   in the sweep.
 4. **Finite size.** Face has different Weibit decisions under the
    independent-cell and fixed-count references at sides 4 and 8. From
    side 16 on, it passes the same four Weibit checks at every side.
