@@ -724,10 +724,42 @@ cell while the regular planar drive is 5 V.
   reports the mean weighted cell rate and the branches and drive validity
   flags observed across the sub-slabs. The validation names
   `stack_mc.geometry`, `stack_mc.r_inner` and
-  `stack_mc.conduction.image_force`.
+  `stack_mc.conduction.image_force`;
+- one lattice across the shells (#775, `crates/frenkel/src/stack.rs`): two
+  shells of 3 and 2 cells on a `3 x 3` plane carry their sub-slab drives
+  (the closed forms to `1e-12`, the layers' flux and energy included) and
+  their weights into five cell layers of the shared lattice in layer order,
+  each over its whole plane, and the sum over one representative cell per
+  depth plane is the sum of the sub-slab weights; a single 4 nm shell around
+  2 nm is the independent single-layer run bit for bit (same seed, samples
+  and stress duration, 96 of 256 samples failing before the end time), and
+  without an end time its shared-lattice median is 0.844 of the equal-thickness
+  planar film's (mean 0.864; 512 samples, one seed): close curvature lowers
+  the failure time; at `r_inner = 1 m` (`d / r_inner = 4e-9`) the curved and
+  planar shared-lattice medians agree to `3.5e-9` and the means to `2.0e-9`,
+  against an explicit tolerance of `1e-7`; both the planar and the curved
+  one-lattice runs are bit-identical on 1, 2 and 8 threads.
 
-**Not modelled.** A percolation path across a shell interface on one lattice
-reads the nominal drives (`Stack::one_lattice`, the shell means), not the
-sub-slabs. A cell of the lateral grid is a sector of growing width, so the
-lateral neighbour relation is that of the reference patch at every radius;
-no curvature of the path is added. `StackPopulation` (section 9) is planar.
+**One lattice across the shells (#775).** A percolation path that crosses
+the shell interfaces on one lattice (section 11) reads the same sub-slabs as
+the independent layers: `Stack::one_lattice` forwards the existing per-cell
+drives and hazard weights in layer order, one per cell layer, which is the
+shared lattice's own cell order (`Lattice::index` is depth-major, and the
+layers share the cell size and the lateral dimensions). Each cell layer keeps
+its sub-slab's complete drive, the local field, the drop across the sub-slab
+and the layer's flux, energy and current density entries, and the weight of
+its sub-slab on every cell of the plane. `OneLattice::with_depth_weights`
+takes one weight per cell layer and expands it over the lateral plane once;
+`OneLattice::problem` hands the map to `Problem::with_cell_weights`.
+`OneLattice::new`, the planar run (the layers' nominal drives, no map) and
+the incompatible-layer refusal are unchanged. A single shell is the same
+problem on either model: layer 0 runs under the run seed itself and the
+shared lattice is the layer's own, so the two runs agree bit for bit. The
+run is on `Path::PerCellHazards`. The sub-slab drop is the local field over
+one cell, so a voltage-sensitive law reads a different entry than on the
+planar shared lattice, as above.
+
+**Not modelled.** A cell of the lateral grid is a sector of growing width, so
+the lateral neighbour relation is that of the reference patch at every
+radius; no curvature of the path is added. `StackPopulation` (section 9) is
+planar.

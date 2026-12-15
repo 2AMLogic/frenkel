@@ -12,6 +12,8 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 - **PR #770**: feat: add the inter-conductor laws to the M2 model comparison
 - **PR #771**: refactor: share one first-occurrence append for validity warnings
+- **PR #772**: feat: compare the M1 percolation sweep with Suñé 2001
+- **Issue #768** (closed): M1: Run the Suñé 2001 Eq. (5) percolation slope and Weibit comparison at a0 = 2.34 nm, t_int = 1.23 nm
 - **Issue #769** (closed): M2: Add the √E and impact-damage rate laws to the M2 extrapolation comparison report
 - **Issue #767** (closed): Share the first-occurrence rule for rate-law validity warnings
 - **Issue #750** (closed): M3/M8: 1-D coaxial cylindrical multilayer dielectric stack solver and radial field/tunnelling support
