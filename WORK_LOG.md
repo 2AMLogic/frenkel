@@ -10,6 +10,10 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ### 2026-12-15
 
+- **PR #770**: feat: add the inter-conductor laws to the M2 model comparison
+- **PR #771**: refactor: share one first-occurrence append for validity warnings
+- **Issue #769** (closed): M2: Add the √E and impact-damage rate laws to the M2 extrapolation comparison report
+- **Issue #767** (closed): Share the first-occurrence rule for rate-law validity warnings
 - **Issue #750** (closed): M3/M8: 1-D coaxial cylindrical multilayer dielectric stack solver and radial field/tunnelling support
 
 ### 2026-12-14
