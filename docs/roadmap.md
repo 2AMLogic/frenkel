@@ -182,7 +182,7 @@ each milestone says which.
 |-----------|--------|--------------|
 | M0 Foundations | **done** | — |
 | M1 Percolation core | partly | The Suñé 2001 comparison is run (#768, [`validation/percolation.md`](validation/percolation.md) § 11): at the largest sweep area the simulated β against `t_ox/a0` matches its Eq. (9) within statistical error at `n` = 2 under every neighbour rule and at `n` = 3–4 under the diagonal rules, and its Eq. (5) Weibit under Face at `n` = 2; beyond that lateral paths and finite area carry the slope away from Eq. (9), and the magnitude at device area is open; a starting defect population is in (#398, time-change and next-reaction paths only) |
-| M2 Kinetics and TDDB | partly | 1/E law has a sourced field coefficient for `Q_BD` only (Chen 1986, [read]) and no `t_BD` `G`: Chen, Holland and Hu 1985 ([read], #702) gives one slope, for a 7.9 nm oxide, with no prefactor, Fowler–Nordheim `B` or temperature term; `λ_ref` is assumed for every law (calibration is M11); the √E and impact-damage laws are in and reproduce their papers (#372, [read]) but are not yet in the comparison report |
+| M2 Kinetics and TDDB | partly | 1/E law has a sourced field coefficient for `Q_BD` only (Chen 1986, [read]) and no `t_BD` `G`: Chen, Holland and Hu 1985 ([read], #702) gives one slope, for a 7.9 nm oxide, with no prefactor, Fowler–Nordheim `B` or temperature term; `λ_ref` is assumed for every law (calibration is M11); the √E and impact-damage laws are in, reproduce their papers (#372, [read]) and are in the [comparison report](reports/m2-model-comparison.md#4-inter-conductor-comparison-laws-sources-and-anchor) (#769), where the impact-damage row rests on the figure-fit constants of a simulation illustration and the 0.5 MV/cm use point is an extrapolation for both |
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (waits on geode-fem) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
 | M5 Electro-thermal damage | partly | Trends hold in direction; gate-oxide magnitude measured for one device only (Linder 2001, `1.7 nm` NFET at `3.4 V`, readout `1.2 V`), not yet compared; Linder 2000 and Lombardo 2005 ([read], #702) give no resistance against the current limit |
@@ -312,11 +312,21 @@ for every law, so absolute `t_BD` is uncalibrated (M11).
 The √E and impact-damage laws for the dielectric between neighbouring
 conductors (#372) reproduce their papers' field dependence: Chen et al.
 2006 Figs. 3 and 4, Suzumura et al. 2006 Figs. 7 and 11, and the Impact
-Model curve of Lloyd et al. 2006 Fig. 3, all [read]. They are not yet in
-the comparison report. Their constants for dense SiCOH between Cu lines are
-assembled in #374 ([`reports/m8-interconductor.md`](reports/m8-interconductor.md)),
-which compares them with what the read papers give and reports their
-low-field spread.
+Model curve of Lloyd et al. 2006 Fig. 3, all [read]. They are in the
+comparison report since #769
+([`reports/m2-model-comparison.md`](reports/m2-model-comparison.md),
+section 4): at 5.0 to 0.5 MV/cm and 150 °C, the point of the low-field
+comparison of #374, with the E model and 1/E anchored to the √E law's slope
+at the stress field, the order is E < √E < impact damage < 1/E (9.9, 15.0,
+33.2 and 98.5 decades). The √E row is Chen's Fig. 3 fit inside its measured
+range at the stress field; the impact-damage row rests on the figure-fit
+constants of Lloyd et al.'s simulation illustration, which the paper does
+not state; the use field is below both source ranges and is flagged as an
+extrapolation, and neither comparator has low-k empirical bounds. Their
+constants for dense SiCOH between Cu lines are assembled in #374
+([`reports/m8-interconductor.md`](reports/m8-interconductor.md)), which
+compares them with what the read papers give and reports their low-field
+spread.
 
 ## M3 — Field maps
 
