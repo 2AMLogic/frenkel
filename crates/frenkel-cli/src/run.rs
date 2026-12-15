@@ -414,11 +414,10 @@ fn run_integrator(
             let results = integrator::run(&problem, i.seed, first, i.samples)
                 .map_err(|e| CliError::Run(format!("[integrator]: {e}")))?;
             let mut out_of_range: Vec<OutOfRange> = Vec::new();
-            for o in results.iter().flat_map(|r| &r.out_of_range) {
-                if !out_of_range.iter().any(|f| f.quantity == o.quantity) {
-                    out_of_range.push(*o);
-                }
-            }
+            OutOfRange::keep_first(
+                &mut out_of_range,
+                results.iter().flat_map(|r| &r.out_of_range),
+            );
             columns = vec![
                 (
                     "sample".into(),

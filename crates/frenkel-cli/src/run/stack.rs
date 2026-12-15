@@ -550,15 +550,13 @@ pub(super) fn run_stack_mc(
     let n_layers = layers.len();
     let fractions = stack::layer_fractions(n_layers, results.iter().map(|r| r.layer));
     let mut out_of_range: Vec<OutOfRange> = Vec::new();
-    for o in results
-        .iter()
-        .flat_map(|r| &r.layer_results)
-        .flat_map(|r| &r.out_of_range)
-    {
-        if !out_of_range.iter().any(|f| f.quantity == o.quantity) {
-            out_of_range.push(*o);
-        }
-    }
+    OutOfRange::keep_first(
+        &mut out_of_range,
+        results
+            .iter()
+            .flat_map(|r| &r.layer_results)
+            .flat_map(|r| &r.out_of_range),
+    );
     // As for the integrator: a sample with no breakdown is `censored` at the
     // end time, `inf` when there is none.
     let mut columns: Vec<(Cow<'static, str>, Column)> = vec![
@@ -699,11 +697,7 @@ fn layer_conduction_summary(stack: &Stack<'_>, i: usize, energy: f64) -> StackLa
                 branches.push(branch);
             }
         }
-        for flag in validity.check(drive) {
-            if !flags.iter().any(|f| f.quantity == flag.quantity) {
-                flags.push(flag);
-            }
-        }
+        OutOfRange::keep_first(&mut flags, &validity.check(drive));
     }
     let (yield_branch, yield_branches) = match branches.as_slice() {
         [branch] => (Some(yield_branch_token(*branch)), Vec::new()),
