@@ -271,15 +271,22 @@ impl OneOverE {
         })
     }
 
+    /// Natural log of the acceleration factor relative to the reference
+    /// field. Returns negative infinity for a nonpositive or NaN field.
+    #[must_use]
+    pub(crate) fn ln_acceleration(&self, field: f64) -> f64 {
+        if field.is_nan() || field <= 0.0 {
+            return f64::NEG_INFINITY;
+        }
+        let [_, e_ref, g] = self.params.map(|p| p.parameter.value());
+        g / e_ref - g / field
+    }
+
     /// The acceleration factor `AF(E) = exp(G · (1/E_ref − 1/E))` relative to
     /// the reference field (note section 3), `0.0` for `E ≤ 0` or NaN.
     #[must_use]
     pub fn acceleration_factor(&self, field: f64) -> f64 {
-        if field.is_nan() || field <= 0.0 {
-            return 0.0;
-        }
-        let [_, e_ref, g] = self.params.map(|p| p.parameter.value());
-        (g / e_ref - g / field).exp()
+        self.ln_acceleration(field).exp()
     }
 }
 

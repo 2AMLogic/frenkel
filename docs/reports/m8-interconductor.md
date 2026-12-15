@@ -178,12 +178,13 @@ an order of magnitude or more outside it for the other two.
 
 ## 5. Low-field divergence of the candidate laws
 
-Stress 5.0 MV/cm at 150 °C; use field 0.5 MV/cm, the lowest field of the
-extrapolation of Lloyd et al. (Fig. 3) and outside the measured range of
-every law compared. Every candidate is anchored at the stress condition with
-the same `lambda_ref`, so they agree there by construction and differ only in
-how they leave it. This is a comparison of forms on the preset's constants,
-not a test against data. The generic projection of #362 (`stats::projection`)
+Stress is 5.0 MV/cm at 150 °C. The use field of 0.5 MV/cm is approximately
+the lowest Impact Model marker in Lloyd et al. (Fig. 3) and falls outside
+the source ranges of the laws compared. Every candidate is anchored at the
+stress condition with the same `lambda_ref`, so they agree there by
+construction and differ only in how they leave it. The comparison uses the
+preset's constants to illustrate the behavior of the candidate laws. The
+generic projection of #362 (`stats::projection`)
 iterates over the four gate-oxide laws of `comparison::Law`; the two laws of
 #372 are not in that enum, so the spread here is computed from the laws'
 acceleration factors directly, and the issue supplies the preset inputs only.
@@ -231,8 +232,11 @@ bounds are those of that fit carried along.
   fitted-permittivity check, which rests on one paper's reading of one fit.
 - **Two parallel slabs, no cross-interface path.** As everywhere in `stack`,
   a path stays inside its layer.
-- **Not in the comparison report.** The two laws of #372 remain outside
-  `comparison::Law` and `stats::projection`.
+- **In the comparison report since #769, not in `comparison::Law`.** The
+  point of section 5 is the inter-conductor table of
+  [`m2-model-comparison.md`](m2-model-comparison.md) (section 4), on these
+  constants. The two laws of #372 remain outside `comparison::Law` and
+  `stats::projection`, which iterate the four gate-oxide laws.
 - **Lloyd et al.'s Cu-diffusion extension** (their Eqs. (3) to (8b)), which
   removes the long low-field lifetimes, is not modelled (#372) and is not in
   the interval.
