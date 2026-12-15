@@ -16,10 +16,9 @@
 //! Suñé 2001 (IEEE Electron Device Lett. 22, 296, doi:10.1109/55.924847);
 //! the last two are **\[read\]** (#702). Suñé 2001 builds the same column
 //! event (Sec. II, pp. 296–297: Eqs. (3)–(5), and Eq. (9), `β = α t_ox/a0`).
-//! The derivation below was made without it, no formula and no neighbour
-//! rule here is attributed to any of the three, and the comparison against
-//! Suñé's Eq. (5) at its fitted `a0 = 2.34 nm` and `t_int = 1.23 nm` has not
-//! been run.
+//! The derivation below was made without it, and no formula and no neighbour
+//! rule here is attributed to any of the three. The paper's own equations
+//! are a reference in the comparison below (issue #768).
 //!
 //! Take a lattice of `M = nx·ny` columns of `n = nz` cells, `K = M n` cells
 //! in all, and place `k` defects uniformly without replacement (the order of
@@ -92,6 +91,25 @@
 //! [`CHECK_ALPHA`] = 0.05 a single point fails by chance with probability at
 //! most 0.05, so a sweep of many points is read in aggregate.
 //!
+//! # Comparison with Suñé 2001 (issue #768)
+//!
+//! Suñé 2001's model is the column model with independent cells: Eq. (3)
+//! `1 - (1 - F^n)^M`, Eq. (4) its Weibit and Eq. (5) the Poisson form
+//! `W = ln M + n ln F` \[read\], with `n = t_ox/a0` and `M = A/a0²` (Eq. (6)).
+//! With `F = (Q/Q0)^α` (Eq. (7)) the slope in the injected charge is Eq. (9),
+//! `β = α n`. The fitted values of its Fig. 2 are [`SUNE_2001_SETS`] and
+//! [`SUNE_2001_T_INT`].
+//!
+//! A sweep lattice *is* the paper's lattice, so [`slope_rows`] reads each
+//! point as the oxide `t_ox = n a0`, `A = M a0²` of each fitted set and
+//! compares the simulated slope on the charge axis, `α β_N`, with Eq. (9).
+//! [`weibit_rows`] compares the empirical Weibit of the breakdown fraction
+//! at three percentiles with three column references: Eq. (5)
+//! ([`ColumnModel::weibit_poisson`]), Eqs. (3)–(4)
+//! ([`ColumnModel::weibit_independent`]) and the exact fixed-count `S(k)`,
+//! which is the sweep's own ensemble. The results are in
+//! `docs/validation/percolation.md`, section 11.
+//!
 //! # Determinism
 //!
 //! Every per-sample computation is a parallel map collected in sample order
@@ -107,7 +125,7 @@ use crate::lattice::{Lattice, LatticeError, NeighbourRule};
 pub use crate::numerics::linear::{line_fit, LineFit};
 use crate::parameter::{Parameter, Source};
 use crate::percolation::{self, DefectOrder, PercolationError};
-use crate::stats::weibull::{self, Weibull, WeibullFit};
+use crate::stats::weibull::{self, Interval, Weibull, WeibullFit};
 
 /// Largest rounding-error bound [`ColumnModel::survival`] accepts, as an
 /// absolute error on a probability.
@@ -373,6 +391,48 @@ impl ColumnModel {
         f64::from(self.columns).powf(-1.0 / f64::from(self.layers))
     }
 
+    /// The Weibit of the Poisson approximation `1 - exp(-M p^n)` at defect
+    /// fraction `p`: Suñé 2001 Eq. (5), `W = ln M + n ln p` \[read\], a
+    /// straight line of slope `n` in `ln p` through `W = 0` at
+    /// [`ColumnModel::scale_fraction`]. `NaN` for `p` outside `(0, 1]`.
+    #[must_use]
+    pub fn weibit_poisson(&self, p: f64) -> f64 {
+        if !(0.0..=1.0).contains(&p) || p == 0.0 {
+            return f64::NAN;
+        }
+        f64::from(self.columns).ln() + f64::from(self.layers) * p.ln()
+    }
+
+    /// The defect fraction at Weibit `w` under Eq. (5),
+    /// `exp((w - ln M)/n)`, the inverse of [`ColumnModel::weibit_poisson`].
+    #[must_use]
+    pub fn quantile_fraction_poisson(&self, w: f64) -> f64 {
+        ((w - f64::from(self.columns).ln()) / f64::from(self.layers)).exp()
+    }
+
+    /// The Weibit of the independent-cell survival `1 - (1 - p^n)^M` at
+    /// defect fraction `p`: Suñé 2001 Eqs. (3)-(4), `W = ln(-M ln(1 - p^n))`
+    /// \[read\], exact when every cell is defective independently with
+    /// probability `p` ([`ColumnModel::survival_limit`]). `NaN` for `p`
+    /// outside `(0, 1]`; `+inf` at `p = 1`, where every column is full.
+    #[must_use]
+    pub fn weibit_independent(&self, p: f64) -> f64 {
+        if !(0.0..=1.0).contains(&p) || p == 0.0 {
+            return f64::NAN;
+        }
+        let pn = p.powi(i32::try_from(self.layers).unwrap_or(i32::MAX));
+        (-(f64::from(self.columns) * (-pn).ln_1p())).ln()
+    }
+
+    /// The defect fraction at Weibit `w` under Eqs. (3)-(4),
+    /// `(1 - exp(-exp(w)/M))^(1/n)`, the inverse of
+    /// [`ColumnModel::weibit_independent`].
+    #[must_use]
+    pub fn quantile_fraction_independent(&self, w: f64) -> f64 {
+        let x = -(-w.exp() / f64::from(self.columns)).exp_m1();
+        x.powf(1.0 / f64::from(self.layers))
+    }
+
     /// The smallest `k` with `1 - S(k) ≥ f`: the `f` quantile of the column
     /// breakdown count. Found by a galloping search from the limit's
     /// quantile, then bisection (`S` is non-increasing in `k`).
@@ -555,6 +615,9 @@ pub struct PointResult {
     pub column_distance: f64,
     /// Column `k` quantiles at 10 %, `1 - 1/e` and 90 %.
     pub column_quantiles: [u32; 3],
+    /// The simulated breakdown counts `k_sim`, ascending: the empirical
+    /// distribution the Weibit comparisons read ([`weibit_rows`]).
+    pub k_sorted: Vec<u32>,
 }
 
 impl PointResult {
@@ -751,6 +814,7 @@ pub fn evaluate(
         dominance_excess,
         column_distance,
         column_quantiles,
+        k_sorted: sim_sorted,
     })
 }
 
@@ -818,6 +882,15 @@ fn sci(x: f64) -> String {
 
 fn fixed(x: f64) -> String {
     format!("{x:.4}")
+}
+
+/// [`fixed`], empty when the value is not finite.
+fn fin(x: f64) -> String {
+    if x.is_finite() {
+        fixed(x)
+    } else {
+        String::new()
+    }
 }
 
 /// One CSV row (no newline) of a point result.
@@ -1097,6 +1170,513 @@ pub fn write_a0_csv<W: Write>(rows: &[A0Row], mut out: W) -> io::Result<()> {
     Ok(())
 }
 
+/// Citation key of J. Suñé, "New physics-based analytic approach to the
+/// thin-oxide breakdown statistics", IEEE Electron Device Lett. 22(6),
+/// 296–298 (2001) \[read\] (#702): the source of every value in
+/// [`SUNE_2001_SETS`] and of [`SUNE_2001_T_INT`] (Sec. II, pp. 296–297,
+/// and Fig. 2).
+pub const SUNE_2001: &str = "doi:10.1109/55.924847";
+
+/// The Weibit of a survival `S`: `W = ln(-ln S)`, the vertical axis of a
+/// Weibull plot (`ln(-ln(1 - F))` of a failure probability `F`). `NaN` for
+/// `S` outside `(0, 1)`, where no finite Weibit exists.
+///
+/// ```
+/// use frenkel::validation::weibit;
+/// assert!((weibit((-1.0_f64).exp()) - 0.0).abs() < 1e-12);
+/// assert!(weibit(0.0).is_nan());
+/// ```
+#[must_use]
+pub fn weibit(survival: f64) -> f64 {
+    if !(0.0..=1.0).contains(&survival) || survival == 0.0 || survival == 1.0 {
+        return f64::NAN;
+    }
+    (-survival.ln()).ln()
+}
+
+/// The survival of a Weibit `W`, `S = exp(-exp W)`: the inverse of
+/// [`weibit`].
+#[must_use]
+pub fn weibit_survival(w: f64) -> f64 {
+    (-w.exp()).exp()
+}
+
+/// A cell size and a cell-level exponent as fitted by Suñé 2001 (Fig. 2,
+/// p. 297) to the measured Weibull slopes of Wu, Stathis and Han 2000.
+///
+/// In Eq. (9), `β = α t_ox/a0`, the two sets of [`SUNE_2001_SETS`] are one
+/// line in `t_ox`. They differ in the lattice a physical oxide maps to:
+/// `n = t_ox/a0` layers of cells of edge `a0`, so the smaller cell gives
+/// twice the layers and four times the columns.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FittedCell {
+    /// The set's name in the CSV output.
+    pub label: &'static str,
+    /// The lattice constant `a0`, the edge of a cubic cell.
+    pub a0: Parameter,
+    /// The exponent `α` of the cell failure law `F = (Q/Q0)^α` (Eq. (7)).
+    pub alpha: Parameter,
+}
+
+/// Suñé 2001's two fitted sets (Fig. 2, p. 297): `a0 = 2.34 nm` at `α = 1`
+/// and `a0 = 1.17 nm` at `α = 0.5`. Reference values of the M1 comparison
+/// (#768); neither is adopted as frenkel's `a0`. Rows in
+/// `docs/data-provenance.md`.
+pub const SUNE_2001_SETS: [FittedCell; 2] = [
+    FittedCell {
+        label: "a0_2.34nm_alpha_1",
+        a0: Parameter::new(2.34e-9, "m", Source::Citation(SUNE_2001), None),
+        alpha: Parameter::new(1.0, "1", Source::Citation(SUNE_2001), None),
+    },
+    FittedCell {
+        label: "a0_1.17nm_alpha_0.5",
+        a0: Parameter::new(1.17e-9, "m", Source::Citation(SUNE_2001), None),
+        alpha: Parameter::new(0.5, "1", Source::Citation(SUNE_2001), None),
+    },
+];
+
+/// The interfacial thickness `t_int` of Suñé 2001's Fig. 2 fit (p. 297):
+/// the measured slopes follow `β = α (t_ox + t_int)/a0`, so an oxide behaves
+/// as if it were thicker than `t_ox` by `t_int`. A lattice of `n` layers is
+/// the Fig. 2 oxide `n a0 - t_int` thick.
+pub const SUNE_2001_T_INT: Parameter =
+    Parameter::new(1.23e-9, "m", Source::Citation(SUNE_2001), None);
+
+impl FittedCell {
+    /// Eq. (9) at thickness `t_ox` (m): `α t_ox/a0`.
+    #[must_use]
+    pub fn slope_eq9(&self, t_ox: f64) -> f64 {
+        self.alpha.value() * t_ox / self.a0.value()
+    }
+
+    /// The measured line of Fig. 2 at thickness `t_ox` (m):
+    /// `α (t_ox + t_int)/a0`.
+    #[must_use]
+    pub fn slope_fig2(&self, t_ox: f64) -> f64 {
+        self.alpha.value() * (t_ox + SUNE_2001_T_INT.value()) / self.a0.value()
+    }
+
+    /// The oxide with `layers` cells per column under Eq. (6), `n a0`.
+    #[must_use]
+    pub fn thickness_eq9(&self, layers: u32) -> f64 {
+        f64::from(layers) * self.a0.value()
+    }
+
+    /// The oxide with `layers` effective cells per column under Fig. 2,
+    /// `n a0 - t_int`.
+    #[must_use]
+    pub fn thickness_fig2(&self, layers: u32) -> f64 {
+        f64::from(layers) * self.a0.value() - SUNE_2001_T_INT.value()
+    }
+
+    /// The area of `columns` cells, `M a0²`.
+    #[must_use]
+    pub fn area(&self, columns: u32) -> f64 {
+        f64::from(columns) * self.a0.value().powi(2)
+    }
+}
+
+/// One fitted set's reading of one sweep point on the charge axis of Suñé
+/// 2001. M1 has no charge axis: a breakdown at defect fraction `p = k/K`
+/// is one at `Q ∝ p^(1/α)` (Eq. (7)), so the simulated Weibull slope
+/// against `ln Q` is `α` times the slope [`PointResult::fit`] gives against
+/// `ln k`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SlopeRow {
+    /// The fitted set.
+    pub set: FittedCell,
+    /// The sweep point.
+    pub point: SweepPoint,
+    /// Samples run.
+    pub samples: u32,
+    /// Thickness under Eq. (6), `t_ox = n a0` (m).
+    pub thickness_eq9: f64,
+    /// Thickness under Fig. 2, `t_ox = n a0 - t_int` (m).
+    pub thickness_fig2: f64,
+    /// Area `A = M a0²` (m²).
+    pub area: f64,
+    /// The simulated slope against `ln Q`, `α β_N`; `None` without a fit.
+    pub beta_sim: Option<f64>,
+    /// `α` times the secant slope of the empirical Weibit through its 10 %
+    /// and 90 % points ([`weibit_secant_slope`]); the slope a Weibull plot
+    /// of the samples shows, against the fitted [`SlopeRow::beta_sim`].
+    /// `None` when the two quantiles coincide.
+    pub beta_secant: Option<f64>,
+    /// 95 % bounds of [`SlopeRow::beta_sim`].
+    pub beta_bounds: Option<Interval>,
+    /// Eq. (9) at [`SlopeRow::thickness_eq9`]: `α n`.
+    pub beta_eq9: f64,
+    /// The Fig. 2 line at [`SlopeRow::thickness_eq9`]: `α (n + t_int/a0)`.
+    pub beta_fig2: f64,
+}
+
+impl SlopeRow {
+    /// The 95 % bounds of the simulated slope contain Eq. (9). `None`
+    /// without a fit.
+    #[must_use]
+    pub fn agrees_eq9(&self) -> Option<bool> {
+        self.beta_bounds.map(|b| b.contains(self.beta_eq9))
+    }
+
+    /// The 95 % bounds of the simulated slope contain the Fig. 2 line at
+    /// `t_ox = n a0`. `None` without a fit.
+    #[must_use]
+    pub fn agrees_fig2(&self) -> Option<bool> {
+        self.beta_bounds.map(|b| b.contains(self.beta_fig2))
+    }
+}
+
+/// [`SlopeRow`]s of one point, one per set of [`SUNE_2001_SETS`], in order.
+/// An error of [`weibit_rows`] leaves [`SlopeRow::beta_secant`] `None`.
+#[must_use]
+pub fn slope_rows(r: &PointResult) -> Vec<SlopeRow> {
+    let secant = weibit_rows(r)
+        .ok()
+        .and_then(|rows| weibit_secant_slope(&rows));
+    SUNE_2001_SETS
+        .iter()
+        .map(|&set| {
+            let alpha = set.alpha.value();
+            let t_ox = set.thickness_eq9(r.point.layers);
+            SlopeRow {
+                set,
+                point: r.point,
+                samples: r.samples,
+                thickness_eq9: t_ox,
+                thickness_fig2: set.thickness_fig2(r.point.layers),
+                area: set.area(r.column.columns()),
+                beta_sim: r.fit.map(|f| alpha * f.beta),
+                beta_secant: secant.map(|b| alpha * b),
+                beta_bounds: r.fit.map(|f| Interval {
+                    lower: alpha * f.beta_bounds.lower,
+                    upper: alpha * f.beta_bounds.upper,
+                }),
+                beta_eq9: set.slope_eq9(t_ox),
+                beta_fig2: set.slope_fig2(t_ox),
+            }
+        })
+        .collect()
+}
+
+/// Header of the Suñé 2001 slope CSV, one column per [`write_sune_slope_csv`]
+/// field.
+pub const SUNE_SLOPE_CSV_HEADER: &str = "set,rule,side,columns,layers,samples,a0_nm,alpha,\
+t_ox_eq9_nm,t_ox_fig2_nm,area_cm2,beta_sim,beta_secant,beta_lo,beta_hi,beta_eq9,beta_fig2,eq9_ok,\
+fig2_ok";
+
+/// Writes the Suñé 2001 slope CSV: [`SUNE_SLOPE_CSV_HEADER`], then one row
+/// per [`SlopeRow`].
+///
+/// # Errors
+///
+/// An I/O error.
+pub fn write_sune_slope_csv<W: Write>(rows: &[SlopeRow], mut out: W) -> io::Result<()> {
+    writeln!(out, "{SUNE_SLOPE_CSV_HEADER}")?;
+    for r in rows {
+        writeln!(
+            out,
+            "{},{:?},{},{},{},{},{:.4},{:.2},{:.4},{:.4},{:.4e},{},{},{},{},{:.4},{:.4},{},{}",
+            r.set.label,
+            r.point.rule,
+            r.point.side,
+            r.point.side * r.point.side,
+            r.point.layers,
+            r.samples,
+            r.set.a0.value() * 1.0e9,
+            r.set.alpha.value(),
+            r.thickness_eq9 * 1.0e9,
+            r.thickness_fig2 * 1.0e9,
+            r.area * 1.0e4,
+            opt(r.beta_sim, fixed),
+            opt(r.beta_secant, fixed),
+            opt(r.beta_bounds.map(|b| b.lower), fixed),
+            opt(r.beta_bounds.map(|b| b.upper), fixed),
+            fixed(r.beta_eq9),
+            fixed(r.beta_fig2),
+            r.agrees_eq9().map_or_else(String::new, |b| b.to_string()),
+            r.agrees_fig2().map_or_else(String::new, |b| b.to_string()),
+        )?;
+    }
+    Ok(())
+}
+
+/// Percentiles at which the Weibit is compared with the column references:
+/// 10 %, `1 - 1/e` (to the last bit, as [`PointResult::column_quantiles`] has
+/// it) and 90 %.
+pub const SUNE_PERCENTILES: [f64; 3] = [0.1, 0.632_120_558_828_557_7, 0.9];
+
+/// A column-model reference for the Weibit of the simulated breakdown
+/// fraction, from the paper's approximation to the sweep's own ensemble.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnReference {
+    /// Suñé 2001 Eq. (5): the Poisson approximation `1 - exp(-M p^n)` to
+    /// Eq. (3), whose Weibit is `ln M + n ln p`.
+    Poisson,
+    /// Suñé 2001 Eqs. (3)-(4): independent cells, `1 - (1 - p^n)^M`.
+    Independent,
+    /// The exact fixed-count survival [`ColumnModel::survival`] `S(k)`: the
+    /// sweep's ensemble, with exactly `k` defects.
+    FixedCount,
+}
+
+impl ColumnReference {
+    /// The references, in the order [`WeibitRow`] indexes them.
+    pub const ALL: [Self; 3] = [Self::Poisson, Self::Independent, Self::FixedCount];
+
+    /// Position in [`ColumnReference::ALL`].
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Poisson => 0,
+            Self::Independent => 1,
+            Self::FixedCount => 2,
+        }
+    }
+
+    /// The reference's tag in the CSV output.
+    #[must_use]
+    pub const fn tag(self) -> &'static str {
+        match self {
+            Self::Poisson => "eq5",
+            Self::Independent => "eq3",
+            Self::FixedCount => "col",
+        }
+    }
+}
+
+/// The Weibit of one sweep point at one percentile of [`SUNE_PERCENTILES`],
+/// against the three column references.
+///
+/// Each row is anchored at the **empirical** quantile `k̂`, the smallest
+/// defect count at which the survival of the simulated counts is at most
+/// `1 - f`. There the empirical Weibit is `W_f = ln(-ln(1 - f))` up to the
+/// discreteness of the counts, and each reference is evaluated at the same
+/// `k̂`: its survival is compared with the empirical one under the two-sided
+/// DKW threshold, and its Weibit with the empirical one. A reference that
+/// puts its own `f` quantile elsewhere shows up as a Weibit offset at `k̂`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WeibitRow {
+    /// The sweep point.
+    pub point: SweepPoint,
+    /// Samples run.
+    pub samples: u32,
+    /// The percentile `f`.
+    pub percentile: f64,
+    /// `W_f = ln(-ln(1 - f))`: the Weibit of the percentile itself.
+    pub weibit: f64,
+    /// The model behind the references.
+    pub column: ColumnModel,
+    /// The empirical quantile: the smallest `k` with `S_emp(k) <= 1 - f`.
+    pub k_empirical: u32,
+    /// The empirical survival at `k̂`.
+    pub survival_empirical: f64,
+    /// Each reference's survival at `k̂`, in [`ColumnReference::ALL`] order.
+    pub survival: [f64; 3],
+    /// Every simulated count is equal: the empirical Weibit is undefined.
+    pub degenerate: bool,
+}
+
+impl WeibitRow {
+    /// Two-sided DKW threshold at [`CHECK_ALPHA`] for this sample size.
+    #[must_use]
+    pub fn dkw_two_sided(&self) -> f64 {
+        ((2.0 / CHECK_ALPHA).ln() / (2.0 * f64::from(self.samples))).sqrt()
+    }
+
+    /// The reference's Weibit at `k̂`; `NaN` where its survival is 0 or 1.
+    #[must_use]
+    pub fn reference_weibit(&self, reference: ColumnReference) -> f64 {
+        weibit(self.survival[reference.index()])
+    }
+
+    /// The empirical Weibit at `k̂`; `None` when the empirical survival there
+    /// is 0 or 1, or the point is degenerate.
+    #[must_use]
+    pub fn empirical_weibit(&self) -> Option<f64> {
+        if self.degenerate {
+            return None;
+        }
+        let w = weibit(self.survival_empirical);
+        (!w.is_nan()).then_some(w)
+    }
+
+    /// Empirical minus reference Weibit at `k̂`; `None` when either is
+    /// undefined.
+    #[must_use]
+    pub fn delta_weibit(&self, reference: ColumnReference) -> Option<f64> {
+        let d = self.empirical_weibit()? - self.reference_weibit(reference);
+        d.is_finite().then_some(d)
+    }
+
+    /// Reference minus empirical survival at `k̂`.
+    #[must_use]
+    pub fn delta_survival(&self, reference: ColumnReference) -> f64 {
+        self.survival[reference.index()] - self.survival_empirical
+    }
+
+    /// The reference's survival at `k̂` is within the two-sided DKW threshold
+    /// of the empirical survival. `None` when the point is degenerate.
+    #[must_use]
+    pub fn agrees(&self, reference: ColumnReference) -> Option<bool> {
+        if self.degenerate {
+            return None;
+        }
+        Some(self.delta_survival(reference).abs() <= self.dkw_two_sided())
+    }
+
+    /// The Weibit shift of the Poisson approximation at this percentile,
+    /// `W_3(p) - W_5(p)` at the Eq. (5) quantile fraction `p`:
+    /// `ln(-ln(1 - x)/x)` with `x = e^(W_f)/M`. It depends on `M` only.
+    #[must_use]
+    pub fn poisson_shift(&self) -> f64 {
+        let p = self.column.quantile_fraction_poisson(self.weibit);
+        self.column.weibit_independent(p) - self.column.weibit_poisson(p)
+    }
+
+    /// The Weibit shift of the sweep's fixed defect count at this percentile:
+    /// the Weibit of the exact `S(k)` minus that of the independent-cell
+    /// survival, both at the exact column quantile `k`. `NaN` where `S(k)`
+    /// is 0, as at one layer.
+    ///
+    /// # Errors
+    ///
+    /// Any error of [`ColumnModel::quantile`].
+    pub fn fixed_count_shift(&self) -> Result<f64, ValidationError> {
+        let k = self.column.quantile(self.percentile)?;
+        Ok(weibit(self.column.survival(k)?)
+            - self
+                .column
+                .weibit_independent(f64::from(k) / f64::from(self.column.cells())))
+    }
+}
+
+/// [`WeibitRow`]s of one point, one per percentile of [`SUNE_PERCENTILES`].
+///
+/// # Errors
+///
+/// [`ValidationError::InvalidArgument`] for an empty [`PointResult::k_sorted`].
+pub fn weibit_rows(r: &PointResult) -> Result<Vec<WeibitRow>, ValidationError> {
+    let Some(&last) = r.k_sorted.last() else {
+        return Err(ValidationError::InvalidArgument("no samples"));
+    };
+    let cells = f64::from(r.column.cells());
+    let samples = f64::from(r.samples);
+    let degenerate = r.k_sorted[0] == last;
+    let mut rows = Vec::with_capacity(SUNE_PERCENTILES.len());
+    for &f in &SUNE_PERCENTILES {
+        let w = weibit(1.0 - f);
+        // The smallest m with m/N >= f: its order statistic is the smallest
+        // k with #{k_i <= k} >= f N, that is S_emp(k) <= 1 - f.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let mut m = (f * samples).ceil() as usize;
+        #[allow(clippy::cast_precision_loss)]
+        let ratio = |m: usize| m as f64 / samples;
+        while m > 1 && ratio(m - 1) >= f {
+            m -= 1;
+        }
+        while ratio(m) < f {
+            m += 1;
+        }
+        let k_empirical = r.k_sorted[m - 1];
+        let fraction = f64::from(k_empirical) / cells;
+        let survival = [
+            weibit_survival(r.column.weibit_poisson(fraction)),
+            r.column.survival_limit(fraction),
+            r.column.survival(k_empirical)?,
+        ];
+        // S_emp(k) = P(k_sim > k) = #{k_i > k} / N.
+        let at_most = r.k_sorted.partition_point(|&x| x <= k_empirical);
+        #[allow(clippy::cast_precision_loss)]
+        let survival_empirical = (r.k_sorted.len() - at_most) as f64 / samples;
+        rows.push(WeibitRow {
+            point: r.point,
+            samples: r.samples,
+            percentile: f,
+            weibit: w,
+            column: r.column,
+            k_empirical,
+            survival_empirical,
+            survival,
+            degenerate,
+        });
+    }
+    Ok(rows)
+}
+
+/// The secant Weibull slope of one point through its empirical 10 % and
+/// 90 % points: `ΔW / Δ ln p̂`, with `p̂ = k̂/K` ([`WeibitRow::k_empirical`]).
+/// Eq. (5) makes it `n` at `α = 1`. `None` without both rows, when the two
+/// quantiles coincide or the point is degenerate.
+#[must_use]
+pub fn weibit_secant_slope(rows: &[WeibitRow]) -> Option<f64> {
+    let at = |f: f64| rows.iter().find(|r| r.percentile == f);
+    let (first, last) = (at(SUNE_PERCENTILES[0])?, at(SUNE_PERCENTILES[2])?);
+    if first.degenerate || last.degenerate {
+        return None;
+    }
+    let cells = f64::from(first.column.cells());
+    let p = |r: &WeibitRow| f64::from(r.k_empirical) / cells;
+    let (p0, p1) = (p(first), p(last));
+    (p0 < p1).then(|| (last.weibit - first.weibit) / (p1.ln() - p0.ln()))
+}
+
+/// Header of the Suñé 2001 Weibit CSV, one column per [`write_sune_weibit_csv`]
+/// field. `k_emp` is the empirical quantile and `S_emp` the empirical survival
+/// there; for each reference (`eq5`, `eq3`, `col`) follow its survival at
+/// `k_emp`, the excess `dS` of that over the empirical survival, the excess
+/// `dW` of the empirical Weibit over the reference's and the DKW decision.
+pub const SUNE_WEIBIT_CSV_HEADER: &str = "rule,side,columns,layers,samples,percentile,weibit,\
+degenerate,k_emp,S_emp,S_eq5,dS_eq5,W_eq5,dW_eq5,eq5_ok,S_eq3,dS_eq3,W_eq3,dW_eq3,eq3_ok,\
+S_col,dS_col,W_col,dW_col,col_ok,poisson_dW,fixed_dW,dkw_two_sided";
+
+/// Writes the Suñé 2001 Weibit CSV: [`SUNE_WEIBIT_CSV_HEADER`], then one row
+/// per [`WeibitRow`].
+///
+/// # Errors
+///
+/// An I/O error, or an error of [`WeibitRow::fixed_count_shift`] (reported as
+/// [`io::ErrorKind::InvalidData`]).
+pub fn write_sune_weibit_csv<W: Write>(rows: &[WeibitRow], mut out: W) -> io::Result<()> {
+    writeln!(out, "{SUNE_WEIBIT_CSV_HEADER}")?;
+    for r in rows {
+        let f = |reference: ColumnReference| {
+            let w_ref = r.reference_weibit(reference);
+            format!(
+                "{:.4},{:.4},{},{},{}",
+                r.survival[reference.index()],
+                fin(r.delta_survival(reference)),
+                opt(w_ref.is_finite().then_some(w_ref), fixed),
+                opt(r.delta_weibit(reference), fixed),
+                r.agrees(reference)
+                    .map_or_else(String::new, |b| b.to_string()),
+            )
+        };
+        writeln!(
+            out,
+            "{:?},{},{},{},{},{:.4},{:.4},{},{},{:.4},{},{},{},{},{},{}",
+            r.point.rule,
+            r.point.side,
+            r.point.side * r.point.side,
+            r.point.layers,
+            r.samples,
+            r.percentile,
+            r.weibit,
+            r.degenerate,
+            r.k_empirical,
+            r.survival_empirical,
+            f(ColumnReference::Poisson),
+            f(ColumnReference::Independent),
+            f(ColumnReference::FixedCount),
+            fin(r.poisson_shift()),
+            fin(r
+                .fixed_count_shift()
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?),
+            fin(r.dkw_two_sided()),
+        )?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{at_least_counts, line_fit, parse_measured, ColumnModel, ValidationError};
@@ -1291,5 +1871,341 @@ mod tests {
         assert!((rows[1].thickness_nm - 0.99).abs() < 1e-15);
         assert_eq!(rows[2].series, "OConnor2005");
         assert!((rows[2].beta - 1.93).abs() < 1e-15);
+    }
+
+    #[test]
+    fn weibit_round_trips_through_the_survival() {
+        use super::{weibit, weibit_survival};
+        assert!((weibit_survival(0.0) - (-1.0_f64).exp()).abs() < 1e-15);
+        for w in [-3.0_f64, -1.0, 0.0, 0.5, 2.0] {
+            assert!((weibit(weibit_survival(w)) - w).abs() < 1e-12, "{w}");
+        }
+        assert!(weibit(0.0).is_nan());
+        assert!(weibit(1.0).is_nan());
+        assert!(weibit(1.5).is_nan());
+    }
+
+    #[test]
+    fn eq5_weibit_has_slope_n_and_intercept_ln_m() {
+        let col = ColumnModel::new(4096, 4).unwrap();
+        for p in [0.05_f64, 0.1, 0.2] {
+            let d = 1e-6;
+            let slope =
+                (col.weibit_poisson(p * (1.0 + d)) - col.weibit_poisson(p)) / (1.0 + d).ln();
+            assert!((slope - 4.0).abs() < 1e-6, "slope {slope}");
+            assert!((col.weibit_poisson(p) - (4096.0_f64.ln() + 4.0 * p.ln())).abs() < 1e-12);
+            assert!(
+                (col.quantile_fraction_poisson(col.weibit_poisson(p)) - p).abs() < 1e-12,
+                "inverse at {p}"
+            );
+        }
+        assert!((col.weibit_poisson(col.scale_fraction())).abs() < 1e-12);
+        assert!((col.quantile_fraction_poisson(0.0) - col.scale_fraction()).abs() < 1e-12);
+        assert!(col.weibit_poisson(0.0).is_nan());
+        assert!(col.weibit_poisson(1.5).is_nan());
+    }
+
+    #[test]
+    fn eq3_independent_cells_reduce_to_eq5_as_m_grows() {
+        // W_3 - W_5 = ln(-ln(1 - x)/x) with x = p^n; at the Eq. (5) 63.2 %
+        // point x = 1/M.
+        let mut previous = f64::INFINITY;
+        for m in [16_u32, 256, 4096] {
+            let col = ColumnModel::new(m, 3).unwrap();
+            let p = col.scale_fraction();
+            let shift = col.weibit_independent(p) - col.weibit_poisson(p);
+            let x = 1.0 / f64::from(m);
+            let closed = (-(-x).ln_1p() / x).ln();
+            assert!((shift - closed).abs() < 1e-12, "M {m}: {shift} {closed}");
+            assert!(shift < previous, "M {m}: {shift}");
+            previous = shift;
+            let q = col.quantile_fraction_independent(col.weibit_independent(p));
+            assert!((q - p).abs() < 1e-12);
+        }
+        assert!((previous - 1.22e-4).abs() < 1e-6, "{previous}");
+        // The exact independent-cell survival is the Bernoulli limit.
+        let col = ColumnModel::new(100, 2).unwrap();
+        assert!((col.survival_limit(0.3) - 0.91_f64.powi(100)).abs() < 1e-14);
+    }
+
+    #[test]
+    fn both_fitted_sets_give_the_same_measured_line() {
+        use super::{SUNE_2001_SETS, SUNE_2001_T_INT};
+        for set in &SUNE_2001_SETS {
+            let a0 = set.a0.value();
+            let alpha = set.alpha.value();
+            // Eq. (9): beta = alpha t_ox / a0 at t_ox = n a0 is alpha n.
+            for n in [1_u32, 2, 5] {
+                let t = f64::from(n) * a0;
+                assert!((alpha * t / a0 - f64::from(n) * alpha).abs() < 1e-12);
+            }
+            // Fig. 2: the measured line (t_ox + t_int)/2.34 nm, whichever set.
+            let t = 2.0e-9;
+            let beta_fig2 = alpha * (t + SUNE_2001_T_INT.value()) / a0;
+            assert!((beta_fig2 - 3.23 / 2.34).abs() < 1e-12, "{set:?}");
+            // A lattice of n layers is the Fig. 2 oxide n a0 - t_int thick.
+            let t = 3.0 * a0 - SUNE_2001_T_INT.value();
+            assert!((alpha * (t + SUNE_2001_T_INT.value()) / a0 - 3.0 * alpha).abs() < 1e-12);
+        }
+        assert!((SUNE_2001_SETS[0].a0.value() - 2.34e-9).abs() < 1e-20);
+        assert!((SUNE_2001_SETS[1].a0.value() - 1.17e-9).abs() < 1e-20);
+        assert!((SUNE_2001_SETS[1].alpha.value() - 0.5).abs() < 1e-15);
+        assert!(!SUNE_2001_T_INT.is_assumed());
+    }
+
+    #[test]
+    fn slope_rows_map_the_sweep_onto_thickness_and_area() {
+        use super::{slope_rows, SweepPoint};
+        use crate::lattice::NeighbourRule;
+        use crate::stats::weibull::Interval;
+        let r = super::evaluate(
+            SweepPoint {
+                side: 4,
+                layers: 2,
+                rule: NeighbourRule::Face,
+            },
+            super::SWEEP_SEED,
+            200,
+        )
+        .unwrap();
+        let rows = slope_rows(&r);
+        assert_eq!(rows.len(), 2);
+        assert!((rows[0].thickness_eq9 - 4.68e-9).abs() < 1e-15);
+        assert!((rows[0].thickness_fig2 - 3.45e-9).abs() < 1e-14);
+        assert!((rows[0].area - 16.0 * 2.34e-9_f64.powi(2)).abs() < 1e-25);
+        assert!((rows[0].beta_eq9 - 2.0).abs() < 1e-12);
+        assert!((rows[0].beta_fig2 - 5.91 / 2.34).abs() < 1e-12);
+        assert!((rows[0].beta_sim.unwrap() - r.fit.unwrap().beta).abs() < 1e-12);
+        assert!((rows[1].thickness_eq9 - 2.34e-9).abs() < 1e-15);
+        assert!((rows[1].thickness_fig2 - 1.11e-9).abs() < 1e-14);
+        assert!((rows[1].area - 16.0 * 1.17e-9_f64.powi(2)).abs() < 1e-25);
+        assert!((rows[1].beta_eq9 - 1.0).abs() < 1e-12);
+        assert!((rows[1].beta_fig2 - 3.57 / 2.34).abs() < 1e-12);
+        assert!((rows[1].beta_sim.unwrap() - 0.5 * r.fit.unwrap().beta).abs() < 1e-12);
+        // Eq. (9) and Fig. 2 differ by alpha t_int / a0 = t_int / 2.34 nm.
+        for row in &rows {
+            assert!((row.beta_fig2 - row.beta_eq9 - 1.23 / 2.34).abs() < 1e-12);
+            let alpha = row.set.alpha.value();
+            let b = r.fit.unwrap().beta_bounds;
+            // Side 4 at two layers is well above the column slope.
+            assert_eq!(row.agrees_eq9(), Some(false));
+            assert_eq!(
+                row.agrees_fig2(),
+                Some(
+                    Interval {
+                        lower: alpha * b.lower,
+                        upper: alpha * b.upper
+                    }
+                    .contains(row.beta_fig2)
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn one_layer_is_degenerate_on_the_charge_axis_too() {
+        use super::{slope_rows, weibit_rows, SweepPoint};
+        use crate::lattice::NeighbourRule;
+        let r = super::evaluate(
+            SweepPoint {
+                side: 4,
+                layers: 1,
+                rule: NeighbourRule::Face,
+            },
+            super::SWEEP_SEED,
+            50,
+        )
+        .unwrap();
+        for row in slope_rows(&r) {
+            assert!(row.beta_sim.is_none());
+            assert!(row.beta_bounds.is_none());
+            assert_eq!(row.agrees_eq9(), None);
+            assert_eq!(row.agrees_fig2(), None);
+            assert!((row.beta_eq9 - row.set.alpha.value()).abs() < 1e-12);
+        }
+        let rows = weibit_rows(&r).unwrap();
+        assert_eq!(rows.len(), 3);
+        for row in &rows {
+            assert!(row.degenerate);
+            assert_eq!(row.empirical_weibit(), None);
+            assert_eq!(row.delta_weibit(super::ColumnReference::FixedCount), None);
+            // Every sample breaks down at the first defect: the empirical
+            // survival is 0 wherever a reference still survives.
+            assert_eq!(row.survival_empirical, 0.0);
+            assert_eq!(row.k_empirical, 1);
+            assert!(row.survival[0] > 0.3 && row.survival[1] > 0.3);
+        }
+    }
+
+    #[test]
+    fn weibit_rows_compare_with_the_three_column_references() {
+        use super::{weibit_rows, ColumnReference, SweepPoint, SUNE_PERCENTILES};
+        use crate::lattice::NeighbourRule;
+        let point = SweepPoint {
+            side: 16,
+            layers: 3,
+            rule: NeighbourRule::Face,
+        };
+        let r = super::evaluate(point, super::SWEEP_SEED, 500).unwrap();
+        let rows = weibit_rows(&r).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(SUNE_PERCENTILES[1], 1.0 - (-1.0_f64).exp());
+        let cells = f64::from(r.column.cells());
+        let n = f64::from(r.samples);
+        for (row, &f) in rows.iter().zip(&SUNE_PERCENTILES) {
+            assert!((row.percentile - f).abs() < 1e-15);
+            assert!((row.weibit - super::weibit(1.0 - f)).abs() < 1e-12);
+            assert!(!row.degenerate);
+            let k = row.k_empirical;
+            let at_most = r.k_sorted.partition_point(|&x| x <= k);
+            let emp = (r.k_sorted.len() - at_most) as f64 / n;
+            assert_eq!(row.survival_empirical, emp);
+            // The empirical quantile: S_emp(k) <= 1 - f < S_emp(k - 1).
+            assert!(emp <= 1.0 - f);
+            let above = r.k_sorted.partition_point(|&x| x < k);
+            assert!(((r.k_sorted.len() - above) as f64 / n) > 1.0 - f);
+            // Eq. (5) is exp(-M p^n); Eqs. (3)-(4) are (1 - p^n)^M; the
+            // fixed count is the exact S(k).
+            let p = f64::from(k) / cells;
+            assert!(
+                (row.survival[0] - (-(f64::from(r.column.columns()) * p.powi(3))).exp()).abs()
+                    < 1e-12
+            );
+            assert!((row.survival[1] - r.column.survival_limit(p)).abs() < 1e-12);
+            assert!((row.survival[2] - r.column.survival(k).unwrap()).abs() < 1e-15);
+            assert!(row.survival[0] > row.survival[1]);
+            for reference in ColumnReference::ALL {
+                let s = row.survival[reference.index()];
+                let d = row.delta_weibit(reference).unwrap();
+                assert!((d - (super::weibit(emp) - super::weibit(s))).abs() < 1e-12);
+                assert_eq!(
+                    row.agrees(reference),
+                    Some((s - emp).abs() <= row.dkw_two_sided())
+                );
+            }
+            // Poisson: shift ln(-ln(1 - x)/x) at x = e^W / M; fixed count:
+            // small compared with the DKW band in Weibit at this side.
+            let x = row.weibit.exp() / f64::from(r.column.columns());
+            assert!((row.poisson_shift() - (-(-x).ln_1p() / x).ln()).abs() < 1e-12);
+            assert!(row.poisson_shift() > 0.0 && row.poisson_shift() < 0.01);
+            assert!(row.fixed_count_shift().unwrap().abs() < 0.05);
+        }
+        let secant = super::weibit_secant_slope(&rows).unwrap();
+        // p̂_10 = 52/768 and p̂_90 = 129/768 in this sample.
+        let expected = (rows[2].weibit - rows[0].weibit) / (129.0_f64 / 52.0).ln();
+        assert!((secant - expected).abs() < 1e-12);
+        assert!((secant - 3.0).abs() < 0.6, "secant slope {secant}");
+        assert_eq!(super::weibit_secant_slope(&rows[..2]), None);
+    }
+
+    #[test]
+    fn poisson_and_fixed_count_shifts_shrink_with_area() {
+        use super::{weibit_rows, SweepPoint};
+        use crate::lattice::NeighbourRule;
+        let mut previous_poisson = f64::INFINITY;
+        let mut previous_fixed = f64::INFINITY;
+        for side in [4_u32, 16, 64] {
+            let point = SweepPoint {
+                side,
+                layers: 4,
+                rule: NeighbourRule::Face,
+            };
+            let r = super::evaluate(point, super::SWEEP_SEED, 100).unwrap();
+            let row = &weibit_rows(&r).unwrap()[1];
+            let poisson = row.poisson_shift();
+            let fixed = row.fixed_count_shift().unwrap();
+            assert!(poisson < previous_poisson, "side {side}: {poisson}");
+            assert!(fixed.abs() < previous_fixed.abs(), "side {side}: {fixed}");
+            previous_poisson = poisson;
+            previous_fixed = fixed;
+        }
+        assert!(
+            (previous_poisson - 1.22e-4).abs() < 2e-6,
+            "{previous_poisson}"
+        );
+        assert!(previous_fixed.abs() < 5e-3, "{previous_fixed}");
+    }
+
+    #[test]
+    fn column_samples_agree_with_the_fixed_count_reference() {
+        // Samples drawn from the column model itself pass the fixed-count
+        // reference at every percentile, and the Bernoulli references too
+        // once the lattice is large.
+        use super::{
+            column_breakdown, weibit_rows, ColumnModel, ColumnReference, PointResult, SweepPoint,
+        };
+        let point = SweepPoint {
+            side: 32,
+            layers: 3,
+            rule: crate::lattice::NeighbourRule::Face,
+        };
+        let lattice = point.lattice().unwrap();
+        let column = ColumnModel::for_lattice(&lattice);
+        let mut k_sorted: Vec<u32> =
+            crate::rng::run_samples(0, 2000, |s| column_breakdown(&lattice, 7, s))
+                .expect("fits u32");
+        k_sorted.sort_unstable();
+        let r = PointResult {
+            point,
+            samples: 2000,
+            column,
+            k_min: k_sorted[0],
+            k_max: k_sorted[k_sorted.len() - 1],
+            k_mean: 0.0,
+            fit: None,
+            eta_area_scaled: None,
+            pathwise_bound: true,
+            dominance_excess: 0.0,
+            column_distance: 0.0,
+            column_quantiles: [
+                column.quantile(0.1).unwrap(),
+                column.quantile(1.0 - (-1.0_f64).exp()).unwrap(),
+                column.quantile(0.9).unwrap(),
+            ],
+            k_sorted,
+        };
+        for row in weibit_rows(&r).unwrap() {
+            for reference in ColumnReference::ALL {
+                assert_eq!(row.agrees(reference), Some(true), "{reference:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn sune_csv_rows_have_the_header_width() {
+        use super::{
+            slope_rows, weibit_rows, SweepPoint, SUNE_SLOPE_CSV_HEADER, SUNE_WEIBIT_CSV_HEADER,
+        };
+        use crate::lattice::NeighbourRule;
+        let r = super::evaluate(
+            SweepPoint {
+                side: 4,
+                layers: 2,
+                rule: NeighbourRule::Face,
+            },
+            super::SWEEP_SEED,
+            100,
+        )
+        .unwrap();
+        let mut s = Vec::new();
+        super::write_sune_slope_csv(&slope_rows(&r), &mut s).unwrap();
+        let lines: Vec<&str> = std::str::from_utf8(&s).unwrap().lines().collect();
+        assert_eq!(lines.len(), 3);
+        for l in lines {
+            assert_eq!(
+                l.split(',').count(),
+                SUNE_SLOPE_CSV_HEADER.split(',').count()
+            );
+        }
+        let mut w = Vec::new();
+        super::write_sune_weibit_csv(&weibit_rows(&r).unwrap(), &mut w).unwrap();
+        let lines: Vec<&str> = std::str::from_utf8(&w).unwrap().lines().collect();
+        assert_eq!(lines.len(), 4);
+        for l in lines {
+            assert_eq!(
+                l.split(',').count(),
+                SUNE_WEIBIT_CSV_HEADER.split(',').count()
+            );
+        }
     }
 }

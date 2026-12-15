@@ -174,14 +174,14 @@ tracker wins.
 
 ## Status at a glance
 
-Audited against main on 2026-11-08, after the first M6–M11 slices; the M6, M7 and M10 rows were corrected on 2026-11-14 (Python sweep binding landed, #196 run and reported, #317 ruled, clause (d) named), and the M10 row again on 2026-12-05 (clause (d) holds, #551; #317 closed by the operator's ruling). "Partly" means the code is in place
+Audited against main on 2026-11-08, after the first M6–M11 slices; the M6, M7 and M10 rows were corrected on 2026-11-14 (Python sweep binding landed, #196 run and reported, #317 ruled, clause (d) named), and the M10 row again on 2026-12-05 (clause (d) holds, #551; #317 closed by the operator's ruling), and the M1 row on 2026-12-15 (the Suñé 2001 comparison is run, #768). "Partly" means the code is in place
 and a named clause of the done-when is still open; the status line under
 each milestone says which.
 
 | Milestone | Status | What is open |
 |-----------|--------|--------------|
 | M0 Foundations | **done** | — |
-| M1 Percolation core | partly | Suñé 2001 is [read] (#702), but the named comparison against its Eq. (5) at `a0 = 2.34 nm`, `t_int = 1.23 nm` has not been run, so it cannot be claimed; a starting defect population is in (#398, time-change and next-reaction paths only) |
+| M1 Percolation core | partly | The Suñé 2001 comparison is run (#768, [`validation/percolation.md`](validation/percolation.md) § 11): at the largest sweep area the simulated β against `t_ox/a0` matches its Eq. (9) within statistical error at `n` = 2 under every neighbour rule and at `n` = 3–4 under the diagonal rules, and its Eq. (5) Weibit under Face at `n` = 2; beyond that lateral paths and finite area carry the slope away from Eq. (9), and the magnitude at device area is open; a starting defect population is in (#398, time-change and next-reaction paths only) |
 | M2 Kinetics and TDDB | partly | 1/E law has a sourced field coefficient for `Q_BD` only (Chen 1986, [read]) and no `t_BD` `G`: Chen, Holland and Hu 1985 ([read], #702) gives one slope, for a 7.9 nm oxide, with no prefactor, Fowler–Nordheim `B` or temperature term; `λ_ref` is assumed for every law (calibration is M11); the √E and impact-damage laws are in and reproduce their papers (#372, [read]) but are not yet in the comparison report |
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (waits on geode-fem) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
@@ -262,10 +262,21 @@ device distribution and its Weibit and Eq. (9), `β = α t_ox/a0`. It fits
 that model to the measured Weibull slopes of Wu, Stathis and Han 2000 with
 `a0 = 2.34 nm` at `α = 1` (`1.17 nm` at `α = 0.5`) and an interfacial
 thickness `t_int = 1.23 nm` (Fig. 2, p. 297), and states that oxides of about
-one defect in thickness "remain an open problem" (p. 298). The comparison the
-done-when names, simulated β against `t_ox/a0` and against Suñé's Eq. (5)
-at those two parameters, has not been run, so agreement with it still cannot
-be claimed.
+one defect in thickness "remain an open problem" (p. 298). The comparison
+the done-when names, simulated β against `t_ox/a0` and against Suñé's
+Eqs. (3)–(5) and Eq. (9) at those two parameter sets, is run (#768,
+`docs/validation/percolation.md`, section 11), with the sweep lattice as the
+paper's lattice (`t_ox = n a0`, `A = M a0²`) and the slope on its charge
+axis (`α β_N` against `α n`). Eq. (9) is reproduced within statistical error
+at `n` = 2 under every neighbour rule and at `n` = 3–4 under the diagonal
+rules at the largest sweep area (`M` = 4096), and the Eq. (5) Weibit under
+Face at `n` = 2 only. For thicker lattices the simulated slope rises above
+Eq. (9) under Face and falls below it under the diagonal rules, where the
+paper's straight-path and small-`F` approximations fail at that area; the
+paper's Poisson approximation and the sweep's fixed defect count shift the
+Weibit by less than the threshold beyond the smallest sweep area. Whether the agreement extends to device
+area is the open item above. The first clause of the done-when therefore
+holds in the dilute limit of the sweep only, and M1 is not marked done.
 
 ## M2 — Defect-generation kinetics and TDDB
 

@@ -8,12 +8,13 @@
 //!   --out DIR        output directory (default docs/validation)
 //! ```
 //!
-//! Writes `percolation_sweep.csv` (the sweep against the column model) and
-//! `percolation_a0.csv` (the measured comparison) into the output directory.
-//! The measured slopes are read from the `β(t_ox)` rows of
-//! `docs/data-provenance.md`. With the defaults the output reproduces the
-//! committed files byte for byte on any thread count. A thin driver: all
-//! computation is in `frenkel::validation`.
+//! Writes `percolation_sweep.csv` (the sweep against the column model),
+//! `percolation_a0.csv` (the measured comparison), `percolation_sune_slope.csv`
+//! and `percolation_sune_weibit.csv` (the comparison with Suñé 2001, issue
+//! #768) into the output directory. The measured slopes are read from the
+//! `β(t_ox)` rows of `docs/data-provenance.md`. With the defaults the output
+//! reproduces the committed files byte for byte on any thread count. A thin
+//! driver: all computation is in `frenkel::validation`.
 
 use std::fs::{self, File};
 use std::io::BufWriter;
@@ -22,8 +23,9 @@ use std::time::Instant;
 
 use frenkel::testing::on_threads;
 use frenkel::validation::{
-    a0_table, grid, model_lines, parse_measured, sweep, write_a0_csv, write_sweep_csv,
-    SWEEP_LAYERS, SWEEP_SAMPLES, SWEEP_SEED, SWEEP_SIDES,
+    a0_table, grid, model_lines, parse_measured, slope_rows, sweep, weibit_rows, write_a0_csv,
+    write_sune_slope_csv, write_sune_weibit_csv, write_sweep_csv, SWEEP_LAYERS, SWEEP_SAMPLES,
+    SWEEP_SEED, SWEEP_SIDES,
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -74,6 +76,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     write_a0_csv(
         &rows,
         BufWriter::new(File::create(out.join("percolation_a0.csv"))?),
+    )?;
+
+    let slope: Vec<_> = results.iter().flat_map(slope_rows).collect();
+    write_sune_slope_csv(
+        &slope,
+        BufWriter::new(File::create(out.join("percolation_sune_slope.csv"))?),
+    )?;
+    let mut weibit = Vec::new();
+    for r in &results {
+        weibit.extend(weibit_rows(r)?);
+    }
+    write_sune_weibit_csv(
+        &weibit,
+        BufWriter::new(File::create(out.join("percolation_sune_weibit.csv"))?),
     )?;
     eprintln!("wrote {}", out.display());
     Ok(())
