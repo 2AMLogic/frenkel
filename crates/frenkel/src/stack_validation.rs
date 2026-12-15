@@ -115,7 +115,7 @@ pub const DETERMINISM_SEEDS: [u64; 3] = [0, 1, u64::MAX];
 /// Edge of a cell, in m (`docs/data-provenance.md`, "`stack` test inputs").
 const CELL: f64 = 1.0e-9;
 
-/// Why a check could not be evaluated (a library call failed).
+/// Why a check could not be evaluated (a library call failed or its output was invalid).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackCheckError(pub String);
 
@@ -550,7 +550,7 @@ pub struct CoaxialElectrostaticsResult {
 ///
 /// # Errors
 ///
-/// [`StackCheckError`] if a library call fails.
+/// [`StackCheckError`] if a solve fails or a measurement is missing or invalid.
 pub fn coaxial_electrostatics_result() -> Result<CoaxialElectrostaticsResult, StackCheckError> {
     let fe = |what: &'static str| move |e: fields::FieldError| err(what, e);
     let r_param = |r: f64| Parameter::assumed(r, unit::LENGTH);
@@ -559,13 +559,7 @@ pub fn coaxial_electrostatics_result() -> Result<CoaxialElectrostaticsResult, St
     let sol = fields::solve_coaxial_stack_uncharged(layers, r_param(COAXIAL_R_INNER), v)
         .map_err(fe("coaxial solve"))?;
 
-    let displacement_jump = sol
-        .interface_field
-        .iter()
-        .zip(layers.windows(2))
-        .zip(sol.shell_radii.iter().skip(1))
-        .map(|((f, w), &r)| rel_err(r * w[0].eps_r * f.below, r * w[1].eps_r * f.above))
-        .fold(0.0, f64::max);
+    let displacement_jump = coaxial_displacement_jump(&sol)?;
 
     // The independent closed form from the radii r_0, r_1, ..., r_n.
     let (mut radii, mut r) = (vec![COAXIAL_R_INNER], COAXIAL_R_INNER);
@@ -583,15 +577,17 @@ pub fn coaxial_electrostatics_result() -> Result<CoaxialElectrostaticsResult, St
 
     let planar = fields::solve_stack_uncharged(layers, v).map_err(fe("planar solve"))?;
     let d: f64 = layers.iter().map(|l| l.thickness).sum();
-    let mut planar_error_per_order = 0.0_f64;
-    for &ratio in &COAXIAL_PLANAR_RADII {
-        let r_inner = ratio * d;
-        let far = fields::solve_coaxial_stack_uncharged(layers, r_param(r_inner), v)
-            .map_err(fe("coaxial planar-limit solve"))?;
-        let c_area = far.capacitance_per_length / (TAU * r_inner);
-        planar_error_per_order =
-            planar_error_per_order.max(rel_err(c_area, planar.capacitance_per_area) * ratio);
-    }
+    let capacitances_per_area = COAXIAL_PLANAR_RADII
+        .iter()
+        .map(|&ratio| {
+            let r_inner = ratio * d;
+            fields::solve_coaxial_stack_uncharged(layers, r_param(r_inner), v)
+                .map(|far| far.capacitance_per_length / (TAU * r_inner))
+                .map_err(fe("coaxial planar-limit solve"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let planar_error_per_order =
+        coaxial_planar_limit_error(planar.capacitance_per_area, &capacitances_per_area)?;
 
     Ok(CoaxialElectrostaticsResult {
         displacement_jump,
@@ -599,6 +595,65 @@ pub fn coaxial_electrostatics_result() -> Result<CoaxialElectrostaticsResult, St
         capacitance_error,
         planar_error_per_order,
     })
+}
+
+fn coaxial_displacement_jump(sol: &fields::CoaxialStackSolution) -> Result<f64, StackCheckError> {
+    let layers = &COAXIAL_STACK;
+    let interfaces = layers.len() - 1;
+    let radii = layers.len() + 1;
+    if sol.interface_field.len() != interfaces || sol.shell_radii.len() != radii {
+        return Err(StackCheckError(format!(
+            "coaxial displacement: expected {interfaces} interface fields and {radii} shell radii, got {} and {}",
+            sol.interface_field.len(),
+            sol.shell_radii.len(),
+        )));
+    }
+
+    let mut largest = 0.0_f64;
+    for (i, (field, pair)) in sol
+        .interface_field
+        .iter()
+        .zip(layers.windows(2))
+        .enumerate()
+    {
+        let r = sol.shell_radii[i + 1];
+        let below = r * pair[0].eps_r * field.below;
+        let above = r * pair[1].eps_r * field.above;
+        let error = rel_err(below, above);
+        if !(below.is_finite() && above.is_finite() && error.is_finite()) {
+            return Err(StackCheckError(format!(
+                "coaxial displacement: non-finite value at interface {}",
+                i + 1,
+            )));
+        }
+        largest = largest.max(error);
+    }
+    Ok(largest)
+}
+
+fn coaxial_planar_limit_error(
+    planar_capacitance_per_area: f64,
+    capacitances_per_area: &[f64],
+) -> Result<f64, StackCheckError> {
+    let expected = COAXIAL_PLANAR_RADII.len();
+    if capacitances_per_area.len() != expected {
+        return Err(StackCheckError(format!(
+            "coaxial planar limit: expected {expected} capacitances, got {}",
+            capacitances_per_area.len(),
+        )));
+    }
+
+    let mut largest = 0.0_f64;
+    for (&c_area, ratio) in capacitances_per_area.iter().zip(COAXIAL_PLANAR_RADII) {
+        let error = rel_err(c_area, planar_capacitance_per_area) * ratio;
+        if !(c_area.is_finite() && planar_capacitance_per_area.is_finite() && error.is_finite()) {
+            return Err(StackCheckError(format!(
+                "coaxial planar limit: non-finite value at r_inner / d = {ratio}",
+            )));
+        }
+        largest = largest.max(error);
+    }
+    Ok(largest)
 }
 
 /// Cells through the shell of the radial Monte Carlo report fixture, each of
@@ -834,4 +889,49 @@ pub fn coaxial_current_result() -> Result<CoaxialCurrentResult, StackCheckError>
         near: ratio(COAXIAL_CURRENT_NEAR_RADIUS)?,
         far: ratio(COAXIAL_CURRENT_FAR_RADIUS)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coaxial_displacement_requires_every_interface_and_finite_values() {
+        let sol = fields::solve_coaxial_stack_uncharged(
+            &COAXIAL_STACK,
+            Parameter::assumed(COAXIAL_R_INNER, unit::LENGTH),
+            COAXIAL_VOLTAGE,
+        )
+        .unwrap();
+        assert!(coaxial_displacement_jump(&sol).unwrap() <= COAXIAL_REL_TOL);
+
+        let mut missing = sol.clone();
+        missing.interface_field.clear();
+        assert!(coaxial_displacement_jump(&missing).is_err());
+
+        let mut missing = sol.clone();
+        missing.shell_radii.pop();
+        assert!(coaxial_displacement_jump(&missing).is_err());
+
+        let mut invalid = sol;
+        invalid.interface_field[0].below = f64::NAN;
+        assert!(coaxial_displacement_jump(&invalid).is_err());
+
+        invalid.interface_field[0].below = f64::INFINITY;
+        invalid.interface_field[0].above = f64::INFINITY;
+        assert!(coaxial_displacement_jump(&invalid).is_err());
+    }
+
+    #[test]
+    fn coaxial_planar_limit_requires_every_radius_and_finite_errors() {
+        let values = [1.0; COAXIAL_PLANAR_RADII.len()];
+        assert_eq!(coaxial_planar_limit_error(1.0, &values).unwrap(), 0.0);
+        assert!(coaxial_planar_limit_error(1.0, &values[1..]).is_err());
+
+        let mut invalid = values;
+        invalid[0] = f64::NAN;
+        assert!(coaxial_planar_limit_error(1.0, &invalid).is_err());
+        invalid.fill(f64::NAN);
+        assert!(coaxial_planar_limit_error(1.0, &invalid).is_err());
+    }
 }

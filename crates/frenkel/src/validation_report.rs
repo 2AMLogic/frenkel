@@ -618,10 +618,10 @@ fn m5(out: &mut Vec<Check>) -> Result<(), ReportError> {
 /// [`stack::interlayer_result`], `stack::floating_plate_divider_error`,
 /// [`stack::determinism_differences`] and, on the coaxial cylindrical shells,
 /// [`stack::coaxial_median_result`], [`stack::coaxial_current_result`] and
-/// [`stack::coaxial_determinism_differences`]. Every input and reference is
-/// `assumed` (illustrative test inputs; the references are computed from
-/// derivations, not from data), and the clause (c) rows and the small-radius
-/// coaxial rows are direction only.
+/// [`stack::coaxial_determinism_differences`] when `parallel` is enabled.
+/// Every input and reference is `assumed` (illustrative test inputs; the
+/// references are computed from derivations, not from data), and the
+/// clause (c) rows and the small-radius coaxial rows are direction only.
 fn m8(out: &mut Vec<Check>) -> Result<(), ReportError> {
     let se = |what: &'static str| move |e: stack::StackCheckError| lib_err(what, e.0);
     let b = stack::bilayer_result().map_err(se("M8 bilayer"))?;
@@ -741,6 +741,7 @@ fn m8(out: &mut Vec<Check>) -> Result<(), ReportError> {
         rule: Rule::AtMost,
         provenance: COAXIAL_KEY,
     });
+    #[cfg(feature = "parallel")]
     out.push(Check {
         id: "m8.coaxial_thread_determinism",
         milestone: "M8",
@@ -1177,6 +1178,17 @@ mod tests {
             assert_eq!(check(Rule::AtMost, bad, 0.0, 1.0).verdict(), Verdict::Fail);
             assert_eq!(check(Rule::AtMost, 0.0, 0.0, bad).verdict(), Verdict::Fail);
         }
+    }
+
+    #[test]
+    fn coaxial_thread_determinism_requires_parallel_execution() {
+        let mut checks = Vec::new();
+        m8(&mut checks).unwrap();
+        let verdict = checks
+            .iter()
+            .find(|check| check.id == "m8.coaxial_thread_determinism")
+            .map(Check::verdict);
+        assert_eq!(verdict, cfg!(feature = "parallel").then_some(Verdict::Pass));
     }
 
     const MD: &str = "| Name | V | U | W | Source | Unc | Notes |\n\
