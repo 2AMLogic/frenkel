@@ -89,8 +89,10 @@
 //! With a conduction solve ([`Stack::with_conduction`]) the radial solution
 //! is the solve's: the conduction stack's shells at its effective bias, so
 //! the built-in field of unequal electrodes is in the local fields as it is
-//! in the layer fields. [`OneLattice`] reads the nominal drives, the shell
-//! means, and is not depth-resolved.
+//! in the layer fields. [`OneLattice`] ([`Stack::one_lattice`]) reads the
+//! sub-slab drives and the hazard weights too, one per cell layer of the
+//! shared lattice in layer order, so the percolation path crosses the
+//! shells at their local drives.
 
 use crate::fields::{self, CoaxialStackSolution, FieldError, Geometry, Layer};
 use crate::integrator::{
@@ -142,10 +144,11 @@ pub enum StackError {
         /// Layers in the stack.
         layers: usize,
     },
-    /// The number of per-depth drives is not the number of cell layers of
-    /// the shared lattice ([`OneLattice::new`]).
+    /// The number of per-depth drives ([`OneLattice::new`]) or of per-depth
+    /// hazard weights ([`OneLattice::with_depth_weights`]) is not the number
+    /// of cell layers of the shared lattice.
     DepthCount {
-        /// Drives given.
+        /// Drives or weights given.
         drives: usize,
         /// Cell layers of the lattice.
         depths: u32,
@@ -623,9 +626,17 @@ impl<'a> Stack<'a> {
     /// must then cross the whole stack, where [`run`] gives each layer its
     /// own lattice and takes the minimum. One rate law `law` serves every
     /// layer: the layers differ by their drives (design note
-    /// `docs/design/m8-stacks.md`, section 11). The drives are the layers'
-    /// nominal ones ([`Stack::drives`]): in a coaxial stack the shell means,
-    /// not the sub-slab drives of [`Stack::problems`].
+    /// `docs/design/m8-stacks.md`, section 11).
+    ///
+    /// Planar, the drives are the layers' nominal ones ([`Stack::drives`]),
+    /// uniform across each layer. In a coaxial stack ([`Self::with_geometry`])
+    /// cell layer `k` of a layer takes the drive of its sub-slab instead
+    /// ([`Self::cell_drives`], the module documentation, "Coaxial
+    /// cylindrical shells"): the local field, the drop across the sub-slab
+    /// and the layer's other entries, with the sub-slab's hazard weight
+    /// ([`Self::cell_weights`]) on every cell of the shared cell layer. The
+    /// maps are forwarded in layer order, which is the shared lattice's
+    /// cell order, and the run is on [`integrator::Path::PerCellHazards`].
     ///
     /// # Errors
     ///
@@ -638,22 +649,41 @@ impl<'a> Stack<'a> {
         let first = self.layers[0].lattice;
         let (nx, ny, _) = first.dims();
         let mut depth_drives = Vec::new();
+        let mut depth_weights = Vec::new();
         for (i, (l, d)) in self.layers.iter().zip(&self.drives).enumerate() {
             let (lx, ly, lz) = l.lattice.dims();
             if (lx, ly) != (nx, ny) || l.lattice.a0().value() != first.a0().value() {
                 return Err(StackError::LayersDiffer { layer: i });
             }
-            depth_drives.extend(std::iter::repeat_n(*d, lz as usize));
+            match self.cell_drives.get(i) {
+                None => depth_drives.extend(std::iter::repeat_n(*d, lz as usize)),
+                Some(cells) => {
+                    // The first cell of each cell layer in lattice order:
+                    // a sub-slab's cells share their drive and their weight.
+                    for k in 0..lz {
+                        let c =
+                            l.lattice.index(0, 0, k).expect("a cell layer of the layer") as usize;
+                        depth_drives.push(cells[c]);
+                        depth_weights.push(self.cell_weights[i][c]);
+                    }
+                }
+            }
         }
         let depths = u32::try_from(depth_drives.len()).expect("depth cells fit u32");
         let lattice =
             Lattice::from_cells(nx, ny, depths, first.a0()).expect("a sum of valid layers");
-        OneLattice::new(lattice, self.rule, law, &depth_drives, self.end_time)
+        let one = OneLattice::new(lattice, self.rule, law, &depth_drives, self.end_time)?;
+        if depth_weights.is_empty() {
+            return Ok(one);
+        }
+        one.with_depth_weights(&depth_weights)
     }
 }
 
 /// A film or stack on **one** lattice, the cells of cell layer `k` driven by
-/// `depth_drives[k]` (layer 0 next to the electrode at the applied voltage).
+/// `depth_drives[k]` (layer 0 next to the electrode at the applied voltage)
+/// and, after [`OneLattice::with_depth_weights`], generating at a rate
+/// `depth_weights[k]` times the rate at that drive.
 ///
 /// Where [`Stack`] gives every layer its own lattice and takes the minimum
 /// over layers, one lattice makes the breakdown path cross the whole film:
@@ -668,6 +698,12 @@ pub struct OneLattice<'a> {
     law: &'a dyn GenerationRate,
     depth_drives: Vec<Drive>,
     cell_drives: Vec<Drive>,
+    /// One weight per cell layer ([`OneLattice::with_depth_weights`]);
+    /// `None` without a map.
+    depth_weights: Option<Vec<f64>>,
+    /// The same over every cell in lattice order
+    /// ([`Problem::with_cell_weights`]); `None` without a map.
+    cell_weights: Option<Vec<f64>>,
     stress: ConstantUntil,
 }
 
@@ -707,8 +743,43 @@ impl<'a> OneLattice<'a> {
             law,
             depth_drives: depth_drives.to_vec(),
             cell_drives,
+            depth_weights: None,
+            cell_weights: None,
             stress: ConstantStress(depth_drives[0]).until(end_time),
         })
+    }
+
+    /// The same setup with a hazard weight per cell layer
+    /// ([`Problem::with_cell_weights`]): a cell of cell layer `k` generates
+    /// at `depth_weights[k]` times the rate at its drive, the cell's own or
+    /// the stress's. `depth_weights` has one weight per cell layer, in the
+    /// order of `depth_drives`, and is expanded over the lateral plane once,
+    /// here: the integrator reads one weight per lattice cell. A map that is
+    /// all `1` is no map. [`Stack::one_lattice`] sets the shell-volume
+    /// weights of a coaxial stack.
+    ///
+    /// # Errors
+    ///
+    /// [`StackError::DepthCount`] if `depth_weights` is not as long as the
+    /// lattice has cell layers. A weight that is not finite and positive is
+    /// refused by [`Self::problem`], as [`Problem::with_cell_weights`] refuses it.
+    pub fn with_depth_weights(mut self, depth_weights: &[f64]) -> Result<Self, StackError> {
+        let (nx, ny, nz) = self.lattice.dims();
+        if depth_weights.len() != nz as usize {
+            return Err(StackError::DepthCount {
+                drives: depth_weights.len(),
+                depths: nz,
+            });
+        }
+        let plane = (nx * ny) as usize;
+        self.cell_weights = Some(
+            depth_weights
+                .iter()
+                .flat_map(|&w| std::iter::repeat_n(w, plane))
+                .collect(),
+        );
+        self.depth_weights = Some(depth_weights.to_vec());
+        Ok(self)
     }
 
     /// The lattice.
@@ -723,14 +794,35 @@ impl<'a> OneLattice<'a> {
         &self.depth_drives
     }
 
-    /// The integrator [`Problem`], borrowing this setup.
+    /// The hazard weight of each cell layer ([`Self::with_depth_weights`]);
+    /// `None` without a map.
+    #[must_use]
+    pub fn depth_weights(&self) -> Option<&[f64]> {
+        self.depth_weights.as_deref()
+    }
+
+    /// The hazard weight of every lattice cell in lattice order, each cell
+    /// layer's over its whole plane; `None` without a map.
+    #[must_use]
+    pub fn cell_weights(&self) -> Option<&[f64]> {
+        self.cell_weights.as_deref()
+    }
+
+    /// The integrator [`Problem`], borrowing this setup: the cells read
+    /// their drives ([`Problem::with_cell_drives`]) and, with a map, their
+    /// weights ([`Problem::with_cell_weights`]).
     ///
     /// # Errors
     ///
     /// [`StackError::Integrator`] (layer 0) if the problem is refused.
     pub fn problem(&self) -> Result<Problem<'_>, StackError> {
-        Problem::new(self.lattice, self.rule, self.law, &self.stress)
-            .and_then(|p| p.with_cell_drives(&self.cell_drives))
+        let problem = Problem::new(self.lattice, self.rule, self.law, &self.stress)
+            .and_then(|p| p.with_cell_drives(&self.cell_drives));
+        let Some(weights) = &self.cell_weights else {
+            return problem.map_err(|error| StackError::Integrator { layer: 0, error });
+        };
+        problem
+            .and_then(|p| p.with_cell_weights(weights))
             .map_err(|error| StackError::Integrator { layer: 0, error })
     }
 }
@@ -1197,6 +1289,7 @@ pub fn failure_fractions(samples: &[StackPopulationSample], times: &[f64]) -> Fa
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::parameter::Parameter;
     use crate::population::{Population, PopulationSpec};
     use crate::stack_validation::{lattice, power_law};
     use crate::testing::assert_identical_across_threads;
@@ -1608,13 +1701,25 @@ mod tests {
         )
         .unwrap();
         let one = st.one_lattice(&law).unwrap();
-        crate::testing::assert_identical_across_threads(&[1, 2], || {
-            run_one_lattice(&one, 9, 0, 24)
+        let runs = |one: &OneLattice<'_>| {
+            run_one_lattice(one, 9, 0, 24)
                 .unwrap()
                 .iter()
                 .map(|s| (s.result.t_bd.map(f64::to_bits), s.path_depths.clone()))
                 .collect::<Vec<_>>()
-        });
+        };
+        // The planar stack, bit for bit on 1, 2 and 8 threads.
+        let planar = crate::testing::assert_identical_across_threads(&[1, 2, 8], || runs(&one));
+        assert!(planar.iter().all(|s| s.0.is_some()));
+        // The same stack on a curved shell, with its weight map.
+        let curved = st
+            .with_geometry(coaxial(6.0e-9))
+            .unwrap()
+            .one_lattice(&law)
+            .unwrap();
+        assert!(curved.depth_weights().is_some());
+        let bent = crate::testing::assert_identical_across_threads(&[1, 2, 8], || runs(&curved));
+        assert!(bent.iter().all(|s| s.0.is_some()));
     }
 
     #[test]
@@ -1634,6 +1739,11 @@ mod tests {
             st.one_lattice(&law),
             Err(StackError::LayersDiffer { layer: 1 })
         ));
+        // Coaxial too, before any sub-slab is read.
+        assert!(matches!(
+            st.with_geometry(coaxial(6.0e-9)).unwrap().one_lattice(&law),
+            Err(StackError::LayersDiffer { layer: 1 })
+        ));
         assert!(matches!(
             OneLattice::new(
                 lattice(6, 3),
@@ -1647,6 +1757,357 @@ mod tests {
                 depths: 3
             })
         ));
+    }
+
+    // --- coaxial stacks on one lattice (#775) ---
+
+    fn coaxial(r_inner: f64) -> Geometry {
+        Geometry::coaxial_cylindrical(Parameter::assumed(r_inner, "m"))
+    }
+
+    /// From the closed forms of the radial solve (design note section 14):
+    /// per layer, per cell layer, the field at the mid-radius, the drop
+    /// across the sub-slab and its volume ratio to a planar slab.
+    fn sub_slabs(layers: &[StackLayer], r_inner: f64, v: f64) -> Vec<Vec<(f64, f64, f64)>> {
+        let mut r = r_inner;
+        let mut s = 0.0;
+        for l in layers {
+            let t = l.lattice.thickness().value();
+            s += (t / r).ln_1p() / l.eps_r;
+            r += t;
+        }
+        let a0 = layers[0].lattice.a0().value();
+        let mut depth = 0.0;
+        layers
+            .iter()
+            .map(|l| {
+                let (_, _, nz) = l.lattice.dims();
+                let out = (0..nz)
+                    .map(|k| {
+                        let lo = depth + f64::from(k) * a0;
+                        let hi = if k + 1 == nz {
+                            depth + l.lattice.thickness().value()
+                        } else {
+                            lo + a0
+                        };
+                        let (r_lo, r_hi) = (r_inner + lo, r_inner + hi);
+                        (
+                            v / (l.eps_r * 0.5 * (r_lo + r_hi) * s),
+                            v * ((r_hi - r_lo) / r_lo).ln_1p() / l.eps_r / s,
+                            (r_lo + r_hi) / (2.0 * r_inner),
+                        )
+                    })
+                    .collect();
+                depth += l.lattice.thickness().value();
+                out
+            })
+            .collect()
+    }
+
+    fn median(times: &[Option<f64>]) -> f64 {
+        let mut t: Vec<f64> = times.iter().map(|x| x.expect("breaks down")).collect();
+        t.sort_by(f64::total_cmp);
+        t[t.len() / 2]
+    }
+
+    fn mean(times: &[Option<f64>]) -> f64 {
+        times.iter().map(|x| x.expect("breaks down")).sum::<f64>() / times.len() as f64
+    }
+
+    /// One 4 nm shell of four 1 nm cell layers on a `6 x 6` plane at 5 V,
+    /// permittivity 4: the field-sensitive fixture of the one-lattice runs
+    /// on a curved shell.
+    fn film<'a>(law: &'a dyn GenerationRate, end_time: f64) -> Stack<'a> {
+        Stack::new(
+            &[layer(6, 4, 4.0)],
+            NeighbourRule::default(),
+            &[law],
+            5.0,
+            300.0,
+            end_time,
+        )
+        .unwrap()
+    }
+
+    /// The `t_BD` of samples `0 .. count` of a one-lattice run.
+    fn times(one: &OneLattice<'_>, seed: u64, count: u64) -> Vec<Option<f64>> {
+        run_one_lattice(one, seed, 0, count)
+            .unwrap()
+            .iter()
+            .map(|s| s.result.t_bd)
+            .collect()
+    }
+
+    #[test]
+    fn one_lattice_of_a_coaxial_stack_takes_the_sub_slab_drives_and_weights_in_layer_order() {
+        // Two shells of 3 and 2 cells around 10 nm on a 3 x 3 plane, with
+        // injection entries: the shared lattice has five cell layers in
+        // layer order, every cell of a cell layer with its sub-slab's
+        // complete drive and hazard weight.
+        let law = power_law();
+        let (v, r_inner) = (5.0, 10.0e-9);
+        let energies = [3.0e-19, 4.0e-19];
+        let layers = [layer(3, 3, 4.0), layer(3, 2, 8.0)];
+        let laws: [&dyn GenerationRate; 2] = [&law, &law];
+        let st = Stack::new(
+            &layers,
+            NeighbourRule::default(),
+            &laws,
+            v,
+            300.0,
+            f64::INFINITY,
+        )
+        .unwrap()
+        .with_geometry(coaxial(r_inner))
+        .unwrap()
+        .with_injection(1.0e18, &energies)
+        .unwrap();
+        let one = st.one_lattice(&law).unwrap();
+        let (nx, ny, nz) = one.lattice().dims();
+        assert_eq!((nx, ny, nz), (3, 3, 5));
+        assert_eq!(one.lattice().a0(), layers[0].lattice.a0());
+        assert_eq!(one.depth_drives().len(), nz as usize);
+        let weights = one.depth_weights().expect("a coaxial stack has weights");
+        let cells = one.cell_weights().expect("a coaxial stack has weights");
+        assert_eq!(weights.len(), nz as usize);
+        assert_eq!(cells.len(), (nx * ny * nz) as usize);
+        let want = sub_slabs(&layers, r_inner, v);
+        let mut first = 0;
+        let mut representative = 0.0;
+        let mut want_representative = 0.0;
+        for (i, (l, slabs)) in layers.iter().zip(&want).enumerate() {
+            for (k, &(field, drop, weight)) in slabs.iter().enumerate() {
+                let z = first + k;
+                let d = one.depth_drives()[z];
+                assert!(
+                    (d.field.unwrap() - field).abs() <= 1e-12 * field,
+                    "layer {i}, cell layer {k}: {d:?} vs {field:e}"
+                );
+                assert!(
+                    (d.voltage.unwrap() - drop).abs() <= 1e-12 * drop,
+                    "layer {i}, cell layer {k}: {d:?} vs {drop:e}"
+                );
+                assert!(
+                    (weights[z] - weight).abs() <= 1e-14 * weight,
+                    "layer {i}, cell layer {k}: {} vs {weight:e}",
+                    weights[z]
+                );
+                // The layer's other entries come along.
+                assert_eq!(d.temperature, 300.0);
+                assert_eq!(d.injected_flux, Some(1.0e18));
+                assert_eq!(d.carrier_energy, Some(energies[i]));
+                // Forwarded from the stack's own maps, the first cell of the
+                // cell layer in lattice order.
+                let c = l.lattice.index(0, 0, k as u32).unwrap() as usize;
+                assert_eq!(d, st.cell_drives()[i][c]);
+                assert_eq!(weights[z], st.cell_weights()[i][c]);
+                // Expanded over the whole plane of the shared cell layer.
+                for y in 0..ny {
+                    for x in 0..nx {
+                        let c = one.lattice().index(x, y, z as u32).unwrap() as usize;
+                        assert_eq!(cells[c], weights[z]);
+                    }
+                }
+                let c = one.lattice().index(0, 0, z as u32).unwrap() as usize;
+                representative += cells[c];
+                want_representative += weight;
+            }
+            // Within a shell at fixed permittivity the field falls as 1 / r
+            // and the weight grows with the depth.
+            for p in slabs.windows(2) {
+                assert!(p[0].0 > p[1].0 && p[0].2 < p[1].2, "{p:?}");
+            }
+            first += slabs.len();
+        }
+        // Across the permittivity interface each shell reads its own
+        // permittivity: the field ratio is the inverse ratio of eps_r times
+        // the mid-radius ratio, and the drops sum to the voltage.
+        let (e_last, _, w_last) = want[0][2];
+        let (e_next, _, w_next) = want[1][0];
+        let (depth_last, depth_next) = (2.5e-9, 3.5e-9);
+        let ratio = e_last / e_next;
+        assert!(
+            (ratio
+                - (layers[1].eps_r / layers[0].eps_r)
+                    * ((r_inner + depth_next) / (r_inner + depth_last)))
+                .abs()
+                <= 1e-12 * ratio
+        );
+        assert!(w_last < w_next);
+        let drops: Vec<f64> = want
+            .iter()
+            .map(|slabs| slabs.iter().map(|s| s.1).sum())
+            .collect();
+        assert!((drops[0] + drops[1] - v).abs() <= 1e-9);
+        // The sum across one representative cell per depth plane is the sum
+        // of the sub-slab weights, and the whole map is that times the plane.
+        assert!(
+            (representative - want_representative).abs() <= 1e-14 * want_representative,
+            "{representative:e} vs {want_representative:e}"
+        );
+        let total: f64 = cells.iter().sum();
+        assert!(
+            (total - f64::from(nx * ny) * want_representative).abs() <= 1e-12 * total,
+            "{total:e}"
+        );
+        // The integrator reads the weights: the per-cell hazards path.
+        let problem = one.problem().unwrap();
+        assert_eq!(problem.path(), integrator::Path::PerCellHazards);
+        assert!(format!("{problem:?}").contains("CellWeights"));
+    }
+
+    #[test]
+    fn a_curved_film_on_one_lattice_is_the_independent_layer_bit_for_bit() {
+        // The shell around 2 nm, the same law, stress duration, seed and
+        // sample indices: a single layer runs under the run seed itself
+        // ([`layer_seed`]) and reads the same sub-slab drives and weights,
+        // so the shared lattice and the independent layer are the same
+        // problem. The end time censors part of the samples, identically.
+        let law = power_law();
+        let st = film(&law, 0.1).with_geometry(coaxial(2.0e-9)).unwrap();
+        let one = st.one_lattice(&law).unwrap();
+        assert_eq!(
+            one.problem().unwrap().path(),
+            integrator::Path::PerCellHazards
+        );
+        let got = run_one_lattice(&one, 11, 0, 256).unwrap();
+        let want = run(&st, 11, 0, 256).unwrap();
+        assert!(got.iter().any(|g| g.result.t_bd.is_some()));
+        assert!(got.iter().any(|g| g.result.t_bd.is_none()));
+        for (g, w) in got.iter().zip(&want) {
+            assert_eq!(g.result, w.layer_results[0]);
+            assert_eq!(g.result.t_bd.map(f64::to_bits), w.t_bd.map(f64::to_bits));
+            // A spanning cluster touches every cell layer.
+            assert_eq!(
+                g.path_depths.as_ref().map(Vec::len),
+                g.result.t_bd.map(|_| 4)
+            );
+        }
+    }
+
+    #[test]
+    fn close_curvature_lowers_the_shared_lattice_median_below_the_planar_film() {
+        // The same fixture without an end time, against the planar film of
+        // equal thickness: the inner cell layers generate faster than under
+        // the planar field and stand for more volume, and that outweighs
+        // the slower outer cell layers, so the failure times come down.
+        let law = power_law();
+        let planar = film(&law, f64::INFINITY);
+        let curved = film(&law, f64::INFINITY)
+            .with_geometry(coaxial(2.0e-9))
+            .unwrap();
+        let flat = times(&planar.one_lattice(&law).unwrap(), 11, 512);
+        let bent = times(&curved.one_lattice(&law).unwrap(), 11, 512);
+        assert!(flat.iter().all(Option::is_some) && bent.iter().all(Option::is_some));
+        let (t_flat, t_bent) = (median(&flat), median(&bent));
+        assert!(
+            t_bent < 0.95 * t_flat,
+            "curved {t_bent:e} vs planar {t_flat:e}"
+        );
+        assert!(mean(&bent) < 0.95 * mean(&flat));
+    }
+
+    #[test]
+    fn at_a_metre_radius_the_curved_film_on_one_lattice_is_the_planar_film() {
+        // r_inner = 1 m around 4 nm of layers, d / r_inner = 4e-9: the
+        // weights are 1 to that order, the drives the planar ones, and the
+        // failure statistics of the two shared-lattice runs agree to an
+        // explicit 1e-7. The samples are not bit-identical: the runs are on
+        // two paths, with drives that differ in the last digits.
+        let law = power_law();
+        let planar = film(&law, f64::INFINITY);
+        let curved = film(&law, f64::INFINITY)
+            .with_geometry(coaxial(1.0))
+            .unwrap();
+        let (d, a0) = (
+            planar.layers()[0].lattice.thickness().value(),
+            planar.layers()[0].lattice.a0().value(),
+        );
+        let x = d / 1.0;
+        let e = planar.drives()[0].field.unwrap();
+        let one = curved.one_lattice(&law).unwrap();
+        for (w, drive) in one.depth_weights().unwrap().iter().zip(one.depth_drives()) {
+            assert!(*w >= 1.0 && *w - 1.0 <= x, "{w}");
+            assert!((drive.field.unwrap() / e - 1.0).abs() <= x);
+            // The sub-slab drop, the local field over one cell: the planar
+            // drive carries the whole layer drop (section 14).
+            assert!((drive.voltage.unwrap() / (e * a0) - 1.0).abs() <= x);
+        }
+        assert_eq!(
+            one.problem().unwrap().path(),
+            integrator::Path::PerCellHazards
+        );
+        let flat_one = planar.one_lattice(&law).unwrap();
+        assert_eq!(
+            flat_one.problem().unwrap().path(),
+            integrator::Path::TimeChange
+        );
+        assert_eq!(flat_one.depth_drives()[0].voltage, Some(e * d));
+        let flat = times(&flat_one, 11, 512);
+        let bent = times(&one, 11, 512);
+        assert!(flat.iter().all(Option::is_some) && bent.iter().all(Option::is_some));
+        for (what, a, b) in [
+            ("median", median(&bent), median(&flat)),
+            ("mean", mean(&bent), mean(&flat)),
+        ] {
+            assert!(
+                (a / b - 1.0).abs() <= 1.0e-7,
+                "{what}: curved {a:e} vs planar {b:e}"
+            );
+        }
+    }
+
+    #[test]
+    fn depth_weights_are_checked_and_ones_are_no_map() {
+        let law = power_law();
+        let rule = NeighbourRule::default();
+        let d = depth_drive(1.0e9);
+        let plain = || OneLattice::new(lattice(2, 3), rule, &law, &[d; 3], f64::INFINITY).unwrap();
+        assert!(plain().depth_weights().is_none() && plain().cell_weights().is_none());
+        assert_eq!(
+            plain().with_depth_weights(&[1.0, 2.0]).err(),
+            Some(StackError::DepthCount {
+                drives: 2,
+                depths: 3
+            })
+        );
+        // A map of ones is no map: the same path and the same run.
+        let ones = plain().with_depth_weights(&[1.0; 3]).unwrap();
+        assert_eq!(ones.cell_weights(), Some(&[1.0; 12][..]));
+        assert_eq!(
+            run_one_lattice(&plain(), 3, 0, 16).unwrap(),
+            run_one_lattice(&ones, 3, 0, 16).unwrap()
+        );
+        // A weight that is not finite and positive is refused by the
+        // problem, as the integrator refuses it.
+        let bad = plain().with_depth_weights(&[1.0, 0.0, 1.0]).unwrap();
+        assert_eq!(bad.depth_weights(), Some(&[1.0, 0.0, 1.0][..]));
+        assert!(matches!(
+            bad.problem(),
+            Err(StackError::Integrator {
+                layer: 0,
+                error: IntegratorError::BadCellWeight {
+                    cell: 4,
+                    value: 0.0
+                }
+            })
+        ));
+        // A uniform weight w runs the clock faster by w alone.
+        let w = 2.5;
+        let fast = plain().with_depth_weights(&[w; 3]).unwrap();
+        assert_eq!(
+            fast.problem().unwrap().path(),
+            integrator::Path::PerCellHazards
+        );
+        let a = run_one_lattice(&plain(), 3, 0, 16).unwrap();
+        let b = run_one_lattice(&fast, 3, 0, 16).unwrap();
+        for (x, y) in a.iter().zip(&b) {
+            assert_eq!(x.result.defects, y.result.defects);
+            assert!(
+                (y.result.t_bd.unwrap() * w - x.result.t_bd.unwrap()).abs()
+                    <= 1e-12 * x.result.t_bd.unwrap()
+            );
+        }
     }
 
     #[test]

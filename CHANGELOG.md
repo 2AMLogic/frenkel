@@ -83,6 +83,20 @@ All notable changes to this project are recorded here. The format follows
   and reports `geometry` and `r_inner` in its summary. Planar inputs and
   results are unchanged bit for bit; radial samples are bit-identical
   across 1, 2 and 8 threads.
+- Radial sub-slab drives and shell-volume weights on the shared lattice
+  (#775, M8). `Stack::one_lattice` forwards the coaxial sub-slab drives and
+  hazard weights of #754 to `OneLattice` in layer order, so a percolation
+  path that crosses the shell interfaces reads the local field, the
+  sub-slab drop and the layer's other entries at every cell layer, with the
+  sub-slab's weight on every cell of the plane. `OneLattice::with_depth_weights`
+  sets one weight per cell layer (expanded over the lateral plane once;
+  `depth_weights` and `cell_weights` read them back) and
+  `OneLattice::problem` hands the map to `Problem::with_cell_weights`.
+  `OneLattice::new`, the planar one-lattice run and the incompatible-layer
+  refusal are unchanged. A single curved shell is the independent
+  single-layer run bit for bit; at `r_inner = 1 m` the curved and planar
+  shared-lattice failure statistics agree to `4e-9`, and both runs are
+  bit-identical across 1, 2 and 8 threads.
 - One-way coupling of capacitive-discharge transient Joule power into the
   spatially resolved multi-material heat solver (#751, M5/M7):
   `thermal::field::ThermalTransient` maps channel powers or RK4 interval
