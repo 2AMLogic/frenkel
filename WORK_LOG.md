@@ -8,6 +8,10 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ## Entries
 
+### 2026-12-15
+
+- **Issue #750** (closed): M3/M8: 1-D coaxial cylindrical multilayer dielectric stack solver and radial field/tunnelling support
+
 ### 2026-12-14
 
 - **PR #764**: feat: drive coaxial stack breakdown from radial sub-slab hazards
