@@ -672,6 +672,24 @@ impl fmt::Display for OutOfRange {
     }
 }
 
+impl OutOfRange {
+    /// Appends to `kept` every warning of `found` whose
+    /// [`quantity`](Self::quantity) is not recorded yet, in the order found.
+    ///
+    /// The first warning of a quantity is the one kept, with its value and
+    /// bounds; a later warning of the same quantity is dropped, and a new
+    /// quantity appends after those already there. The order of `found` is
+    /// the caller's traversal, so the warning kept is the first one that
+    /// traversal meets.
+    pub fn keep_first<'a>(kept: &mut Vec<Self>, found: impl IntoIterator<Item = &'a Self>) {
+        for o in found {
+            if !kept.iter().any(|f| f.quantity == o.quantity) {
+                kept.push(*o);
+            }
+        }
+    }
+}
+
 /// A defect-generation rate law (note, section 4).
 ///
 /// Object-safe and `Send + Sync`, so the integrator can hold a
@@ -1400,6 +1418,59 @@ mod tests {
             v.check_thickness(1.0e-9).map(|o| o.quantity),
             Some(Quantity::OxideThickness)
         );
+    }
+
+    #[test]
+    fn keep_first_keeps_the_first_warning_of_each_quantity() {
+        /// A warning of `quantity` at `value`, outside `[min, max]`.
+        fn warning(
+            quantity: Quantity,
+            value: f64,
+            min: Option<f64>,
+            max: Option<f64>,
+        ) -> OutOfRange {
+            OutOfRange {
+                quantity,
+                value,
+                bounds: Bounds::new(min, max),
+            }
+        }
+        let first = vec![
+            warning(Quantity::Voltage, 6.5, Some(1.0), Some(6.0)),
+            warning(Quantity::Field, 3.0e9, Some(0.0), Some(2.0e9)),
+        ];
+        let mut kept: Vec<OutOfRange> = Vec::new();
+        OutOfRange::keep_first(&mut kept, &first);
+        assert_eq!(
+            kept,
+            [
+                warning(Quantity::Voltage, 6.5, Some(1.0), Some(6.0)),
+                warning(Quantity::Field, 3.0e9, Some(0.0), Some(2.0e9)),
+            ]
+        );
+
+        // Later findings, as an iterator over the samples of a run yields
+        // them: a quantity not recorded yet, between recorded quantities at
+        // other values and with other bounds.
+        let later = [
+            warning(Quantity::Field, 4.0e9, Some(0.0), Some(1.0e9)),
+            warning(Quantity::Temperature, 500.0, None, Some(450.0)),
+            warning(Quantity::Voltage, 7.0, Some(1.0), Some(6.0)),
+        ];
+        OutOfRange::keep_first(&mut kept, later.iter());
+        assert_eq!(
+            kept,
+            [
+                warning(Quantity::Voltage, 6.5, Some(1.0), Some(6.0)),
+                warning(Quantity::Field, 3.0e9, Some(0.0), Some(2.0e9)),
+                warning(Quantity::Temperature, 500.0, None, Some(450.0)),
+            ]
+        );
+
+        // Findings of recorded quantities only leave `kept` as it was.
+        let before = kept.clone();
+        OutOfRange::keep_first(&mut kept, &later);
+        assert_eq!(kept, before);
     }
 
     #[test]
