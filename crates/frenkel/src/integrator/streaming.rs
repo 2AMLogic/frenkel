@@ -106,7 +106,7 @@ impl QuantileRun {
             self.broken_down += 1;
         }
         self.time_calibrated &= r.time_calibrated;
-        self.keep_first(&r.out_of_range);
+        OutOfRange::keep_first(&mut self.out_of_range, &r.out_of_range);
         Ok(())
     }
 
@@ -120,18 +120,8 @@ impl QuantileRun {
         self.samples += later.samples;
         self.broken_down += later.broken_down;
         self.time_calibrated &= later.time_calibrated;
-        self.keep_first(&later.out_of_range);
+        OutOfRange::keep_first(&mut self.out_of_range, &later.out_of_range);
         Ok(())
-    }
-
-    /// Records each out-of-range quantity of `found` that is not recorded
-    /// yet; `found` is in the order its samples were found in.
-    fn keep_first(&mut self, found: &[OutOfRange]) {
-        for o in found {
-            if !self.out_of_range.iter().any(|f| f.quantity == o.quantity) {
-                self.out_of_range.push(*o);
-            }
-        }
     }
 }
 

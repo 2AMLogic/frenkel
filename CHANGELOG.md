@@ -212,6 +212,14 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- Rate-law validity warnings (#767): one shared `OutOfRange::keep_first`
+  replaces the compare-and-push loop that five collectors repeated: the
+  per-sample integrator report, the streaming quantile run, the CLI sample
+  table, the stack Monte Carlo summary and the stack conduction summary.
+  Each still keeps the first warning of every quantity, with its value and
+  bounds, and appends a new quantity in the order found; every report
+  field, its order and its formatting are unchanged, and no numeric result
+  can change.
 - Public release under MIT: `LICENSE`, the workspace `license` field in
   `Cargo.toml` (inherited by all three crates), and
   `crates/frenkel-py/pyproject.toml` are now `MIT`. `README.md`, `CLAUDE.md`

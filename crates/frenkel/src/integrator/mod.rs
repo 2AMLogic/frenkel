@@ -1022,11 +1022,7 @@ impl Report {
     }
 
     fn record(&mut self, drive: &Drive) {
-        for o in self.validity.check(drive) {
-            if !self.found.iter().any(|f| f.quantity == o.quantity) {
-                self.found.push(o);
-            }
-        }
+        OutOfRange::keep_first(&mut self.found, &self.validity.check(drive));
     }
 }
 
