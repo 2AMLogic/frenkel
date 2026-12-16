@@ -4,13 +4,18 @@ Status: decision note, issue #532. No code. It records frenkel's answer to each
 of the ten proposals a cross-engine survey made about frenkel, so that the
 survey's rows can be settled and so that `CLAUDE.md`'s rule — "a block is
 designed once; designing the same thing a second time takes a written
-decision" — has the written decision it asks for on each one.
+decision" — has the written decision it asks for on each one. Section 11 is a
+follow-up (issue #781): the answer to three revised proposals, on model and
+pair records, on the effective mass and on signed band offsets.
 
-Source marks follow `CONTRIBUTING.md`, "Citation marks". This note takes no
-number from any paper: every claim below rests either on a file in this tree,
-cited `file:line`, or on a decision already written in another note.
+Source marks follow `CONTRIBUTING.md`, "Citation marks". Sections 1 to 10 take
+no number from any paper: every claim in them rests either on a file in this
+tree, cited `file:line`, or on a decision already written in another note.
+Section 11 re-reads the two sources of the material entries and quotes what it
+read, naming the copy it read.
 
-Line numbers are as of this note's commit. The survey read frenkel at
+Line numbers are as of this note's commit, and section 11's are as of
+`origin/main` at `108346c`. The survey read frenkel at
 `621968223ae64e6fb0a262ab9316aae3204020db`.
 
 ## Naming
@@ -646,6 +651,310 @@ resolved inputs, seeds, output hashes); and excluding the NRT model damage
 estimate "because it is a model value, not a tally" is the same line
 `docs/data-provenance.md` draws when it refuses simulator output as a source.
 
+## 11. Follow-up (issue #781): records, masses, signed offsets
+
+Three revised proposals arrived after section 7. Each gets a disposition and
+its reason here: a record shape for material, model and pair values (11.1),
+the effective mass split into a density-of-states and a conductivity quantity
+(11.2), and the band offsets as signed differences over an ordered pair
+(11.3). Reader implementation, schema changes and catalog migrations are out
+of scope, and no Rust changes.
+
+**What was read, and from which copy.** RW15 and G12 carry **[read]** for the
+tree since #283 (`docs/roadmap.md`, "Starting reading list"). For this
+section each was re-read in the parts named, from the copy named.
+
+- RW15: sections 2.3, 4.1, 4.4, 5.1 and 6.6, Tables 1 and 3, Figs. 28 and
+  33, and references [9], [103], [105], [108] and [160]–[186] in the author's
+  manuscript. Its table and figure numbers match `materials.rs`. Publisher
+  pagination remains unchecked. [Cambridge manuscript](https://www.repository.cam.ac.uk/bitstreams/1108cccd-120f-49db-9629-a42a11aa25ec/download)
+- G12: sections 3 and 4 (pp. 533–535), the mass table (p. 534), the conclusion
+  and the references in the Russian original (Usp. Fiz. Nauk 182, 531
+  (2012)). The publisher's English translation (Phys.-Usp. 55, 498 (2012))
+  confirms the catalog's citations on pp. 500–501. [Russian original](https://ufn.ru/ufn12/ufn12_5/Russian/r125d.pdf#page=3) · [English translation](https://ufn.ru/ufn12/ufn12_5/ufn125d.pdf#page=3)
+- The primary sources behind G12's masses were not read. Only their titles
+  were checked, in Crossref records, so they stay **[unchecked]**.
+
+### 11.1 Model and pair records
+
+| Proposal | Disposition | In one line |
+|---|---|---|
+| A reported value or a model, per material or pair | agreed | Both, side by side. A model is a record of its own and never replaces the reported values it was fitted to. |
+| Versioned equation and its publication | agreed with condition | The identity is the publication and the equation's place in it. A version is welcome only if it resolves to that. |
+| Fitted set: publication and location | agreed | frenkel's fitted sets are already keyed that way; the location becomes a field instead of a doc comment. |
+| Convention on each independent variable | agreed | A bare number loses three conventions frenkel's own data carries: a field defined as `V / d`, a thickness that is an EOT, a stress polarity. |
+| Own unit per coefficient | agreed | Every coefficient already carries its own unit label. |
+| Own provenance row per coefficient, keyed by subject, form, fitted set and slot | agreed with correction | Each row carries the coefficient's publication and location. The subject must also admit a test structure. |
+| Several sets and no default | agreed | This is frenkel's first rule for material data. |
+| Ordered pair for an interface | agreed with condition | The signs are settled in 11.3. The phase of each member is part of the pair's identity. |
+| Host material plus dopant species | deferred | frenkel holds no dopant value and plans no dopant block, so there is nothing to test the shape against. |
+| Three condition states | agreed | It is the distinction section 7 asked for, and frenkel's entries show all three today, in prose. |
+| Source number in its normative unit | carried forward | Section 7's answer stands, and `kinetics` shows why. |
+
+**The versioned equation.** frenkel names an equation by its publication and
+its place in it, and prints it as the paper prints it beside the crate's own
+notation. `crates/frenkel/src/kinetics/sqrt_e.rs:23-68` reproduces Chen et
+al. (2006), p. 51, Eqs. (2) and (6c), and Suzumura et al. (2006), p. 487,
+Eqs. (3) and (6), then maps both onto `Ea(E)` and `TF(E, T)`. That is the
+identity a shared record should carry. The condition: a version number is a
+label on it, and it has to resolve to a page and an equation number, so that a
+re-reading of the paper moves the version and not the other way round.
+
+**Independent variables.** Three conventions from frenkel's own rows. The
+field axis of Chen et al. is the stress voltage over their 0.1 µm line
+spacing (`chen_2006::SPACING`, `sqrt_e.rs:151-156`), and `g_fit` carries the
+printed √V slope to √E at that spacing (`sqrt_e.rs:202-213`). The Nicollian
+thicknesses are EOTs (`docs/data-provenance.md`, the rows marked "thickness is
+EOT"). A stress has a polarity (`docs/validation/polarity-stack-data.md`). The
+convention on each variable belongs beside its unit in the record.
+
+**Coefficient provenance and identity.** Each coefficient has its own
+provenance row keyed by subject, form, fitted set and slot. The row carries
+the publication and exact location of the coefficient alongside its unit.
+For Chen et al., `EA_SLOPE` comes from Fig. 3 on p. 47, while the theoretical
+`BETA_S` comes from p. 48 (`sqrt_e.rs:171-191`). The fitted-set citation
+identifies the fit and the coefficient rows preserve where each value came
+from.
+
+frenkel's fitted sets are `chen_2006` and `suzumura_2006` (`sqrt_e.rs:146-252`).
+`IonFlux` chooses the Schottky or Poole–Frenkel prefactor
+(`sqrt_e.rs:254-263`). Slots such as `EA0`, `EA_SLOPE`, `BETA_S`,
+`K_PF_STRUCTURE_A` and `K_PF_STRUCTURE_B` each have their own unit. Suzumura
+et al. fit each structure as a whole. A is FSG with a SiN cap and B is SiOC
+with a SiC(N,O) cap (`sqrt_e.rs:216-220`). They interpret the 4.9 they fit
+for Structure A as the permittivity of the interface between the two films,
+which is where frenkel files it (`materials.rs:84-88`, `339-341`). The
+subject key must therefore admit a test structure alongside materials and
+pairs.
+
+**Conditions.** The `location` strings show the three states. RW15 Table 1
+supplies a stated phase, sapphire (`materials.rs:278`), and a stated
+processing condition, atomic layer deposition (`materials.rs:286`). Table 3
+also supplies ALD for its 2.2 eV entry, which the catalog transcribes
+(`materials.rs:289`). The HfO2 permittivity entry explicitly marks the phase
+unstated because RW15 Table 1 gives no phase (`materials.rs:259`). For the
+2.8 eV Table 3 entry, the catalog gives the Ludeke citation and leaves its
+processing condition untranscribed (`materials.rs:288`). RW15 §4.4 cites
+Ludeke [167] for alumina made by oxidation. Fig. 28 labels the 4.9 eV
+barrier Al2O3 and leaves phase unstated. The catalog infers corundum from
+the 8.8 eV gap (`materials.rs:290`). Record that inference in **Notes**, the
+normative field agreed in section 7. A usage restriction such as “test
+input only” stays in frenkel.
+
+**Units, carried forward.** `chen_2006::EA0` is printed as "about 2.38 eV" and
+stored as `2.38 * ELEMENTARY_CHARGE.value()` in `"J"` (`sqrt_e.rs:161-169`).
+`BETA_S` is printed in `eV(cm/V)^(1/2)` and stored in `"J (m/V)^(1/2)"`
+(`sqrt_e.rs:181-191`). The printed number survives only in the doc comment.
+The shared record keeps the printed number in its printed unit as the
+normative value and the SI value as a derived one. That is section 7's answer,
+and nothing in the revision withdraws it.
+
+### 11.2 Effective mass: neither quantity, for all three entries
+
+**Answer: the sources of the three SiN entries support neither a
+density-of-states mass nor a conductivity mass. Both interchange quantities
+stay unassigned for each entry.** G12 names its definitions, and they are two
+others.
+
+| Entry | Value (free-electron mass units) | G12 pages | Definition the source uses | Density-of-states mass | Conductivity mass |
+|---|---|---|---|---|---|
+| `materials.rs:306` | 0.4 | Russian p. 533, English p. 500, §4 | experimental **tunnelling** mass (Russian original), amorphous nitride, lower end of 0.4 to 0.5 | unassigned | unassigned |
+| `materials.rs:307` | 0.5 | the same sentence | the same, upper end | unassigned | unassigned |
+| `materials.rs:308` | 0.5 | Russian pp. 534–535, English p. 501, §4 | calculated **band-curvature tensor component** for the lighter of two conduction bands degenerate at Γ, basal-plane directions, alpha-Si3N4 | unassigned | unassigned |
+
+**Finding 1, the 0.4 entry.** Russian p. 533 calls the experimental range
+for amorphous nitride a tunnelling effective mass for electrons and holes
+and gives `m_e* ≈ m_h* ≈ (0.4–0.5) m_e` [15–19]. The starred symbols denote
+the effective masses. The unstarred `m_e` is the free-electron mass. English
+p. 500 gives the same range and omits the qualifier “tunnelling”. The value
+0.4 is the lower endpoint of this reviewed range. References [15–19] are
+tunnelling-current studies by their titles and remain unchecked. The Russian
+description supports a tunnelling mass, so both interchange quantities stay
+unassigned. [Russian p. 533](https://ufn.ru/ufn12/ufn12_5/Russian/r125d.pdf#page=3) · [English p. 500](https://ufn.ru/ufn12/ufn12_5/ufn125d.pdf#page=3)
+
+**Finding 2, the 0.5 entry.** This is the upper endpoint of the experimental
+range for amorphous nitride in the same sentence (Russian p. 533, English
+p. 500). The Russian text's tunnelling classification applies to both
+endpoints. Both interchange quantities stay unassigned.
+
+**Finding 3, the calculated 0.5 entry.** The table on Russian p. 534 and
+English p. 501 lists components of the effective-mass **tensors** of
+electrons and holes in units of the free-electron mass, for the directions
+perpendicular and parallel to the axis of the hexagonal prism. For
+alpha-Si3N4 it gives the electron mass as 0.79 parallel to the axis (Γ–A) and
+as **0.5** and 1 perpendicular to it (Γ–K; Γ–M), and the hole mass as 0.5
+parallel (M–L) and 6 perpendicular (M–Γ; M–K). Its note says the two
+perpendicular electron values are for two bands degenerate at the bottom of
+the conduction band at Γ. The light-electron sentence (Russian p. 535,
+English p. 501) gives `m_e* ≈ 0.5 m_0` with degeneracy accounted for and
+compares it with the experimental range. The value is one component of the
+curvature mass of the calculated dispersion E(k) (Fig. 3), for one
+band and in one plane of directions. A density-of-states mass would need
+the full constant-energy surface and band degeneracy. A conductivity mass
+would need a carrier transport average. G12 supplies a directional curvature
+component, so both interchange quantities stay unassigned. The Russian
+table note and the text in both editions agree that the degeneracy lifts
+perpendicular to the prism axis. The English table note says “along the
+hexagonal axis”. The documented directions for this component follow the
+table entries (Γ–K and Γ–M) and the discussion in §4. [Russian pp. 534–535](https://ufn.ru/ufn12/ufn12_5/Russian/r125d.pdf#page=4) · [English p. 501](https://ufn.ru/ufn12/ufn12_5/ufn125d.pdf#page=4)
+
+**What frenkel's own consumer takes.** A tunnelling layer holds one mass per
+carrier, and both are tunnelling masses (`conduction/profile.rs:49-50`,
+`:77`). Findings 1 and 2 are of the definition frenkel's code reads. Finding 3
+is not: it is a curvature component of a crystal.
+
+**Unresolved, with the reason.** The table names no calculation. G12 cites
+[10]–[13] for the band structures of the two phases in general, and [10] and
+[11] (Ren and Ching 1981, Xu and Ching 1995) for the electron masses those
+papers overestimated. Which calculation the table's components come from is
+not stated, and neither paper was read.
+
+**Catalog wording and citation.**
+
+- The location strings of the first two entries say "experimental
+  m_e = m_h = 0.4 to 0.5 m_0" and drop the word "tunnelling"
+  (`materials.rs:306-307`), which is the one word that says what the quantity
+  is.
+- frenkel's unit label `"m_e"` means the free-electron mass
+  (`materials.rs:126-128`, `210-217`). This is the interchange unit for all
+  three entries and corresponds to G12's unstarred `m_e` or `m_0`.
+- The source states the range for electrons and for holes. frenkel stores the
+  electron only.
+- The table also lists 0.5 for the parallel hole component (M–L) of
+  alpha-Si3N4. The catalog entry is the lighter perpendicular electron
+  component. English p. 501 contains both the table and the light-electron
+  sentence and is the correct citation for `materials.rs:308`.
+
+### 11.3 Signed band offsets: the mapping is confirmed
+
+**The convention.** For an ordered pair (A, B), ΔEc = Ec(A) − Ec(B) and
+ΔEv = Ev(A) − Ev(B). Reversing the pair reverses both signs. frenkel stores
+neither difference. It stores two positive barrier heights to Si: "Energies
+are in eV and positive. A band offset is the offset to Si"
+(`materials.rs:58`), `ConductionOffset` being the "Conduction-band offset to
+Si" and `ValenceOffset` the "Valence-band offset to Si"
+(`materials.rs:122-125`). The conversion is one rule:
+
+```text
+ΔEc(dielectric, Si) = +ConductionOffset
+ΔEv(dielectric, Si) = −ValenceOffset
+```
+
+**Sapphire.** The +4.9 eV is what Fig. 28 prints beside the Al2O3 bar. The
+bar runs downward from the Si valence band, which is the figure's energy
+zero, and is labelled 4.9. The signed offset is frenkel's derivation from
+that: ΔEv(sapphire, Si) = −4.9 eV and ΔEv(Si, sapphire) = +4.9 eV. The
+conduction side keeps its sign: ΔEc(sapphire, Si) = +2.8 eV, the Table 1 row
+"Al2O3 sapphire", and ΔEc(Si, sapphire) = −2.8 eV. The identity
+Eg(A) − Eg(B) = ΔEc − ΔEv holds on both orders:
+
+| Pair (A, B) | ΔEc | ΔEv | ΔEc − ΔEv | Eg(A) − Eg(B) |
+|---|---|---|---|---|
+| (sapphire, Si) | +2.8 | −4.9 | +7.7 | 8.8 − 1.1 = +7.7 |
+| (Si, sapphire) | −2.8 | +4.9 | −7.7 | 1.1 − 8.8 = −7.7 |
+
+**The provenance of the 4.9.** RW15 §4.4 discusses Fig. 28 with the
+MIGS/CNL model of eq. (16), and the figure caption credits the predicted
+barriers to Robertson [9]. The 4.9 eV barrier is a model prediction reproduced
+in RW15. In frenkel, `kind` is `ReadOff` because the figure is how the value
+was obtained, with an estimated 0.1 eV reading error. The `location` records
+that the source value was predicted. [RW15 Fig. 28 caption](https://www.repository.cam.ac.uk/bitstreams/1108cccd-120f-49db-9629-a42a11aa25ec/download#page=46)
+
+**Source conventions.** RW15 Table 1 gives the conduction offset on Si
+with the sign used for ΔEc(dielectric, Si). Fig. 28 draws each listed
+dielectric valence edge below the Si valence edge and labels the positive
+barrier magnitude (lines 267, 290 and 305). Fig. 33 plots energy levels with
+the HfO2 valence edge at zero. The 3.2 eV catalog barrier (line 268) is read
+as the Si valence level at about 3.18 eV minus the HfO2 valence level at 0 eV.
+The signed offset takes those levels in the reverse order for (HfO2, Si).
+The conversion negates all four stored `ValenceOffset` values and keeps the
+sign of all thirteen stored `ConductionOffset` values. Frenkel's hole-offset
+input likewise expects a positive energy when the layer's valence edge lies
+below the electrode Fermi level (`conduction/profile.rs:112-114`).
+
+**The check of all seventeen offset entries.** Each was read against its
+cited table or figure in the manuscript copy. A bar is the drawn length of a
+Fig. 28 bar, taken from the figure's own vector data against its axis ticks.
+
+| `materials.rs` | Quantity | eV | Cited place | Check | Phase evidence | Processing condition | ΔEc, ΔEv for (dielectric, Si) |
+|---|---|---|---|---|---|---|---|
+| 261 | HfO2 CB | 1.4 | Table 1 | printed | unstated | unstated | +1.4, — |
+| 262 | HfO2 CB | 1.3 | Table 3, calculated | printed | unstated | unstated | +1.3, — |
+| 263 | HfO2 CB | 1.3 | Table 3, Sayan (2002) | printed | unstated | unstated | +1.3, — |
+| 264 | HfO2 CB | 2.0 | Table 3, Afansev (2002) | printed | unstated | unstated | +2.0, — |
+| 265 | HfO2 CB | 1.5 | Fig. 28 | label 1.5, bar 1.48 | unstated | unstated | +1.5, — |
+| 266 | HfO2 CB | 1.4 | Fig. 33 | Si edge 4.36, HfO2 edge 5.80 eV above the HfO2 VB, difference 1.44 | c-HfO2 in the text of §5.1 | unstated | +1.4, — |
+| 267 | HfO2 VB | 3.4 | Fig. 28 | label 3.4, bar 3.39 | unstated | unstated | —, −3.4 |
+| 268 | HfO2 VB | 3.2 | Fig. 33 | Si edge 3.18 eV minus the HfO2 VB at 0 eV | c-HfO2 in the text of §5.1 | unstated | —, −3.2 |
+| 285 | Al2O3 CB | 2.8 | Table 1, "Al2O3 sapphire" | printed | sapphire | unstated | +2.8, — |
+| 286 | Al2O3 CB | 1.6 | Table 1, "Al2O3 ALD" | printed | unstated in Table 1 | ALD, stated in the row | +1.6, — |
+| 287 | Al2O3 CB | 2.4 | Table 3, calculated | printed | unstated | unstated | +2.4, — |
+| 288 | Al2O3 CB | 2.8 | Table 3, Ludeke (2000) | printed | unstated | oxidation, RW15 §4.4 citing [167] | +2.8, — |
+| 289 | Al2O3 CB | 2.2 | Table 3, Afansev (2007) | printed | unstated in Table 3 | ALD, stated by the `*` footnote | +2.2, — |
+| 290 | Al2O3 VB | 4.9 | Fig. 28 | label 4.9, bar 4.87 | unstated in the figure, inferred sapphire from the 8.8 eV gap | unstated | —, −4.9 |
+| 304 | SiN CB | 2.4 | Table 1 and Fig. 28 | printed, label 2.4, bar 2.40 | unstated | unstated | +2.4, — |
+| 305 | SiN VB | 1.8 | Fig. 28 | label 1.8, bar 1.84, implied gap 5.3 as in Table 1 | unstated | unstated | —, −1.8 |
+| 319 | SiO2 CB | 3.2 | Table 1 | printed | unstated | unstated | +3.2, — |
+
+Every printed value matches its row. Every stored Fig. 28 label agrees with
+its drawn bar to within 0.05 eV. The Al2O3 label is the rightmost of three
+staggered labels over three neighbouring bars. Its conduction bar is 2.79 eV
+tall. The combined gap of 2.8 + 1.1 + 4.9 = 8.8 eV matches the sapphire
+row of Table 1. The ALD row gives a gap of 6.4 eV. RW15 §4.4 discusses the
+importance of phase for ALD alumina without assigning a phase to either ALD
+offset row.
+
+**Unresolved, with the reason.**
+
+- *The HfO2 label of Fig. 28 (lines 265, 267).* The same three staggered
+  labels read ZrO2, HfO2, Al2O3 from left to right, as the bars are ordered,
+  and that is the assignment the entries use. The manuscript offers no second
+  check on it: the two left bars are 1.44 and 1.48 eV tall, Table 1 gives both
+  oxides a 5.8 eV gap, and under the entries' reading the HfO2 pair sums to
+  6.0 eV and under the swapped one the ZrO2 pair does. The manuscript also
+  places the La2O3 and Y2O3 labels over the same bar. The entries keep the
+  reading made in #283. The published Fig. 28 and the plot credited in the
+  caption, Robertson [9], are sources for a further check.
+  [Robertson 2006, Rep. Prog. Phys. 69, 327](https://doi.org/10.1088/0034-4885/69/2/R02)
+- *The four Table 3 "Experiment" entries (lines 263, 264, 288, 289).* RW15
+  §4.4 describes normalising photoemission valence offsets using the band
+  gaps and converting internal photoemission thresholds between opposite
+  band edges. frenkel takes the normalised conduction offsets, which give
+  the dielectric conduction edge above Si's. The primary papers were
+  not read, and Table 3 names each by author and year only. The per-row
+  methods in the location strings, "photoemission" and "internal
+  photoemission", are not in the table; the text lists the three methods for
+  the whole set [166–186]. In the interchange these methods are "unstated"
+  until a primary paper is read.
+- *The two Table 3 "Calculated" entries (lines 262, 287).* The caption says
+  "by LDA method", the column cites nothing per row, and no phase is stated.
+  The location string "LDA / MIGS calculation" names two methods for a column
+  whose caption names one. The MIGS predictions are Fig. 28's and are stored
+  separately (lines 265, 267, 290).
+- *The phase of the Fig. 28 entries (lines 265, 267, 290, 304, 305).* None is
+  stated. For line 290 it is inferred (11.1).
+
+**What frenkel asks of this item.**
+
+1. One ordered pair carries both offsets with the signs above, and each of
+   the several reported values keeps its own provenance, the table row or
+   figure and the primary author and year as the review prints them, with no
+   default.
+2. The pair's identity includes the phase of each member where stated. Record
+   sapphire in the phase field for the 2.8 eV Table 1 row. Record ALD as the
+   processing condition on the 1.6 and 2.2 eV rows, with the alumina phase
+   explicitly unstated because neither table specifies it. For the 4.9 eV
+   row, Fig. 28 leaves phase unstated and the sapphire inference belongs in
+   the notes.
+3. The two provenance axes stay apart: how the transcriber obtained the
+   number, and what the source's number is.
+4. Keep the source location and value alongside the derived signed offset.
+   For Fig. 33, also retain the level difference used to obtain the catalog
+   barrier so the signed value can be checked against both plotted levels.
+5. Member B of every pair is Si, and frenkel holds no Si record. Table 1
+   gives the Si gap, 1.1 eV, in its first row. That record is for the
+   conversion of item 1 (M6) to create, not for the interchange to invent.
+
 ## What this note does not decide
 
 - It does not move the `geode-fem` pin, and it does not re-decide "Option C
@@ -653,6 +962,9 @@ estimate "because it is a model value, not a tally" is the same line
   rewrite when it is done. Both are work for the pin-bump issue.
 - It changes no Rust. Owned strings, the conversion to the shared record, a
   per-cell density population and any mass density in the material data are
-  each their own issue, named above where they arise.
+  each their own issue, named above where they arise. The follow-up is the
+  same: the row corrections it names in section 11 (`materials.rs` lines 262,
+  287, 306 and 307) are recorded there and left for the issue that writes
+  the conversion.
 - It does not read or write either interchange format, or the structure file.
 - It does not change the citation-mark definitions in `CONTRIBUTING.md`.
