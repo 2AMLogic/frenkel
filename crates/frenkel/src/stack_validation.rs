@@ -425,7 +425,7 @@ pub fn floating_plate_divider_error() -> Result<f64, StackCheckError> {
 ///
 /// # Errors
 ///
-/// [`StackCheckError`] if a library call fails.
+/// [`StackCheckError`] if the `parallel` feature is disabled or a library call fails.
 pub fn determinism_differences() -> Result<usize, StackCheckError> {
     let law = power_law();
     let stack = Stack::new(
@@ -442,6 +442,11 @@ pub fn determinism_differences() -> Result<usize, StackCheckError> {
 
 /// Count sample differences against the first thread count for each seed.
 fn differing_samples(stack: &Stack<'_>) -> Result<usize, StackCheckError> {
+    if !cfg!(feature = "parallel") {
+        return Err(StackCheckError(
+            "comparing stack samples across thread counts requires the parallel feature".to_owned(),
+        ));
+    }
     let mut differing = 0;
     for seed in DETERMINISM_SEEDS {
         let rows_on = |threads: usize| {
@@ -769,7 +774,7 @@ pub fn coaxial_median_result() -> Result<CoaxialMedianResult, StackCheckError> {
 ///
 /// # Errors
 ///
-/// [`StackCheckError`] if a library call fails.
+/// [`StackCheckError`] if the `parallel` feature is disabled or a library call fails.
 pub fn coaxial_determinism_differences() -> Result<usize, StackCheckError> {
     let law = power_law();
     let d = f64::from(COAXIAL_SHELL_CELLS) * CELL;
@@ -887,6 +892,14 @@ pub fn coaxial_current_result() -> Result<CoaxialCurrentResult, StackCheckError>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(feature = "parallel"))]
+    #[test]
+    fn thread_determinism_helpers_report_parallel_is_unavailable() {
+        for result in [determinism_differences(), coaxial_determinism_differences()] {
+            assert!(result.unwrap_err().0.contains("parallel feature"));
+        }
+    }
 
     #[test]
     fn coaxial_determinism_counts_a_changed_layer_defect_count() {

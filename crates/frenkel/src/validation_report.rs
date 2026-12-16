@@ -615,10 +615,10 @@ fn m5(out: &mut Vec<Check>) -> Result<(), ReportError> {
 }
 
 /// M8: the gate stacks. Calls [`stack::bilayer_result`],
-/// [`stack::interlayer_result`], `stack::floating_plate_divider_error`,
-/// [`stack::determinism_differences`] and, on the coaxial cylindrical shells,
-/// [`stack::coaxial_median_result`], [`stack::coaxial_current_result`] and
-/// [`stack::coaxial_determinism_differences`] when `parallel` is enabled.
+/// [`stack::interlayer_result`], `stack::floating_plate_divider_error` and,
+/// on coaxial cylindrical shells, [`stack::coaxial_median_result`] and
+/// [`stack::coaxial_current_result`]. With `parallel` enabled it also calls
+/// [`stack::determinism_differences`] and [`stack::coaxial_determinism_differences`].
 /// Every input and reference is `assumed` (illustrative test inputs; the
 /// references are computed from derivations, not from data), and the
 /// clause (c) rows and the small-radius coaxial rows are direction only.
@@ -687,6 +687,7 @@ fn m8(out: &mut Vec<Check>) -> Result<(), ReportError> {
         rule: Rule::AtMost,
         provenance: M8_DIVIDER_KEY,
     });
+    #[cfg(feature = "parallel")]
     out.push(Check {
         id: "m8.stack_thread_determinism",
         milestone: "M8",
@@ -1181,14 +1182,20 @@ mod tests {
     }
 
     #[test]
-    fn coaxial_thread_determinism_requires_parallel_execution() {
+    fn stack_thread_determinism_rows_require_parallel_execution() {
         let mut checks = Vec::new();
         m8(&mut checks).unwrap();
-        let verdict = checks
-            .iter()
-            .find(|check| check.id == "m8.coaxial_thread_determinism")
-            .map(Check::verdict);
-        assert_eq!(verdict, cfg!(feature = "parallel").then_some(Verdict::Pass));
+        let expected = cfg!(feature = "parallel").then_some(Verdict::Pass);
+        for id in [
+            "m8.stack_thread_determinism",
+            "m8.coaxial_thread_determinism",
+        ] {
+            let verdict = checks
+                .iter()
+                .find(|check| check.id == id)
+                .map(Check::verdict);
+            assert_eq!(verdict, expected, "{id}");
+        }
     }
 
     const MD: &str = "| Name | V | U | W | Source | Unc | Notes |\n\

@@ -102,7 +102,8 @@ All notable changes to this project are recorded here. The format follows
   radial samples are bit-identical on 1, 2 and 8 threads
   (`m8.coaxial_median_shorter_near`, `m8.coaxial_median_planar_far`,
   `m8.coaxial_current_rises_near`, `m8.coaxial_current_planar_far`,
-  `m8.coaxial_thread_determinism`). The inputs are one `assumed` provenance
+  `m8.coaxial_thread_determinism`). The planar and coaxial thread-determinism
+  rows require the `parallel` feature. The coaxial checks share one `assumed` provenance
   row. `examples/stack_coaxial.toml` runs the two-shell `examples/stack.toml`
   stack around a 10 nm inner electrode through `[stack]`, is listed in
   `docs/usage.md`, and is checked against the library solve and across
