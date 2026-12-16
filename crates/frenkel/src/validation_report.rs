@@ -690,7 +690,7 @@ fn m8(out: &mut Vec<Check>) -> Result<(), ReportError> {
     out.push(Check {
         id: "m8.stack_thread_determinism",
         milestone: "M8",
-        clause: "the stack samples (t_BD, first layer, each layer's t_BD) have the same bits on 1, 2 and 8 threads (assumed inputs; samples that differ, exact)",
+        clause: "the stack samples (sample index, t_BD, first failing layer, and each layer's t_BD and defect count) have the same bits on 1, 2 and 8 threads (assumed inputs; samples that differ, exact)",
         observed: count(stack::determinism_differences().map_err(se("M8 determinism"))?),
         reference: 0.0,
         tolerance: 0.0,
@@ -745,7 +745,7 @@ fn m8(out: &mut Vec<Check>) -> Result<(), ReportError> {
     out.push(Check {
         id: "m8.coaxial_thread_determinism",
         milestone: "M8",
-        clause: "the radial samples (t_BD, first layer, each layer's t_BD) of the coaxial per-layer path around r_inner = d have the same bits on 1, 2 and 8 threads (assumed inputs; samples that differ, exact)",
+        clause: "the radial samples (sample index, t_BD, first failing layer, and each layer's t_BD and defect count) of the coaxial per-layer path around r_inner = d have the same bits on 1, 2 and 8 threads (assumed inputs; samples that differ, exact)",
         observed: count(
             stack::coaxial_determinism_differences().map_err(se("M8 coaxial determinism"))?,
         ),

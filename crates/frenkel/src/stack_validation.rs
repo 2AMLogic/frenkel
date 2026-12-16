@@ -419,8 +419,9 @@ pub fn floating_plate_divider_error() -> Result<f64, StackCheckError> {
 
 /// Number of samples (over [`DETERMINISM_SEEDS`]) of the bilayer run that
 /// differ in a bit between the first of [`DEFAULT_THREAD_COUNTS`] and any
-/// other: `t_BD`, the first layer to break down and each layer's `t_BD`
-/// (`docs/architecture.md`, "Parallelism model").
+/// other. Compares the sample index, `t_BD`, the first layer to break down,
+/// and each layer's `t_BD` and defect count (`docs/architecture.md`,
+/// "Parallelism model").
 ///
 /// # Errors
 ///
@@ -439,46 +440,39 @@ pub fn determinism_differences() -> Result<usize, StackCheckError> {
     differing_samples(&stack)
 }
 
-/// Number of samples (over [`DETERMINISM_SEEDS`]) of the run on `stack` that
-/// differ in a bit between the first of [`DEFAULT_THREAD_COUNTS`] and any
-/// other: `t_BD`, the first layer to break down and each layer's `t_BD`
-/// (`docs/architecture.md`, "Parallelism model").
-///
-/// # Errors
-///
-/// [`StackCheckError`] if a library call fails.
+/// Count sample differences against the first thread count for each seed.
 fn differing_samples(stack: &Stack<'_>) -> Result<usize, StackCheckError> {
-    let bits = |t: Option<f64>| t.map_or(u64::MAX, f64::to_bits);
     let mut differing = 0;
     for seed in DETERMINISM_SEEDS {
         let rows_on = |threads: usize| {
-            on_threads(threads, || {
-                run(stack, seed, 0, DETERMINISM_SAMPLES).map(|rs| {
-                    rs.into_iter()
-                        .map(|s| {
-                            (
-                                s.sample,
-                                s.layer,
-                                bits(s.t_bd),
-                                s.layer_results
-                                    .iter()
-                                    .map(|r| bits(r.t_bd))
-                                    .collect::<Vec<u64>>(),
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                })
-            })
-            .map_err(|e| err("determinism run", e))
+            on_threads(threads, || run(stack, seed, 0, DETERMINISM_SAMPLES))
+                .map_err(|e| err("determinism run", e))
         };
         let reference = rows_on(DEFAULT_THREAD_COUNTS[0])?;
         for &threads in &DEFAULT_THREAD_COUNTS[1..] {
             let rows = rows_on(threads)?;
-            differing += reference.iter().zip(&rows).filter(|(a, b)| a != b).count();
-            differing += reference.len().abs_diff(rows.len());
+            differing += count_sample_differences(&reference, &rows);
         }
     }
     Ok(differing)
+}
+
+fn count_sample_differences(reference: &[StackSample], rows: &[StackSample]) -> usize {
+    let layer_values = |r: &integrator::SampleResult| (r.t_bd.map(f64::to_bits), r.defects);
+    let changed = reference
+        .iter()
+        .zip(rows)
+        .filter(|(a, b)| {
+            a.sample != b.sample
+                || a.layer != b.layer
+                || a.t_bd.map(f64::to_bits) != b.t_bd.map(f64::to_bits)
+                || a.layer_results
+                    .iter()
+                    .map(layer_values)
+                    .ne(b.layer_results.iter().map(layer_values))
+        })
+        .count();
+    changed + reference.len().abs_diff(rows.len())
 }
 
 // ---- Coaxial cylindrical shells (#774) ----
@@ -769,9 +763,8 @@ pub fn coaxial_median_result() -> Result<CoaxialMedianResult, StackCheckError> {
 
 /// Number of samples (over [`DETERMINISM_SEEDS`]) of the coaxial run at
 /// [`COAXIAL_NEAR_RADIUS`] that differ in a bit between the first of
-/// [`DEFAULT_THREAD_COUNTS`] and any other: `t_BD`, the first layer to break
-/// down and each layer's `t_BD` (`docs/architecture.md`, "Parallelism
-/// model"). The path is the radial sub-slab hazards of
+/// [`DEFAULT_THREAD_COUNTS`] and any other. Compares the same sample fields
+/// as [`determinism_differences`]. The path is the radial sub-slab hazards of
 /// `docs/design/m8-stacks.md`, section 14 (`Path::PerCellHazards`).
 ///
 /// # Errors
@@ -894,6 +887,19 @@ pub fn coaxial_current_result() -> Result<CoaxialCurrentResult, StackCheckError>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn coaxial_determinism_counts_a_changed_layer_defect_count() {
+        let law = power_law();
+        let radius = COAXIAL_NEAR_RADIUS * f64::from(COAXIAL_SHELL_CELLS) * CELL;
+        let stack = coaxial_fixture(&law, Some(radius)).unwrap();
+        let reference = run(&stack, DETERMINISM_SEEDS[0], 0, 2).unwrap();
+        let mut rows = reference.clone();
+        assert_eq!(count_sample_differences(&reference, &rows), 0);
+
+        rows[0].layer_results[0].defects += 1;
+        assert_eq!(count_sample_differences(&reference, &rows), 1);
+    }
 
     #[test]
     fn coaxial_displacement_requires_every_interface_and_finite_values() {
