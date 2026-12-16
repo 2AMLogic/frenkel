@@ -93,6 +93,15 @@
 //! sub-slab drives and the hazard weights too, one per cell layer of the
 //! shared lattice in layer order, so the percolation path crosses the
 //! shells at their local drives.
+//!
+//! **The per-cell maps are built on first use.** [`Stack::cell_drives`] and
+//! [`Stack::cell_weights`] are one cache, filled by the first reader from the
+//! radial solution and the nominal drives of the moment and dropped by every
+//! builder that changes either ([`Stack::with_geometry`],
+//! [`Stack::with_injection`], [`Stack::with_conduction`]), so a stack whose
+//! maps were read gets fresh ones after a builder runs. A conduction run
+//! never builds the maps of the geometry solve it replaces unread;
+//! [`Stack::one_lattice`] reads the sub-slabs themselves and builds nothing.
 
 use crate::fields::{self, CoaxialStackSolution, FieldError, Geometry, Layer};
 use crate::integrator::{
@@ -105,6 +114,7 @@ use crate::population::{
     SampleDraw, DOMAIN_ROUGHNESS,
 };
 use crate::rng::{run_samples, TooManySamples};
+use std::sync::OnceLock;
 
 /// One layer of a stack: its lattice and its relative permittivity. The
 /// physical thickness is the lattice's.
@@ -184,6 +194,29 @@ pub enum StackError {
     },
 }
 
+/// The per-cell maps of a coaxial stack ([`Stack::cell_drives`],
+/// [`Stack::cell_weights`]): per layer, one entry per lattice cell in lattice
+/// order.
+#[derive(Default)]
+struct CellMaps {
+    drives: Vec<Vec<Drive>>,
+    weights: Vec<Vec<f64>>,
+}
+
+/// One cell layer of a shell of a coaxial stack, between two radial depths:
+/// the drive of its cells and their hazard weight (the module documentation,
+/// "Coaxial cylindrical shells").
+#[derive(Debug, Clone, Copy)]
+struct SubSlab {
+    /// The drive of every cell of the sub-slab: the local field at its
+    /// mid-depth and the drop across it, as magnitudes, and the layer's
+    /// other entries.
+    drive: Drive,
+    /// The cylindrical volume ratio of the sub-slab to a planar slab of the
+    /// same reference face area.
+    weight: f64,
+}
+
 /// A layered stack at a constant voltage and temperature.
 pub struct Stack<'a> {
     layers: Vec<StackLayer>,
@@ -200,12 +233,11 @@ pub struct Stack<'a> {
     /// The radial solution a coaxial stack reads its sub-slab drives from
     /// ([`Stack::with_geometry`]); `None` for a planar stack.
     radial: Option<Box<CoaxialStackSolution>>,
-    /// Per layer, one drive per lattice cell in lattice order
-    /// ([`Stack::cell_drives`]); empty for a planar stack.
-    cell_drives: Vec<Vec<Drive>>,
-    /// Per layer, one hazard weight per lattice cell
-    /// ([`Stack::cell_weights`]); empty for a planar stack.
-    cell_weights: Vec<Vec<f64>>,
+    /// The per-cell maps of a coaxial stack ([`Stack::cell_drives`],
+    /// [`Stack::cell_weights`]), built on first read from the radial
+    /// solution and the nominal drives and dropped by every builder that
+    /// changes either; empty for a planar stack.
+    cell_maps: OnceLock<CellMaps>,
 }
 
 impl<'a> Stack<'a> {
@@ -261,8 +293,7 @@ impl<'a> Stack<'a> {
             end_time,
             voltage,
             radial: None,
-            cell_drives: Vec::new(),
-            cell_weights: Vec::new(),
+            cell_maps: OnceLock::new(),
         })
     }
 
@@ -281,7 +312,8 @@ impl<'a> Stack<'a> {
     /// of a layer is its shell's, the mean field and the drop across the
     /// shell, and the cells of each cell layer get the drive of their
     /// sub-slab (the module documentation, "Coaxial cylindrical shells").
-    /// [`Stack::layer_fields`] stays signed, the shell means.
+    /// [`Stack::layer_fields`] stays signed, the shell means. The per-cell
+    /// maps are built when they are first read, not here.
     ///
     /// # Errors
     ///
@@ -333,7 +365,7 @@ impl<'a> Stack<'a> {
         }
         self.fields = fields;
         self.restress();
-        self.build_sub_slabs();
+        self.drop_cell_maps();
         Ok(self)
     }
 
@@ -366,18 +398,22 @@ impl<'a> Stack<'a> {
     /// coaxial stack's cells differ by cell layer (the module documentation,
     /// "Coaxial cylindrical shells"); empty for a planar stack, whose layers
     /// are uniform.
+    ///
+    /// The maps are built on the first read, from the radial solution and
+    /// the nominal drives of the moment, and kept until a builder changes
+    /// either; a later read builds them again.
     #[must_use]
     pub fn cell_drives(&self) -> &[Vec<Drive>] {
-        &self.cell_drives
+        &self.cell_maps().drives
     }
 
     /// Per layer, the hazard weight of every lattice cell in lattice order:
     /// the cylindrical volume ratio of its sub-slab to a planar slab of the
     /// same reference face area at the inner electrode. Empty for a planar
-    /// stack.
+    /// stack. Built and kept with [`Self::cell_drives`].
     #[must_use]
     pub fn cell_weights(&self) -> &[Vec<f64>] {
-        &self.cell_weights
+        &self.cell_maps().weights
     }
 
     /// Fixes each layer's stress from its drive.
@@ -389,58 +425,97 @@ impl<'a> Stack<'a> {
             .collect();
     }
 
-    /// The sub-slab drives and hazard weights of a coaxial stack from its
-    /// radial solution and the layers' nominal drives; clears them for a
-    /// planar one. Run by every builder that changes either.
-    fn build_sub_slabs(&mut self) {
-        let Some(sol) = &self.radial else {
-            self.cell_drives.clear();
-            self.cell_weights.clear();
-            return;
-        };
-        let total = sol.total_thickness();
-        self.cell_drives.clear();
-        self.cell_weights.clear();
-        let mut start = 0.0_f64;
-        for (l, nominal) in self.layers.iter().zip(&self.drives) {
-            let lattice = &l.lattice;
-            let (nx, ny, nz) = lattice.dims();
-            let a0 = lattice.a0().value();
-            let outer = (start + lattice.thickness().value()).min(total);
-            let mut drives = Vec::with_capacity(lattice.cell_count() as usize);
-            let mut weights = Vec::with_capacity(lattice.cell_count() as usize);
-            for k in 0..nz {
-                let lo = (start + f64::from(k) * a0).min(total);
-                let hi = if k + 1 == nz {
-                    outer
-                } else {
-                    start + f64::from(k + 1) * a0
-                };
-                // Within the solution's stack: a user layer's running depth
-                // and a graded conduction stack's boundaries may differ by
-                // rounding.
-                let hi = hi.clamp(lo, total);
-                let field = sol
-                    .field_at_depth(0.5 * (lo + hi))
-                    .expect("a sub-slab of the stack");
-                let voltage = sol
-                    .voltage_drop_between(lo, hi)
-                    .expect("a sub-slab of the stack");
-                let weight = sol
-                    .volume_ratio_between(lo, hi)
-                    .expect("a sub-slab of the stack");
-                let drive = Drive {
-                    field: Some(field.abs()),
-                    voltage: Some(voltage.abs()),
-                    ..*nominal
-                };
-                drives.extend(std::iter::repeat_n(drive, (nx * ny) as usize));
-                weights.extend(std::iter::repeat_n(weight, (nx * ny) as usize));
-            }
-            self.cell_drives.push(drives);
-            self.cell_weights.push(weights);
-            start += lattice.thickness().value();
+    /// The per-cell maps, built on first use ([`Self::expand_sub_slabs`]).
+    fn cell_maps(&self) -> &CellMaps {
+        self.cell_maps.get_or_init(|| self.expand_sub_slabs())
+    }
+
+    /// Drops the per-cell maps, so that the next read builds them from the
+    /// radial solution and the nominal drives of the moment. Run by every
+    /// builder that changes either.
+    fn drop_cell_maps(&mut self) {
+        self.cell_maps.take();
+    }
+
+    /// The sub-slabs of a coaxial stack in depth order, one per cell layer of
+    /// each layer: the drive of the sub-slab's cells and their hazard weight.
+    /// Nothing for a planar stack.
+    fn sub_slabs(&self) -> impl Iterator<Item = SubSlab> + '_ {
+        self.radial.iter().flat_map(|sol| {
+            let total = sol.total_thickness();
+            self.layers
+                .iter()
+                .zip(&self.drives)
+                .scan(0.0_f64, |start, (l, nominal)| {
+                    let from = *start;
+                    *start += l.lattice.thickness().value();
+                    Some((from, l, nominal))
+                })
+                .flat_map(move |(start, l, nominal)| {
+                    let (_, _, nz) = l.lattice.dims();
+                    let a0 = l.lattice.a0().value();
+                    let outer = (start + l.lattice.thickness().value()).min(total);
+                    (0..nz).map(move |k| {
+                        let lo = (start + f64::from(k) * a0).min(total);
+                        let hi = if k + 1 == nz {
+                            outer
+                        } else {
+                            start + f64::from(k + 1) * a0
+                        };
+                        // Within the solution's stack: a user layer's running
+                        // depth and a graded conduction stack's boundaries may
+                        // differ by rounding.
+                        let hi = hi.clamp(lo, total);
+                        SubSlab {
+                            drive: Drive {
+                                field: Some(
+                                    sol.field_at_depth(0.5 * (lo + hi))
+                                        .expect("a sub-slab of the stack")
+                                        .abs(),
+                                ),
+                                voltage: Some(
+                                    sol.voltage_drop_between(lo, hi)
+                                        .expect("a sub-slab of the stack")
+                                        .abs(),
+                                ),
+                                ..*nominal
+                            },
+                            weight: sol
+                                .volume_ratio_between(lo, hi)
+                                .expect("a sub-slab of the stack"),
+                        }
+                    })
+                })
+        })
+    }
+
+    /// The per-cell maps of a coaxial stack: each sub-slab's drive and weight
+    /// ([`Self::sub_slabs`]) on every cell of its cell layer, per layer in
+    /// lattice order; empty for a planar stack.
+    fn expand_sub_slabs(&self) -> CellMaps {
+        if self.radial.is_none() {
+            return CellMaps::default();
         }
+        let mut maps = CellMaps {
+            drives: Vec::with_capacity(self.layers.len()),
+            weights: Vec::with_capacity(self.layers.len()),
+        };
+        let mut slabs = self.sub_slabs();
+        for l in &self.layers {
+            let (nx, ny, nz) = l.lattice.dims();
+            let plane = (nx * ny) as usize;
+            let mut drives = Vec::with_capacity(plane * nz as usize);
+            let mut weights = Vec::with_capacity(plane * nz as usize);
+            for _ in 0..nz {
+                // One sub-slab per cell layer of the stack.
+                let SubSlab { drive, weight } = slabs.next().expect("a sub-slab per cell layer");
+                drives.extend(std::iter::repeat_n(drive, plane));
+                weights.extend(std::iter::repeat_n(weight, plane));
+            }
+            maps.drives.push(drives);
+            maps.weights.push(weights);
+        }
+        maps
     }
 
     /// The same stack with the drives a polarity-dependent law reads: the
@@ -466,7 +541,7 @@ impl<'a> Stack<'a> {
             *d = d.with_injected_flux(flux).with_carrier_energy(e);
         }
         self.restress();
-        self.build_sub_slabs();
+        self.drop_cell_maps();
         Ok(self)
     }
 
@@ -557,7 +632,7 @@ impl<'a> Stack<'a> {
             self.radial = Some(sol.clone());
         }
         self.restress();
-        self.build_sub_slabs();
+        self.drop_cell_maps();
         Ok(self)
     }
 
@@ -612,8 +687,8 @@ impl<'a> Stack<'a> {
                     return problem.map_err(|error| StackError::Integrator { layer, error });
                 }
                 problem
-                    .and_then(|p| p.with_cell_drives(&self.cell_drives[layer]))
-                    .and_then(|p| p.with_cell_weights(&self.cell_weights[layer]))
+                    .and_then(|p| p.with_cell_drives(&self.cell_drives()[layer]))
+                    .and_then(|p| p.with_cell_weights(&self.cell_weights()[layer]))
                     .map_err(|error| StackError::Integrator { layer, error })
             })
             .collect()
@@ -631,12 +706,14 @@ impl<'a> Stack<'a> {
     /// Planar, the drives are the layers' nominal ones ([`Stack::drives`]),
     /// uniform across each layer. In a coaxial stack ([`Self::with_geometry`])
     /// cell layer `k` of a layer takes the drive of its sub-slab instead
-    /// ([`Self::cell_drives`], the module documentation, "Coaxial
-    /// cylindrical shells"): the local field, the drop across the sub-slab
-    /// and the layer's other entries, with the sub-slab's hazard weight
-    /// ([`Self::cell_weights`]) on every cell of the shared cell layer. The
-    /// maps are forwarded in layer order, which is the shared lattice's
-    /// cell order, and the run is on [`integrator::Path::PerCellHazards`].
+    /// (the module documentation, "Coaxial cylindrical shells"): the local
+    /// field, the drop across the sub-slab and the layer's other entries,
+    /// with the sub-slab's hazard weight ([`Self::cell_weights`]) on every
+    /// cell of the shared cell layer. The sub-slabs are read directly, one
+    /// per cell layer; the per-cell maps of [`Self::cell_drives`] are not
+    /// built for it. They are forwarded in layer order, which is the shared
+    /// lattice's cell order, and the run is on
+    /// [`integrator::Path::PerCellHazards`].
     ///
     /// # Errors
     ///
@@ -648,27 +725,26 @@ impl<'a> Stack<'a> {
     ) -> Result<OneLattice<'b>, StackError> {
         let first = self.layers[0].lattice;
         let (nx, ny, _) = first.dims();
-        let mut depth_drives = Vec::new();
-        let mut depth_weights = Vec::new();
-        for (i, (l, d)) in self.layers.iter().zip(&self.drives).enumerate() {
-            let (lx, ly, lz) = l.lattice.dims();
+        for (i, l) in self.layers.iter().enumerate() {
+            let (lx, ly, _) = l.lattice.dims();
             if (lx, ly) != (nx, ny) || l.lattice.a0().value() != first.a0().value() {
                 return Err(StackError::LayersDiffer { layer: i });
             }
-            match self.cell_drives.get(i) {
-                None => depth_drives.extend(std::iter::repeat_n(*d, lz as usize)),
-                Some(cells) => {
-                    // The first cell of each cell layer in lattice order:
-                    // a sub-slab's cells share their drive and their weight.
-                    for k in 0..lz {
-                        let c =
-                            l.lattice.index(0, 0, k).expect("a cell layer of the layer") as usize;
-                        depth_drives.push(cells[c]);
-                        depth_weights.push(self.cell_weights[i][c]);
-                    }
-                }
-            }
         }
+        let (depth_drives, depth_weights): (Vec<Drive>, Vec<f64>) = if self.radial.is_none() {
+            // The layers' nominal drives, one per cell layer; no map.
+            let drives = self
+                .layers
+                .iter()
+                .zip(&self.drives)
+                .flat_map(|(l, &d)| std::iter::repeat_n(d, l.lattice.dims().2 as usize))
+                .collect();
+            (drives, Vec::new())
+        } else {
+            // One sub-slab per cell layer: the layers' cell layers in layer
+            // order are those of the shared lattice.
+            self.sub_slabs().map(|s| (s.drive, s.weight)).unzip()
+        };
         let depths = u32::try_from(depth_drives.len()).expect("depth cells fit u32");
         let lattice =
             Lattice::from_cells(nx, ny, depths, first.a0()).expect("a sum of valid layers");
@@ -2055,6 +2131,216 @@ mod tests {
                 "{what}: curved {a:e} vs planar {b:e}"
             );
         }
+    }
+
+    // --- the cell maps are built on first use (#779) ---
+
+    /// Whether the cell maps of `st` have been built.
+    fn maps_built(st: &Stack<'_>) -> bool {
+        st.cell_maps.get().is_some()
+    }
+
+    /// What a conduction solve hands [`Stack::with_conduction`] for `layers`
+    /// around `r_inner`: one shell per layer, the radial solution at the
+    /// effective bias `v_eff` (the applied voltage plus the built-in rise of
+    /// unequal electrodes), the shells' mean fields and a delivered energy.
+    fn conduction(
+        layers: &[StackLayer],
+        r_inner: f64,
+        v_eff: f64,
+    ) -> crate::conduction::stack::GroupInjection {
+        let fl: Vec<Layer> = layers
+            .iter()
+            .map(|l| Layer::new(l.lattice.thickness().value(), l.eps_r))
+            .collect();
+        let radial =
+            fields::solve_coaxial_stack_uncharged(&fl, Parameter::assumed(r_inner, "m"), v_eff)
+                .unwrap();
+        let field = radial
+            .voltage_drop
+            .iter()
+            .zip(layers)
+            .map(|(&drop, l)| drop / l.lattice.thickness().value())
+            .collect();
+        crate::conduction::stack::GroupInjection {
+            v_c: v_eff,
+            flux: 1.0e18,
+            current_density: 0.0,
+            field,
+            energy: vec![3.0e-19; layers.len()],
+            radial: Some(Box::new(radial)),
+            radial_group_ends: (1..=layers.len()).collect(),
+        }
+    }
+
+    /// Every cell of `st` reads its sub-slab of the radial solve at `v`:
+    /// the closed-form field and drop, to `1e-12`, and weight, to `1e-14`.
+    fn check_cells(st: &Stack<'_>, layers: &[StackLayer], r_inner: f64, v: f64) {
+        let want = sub_slabs(layers, r_inner, v);
+        assert_eq!(st.cell_drives().len(), layers.len());
+        assert_eq!(st.cell_weights().len(), layers.len());
+        for (i, (l, slabs)) in layers.iter().zip(&want).enumerate() {
+            assert_eq!(st.cell_drives()[i].len(), l.lattice.cell_count() as usize);
+            assert_eq!(st.cell_weights()[i].len(), l.lattice.cell_count() as usize);
+            for c in 0..l.lattice.cell_count() {
+                let (field, drop, weight) = slabs[l.lattice.coords(c).2 as usize];
+                let d = st.cell_drives()[i][c as usize];
+                assert!((d.field.unwrap() - field).abs() <= 1e-12 * field, "{d:?}");
+                assert!((d.voltage.unwrap() - drop).abs() <= 1e-12 * drop, "{d:?}");
+                assert!(
+                    (st.cell_weights()[i][c as usize] - weight).abs() <= 1e-14 * weight,
+                    "layer {i}, cell {c}"
+                );
+            }
+        }
+    }
+
+    /// The two shells of the one-lattice fixture, coaxial, at `v`.
+    fn coaxial_stack<'a>(law: &'a dyn GenerationRate, r_inner: f64, v: f64) -> Stack<'a> {
+        let laws: [&dyn GenerationRate; 2] = [law, law];
+        Stack::new(
+            &[layer(3, 3, 4.0), layer(3, 2, 8.0)],
+            NeighbourRule::default(),
+            &laws,
+            v,
+            300.0,
+            f64::INFINITY,
+        )
+        .unwrap()
+        .with_geometry(coaxial(r_inner))
+        .unwrap()
+    }
+
+    #[test]
+    fn the_cell_maps_are_built_once_on_first_use() {
+        // The geometry-to-conduction chain builds nothing until a reader
+        // asks: the maps of the geometry solve are superseded unread by the
+        // conduction solve's. The first read builds them once, from the
+        // conduction solve's radial solution, and every later read is that
+        // build.
+        let law = power_law();
+        let layers = [layer(3, 3, 4.0), layer(3, 2, 8.0)];
+        let (v, v_eff, r_inner) = (5.0, 4.5, 10.0e-9);
+        let geometry = coaxial_stack(&law, r_inner, v);
+        assert!(!maps_built(&geometry));
+        let st = geometry
+            .with_conduction(&conduction(&layers, r_inner, v_eff))
+            .unwrap();
+        assert!(!maps_built(&st));
+        let (drives, weights) = (st.cell_drives().as_ptr(), st.cell_weights().as_ptr());
+        assert!(maps_built(&st));
+        check_cells(&st, &layers, r_inner, v_eff);
+        assert!(std::ptr::eq(drives, st.cell_drives().as_ptr()));
+        assert!(std::ptr::eq(weights, st.cell_weights().as_ptr()));
+        // The problems read the same maps, on the per-cell path.
+        for p in st.problems().unwrap() {
+            assert_eq!(p.path(), integrator::Path::PerCellHazards);
+        }
+        assert!(std::ptr::eq(drives, st.cell_drives().as_ptr()));
+        assert!(std::ptr::eq(weights, st.cell_weights().as_ptr()));
+        // The geometry alone, read: its maps are the uncharged solve's, at
+        // the applied voltage.
+        let geometry = coaxial_stack(&law, r_inner, v);
+        check_cells(&geometry, &layers, r_inner, v);
+        assert!(maps_built(&geometry));
+    }
+
+    #[test]
+    fn a_builder_refreshes_an_already_read_map() {
+        // Once read, the maps do not outlive the inputs they were built
+        // from: a builder that changes the geometry or the nominal drives
+        // drops them, and the next read builds them anew.
+        let law = power_law();
+        let layers = [layer(3, 3, 4.0), layer(3, 2, 8.0)];
+        let (v, v_eff, r_inner) = (5.0, 4.5, 10.0e-9);
+        let st = coaxial_stack(&law, r_inner, v);
+        let before = st.cell_drives();
+        check_cells(&st, &layers, r_inner, v);
+        assert!(before.iter().all(|d| d[0].injected_flux.is_none()));
+        let before = before[0][0].field;
+
+        // Injection: the flux and the energy join every cell's drive, the
+        // sub-slab entries stay.
+        let (flux, energies) = (1.0e18, [3.0e-19, 4.0e-19]);
+        let injected = st.with_injection(flux, &energies).unwrap();
+        assert!(!maps_built(&injected));
+        check_cells(&injected, &layers, r_inner, v);
+        for (d, &e) in injected.cell_drives().iter().zip(&energies) {
+            assert!(d
+                .iter()
+                .all(|c| c.injected_flux == Some(flux) && c.carrier_energy == Some(e)));
+        }
+
+        // Conduction: the cells read the solve's radial solution instead,
+        // at its effective bias.
+        let solve = conduction(&layers, r_inner, v_eff);
+        let conducted = injected.with_conduction(&solve).unwrap();
+        assert!(!maps_built(&conducted));
+        check_cells(&conducted, &layers, r_inner, v_eff);
+        assert!(conducted.cell_drives().iter().enumerate().all(|(i, d)| {
+            d.iter().all(|c| {
+                c.injected_flux == Some(solve.flux)
+                    && c.carrier_energy == Some(solve.energy[i])
+                    && c.current_density == Some(solve.current_density)
+            })
+        }));
+        assert_ne!(conducted.cell_drives()[0][0].field, before);
+
+        // Back to planar: no sub-slabs, so no maps.
+        let planar = conducted.with_geometry(Geometry::Planar).unwrap();
+        assert!(!maps_built(&planar));
+        assert!(planar.cell_drives().is_empty() && planar.cell_weights().is_empty());
+
+        // Coaxial again: the uncharged solve at the applied voltage, the
+        // conduction entries kept.
+        let again = planar.with_geometry(coaxial(r_inner)).unwrap();
+        assert!(!maps_built(&again));
+        check_cells(&again, &layers, r_inner, v);
+        assert!(again.cell_drives().iter().enumerate().all(|(i, d)| {
+            d.iter().all(|c| {
+                c.injected_flux == Some(solve.flux) && c.carrier_energy == Some(solve.energy[i])
+            })
+        }));
+    }
+
+    #[test]
+    fn a_shared_lattice_run_leaves_the_cell_maps_unbuilt() {
+        // `one_lattice` reads the sub-slabs themselves, one per cell layer
+        // of the shared lattice, and a shared-lattice run never the
+        // per-cell maps.
+        let law = power_law();
+        let layers = [layer(3, 3, 4.0), layer(3, 2, 8.0)];
+        let (v, r_inner) = (5.0, 10.0e-9);
+        let st = coaxial_stack(&law, r_inner, v)
+            .with_injection(1.0e18, &[3.0e-19, 4.0e-19])
+            .unwrap();
+        let one = st.one_lattice(&law).unwrap();
+        assert_eq!(one.depth_drives().len(), 5);
+        assert!(!maps_built(&st));
+        assert!(times(&one, 11, 16).iter().all(Option::is_some));
+        assert!(!maps_built(&st));
+        // The sub-slabs it read are those of the per-cell maps, built later.
+        let want = sub_slabs(&layers, r_inner, v);
+        let mut z = 0;
+        for (i, slabs) in want.iter().enumerate() {
+            for &(field, drop, weight) in slabs {
+                let d = one.depth_drives()[z];
+                assert!((d.field.unwrap() - field).abs() <= 1e-12 * field);
+                assert!((d.voltage.unwrap() - drop).abs() <= 1e-12 * drop);
+                assert!((one.depth_weights().unwrap()[z] - weight).abs() <= 1e-14 * weight);
+                assert_eq!(d.injected_flux, Some(1.0e18));
+                assert_eq!(
+                    d.carrier_energy,
+                    Some(st.drives()[i].carrier_energy.unwrap())
+                );
+                z += 1;
+            }
+        }
+        let first: Vec<Drive> = st.cell_drives()[0]
+            .chunks(9)
+            .map(|plane| plane[0])
+            .collect();
+        assert_eq!(&first[..], &one.depth_drives()[..3]);
     }
 
     #[test]

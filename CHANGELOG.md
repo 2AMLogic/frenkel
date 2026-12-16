@@ -266,6 +266,21 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- The coaxial per-cell maps are built on first use (#779, M8). `Stack` keeps
+  `cell_drives` and `cell_weights` in one private, thread-safe cache that the
+  first reader fills from the radial solution and the nominal drives of the
+  moment, and that `Stack::with_geometry`, `Stack::with_injection` and
+  `Stack::with_conduction` drop without rebuilding. A `[stack_mc.conduction]`
+  run in the coaxial geometry no longer fills a set of maps at the applied
+  bias only to discard them unread when the conduction solution replaces the
+  radial solution: the maps are built once, at the first read, from the
+  conduction solve. `Stack::one_lattice` reads the sub-slab drives and
+  weights from the same sub-slab calculation directly and builds no maps.
+  The geometry and conduction checks stay in the builders, the public
+  borrowed slices and their cell order are unchanged, and a planar stack's
+  maps stay empty. The sub-slab arithmetic is unchanged, so every drive,
+  weight, seeded sample and CLI report is identical bit for bit; operator
+  ruling of 2026-12-16 on #779 (option `defer-maps`).
 - `docs/design/shared-blocks.md` gains section 11, frenkel's answer to three
   revised interchange proposals, on model and pair records, on the effective
   mass and on signed band offsets (#781). Each proposal gets a disposition and
