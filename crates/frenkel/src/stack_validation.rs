@@ -14,20 +14,39 @@
 //! and no number is taken from the literature. Every input is illustrative
 //! (`Source::Assumed`); rows: `docs/data-provenance.md`, "`stack` test inputs
 //! (#212)" and "M3 multi-electrode stack test inputs".
+//!
+//! The coaxial cylindrical cases (#774) are the same kind of check on the
+//! radial solve of [`crate::fields`] (issue #752) and the radial sub-slab
+//! hazards of [`crate::stack`] (issue #754): Gauss's law in a charge-free
+//! shell stack, the closed form `C/L = 2 pi eps0 / S` derived in the `fields`
+//! module documentation, the first-order approach to the planar stack
+//! (`docs/design/m8-stacks.md`, section 14) and the thread determinism of the
+//! radial path. Row: "Coaxial cylindrical validation inputs (#774)". The
+//! fixtures are those of
+//! `crates/frenkel/src/fields.rs` (`coaxial_multilayer_matches_closed_form_and_conservation`,
+//! `coaxial_large_radius_sweep_converges_to_planar_at_first_order`),
+//! `crates/frenkel/tests/stack_radial.rs`
+//! (`field_driven_median_approaches_the_planar_result_at_first_order`) and
+//! `crates/frenkel/tests/conduction_stack.rs`
+//! (`radial_current_densities_converge_to_planar_at_first_order`), at a
+//! report-sized budget.
 
+use crate::conduction::{Conduction, ConductionLayer, DirectTunnelling, PotentialProfile};
+use crate::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE};
 #[cfg(feature = "fieldmap")]
 use crate::fieldmap::conductors::{Conductor, Plane};
 #[cfg(feature = "fieldmap")]
 use crate::fieldmap::multi_electrode::{multi_electrode_map, MultiElectrodeSpec};
-#[cfg(feature = "fieldmap")]
-use crate::fields::EPS0;
+use crate::fields::{self, Geometry, Layer, EPS0};
 use crate::integrator;
 use crate::integrator_validation::TestLaw;
 use crate::lattice::{Lattice, NeighbourRule};
 use crate::numerics::linear::line_fit;
-use crate::stack::{run, Stack, StackLayer};
+use crate::parameter::{unit, Parameter, Source};
+use crate::stack::{run, Stack, StackLayer, StackSample};
 use crate::stats::weibull::weibull_plot;
-use crate::testing::{on_threads, DEFAULT_THREAD_COUNTS};
+use crate::testing::{on_threads, rel_err, DEFAULT_THREAD_COUNTS};
+use std::f64::consts::TAU;
 
 /// Exponent `n` of the test rate law `(E / 1 GV/m)^n` per second. A stub, not
 /// a physics model (`docs/design/m8-stacks.md`, section 3).
@@ -96,7 +115,7 @@ pub const DETERMINISM_SEEDS: [u64; 3] = [0, 1, u64::MAX];
 /// Edge of a cell, in m (`docs/data-provenance.md`, "`stack` test inputs").
 const CELL: f64 = 1.0e-9;
 
-/// Why a check could not be evaluated (a library call failed).
+/// Why a check could not be evaluated (a library call failed or its output was invalid).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StackCheckError(pub String);
 
@@ -400,17 +419,17 @@ pub fn floating_plate_divider_error() -> Result<f64, StackCheckError> {
 
 /// Number of samples (over [`DETERMINISM_SEEDS`]) of the bilayer run that
 /// differ in a bit between the first of [`DEFAULT_THREAD_COUNTS`] and any
-/// other: `t_BD`, the first layer to break down and each layer's `t_BD`
-/// (`docs/architecture.md`, "Parallelism model").
+/// other. Compares the sample index, `t_BD`, the first layer to break down,
+/// and each layer's `t_BD` and defect count (`docs/architecture.md`,
+/// "Parallelism model").
 ///
 /// # Errors
 ///
-/// [`StackCheckError`] if a library call fails.
+/// [`StackCheckError`] if the `parallel` feature is disabled or a library call fails.
 pub fn determinism_differences() -> Result<usize, StackCheckError> {
     let law = power_law();
-    let layers = bilayer();
     let stack = Stack::new(
-        &layers,
+        &bilayer(),
         NeighbourRule::Face,
         &[&law, &law],
         VOLTAGE,
@@ -418,35 +437,520 @@ pub fn determinism_differences() -> Result<usize, StackCheckError> {
         f64::INFINITY,
     )
     .map_err(|e| err("determinism stack", e))?;
-    let bits = |t: Option<f64>| t.map_or(u64::MAX, f64::to_bits);
+    differing_samples(&stack)
+}
+
+/// Count sample differences against the first thread count for each seed.
+fn differing_samples(stack: &Stack<'_>) -> Result<usize, StackCheckError> {
+    if !cfg!(feature = "parallel") {
+        return Err(StackCheckError(
+            "comparing stack samples across thread counts requires the parallel feature".to_owned(),
+        ));
+    }
     let mut differing = 0;
     for seed in DETERMINISM_SEEDS {
         let rows_on = |threads: usize| {
-            on_threads(threads, || {
-                run(&stack, seed, 0, DETERMINISM_SAMPLES).map(|rs| {
-                    rs.into_iter()
-                        .map(|s| {
-                            (
-                                s.sample,
-                                s.layer,
-                                bits(s.t_bd),
-                                s.layer_results
-                                    .iter()
-                                    .map(|r| bits(r.t_bd))
-                                    .collect::<Vec<u64>>(),
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                })
-            })
-            .map_err(|e| err("determinism run", e))
+            on_threads(threads, || run(stack, seed, 0, DETERMINISM_SAMPLES))
+                .map_err(|e| err("determinism run", e))
         };
         let reference = rows_on(DEFAULT_THREAD_COUNTS[0])?;
         for &threads in &DEFAULT_THREAD_COUNTS[1..] {
             let rows = rows_on(threads)?;
-            differing += reference.iter().zip(&rows).filter(|(a, b)| a != b).count();
-            differing += reference.len().abs_diff(rows.len());
+            differing += count_sample_differences(&reference, &rows);
         }
     }
     Ok(differing)
+}
+
+fn count_sample_differences(reference: &[StackSample], rows: &[StackSample]) -> usize {
+    let layer_values = |r: &integrator::SampleResult| (r.t_bd.map(f64::to_bits), r.defects);
+    let changed = reference
+        .iter()
+        .zip(rows)
+        .filter(|(a, b)| {
+            a.sample != b.sample
+                || a.layer != b.layer
+                || a.t_bd.map(f64::to_bits) != b.t_bd.map(f64::to_bits)
+                || a.layer_results
+                    .iter()
+                    .map(layer_values)
+                    .ne(b.layer_results.iter().map(layer_values))
+        })
+        .count();
+    changed + reference.len().abs_diff(rows.len())
+}
+
+// ---- Coaxial cylindrical shells (#774) ----
+
+/// The electrostatics report stack, inner to outer: the five-layer test stack
+/// of `crates/frenkel/src/fields.rs` (`docs/data-provenance.md`, "Example
+/// layer thicknesses and relative permittivities"), four permittivity jumps.
+pub const COAXIAL_STACK: [Layer; 5] = [
+    Layer::new(1.0e-9, 3.9),
+    Layer::new(2.5e-9, 25.0),
+    Layer::new(0.7e-9, 7.5),
+    Layer::new(4.0e-9, 11.7),
+    Layer::new(1.5e-9, 80.0),
+];
+/// Applied voltage of the electrostatics report stack, in V, on the inner
+/// electrode.
+pub const COAXIAL_VOLTAGE: f64 = 2.3;
+/// Inner radius of the electrostatics report stack, in m: about its total
+/// thickness of 9.7 nm, so the closed form differs from the planar one by
+/// `O(1)`.
+pub const COAXIAL_R_INNER: f64 = 10.0e-9;
+/// Largest accepted relative jump of `r eps E` across a shell boundary, and
+/// relative error of `C/L` against the closed form: rounding of `ln_1p`
+/// against `ln` of the ratio, a few ulp.
+pub const COAXIAL_REL_TOL: f64 = 1.0e-12;
+/// Largest accepted difference between the sum of the shell drops and the
+/// applied voltage, in V: rounding of five sums and products.
+pub const COAXIAL_VOLTAGE_TOL: f64 = 1.0e-12;
+/// `r_inner / d` of the planar-limit sweep, `d` the total stack thickness:
+/// the capacitance per area `(C/L) / (2 pi r_inner)` approaches the planar
+/// `C/A` as `d / r_inner` falls (`fields` module documentation, "Coaxial
+/// cylindrical model").
+pub const COAXIAL_PLANAR_RADII: [f64; 5] = [10.0, 1.0e2, 1.0e3, 1.0e4, 1.0e5];
+/// Largest accepted relative error of the capacitance per area, per unit
+/// `d / r_inner`, over [`COAXIAL_PLANAR_RADII`]
+/// (`coaxial_large_radius_sweep_converges_to_planar_at_first_order` bounds
+/// it by `2 d / r_inner`).
+pub const COAXIAL_FIRST_ORDER_FACTOR: f64 = 2.0;
+
+/// What the coaxial solve gives against Gauss's law and the closed form.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CoaxialElectrostaticsResult {
+    /// Largest relative jump of `r eps_j E_j(r)` across the `N - 1` shell
+    /// boundaries; compared with [`COAXIAL_REL_TOL`].
+    pub displacement_jump: f64,
+    /// The sum of the reported shell drops, in V; compared with the applied
+    /// voltage within [`COAXIAL_VOLTAGE_TOL`].
+    pub voltage_sum: f64,
+    /// `|C/L - C_closed| / C_closed` with
+    /// `C_closed = 2 pi eps0 / sum_i ln(r_{i+1} / r_i) / eps_i` from the radii
+    /// themselves; compared with [`COAXIAL_REL_TOL`].
+    pub capacitance_error: f64,
+    /// Largest relative error of the capacitance per area
+    /// `(C/L) / (2 pi r_inner)` against the planar `C/A`, per unit
+    /// `d / r_inner`, over [`COAXIAL_PLANAR_RADII`]; compared with
+    /// [`COAXIAL_FIRST_ORDER_FACTOR`].
+    pub planar_error_per_order: f64,
+}
+
+/// The coaxial solve against Gauss's law and the closed forms (`fields`
+/// module documentation, "Coaxial cylindrical model"): the radial
+/// displacement `r eps_j E_j(r)` is conserved across every shell boundary of
+/// a charge-free stack, the shell drops sum to the applied voltage, `C/L`
+/// equals `2 pi eps0 / sum_i ln(r_{i+1} / r_i) / eps_i` with the logarithms
+/// taken of the radii rather than through `ln_1p`, and the capacitance per
+/// area `(C/L) / (2 pi r_inner)` approaches the planar `C/A` in proportion
+/// to `d / r_inner`. Calls [`fields::solve_coaxial_stack_uncharged`] and
+/// [`fields::solve_stack_uncharged`]; no Monte Carlo.
+///
+/// # Errors
+///
+/// [`StackCheckError`] if a solve fails or a measurement is missing or invalid.
+pub fn coaxial_electrostatics_result() -> Result<CoaxialElectrostaticsResult, StackCheckError> {
+    let fe = |what: &'static str| move |e: fields::FieldError| err(what, e);
+    let r_param = |r: f64| Parameter::assumed(r, unit::LENGTH);
+    let layers = &COAXIAL_STACK;
+    let v = COAXIAL_VOLTAGE;
+    let sol = fields::solve_coaxial_stack_uncharged(layers, r_param(COAXIAL_R_INNER), v)
+        .map_err(fe("coaxial solve"))?;
+
+    let displacement_jump = coaxial_displacement_jump(&sol)?;
+
+    // The independent closed form from the radii r_0, r_1, ..., r_n.
+    let (mut radii, mut r) = (vec![COAXIAL_R_INNER], COAXIAL_R_INNER);
+    for l in layers {
+        r += l.thickness;
+        radii.push(r);
+    }
+    let s: f64 = layers
+        .iter()
+        .zip(radii.windows(2))
+        .map(|(l, w)| (w[1] / w[0]).ln() / l.eps_r)
+        .sum();
+    let c_closed = TAU * EPS0 / s;
+    let capacitance_error = rel_err(sol.capacitance_per_length, c_closed);
+
+    let planar = fields::solve_stack_uncharged(layers, v).map_err(fe("planar solve"))?;
+    let d: f64 = layers.iter().map(|l| l.thickness).sum();
+    let capacitances_per_area = COAXIAL_PLANAR_RADII
+        .iter()
+        .map(|&ratio| {
+            let r_inner = ratio * d;
+            fields::solve_coaxial_stack_uncharged(layers, r_param(r_inner), v)
+                .map(|far| far.capacitance_per_length / (TAU * r_inner))
+                .map_err(fe("coaxial planar-limit solve"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let planar_error_per_order =
+        coaxial_planar_limit_error(planar.capacitance_per_area, &capacitances_per_area)?;
+
+    Ok(CoaxialElectrostaticsResult {
+        displacement_jump,
+        voltage_sum: sol.voltage_drop.iter().sum(),
+        capacitance_error,
+        planar_error_per_order,
+    })
+}
+
+fn coaxial_displacement_jump(sol: &fields::CoaxialStackSolution) -> Result<f64, StackCheckError> {
+    let layers = &COAXIAL_STACK;
+    let interfaces = layers.len() - 1;
+    let radii = layers.len() + 1;
+    if sol.interface_field.len() != interfaces || sol.shell_radii.len() != radii {
+        return Err(StackCheckError(format!(
+            "coaxial displacement: expected {interfaces} interface fields and {radii} shell radii, got {} and {}",
+            sol.interface_field.len(),
+            sol.shell_radii.len(),
+        )));
+    }
+
+    let mut largest = 0.0_f64;
+    for (i, (field, pair)) in sol
+        .interface_field
+        .iter()
+        .zip(layers.windows(2))
+        .enumerate()
+    {
+        let r = sol.shell_radii[i + 1];
+        let below = r * pair[0].eps_r * field.below;
+        let above = r * pair[1].eps_r * field.above;
+        let error = rel_err(below, above);
+        if !(below.is_finite() && above.is_finite() && error.is_finite()) {
+            return Err(StackCheckError(format!(
+                "coaxial displacement: non-finite value at interface {}",
+                i + 1,
+            )));
+        }
+        largest = largest.max(error);
+    }
+    Ok(largest)
+}
+
+fn coaxial_planar_limit_error(
+    planar_capacitance_per_area: f64,
+    capacitances_per_area: &[f64],
+) -> Result<f64, StackCheckError> {
+    let expected = COAXIAL_PLANAR_RADII.len();
+    if capacitances_per_area.len() != expected {
+        return Err(StackCheckError(format!(
+            "coaxial planar limit: expected {expected} capacitances, got {}",
+            capacitances_per_area.len(),
+        )));
+    }
+
+    let mut largest = 0.0_f64;
+    for (&c_area, ratio) in capacitances_per_area.iter().zip(COAXIAL_PLANAR_RADII) {
+        let error = rel_err(c_area, planar_capacitance_per_area) * ratio;
+        if !(c_area.is_finite() && planar_capacitance_per_area.is_finite() && error.is_finite()) {
+            return Err(StackCheckError(format!(
+                "coaxial planar limit: non-finite value at r_inner / d = {ratio}",
+            )));
+        }
+        largest = largest.max(error);
+    }
+    Ok(largest)
+}
+
+/// Cells through the shell of the radial Monte Carlo report fixture, each of
+/// the 1 nm cell edge; the shell is `4 nm` of relative permittivity 4.
+pub const COAXIAL_SHELL_CELLS: u32 = 4;
+/// Relative permittivity of the shell of the radial Monte Carlo report
+/// fixture.
+pub const COAXIAL_SHELL_EPS: f64 = 4.0;
+/// Inner radius of the near case, in total thicknesses `d`: equal to the
+/// thickness, so the field at the inner electrode is `1 / ln 2` times the
+/// planar one and that at the outer electrode `1 / (2 ln 2)`.
+pub const COAXIAL_NEAR_RADIUS: f64 = 1.0;
+/// Inner radius of the far case, in total thicknesses: `d / r_inner = 0.01`,
+/// the planar limit at first order.
+pub const COAXIAL_FAR_RADIUS: f64 = 100.0;
+/// Smallest accepted relative drop of the median time to breakdown at
+/// [`COAXIAL_NEAR_RADIUS`] below the planar median.
+pub const COAXIAL_MEDIAN_DROP_MIN: f64 = 0.1;
+/// Largest accepted relative difference of the median time to breakdown at
+/// [`COAXIAL_FAR_RADIUS`] from the planar median.
+pub const COAXIAL_MEDIAN_REL_TOL: f64 = 0.01;
+/// Seed of the radial Monte Carlo report runs.
+pub const COAXIAL_SEED: u64 = 774_001;
+
+/// The radial Monte Carlo report fixture: one shell of [`COAXIAL_SHELL_CELLS`]
+/// cells, [`SIDE`] columns per side, at [`VOLTAGE`] and [`TEMPERATURE`].
+fn coaxial_shell() -> [StackLayer; 1] {
+    [StackLayer {
+        lattice: lattice(SIDE, COAXIAL_SHELL_CELLS),
+        eps_r: COAXIAL_SHELL_EPS,
+    }]
+}
+
+/// The radial Monte Carlo report fixture, planar (`r_inner` `None`) or
+/// coaxial around `r_inner` (in m).
+fn coaxial_fixture(law: &TestLaw, r_inner: Option<f64>) -> Result<Stack<'_>, StackCheckError> {
+    let layers = coaxial_shell();
+    let stack = Stack::new(
+        &layers,
+        NeighbourRule::Face,
+        &[law],
+        VOLTAGE,
+        TEMPERATURE,
+        f64::INFINITY,
+    )
+    .map_err(|e| err("coaxial stack", e))?;
+    match r_inner {
+        None => Ok(stack),
+        Some(r) => stack
+            .with_geometry(Geometry::coaxial_cylindrical(Parameter::assumed(
+                r,
+                unit::LENGTH,
+            )))
+            .map_err(|e| err("coaxial geometry", e)),
+    }
+}
+
+/// The median of the breakdown times of `samples` (`sorted[n / 2]` of the
+/// ascending times); every sample must have broken down.
+fn median_time(samples: &[StackSample]) -> Result<f64, StackCheckError> {
+    let mut times: Vec<f64> = samples
+        .iter()
+        .map(|s| {
+            s.t_bd
+                .ok_or_else(|| StackCheckError("a sample did not break down".to_owned()))
+        })
+        .collect::<Result<_, _>>()?;
+    if times.is_empty() {
+        return Err(StackCheckError("the run returned no samples".to_owned()));
+    }
+    times.sort_by(f64::total_cmp);
+    Ok(times[times.len() / 2])
+}
+
+/// What the radial Monte Carlo gives against the planar stack.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CoaxialMedianResult {
+    /// `t_coaxial / t_planar - 1` of the medians at [`COAXIAL_NEAR_RADIUS`]:
+    /// negative, and below `-COAXIAL_MEDIAN_DROP_MIN`.
+    pub near: f64,
+    /// `t_coaxial / t_planar - 1` of the medians at [`COAXIAL_FAR_RADIUS`]:
+    /// compared with [`COAXIAL_MEDIAN_REL_TOL`] in absolute value.
+    pub far: f64,
+}
+
+/// The radial per-layer Monte Carlo against the planar stack
+/// (`docs/design/m8-stacks.md`, section 14, "Convergence to planar"): the
+/// same shell, law, voltage, temperature, reference area (the lattice's, on
+/// the inner electrode), seed and sample indices in both geometries, so the
+/// two runs share their variates. The field-sensitive stub law
+/// `(E / 1 GV/m)^4` makes the higher field at the inner electrode dominate
+/// at the small radius. Runs `3 * SAMPLES` samples of [`SIDE`] x [`SIDE`] x
+/// [`COAXIAL_SHELL_CELLS`] cells.
+///
+/// # Errors
+///
+/// [`StackCheckError`] if a library call fails or a sample is censored.
+pub fn coaxial_median_result() -> Result<CoaxialMedianResult, StackCheckError> {
+    let law = power_law();
+    let d = f64::from(COAXIAL_SHELL_CELLS) * CELL;
+    let median_at = |r_inner: Option<f64>| -> Result<f64, StackCheckError> {
+        let stack = coaxial_fixture(&law, r_inner)?;
+        let samples = run(&stack, COAXIAL_SEED, 0, SAMPLES).map_err(|e| err("coaxial run", e))?;
+        median_time(&samples)
+    };
+    let t_planar = median_at(None)?;
+    let ratio = |r: f64| median_at(Some(r)).map(|t| t / t_planar - 1.0);
+    Ok(CoaxialMedianResult {
+        near: ratio(COAXIAL_NEAR_RADIUS * d)?,
+        far: ratio(COAXIAL_FAR_RADIUS * d)?,
+    })
+}
+
+/// Number of samples (over [`DETERMINISM_SEEDS`]) of the coaxial run at
+/// [`COAXIAL_NEAR_RADIUS`] that differ in a bit between the first of
+/// [`DEFAULT_THREAD_COUNTS`] and any other. Compares the same sample fields
+/// as [`determinism_differences`]. The path is the radial sub-slab hazards of
+/// `docs/design/m8-stacks.md`, section 14 (`Path::PerCellHazards`).
+///
+/// # Errors
+///
+/// [`StackCheckError`] if the `parallel` feature is disabled or a library call fails.
+pub fn coaxial_determinism_differences() -> Result<usize, StackCheckError> {
+    let law = power_law();
+    let d = f64::from(COAXIAL_SHELL_CELLS) * CELL;
+    let stack = coaxial_fixture(&law, Some(COAXIAL_NEAR_RADIUS * d))?;
+    differing_samples(&stack)
+}
+
+/// Thickness of the tunnelling shell of the current-density report case, in m.
+pub const COAXIAL_TUNNELLING_THICKNESS: f64 = 4.0e-9;
+/// Relative permittivity of the tunnelling shell of the current-density
+/// report case.
+pub const COAXIAL_TUNNELLING_EPS: f64 = 3.9;
+/// Barrier offset of the tunnelling shell of the current-density report
+/// case, in eV.
+pub const COAXIAL_BARRIER_EV: f64 = 3.0;
+/// Effective mass of the tunnelling shell of the current-density report
+/// case, in units of `m0`.
+pub const COAXIAL_MASS_RATIO: f64 = 0.5;
+/// Electrode Fermi energy of the direct-tunnelling mechanism of the
+/// current-density report case, in eV.
+pub const COAXIAL_FERMI_EV: f64 = 5.0;
+/// Inner-injecting bias of the current-density report case, in V: negative,
+/// so the inner electrode is the cathode and the current density is referred
+/// to `r_inner`.
+pub const COAXIAL_TUNNELLING_VOLTAGE: f64 = -1.0;
+/// Inner radius of the near current-density case, in shell thicknesses.
+pub const COAXIAL_CURRENT_NEAR_RADIUS: f64 = 1.0;
+/// Inner radius of the far current-density case, in shell thicknesses: the
+/// difference from the planar current density is `O(L / r_inner)`, and below
+/// [`COAXIAL_CURRENT_REL_TOL`] here.
+pub const COAXIAL_CURRENT_FAR_RADIUS: f64 = 320.0;
+/// Smallest accepted relative rise of the current density at the injecting
+/// inner surface at [`COAXIAL_CURRENT_NEAR_RADIUS`] over the planar one.
+pub const COAXIAL_CURRENT_RISE_MIN: f64 = 0.25;
+/// Largest accepted relative difference of the current density at
+/// [`COAXIAL_CURRENT_FAR_RADIUS`] from the planar one.
+pub const COAXIAL_CURRENT_REL_TOL: f64 = 0.01;
+
+/// What the radial direct-tunnelling current gives against the planar stack.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CoaxialCurrentResult {
+    /// `J_inner / J_planar - 1` at [`COAXIAL_CURRENT_NEAR_RADIUS`]; above
+    /// [`COAXIAL_CURRENT_RISE_MIN`].
+    pub near: f64,
+    /// `J_inner / J_planar - 1` at [`COAXIAL_CURRENT_FAR_RADIUS`]; compared
+    /// with [`COAXIAL_CURRENT_REL_TOL`] in absolute value.
+    pub far: f64,
+}
+
+/// The radial direct-tunnelling current density against the planar one
+/// (`docs/design/m4-conduction.md`, section 18): one shell of
+/// [`COAXIAL_TUNNELLING_THICKNESS`] under the inner-injecting bias
+/// [`COAXIAL_TUNNELLING_VOLTAGE`], so the reference surface of the radial
+/// current density is the inner electrode
+/// ([`PotentialProfile::cathode_radius`] is `r_inner`). The inner boundary
+/// has the higher field and the thinner barrier, so the current rises at the
+/// small radius, and it approaches the planar result as `L / r_inner` falls
+/// (`radial_current_densities_converge_to_planar_at_first_order`). No Monte
+/// Carlo.
+///
+/// # Errors
+///
+/// [`StackCheckError`] if a library call fails.
+pub fn coaxial_current_result() -> Result<CoaxialCurrentResult, StackCheckError> {
+    let ce = |what: &'static str| move |e: crate::conduction::ConductionError| err(what, e);
+    let fe = |what: &'static str| move |e: fields::FieldError| err(what, e);
+    let layer = ConductionLayer::from_ev(
+        Layer::new(COAXIAL_TUNNELLING_THICKNESS, COAXIAL_TUNNELLING_EPS),
+        COAXIAL_BARRIER_EV,
+        Source::Assumed,
+        COAXIAL_MASS_RATIO,
+        Source::Assumed,
+    )
+    .map_err(ce("tunnelling layer"))?;
+    let layers = [layer];
+    let dt = DirectTunnelling::new(
+        Parameter::assumed(COAXIAL_FERMI_EV * ELEMENTARY_CHARGE.value(), unit::ENERGY),
+        Parameter::assumed(ELECTRON_MASS.value(), unit::MASS),
+    )
+    .map_err(ce("direct tunnelling"))?;
+    let v = COAXIAL_TUNNELLING_VOLTAGE;
+    let planar = PotentialProfile::new(
+        &layers,
+        &fields::solve_stack_uncharged(&[layer.layer()], v).map_err(fe("planar solve"))?,
+    )
+    .map_err(ce("planar profile"))?;
+    let j_planar = dt
+        .current_density(&planar, &[], TEMPERATURE)
+        .map_err(ce("planar current"))?;
+    let j_inner = |ratio: f64| -> Result<f64, StackCheckError> {
+        let r_inner = ratio * COAXIAL_TUNNELLING_THICKNESS;
+        let sol = fields::solve_coaxial_stack_uncharged(
+            &[layer.layer()],
+            Parameter::assumed(r_inner, unit::LENGTH),
+            v,
+        )
+        .map_err(fe("coaxial solve"))?;
+        let radial = PotentialProfile::coaxial(&layers, &sol).map_err(ce("radial profile"))?;
+        if radial.cathode_radius() != Some(r_inner) {
+            return Err(StackCheckError(format!(
+                "the cathode is not the inner electrode: {:?}",
+                radial.cathode_radius()
+            )));
+        }
+        dt.current_density(&radial, &[], TEMPERATURE)
+            .map_err(ce("radial current"))
+    };
+    let ratio = |r: f64| j_inner(r).map(|j| j / j_planar - 1.0);
+    Ok(CoaxialCurrentResult {
+        near: ratio(COAXIAL_CURRENT_NEAR_RADIUS)?,
+        far: ratio(COAXIAL_CURRENT_FAR_RADIUS)?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(not(feature = "parallel"))]
+    #[test]
+    fn thread_determinism_helpers_report_parallel_is_unavailable() {
+        for result in [determinism_differences(), coaxial_determinism_differences()] {
+            assert!(result.unwrap_err().0.contains("parallel feature"));
+        }
+    }
+
+    #[test]
+    fn coaxial_determinism_counts_a_changed_layer_defect_count() {
+        let law = power_law();
+        let radius = COAXIAL_NEAR_RADIUS * f64::from(COAXIAL_SHELL_CELLS) * CELL;
+        let stack = coaxial_fixture(&law, Some(radius)).unwrap();
+        let reference = run(&stack, DETERMINISM_SEEDS[0], 0, 2).unwrap();
+        let mut rows = reference.clone();
+        assert_eq!(count_sample_differences(&reference, &rows), 0);
+
+        rows[0].layer_results[0].defects += 1;
+        assert_eq!(count_sample_differences(&reference, &rows), 1);
+    }
+
+    #[test]
+    fn coaxial_displacement_requires_every_interface_and_finite_values() {
+        let sol = fields::solve_coaxial_stack_uncharged(
+            &COAXIAL_STACK,
+            Parameter::assumed(COAXIAL_R_INNER, unit::LENGTH),
+            COAXIAL_VOLTAGE,
+        )
+        .unwrap();
+        assert!(coaxial_displacement_jump(&sol).unwrap() <= COAXIAL_REL_TOL);
+
+        let mut missing = sol.clone();
+        missing.interface_field.clear();
+        assert!(coaxial_displacement_jump(&missing).is_err());
+
+        let mut missing = sol.clone();
+        missing.shell_radii.pop();
+        assert!(coaxial_displacement_jump(&missing).is_err());
+
+        let mut invalid = sol;
+        invalid.interface_field[0].below = f64::NAN;
+        assert!(coaxial_displacement_jump(&invalid).is_err());
+
+        invalid.interface_field[0].below = f64::INFINITY;
+        invalid.interface_field[0].above = f64::INFINITY;
+        assert!(coaxial_displacement_jump(&invalid).is_err());
+    }
+
+    #[test]
+    fn coaxial_planar_limit_requires_every_radius_and_finite_errors() {
+        let values = [1.0; COAXIAL_PLANAR_RADII.len()];
+        assert_eq!(coaxial_planar_limit_error(1.0, &values).unwrap(), 0.0);
+        assert!(coaxial_planar_limit_error(1.0, &values[1..]).is_err());
+
+        let mut invalid = values;
+        invalid[0] = f64::NAN;
+        assert!(coaxial_planar_limit_error(1.0, &invalid).is_err());
+        invalid.fill(f64::NAN);
+        assert!(coaxial_planar_limit_error(1.0, &invalid).is_err());
+    }
 }

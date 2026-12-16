@@ -83,6 +83,31 @@ All notable changes to this project are recorded here. The format follows
   and reports `geometry` and `r_inner` in its summary. Planar inputs and
   results are unchanged bit for bit; radial samples are bit-identical
   across 1, 2 and 8 threads.
+- Coaxial cylindrical stack checks in the validation report and a runnable
+  example (#774, M3/M8). `stack_validation::coaxial_electrostatics_result`,
+  `coaxial_median_result`, `coaxial_current_result` and
+  `coaxial_determinism_differences` feed nine new report rows on the radial
+  solve (#752) and the radial per-layer Monte Carlo path (#754). M3:
+  `r eps E` is continuous across every shell boundary, the shell drops sum
+  to the applied voltage, `C/L` equals `2 pi eps0 / sum_i ln(r_{i+1} / r_i) / eps_i`
+  within 1e-12, and the capacitance per area `(C/L) / (2 pi r_inner)`
+  approaches the planar `C/A` within `2 d / r_inner` over `r_inner / d` from
+  10 to 1e5 (`m3.coaxial_displacement_continuous`,
+  `m3.coaxial_voltage_conserved`, `m3.coaxial_capacitance_closed_form`,
+  `m3.coaxial_planar_limit`). M8, on a matched field-sensitive fixture: the
+  median time to breakdown at `r_inner = d` is at least 10 % below the planar
+  one and within 1 % of it at `r_inner = 100 d`; the direct-tunnelling
+  current density at the injecting inner surface at `r_inner = L` is at least
+  25 % above the planar one and within 1 % of it at `r_inner = 320 L`; the
+  radial samples are bit-identical on 1, 2 and 8 threads
+  (`m8.coaxial_median_shorter_near`, `m8.coaxial_median_planar_far`,
+  `m8.coaxial_current_rises_near`, `m8.coaxial_current_planar_far`,
+  `m8.coaxial_thread_determinism`). The planar and coaxial thread-determinism
+  rows require the `parallel` feature. The coaxial checks share one `assumed` provenance
+  row. `examples/stack_coaxial.toml` runs the two-shell `examples/stack.toml`
+  stack around a 10 nm inner electrode through `[stack]`, is listed in
+  `docs/usage.md`, and is checked against the library solve and across
+  thread counts by `crates/frenkel-cli/tests/examples.rs`.
 - Radial sub-slab drives and shell-volume weights on the shared lattice
   (#775, M8). `Stack::one_lattice` forwards the coaxial sub-slab drives and
   hazard weights of #754 to `OneLattice` in layer order, so a percolation

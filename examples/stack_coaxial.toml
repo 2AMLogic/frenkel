@@ -1,0 +1,18 @@
+# M3: the field in each shell of a coaxial cylindrical dielectric stack,
+# solved in 1-D from Gauss's law in cylindrical symmetry (frenkel::fields,
+# `geometry = "coaxial_cylindrical"`). The layers are concentric shells
+# around an inner electrode of radius `r_inner`, ordered from the inner one
+# outward; the field in a shell falls as 1 / r, so the inner shell carries
+# the larger field. The report gives the capacitance per unit axial length
+# (F/m) instead of the per-area value of examples/stack.toml. The thicknesses,
+# permittivities and radius are illustrative, not a dataset.
+schema_version = 1
+
+[stack]
+geometry = "coaxial_cylindrical"
+r_inner = 10.0e-9           # m, radius of the inner electrode (at `voltage`)
+voltage = 1.5               # V, on the inner electrode; the outer one is at 0 V
+layers = [
+  { thickness = 1.0e-9, eps_r = 3.9 },    # m, dimensionless; the inner shell
+  { thickness = 2.0e-9, eps_r = 22.0 },   # the outer shell ends at r = 13 nm
+]
