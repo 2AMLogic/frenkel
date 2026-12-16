@@ -8,8 +8,15 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ## Entries
 
+### 2026-12-16
+
+- **PR #778**: feat: add coaxial stack checks to the validation report and example
+- **Issue #774** (closed): M3/M8: Add coaxial cylindrical stack checks to the validation report and a runnable CLI example
+
 ### 2026-12-15
 
+- **PR #777**: feat: drive the one-lattice coaxial stack from sub-slab hazards
+- **Issue #775** (closed): M8: Propagate radial sub-slab drives and shell volume weights through Stack::one_lattice
 - **PR #770**: feat: add the inter-conductor laws to the M2 model comparison
 - **PR #771**: refactor: share one first-occurrence append for validity warnings
 - **PR #772**: feat: compare the M1 percolation sweep with Suñé 2001
