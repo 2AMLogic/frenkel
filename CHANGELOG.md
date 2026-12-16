@@ -281,6 +281,17 @@ All notable changes to this project are recorded here. The format follows
   maps stay empty. The sub-slab arithmetic is unchanged, so every drive,
   weight, seeded sample and CLI report is identical bit for bit; operator
   ruling of 2026-12-16 on #779 (option `defer-maps`).
+- `docs/design/shared-blocks.md` gains section 11, frenkel's answer to three
+  revised interchange proposals, on model and pair records, on the effective
+  mass and on signed band offsets (#781). Each proposal gets a disposition and
+  its reason. The three SiN electron-mass entries are classified from the
+  source: the two amorphous endpoints are a tunnelling mass and the calculated
+  light-electron value is a band-curvature tensor component, so neither the
+  density-of-states nor the conductivity quantity is assigned. The signed
+  offset mapping is confirmed for (sapphire, Si), (+2.8, −4.9) eV, with
+  frenkel's `ValenceOffset` changing sign at the conversion, and all
+  seventeen offset entries are checked against their cited tables and figures.
+  Documentation only.
 - Rate-law validity warnings (#767): one shared `OutOfRange::keep_first`
   replaces the compare-and-push loop that five collectors repeated: the
   per-sample integrator report, the streaming quantile run, the CLI sample
