@@ -8,7 +8,7 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-15T23:04:49Z (snapshot; compare against live labels)_
+_Generated: 2026-12-16T03:35:15Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -43,8 +43,7 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-- **#774**: M3/M8: Add coaxial cylindrical stack checks to the validation report and a runnable CLI example
-- **#775**: M8: Propagate radial sub-slab drives and shell volume weights through Stack::one_lattice
+_None._
 
 ## PRs Awaiting Review
 
@@ -64,12 +63,10 @@ Issues carrying `loom:curated`.
 
 - **#343**: M2/M11: calibrated time to breakdown for ultra-thin SiO2, from low-voltage wear-out to sub-millisecond intended breakdown *(curated)* *(held)*
 - **#360**: M4: pre-breakdown leakage in absolute magnitude at low bias, and resistance at a read bias for intact, stressed and broken films *(curated)* *(held)*
-- **#774**: M3/M8: Add coaxial cylindrical stack checks to the validation report and a runnable CLI example *(curated)*
-- **#775**: M8: Propagate radial sub-slab drives and shell volume weights through Stack::one_lattice *(curated)*
 
 ## Proposed (Architect / Hermit)
 
-_None._
+- **#779**: Build coaxial cell maps only when first used *(hermit)* *(held)*
 
 ## Epics
 
@@ -83,11 +80,11 @@ _None._
 | Very important | 0 |
 | Important | 0 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 2 |
+| In Progress (`loom:building`) | 0 |
 | Held, no other bucket | 2 |
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
-| Curated | 4 |
-| Architect / Hermit proposals | 0 |
+| Curated | 2 |
+| Architect / Hermit proposals | 1 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
