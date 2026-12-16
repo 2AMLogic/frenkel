@@ -266,6 +266,21 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- The coaxial per-cell maps are built on first use (#779, M8). `Stack` keeps
+  `cell_drives` and `cell_weights` in one private, thread-safe cache that the
+  first reader fills from the radial solution and the nominal drives of the
+  moment, and that `Stack::with_geometry`, `Stack::with_injection` and
+  `Stack::with_conduction` drop without rebuilding. A `[stack_mc.conduction]`
+  run in the coaxial geometry no longer fills a set of maps at the applied
+  bias only to discard them unread when the conduction solution replaces the
+  radial solution: the maps are built once, at the first read, from the
+  conduction solve. `Stack::one_lattice` reads the sub-slab drives and
+  weights from the same sub-slab calculation directly and builds no maps.
+  The geometry and conduction checks stay in the builders, the public
+  borrowed slices and their cell order are unchanged, and a planar stack's
+  maps stay empty. The sub-slab arithmetic is unchanged, so every drive,
+  weight, seeded sample and CLI report is identical bit for bit; operator
+  ruling of 2026-12-16 on #779 (option `defer-maps`).
 - Rate-law validity warnings (#767): one shared `OutOfRange::keep_first`
   replaces the compare-and-push loop that five collectors repeated: the
   per-sample integrator report, the streaming quantile run, the CLI sample

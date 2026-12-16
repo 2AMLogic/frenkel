@@ -651,6 +651,25 @@ The depth comparison allows for rounding when summing graded subdivisions.
 In the CLI, image-force lowering is available only for planar geometry
 (#753).
 
+**The cell maps are built on first use (decision, operator ruling of
+2026-12-16 on #779; it reverses the eager build of #754).** The per-cell
+maps (`Stack::cell_drives`, `Stack::cell_weights`) are one private,
+thread-safe cache. A builder that changes the geometry or the nominal
+drives (`Stack::with_geometry`, `Stack::with_injection`,
+`Stack::with_conduction`) drops it and builds nothing; the first reader
+fills it from the radial solution and the nominal drives of the moment,
+through the same sub-slab calculation as before, and later readers share
+that build. A `[stack_mc.conduction]` run therefore no longer fills a set
+of maps at the applied bias only to discard it unread when the conduction
+solution replaces the radial solution: the chain from `with_geometry` to
+`with_conduction` builds its maps once, at the first read, from the
+conduction solve. `Stack::one_lattice` reads the sub-slabs themselves, one
+drive and weight per cell layer, and leaves the cache empty. The geometry
+and conduction checks stay in the builders, the public borrowed slices and
+their cell order are unchanged, and a planar stack's maps stay empty. The
+sub-slab depths are evaluated in the same order as before, so every drive
+and weight keeps its bits.
+
 **Convergence to planar.** The hazard weights approach 1 with a correction
 of `O(d / r_inner)`, where `d` is the total thickness. The convergence test
 uses a single uniform layer at positive bias without conduction, with
@@ -738,17 +757,33 @@ cell while the regular planar drive is 5 V.
   the failure time; at `r_inner = 1 m` (`d / r_inner = 4e-9`) the curved and
   planar shared-lattice medians agree to `3.5e-9` and the means to `2.0e-9`,
   against an explicit tolerance of `1e-7`; both the planar and the curved
-  one-lattice runs are bit-identical on 1, 2 and 8 threads.
+  one-lattice runs are bit-identical on 1, 2 and 8 threads;
+- the cell maps on first use (#779, `crates/frenkel/src/stack.rs`): the
+  chain from `with_geometry` to `with_conduction` has no maps until the
+  first read, which builds them once from the conduction solve's radial
+  solution (the closed forms at the effective bias), and a later read,
+  through the accessor or through `problems`, is the same build; a map that
+  was read is dropped by `with_injection`, `with_conduction` and
+  `with_geometry`, in both directions between planar and coaxial, and the
+  next read carries the new flux, energy, current density and fields, or is
+  empty for a planar stack; a shared-lattice run reads the same sub-slabs
+  and leaves the maps unbuilt. Measured once against the eager build at
+  `108346c`, the same seeded fixtures before and after: the map contents,
+  the seeded per-layer and shared-lattice samples and the CLI
+  `[stack_mc.conduction]` reports (planar and coaxial, at both polarities)
+  are identical bit for bit.
 
 **One lattice across the shells (#775).** A percolation path that crosses
 the shell interfaces on one lattice (section 11) reads the same sub-slabs as
-the independent layers: `Stack::one_lattice` forwards the existing per-cell
-drives and hazard weights in layer order, one per cell layer, which is the
+the independent layers: `Stack::one_lattice` takes the sub-slab drives and
+hazard weights in layer order, one per cell layer, which is the
 shared lattice's own cell order (`Lattice::index` is depth-major, and the
-layers share the cell size and the lateral dimensions). Each cell layer keeps
-its sub-slab's complete drive, the local field, the drop across the sub-slab
-and the layer's flux, energy and current density entries, and the weight of
-its sub-slab on every cell of the plane. `OneLattice::with_depth_weights`
+layers share the cell size and the lateral dimensions); since #779 it reads
+them from the sub-slab calculation itself and does not build the per-cell
+maps. Each cell layer keeps its sub-slab's complete drive, the local field,
+the drop across the sub-slab and the layer's flux, energy and current density
+entries, and the weight of its sub-slab on every cell of the plane.
+`OneLattice::with_depth_weights`
 takes one weight per cell layer and expands it over the lateral plane once;
 `OneLattice::problem` hands the map to `Problem::with_cell_weights`.
 `OneLattice::new`, the planar run (the layers' nominal drives, no map) and
