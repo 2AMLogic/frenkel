@@ -10,6 +10,9 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ### 2026-12-16
 
+- **PR #785**: Bump Repo Skills 0.27.8 -> 0.29.20
+- **PR #784**: perf: build the coaxial stack cell maps on first use
+- **Issue #779** (closed): Build coaxial cell maps only when first used
 - **PR #782**: docs: answer revised material, mass and signed offset proposals
 - **Issue #781** (closed): Review revised material records, effective masses and signed band offsets
 - **PR #778**: feat: add coaxial stack checks to the validation report and example
