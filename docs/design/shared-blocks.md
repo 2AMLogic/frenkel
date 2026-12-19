@@ -994,7 +994,7 @@ whenever the quotation parses as a number. Section 7's three conditions on
 | Part of the proposal | Disposition | In one line |
 |---|---|---|
 | `value` and `unit` in SI | agreed | One number, in one declared unit system. It replaces section 7's counter-proposal and keeps its goal. |
-| `reported_as`, optional | agreed with condition | Normative, and present on every record a source states. Section 7's one-step check moves to this field. |
+| `reported_as`, optional | agreed with condition | Required when the source prints the value. A reading from an unlabelled plot keeps its figure provenance. |
 | The validator's check, when the quotation parses as a number | agreed with correction | For every quotation the grammar admits, as an equality test on binary64. |
 | No second converted number | agreed | One number, so no two numbers can disagree. |
 
@@ -1047,19 +1047,18 @@ For `BETA_S` the printed digits do not appear in the code: the paper prints
 (`sqrt_e.rs:181-191`). The new shape gives both one kind of record, with the
 quotation normative and the SI value derived from it.
 
-**Condition 1: present and normative on every record a source states.**
-"Optional" lets a stated value arrive as a bare SI number, which is the
-arithmetic-first check section 7 refused. A record without a quotation is
-derived or assumed, and says which. That is `Source`: `Citation` carries a
-quotation, `Formula` is derived, and `Assumed` is neither
-(`parameter.rs:70-78`). A unit conversion is not a derivation, so `EA0`
-keeps `Source::Citation`.
+**Condition 1. Quote the value wherever the source prints it.** A table
+entry, a value in prose and a numeric figure label each require a literal
+`reported_as`. Unit conversion preserves the citation, so `EA0` keeps
+`Source::Citation` and the quotation "about 2.38 eV". A citation can also
+identify a figure with no number printed for the quantity. Such a record
+omits `reported_as` and documents the reading as described in condition 3.
+Derived and assumed records identify their origin separately
+(`parameter.rs:70-78`).
 
-**Condition 2: an equality test, with the arithmetic named.** Both operands
-are fixed by the record, the printed decimal and the factor for its unit, so
-the validator recomputes exactly and the test is equality, not a tolerance.
-Equality needs the format to say which arithmetic, because a compound unit
-converts more than one way. Four defensible conversions of `BETA_S` from its
+**Condition 2. Specify the arithmetic for the equality test.** The decimal
+and its unit determine the SI value only once the format specifies how to
+evaluate the conversion. Four binary64 conversions of `BETA_S` from its
 printed `1.85×10-4`, with `q` for `ELEMENTARY_CHARGE.value()`, give two
 answers:
 
@@ -1070,55 +1069,70 @@ answers:
 | `1.85e-4 * (q * 0.1)` | `2.9640267729e-24` |
 | `1.85e-4 * 0.1`, then `* q` | `2.9640267729e-24` |
 
-frenkel asks that the format name one decimal factor per unit, the unit's
-value in its SI form (`1.602176634e-19` for `eV`), and define `value` as the
-parsed printed number times that factor, rounded once. A mismatch, an
-unknown unit or a quotation that does not parse is an error. That makes
-section 7's "two consumers converting the same file get the same joules"
-exact. A measured factor names its release, as `docs/data-provenance.md`
-does: the factor for `"m_e"` (`materials.rs:210-213`) is the CODATA 2022
-electron mass, `9.109 383 7139e-31` kg (`docs/data-provenance.md:44`).
+The format names one decimal factor for each whole unit, including compound
+units. Parse the source decimal and the factor **separately** to IEEE 754
+binary64, multiply the two binary64 operands, and round the product to
+binary64. Use round-to-nearest, ties-to-even for both parses and the
+multiplication. Require finite operands and a finite result equal to the
+stored SI `value`. A mismatch, an unknown unit or an unparseable quotation
+is an error.
 
-**Condition 3: a closed grammar for quotations, with every form in it
-checked.** "Whenever the quotation parses as a number" leaves unchecked the
-entries easiest to mis-transcribe: an approximate value, a range, a figure
-read-off. frenkel asks for a declared grammar with a marker for each, and
-three rules. A marker becomes a field and is never dropped, so a record
-quoted "about 1.5 eV" is not the record quoted "1.5 eV". A range is never
-one `value`, because a midpoint is a pick, which section 7's first rule
-forbids: one record per endpoint, each quoting the range and naming its end,
-as `materials.rs:282-283` does, and the validator checks the endpoint named.
-A quotation in no declared form is refused like an unknown unit. The read-off
-marker keeps the two provenance axes of 11.3 ask 3 apart: how the
-transcriber obtained the number is the marker, and what the source's number
-is stays the quotation.
+For `EA0`, the validator takes `2.38` from the quotation and
+`1.602176634e-19` J/eV from the unit table. It must accept
+`3.8131803889199994e-19` J. Rounding the exact decimal product to binary64
+would give the adjacent value `3.81318038892e-19` J, which fails
+the check. For `BETA_S`, parse the factor `1.602176634e-20` directly for
+`eV(cm/V)^(1/2)`. A measured factor names its release. The factor for
+`"m_e"` (`materials.rs:210-213`) is the CODATA 2022 electron mass,
+`9.109 383 7139e-31` kg (`docs/data-provenance.md:44`).
 
-**Condition 4: a derived record carries no quotation of its own.** Section
+**Condition 3. Check every quotation and identify figure readings.** The
+grammar admits numeric labels, approximate values and ranges. Preserve an
+approximation marker such as "about" in the quotation, mark the record as
+approximate and check its numeric part by condition 2. A range gets one
+record per endpoint. Each quotes the whole range, names its endpoint and
+checks that endpoint against `value` (`materials.rs:282-283`). Reject a
+quotation outside the grammar.
+
+For an unlabelled intercept, preserve the transcriber's reading and unit in
+the provenance and check its conversion to SI by condition 2. For example,
+the catalog records 1.59 eV at the zero-field intercept of the theoretical
+line for Structure B, Suzumura et al. Fig. 12, p. 488. Keep that location,
+the `ReadOff` method and the catalog's estimated 0.1 eV reading uncertainty.
+Leave `reported_as` absent because the paper gives no numeric intercept
+(`materials.rs:67-69`, `330`, and `docs/data-provenance.md:301`, `366`). The
+figure lets a reader check the transcription. The validator checks the
+arithmetic. A printed figure label such as Chen's `0.40` retains its digits
+under condition 1 (`materials.rs:331`).
+
+**Condition 4. A derived record carries no quotation of its own.** Section
 11.3 ask 4 wants the source's value kept alongside a derived signed offset.
-The source prints no signed offset. It prints a positive barrier, and the
-sign is frenkel's rule (11.3). So an offset is two linked records. The
-reported record keeps the quotation and the positive magnitude. The derived
-record holds the signed `value`, names the record it derives from and the
-rule, and has no `reported_as`. The validator recomputes it from the
-referenced `value`, and a negation is exact in binary64. Two mistakes become
-impossible: a sign convention cannot hide in a string the source never
-printed, and a derived value cannot be checked against the quotation of
-another quantity. The two Fig. 33 barriers (`materials.rs:266`, `268`) are
-themselves one step from the source, the difference of two plotted levels
-kept to one decimal (11.3). Their records name both levels and that rounding,
-and the signed offsets derive from them, so a signed value is checked
-against both plotted levels, as ask 4 requires.
+Where the source prints a positive barrier, the reported record keeps its
+quotation and magnitude. The signed offset cites that record and the sign
+rule of 11.3. It has no `reported_as`. The validator applies the rule to the
+referenced SI value. Negation is exact in binary64.
+
+For RW15 Fig. 33, keep both plotted levels and their figure locations.
+Quote a numeric label only where one is printed. For an unlabelled level
+record the transcribed coordinate, unit and any estimated reading uncertainty
+as in condition 3. For example, section 11.3 records the HfO2 and Si
+conduction edges at 5.80 and 4.36 eV above the HfO2 valence edge. Their
+difference is 1.44 eV, rounded to the catalog barrier of 1.4 eV before the
+sign rule gives +1.4 eV. Retain the inputs, difference and rounding for both
+Fig. 33 barriers (`materials.rs:266`, `268`). The calculated barriers and
+signed offsets each omit `reported_as`.
 
 **What follows for frenkel at the M6 conversion.** Recorded here, decided
 there.
 
 - If the conversion derives the eV entries of `materials.rs` from `value` in
   joules, the five values above enter one ULP from today's literals. If it
-  takes the printed number from `reported_as`, which the validator has
-  already matched to `value`, they stay bit-identical.
+  takes the original eV decimal from the quotation or the documented
+  transcription, those literals stay bit-identical.
 - Under the arithmetic of condition 2, `BETA_S` becomes `2.9640267729e-24`,
-  one ULP from the `2.9640267728999998e-24` of `sqrt_e.rs:187`. `EA0` and
-  `EA_SLOPE` do not move.
+  one ULP from the `2.9640267728999998e-24` of `sqrt_e.rs:187`. The same
+  rule reproduces today's `EA0` (`3.8131803889199994e-19` J) and
+  `EA_SLOPE` (`4.1656592484e-20` J/V^(1/2)) at `sqrt_e.rs:165`, `175`.
 
 ### 12.2 Damage export v2: `agreed with condition`
 
@@ -1135,7 +1149,7 @@ unknown columns. `lindhard` shipped `# damage export v2` with a per-voxel
 | A reader ignores unknown columns | No clause. A change to the columns is a version change. | open as worded |
 | Neutral banner and a `producer` key | `# damage export v2`, `producer = lindhard` | met |
 | `seed` and `input_sha256` kept, no NRT model estimate | Both keys in the header. The estimate is named as excluded. | met |
-| Units per column in the format document | A column table: m, eV and counts | met |
+| Units per column in the format document | The column table gives m, eV, kg and counts | met |
 
 The condition is the open row. Everything the dose conversion needs is met.
 
@@ -1151,35 +1165,47 @@ gave three reasons for density over dose.
    a stated line from a tally, and its row cites the file, which carries
    `seed` and `input_sha256`.
 2. *Checkable.* With `V` the product of the three `spacing_m` values,
-   `rho_eff = mass_kg / V` is the material's density in a voxel inside one
-   material, and the volume-weighted mean in a voxel on a boundary. That is
-   the producer-written, volume-weighted density section 10's own
-   counter-argument asked for, and frenkel compares it with the material
-   library. Mass also adds where densities would need weighting by volume:
-   the masses of a region sum to the region's mass.
+   `rho_eff = mass_kg / V` can be checked directly against the bulk density
+   when independent geometry identifies a voxel fully occupied by one known
+   material. A voxel half filled with that material and half vacuum has
+   `rho_eff = rho_bulk / 2`. At a boundary an independent check needs each
+   material's identity, bulk density and volume inside the voxel. The
+   expected mass is the sum of those densities times their respective
+   volumes, with vacuum contributing zero. The v2 row supplies aggregate
+   mass and omits those volume fractions. Its mass still suffices for the
+   per-voxel dose.
 3. *Reproducible.* One visible line, in place of a division hidden in the
    producer.
 
-**The reader boundary keeps three states apart.** The document separates a
-computed `0`, a voxel wholly outside the target, from an empty field, mass
-unavailable. They already reach a reader apart: `VoxelRecord::mass_kg` is
-`Option<f64>` at `99484438` (`lindhard/src/tally/voxel.rs:615`). `LayerDose`
-admits only a finite, non-negative dose (`radiation.rs:264-266`), and these
-rules keep any other from being made.
+**Validate each listed row before producing a dose.** At `99484438` the
+reference reader parses a present `mass_kg` as an `f64` and retains the
+three deposited-energy channels (`lindhard/src/tally/voxel.rs:691-695`,
+`1184-1197`). At the dose boundary require each channel and their sum
+`deposited_ev` (`voxel.rs:340-342`) to be finite and non-negative, including
+on zero-mass rows. Reject a present mass that is negative or non-finite.
+For a positive mass, multiply `deposited_ev` by `J_PER_EV`, then divide by
+the mass. Require a finite, non-negative result before emitting a dose.
+For example, `1e8` eV and `1e-323` kg are both finite and positive, but the
+quotient overflows binary64. Return a conversion error. The downstream
+`LayerDose::dose_gy` field is public (`radiation.rs:264-266`). The checks
+at `radiation.rs:344` and `radiation.rs:380` run when the dose is consumed.
+
+**Empty, zero and unlisted masses.** `VoxelRecord::mass_kg` is
+`Option<f64>` (`lindhard/src/tally/voxel.rs:615`).
 
 - *Empty.* The dose conversion refuses with a typed error and fills in
   nothing. The mass is the producer's to give, being the geometry knowledge
   section 10 said frenkel lacks. Both reasons the document gives for an
   empty field are properties of a whole file, so frenkel treats a file with
   some masses and not others as malformed, and refuses it the same way.
-- *`0`.* The voxel is outside the target. It is set aside before the
-  division, so no `inf` or `NaN` is produced and it yields no dose. It is
-  not a zero dose either: any `deposited_ev` it carries is reported as
-  energy deposited outside the target, so that the energy account closes
-  with the `outside` key of the header.
+- *`0`.* A listed voxel with computed zero target mass lies inside the grid
+  and wholly outside the target. Skip the division and emit no dose. Count
+  its energy once among the in-grid rows. The header's `outside` tally covers
+  events beyond the grid, which can still be inside the target. The energy
+  total adds the in-grid rows and the three out-of-grid energy channels.
 - *Unlisted.* An unoccupied voxel has no tally and no mass in the file.
-  frenkel divides each occupied voxel's energy by that voxel's mass before
-  any resampling, so it never needs the mass of an unoccupied voxel. A
+  frenkel computes dose for listed voxels with positive mass before any
+  resampling, so it never needs the mass of an unoccupied voxel. A
   reader that averaged a density over a region would.
 
 **Unknown columns: open as worded, met in purpose.** Section 10's condition

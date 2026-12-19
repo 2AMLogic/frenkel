@@ -269,14 +269,15 @@ All notable changes to this project are recorded here. The format follows
 - `docs/design/shared-blocks.md` gains section 12, frenkel's disposition on
   two interchange follow-ups (#787). An SI value with a normative string
   quotation of the printed form is agreed with condition and replaces
-  section 7's answer on units: the quotation is required on every record a
-  source states, the validator's check is an equality test with one named
-  decimal factor per unit, and a derived record such as a signed band offset
-  carries no quotation of its own. `lindhard`'s damage export v2 is agreed
-  with condition: its per-voxel `mass_kg` meets section 10 for the dose
-  conversion, the reader boundary keeps an empty, a `0` and an unlisted mass
-  apart, and the unknown-columns condition stays open as worded because v2
-  makes every column change a version change. Documentation only.
+  section 7's answer on units. Printed values require a literal quotation.
+  Unlabelled figure readings retain their location and reading uncertainty.
+  Derived offsets cite their inputs and carry no quotation. The validator
+  parses the decimal and its unit factor to binary64 before multiplication.
+  For damage export v2, `lindhard`'s per-voxel `mass_kg` meets
+  section 10 for the dose conversion. The note specifies the checks on mass,
+  energy and dose, and distinguishes empty, zero and unlisted masses. The
+  unknown-columns condition stays open because v2 versions every column
+  change. Documentation only.
 - The coaxial per-cell maps are built on first use (#779, M8). `Stack` keeps
   `cell_drives` and `cell_weights` in one private, thread-safe cache that the
   first reader fills from the radial solution and the nominal drives of the
