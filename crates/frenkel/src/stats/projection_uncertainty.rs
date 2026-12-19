@@ -42,8 +42,7 @@ use crate::comparison::Law;
 use crate::parameter::Parameter;
 use crate::stats::model_selection;
 use crate::stats::projection::{
-    life_with_interval, project, Observations, Projection, ProjectionError, Statement, Target,
-    UseCondition, Z_95,
+    project, Observations, Projection, ProjectionError, Statement, Target, UseCondition, Z_95,
 };
 use crate::stats::uncertainty::{
     propagate, Alternative, Input, InputStatus, Propagation, Scale, UncertaintyError,
@@ -181,8 +180,7 @@ pub fn project_with_uncertainty(
             x[0] * a_u.exp() * c.powf(1.0 / beta)
         };
         // The fit interval's own variance, from its width.
-        let (fit_life, fit_interval) =
-            life_with_interval(lp.law, &lp.fit, data, use_cond, target.fraction)?;
+        let (fit_life, fit_interval) = (lp.life, lp.interval);
         let sampling_variance = {
             let half = (fit_interval.upper / fit_interval.lower).ln() / (2.0 * Z_95);
             half * half
