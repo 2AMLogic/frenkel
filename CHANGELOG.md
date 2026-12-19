@@ -266,6 +266,18 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- `docs/design/shared-blocks.md` gains section 12, frenkel's disposition on
+  two interchange follow-ups (#787). An SI value with a normative string
+  quotation of the printed form is agreed with condition and replaces
+  section 7's answer on units. Printed values require a literal quotation.
+  Unlabelled figure readings retain their location and reading uncertainty.
+  Derived offsets cite their inputs and carry no quotation. The validator
+  parses the decimal and its unit factor to binary64 before multiplication.
+  For damage export v2, `lindhard`'s per-voxel `mass_kg` meets
+  section 10 for the dose conversion. The note specifies the checks on mass,
+  energy and dose, and distinguishes empty, zero and unlisted masses. The
+  unknown-columns condition stays open because v2 versions every column
+  change. Documentation only.
 - The coaxial per-cell maps are built on first use (#779, M8). `Stack` keeps
   `cell_drives` and `cell_weights` in one private, thread-safe cache that the
   first reader fills from the radial solution and the nominal drives of the
