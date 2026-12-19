@@ -6,16 +6,23 @@ survey's rows can be settled and so that `CLAUDE.md`'s rule — "a block is
 designed once; designing the same thing a second time takes a written
 decision" — has the written decision it asks for on each one. Section 11 is a
 follow-up (issue #781): the answer to three revised proposals, on model and
-pair records, on the effective mass and on signed band offsets.
+pair records, on the effective mass and on signed band offsets. Section 12 is
+a second follow-up (issue #787): the disposition of an SI value with a string
+quotation of the printed form, which replaces section 7's answer on units,
+and of `lindhard`'s damage export v2.
 
 Source marks follow `CONTRIBUTING.md`, "Citation marks". Sections 1 to 10 take
 no number from any paper: every claim in them rests either on a file in this
 tree, cited `file:line`, or on a decision already written in another note.
 Section 11 re-reads the two sources of the material entries and quotes what it
-read, naming the copy it read.
+read, naming the copy it read. Section 12 takes no number from a paper either:
+it rests on files in this tree, on arithmetic repeated in binary64, and on one
+public format document read at a named commit.
 
 Line numbers are as of this note's commit, and section 11's are as of
-`origin/main` at `108346c`. The survey read frenkel at
+`origin/main` at `108346c`. Section 7's count of eV values is of `88ad4e9`,
+where sections 1 to 10 were written; section 12.1 re-counts it. Section 12's
+line numbers are as of `869bd68`. The survey read frenkel at
 `621968223ae64e6fb0a262ab9316aae3204020db`.
 
 ## Naming
@@ -955,16 +962,279 @@ offset row.
    gives the Si gap, 1.1 eV, in its first row. That record is for the
    conversion of item 1 (M6) to create, not for the interchange to invent.
 
+## 12. Follow-up (issue #787): printed form, SI value and damage export v2
+
+Two questions followed section 11, and each gets a disposition and its
+reason here: whether a shared record may hold its value in SI and keep what
+the source printed as a string quotation (12.1), and whether `lindhard`'s
+shipped `# damage export v2` meets section 10 (12.2). Dispositions of
+2026-12-19. No Rust change and no schema change.
+
+**What was read.** frenkel at `869bd68`, and one public document:
+`docs/damage-export-format.md` of `2AMLogic/lindhard` at
+`994844384407682029bfd53b3a5139a807a53775`, the merge commit of its pull
+request 909, read from the public repository. The commit names the version
+of a document, as a CODATA release is named. It is not a pin: the Tier A pin
+`c0eb1da7d6a1f3dfb376c8f761cddd2c91b5ae05` is an ancestor of it and does not
+contain the document. No paper was read, no file in either interchange
+format was read, and no `lindhard` source was ported. One `lindhard` source
+file was read, `lindhard/src/tally/voxel.rs` at the same commit, to answer
+the two questions its document leaves to its reader. The binary64 results
+quoted below were computed again for this section.
+
+### 12.1 An SI value with a string quotation: `agreed with condition`
+
+The proposal keeps one number per record, `value: f64` with `unit`, both in
+SI. An optional `reported_as` quotes what the source printed, as a literal
+string such as `"3.4 eV"` and never as a second number. A validator checks
+`reported_as` against `value` through the normative conversion factors
+whenever the quotation parses as a number. Section 7's three conditions on
+"any unit" stay, and now govern the unit the source printed.
+
+| Part of the proposal | Disposition | In one line |
+|---|---|---|
+| `value` and `unit` in SI | agreed | One number, in one declared unit system. It replaces section 7's counter-proposal and keeps its goal. |
+| `reported_as`, optional | agreed with condition | Normative, and present on every record a source states. Section 7's one-step check moves to this field. |
+| The validator's check, when the quotation parses as a number | agreed with correction | For every quotation the grammar admits, as an equality test on binary64. |
+| No second converted number | agreed | One number, so no two numbers can disagree. |
+
+**Why section 7's answer is replaced.** Section 7 refused joules with the eV
+value in a non-normative comment, and answered: store the printed number in
+the printed unit. It gave three reasons. Each is tried again here.
+
+1. *Checkability.* The objection was to a comment nobody checks. A quotation
+   that the format makes normative and the validator recomputes is not that.
+   A reader still checks `5.8` against RW15 Table 1 in one step, now against
+   `reported_as`. The machine makes the arithmetic check between the
+   quotation and `value` that section 7 did not want a human to make first.
+2. *The round trip.* Section 7 is right that the digits of a conversion are
+   not the source's. Re-counted at `869bd68`, five of the 31 distinct eV
+   values in `materials.rs` do not survive `v * q / q`: `1.7`, `1.84`, `3.4`,
+   `3.5` and `6.2`. But section 7's own shape kept the source's value and
+   not its form. An `f64` in the printed unit cannot hold a trailing zero,
+   an "about" or a range: `8.90` and `1.0080` parse to the doubles `8.9` and
+   `1.008`. frenkel's catalog holds all three and keeps each only in its
+   `location` prose (the table below). So the printed form needs a string in
+   either shape. Once it has one, the source's digits live there exactly,
+   and the `f64` can take the unit that is most useful.
+3. *A buried judgement.* SI is a convention the format declares and every
+   record shows in `unit`. The source's unit is kept, normatively, in the
+   quotation. Nothing is chosen for the reader.
+
+| Printed form | What the catalog holds today |
+|---|---|
+| A trailing zero: the `0.40` label of Chen et al. | `0.4`, with the label repeated in `location` (`materials.rs:331`) |
+| An approximate value: G12's "W about 1.5 eV" | `1.5` with no marker, the word only in `location` (`materials.rs:309`) |
+| A range: thirteen entries are one endpoint of one | One record per endpoint, the range only in `location` (`materials.rs:273-274`, `282-283`, `291-295`, `306-307`, `335-336`) |
+
+**The size of the round-trip error decides nothing.** Every position
+converts through binary64 somewhere. `kinetics` stores joules from printed
+eV (`sqrt_e.rs:164-169`). `conduction` multiplies an eV offset by `q` and a
+mass ratio by the electron mass when it builds a profile
+(`conduction/profile.rs:162-163`, `219-220`). The change is relative
+`1.3e-16` at 3.4 eV. The reading error frenkel assigns to every figure
+read-off is 0.1 eV (`materials.rs:67-69`, `176`), which is 3e-2 of that
+value: fourteen orders of magnitude larger. A ULP is far below that reading
+error and any uncertainty a source states for a material value. It matters
+only where two doubles are compared bit for bit.
+
+**frenkel uses both shapes today.** `Parameter` is documented "Values are
+SI `f64`" (`parameter.rs:13-15`), and `materials.rs` says "Energies are in
+eV" (`materials.rs:58`). Section 11.1 recorded that `EA0` is printed "about
+2.38 eV" and stored in joules, the printed number living in a doc comment.
+For `BETA_S` the printed digits do not appear in the code: the paper prints
+`1.85×10-4 eV(cm/V)^(1/2)` and the code holds `1.85e-5 * q`
+(`sqrt_e.rs:181-191`). The new shape gives both one kind of record, with the
+quotation normative and the SI value derived from it.
+
+**Condition 1: present and normative on every record a source states.**
+"Optional" lets a stated value arrive as a bare SI number, which is the
+arithmetic-first check section 7 refused. A record without a quotation is
+derived or assumed, and says which. That is `Source`: `Citation` carries a
+quotation, `Formula` is derived, and `Assumed` is neither
+(`parameter.rs:70-78`). A unit conversion is not a derivation, so `EA0`
+keeps `Source::Citation`.
+
+**Condition 2: an equality test, with the arithmetic named.** Both operands
+are fixed by the record, the printed decimal and the factor for its unit, so
+the validator recomputes exactly and the test is equality, not a tolerance.
+Equality needs the format to say which arithmetic, because a compound unit
+converts more than one way. Four defensible conversions of `BETA_S` from its
+printed `1.85×10-4`, with `q` for `ELEMENTARY_CHARGE.value()`, give two
+answers:
+
+| Route | Result, `J (m/V)^(1/2)` |
+|---|---|
+| Shift the decimal exponent, then `1.85e-5 * q`. This is `sqrt_e.rs:187`. | `2.9640267728999998e-24` |
+| `1.85e-4 * q`, then `* 0.1` | `2.9640267728999998e-24` |
+| `1.85e-4 * (q * 0.1)` | `2.9640267729e-24` |
+| `1.85e-4 * 0.1`, then `* q` | `2.9640267729e-24` |
+
+frenkel asks that the format name one decimal factor per unit, the unit's
+value in its SI form (`1.602176634e-19` for `eV`), and define `value` as the
+parsed printed number times that factor, rounded once. A mismatch, an
+unknown unit or a quotation that does not parse is an error. That makes
+section 7's "two consumers converting the same file get the same joules"
+exact. A measured factor names its release, as `docs/data-provenance.md`
+does: the factor for `"m_e"` (`materials.rs:210-213`) is the CODATA 2022
+electron mass, `9.109 383 7139e-31` kg (`docs/data-provenance.md:44`).
+
+**Condition 3: a closed grammar for quotations, with every form in it
+checked.** "Whenever the quotation parses as a number" leaves unchecked the
+entries easiest to mis-transcribe: an approximate value, a range, a figure
+read-off. frenkel asks for a declared grammar with a marker for each, and
+three rules. A marker becomes a field and is never dropped, so a record
+quoted "about 1.5 eV" is not the record quoted "1.5 eV". A range is never
+one `value`, because a midpoint is a pick, which section 7's first rule
+forbids: one record per endpoint, each quoting the range and naming its end,
+as `materials.rs:282-283` does, and the validator checks the endpoint named.
+A quotation in no declared form is refused like an unknown unit. The read-off
+marker keeps the two provenance axes of 11.3 ask 3 apart: how the
+transcriber obtained the number is the marker, and what the source's number
+is stays the quotation.
+
+**Condition 4: a derived record carries no quotation of its own.** Section
+11.3 ask 4 wants the source's value kept alongside a derived signed offset.
+The source prints no signed offset. It prints a positive barrier, and the
+sign is frenkel's rule (11.3). So an offset is two linked records. The
+reported record keeps the quotation and the positive magnitude. The derived
+record holds the signed `value`, names the record it derives from and the
+rule, and has no `reported_as`. The validator recomputes it from the
+referenced `value`, and a negation is exact in binary64. Two mistakes become
+impossible: a sign convention cannot hide in a string the source never
+printed, and a derived value cannot be checked against the quotation of
+another quantity. The two Fig. 33 barriers (`materials.rs:266`, `268`) are
+themselves one step from the source, the difference of two plotted levels
+kept to one decimal (11.3). Their records name both levels and that rounding,
+and the signed offsets derive from them, so a signed value is checked
+against both plotted levels, as ask 4 requires.
+
+**What follows for frenkel at the M6 conversion.** Recorded here, decided
+there.
+
+- If the conversion derives the eV entries of `materials.rs` from `value` in
+  joules, the five values above enter one ULP from today's literals. If it
+  takes the printed number from `reported_as`, which the validator has
+  already matched to `value`, they stay bit-identical.
+- Under the arithmetic of condition 2, `BETA_S` becomes `2.9640267729e-24`,
+  one ULP from the `2.9640267728999998e-24` of `sqrt_e.rs:187`. `EA0` and
+  `EA_SLOPE` do not move.
+
+### 12.2 Damage export v2: `agreed with condition`
+
+Section 10 asked for a mass-density column and not `dose_gy`, for per-voxel
+rows on a mandatory structured grid, and for a rule that a reader ignores
+unknown columns. `lindhard` shipped `# damage export v2` with a per-voxel
+`mass_kg` column and no unknown-columns clause. Read against section 10:
+
+| Section 10 asked for | Damage export v2 | Disposition |
+|---|---|---|
+| `density` in kg/m^3, not `dose_gy` | `mass_kg` per occupied voxel, in kg. No dose column. | agreed, in the form of mass |
+| Per-voxel rows | One row per occupied voxel | met |
+| `origin_m`, `spacing_m`, `dims`, structured and mandatory | Three header keys, and no other grid in the format | met |
+| A reader ignores unknown columns | No clause. A change to the columns is a version change. | open as worded |
+| Neutral banner and a `producer` key | `# damage export v2`, `producer = lindhard` | met |
+| `seed` and `input_sha256` kept, no NRT model estimate | Both keys in the header. The estimate is named as excluded. | met |
+| Units per column in the format document | A column table: m, eV and counts | met |
+
+The condition is the open row. Everything the dose conversion needs is met.
+
+**Mass satisfies section 10, and beats density at a boundary.** Section 10
+gave three reasons for density over dose.
+
+1. *Provenance.* `dose_gy` is a number computed from a density frenkel never
+   sees. `mass_kg` is the volume of each material inside the voxel times its
+   mass density, summed, and the producer does not divide. The division is
+   frenkel's line, `D = deposited_ev * J_PER_EV / mass_kg`, and both of its
+   inputs are in the file. `J_PER_EV` is `ELEMENTARY_CHARGE` and exact
+   (`constants.rs:20-21`). The dose is a `Source::Formula` value, computed by
+   a stated line from a tally, and its row cites the file, which carries
+   `seed` and `input_sha256`.
+2. *Checkable.* With `V` the product of the three `spacing_m` values,
+   `rho_eff = mass_kg / V` is the material's density in a voxel inside one
+   material, and the volume-weighted mean in a voxel on a boundary. That is
+   the producer-written, volume-weighted density section 10's own
+   counter-argument asked for, and frenkel compares it with the material
+   library. Mass also adds where densities would need weighting by volume:
+   the masses of a region sum to the region's mass.
+3. *Reproducible.* One visible line, in place of a division hidden in the
+   producer.
+
+**The reader boundary keeps three states apart.** The document separates a
+computed `0`, a voxel wholly outside the target, from an empty field, mass
+unavailable. They already reach a reader apart: `VoxelRecord::mass_kg` is
+`Option<f64>` at `99484438` (`lindhard/src/tally/voxel.rs:615`). `LayerDose`
+admits only a finite, non-negative dose (`radiation.rs:264-266`), and these
+rules keep any other from being made.
+
+- *Empty.* The dose conversion refuses with a typed error and fills in
+  nothing. The mass is the producer's to give, being the geometry knowledge
+  section 10 said frenkel lacks. Both reasons the document gives for an
+  empty field are properties of a whole file, so frenkel treats a file with
+  some masses and not others as malformed, and refuses it the same way.
+- *`0`.* The voxel is outside the target. It is set aside before the
+  division, so no `inf` or `NaN` is produced and it yields no dose. It is
+  not a zero dose either: any `deposited_ev` it carries is reported as
+  energy deposited outside the target, so that the energy account closes
+  with the `outside` key of the header.
+- *Unlisted.* An unoccupied voxel has no tally and no mass in the file.
+  frenkel divides each occupied voxel's energy by that voxel's mass before
+  any resampling, so it never needs the mass of an unoccupied voxel. A
+  reader that averaged a density over a region would.
+
+**Unknown columns: open as worded, met in purpose.** Section 10's condition
+was that the document tell a reader to ignore unknown columns, so that an
+added column is not a breaking change. v2 has no such clause and takes the
+opposite rule: a change to the header keys, the columns or their meaning
+bumps `format_version`, and a reader refuses a version it does not know. Its
+reader is as strict as its text. `VoxelReport::read_export_csv` at
+`99484438` refuses an unknown header key, a column row other than its
+expected list, and a row with another number of columns
+(`lindhard/src/tally/voxel.rs:1140`, `1158`, `1178`). So the condition is
+not met, and under v2 it does not need to be: an added column is a version
+change, so no compliant v2 file carries one. frenkel accepts that rule and
+withdraws the "frenkel will ignore it" of section 10. frenkel's boundary
+refuses what it does not expect, as the reference reader does. What frenkel
+still asks is one sentence in the document saying what a reader does with an
+unexpected column or header key. Today the rule can be learned only from one
+implementation.
+
+**The reader is not written again.** The document names a Rust reader,
+`VoxelReport::read_export_csv`, and `tally` is public in the Tier A row of
+`CONTRIBUTING.md`. Under `CLAUDE.md`'s designed-once rule, frenkel's boundary
+is a dose conversion over the report that reader returns, not a second
+parser. The pin predates v2, so taking the reader is a pin bump, with the
+re-read `CONTRIBUTING.md` requires. At the new pin, check that
+`read_export_csv` and `VoxelRecord` are public and still keep `None` apart
+from `Some(0.0)`.
+
+**Three notes for the reader issue, none an objection.** The dose is
+evaluated as written, multiply then divide. The other order differs in the
+last bit: `1.0 * J_PER_EV / 1e-21` is `160.2176634` Gy and
+`1.0 / 1e-21 * J_PER_EV` is `160.21766340000002` Gy. `deposited_ev` sums
+three channels, `electronic_ev`, `lattice_ev` and `rest_ev`, so which sum
+frenkel's model takes is a modelling choice the columns leave open. And
+`spacing_m` is three numbers, so a voxel need not be a cube, and the
+format's depth axis is `x` where frenkel's is `z` (`lattice.rs:27-34`). The
+flat-index formula is the same. The file is zero work only when its grid is
+frenkel's lattice, the condition section 9 stated for the field map. Anything
+else needs a resampling rule frenkel does not have.
+
 ## What this note does not decide
 
 - It does not move the `geode-fem` pin, and it does not re-decide "Option C
   revisited". Correction B records the check owed; section 6 records what to
-  rewrite when it is done. Both are work for the pin-bump issue.
+  rewrite when it is done. Both are work for the pin-bump issue. It moves
+  neither pin: section 12 names a public commit of `lindhard` as the version
+  of a document it read, and the pin bump that would reach it is its own
+  issue.
 - It changes no Rust. Owned strings, the conversion to the shared record, a
   per-cell density population and any mass density in the material data are
   each their own issue, named above where they arise. The follow-up is the
   same: the row corrections it names in section 11 (`materials.rs` lines 262,
   287, 306 and 307) are recorded there and left for the issue that writes
-  the conversion.
+  the conversion. Section 12 is the same again: what it leaves to that
+  conversion, eV or joules for the material sets, is recorded there.
 - It does not read or write either interchange format, or the structure file.
+  Section 12 reads the v2 format document, and no file in that format.
 - It does not change the citation-mark definitions in `CONTRIBUTING.md`.
