@@ -75,7 +75,10 @@ pub struct QuantileRun {
     /// Samples run.
     pub samples: u64,
     /// Samples that broke down before the stress ended: the values the
-    /// sketch holds.
+    /// sketch holds. A snapshot of the completed run: [`run_quantiles`]
+    /// sets it to [`StreamingQuantile::len`] of `sketch` just before it
+    /// returns, so the sketch's own count of the breakdown times pushed
+    /// into it is the only count kept.
     pub broken_down: u64,
     /// [`SampleResult::time_calibrated`] of every sample, and true when
     /// there is none.
@@ -103,7 +106,6 @@ impl QuantileRun {
         self.samples += 1;
         if let Some(t) = r.t_bd {
             self.sketch.push(t).map_err(IntegratorError::Quantile)?;
-            self.broken_down += 1;
         }
         self.time_calibrated &= r.time_calibrated;
         OutOfRange::keep_first(&mut self.out_of_range, &r.out_of_range);
@@ -118,7 +120,6 @@ impl QuantileRun {
             .merge(&later.sketch)
             .map_err(IntegratorError::Quantile)?;
         self.samples += later.samples;
-        self.broken_down += later.broken_down;
         self.time_calibrated &= later.time_calibrated;
         OutOfRange::keep_first(&mut self.out_of_range, &later.out_of_range);
         Ok(())
@@ -195,6 +196,7 @@ pub fn run_quantiles(
     for part in &parts {
         out.absorb(part)?;
     }
+    out.broken_down = out.sketch.len();
     Ok(out)
 }
 
