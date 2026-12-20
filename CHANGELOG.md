@@ -7,6 +7,26 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Per-voxel absorbed dose from a `lindhard` damage export v2 (#794). The
+  Tier A pin of `lindhard` moves from `c0eb1da7` to `99484438` (the merge
+  of its PR 909, which ships `# damage export v2`); the crate's
+  dependencies are unchanged, so `Cargo.lock` moves one line.
+  `frenkel::radiation` gains `damage_export_dose(&VoxelReport)`, the
+  validated dose boundary of `docs/design/shared-blocks.md` 12.2, and
+  `read_damage_export(&str)`, which calls the reference reader
+  `lindhard::tally::VoxelReport::read_export_csv` and returns the file's
+  provenance; no second CSV parser is written. Each row's `electronic_ev`,
+  `lattice_ev`, `rest_ev` and their sum `deposited_ev` must be finite and
+  non-negative (zero-mass rows and the out-of-grid `outside` channels
+  included); a missing, negative or non-finite `mass_kg` is refused with
+  `DoseConversionError` and nothing is assumed in its place; a zero-mass
+  voxel gets no dose and no division, and its energy is counted once in
+  `DamageExportDose::total_ev` with the three `outside` channels. The dose
+  is `(deposited_ev * J_PER_EV) / mass_kg`, multiply then divide (`1.0 *
+  J_PER_EV / 1e-21` is `160.2176634` Gy; the other order differs in the
+  last bit), and a quotient that overflows binary64 (`1e8` eV over
+  `1e-323` kg) is a typed error. Doses stay on the export's grid: layer
+  assignment, depth-axis mapping and resampling are not done.
 - Suñé 2001 comparison for the M1 validation (#768, M1). `validation::SUNE_2001_SETS`
   and `validation::SUNE_2001_T_INT` carry the paper's fitted cell sizes
   (`a0` = 2.34 nm at `α` = 1, 1.17 nm at `α` = 0.5) and interfacial thickness

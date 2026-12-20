@@ -77,7 +77,14 @@ its right-hand side. A step adds one cell to the set.
 - `lindhard`: no Laplace, lattice-field or DBM code (searched for `laplace`,
   `poisson`, `lattice`, `stencil`, `dbm`; the only hits are an atomic-physics
   Poisson density in `lindhard-cli` and crystal-lattice fields in a BCA tally,
-  neither a field solver).
+  neither a field solver). Re-run at `99484438`, when the pin moved (#794):
+  no `laplace`, `stencil` or `dbm` hit; the `poisson` hits are Poisson
+  statistics (the Poisson-distributed flight lengths of the BCA and the
+  compound-Poisson exposure summaries of `tally/exposure.rs` and
+  `lindhard-cli`), the analytic Poisson density of an atomic screening
+  function (`electron/elastic/corrections.rs`), and the `lattice` hits are
+  the crystal lattice of the BCA and the `lattice_ev` energy channel. None is
+  a field solver; the claim stands.
 
 ### Decision
 

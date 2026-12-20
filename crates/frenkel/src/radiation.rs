@@ -4,7 +4,8 @@
 //! dose per layer (gray) into a trap density (m^-3) and hands it to the
 //! initial-defect input of [`crate::initial_defects`], so the percolation and
 //! integrator runs start from it. The dose is a plain input: nothing here
-//! couples to a transport code.
+//! couples to a transport run. A dose per voxel can be read from a `lindhard`
+//! damage export (last section).
 //!
 //! # Model
 //!
@@ -68,8 +69,42 @@
 //! The generated cells enter the trap-assisted tunnelling and the
 //! percolation path through [`InitialDefects`]; no new conduction mechanism
 //! and no new random-number stream is added.
+//!
+//! # Dose from a `lindhard` damage export
+//!
+//! [`damage_export_dose`] turns a `lindhard::tally::VoxelReport` that carries
+//! a target mass per voxel (`# damage export v2`; the decision is
+//! `docs/design/shared-blocks.md`, section 12.2) into an absorbed dose per
+//! listed voxel, on the report's own grid. The file is read by the reference
+//! reader, `VoxelReport::read_export_csv`, which [`read_damage_export`]
+//! wraps: no second CSV parser is written here. For a voxel with deposited
+//! energy `E` (eV, the sum of the `electronic_ev`, `lattice_ev` and `rest_ev`
+//! channels) and target mass `m` (kg),
+//!
+//! ```text
+//! D = (E * J_PER_EV) / m
+//! ```
+//!
+//! in that order: multiply, then divide. `J_PER_EV` is the exact
+//! [`crate::constants::ELEMENTARY_CHARGE`]. The dose is a value computed by
+//! this one line from a tally, and its row cites the file, whose provenance
+//! ([`read_damage_export`] returns it) carries the seed and the input hash.
+//!
+//! Every channel and their sum must be finite and non-negative on every
+//! listed row, zero-mass rows included, and in the out-of-grid `outside`
+//! channels. A row without a mass is refused: the mass is the producer's to
+//! give, being geometry this module lacks, and nothing is assumed in its
+//! place. A row with mass `0` lies inside the grid and wholly outside the
+//! target: it gets no dose and no division, and its energy is counted once
+//! in the total, with the three `outside` channels.
+//!
+//! The result is a dose per voxel of the **export's** grid. Assigning those
+//! doses to layers, mapping the export's depth axis (`x`) onto frenkel's
+//! (`z`) and resampling to another lattice are not done here.
 
 use std::fmt;
+
+use lindhard::tally::{ExportProvenance, VoxelCell, VoxelReport, VoxelTallyError, VoxelTallyGrid};
 
 use crate::initial_defects::{DefectKind, InitialDefects};
 use crate::parameter::{Parameter, Source};
@@ -393,9 +428,262 @@ pub fn initial_defects(
     Ok(InitialDefects::by_layer(kind, densities))
 }
 
+/// Joules per electronvolt: the exact [`crate::constants::ELEMENTARY_CHARGE`]
+/// (`lindhard::units::J_PER_EV`).
+const J_PER_EV: f64 = crate::constants::ELEMENTARY_CHARGE.value();
+
+/// Absorbed dose of one listed voxel of a damage export.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VoxelDose {
+    /// The voxel's indices `[i, j, k]` on the grid of [`DamageExportDose::grid`].
+    pub index: [usize; 3],
+    /// Energy deposited in the voxel, eV: the sum of the three channels.
+    pub deposited_ev: f64,
+    /// Target mass inside the voxel, kg (positive).
+    pub mass_kg: f64,
+    /// Absorbed dose, Gy: `(deposited_ev * J_PER_EV) / mass_kg`, in that order.
+    pub dose_gy: f64,
+}
+
+/// The per-voxel absorbed dose of a `# damage export v2` report, on its own
+/// grid. See the [module docs](self#dose-from-a-lindhard-damage-export).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DamageExportDose {
+    /// The grid of the report, which [`Self::doses`] refer to.
+    pub grid: VoxelTallyGrid,
+    /// One entry per listed voxel with positive mass, in the report's order.
+    /// A listed voxel with zero mass has none.
+    pub doses: Vec<VoxelDose>,
+    /// Energy deposited in the listed rows (zero-mass rows included) and in
+    /// the three out-of-grid `outside` channels, eV, each counted once: the
+    /// rows in report order, then `outside`.
+    pub total_ev: f64,
+}
+
+/// An energy channel of a damage-export row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnergyChannel {
+    /// `electronic_ev`.
+    Electronic,
+    /// `lattice_ev`.
+    Lattice,
+    /// `rest_ev`.
+    Rest,
+    /// `deposited_ev`, the sum of the three.
+    Deposited,
+}
+
+impl fmt::Display for EnergyChannel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Electronic => "electronic_ev",
+            Self::Lattice => "lattice_ev",
+            Self::Rest => "rest_ev",
+            Self::Deposited => "deposited_ev",
+        })
+    }
+}
+
+/// Why a damage export could not be turned into doses.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DoseConversionError {
+    /// An energy channel, or the row's `deposited_ev` sum, is negative or not
+    /// finite. `index` is `None` for the out-of-grid `outside` channels.
+    BadEnergy {
+        /// The voxel.
+        index: Option<[usize; 3]>,
+        /// The channel.
+        channel: EnergyChannel,
+        /// The value, eV.
+        value: f64,
+    },
+    /// A listed row has no `mass_kg`. Nothing is assumed in its place.
+    MissingMass {
+        /// The voxel.
+        index: [usize; 3],
+    },
+    /// A listed row's `mass_kg` is negative or not finite.
+    BadMass {
+        /// The voxel.
+        index: [usize; 3],
+        /// The value, kg.
+        mass_kg: f64,
+    },
+    /// `(deposited_ev * J_PER_EV) / mass_kg` is not finite and non-negative:
+    /// the quotient overflows binary64.
+    DoseOverflow {
+        /// The voxel.
+        index: [usize; 3],
+        /// The quotient, Gy.
+        dose_gy: f64,
+    },
+    /// The energy total of the listed rows and the `outside` channels is not
+    /// finite.
+    TotalOverflow {
+        /// The total, eV.
+        total_ev: f64,
+    },
+    /// The reader refused the file: not a `# damage export v2` file, another
+    /// version, or a malformed one.
+    Read(VoxelTallyError),
+}
+
+impl fmt::Display for DoseConversionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BadEnergy {
+                index,
+                channel,
+                value,
+            } => match index {
+                Some([i, j, k]) => write!(
+                    f,
+                    "{channel} energy {value} eV in voxel [{i}, {j}, {k}] is not finite and \
+                     non-negative"
+                ),
+                None => write!(
+                    f,
+                    "{channel} energy {value} eV outside the grid is not finite and non-negative"
+                ),
+            },
+            Self::MissingMass { index: [i, j, k] } => {
+                write!(f, "voxel [{i}, {j}, {k}] has no mass; none is assumed")
+            }
+            Self::BadMass {
+                index: [i, j, k],
+                mass_kg,
+            } => write!(
+                f,
+                "mass {mass_kg} kg in voxel [{i}, {j}, {k}] is not finite and non-negative"
+            ),
+            Self::DoseOverflow {
+                index: [i, j, k],
+                dose_gy,
+            } => write!(
+                f,
+                "dose {dose_gy} Gy in voxel [{i}, {j}, {k}] is not finite and non-negative"
+            ),
+            Self::TotalOverflow { total_ev } => {
+                write!(f, "energy total {total_ev} eV is not finite")
+            }
+            Self::Read(e) => write!(f, "cannot read the damage export: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for DoseConversionError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Read(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+/// The three channels and their sum, checked finite and non-negative.
+/// Returns the sum, eV.
+fn checked_energy(index: Option<[usize; 3]>, cell: &VoxelCell) -> Result<f64, DoseConversionError> {
+    let bad = |channel, value| DoseConversionError::BadEnergy {
+        index,
+        channel,
+        value,
+    };
+    for (channel, value) in [
+        (EnergyChannel::Electronic, cell.electronic_ev),
+        (EnergyChannel::Lattice, cell.lattice_ev),
+        (EnergyChannel::Rest, cell.rest_ev),
+    ] {
+        if !(value.is_finite() && value >= 0.0) {
+            return Err(bad(channel, value));
+        }
+    }
+    let sum = cell.deposited_ev();
+    if !(sum.is_finite() && sum >= 0.0) {
+        return Err(bad(EnergyChannel::Deposited, sum));
+    }
+    Ok(sum)
+}
+
+/// The per-voxel absorbed dose of a damage-export report, on its own grid.
+///
+/// Every listed row is validated before any dose is returned, the
+/// out-of-grid `outside` channels first: see the
+/// [module docs](self#dose-from-a-lindhard-damage-export).
+///
+/// # Errors
+///
+/// [`DoseConversionError`]: for the `outside` channels, or the first row
+/// that fails.
+pub fn damage_export_dose(report: &VoxelReport) -> Result<DamageExportDose, DoseConversionError> {
+    let outside_ev = checked_energy(None, &report.outside)?;
+    let mut doses = Vec::with_capacity(report.voxels.len());
+    let mut in_grid_ev = 0.0;
+    for v in &report.voxels {
+        let deposited_ev = checked_energy(Some(v.index), &v.cell)?;
+        in_grid_ev += deposited_ev;
+        let mass_kg = match v.mass_kg {
+            None => return Err(DoseConversionError::MissingMass { index: v.index }),
+            Some(m) if !(m.is_finite() && m >= 0.0) => {
+                return Err(DoseConversionError::BadMass {
+                    index: v.index,
+                    mass_kg: m,
+                });
+            }
+            Some(m) => m,
+        };
+        if mass_kg == 0.0 {
+            // Inside the grid and wholly outside the target: no dose, no
+            // division. The energy is already counted above.
+            continue;
+        }
+        let dose_gy = (deposited_ev * J_PER_EV) / mass_kg;
+        if !(dose_gy.is_finite() && dose_gy >= 0.0) {
+            return Err(DoseConversionError::DoseOverflow {
+                index: v.index,
+                dose_gy,
+            });
+        }
+        doses.push(VoxelDose {
+            index: v.index,
+            deposited_ev,
+            mass_kg,
+            dose_gy,
+        });
+    }
+    let total_ev = in_grid_ev + outside_ev;
+    if !total_ev.is_finite() {
+        return Err(DoseConversionError::TotalOverflow { total_ev });
+    }
+    Ok(DamageExportDose {
+        grid: report.grid,
+        doses,
+        total_ev,
+    })
+}
+
+/// Reads a `# damage export v2` file with the reference reader
+/// `VoxelReport::read_export_csv` and converts it with [`damage_export_dose`].
+///
+/// The provenance of the file (producer, engine, seed, input hash) is
+/// returned with the doses, so the caller can cite the file.
+///
+/// # Errors
+///
+/// [`DoseConversionError::Read`] if the reader refuses the file; otherwise
+/// as [`damage_export_dose`].
+pub fn read_damage_export(
+    text: &str,
+) -> Result<(DamageExportDose, ExportProvenance), DoseConversionError> {
+    let (report, provenance) =
+        VoxelReport::read_export_csv(text).map_err(DoseConversionError::Read)?;
+    let dose = damage_export_dose(&report)?;
+    Ok((dose, provenance))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lindhard::tally::{SpeciesDefects, VoxelRecord, VoxelTallyError, EXPORT_FORMAT_VERSION};
 
     fn y(v: f64) -> Yield {
         Yield::new(Parameter::assumed(v, YIELD_UNIT)).unwrap()
@@ -449,5 +737,443 @@ mod tests {
         assert!(t.at(2.0e8).is_err());
         assert!(FieldYield::new(vec![(1.0, 1.0)]).is_err());
         assert!(FieldYield::new(vec![(1.0, 1.0), (1.0, 2.0)]).is_err());
+    }
+
+    // Damage export v2: the grid is the one of `lindhard`'s format document.
+
+    fn export_grid() -> VoxelTallyGrid {
+        VoxelTallyGrid::new(
+            [0.0, -1.0e-8, -1.0e-8],
+            [4.0e-9, 1.0e-8, 1.0e-8],
+            [10, 2, 2],
+        )
+        .unwrap()
+    }
+
+    fn energies(e: f64, l: f64, r: f64) -> VoxelCell {
+        VoxelCell {
+            implanted: 0,
+            displacements: 0,
+            electronic_ev: e,
+            lattice_ev: l,
+            rest_ev: r,
+        }
+    }
+
+    fn row(index: [usize; 3], cell: VoxelCell, mass_kg: Option<f64>) -> VoxelRecord {
+        VoxelRecord {
+            index,
+            cell,
+            defects: Vec::new(),
+            mass_kg,
+        }
+    }
+
+    fn export(voxels: Vec<VoxelRecord>, outside: VoxelCell) -> VoxelReport {
+        VoxelReport {
+            grid: export_grid(),
+            histories: 100,
+            voxels,
+            outside,
+            species_z: Vec::new(),
+            outside_defects: Vec::new(),
+        }
+    }
+
+    /// A positive-mass voxel (7 eV), a zero-mass voxel (56 eV) and 448 eV
+    /// outside the grid: powers of two, so every sum below is exact.
+    fn mixed() -> VoxelReport {
+        export(
+            vec![
+                row([0, 0, 0], energies(1.0, 2.0, 4.0), Some(1.0e-21)),
+                row([1, 0, 0], energies(8.0, 16.0, 32.0), Some(0.0)),
+            ],
+            energies(64.0, 128.0, 256.0),
+        )
+    }
+
+    fn provenance(engine: &str) -> ExportProvenance {
+        ExportProvenance::new(engine, 9, &"a".repeat(64))
+    }
+
+    /// The layout of `lindhard`'s `docs/damage-export-format.md`, two rows.
+    const ION_FILE: &str = "# damage export v2
+# format_version = 2
+# producer = lindhard
+# engine = ion
+# lindhard_version = 0.0.1
+# seed = 9
+# input_sha256 = 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+# origin_m = 0e0,-1e-8,-1e-8
+# spacing_m = 4e-9,1e-8,1e-8
+# dims = 10,2,2
+# histories = 100
+# outside = 1,2,3e1,0e0,0e0
+# species = 0:B,1:Si,2:O
+# outside_defects = 1,2,3,4,5,6,7,8,9
+i,j,k,x_m,y_m,z_m,implanted,displacements,electronic_ev,lattice_ev,rest_ev,deposited_ev,mass_kg,vacancies_0_B,interstitials_0_B,replacements_0_B,vacancies_1_Si,interstitials_1_Si,replacements_1_Si,vacancies_2_O,interstitials_2_O,replacements_2_O
+0,0,0,2e-9,-5e-9,-5e-9,1,2,1e0,2e0,4e0,7e0,1e-21,1,2,3,4,5,6,7,8,9
+1,0,0,6e-9,-5e-9,-5e-9,0,0,8e0,16e0,32e0,56e0,0,0,0,0,0,0,0,0,0,0
+";
+
+    /// The reader's error for `text`, which must be refused before any
+    /// conversion; checks that it is a parse error naming `part`.
+    fn assert_parse_error(text: &str, part: &str) {
+        match read_damage_export(text) {
+            Err(DoseConversionError::Read(VoxelTallyError::Parse { line, message })) => {
+                assert!(line >= 1, "{message}");
+                assert!(message.contains(part), "{message}");
+            }
+            other => panic!("expected a read error naming {part:?}, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn damage_export_dose_multiplies_then_divides() {
+        let r = export(
+            vec![row([0, 0, 0], energies(1.0, 0.0, 0.0), Some(1.0e-21))],
+            energies(0.0, 0.0, 0.0),
+        );
+        let d = damage_export_dose(&r).unwrap();
+        assert_eq!(d.doses.len(), 1);
+        // Multiply, then divide. The other order differs in the last bit.
+        assert_eq!(d.doses[0].dose_gy.to_bits(), 160.2176634_f64.to_bits());
+        assert_eq!(d.doses[0].dose_gy, (1.0 * J_PER_EV) / 1.0e-21);
+        assert_eq!(1.0 / 1.0e-21 * J_PER_EV, 160.21766340000002_f64);
+        assert_ne!(1.0 / 1.0e-21 * J_PER_EV, d.doses[0].dose_gy);
+        // J_PER_EV is lindhard's, the exact elementary charge.
+        assert_eq!(J_PER_EV.to_bits(), lindhard::units::J_PER_EV.to_bits());
+        assert_eq!(J_PER_EV, 1.602_176_634e-19);
+    }
+
+    #[test]
+    fn damage_export_dose_keeps_the_voxel_and_grid_and_counts_energy_once() {
+        let d = damage_export_dose(&mixed()).unwrap();
+        assert_eq!(d.grid, export_grid());
+        // Only the positive-mass voxel gets a dose.
+        assert_eq!(d.doses.len(), 1);
+        assert_eq!(d.doses[0].index, [0, 0, 0]);
+        assert_eq!(d.doses[0].deposited_ev, 7.0);
+        assert_eq!(d.doses[0].mass_kg, 1.0e-21);
+        assert_eq!(d.doses[0].dose_gy, (7.0 * J_PER_EV) / 1.0e-21);
+        // 7 eV and 56 eV in the grid, 448 eV outside: each channel once.
+        assert_eq!(d.total_ev, 511.0);
+    }
+
+    #[test]
+    fn damage_export_dose_of_an_empty_tally_is_empty() {
+        // A header and a column row only.
+        let d = damage_export_dose(&export(Vec::new(), energies(1.0, 2.0, 3.0))).unwrap();
+        assert!(d.doses.is_empty());
+        assert_eq!(d.total_ev, 6.0);
+    }
+
+    #[test]
+    fn damage_export_dose_refuses_a_missing_mass() {
+        // Some masses present and others missing is refused like all missing.
+        let partial = export(
+            vec![
+                row([0, 0, 0], energies(1.0, 0.0, 0.0), Some(1.0e-21)),
+                row([1, 0, 0], energies(0.0, 1.0, 0.0), None),
+            ],
+            energies(0.0, 0.0, 0.0),
+        );
+        assert_eq!(
+            damage_export_dose(&partial),
+            Err(DoseConversionError::MissingMass { index: [1, 0, 0] })
+        );
+        let all = export(
+            vec![row([0, 0, 0], energies(1.0, 0.0, 0.0), None)],
+            energies(0.0, 0.0, 0.0),
+        );
+        assert_eq!(
+            damage_export_dose(&all),
+            Err(DoseConversionError::MissingMass { index: [0, 0, 0] })
+        );
+    }
+
+    #[test]
+    fn damage_export_dose_refuses_a_negative_or_non_finite_mass() {
+        for m in [-1.0e-21, f64::NAN, f64::INFINITY] {
+            let r = export(
+                vec![row([0, 0, 0], energies(1.0, 0.0, 0.0), Some(m))],
+                energies(0.0, 0.0, 0.0),
+            );
+            // By bits: a NaN does not equal itself.
+            match damage_export_dose(&r) {
+                Err(DoseConversionError::BadMass {
+                    index: [0, 0, 0],
+                    mass_kg,
+                }) => assert_eq!(mass_kg.to_bits(), m.to_bits()),
+                other => panic!("expected BadMass for {m}, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn damage_export_dose_refuses_a_negative_or_non_finite_channel() {
+        for (cell, channel, value) in [
+            (energies(-1.0, 0.0, 0.0), EnergyChannel::Electronic, -1.0),
+            (
+                energies(0.0, f64::NAN, 0.0),
+                EnergyChannel::Lattice,
+                f64::NAN,
+            ),
+            (
+                energies(0.0, 0.0, f64::INFINITY),
+                EnergyChannel::Rest,
+                f64::INFINITY,
+            ),
+        ] {
+            let r = export(
+                vec![row([0, 0, 0], cell, Some(1.0e-21))],
+                energies(0.0, 0.0, 0.0),
+            );
+            match damage_export_dose(&r) {
+                Err(DoseConversionError::BadEnergy {
+                    index: Some([0, 0, 0]),
+                    channel: c,
+                    value: v,
+                }) => {
+                    assert_eq!(c, channel);
+                    assert_eq!(v.to_bits(), value.to_bits());
+                }
+                other => panic!("expected BadEnergy for {channel}, got {other:?}"),
+            }
+        }
+        // On a zero-mass row too, where no dose would be computed.
+        let r = export(
+            vec![row([0, 0, 0], energies(0.0, 0.0, -1.0), Some(0.0))],
+            energies(0.0, 0.0, 0.0),
+        );
+        assert_eq!(
+            damage_export_dose(&r),
+            Err(DoseConversionError::BadEnergy {
+                index: Some([0, 0, 0]),
+                channel: EnergyChannel::Rest,
+                value: -1.0,
+            })
+        );
+        // And in the out-of-grid channels, which enter the total.
+        let r = export(Vec::new(), energies(0.0, -1.0, 0.0));
+        assert_eq!(
+            damage_export_dose(&r),
+            Err(DoseConversionError::BadEnergy {
+                index: None,
+                channel: EnergyChannel::Lattice,
+                value: -1.0,
+            })
+        );
+    }
+
+    #[test]
+    fn damage_export_dose_refuses_a_channel_sum_that_overflows() {
+        // Each channel is finite and non-negative; their sum is not.
+        let r = export(
+            vec![row(
+                [0, 0, 0],
+                energies(1.0e308, 1.0e308, 0.0),
+                Some(1.0e-21),
+            )],
+            energies(0.0, 0.0, 0.0),
+        );
+        assert_eq!(
+            damage_export_dose(&r),
+            Err(DoseConversionError::BadEnergy {
+                index: Some([0, 0, 0]),
+                channel: EnergyChannel::Deposited,
+                value: f64::INFINITY,
+            })
+        );
+    }
+
+    #[test]
+    fn damage_export_dose_refuses_a_quotient_that_overflows() {
+        // 1e8 eV and 1e-323 kg are both finite and positive; their quotient
+        // is not.
+        let (ev, kg) = (1.0e8_f64, 1.0e-323_f64);
+        assert!(ev.is_finite() && ev > 0.0);
+        assert!(kg.is_finite() && kg > 0.0);
+        assert_eq!((ev * J_PER_EV) / kg, f64::INFINITY);
+        let r = export(
+            vec![row([0, 0, 0], energies(ev, 0.0, 0.0), Some(kg))],
+            energies(0.0, 0.0, 0.0),
+        );
+        assert_eq!(
+            damage_export_dose(&r),
+            Err(DoseConversionError::DoseOverflow {
+                index: [0, 0, 0],
+                dose_gy: f64::INFINITY,
+            })
+        );
+    }
+
+    #[test]
+    fn damage_export_dose_refuses_an_energy_total_that_overflows() {
+        // Each row's dose stays finite; the running total does not.
+        let r = export(
+            vec![
+                row([0, 0, 0], energies(1.0e308, 0.0, 0.0), Some(1.0)),
+                row([1, 0, 0], energies(1.0e308, 0.0, 0.0), Some(0.0)),
+            ],
+            energies(0.0, 0.0, 0.0),
+        );
+        assert_eq!(
+            damage_export_dose(&r),
+            Err(DoseConversionError::TotalOverflow {
+                total_ev: f64::INFINITY,
+            })
+        );
+    }
+
+    #[test]
+    fn read_damage_export_reads_an_electron_file_and_its_provenance() {
+        let r = mixed();
+        let text = r.to_export_csv(&provenance("electron"));
+        let (d, p) = read_damage_export(&text).unwrap();
+        assert_eq!(d, damage_export_dose(&r).unwrap());
+        assert_eq!(d.doses[0].dose_gy, (7.0 * J_PER_EV) / 1.0e-21);
+        assert_eq!(d.total_ev, 511.0);
+        assert_eq!(p, provenance("electron"));
+        assert_eq!(p.producer, "lindhard");
+        assert_eq!(p.seed, 9);
+    }
+
+    #[test]
+    fn read_damage_export_reads_an_ion_file_with_defect_columns() {
+        let mut r = mixed();
+        r.species_z = vec![5, 14, 8];
+        r.outside_defects = vec![SpeciesDefects::default(); 3];
+        for v in &mut r.voxels {
+            v.defects = vec![SpeciesDefects::default(); 3];
+        }
+        let text = r.to_export_csv(&provenance("ion"));
+        assert!(text.contains("vacancies_0_B,interstitials_0_B,replacements_0_B"));
+        let (d, p) = read_damage_export(&text).unwrap();
+        assert_eq!(d, damage_export_dose(&mixed()).unwrap());
+        assert_eq!(p, provenance("ion"));
+    }
+
+    #[test]
+    fn read_damage_export_reads_the_documented_layout() {
+        assert_eq!(EXPORT_FORMAT_VERSION, 2);
+        let (d, p) = read_damage_export(ION_FILE).unwrap();
+        assert_eq!(p.producer, "lindhard");
+        assert_eq!(p.engine, "ion");
+        assert_eq!(p.input_sha256, "0123456789abcdef".repeat(4));
+        assert_eq!(d.grid.origin_m(), [0.0, -1.0e-8, -1.0e-8]);
+        assert_eq!(d.grid.spacing_m(), [4.0e-9, 1.0e-8, 1.0e-8]);
+        assert_eq!(d.grid.dims(), [10, 2, 2]);
+        assert_eq!(d.doses.len(), 1);
+        assert_eq!(d.doses[0].index, [0, 0, 0]);
+        assert_eq!(d.doses[0].dose_gy, (7.0 * J_PER_EV) / 1.0e-21);
+        // 7 eV and 56 eV in the grid, 30 eV outside.
+        assert_eq!(d.total_ev, 93.0);
+    }
+
+    #[test]
+    fn read_damage_export_refuses_what_the_reader_refuses() {
+        let good = mixed().to_export_csv(&provenance("ion"));
+        // The retired version 1, and a version this reader does not know.
+        assert_parse_error(
+            &good.replacen("# damage export v2", "# lindhard damage export v1", 1),
+            "unsupported",
+        );
+        assert_parse_error(
+            &good.replacen("# damage export v2", "# damage export v3", 1),
+            "unsupported",
+        );
+        // Not a damage export at all.
+        assert_parse_error(
+            &good.replacen("# damage export v2\n", "", 1),
+            "banner missing",
+        );
+        // A declared version that differs from the banner.
+        assert_parse_error(
+            &good.replacen("# format_version = 2", "# format_version = 1", 1),
+            "unsupported",
+        );
+        // An unknown header key, another column row, and a mass that is not
+        // a number.
+        assert_parse_error(
+            &good.replacen("# histories", "# note = 1\n# histories", 1),
+            "unknown header key",
+        );
+        assert_parse_error(
+            &good.replacen(",mass_kg\n", ",density\n", 1),
+            "unexpected column row",
+        );
+        assert_parse_error(
+            &good.replacen(",1e-21\n", ",abc\n", 1),
+            "cannot parse the number",
+        );
+        assert_parse_error("i,j,k\n", "banner missing");
+    }
+
+    #[test]
+    fn read_damage_export_refuses_a_mass_the_reader_accepts() {
+        // The reader parses any f64 in the mass column; a NaN, an infinite
+        // or a negative mass is refused at the dose boundary, not filled in.
+        let good = mixed().to_export_csv(&provenance("ion"));
+        for (text, m) in [
+            (",nan\n", f64::NAN),
+            (",inf\n", f64::INFINITY),
+            (",-1e-21\n", -1.0e-21),
+        ] {
+            let text = good.replacen(",1e-21\n", text, 1);
+            match read_damage_export(&text) {
+                Err(DoseConversionError::BadMass {
+                    index: [0, 0, 0],
+                    mass_kg,
+                }) => assert_eq!(mass_kg.to_bits(), m.to_bits()),
+                other => panic!("expected BadMass for {m}, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn dose_conversion_error_displays_and_chains_the_reader_error() {
+        use std::error::Error;
+        let e = read_damage_export("not a file").unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "cannot read the damage export: voxel tally parse error (line 1): not a \
+             damage-export file (banner missing)"
+        );
+        assert!(e.source().is_some());
+        let e = damage_export_dose(&export(Vec::new(), energies(-1.0, 0.0, 0.0))).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "electronic_ev energy -1 eV outside the grid is not finite and non-negative"
+        );
+        assert!(e.source().is_none());
+        let e = DoseConversionError::DoseOverflow {
+            index: [1, 2, 3],
+            dose_gy: f64::INFINITY,
+        };
+        assert_eq!(
+            e.to_string(),
+            "dose inf Gy in voxel [1, 2, 3] is not finite and non-negative"
+        );
+        assert_eq!(
+            DoseConversionError::MissingMass { index: [0, 0, 0] }.to_string(),
+            "voxel [0, 0, 0] has no mass; none is assumed"
+        );
+        assert_eq!(
+            DoseConversionError::BadMass {
+                index: [0, 0, 0],
+                mass_kg: f64::NAN,
+            }
+            .to_string(),
+            "mass NaN kg in voxel [0, 0, 0] is not finite and non-negative"
+        );
+        assert_eq!(
+            DoseConversionError::TotalOverflow {
+                total_ev: f64::INFINITY
+            }
+            .to_string(),
+            "energy total inf eV is not finite"
+        );
+        assert_eq!(EnergyChannel::Deposited.to_string(), "deposited_ev");
     }
 }

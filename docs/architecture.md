@@ -8,7 +8,9 @@ milestones are in `docs/design/`; the plan is `docs/roadmap.md`.
 **Decision.** frenkel depends on the sibling engine
 [`lindhard`](https://github.com/2AMLogic/lindhard) (MIT) as a git dependency
 pinned by full commit `rev` in the workspace `Cargo.toml`, and uses
-`lindhard::rng` (and `lindhard::constants`, see "Physical constants" below).
+`lindhard::rng` (and `lindhard::constants`, see "Physical constants" below,
+and `lindhard::tally::VoxelReport::read_export_csv` through
+`frenkel::radiation`, the reader of the damage export v2 file).
 The pin is the one recorded in the lindhard row of the Tier A
 table in `CONTRIBUTING.md`; the two change together.
 

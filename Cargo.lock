@@ -4054,7 +4054,7 @@ dependencies = [
 [[package]]
 name = "lindhard"
 version = "0.0.1"
-source = "git+https://github.com/2AMLogic/lindhard?rev=c0eb1da7d6a1f3dfb376c8f761cddd2c91b5ae05#c0eb1da7d6a1f3dfb376c8f761cddd2c91b5ae05"
+source = "git+https://github.com/2AMLogic/lindhard?rev=994844384407682029bfd53b3a5139a807a53775#994844384407682029bfd53b3a5139a807a53775"
 dependencies = [
  "rand_chacha 0.10.0",
  "rand_core 0.10.1",
