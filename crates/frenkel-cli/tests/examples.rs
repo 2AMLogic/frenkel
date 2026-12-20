@@ -14,6 +14,8 @@ use frenkel::kinetics::GenerationRate;
 use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::parameter::{Parameter, Source};
 use frenkel::stack::{self, Stack, StackLayer};
+use frenkel::stats::low_tail::Query;
+use frenkel::stats::low_tail_uncertainty::Declarations;
 use frenkel::stats::weibull;
 use frenkel::stress::{ConstantVoltage, PulsedStress};
 use frenkel::testing::{assert_identical_across_threads, DEFAULT_THREAD_COUNTS};
@@ -354,6 +356,161 @@ fn low_tail_uncertainty_example_has_three_intervals_and_a_dominant_input() {
     assert_eq!(u.inputs.len(), 3);
     assert_eq!(u.treated_exact, ["time"]);
     assert!(plain.summary.low_tail.is_some());
+}
+
+fn uncertainty_example_declarations() -> Declarations {
+    use frenkel::stats::uncertainty::Alternative;
+    Declarations {
+        slope_alternatives: vec![
+            Alternative {
+                value: 1.80,
+                citation: "Wu2002",
+            },
+            Alternative {
+                value: 1.55,
+                citation: "Degraeve1995 (replotted in OConnor2005 Fig. 3.8)",
+            },
+        ],
+        area_ratio_relative: Some(0.1),
+        ..Declarations::default()
+    }
+}
+
+fn assert_analytic_low_tail_is_the_library(
+    report: &Report,
+    x: &[f64],
+    c: &[bool],
+    query: &Query,
+    decl: Option<&Declarations>,
+) {
+    use frenkel::stats::low_tail::{low_tail, IntervalBasis, LowTail};
+    use frenkel::stats::low_tail_uncertainty::low_tail_uncertainty;
+    let s = report.summary.low_tail.as_ref().unwrap();
+    let u = s.uncertainty.as_ref().unwrap();
+    let bits = |what: &str, got: f64, want: f64| {
+        assert_eq!(got.to_bits(), want.to_bits(), "{what}: {got:e} vs {want:e}");
+    };
+    let base = |lt: &LowTail| {
+        assert_eq!(s.method, "weibull-analytic");
+        bits(
+            "effective samples",
+            s.effective_samples,
+            lt.effective_samples,
+        );
+        bits("probability", s.probability, lt.probability);
+        bits("interval lower", s.interval_95.lower, lt.interval.lower);
+        bits("interval upper", s.interval_95.upper, lt.interval.upper);
+        assert_eq!(s.extrapolated, lt.extrapolated);
+        let codes: Vec<&str> = s.warnings.iter().map(|w| w.code.as_str()).collect();
+        let want: Vec<&str> = lt.warnings.iter().map(|w| w.code()).collect();
+        assert_eq!(codes, want);
+    };
+    let Some(decl) = decl else {
+        base(&low_tail(x, c, query, IntervalBasis::Profile).unwrap());
+        assert!(
+            u.sampling_interval_95.is_none()
+                && u.parameter_interval_95.is_none()
+                && u.combined_interval_95.is_none()
+        );
+        return;
+    };
+    let r = low_tail_uncertainty(x, c, query, IntervalBasis::Profile, decl).unwrap();
+    base(&r.base);
+    let sampling = u.sampling_interval_95.unwrap();
+    bits(
+        "sampling lower",
+        sampling.lower,
+        r.sampling_interval().lower,
+    );
+    bits(
+        "sampling upper",
+        sampling.upper,
+        r.sampling_interval().upper,
+    );
+    let param = u.parameter_interval_95.unwrap();
+    bits("parameter lower", param.lower, r.parameter_interval.lower);
+    bits("parameter upper", param.upper, r.parameter_interval.upper);
+    let comb = u.combined_interval_95.unwrap();
+    bits("combined lower", comb.lower, r.combined_interval.lower);
+    bits("combined upper", comb.upper, r.combined_interval.upper);
+    let alt = u.alternatives.as_ref().unwrap();
+    let a = r.alternatives.unwrap();
+    for (cli, lib) in [(&alt.low, a.low), (&alt.high, a.high)] {
+        bits("alternative probability", cli.probability, lib.0);
+        assert_eq!(
+            (cli.value, cli.source.as_str()),
+            (lib.1.value, lib.1.citation)
+        );
+    }
+}
+
+#[test]
+fn low_tail_uncertainty_example_matches_the_library() {
+    let report = run_text(&example("low_tail_uncertainty.toml")).unwrap();
+    let x = [12.0, 15.5, 18.2, 21.0, 24.4, 30.1, 36.8, 50.0];
+    let c = [false, false, false, false, false, false, false, true];
+    let query = Query {
+        time: 0.5,
+        area_ratio: 0.01,
+        t_ox: Some(3.0e-9),
+        layers: Some(1),
+    };
+    assert_analytic_low_tail_is_the_library(
+        &report,
+        &x,
+        &c,
+        &query,
+        Some(&uncertainty_example_declarations()),
+    );
+}
+
+#[test]
+fn analytic_low_tail_on_complete_samples_matches_the_library() {
+    let x = [12.0, 15.5, 18.2, 21.0, 24.4, 30.1, 36.8, 50.0];
+    let censored = "censored = [false, false, false, false, false, false, false, true]\n";
+    for (name, t_ox, decl) in [
+        ("low_tail.toml", 1.5e-9, None),
+        (
+            "low_tail_uncertainty.toml",
+            3.0e-9,
+            Some(uncertainty_example_declarations()),
+        ),
+    ] {
+        let original = example(name);
+        let text = original.replacen(censored, "", 1);
+        assert_ne!(text, original, "{name}: the censored line is gone");
+        let report = run_text(&text).unwrap();
+        let query = Query {
+            time: 0.5,
+            area_ratio: 0.01,
+            t_ox: Some(t_ox),
+            layers: Some(1),
+        };
+        assert_analytic_low_tail_is_the_library(&report, &x, &[], &query, decl.as_ref());
+        assert!(
+            !report.samples_csv().contains(",true"),
+            "{name}: every sample is a failure"
+        );
+    }
+}
+
+#[test]
+fn a_low_tail_request_leaves_the_fit_summary_and_the_samples_unchanged() {
+    let plain = run_text(&example("weibull.toml")).unwrap();
+    assert!(plain.summary.low_tail.is_none());
+    for name in ["low_tail.toml", "low_tail_uncertainty.toml"] {
+        let report = run_text(&example(name)).unwrap();
+        assert!(report.summary.low_tail.is_some(), "{name}");
+        assert_eq!(
+            report.summary.weibull, plain.summary.weibull,
+            "{name}: fit summary"
+        );
+        assert_eq!(
+            report.samples_csv(),
+            plain.samples_csv(),
+            "{name}: samples.csv"
+        );
+    }
 }
 
 #[test]
