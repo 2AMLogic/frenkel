@@ -649,7 +649,7 @@ pub(super) fn run_stack_mc(
                 [nx, ny, nz]
             })
             .collect(),
-        broken_down: results.iter().filter(|r| r.t_bd.is_some()).count() as u64,
+        broken_down: fractions.counts.iter().sum(),
         failing_layer_counts: fractions.counts,
         failing_layer_fractions: fractions.of_samples,
         // The summary holds finite numbers only: 0 when nothing broke down
