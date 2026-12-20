@@ -843,12 +843,14 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
                         t_ox: l.thickness,
                         layers: l.layers.map(|n| n as usize),
                     };
+                    let likelihood = weibull::Likelihood::new(samples, &censored)
+                        .map_err(|e| CliError::Run(format!("[low_tail]: {e}")))?;
                     let decl = input.uncertainty.as_ref().map(declarations);
                     let (lt, uncertainty) = match decl {
                         Some(decl) => {
-                            let u = lt_unc::low_tail_uncertainty(
-                                samples,
-                                &censored,
+                            let u = lt_unc::low_tail_with_uncertainty(
+                                &fit,
+                                &likelihood,
                                 &query,
                                 IntervalBasis::Profile,
                                 &decl,
@@ -858,9 +860,9 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
                             (u.base, summary)
                         }
                         None => {
-                            let lt = low_tail::low_tail(
-                                samples,
-                                &censored,
+                            let lt = low_tail::low_tail_from_fit(
+                                &fit,
+                                &likelihood,
                                 &query,
                                 IntervalBasis::Profile,
                             )
