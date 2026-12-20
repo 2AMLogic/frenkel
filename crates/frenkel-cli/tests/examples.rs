@@ -1343,8 +1343,8 @@ fn pulsed_cli_is_identical_on_1_2_and_8_threads() {
     assert!(json.contains("\"pulsed\""));
 }
 
-/// The library run of `examples/stack_mc.toml`.
-fn stack_mc_example_on_the_library() -> Vec<stack::StackSample> {
+/// The library run of `examples/stack_mc.toml`, censored at `end_time`.
+fn stack_mc_example_on_the_library(end_time: f64) -> Vec<stack::StackSample> {
     let layer = |t: f64, eps_r: f64| StackLayer {
         lattice: Lattice::from_parameters(
             Parameter::assumed(1.0e-9, "m"),
@@ -1362,7 +1362,7 @@ fn stack_mc_example_on_the_library() -> Vec<stack::StackSample> {
         &[&law, &law],
         2.0,
         398.15,
-        1.0e6,
+        end_time,
     )
     .unwrap();
     stack::run(&s, 1, 0, 64).unwrap()
@@ -1371,7 +1371,7 @@ fn stack_mc_example_on_the_library() -> Vec<stack::StackSample> {
 #[test]
 fn stack_mc_cli_matches_library_bit_for_bit() {
     let csv = run_text(&example("stack_mc.toml")).unwrap().samples_csv();
-    let lib = stack_mc_example_on_the_library();
+    let lib = stack_mc_example_on_the_library(1.0e6);
     let t_bd: Vec<u64> = lib.iter().map(|r| r.t_bd.unwrap().to_bits()).collect();
     let layer: Vec<String> = lib.iter().map(|r| r.layer.unwrap().to_string()).collect();
     assert_eq!(bits(&column(&csv, "t_BD")), t_bd);
@@ -1403,7 +1403,7 @@ fn stack_mc_cli_matches_library_bit_for_bit() {
 #[test]
 fn stack_mc_cli_is_identical_on_1_2_and_8_threads() {
     let (json, csv) = assert_output_identical_across_threads(&example("stack_mc.toml"));
-    let lib = stack_mc_example_on_the_library();
+    let lib = stack_mc_example_on_the_library(1.0e6);
     let t_bd: Vec<u64> = lib.iter().map(|r| r.t_bd.unwrap().to_bits()).collect();
     assert_eq!(bits(&column(&csv, "t_BD")), t_bd);
     assert!(json.contains("\"stack_mc\""));
@@ -1448,6 +1448,70 @@ fn stack_mc_censored_samples_have_no_layer() {
         "{csv}"
     );
     assert!(column(&csv, "layer").iter().all(String::is_empty), "{csv}");
+}
+
+#[test]
+fn stack_mc_breakdown_total_is_the_uncensored_samples_and_the_layer_count_sum() {
+    let text = example("stack_mc.toml").replace("end_time = 1.0e6", "end_time = 5.2e2");
+    assert_ne!(text, example("stack_mc.toml"));
+    let report = run_text(&text).unwrap();
+    let csv = report.samples_csv();
+    let lib = stack_mc_example_on_the_library(5.2e2);
+    let censored = column(&csv, "censored");
+    assert_eq!(
+        censored,
+        lib.iter()
+            .map(|r| r.t_bd.is_none().to_string())
+            .collect::<Vec<_>>()
+    );
+    let layer = column(&csv, "layer");
+    assert_eq!(
+        layer,
+        lib.iter()
+            .map(|r| r.layer.map_or_else(String::new, |l| l.to_string()))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        bits(&column(&csv, "t_BD")),
+        lib.iter()
+            .map(|r| r.t_bd.unwrap_or(5.2e2).to_bits())
+            .collect::<Vec<_>>()
+    );
+    let uncensored = censored.iter().filter(|c| *c == "false").count();
+    assert!(uncensored > 0 && uncensored < lib.len(), "{censored:?}");
+    assert!(
+        [0, 1]
+            .iter()
+            .all(|i| lib.iter().any(|r| r.layer == Some(*i))),
+        "{layer:?}"
+    );
+    assert_eq!(uncensored, lib.iter().filter(|r| r.t_bd.is_some()).count());
+
+    let json: serde_json::Value = serde_json::from_str(&report.summary_json()).unwrap();
+    let s = &json["stack_mc"];
+    let counts: Vec<usize> = s["failing_layer_counts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c.as_u64().unwrap() as usize)
+        .collect();
+    let total = s["broken_down"].as_u64().unwrap() as usize;
+    assert_eq!(total, uncensored);
+    assert_eq!(counts.iter().sum::<usize>(), total, "{counts:?}");
+    for (i, c) in counts.iter().enumerate() {
+        assert_eq!(*c, layer.iter().filter(|l| **l == i.to_string()).count());
+    }
+    let of_broken_down: Vec<f64> = s["failing_layer_fractions_of_broken_down"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f.as_f64().unwrap())
+        .collect();
+    for (f, c) in of_broken_down.iter().zip(&counts) {
+        assert_eq!(*f, *c as f64 / total as f64);
+    }
+    assert_summary_has_no_non_finite_number(&json, "summary");
+    assert_output_identical_across_threads(&text);
 }
 
 /// Two layers where layer 1 has its own rate law, 1000 times slower than
