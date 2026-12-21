@@ -15,6 +15,7 @@ use frenkel::constants::{BOLTZMANN, ELECTRON_MASS, ELEMENTARY_CHARGE};
 use frenkel::fields::{solve_stack_uncharged, Layer, StackSolution};
 use frenkel::kinetics::thermochemical_e::ThermochemicalE;
 use frenkel::kinetics::{Drive, GenerationRate};
+use frenkel::numerics::bisect;
 use frenkel::parameter::{Parameter, Source};
 use frenkel::thermal::{steady_temperature, ElectrodeCount, Electrodes, FilmPath, LumpedSpot};
 use serde::Serialize;
@@ -407,6 +408,19 @@ pub struct FilamentZapSummary {
     pub melted: bool,
 }
 
+/// Series access resistance of the post-breakdown filament path, in ohm.
+/// Illustrative coupling (`Source::Assumed`, `docs/data-provenance.md`).
+const SERIES_RESISTANCE_OHM: f64 = 650.0;
+
+/// Halvings of the series-resistance solve on `V_c` over `[0, V_abs]`: the
+/// depth of the private loop that [`bisect`] replaced, so the returned
+/// midpoint lies within `V_abs * 2^-29` of the root. Numerical, not physical.
+const SERIES_SOLVE_HALVINGS: u32 = 28;
+
+/// Iteration cap handed to [`bisect`] by the series-resistance solve; far
+/// above the halvings its tolerance needs. Numerical, not physical.
+const SERIES_SOLVE_MAX_ITER: usize = 64;
+
 /// Evaluates post-breakdown QPC filament current and [`LumpedSpot`] Joule heating.
 #[must_use]
 pub fn evaluate_filament_zap(
@@ -431,20 +445,7 @@ pub fn evaluate_filament_zap(
     )
     .expect("valid QPC parameters");
 
-    // Solve series access resistance R_s = 650 ohm by 24-step bisection on V_c in [0, V_BD].
-    let r_series = 650.0;
-    let mut lo = 0.0_f64;
-    let mut hi = v_abs;
-    for _ in 0..28 {
-        let mid = 0.5 * (lo + hi);
-        let i_mid = qpc.current(mid).unwrap_or(0.0);
-        if mid + i_mid * r_series < v_abs {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    let v_spot_unclamped = 0.5 * (lo + hi);
+    let v_spot_unclamped = series_spot_voltage(&qpc, SERIES_RESISTANCE_OHM, v_abs);
     let i_unclamped = qpc.current(v_spot_unclamped).unwrap_or(1.0e-6).max(1.0e-9);
 
     let (i_bd_a, v_spot) = match i_compliance_a {
@@ -500,6 +501,43 @@ pub fn evaluate_filament_zap(
     }
 }
 
+/// Absolute tolerance that makes [`bisect`] spend exactly
+/// [`SERIES_SOLVE_HALVINGS`] halvings on `[0, V_abs]`.
+///
+/// After `n` halvings the half-width of the bracket is `V_abs * 2^-(n+1)`, up
+/// to the rounding of the midpoints (a few `ulp` of `V_abs`). The tolerance
+/// `1.5 * V_abs * 2^-(n+1)` lies well inside the gap between the half-widths
+/// after `n - 1` and after `n` halvings, so rounding cannot move the stop by
+/// a halving either way, and the midpoint returned is the one the replaced
+/// loop returned, bit for bit.
+fn series_solve_tolerance(v_abs: f64) -> f64 {
+    let half_width = f64::from(1u32 << (SERIES_SOLVE_HALVINGS + 1)).recip();
+    1.5 * v_abs * half_width
+}
+
+/// Solves `V_c + R_s I_QPC(V_c) = V_abs` for the spot voltage `V_c` over
+/// `[0, V_abs]` with [`bisect`], the shared root finder that M4's design
+/// assigns the series-resistance solve (`docs/design/m4-conduction.md`
+/// section 8).
+///
+/// The current is zero at `V_c = 0`, so the residual is `-V_abs` there and
+/// the root is bracketed whenever `I_QPC(V_abs) > 0`; a model error inside
+/// the current counts as zero current. A root exactly at an endpoint or a
+/// midpoint is returned at once, where the loop this replaced converged onto
+/// it from one side, `V_abs * 2^-29` short at most. The solver fails only on
+/// a non-finite `V_abs`; the full voltage is returned then, so the caller
+/// keeps its fallbacks instead of panicking.
+fn series_spot_voltage(qpc: &QuantumPointContact, r_series: f64, v_abs: f64) -> f64 {
+    bisect(
+        |v_c| v_c + qpc.current(v_c).unwrap_or(0.0) * r_series - v_abs,
+        0.0,
+        v_abs,
+        series_solve_tolerance(v_abs),
+        SERIES_SOLVE_MAX_ITER,
+    )
+    .unwrap_or(v_abs)
+}
+
 /// JSON array of all four dielectric stage descriptors.
 #[must_use]
 pub fn catalog_json() -> String {
@@ -508,4 +546,166 @@ pub fn catalog_json() -> String {
         .map(DielectricId::descriptor)
         .collect();
     serde_json::to_string(&list).expect("serialize dielectric catalog")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Half-width of `[0, V_abs]` after [`SERIES_SOLVE_HALVINGS`] halvings:
+    /// the accuracy of the loop that [`series_spot_voltage`] replaced.
+    fn half_width(v_abs: f64) -> f64 {
+        v_abs * f64::from(1u32 << (SERIES_SOLVE_HALVINGS + 1)).recip()
+    }
+
+    /// A post-breakdown contact with the barrier and curvature of
+    /// [`evaluate_filament_zap`] at `modes` conducting modes.
+    fn contact(modes: f64) -> QuantumPointContact {
+        let q = ELEMENTARY_CHARGE.value();
+        QuantumPointContact::new(
+            Parameter::assumed(modes, "1"),
+            Parameter::assumed(0.08 * q, "J"),
+            Parameter::assumed(18.0 / q, "1/J"),
+        )
+        .expect("valid QPC parameters")
+    }
+
+    /// The series residual `V_c + R_s I_QPC(V_c) - V_abs`, as the solve
+    /// evaluates it.
+    fn residual(qpc: &QuantumPointContact, v_abs: f64, v_c: f64) -> f64 {
+        v_c + qpc.current(v_c).unwrap_or(0.0) * SERIES_RESISTANCE_OHM - v_abs
+    }
+
+    /// The loop that [`series_spot_voltage`] replaced: [`SERIES_SOLVE_HALVINGS`]
+    /// halvings of `[0, V_abs]`, kept as the oracle of that replacement.
+    fn replaced_halvings(qpc: &QuantumPointContact, v_abs: f64) -> f64 {
+        let (mut lo, mut hi) = (0.0, v_abs);
+        for _ in 0..SERIES_SOLVE_HALVINGS {
+            let mid = 0.5 * (lo + hi);
+            if mid + qpc.current(mid).unwrap_or(0.0) * SERIES_RESISTANCE_OHM < v_abs {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        0.5 * (lo + hi)
+    }
+
+    fn bits(s: &FilamentZapSummary) -> [u64; 5] {
+        [
+            s.i_bd_ua.to_bits(),
+            s.r_bd_ohm.to_bits(),
+            s.discharge_energy_fj.to_bits(),
+            s.t_spot_k.to_bits(),
+            u64::from(s.melted),
+        ]
+    }
+
+    #[test]
+    fn series_solve_reproduces_the_replaced_loop_bit_for_bit() {
+        // The voltage floor, the lab's endpoints, and 0.01 V steps between.
+        let mut volts: Vec<f64> = (0..=890).map(|k| 0.1 + 0.01 * f64::from(k)).collect();
+        volts.extend([0.4, 9.0]);
+        // Mode counts from the smallest (no discharge) to the clipped largest.
+        let modes: Vec<f64> = (0..=14).map(|k| 1.6 + f64::from(k)).collect();
+        for &v_abs in &volts {
+            let slack = half_width(v_abs) * (1.0 + 1.0e-6);
+            for &n in &modes {
+                let qpc = contact(n);
+                let v_c = series_spot_voltage(&qpc, SERIES_RESISTANCE_OHM, v_abs);
+                let reference = replaced_halvings(&qpc, v_abs);
+                if v_c.to_bits() != reference.to_bits() {
+                    // Only an exactly vanishing residual at a midpoint may differ:
+                    // `bisect` returns it at once, the replaced loop stepped past.
+                    assert_eq!(
+                        residual(&qpc, v_abs, v_c),
+                        0.0,
+                        "V_abs={v_abs} N={n}: v_c={v_c:e} reference={reference:e}"
+                    );
+                    assert!((v_c - reference).abs() <= slack);
+                }
+                // The root lies within the half-width of the returned point.
+                assert!(
+                    residual(&qpc, v_abs, v_c - slack) <= 0.0
+                        && residual(&qpc, v_abs, v_c + slack) >= 0.0,
+                    "V_abs={v_abs} N={n}: v_c={v_c:e} is not within {slack:e} of the root"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn series_solve_returns_the_full_voltage_to_a_contact_without_modes() {
+        // `I_QPC = 0` puts the root at `V_abs` itself, which `bisect` returns
+        // at once; the replaced loop converged onto it from below.
+        let qpc = contact(0.0);
+        for v_abs in [0.1, 0.4, 2.5, 9.0] {
+            assert_eq!(
+                series_spot_voltage(&qpc, SERIES_RESISTANCE_OHM, v_abs),
+                v_abs
+            );
+        }
+    }
+
+    #[test]
+    fn series_solve_keeps_the_full_voltage_when_the_solver_fails() {
+        // Only a non-finite `V_abs` can make the solve fail.
+        let qpc = contact(3.0);
+        assert!(series_spot_voltage(&qpc, SERIES_RESISTANCE_OHM, f64::INFINITY).is_infinite());
+    }
+
+    #[test]
+    fn filament_zap_is_odd_in_bias_and_keeps_its_fallbacks_on_extreme_inputs() {
+        for dielectric in DielectricId::ALL {
+            for v in [0.1, 0.4, std::f64::consts::TAU, 9.0] {
+                for (c_par, compliance) in [
+                    (25.0e-15, None),
+                    (0.0, Some(1.0e-6)),
+                    (240.0e-15, Some(450.0e-6)),
+                ] {
+                    let plus =
+                        evaluate_filament_zap(dielectric, 3.0e-9, v, 330.0, c_par, compliance);
+                    let minus =
+                        evaluate_filament_zap(dielectric, 3.0e-9, -v, 330.0, c_par, compliance);
+                    assert_eq!(bits(&plus), bits(&minus), "{dielectric:?} V={v} C={c_par}");
+                }
+            }
+            // An infinite breakdown voltage fails the solve and comes back as the
+            // full voltage: the fallback current, unbounded resistance and energy,
+            // and the ambient spot temperature, as before the replacement.
+            let infinite =
+                evaluate_filament_zap(dielectric, 3.0e-9, f64::INFINITY, 330.0, 25.0e-15, None);
+            assert_eq!(infinite.i_bd_ua, 1.0);
+            assert!(infinite.r_bd_ohm.is_infinite());
+            assert!(infinite.discharge_energy_fj.is_infinite());
+            assert_eq!(infinite.t_spot_k, 330.0);
+            assert!(!infinite.melted);
+            // A NaN one collapses to the voltage floor.
+            let nan = evaluate_filament_zap(dielectric, 3.0e-9, f64::NAN, 330.0, 25.0e-15, None);
+            let floor = evaluate_filament_zap(dielectric, 3.0e-9, 0.1, 330.0, 25.0e-15, None);
+            assert_eq!(bits(&nan), bits(&floor), "{dielectric:?}");
+        }
+    }
+
+    #[test]
+    fn filament_zap_compliance_leaves_the_unclamped_result_or_holds_the_limit() {
+        let dielectric = DielectricId::Sio2;
+        let unclamped = evaluate_filament_zap(dielectric, 3.0e-9, 4.0, 330.0, 0.0, None);
+
+        // A compliance above the unclamped current never engages.
+        let idle = evaluate_filament_zap(dielectric, 3.0e-9, 4.0, 330.0, 0.0, Some(1.0));
+        assert_eq!(bits(&idle), bits(&unclamped));
+
+        // One below it holds the steady current at the limit, with no
+        // capacitive surge at `C_par = 0`.
+        let limit = 0.2 * unclamped.i_bd_ua * 1.0e-6;
+        let clamped = evaluate_filament_zap(dielectric, 3.0e-9, 4.0, 330.0, 0.0, Some(limit));
+        assert_eq!(clamped.i_bd_ua, limit * 1.0e6);
+        assert!(
+            clamped.r_bd_ohm > unclamped.r_bd_ohm,
+            "{} vs {}",
+            clamped.r_bd_ohm,
+            unclamped.r_bd_ohm
+        );
+    }
 }

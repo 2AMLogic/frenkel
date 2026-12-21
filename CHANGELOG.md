@@ -275,6 +275,25 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- The WASM filament series solve takes the shared root finder (#810). The
+  post-breakdown spot voltage of the game and the Weibull lab, the `V_c` of
+  `V_c + 650 ohm I_QPC(V_c) = V_abs`, was found by a private loop of 28
+  halvings on `[0, V_abs]` in `crates/frenkel-wasm/src/dielectrics.rs`; it is
+  now `frenkel::numerics::bisect` on the same residual and bracket, the one
+  root finder M4's design assigns the series-resistance solve, as #463 did
+  for the thermal and recovery modules. The absolute tolerance is
+  `1.5 V_abs 2^-29`, between the half-widths after 27 and 28 halvings, so
+  the solver stops after the same 28 halvings whatever the rounding of the
+  midpoints: the QPC parameters, current floor, compliance adjustment,
+  thermal model and response fields are untouched, and every output is
+  unchanged bit for bit. A unit test holds the solve to the replaced loop
+  over 0.1 V to 9.0 V in 0.01 V steps and fifteen mode counts (13,395
+  points, all identical), including the voltage floor and the lab's
+  endpoints. Two differences are documented at the edge of the old
+  half-width `V_abs 2^-29`: a root that is exactly an endpoint or a midpoint
+  is returned at once (the loop converged onto it from one side), and a
+  solver failure, which needs a non-finite `V_abs`, returns the full
+  voltage, the value the loop gave.
 - `docs/design/shared-blocks.md` gains section 12, frenkel's disposition on
   two interchange follow-ups (#787). An SI value with a normative string
   quotation of the printed form is agreed with condition and replaces
