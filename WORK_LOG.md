@@ -8,6 +8,12 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ## Entries
 
+### 2026-12-21
+
+- **PR #809**: fix: stop the Fig. 4 extractor calibration JSON overwriting its CSV
+- **PR #806**: test: add restricted SiO2 time-scale calibration on Wu 2002 Fig. 4
+- **Issue #807** (closed): fix: preserve Figure 4 extractor CSV for uppercase and nonstandard output suffixes
+
 ### 2026-12-20
 
 - **PR #803**: perf: center Weibull logs in place, dropping the second vector
