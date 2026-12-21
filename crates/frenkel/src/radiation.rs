@@ -86,9 +86,10 @@
 //! ```
 //!
 //! in that order: multiply, then divide. `J_PER_EV` is the exact
-//! [`crate::constants::ELEMENTARY_CHARGE`]. The dose is a value computed by
-//! this one line from a tally, and its row cites the file, whose provenance
-//! ([`read_damage_export`] returns it) carries the seed and the input hash.
+//! [`crate::constants::ELEMENTARY_CHARGE`]. [`read_damage_export`] returns
+//! one provenance record for the whole export, including the seed and input
+//! hash. Keep that record with any [`VoxelDose`] rows you pass downstream
+//! so they can be traced to the source file.
 //!
 //! Every channel and their sum must be finite and non-negative on every
 //! listed row, zero-mass rows included, and in the out-of-grid `outside`

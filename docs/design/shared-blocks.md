@@ -1262,12 +1262,17 @@ Tier A row hold, with `bisect_switch` moved to `full_penn.rs:224` and the new
 `pub(crate)` dense solver `linalg` recorded in the row.
 
 **The two checks 12.2 asked for, made at the new pin.**
-`VoxelReport::read_export_csv`, `VoxelRecord` and `ExportProvenance` are
-public (`lindhard/src/tally/mod.rs:87-89`). `None` is kept apart from
+`VoxelReport::read_export_csv` is public (`tally/voxel.rs:1031`), and
+`lindhard/src/tally/mod.rs:86-89` re-exports `VoxelReport`, `VoxelRecord`
+and `ExportProvenance`. `None` is kept apart from
 `Some(0.0)`: the row parser reads an empty `mass_kg` field as `None` and any
 other text as `Some` of the parsed `f64` (`voxel.rs:1186-1190`). That parser
 accepts `NaN`, `inf` and a negative number, so the dose boundary refuses
 them itself.
+
+At this pin, `tally::dose` computes a layer's dose per unit incident fluence,
+and `exposure` computes deposited energy per unit area from a list of shots.
+The per-voxel conversion uses the target mass in each export row.
 
 **The boundary, as built.** It is `frenkel::radiation`, and no parser is
 written: `damage_export_dose` converts a `VoxelReport`, and
