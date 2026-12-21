@@ -8,6 +8,26 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ## Entries
 
+### 2026-12-20
+
+- **PR #803**: perf: center Weibull logs in place, dropping the second vector
+- **Issue #802** (closed): Reuse the Weibull log buffer during likelihood preparation
+- **PR #801**: refactor: derive stack MC breakdown total from failing-layer counts
+- **Issue #799** (closed): Derive stack Monte Carlo breakdown total from failing-layer counts
+- **PR #800**: refactor: drop the redundant final failure scan from sweep execute
+- **Issue #798** (closed): Remove the redundant sweep failure scan
+- **PR #797**: refactor: reuse the reported fit in the CLI analytic low-tail route
+- **Issue #796** (closed): Reuse the reported Weibull fit for CLI analytic low-tail calculations
+
+### 2026-12-19
+
+- **PR #793**: refactor: count streaming breakdowns from the quantile sketch
+- **Issue #788** (closed): Derive the streaming integrator breakdown count from the quantile sketch
+- **PR #792**: refactor: reuse the stored fit interval in uncertainty projections
+- **Issue #790** (closed): Reuse the calculated fit interval in lifetime uncertainty projections
+- **PR #789**: docs: record value-quotation and damage-export v2 dispositions
+- **Issue #787** (closed): Record shared material-record value-quotation and damage-export v2 mass_kg dispositions in docs/design/shared-blocks.md
+
 ### 2026-12-16
 
 - **PR #785**: Bump Repo Skills 0.27.8 -> 0.29.20
