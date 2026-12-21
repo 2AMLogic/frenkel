@@ -15,7 +15,7 @@ use frenkel::constants::{BOLTZMANN, ELECTRON_MASS, ELEMENTARY_CHARGE};
 use frenkel::fields::{solve_stack_uncharged, Layer, StackSolution};
 use frenkel::kinetics::thermochemical_e::ThermochemicalE;
 use frenkel::kinetics::{Drive, GenerationRate};
-use frenkel::numerics::bisect;
+use frenkel::numerics::{bisect, saturate_inf};
 use frenkel::parameter::{Parameter, Source};
 use frenkel::thermal::{steady_temperature, ElectrodeCount, Electrodes, FilmPath, LumpedSpot};
 use serde::Serialize;
@@ -501,18 +501,18 @@ pub fn evaluate_filament_zap(
     }
 }
 
-/// Absolute tolerance that makes [`bisect`] spend exactly
-/// [`SERIES_SOLVE_HALVINGS`] halvings on `[0, V_abs]`.
+/// Absolute tolerance for [`SERIES_SOLVE_HALVINGS`] halvings on `[0, V_abs]`
+/// when the tolerance determines the stopping point.
 ///
 /// After `n` halvings the half-width of the bracket is `V_abs * 2^-(n+1)`, up
 /// to the rounding of the midpoints (a few `ulp` of `V_abs`). The tolerance
 /// `1.5 * V_abs * 2^-(n+1)` lies well inside the gap between the half-widths
 /// after `n - 1` and after `n` halvings, so rounding cannot move the stop by
-/// a halving either way, and the midpoint returned is the one the replaced
-/// loop returned, bit for bit.
+/// a halving either way. Scale the factor before multiplying by the voltage
+/// to keep the tolerance finite for large finite inputs.
 fn series_solve_tolerance(v_abs: f64) -> f64 {
     let half_width = f64::from(1u32 << (SERIES_SOLVE_HALVINGS + 1)).recip();
-    1.5 * v_abs * half_width
+    v_abs * (1.5 * half_width)
 }
 
 /// Solves `V_c + R_s I_QPC(V_c) = V_abs` for the spot voltage `V_c` over
@@ -520,22 +520,35 @@ fn series_solve_tolerance(v_abs: f64) -> f64 {
 /// assigns the series-resistance solve (`docs/design/m4-conduction.md`
 /// section 8).
 ///
-/// The current is zero at `V_c = 0`, so the residual is `-V_abs` there and
-/// the root is bracketed whenever `I_QPC(V_abs) > 0`; a model error inside
-/// the current counts as zero current. A root exactly at an endpoint or a
-/// midpoint is returned at once, where the loop this replaced converged onto
-/// it from one side, `V_abs * 2^-29` short at most. The solver fails only on
-/// a non-finite `V_abs`; the full voltage is returned then, so the caller
-/// keeps its fallbacks instead of panicking.
+/// The residual starts at `-V_abs`. The previous loop used the applied voltage
+/// as an upper bound without evaluating its current and treated an interior
+/// current error as zero current. Preserve those choices if the model fails.
+/// An exact root returns early, within the previous half-width plus roundoff
+/// of a finite midpoint from the old loop. On a solver error, use the full
+/// voltage to keep the caller's non-panicking fallback.
 fn series_spot_voltage(qpc: &QuantumPointContact, r_series: f64, v_abs: f64) -> f64 {
-    bisect(
-        |v_c| v_c + qpc.current(v_c).unwrap_or(0.0) * r_series - v_abs,
+    let v_spot = bisect(
+        |v_c| match qpc.current(v_c) {
+            Ok(current) => saturate_inf(v_c + current * r_series - v_abs),
+            // Supply the upper bracket sign since this endpoint was never sampled.
+            Err(_) if v_c == v_abs => 1.0,
+            Err(_) => v_c - v_abs,
+        },
         0.0,
         v_abs,
         series_solve_tolerance(v_abs),
         SERIES_SOLVE_MAX_ITER,
     )
-    .unwrap_or(v_abs)
+    .unwrap_or(v_abs);
+
+    // At voltages this large every attempted interior filament current already
+    // overflows. The old midpoint's sum overflowed as the bracket moved up,
+    // giving an infinite spot voltage and triggering the caller's fallback.
+    if v_spot > f64::MAX / 2.0 {
+        f64::INFINITY
+    } else {
+        v_spot
+    }
 }
 
 /// JSON array of all four dielectric stage descriptors.
@@ -570,10 +583,9 @@ mod tests {
         .expect("valid QPC parameters")
     }
 
-    /// The series residual `V_c + R_s I_QPC(V_c) - V_abs`, as the solve
-    /// evaluates it.
+    /// The series residual `V_c + R_s I_QPC(V_c) - V_abs` on the finite test grid.
     fn residual(qpc: &QuantumPointContact, v_abs: f64, v_c: f64) -> f64 {
-        v_c + qpc.current(v_c).unwrap_or(0.0) * SERIES_RESISTANCE_OHM - v_abs
+        v_c + qpc.current(v_c).expect("finite grid current") * SERIES_RESISTANCE_OHM - v_abs
     }
 
     /// The loop that [`series_spot_voltage`] replaced: [`SERIES_SOLVE_HALVINGS`]
@@ -649,9 +661,53 @@ mod tests {
 
     #[test]
     fn series_solve_keeps_the_full_voltage_when_the_solver_fails() {
-        // Only a non-finite `V_abs` can make the solve fail.
         let qpc = contact(3.0);
         assert!(series_spot_voltage(&qpc, SERIES_RESISTANCE_OHM, f64::INFINITY).is_infinite());
+    }
+
+    #[test]
+    fn series_solve_keeps_the_legacy_fallbacks_at_large_finite_voltages() {
+        let qpc = contact(1.6);
+        assert!(series_solve_tolerance(f64::MAX).is_finite());
+        for v_abs in [1.0e307, f64::MAX / 2.0, f64::MAX] {
+            assert!(qpc.current(v_abs).is_err());
+            assert_eq!(
+                series_spot_voltage(&qpc, SERIES_RESISTANCE_OHM, v_abs),
+                replaced_halvings(&qpc, v_abs),
+                "V_abs={v_abs:e}"
+            );
+        }
+    }
+
+    #[test]
+    fn filament_zap_preserves_the_summary_when_only_the_bracket_endpoint_overflows() {
+        let zap = evaluate_filament_zap(DielectricId::Sio2, 3.0e-9, 1.0e307, 330.0, 0.0, None);
+        assert!((zap.r_bd_ohm - 16_133.004_662_065_314).abs() < 1.0e-8);
+        assert_eq!(zap.t_spot_k, 330.0);
+        assert!(!zap.melted);
+    }
+
+    #[test]
+    fn filament_zap_uses_the_exact_root_at_the_melting_threshold() {
+        let v_bias = 2.125;
+        let capacitance = 2.350_401_547_066_841_5e-13;
+        let ambient = 491.556_215_4;
+        let dielectric = DielectricId::Sio2;
+        let zap = evaluate_filament_zap(dielectric, 3.0e-9, v_bias, ambient, capacitance, None);
+        let t_melt = dielectric.descriptor().t_melt_k;
+        assert!(zap.t_spot_k >= t_melt && zap.t_spot_k < t_melt + 1.0e-5);
+        assert!(zap.melted);
+
+        let cooler = evaluate_filament_zap(
+            dielectric,
+            3.0e-9,
+            v_bias,
+            ambient - 1.0e-5,
+            capacitance,
+            None,
+        );
+        assert!(cooler.t_spot_k < t_melt);
+        assert!(!cooler.melted);
     }
 
     #[test]
