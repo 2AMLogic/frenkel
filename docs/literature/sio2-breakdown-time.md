@@ -92,8 +92,9 @@ plotted"; no raw times or censoring are available. The values below are
 **digitized** from the embedded 1-bit figure by
 `scripts/sio2-wu2002-fig4-extract.py` (native 1720 × 1112 px; axes from the
 frame ticks, labels read at 1 px: `10^0` to `10^10 s`, `2.5` to `5.5 V`;
-symbols classified by the legend and the corners of their bounding box). Two
-independent readings, panel (a) semi-log and panel (b) log–log, agree to
+symbols classified by their corners and the legend, with the ambiguous filled
+symbol at 4.4 V in panel (b) matched to its square counterpart in panel (a)).
+The two coordinate readings, panel (a) semi-log and panel (b) log–log, agree to
 0.035 decades at worst and 0.009 on average; one pixel is 0.011 decades.
 The caption's vertical lines at `3.0` and `3.5 V` fall on the second and
 third voltage ticks, and every symbol lies within 0.009 V of a round voltage,

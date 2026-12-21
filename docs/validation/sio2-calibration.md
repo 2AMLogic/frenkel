@@ -68,7 +68,11 @@ taken at its native resolution (no resampling). Panel (a) is `T_BD` against
    ink in the two bounding-box corners no line touches; area from the legend
    (filled circle `10⁻²`, open circle `10⁻⁴`, filled square `2.5 × 10⁻⁷`, open
    square `10⁻⁸ cm²`), which also matches the Poisson ordering at fixed
-   voltage. Legend blocks and the panel labels are excluded.
+   voltage. Legend blocks and panel labels are excluded. At 4.4007 V in panel
+   (b) the filled symbol has an ambiguous corner score. Its unique filled
+   counterpart within 0.02 V and 0.04 decades in panel (a) is a square.
+   Each time reading uses its own symbol centre.
+   Each panel contributes 4, 4, 4 and 5 observations in legend order.
 
 **Uncertainty.** One pixel is 0.011 decades and 0.0043 V; through the `n = 44`
 slope the latter is 0.02 decades. The digitization uncertainty is therefore
@@ -108,15 +112,17 @@ numbers printed by the paper.
 - Geometry, **assumed**: `a0 = 1.335 nm` so that two layers are the 2.67 nm
   oxide (M1 adopts no cell size, `docs/validation/percolation.md`, Summary);
   `749 × 749` columns, so the lattice is `1.0 µm × 1.0 µm`, the `10⁻⁸ cm²`
-  capacitor itself; `NeighbourRule::Face`. No area scaling is needed.
+  capacitor to rounding, with `NeighbourRule::Face`. For both fitting and
+  prediction we scale the reference `η` by `(A_patch/A_target)^(1/β_sim)`.
+  The factor is nearly one for this lattice and the fitted capacitor.
 - One run at `V_ref`, `λ_ref = 1`: 2000 samples, seed `20261203`, bit-identical
   across thread counts by construction of the stream. Output:
   `β_sim = 1.985 [1.917, 2.053]`, `η_sim = 1.333e-3 s [1.302e-3, 1.364e-3]`
   (95 % profile-likelihood bounds). This is the law of `S`, the time at unit
   rate.
 - Time-change check: for this law and stress, `AF(V) · t_BD(V) = t_BD(V_ref)`
-  per sample to 1e-9 at 4.2 and 5.0 V, so `S_63(V) = η_sim / AF(V)` and no
-  Monte Carlo is needed per voltage.
+  per sample to 1e-9 at 4.2 and 5.0 V. At each target area,
+  `S_63(V) = η_target / AF(V)`. One reference run supplies all voltages.
 
 The measured slope for this dataset is β = 1.64, **inferred by the paper from
 area scaling** ("the error bars in the Weibull slopes remain very large",
@@ -137,16 +143,28 @@ the direction a use-oriented preset extrapolates is toward higher voltage).
 | `λ̂` (per vacant cell, `V_ref = 4 V`, `413.15 K`, 2.67 nm) | `1.42e-8 1/s` (`ln λ̂ = −18.067`) |
 | from `η_sim` bounds | ±2.4 % |
 | from the spread of the two calibration points (`T_63 · AF` differs by a factor 1.15) | ±7 % |
-| combined | about ±8 % |
+| Monte Carlo scale and two-point spread combined in quadrature | about ±8 % |
 | patch consistency | the same fit on `32`, `128` and `256`-column patches with the Poisson step `η(A₂) = η(A₁)(A₁/A₂)^(1/β_sim)` gives `1.47e-8`, `1.47e-8`, `1.37e-8`: within 4 % of the full-area run |
+
+The ±8 % describes only the two contributions above. The paper gives
+symbol-sized error bars on the measured times. A common shift of +0.13 decades
+in both calibration times would divide `λ̂` by `10^0.13 ≈ 1.35` while
+preserving their spread. The dependence between those errors is unknown, so
+the total measurement uncertainty on the fitted rate remains unquantified.
 
 ## 5. Held-out check
 
-Tolerance, declared before the result: **0.30 decades** in `log10 T_63`,
-being 0.13 (the paper's symbol-sized error bar) in quadrature with 0.02
-(digitization) and 0.27 (a ±6 uncertainty of the local exponent, the spread of
-the digitized series, over the 0.056-decade voltage span to the farthest
-held-out point).
+The predeclared acceptance limit for this feasibility study is **0.30 decades**
+in `log10 T_63` (about a factor of two in time). It allows more than the
+estimated 0.13-decade symbol error and 0.02-decade digitization error because
+one fixed exponent represents all three held-out voltages.
+
+For scale, changing the exponent by 6 shifts the prediction from 4.4 to
+5.0 V by `6 × log10(5.0/4.4) = 0.333` decades. Combining 0.333, 0.13 and
+0.02 in quadrature gives 0.358 decades. The original error calculation
+underestimated the exponent contribution. We retain the predeclared
+0.30-decade criterion so that correcting the calculation cannot relax the
+held-out check.
 
 | `V_G` (V) | `log10 T_63` measured | predicted | residual (decades) | factor |
 |---|---|---|---|---|
@@ -166,7 +184,7 @@ Predicted with `λ̂` from section 4 and the model's weakest-link area law
 
 | Series | Residual range (decades) |
 |---|---|
-| `2.5 × 10⁻⁷ cm²` (×2.5 in area) | −0.17 to −0.22 |
+| `2.5 × 10⁻⁷ cm²` (×25 in area) | −0.17 to −0.22 |
 | `10⁻⁴ cm²` (×10⁴) | −0.31 to −0.51 |
 | `10⁻² cm²` (×10⁶) | −0.46 to −0.65 |
 
@@ -183,14 +201,18 @@ slope: at the voltages they share their spacings are 0.96 to 1.35 decades for
 - **Established.** The published `T_63(V_G)` of one 2.67 nm capacitor area
   over 3.2 decades is reproduced by frenkel's `PowerLaw` with one fitted time
   scale, to 0.14 decades on held-out points; the time scale is
-  `1.42e-8 1/s` per vacant cell on the stated lattice, ±8 %.
+  `1.42e-8 1/s` per vacant cell on the stated lattice. The ±8 % estimate
+  covers Monte Carlo scale uncertainty and the two-point spread only (§4).
 - **Not established.** Independent replication (Wu and Suñé 2005 re-plot the
   same database; `docs/literature/sio2-breakdown-time.md`); any other
   thickness, temperature, injection condition or area (section 6); Weibull
   slope against a per-device fit (only the area-scaling slope exists);
-  sub-millisecond times, hard breakdown, or voltages above `5.0 V`, where the
-  `n = 44` law is reported to saturate (Wu and Suñé 2005, Fig. 25; the
-  literature note's criterion 5).
+  sub-millisecond times or hard breakdown. The highest measured gate voltage
+  in Fig. 4 is 5.0 V. Wu and Suñé (2005, Fig. 25) place saturation of
+  *defect-generation efficiency* at a maximum electron energy of about
+  5–6 eV. Above that energy the tunnelling current can still accelerate
+  breakdown. Converting that energy to a gate voltage requires the
+  injection conditions (literature note, criteria 5 and 7).
 - **For a calibrated preset** the following would be needed: a second,
   independent dataset with per-device times (then the likelihood of
   `docs/design/m11-calibration.md` section 1 applies), a cell size or layer

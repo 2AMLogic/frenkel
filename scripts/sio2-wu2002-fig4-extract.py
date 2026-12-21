@@ -12,7 +12,7 @@ centre, the shape, the area it stands for (legend), `V_G` and `log10 T_63`.
 Fingerprint of the figure this script was written against: 1720 x 1112 px,
 135764 ink pixels (< 128), 34 symbols (17 in each panel).
 
-Pipeline (all in native figure pixels, 1720 x 1111, 600 dpi):
+Pipeline (all in native figure pixels, 1720 x 1112, 600 dpi):
   1. Tick marks along each frame -> axis calibration (least squares on the 11 decade
      ticks and the five inner voltage ticks).
   2. Candidate symbol centres: (i) cores left by a square erosion (half-width 6 px) of
@@ -22,17 +22,18 @@ Pipeline (all in native figure pixels, 1720 x 1111, 600 dpi):
      stub splits an interior).
   3. Centre: offset search (+/-9 px) maximising the overlap with the legend glyph of
      the same type (square templates, which also cover the circles).
-  4. Circle or square: ink fraction of the two corner regions (|dx|, |dy| in [9, 14])
+  4. Circle or square: ink fraction of the two corner regions (|dx|, |dy| in [9, 13])
      at the upper-right and lower-left corners, which no connecting line touches
      (lines run upper-left to lower-right).  The smaller of the two fractions is
-     ~0.7 for a square and ~0 for a circle.
+     ~0.7 for a square and ~0 for a circle. Resolve an intermediate score from
+     the unique corresponding symbol in the other panel.
   5. (x, y) -> (V_G, T_63).  Panel (a) is linear-V / log-T, panel (b) log-V / log-T;
      the same symbols in both panels give an independent cross-check of the calibration.
 """
 import csv
 import json
 import sys
-from collections import deque
+from collections import Counter, deque
 import numpy as np
 from PIL import Image
 
@@ -239,14 +240,40 @@ for pname, P in PANELS.items():
             v, lt = (X - xc) / xm, ym * Y + yc
         else:
             v, lt = float(np.exp((X - xc) / xm)), ym * Y + yc
-        rows.append(dict(panel=pname, shape=shape, area_cm2=LEGEND_AREA.get(shape, float("nan")), x=X, y=Y, V=v, log10T63=lt,
+        rows.append(dict(panel=pname, shape=shape, area_cm2=LEGEND_AREA.get(shape), x=X, y=Y, V=v, log10T63=lt,
                          corner_ur=f_ur, corner_ll=f_ll, w=wh[0], h=wh[1], white_frac=white_frac, nseed=len(grp)))
+
+# Match ambiguous glyphs only to independently classified symbols of the same fill.
+# Each panel reads V within 0.009 V of nominal, and log10(T) agrees within 0.04.
+classified = [r for r in rows if r["shape"] in LEGEND_AREA]
+for row in rows:
+    if row["shape"] in LEGEND_AREA:
+        continue
+    fill = row["shape"].split("_")[0]
+    matches = [
+        r for r in classified
+        if r["panel"] != row["panel"] and r["shape"].startswith(fill + "_")
+        and abs(r["V"] - row["V"]) <= 0.02
+        and abs(r["log10T63"] - row["log10T63"]) <= 0.04
+    ]
+    if len(matches) != 1:
+        raise ValueError(f"panel {row['panel']} at {row['V']:.4f} V: {len(matches)} matching symbols")
+    row["shape"] = matches[0]["shape"]
+    row["area_cm2"] = LEGEND_AREA[row["shape"]]
+
+expected = {1e-2: 4, 1e-4: 4, 2.5e-7: 4, 1e-8: 5}
+for panel in PANELS:
+    counts = Counter(r["area_cm2"] for r in rows if r["panel"] == panel)
+    if counts != expected:
+        raise ValueError(f"panel {panel}: expected {expected} observations by area, found {counts}")
 
 with open(out_csv, "w", newline="") as fh:
     w = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
     w.writeheader()
     for r in rows:
-        w.writerow({k: (f"{v:.4f}" if isinstance(v, float) else v) for k, v in r.items()})
+        record = {k: (f"{v:.4f}" if isinstance(v, float) else v) for k, v in r.items()}
+        record["area_cm2"] = f"{r['area_cm2']:.1e}"
+        w.writerow(record)
 with open(out_csv.replace(".csv", ".calib.json"), "w") as fh:
     json.dump(calib, fh, indent=1)
 

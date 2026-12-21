@@ -126,19 +126,17 @@ const FIT_SERIES: Area = Area::OpenSquare;
 const CALIBRATION_V: [f64; 2] = [4.20, 4.40];
 /// Held-out subset, V.
 const HELD_OUT_V: [f64; 3] = [4.60, 4.80, 5.00];
-/// Tolerance on a held-out `log10 T_63` residual, decades. Declared before the
-/// result: 0.13 (the paper's symbol-sized error bar) in quadrature with 0.02
-/// (a 1 px reading in either coordinate) and 0.27 (a ±6 uncertainty of the
-/// local exponent, the spread of the digitized series, over the voltage span
-/// to the farthest held-out point).
+/// Predeclared acceptance criterion for a held-out time: 0.30 decades (about
+/// a factor of two), allowing for measurement, digitization and a fixed exponent.
+/// The sensitivity estimate in section 5 of the validation note is 0.36 decades.
 const HELD_OUT_TOL: f64 = 0.30;
 
 /// `t_BD` of `count` samples of the production law at `lambda_ref = 1`, constant
 /// voltage `v` across the 2.67 nm oxide at 140 °C.
-fn times(v: f64, seed: u64, count: u64) -> Vec<f64> {
+fn times(side: u32, v: f64, seed: u64, count: u64) -> Vec<f64> {
     let law = PowerLaw::new(T_OX).unwrap();
     let stress = ConstantVoltage::new(v, T_OX, T_STRESS);
-    let lattice = lattice_with(A0, SIDE, LAYERS);
+    let lattice = lattice_with(A0, side, LAYERS);
     let p = Problem::new(lattice, NeighbourRule::Face, &law, &stress).unwrap();
     run(&p, seed, 0, count)
         .unwrap()
@@ -156,16 +154,11 @@ fn measured(area: Area, v: f64) -> f64 {
     (row.2 + row.3) / 2.0
 }
 
-/// The reference run: the law of `S` at unit rate, as a Weibull fit.
-fn reference() -> weibull::WeibullFit {
-    weibull::fit(&times(V_REF.value(), REF_SEED, REF_SAMPLES), &[]).unwrap()
-}
-
 #[test]
 fn lambda_ref_is_a_pure_time_scale_for_the_power_law_under_constant_voltage() {
-    let base = times(V_REF.value(), 7, CHECK_SAMPLES);
+    let base = times(SIDE, V_REF.value(), 7, CHECK_SAMPLES);
     for v in [4.2, 5.0] {
-        let scaled = times(v, 7, CHECK_SAMPLES);
+        let scaled = times(SIDE, v, 7, CHECK_SAMPLES);
         let factor = (v / V_REF.value()).powf(N_REF.value());
         for (a, b) in base.iter().zip(&scaled) {
             assert!(
@@ -187,7 +180,7 @@ fn every_digitized_point_lies_in_the_laws_validity_range() {
 }
 
 /// The study: the reference fit, the fitted time scale of the 1e-8 cm^2 device
-/// (the patch value times the Poisson area step), the held-out
+/// (scaled from the patch by the weakest-link law), the held-out
 /// `log10(T_63,meas / T_63,pred)` of the fitted series, and the same residual
 /// for every other digitized point (not part of the fit; the area step from the
 /// device to the other capacitors is the model's weakest-link law with
@@ -201,25 +194,25 @@ struct Study {
     cross: Vec<(Area, f64, f64)>,
 }
 
-fn study() -> Study {
+fn study(side: u32) -> Study {
     let law = PowerLaw::new(T_OX).unwrap();
-    let fit = reference();
-    let patch_area = (f64::from(SIDE) * A0).powi(2);
+    let samples = times(side, V_REF.value(), REF_SEED, REF_SAMPLES);
+    let fit = weibull::fit(&samples, &[]).unwrap();
+    let patch_area = (f64::from(side) * A0).powi(2);
     let device_area = FIT_SERIES.cm2() * 1.0e-4;
-    // eta of the device from eta of the patch: eta(A2) = eta(A1) (A1/A2)^(1/beta)
-    let scaled = |to: f64, from: f64| fit.distribution().scaled_to_area(to / from).unwrap().eta;
-    let eta_device = scaled(device_area, patch_area);
-    let s63 = |v: f64| eta_device / law.acceleration_factor(v, T_STRESS);
+    // Every unit-rate time starts from the Weibull fit on the simulated patch.
+    let s63 = |area: Area, v: f64| {
+        let area_ratio = area.cm2() * 1.0e-4 / patch_area;
+        let eta = fit.distribution().scaled_to_area(area_ratio).unwrap().eta;
+        eta / law.acceleration_factor(v, T_STRESS)
+    };
     let ln_lambda: Vec<f64> = CALIBRATION_V
         .iter()
-        .map(|&v| (s63(v) / 10f64.powf(measured(FIT_SERIES, v))).ln())
+        .map(|&v| (s63(FIT_SERIES, v) / 10f64.powf(measured(FIT_SERIES, v))).ln())
         .collect();
     let lambda_hat = (ln_lambda.iter().sum::<f64>() / ln_lambda.len() as f64).exp();
     let area_step = (device_area / patch_area).powf(1.0 / fit.beta);
-    let predict = |area: Area, v: f64| {
-        let eta = scaled(area.cm2() * 1.0e-4, device_area);
-        (eta / law.acceleration_factor(v, T_STRESS) / lambda_hat).log10()
-    };
+    let predict = |area, v| (s63(area, v) / lambda_hat).log10();
     let held_out = HELD_OUT_V
         .iter()
         .map(|&v| measured(FIT_SERIES, v) - predict(FIT_SERIES, v))
@@ -240,8 +233,21 @@ fn study() -> Study {
 }
 
 #[test]
+fn held_out_device_residuals_match_on_a_32_column_patch() {
+    let small_patch = study(32);
+    // Section 4 reports 1.47e-8 on this patch after scaling to the device area.
+    assert!((small_patch.lambda_device / 1.47e-8 - 1.0).abs() < 0.01);
+    for (residual, expected) in small_patch.held_out.iter().zip([-0.047, 0.039, 0.136]) {
+        assert!(
+            (residual - expected).abs() < 0.001,
+            "{residual} vs {expected}"
+        );
+    }
+}
+
+#[test]
 fn held_out_points_are_reported_against_the_declared_tolerance() {
-    let s = study();
+    let s = study(SIDE);
     let fit = &s.fit;
     println!();
     println!("reference run: side {SIDE} x {LAYERS} layers, a0 = {:.3} nm, area {:.3e} m^2, {REF_SAMPLES} samples, seed {REF_SEED}", A0 * 1.0e9, (f64::from(SIDE) * A0).powi(2));
