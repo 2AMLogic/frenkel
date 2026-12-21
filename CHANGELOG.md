@@ -7,6 +7,15 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- Restricted calibration of the power-law time scale on measured SiO2 data
+  (#343, M11). The 17 `T_63(V_G)` symbols of Wu et al. 2002 Fig. 4 (2.67 nm,
+  140 °C, four areas) are digitized from the embedded figure
+  (`scripts/sio2-wu2002-fig4-extract.py`), recorded in
+  `docs/validation/sio2-calibration.md` and
+  `docs/literature/sio2-breakdown-time.md`, and `tests/sio2_calibration.rs`
+  fits `lambda_ref` on two points of the 10⁻⁸ cm² series and reproduces the
+  three held-out points within 0.14 decades. No production constant changes:
+  `LAMBDA_REF` stays `assumed` and `time_calibrated` stays false.
 - Suñé 2001 comparison for the M1 validation (#768, M1). `validation::SUNE_2001_SETS`
   and `validation::SUNE_2001_T_INT` carry the paper's fitted cell sizes
   (`a0` = 2.34 nm at `α` = 1, 1.17 nm at `α` = 0.5) and interfacial thickness
