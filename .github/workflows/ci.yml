@@ -103,6 +103,8 @@ jobs:
 
   python-scripts:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - name: Run the Python script regressions in scripts/tests (standard library only)
