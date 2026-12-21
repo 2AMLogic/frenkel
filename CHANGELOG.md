@@ -344,6 +344,18 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- The Wu et al. 2002 Fig. 4 extractor (`scripts/sio2-wu2002-fig4-extract.py`)
+  no longer lets its calibration JSON overwrite the measured CSV (#807). The
+  JSON path came from `out_csv.replace(".csv", ".calib.json")`, which is the
+  CSV path itself for `fig4.CSV` or for a name without a `.csv` suffix. The
+  path derivation and both writers now live in
+  `scripts/sio2_wu2002_fig4_outputs.py`: a `.csv` suffix of the file name, in
+  any letter case, is replaced by `.calib.json`, any other name keeps it
+  whole (`fig4` → `fig4.calib.json`, `fig4.dat` → `fig4.dat.calib.json`), and
+  `fig4.csv` still gives `fig4.calib.json`. A regression
+  (`scripts/tests/test_sio2_wu2002_fig4_outputs.py`, standard library only,
+  run by the new `python-scripts` CI job) writes a synthetic row and
+  calibration under each of these names and reads both files back.
 - Browser game start-screen input and Pages bundle guardrails (`site/`,
   `scripts/check-site-links.py`, `scripts/deploy-site.sh`): `#start-overlay`
   now passes pointer and wheel gestures through to `#game-canvas` (while
