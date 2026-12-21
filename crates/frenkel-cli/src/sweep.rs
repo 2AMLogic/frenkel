@@ -620,16 +620,6 @@ pub fn execute(
     }
     // Also covers a sweep whose every run was skipped.
     write_state(out, &header, &current)?;
-    // A failed run from an earlier attempt that failed again is reported too.
-    for (run, e) in plan.runs.iter().zip(&current) {
-        if let Some(e) = e {
-            if e.status != "ok" && !outcome.failed.iter().any(|(id, _)| *id == run.id) {
-                outcome
-                    .failed
-                    .push((run.id.clone(), e.error.clone().unwrap_or_default()));
-            }
-        }
-    }
     let mut m = header;
     m.runs = current.into_iter().flatten().collect();
     Ok((m, outcome))

@@ -328,7 +328,7 @@ struct Data {
 
 impl Data {
     fn new(samples: &[f64], censored: &[bool]) -> Self {
-        let ln_x: Vec<f64> = samples.iter().map(|x| x.ln()).collect();
+        let mut ln_x: Vec<f64> = samples.iter().map(|x| x.ln()).collect();
         let ln_max = ln_x.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         let failed: Vec<bool> = (0..samples.len())
             .map(|i| !censored.get(i).copied().unwrap_or(false))
@@ -336,16 +336,18 @@ impl Data {
         let mut r = 0usize;
         let mut sum_ln_fail = 0.0;
         let mut sum_y_fail = 0.0;
-        for (i, &lx) in ln_x.iter().enumerate() {
+        for (i, lx) in ln_x.iter_mut().enumerate() {
+            let y = *lx - ln_max;
             if failed[i] {
                 r += 1;
-                sum_ln_fail += lx;
-                sum_y_fail += lx - ln_max;
+                sum_ln_fail += *lx;
+                sum_y_fail += y;
             }
+            *lx = y;
         }
         let r = r as f64;
         Self {
-            y: ln_x.iter().map(|lx| lx - ln_max).collect(),
+            y: ln_x,
             failed,
             ln_max,
             r,
@@ -763,5 +765,81 @@ mod tests {
         let d = Data::new(&x, &c);
         let p = profile_loglik_eta(&d, f.eta.ln(), f.beta.ln());
         assert!((p - f.log_likelihood).abs() < 1e-9);
+    }
+
+    /// The two-pass preparation that in-place centering replaced: the raw
+    /// logs, the failure statistics over them, then a second vector of the
+    /// shifted logs.
+    fn two_pass_data(samples: &[f64], censored: &[bool]) -> Data {
+        let ln_x: Vec<f64> = samples.iter().map(|x| x.ln()).collect();
+        let ln_max = ln_x.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let failed: Vec<bool> = (0..samples.len())
+            .map(|i| !censored.get(i).copied().unwrap_or(false))
+            .collect();
+        let mut r = 0usize;
+        let mut sum_ln_fail = 0.0;
+        let mut sum_y_fail = 0.0;
+        for (i, &lx) in ln_x.iter().enumerate() {
+            if failed[i] {
+                r += 1;
+                sum_ln_fail += lx;
+                sum_y_fail += lx - ln_max;
+            }
+        }
+        let r = r as f64;
+        Data {
+            y: ln_x.iter().map(|lx| lx - ln_max).collect(),
+            failed,
+            ln_max,
+            r,
+            sum_ln_fail,
+            d: -sum_y_fail / r,
+        }
+    }
+
+    fn same_bits(a: f64, b: f64) -> bool {
+        (a.is_nan() && b.is_nan()) || a.to_bits() == b.to_bits()
+    }
+
+    #[test]
+    fn data_new_matches_the_two_pass_preparation_bit_for_bit() {
+        let sub = f64::from_bits(1);
+        let cases: &[(&[f64], &[bool])] = &[
+            (&[1e-300, 2.5e-150, sub, 1.0, 3.0, 7.5e200, 1e300], &[]),
+            (
+                &[1e-300, 2.5e-150, sub, 1.0, 3.0, 7.5e200, 1e300],
+                &[false, true, false, false, true, false, false],
+            ),
+            (&[1e-200, 5.0, 1e150, 3.0], &[false, true, true, true]),
+            (&[1e-200, 5.0, 1e150], &[true, true, false]),
+            (&[3.0, 7.0, 7.0, 1.0, 7.0], &[]),
+            (&[3.0, 7.0, 7.0, 1.0], &[false, true, false, false]),
+            (&[1.0, 2.0, 3.0], &[true, true, true]),
+        ];
+        for (samples, censored) in cases {
+            let before: Vec<u64> = samples.iter().map(|x| x.to_bits()).collect();
+            let expected = two_pass_data(samples, censored);
+            let got = Data::new(samples, censored);
+            assert_eq!(got.y.len(), expected.y.len(), "{samples:?}");
+            for (g, e) in got.y.iter().zip(&expected.y) {
+                assert!(same_bits(*g, *e), "y {g} vs {e} for {samples:?}");
+            }
+            assert_eq!(got.failed, expected.failed, "failed for {samples:?}");
+            for (what, g, e) in [
+                ("ln_max", got.ln_max, expected.ln_max),
+                ("r", got.r, expected.r),
+                ("sum_ln_fail", got.sum_ln_fail, expected.sum_ln_fail),
+                ("d", got.d, expected.d),
+            ] {
+                assert!(same_bits(g, e), "{what} {g} vs {e} for {samples:?}");
+            }
+            assert_eq!(
+                samples.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                before,
+                "input changed for {samples:?}"
+            );
+        }
+        let all_censored = Data::new(&[1.0, 2.0, 3.0], &[true, true, true]);
+        assert!(all_censored.r == 0.0 && all_censored.d.is_nan());
     }
 }

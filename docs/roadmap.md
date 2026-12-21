@@ -103,7 +103,13 @@ tracker wins.
 
 - **Calibrated `λ_ref` on measured data (M11 clause c, #343).** First: which
   read dataset lists per-device breakdown times? None in
-  `docs/data-provenance.md` does.
+  `docs/data-provenance.md` does. The 17 plotted `T_63` of Wu et al. 2002
+  Fig. 4 are digitized and a restricted fit of the time scale reproduces the
+  held-out points of one series within 0.14 decades
+  ([`validation/sio2-calibration.md`](validation/sio2-calibration.md),
+  2026-12-21); a per-device table, a second database and a lattice slope that
+  meets a measured slope are still needed before any preset claims
+  `time_calibrated`.
 - **Leakage and trends in magnitude (M4 #360, M5).** First: a read measured
   I–V curve for SiO2 and one high-k film, and a gate-oxide measurement at
   several compliance currents.
@@ -191,7 +197,7 @@ each milestone says which.
 | M8 Stacks and materials | **done** | Clauses (a) (#212), (b) (#283) and (c) (#240, qualitative) hold |
 | M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); clause (c) open: Rosenbaum 1993 and Nafría 1996 are [read] (#702), and their direction belongs to oxides of 8.5 nm and thicker above a knee frequency, while for oxides below 6 nm they cite the opposite (Hwang and Lee 1992, unread), so rewording clause (c) for thin oxides is an operator decision (#259); recovery alone shortens lifetime and bipolar is shorter under McPherson 2023 Eq. (11) as printed (#259); stress schedules gain repeats, per-segment temperature and failure by segment (#341, `docs/design/m9-schedule.md`) |
 | M10 Scale and performance | partly | Baseline measured (#214); operator ruling 2026-11-08 keeps clause (a) at 1.00 ± 0.05 and the proposed restatement is not accepted; sparse neighbour prefetch landed in the library for lattices of 4e6 cells or more (#334, `branches` dependency): whole-sample slope 1e5 to 4.7e7 cells 1.123 and 1.145 against 1.180 and 1.196 before, no size slower, clause (a) still open; state-dependent per-cell hazards O(K) per event by default; composition–rejection over static temperature bins decided (`docs/design/m10-events.md`, #238) and built as an opt-in (#243): within 20 % of its 1e3 cost to 1e6 cells, 1.8–2.0× at 1e7; memory 2–3× estimate (#239); clause (d) holds (#551): `stats::streaming_quantile` is built and checked against an exact sort; clause (a) has no tuning step left: after the measurement studies of #317 (PR #340, PR #573; [`reports/m10-baseline.md`](reports/m10-baseline.md)) the operator ruled on 2026-11-29 that the 1.00 ± 0.05 band stays and the remaining 0.048 is accepted as this algorithm's memory-latency floor on this hardware, and #317 is closed as not planned |
-| M11 Calibration and inference | partly | Clause (a) holds on cells with ≥ 30 failures (#215); small-sample shortfall (#237); clause (b) met on synthetic data (#236); calibration (c) open, first slice on synthetic data (#261); parameter uncertainty of the low-tail result in, reported apart from the sampling interval (#404, [`reports/m11-parameter-uncertainty.md`](reports/m11-parameter-uncertainty.md)) |
+| M11 Calibration and inference | partly | Clause (a) holds on cells with ≥ 30 failures (#215); small-sample shortfall (#237); clause (b) met on synthetic data (#236); calibration (c) open, first slice on synthetic data (#261) and a restricted fit on the digitized Fig. 4 of Wu et al. 2002, held-out within 0.14 decades ([`validation/sio2-calibration.md`](validation/sio2-calibration.md), #343); parameter uncertainty of the low-tail result in, reported apart from the sampling interval (#404, [`reports/m11-parameter-uncertainty.md`](reports/m11-parameter-uncertainty.md)) |
 
 **Order.** M6 starts now on the modules that are stable (M1, M2, M4) and
 grows with each milestone. M8, M9 and M10 can proceed in any order. M11

@@ -8,12 +8,12 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-19T21:43:01Z (snapshot; compare against live labels)_
+_Generated: 2026-12-21T06:45:49Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
 
-_None._
+- **#804**: Bump Repo Skills 0.29.20 -> 0.29.29 *(held: champion merge-risk hold)*
 
 ## Very Important
 
@@ -43,32 +43,33 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-- **#787**: Record shared material-record value-quotation and damage-export v2 mass_kg dispositions in docs/design/shared-blocks.md
+- **#343**: M2/M11: calibrated time to breakdown for ultra-thin SiO2, from low-voltage wear-out to sub-millisecond intended breakdown
+- **#794**: Bump lindhard pin to 99484438 and add damage-export v2 per-voxel dose conversion in frenkel::radiation
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
-- **#789**: docs: record value-quotation and damage-export v2 dispositions
+_None._
 
 ## Approved (Awaiting Merge)
 
 PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides).
 
-_None._
+- **#795**: feat: add per-voxel dose from lindhard's damage export v2 — closes #794
+- **#804**: Bump Repo Skills 0.29.20 -> 0.29.29 *(held: champion merge-risk hold)*
 
 ## Proposed
 
 Issues carrying `loom:curated`.
 
-- **#343**: M2/M11: calibrated time to breakdown for ultra-thin SiO2, from low-voltage wear-out to sub-millisecond intended breakdown *(curated)* *(held)*
+- **#343**: M2/M11: calibrated time to breakdown for ultra-thin SiO2, from low-voltage wear-out to sub-millisecond intended breakdown *(curated)*
 - **#360**: M4: pre-breakdown leakage in absolute magnitude at low bias, and resistance at a read bias for intact, stressed and broken films *(curated)* *(held)*
-- **#787**: Record shared material-record value-quotation and damage-export v2 mass_kg dispositions in docs/design/shared-blocks.md *(curated)*
+- **#794**: Bump lindhard pin to 99484438 and add damage-export v2 per-voxel dose conversion in frenkel::radiation *(curated)*
 
 ## Proposed (Architect / Hermit)
 
-- **#788**: Derive the streaming integrator breakdown count from the quantile sketch *(hermit)*
-- **#790**: Reuse the calculated fit interval in lifetime uncertainty projections *(hermit)*
+_None._
 
 ## Epics
 
@@ -78,15 +79,15 @@ _None._
 
 | Bucket | Count |
 |------|-------|
-| Operator merge-risk holds | 0 |
+| Operator merge-risk holds | 1 |
 | Very important | 0 |
 | Important | 0 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 1 |
+| In Progress (`loom:building`) | 2 |
 | Held, no other bucket | 2 |
-| PRs awaiting review | 1 |
-| Approved PRs awaiting merge | 0 |
+| PRs awaiting review | 0 |
+| Approved PRs awaiting merge | 2 |
 | Curated | 3 |
-| Architect / Hermit proposals | 2 |
+| Architect / Hermit proposals | 0 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->

@@ -14,7 +14,12 @@ met. No time is reconstructed from a β row and none is invented. Updated
 2026-12-06 (#702): Wu et al. 2002 (*IEEE Trans. Electron Devices* 49, 2244)
 is read. It is the same IBM database as Wu and Suñé 2005, so it is not an
 independent second dataset, and its shortest plotted `T_63` are a few
-seconds.
+seconds. Updated 2026-12-21 (#343, next increment): the 17 `T_63` symbols of
+Wu et al. 2002 Fig. 4 are digitized from the embedded figure (section
+below) and a restricted fit of the time scale reproduces the held-out points
+of one series within 0.14 decades
+(`docs/validation/sio2-calibration.md`). That is one figure of one database,
+so the independent second dataset is still missing.
 
 ## Sources checked
 
@@ -76,6 +81,44 @@ source with a table of times at millisecond or shorter pulse widths.
     `p`-type anodes without the `~1 eV` anode-band offset and poly-depletion
     shift.
 
+## Digitized `T_63` of Wu et al. 2002, Fig. 4 (2026-12-21)
+
+Wu et al. 2002 (*IEEE TED* 49, 2244, **[read]**), Fig. 4, p. 2246: `T_BD` at
+63 % against `V_G` for `p+`-poly / SiO2 / `n`-Si capacitors of `2.67 nm` at
+`140 °C`, four areas, constant-voltage stress, first breakdown soft or hard
+(section II). Every `T_63` comes from "at least 40 samples, and some with as
+many as hundreds"; its error bar is "comparable to the size of symbols
+plotted"; no raw times or censoring are available. The values below are
+**digitized** from the embedded 1-bit figure by
+`scripts/sio2-wu2002-fig4-extract.py` (native 1720 × 1112 px; axes from the
+frame ticks, labels read at 1 px: `10^0` to `10^10 s`, `2.5` to `5.5 V`;
+symbols classified by their corners and the legend, with the ambiguous filled
+symbol at 4.4 V in panel (b) matched to its square counterpart in panel (a)).
+The two coordinate readings, panel (a) semi-log and panel (b) log–log, agree to
+0.035 decades at worst and 0.009 on average; one pixel is 0.011 decades.
+The caption's vertical lines at `3.0` and `3.5 V` fall on the second and
+third voltage ticks, and every symbol lies within 0.009 V of a round voltage,
+which checks the axis reading a second way.
+
+| Area (cm²) | Symbol | `V_G` (V) | `log10 T_63` (s), mean of both panels | `T_63` (s) |
+|---|---|---|---|---|
+| `10⁻²` | filled circle | 3.45, 3.60, 3.80, 4.00 | 4.287, 3.311, 2.415, 1.485 | 1.94e4, 2.05e3, 260, 30.6 |
+| `10⁻⁴` | open circle | 3.60, 3.80, 4.00, 4.20 | 4.656, 3.549, 2.445, 1.609 | 4.53e4, 3.54e3, 278, 40.6 |
+| `2.5 × 10⁻⁷` | filled square | 4.00, 4.20, 4.40, 4.60 | 4.071, 3.114, 2.267, 1.431 | 1.18e4, 1.30e3, 185, 27.0 |
+| `10⁻⁸` | open square | 4.20, 4.40, 4.60, 4.80, 5.00 | 4.068, 3.120, 2.253, 1.526, 0.843 | 1.17e4, 1.32e3, 179, 33.6, 6.97 |
+
+Directly reported by the paper: the conditions, `β = 1.64` (from area scaling,
+"error bars ... very large"), `n = 44`. Digitized: the 17 times above.
+Derived: the local slopes between neighbours, 38 to 53 (mean about 44), and
+the spacings between series at a shared voltage (0.96 to 1.35 decades for
+`10⁻²` against `10⁻⁴`; 0.82 to 0.95 for `2.5 × 10⁻⁷` against `10⁻⁸`), which
+bracket the 1.22 and 0.85 that `β = 1.64` predicts. Reuse terms: closed
+journal; only the numbers read off the figure are recorded.
+
+The shortest digitized time is `7 s`; nothing here reaches the sub-millisecond
+regime, and the lines drawn beyond the symbols are the paper's
+extrapolations, not measurements, and were not read.
+
 ## Next steps
 
 1. Collect the remaining missing sources on #289: O. Gasparri, PhD thesis,
@@ -89,8 +132,16 @@ source with a table of times at millisecond or shorter pulse widths.
    Wu et al. 2002, *IEEE Trans. Electron Devices* 49, 2244
    (`10.1109/TED.2002.805606`), was checked in #702 and is the same dataset
    as the 2005 review.
-2. If any tabulates `t63`, β, area, polarity and sample size, add a
-   `docs/data-provenance.md` row per dataset, fit `λ_ref` to one by the method
-   in `docs/design/m11-calibration.md`, and check the second out of sample.
+2. Done for Fig. 4 on 2026-12-21 (#343): provenance rows for the 17 digitized
+   times, a fit of the time scale on two points of the `10⁻⁸ cm²` series and a
+   held-out check of the other three, within 0.14 decades
+   (`docs/validation/sio2-calibration.md`). Still to do when a source with
+   per-device times, β, area, polarity and sample size is read: the
+   censored-Weibull likelihood of `docs/design/m11-calibration.md` section 1,
+   a slope fitted to a distribution rather than to area scaling, and an
+   out-of-sample check on data not from this database. The fitted time scale
+   of the Fig. 4 study does not transfer to the other three areas through the
+   two-layer lattice (0.17 to 0.65 decades over-predicted), so a cell size or
+   layer count whose simulated slope meets a measured slope is needed first.
 3. Two independent datasets over at least three decades of time are still
    needed before any preset can claim `time_calibrated`.
