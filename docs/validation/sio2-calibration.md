@@ -227,6 +227,7 @@ slope: at the voltages they share their spacings are 0.96 to 1.35 decades for
 
 ```sh
 python3 scripts/sio2-wu2002-fig4-extract.py <fig4_native.png> fig4.csv   # section 2
+python3 -m unittest discover -s scripts/tests                            # extractor output files, no PDF needed
 cargo test -p frenkel --test sio2_calibration -- --nocapture             # sections 3 to 6
 ```
 
@@ -234,3 +235,11 @@ The test pins the outcome (`HELD_OUT_VERDICT`, `BETA_SIM`,
 `LAMBDA_DEVICE_LN`, `CROSS_WORST`), so a change of table, geometry or seed is
 seen. The PDF is not in the tree; its sha256 is in the operator's library
 index (`~/share/papers/INDEX.tsv`, `98d1fa3c…`).
+
+The extractor writes the axis calibration of both panels to `fig4.calib.json`
+beside the CSV (`scripts/sio2_wu2002_fig4_outputs.py`: a `.csv` suffix of the
+file name, in any letter case, is replaced by `.calib.json`, any other name
+keeps it whole, as `fig4` → `fig4.calib.json`). The regression
+`scripts/tests/test_sio2_wu2002_fig4_outputs.py`, also run by the
+`python-scripts` CI job, writes a synthetic row and calibration under each of
+these names and reads both files back (#807).

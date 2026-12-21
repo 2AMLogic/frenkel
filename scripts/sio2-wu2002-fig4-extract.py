@@ -8,7 +8,10 @@ exported without resampling: `pdfimages -png -f 3 -l 3 <pdf> out` (take the
 1720 x 1112 image above the "Fig. 4." caption, right column) or, with pypdfium2,
 `page.get_objects()` image at the top of the right column, `get_bitmap(render=False)`.
 Needs numpy and Pillow. Output: one CSV row per symbol and panel with the pixel
-centre, the shape, the area it stands for (legend), `V_G` and `log10 T_63`.
+centre, the shape, the area it stands for (legend), `V_G` and `log10 T_63`; the
+axis calibration of both panels goes to `<stem>.calib.json` beside it
+(sio2_wu2002_fig4_outputs.py: a `.csv` suffix of the file name, any letter case,
+is replaced, otherwise `.calib.json` is appended).
 Fingerprint of the figure this script was written against: 1720 x 1112 px,
 135764 ink pixels (< 128), 34 symbols (17 in each panel).
 
@@ -30,12 +33,11 @@ Pipeline (all in native figure pixels, 1720 x 1112, 600 dpi):
   5. (x, y) -> (V_G, T_63).  Panel (a) is linear-V / log-T, panel (b) log-V / log-T;
      the same symbols in both panels give an independent cross-check of the calibration.
 """
-import csv
-import json
 import sys
 from collections import Counter, deque
 import numpy as np
 from PIL import Image
+import sio2_wu2002_fig4_outputs as fig4_outputs
 
 path, out_csv = sys.argv[1], sys.argv[2]
 ink = np.asarray(Image.open(path).convert("L")) < 128
@@ -267,18 +269,10 @@ for panel in PANELS:
     if counts != expected:
         raise ValueError(f"panel {panel}: expected {expected} observations by area, found {counts}")
 
-with open(out_csv, "w", newline="") as fh:
-    w = csv.DictWriter(fh, fieldnames=list(rows[0].keys()))
-    w.writeheader()
-    for r in rows:
-        record = {k: (f"{v:.4f}" if isinstance(v, float) else v) for k, v in r.items()}
-        record["area_cm2"] = f"{r['area_cm2']:.1e}"
-        w.writerow(record)
-with open(out_csv.replace(".csv", ".calib.json"), "w") as fh:
-    json.dump(calib, fh, indent=1)
+calib_path = fig4_outputs.write_outputs(out_csv, rows, calib)
 
 rows.sort(key=lambda r: (r["shape"], r["V"], r["panel"]))
-print(f"\n{len(rows)} symbols -> {out_csv}\n")
+print(f"\n{len(rows)} symbols -> {out_csv}; axis calibration -> {calib_path}\n")
 print(f"{'shape':14s} {'area cm2':>9s} pn {'x':>7s} {'y':>7s} {'V_G':>6s} {'log10T63':>9s} {'T63 s':>10s}  cUR   cLL  wxh  white seeds")
 for r in rows:
     print(f"{r['shape']:14s} {r['area_cm2']:9.1e} {r['panel']}  {r['x']:7.1f} {r['y']:7.1f} {r['V']:6.3f} {r['log10T63']:9.3f} {10**r['log10T63']:10.3e}  {r['corner_ur']:.2f} {r['corner_ll']:.2f} {r['w']:2d}x{r['h']:<2d} {r['white_frac']:.2f} {r['nseed']}")
