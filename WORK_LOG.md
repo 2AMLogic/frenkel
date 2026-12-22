@@ -8,8 +8,14 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ## Entries
 
+### 2026-12-22
+
+- **PR #804**: Bump Repo Skills 0.29.20 -> 0.29.29
+
 ### 2026-12-21
 
+- **PR #812**: refactor: use the shared bisection in the WASM filament series solve
+- **Issue #810** (closed): Reuse shared bisection in WASM filament series solve
 - **PR #809**: fix: stop the Fig. 4 extractor calibration JSON overwriting its CSV
 - **PR #806**: test: add restricted SiO2 time-scale calibration on Wu 2002 Fig. 4
 - **Issue #807** (closed): fix: preserve Figure 4 extractor CSV for uppercase and nonstandard output suffixes
