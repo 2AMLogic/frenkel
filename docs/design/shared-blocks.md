@@ -10,7 +10,10 @@ pair records, on the effective mass and on signed band offsets. Section 12 is
 a second follow-up (issue #787): the disposition of an SI value with a string
 quotation of the printed form, which replaces section 7's answer on units,
 and of `lindhard`'s damage export v2. Section 12.3 records the follow-up
-that took its reader (#794).
+that took its reader (#794). Section 13 is a third follow-up (issue #817):
+the answer to four questions on the proposed structure file, which completes
+section 8 — one lattice constant and one lateral extent, a square
+cross-section, an open bottom layer and the permittivity pick rule.
 
 Source marks follow `CONTRIBUTING.md`, "Citation marks". Sections 1 to 10 take
 no number from any paper: every claim in them rests either on a file in this
@@ -18,12 +21,15 @@ tree, cited `file:line`, or on a decision already written in another note.
 Section 11 re-reads the two sources of the material entries and quotes what it
 read, naming the copy it read. Section 12 takes no number from a paper either:
 it rests on files in this tree, on arithmetic repeated in binary64, and on one
-public format document read at a named commit.
+public format document read at a named commit. Section 13 is the same
+without the document: files in this tree and arithmetic repeated in binary64,
+and no library record read.
 
 Line numbers are as of this note's commit, and section 11's are as of
 `origin/main` at `108346c`. Section 7's count of eV values is of `88ad4e9`,
 where sections 1 to 10 were written; section 12.1 re-counts it. Section 12's
-line numbers are as of `869bd68`. The survey read frenkel at
+line numbers are as of `869bd68`, and section 13's as of `origin/main` at
+`b597c76`. The survey read frenkel at
 `621968223ae64e6fb0a262ab9316aae3204020db`.
 
 ## Naming
@@ -1290,6 +1296,240 @@ and resampling are separate work, as 12.2 says. So the gap section 10 named,
 a conversion neither engine could do, is closed at this boundary, by the line
 section 10 asked to keep in frenkel.
 
+## 13. Follow-up (issue #817): the structure file's lattice, extent, open layer and pick rule
+
+Four questions were put to frenkel on a proposed structure file, a JSON
+layer stack that more than one engine reads and none owns, and each gets an
+answer and its reason here: one lattice constant and one lateral extent
+(13.1), a square cross-section (13.2), an open bottom layer (13.3) and the
+permittivity pick rule (13.4). They complete section 8, which asked for one
+stack-level cell size and one lateral extent and left their shape to the
+format. Dispositions of 2026-12-24. No Rust change, and the schema, the
+validator and any reader are not part of this section.
+
+**What was read.** frenkel at `b597c76`, and the proposal as issue #817
+states it. No paper was read, no file in the proposed format was read and no
+library record was read: the record values the proposal quotes are the
+shared repository's and were not checked against it (13.4). The binary64
+results quoted below were computed again for this section, in Rust.
+
+| Question | Answer | In one line |
+|---|---|---|
+| 1. One `lattice_constant` and one `lateral_extent` | agreed | Section 8's shape without the override frenkel did not ask for. The file's rule yields the cell counts, and frenkel's reader builds from the counts. |
+| 2. A square cross-section | agreed | One number is enough: every input frenkel has is square. A rectangle, which `Lattice` admits, is not asked for. |
+| 3. An open bottom layer | agreed | The file stays as proposed and chooses no depth. frenkel does not truncate: every layer it reads as a dielectric carries a finite thickness. |
+| 4. The permittivity pick rule | agreed | The file carries neither a rule nor a number. frenkel takes the record's one value, refuses none and refuses several; its stack layer takes the real part with zero loss. |
+
+### 13.1 One lattice constant and one lateral extent: `agreed`
+
+**Answer: yes, to the shape and to the arithmetic.** One stack-level
+`lattice_constant` and one stack-level `lateral_extent`, every finite
+thickness and the extent a whole number of cells under the proposed check,
+and no per-layer override, is what frenkel's reader needs.
+
+**The shape is section 8's.** Section 8 asked for one cell size and one
+lateral extent at the stack level, and offered a per-layer override only "if
+the format wants per-layer flexibility". The format does not want one, and
+frenkel loses nothing. Its one-lattice path refuses a layer whose lateral
+cell counts or cell size differ from layer 0's (`stack.rs:726-733`,
+`StackError::LayersDiffer`) and builds the shared lattice from them: layer
+0's `nx` and `ny`, a depth that is the sum of the layers' cell layers, and
+layer 0's `a0` (`stack.rs:736-750`). A file with no override is a file that
+path always reads. Layers that disagree stay expressible in frenkel's own
+input, where each layer carries its own `a0` and `area`
+(`crates/frenkel-cli/src/input.rs:854-863`), and need not be in the shared
+file.
+
+**The proposed check is frenkel's own, in the same form.** Round each JSON
+number to binary64, divide in coordinate units, reject a nonfinite ratio,
+take the nearest integer `n`, and accept when `n ≥ 1` and
+`abs(r - n) ≤ 1e-6 * n`: that is `lattice::cell_count`
+(`lattice.rs:205-219`). A nonfinite ratio is `TooManyCells` (`:206-208`),
+`n < 1` is `BelowOneCell` (`:209-212`), and
+`(ratio - rounded).abs() > INTEGER_TOLERANCE * rounded` is `NotInteger`
+(`:213-215`), with `INTEGER_TOLERANCE = 1e-6` (`:56`). frenkel's check is
+one rule longer: it refuses a ratio above `u32::MAX` (`:206`), which the
+file leaves to the reader, and the proposal lets a reader apply its own
+size limit. frenkel applies that one and the total
+`MAX_CELLS = u32::MAX - 1` (`lattice.rs:201`, `:259-262`, `:307-309`). The
+rule is unchanged since `50a49585`, the commit the proposal cites:
+`lattice.rs` differs only in its module doc comment.
+
+**Coordinate units against SI: acceptable, because frenkel's reader takes
+the counts and never the ratio.** The two arithmetics are not identical.
+`Lattice::from_parameters` divides values already in metres,
+`sqrt(area) / a0` and `thickness / a0` (`lattice.rs:257-258`); the file
+divides first.
+Converting first rounds twice: at `length_unit_m = 1e-9` the cell 0.1 is
+`1.0000000000000002e-10` m, and the side 20 is an area of
+`4.0000000000000004e-16` m^2 before its square root. For the example the two
+agree on every count, 3, 4, 16 and 80 cells, and 0.3 over 0.1 is
+`2.9999999999999996` either way. Over 97 951 pairs, each thickness `k × 0.1`
+units for `k` from 1 to 1999 against each cell `j × 0.1` units for `j` from
+1 to 49, the two rules agreed on every pair, count or refusal, and over
+3 998 thicknesses in steps of 0.05 units against the cell 0.1, half of them
+whole cells, they gave the same verdict.
+They can differ only where a ratio lies within a few ULPs of a half-integer
+or of the tolerance's edge, which a whole-cell length never does. So the
+file's rule runs once, in coordinate units, and frenkel's reader uses its
+result: `Lattice::from_cells(nx, ny, nz, a0)` takes integer counts
+(`lattice.rs:291`) and divides nothing. The reader does not derive the
+counts again in SI, and the two arithmetics never meet.
+
+**What a count costs a thickness.** frenkel's lattice is its counts. Built
+by `from_cells`, its thickness is `nz * a0` and its area `nx * ny * a0^2`
+(`lattice.rs:310-312`), and `Stack::new` hands that thickness to the field
+solve (`stack.rs:268-271`), so the stack sees `n * a0` and not the file's
+`thickness * length_unit_m`. The two differ by at most the tolerance, one
+part in a million, and frenkel already holds a difference of that size:
+`Lattice::volume` is "Equal to `A * t_ox` up to the integer tolerance"
+(`lattice.rs:360-362`). The count, not the ratio, is what the reader
+records.
+
+**Both fields are optional in the format; frenkel's reader needs both.** A
+`Lattice` is three counts and a cell size, with the area and the thickness
+kept for provenance (`lattice.rs:190-197`, `:222-223`), so a file without
+`lattice_constant` or without `lateral_extent` gives the reader no lattice
+to build from the file alone. That the format makes them optional costs
+frenkel nothing, since a reader with no lattice ignores them. What frenkel's
+reader does with such a file is for the reader's issue: refuse it, or take a
+cell size from the run as the CLI's `[lattice]` takes a default `a0`
+(`input.rs:113-115`), in which case the whole-cell rule is frenkel's own and
+runs against that cell size.
+
+### 13.2 A square cross-section: `agreed`
+
+**Answer: a square is enough, and `lateral_extent` stays one number.**
+
+Every input frenkel has is square. `Lattice::from_parameters` takes an area
+and sets `nx = ny` (`lattice.rs:257`, `:264-265`); the module's model is "a
+square area `A`" (`lattice.rs:26-27`); the CLI's `[lattice]` and each
+`[stack_mc]` layer take one `area` in m^2 (`input.rs:117`, `:859`); and
+`[stack_mc.conduction]` needs "one `a0` and `area` for the whole stack"
+(`input.rs:957-958`). The one-lattice path requires equal lateral cell
+counts on every layer (`stack.rs:727-730`), and the area spread of a
+population rescales a square by its side (`population.rs:448-466`). A second
+lateral number would be one that none of these reads.
+
+**A rectangle is not a limit of the type.**
+`Lattice::from_cells(nx, ny, nz, a0)` admits `nx != ny`
+(`lattice.rs:291-295`), and one in-tree caller uses it that way: the
+percolation landing builds its lattice from the dims of the landing
+geometry's own grid (`percolation_landing.rs:109-118`), a grid of that
+geometry's `nx × ny` (`dbm_landing.rs:178`), which comes from no structure
+file. So a later version that adds a second lateral number costs frenkel no
+new block. frenkel does not ask for it: one number is the shape its inputs
+already have.
+
+### 13.3 An open bottom layer: `agreed`
+
+**Answer: every layer frenkel reads as a dielectric carries a finite
+thickness. frenkel does not truncate an open layer at a depth of its own.**
+The file stays as proposed and chooses no depth; frenkel asks for no change
+to it. The consequence is frenkel's reader's: it refuses a stack whose
+bottom layer is open, with a typed error naming the layer, and a user who
+needs frenkel to read such a stack gives that layer a finite thickness in
+the file, where every reader sees it.
+
+**Why frenkel cannot hold an open layer.** Three types each need the
+thickness.
+
+1. *The field solve.* `fields::Layer` is a thickness in metres and an
+   `eps_r` (`fields.rs:112-117`), and `validate_layers_and_voltage` refuses
+   a thickness that is not finite and strictly positive with
+   `FieldError::InvalidThickness` (`fields.rs:727-732`). The field of each
+   layer is `V / (eps_i S)` with `S = sum_j t_j / eps_j`
+   (`fields.rs:804-808`, `:826-832`), which an open layer makes infinite.
+2. *The stack layer.* `StackLayer` is a `Lattice` and an `eps_r`, and "The
+   physical thickness is the lattice's" (`stack.rs:119-127`). A `Lattice`
+   has at least one cell layer: `from_cells` refuses a zero depth
+   (`lattice.rs:295-306`) and `from_parameters` a ratio below one cell
+   (`lattice.rs:209-212`).
+3. *The one lattice.* `Stack::one_lattice` counts each layer's cell layers
+   into the shared depth (`stack.rs:736-750`), and `OneLattice::new`
+   requires one drive per cell layer (`stack.rs:804-810`). An open layer has
+   no count to add.
+
+**Why frenkel does not choose a depth.** It holds no number for one. No read
+source gives the depth of a substrate in the percolation picture, so a depth
+would be `Assumed`, and a reader that fixed it would bury an assumed number
+in code. The proposal asks a reader that truncates to state its depth;
+frenkel's way of stating it is to leave it to the file. A user who gives the
+bottom layer a thickness has written the depth where every engine reads it,
+as a whole number of cells by the file's own check.
+
+**What an open substrate is in frenkel's picture, recorded and not
+decided.** frenkel models a semiconductor substrate as the electrode behind
+the dielectric stack, not as a dielectric layer: `conduction::semiconductor`
+is "the electrostatics of a doped electrode behind the dielectric stack"
+(`conduction/semiconductor.rs:1-8`), and the electrode carries its own
+relative permittivity, a `Parameter` in unit `"1"` (`:222-229`, `:247`,
+`:267-272`). On that reading the example's open `si-substrate` is the
+electrode behind the stack and not a layer of it. Whether frenkel's reader
+takes an open layer's `material` as that electrode's, instead of refusing
+the stack, is for the reader's issue: the mapping has a home in frenkel's
+types, and it is not decided here.
+
+### 13.4 The permittivity pick rule: `agreed`
+
+**Answer: the file carries neither a rule nor a picked number, and the rule
+is frenkel's to state. For a layer with `material` and no inline `eps_r`,
+frenkel's reader acts on the values of `relative_permittivity_static` in the
+record `(key, phase)` as follows.**
+
+| The record holds | frenkel's reader |
+|---|---|
+| one value | takes it, as a real number |
+| no value | refuses the layer: it needs an inline `eps_r` |
+| several values | refuses the layer: the file says which, with an inline `eps_r` |
+
+And the stack layer takes the real value with zero loss.
+
+**The stack layer is one real number.** `StackLayer::eps_r` is an `f64`,
+"Relative permittivity (dimensionless, finite, positive)"
+(`stack.rs:125-126`), and `fields::Layer::eps_r` is an `f64`
+(`fields.rs:116`) that the solve checks to be finite and strictly positive
+(`fields.rs:733`). Nothing in `fields`, `stack` or the conduction stack
+takes an imaginary part. So the library's real number is the layer's `eps_r`
+as it stands. For an inline `[re, im]` the reader takes `re` and refuses
+`im != 0`: the file admits a lossy dielectric, `im ≤ 0`, and frenkel's solve
+has no loss, so the reader refuses what it cannot use rather than drop the
+loss in silence. It refuses `re ≤ 0` as the field solve does
+(`fields.rs:733`).
+
+**None and several: frenkel's first rule for material data.** "Each set
+lists every value the read sources report for a quantity, not one pick"
+(`materials.rs:5-7`), and "A quantity a source does not give is absent from
+the set ..., never filled in" (`materials.rs:55-57`). A reader that picked
+one of several would bury in code the judgement section 7 refused to bury
+in shared data, and one that filled in a missing value would invent a
+number. frenkel's own catalog shows both cases among its permittivity
+entries, `Quantity::Permittivity`, "Static relative permittivity (unit
+`"1"`)" (`materials.rs:118-119`): HfO2 holds one value, 25.0 (`:259`);
+Al2O3 two (`:278-279`); SiN four (`:299-300`, `:311-312`); SiO2 two
+(`:316-317`); SiCOH three (`:325-327`). `MaterialSet::values` returns every
+one and `spread` the least and the greatest (`:234-249`). Outside its tests,
+nothing in the tree picks a permittivity for a stack layer: the CLI takes
+`eps_r` from the user on each layer (`input.rs:786-788`, `:861-863`). The
+one in-tree pick is a test's, `tests/stack_layer_laws.rs:236-239`, which
+takes the upper end of the SiCOH spread, whose three values are all 3.0.
+
+**The conditions are the record's and travel with the value.** frenkel takes
+the one value whatever conditions it states. Its stack has one constant
+permittivity per layer and nothing to match a condition against; the reader
+carries the conditions into the run record beside the value, so that a value
+stated at one temperature is read as what it is.
+
+**What was not checked.** The three record values the proposal quotes, 11.7
+at 77 K for `Si`/`crystalline`, 3.9 for `SiO2`/`amorphous` and 25.0 for
+`HfO2`/`unspecified`, and the absence of one for `HfO2`/`cubic`, are the
+shared repository's and were not read for this section. frenkel's own tree
+holds 25.0 for HfO2 and 3.9 for SiO2 as reviewed values (`materials.rs:259`,
+`:316`), holds no Si record (11.3, ask 5), and uses 11.7 for silicon only as
+an assumed test input (`docs/data-provenance.md:330`). On the proposal's
+statement the example's three `material` records each hold one value and
+resolve under the rule above, and `HfO2`/`cubic` is refused.
+
 ## What this note does not decide
 
 - It does not move the `geode-fem` pin, and it does not re-decide "Option C
@@ -1304,7 +1544,15 @@ section 10 asked to keep in frenkel.
   same: the row corrections it names in section 11 (`materials.rs` lines 262,
   287, 306 and 307) are recorded there and left for the issue that writes
   the conversion. Section 12 is the same again: what it leaves to that
-  conversion, eV or joules for the material sets, is recorded there.
+  conversion, eV or joules for the material sets, is recorded there. Section
+  13 changes no Rust either.
 - It does not read or write either interchange format, or the structure file.
   Section 12 reads the v2 format document, and no file in that format.
+  Section 13 reads the structure file's proposal, and no file in that
+  format, and writes no schema for it.
+- It writes no reader of the structure file. Section 13 answers four
+  questions on the proposal; the reader its answers describe, and what it
+  does with a file that lacks `lattice_constant` or `lateral_extent`, with
+  an open layer's `material`, and with the file's bottom-to-top order and
+  `entry_face` against its own two electrodes, is its own issue.
 - It does not change the citation-mark definitions in `CONTRIBUTING.md`.
