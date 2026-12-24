@@ -393,6 +393,16 @@ All notable changes to this project are recorded here. The format follows
 ### Removed
 
 - Four uncalled `pub` accessors (#566): `percolation::WeightedOrder::remaining_weight`, `RecoveryStress::with_off_field`, `Cycle::hazard_per_period` and `HeatField::with_settings`, each with no caller, test or doc reference anywhere in the tree (operator ruling 2026-11-23). `with_off_field` re-assigned `e_off` without the finiteness check `RecoveryStress::new` enforces, so removing it closes a path to a non-finite off-field in an otherwise validated value; `HeatField` solver settings stay write-once at `Settings::default()` (the field and its reads are unchanged). `Propagation::sampling_sd` and `FrequencyTerm::eps_r_f0` stay, completing symmetric accessor sets whose siblings are in use; the wider class of uncalled accessors is explicitly deferred. No numeric result can change: nothing called the removed functions.
+- The uncalled `preview_waveform` export of the WASM front end (#820). It
+  sampled `game::waveform_voltage` into a `Float64Array` without allocating a
+  session, and nothing called it: its definition in
+  `crates/frenkel-wasm/src/lib.rs` was the only occurrence of the name in the
+  tree (the site JavaScript, the Node parity tests, `scripts/`, `docs/` and
+  `book/` included), and the one commit that touches it, `c1d108c`, added it
+  with the crate. `game::waveform_voltage` stays (`game.rs` calls it
+  directly). The generated bindings lose this one function and nothing else;
+  the `wasm-opt -Oz` binary shrinks from 241,622 to 240,620 bytes. It is not
+  one of the deferred accessors of #566. No numeric result can change.
 
 ### Fixed
 
