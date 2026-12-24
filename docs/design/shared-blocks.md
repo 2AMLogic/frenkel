@@ -9,7 +9,8 @@ follow-up (issue #781): the answer to three revised proposals, on model and
 pair records, on the effective mass and on signed band offsets. Section 12 is
 a second follow-up (issue #787): the disposition of an SI value with a string
 quotation of the printed form, which replaces section 7's answer on units,
-and of `lindhard`'s damage export v2.
+and of `lindhard`'s damage export v2. Section 12.3 records the follow-up
+that took its reader (#794).
 
 Source marks follow `CONTRIBUTING.md`, "Citation marks". Sections 1 to 10 take
 no number from any paper: every claim in them rests either on a file in this
@@ -974,9 +975,10 @@ shipped `# damage export v2` meets section 10 (12.2). Dispositions of
 `docs/damage-export-format.md` of `2AMLogic/lindhard` at
 `994844384407682029bfd53b3a5139a807a53775`, the merge commit of its pull
 request 909, read from the public repository. The commit names the version
-of a document, as a CODATA release is named. It is not a pin: the Tier A pin
-`c0eb1da7d6a1f3dfb376c8f761cddd2c91b5ae05` is an ancestor of it and does not
-contain the document. No paper was read, no file in either interchange
+of a document, as a CODATA release is named. It was not a pin when this was
+read: the Tier A pin `c0eb1da7d6a1f3dfb376c8f761cddd2c91b5ae05` is an
+ancestor of it and does not contain the document. (The pin has since moved to
+that commit: section 12.3.) No paper was read, no file in either interchange
 format was read, and no `lindhard` source was ported. One `lindhard` source
 file was read, `lindhard/src/tally/voxel.rs` at the same commit, to answer
 the two questions its document leaves to its reader. The binary64 results
@@ -1232,7 +1234,7 @@ is a dose conversion over the report that reader returns, not a second
 parser. The pin predates v2, so taking the reader is a pin bump, with the
 re-read `CONTRIBUTING.md` requires. At the new pin, check that
 `read_export_csv` and `VoxelRecord` are public and still keep `None` apart
-from `Some(0.0)`.
+from `Some(0.0)`. Both hold; section 12.3 records the bump and the check.
 
 **Three notes for the reader issue, none an objection.** The dose is
 evaluated as written, multiply then divide. The other order differs in the
@@ -1246,6 +1248,48 @@ flat-index formula is the same. The file is zero work only when its grid is
 frenkel's lattice, the condition section 9 stated for the field map. Anything
 else needs a resampling rule frenkel does not have.
 
+### 12.3 The reader taken: the pin bump (#794)
+
+Disposition of 2026-12-20, which records what was done and what was read. No
+new question was asked. The Tier A pin of `lindhard` moved from
+`c0eb1da7d6a1f3dfb376c8f761cddd2c91b5ae05` to
+`994844384407682029bfd53b3a5139a807a53775`, the commit section 12 read. The
+re-read `CONTRIBUTING.md` requires was done at that commit: `LICENSE` is MIT
+with the same copyright line; the crate's dependencies did not change between
+the two commits, so `Cargo.lock` moves one line; `rng`, `constants` and
+`units` did not change; and the crate-private and "no solver" claims of the
+Tier A row hold, with `bisect_switch` moved to `full_penn.rs:224` and the new
+`pub(crate)` dense solver `linalg` recorded in the row.
+
+**The two checks 12.2 asked for, made at the new pin.**
+`VoxelReport::read_export_csv` is public (`tally/voxel.rs:1031`), and
+`lindhard/src/tally/mod.rs:86-89` re-exports `VoxelReport`, `VoxelRecord`
+and `ExportProvenance`. `None` is kept apart from
+`Some(0.0)`: the row parser reads an empty `mass_kg` field as `None` and any
+other text as `Some` of the parsed `f64` (`voxel.rs:1186-1190`). That parser
+accepts `NaN`, `inf` and a negative number, so the dose boundary refuses
+them itself.
+
+At this pin, `tally::dose` computes a layer's dose per unit incident fluence,
+and `exposure` computes deposited energy per unit area from a list of shots.
+The per-voxel conversion uses the target mass in each export row.
+
+**The boundary, as built.** It is `frenkel::radiation`, and no parser is
+written: `damage_export_dose` converts a `VoxelReport`, and
+`read_damage_export` calls the reference reader and returns its provenance
+with the doses. The rules are those of 12.2, and each refusal is a typed
+`DoseConversionError`: a channel or their sum negative or not finite, on
+zero-mass rows and in the `outside` channels too; a mass absent, negative or
+not finite; and a quotient that overflows, `1e8` eV over `1e-323` kg. The
+dose is `(deposited_ev * J_PER_EV) / m`, multiply then divide, and a test
+pins the two values of the note above. A zero-mass row gets no dose and no
+division, and the energy total counts every listed row once with the three
+`outside` channels. The result stays on the export's grid, with each dose
+carrying its voxel's `[i, j, k]`: layer assignment, the depth-axis mapping
+and resampling are separate work, as 12.2 says. So the gap section 10 named,
+a conversion neither engine could do, is closed at this boundary, by the line
+section 10 asked to keep in frenkel.
+
 ## What this note does not decide
 
 - It does not move the `geode-fem` pin, and it does not re-decide "Option C
@@ -1253,7 +1297,7 @@ else needs a resampling rule frenkel does not have.
   rewrite when it is done. Both are work for the pin-bump issue. It moves
   neither pin: section 12 names a public commit of `lindhard` as the version
   of a document it read, and the pin bump that would reach it is its own
-  issue.
+  issue, since done and recorded in section 12.3 (#794).
 - It changes no Rust. Owned strings, the conversion to the shared record, a
   per-cell density population and any mass density in the material data are
   each their own issue, named above where they arise. The follow-up is the
