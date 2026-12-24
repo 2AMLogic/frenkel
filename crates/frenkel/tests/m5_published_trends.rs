@@ -25,8 +25,11 @@
 //! named "M5 trend: ...".
 
 mod common;
+#[path = "common/compliance.rs"]
+mod compliance;
 
 use common::{lattice, p, rel};
+use compliance::limits;
 use frenkel::compliance::{final_spot, FinalSpot, StackCircuit, StopCriterion};
 use frenkel::conduction::qpc::{BranchThreshold, QuantumPointContact, SpotBranch};
 use frenkel::conduction::stack::{Drive, SeriesCircuit, SpotModel, StackIv};
@@ -79,10 +82,6 @@ fn bare_stack(r_s: f64, g_p: f64) -> StackIv {
 /// The breakdown path: both cells of column (0, 0).
 fn path(l: &Lattice) -> Vec<u32> {
     vec![l.index(0, 0, 0).unwrap(), l.index(0, 0, 1).unwrap()]
-}
-
-fn limits() -> ValidityLimits {
-    ValidityLimits::new(1500.0, 1e-3, 1e-9).unwrap()
 }
 
 /// `t_obs` = 1 s, `eps` = 5e-2, as `tests/compliance.rs`.

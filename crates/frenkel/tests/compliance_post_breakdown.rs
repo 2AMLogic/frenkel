@@ -10,56 +10,18 @@
 //! regression only" (`ANALYTIC_REGRESSION_ONLY`).
 
 mod common;
+#[path = "common/compliance.rs"]
+mod compliance;
 
 use common::p;
+use compliance::{cold, heating, law, limits, source, G0, V0};
 use frenkel::compliance::{
     discharge_spot_with, discharge_with, CoupledDischarge, CoupledError, StopCriterion,
     ANALYTIC_REGRESSION_ONLY,
 };
 use frenkel::conduction::post_breakdown::{BarrierTable, PathBarrierSpot, PostBreakdownError};
-use frenkel::constants::ELEMENTARY_CHARGE;
-use frenkel::growth::{GrowthError, GrowthLaw, RegimeCriteria, SpotHeating, ValidityLimits};
-use frenkel::parameter::unit;
-use frenkel::stress::capacitive::{CapacitiveSource, CAPACITANCE_UNIT, INDUCTANCE_UNIT};
+use frenkel::growth::{GrowthError, RegimeCriteria, SpotHeating};
 use frenkel::testing::rel_err_ref;
-
-const Q: f64 = ELEMENTARY_CHARGE.value();
-const KB: f64 = 1.380_649e-23;
-const T_OX: f64 = 2e-9;
-const V0: f64 = 2.0;
-const G0: f64 = 1e-6;
-const R_TH: f64 = 2e8;
-
-fn source(c: f64, r: f64, l: f64) -> CapacitiveSource {
-    CapacitiveSource::new(
-        p(c, CAPACITANCE_UNIT),
-        p(V0, unit::VOLTAGE),
-        p(r, unit::RESISTANCE),
-        p(l, INDUCTANCE_UNIT),
-        None,
-    )
-    .unwrap()
-}
-
-/// Growth inputs as in `tests/compliance_capacitive.rs`; test inputs only.
-fn law() -> GrowthLaw {
-    let e_a = 0.5 * Q;
-    let d0 = 1e-17 * (e_a / (KB * 1000.0)).exp();
-    GrowthLaw::new(p(d0, "m^2/s"), p(e_a, "J"), p(1.0, "1"), T_OX).unwrap()
-}
-
-fn heating() -> SpotHeating {
-    SpotHeating::new(300.0, R_TH, p(0.5, "1")).unwrap()
-}
-
-/// A heating so weak that temperature plays no part (fixed-spot checks).
-fn cold() -> SpotHeating {
-    SpotHeating::new(300.0, 1e-3, p(0.5, "1")).unwrap()
-}
-
-fn limits() -> ValidityLimits {
-    ValidityLimits::new(1500.0, 1e-3, 1e-9).unwrap()
-}
 
 /// `I = i0 sinh(v / 0.3)` on `[-2, 2]` V: odd, strictly increasing.
 fn sinh_table() -> BarrierTable {
