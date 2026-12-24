@@ -1,8 +1,8 @@
 // 1200x675 (2x DPR = 2400x1350) X.com PNG Scorecard Compositor
 // Palette: 2AM Logic brand/AESTHETIC.md ("Twin Peaks meets Teenage Engineering")
 
-const MONO = '"JetBrains Mono", "SF Mono", "Menlo", "Consolas", monospace';
-const SANS = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const MONO = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace';
+const SANS = 'ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
 
 let cachedOwlPromise = null;
 
@@ -23,94 +23,26 @@ export function preloadScorecardOwl() {
 }
 
 function drawOwlBadge(ctx, owlImg, x, y, w, h) {
+  ctx.save();
+  ctx.fillStyle = "#0b0e13";
+  ctx.strokeStyle = "#232a36";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 7);
+  ctx.fill();
+  ctx.stroke();
   if (owlImg && owlImg.complete && owlImg.naturalWidth > 0) {
-    ctx.save();
-    ctx.fillStyle = "#0b0e13";
-    ctx.strokeStyle = "#232a36";
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.roundRect(x, y, w, h, 7);
-    ctx.fill();
-    ctx.stroke();
     ctx.clip();
-
     const scale = Math.min((w - 4) / owlImg.naturalWidth, (h - 4) / owlImg.naturalHeight);
     const dw = owlImg.naturalWidth * scale;
     const dh = owlImg.naturalHeight * scale;
     ctx.drawImage(owlImg, x + (w - dw) * 0.5, y + (h - dh) * 0.5, dw, dh);
-    ctx.restore();
-    return;
   }
-  drawNeonOwlFallback(ctx, x, y, Math.min(w, h));
-}
-
-function drawNeonOwlFallback(ctx, x, y, size) {
-  ctx.save();
-  ctx.translate(x, y);
-  const s = size / 64;
-  ctx.scale(s, s);
-
-  ctx.fillStyle = "#0b0e13";
-  ctx.strokeStyle = "#232a36";
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(0, 0, 64, 64, 10);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.lineCap = "round";
-  ctx.lineJoin = "round";
-
-  // Cyan outer neon glass tube
-  ctx.strokeStyle = "#3ee0e8";
-  ctx.shadowColor = "rgba(62, 224, 232, 0.85)";
-  ctx.shadowBlur = 10;
-  ctx.lineWidth = 3.0;
-  ctx.beginPath();
-  ctx.moveTo(11, 20);
-  ctx.lineTo(18, 10);
-  ctx.lineTo(25, 18);
-  ctx.quadraticCurveTo(32, 15, 39, 18);
-  ctx.lineTo(46, 10);
-  ctx.lineTo(53, 20);
-  ctx.lineTo(50, 44);
-  ctx.quadraticCurveTo(45, 54, 32, 55);
-  ctx.quadraticCurveTo(19, 54, 14, 44);
-  ctx.closePath();
-  ctx.stroke();
-
-  // Orange inner brow, beak & whiskers
-  ctx.strokeStyle = "#ffa028";
-  ctx.shadowColor = "rgba(255, 160, 40, 0.85)";
-  ctx.shadowBlur = 8;
-  ctx.lineWidth = 2.4;
-  ctx.beginPath();
-  ctx.moveTo(17, 27);
-  ctx.quadraticCurveTo(23.5, 20.5, 30, 27);
-  ctx.quadraticCurveTo(23.5, 35, 17, 27);
-  ctx.moveTo(34, 27);
-  ctx.quadraticCurveTo(40.5, 20.5, 47, 27);
-  ctx.quadraticCurveTo(40.5, 35, 34, 27);
-  ctx.moveTo(29, 34);
-  ctx.lineTo(32, 42);
-  ctx.lineTo(35, 34);
-  ctx.closePath();
-  ctx.stroke();
-
-  // Scarce neon-red glowing eyes
-  ctx.fillStyle = "#ff4d4d";
-  ctx.shadowColor = "rgba(255, 77, 77, 0.95)";
-  ctx.shadowBlur = 12;
-  ctx.beginPath();
-  ctx.arc(23.5, 27.8, 3.2, 0, Math.PI * 2);
-  ctx.arc(40.5, 27.8, 3.2, 0, Math.PI * 2);
-  ctx.fill();
-
   ctx.restore();
 }
 
 function formatResistance(ohm) {
-  if (!Number.isFinite(ohm) || ohm <= 0) return "—";
+  if (!Number.isFinite(ohm) || ohm <= 0) return "--";
   if (ohm >= 1e6) return `${(ohm / 1e6).toFixed(2)} MΩ`;
   if (ohm >= 1e3) return `${(ohm / 1e3).toFixed(2)} kΩ`;
   return `${ohm.toFixed(0)} Ω`;

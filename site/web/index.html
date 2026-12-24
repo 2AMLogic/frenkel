@@ -4,10 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <meta name="theme-color" content="#0b0e13">
-  <title>frenkel — 2AM Logic</title>
+  <title>frenkel · 2AM Logic</title>
   <meta name="description" content="Pinch a live CMOS gate oxide close to 3D percolation breakdown. Real-time Rust dielectric-breakdown engine in WebAssembly.">
-  <meta property="og:title" content="frenkel — Oxide Percolation &amp; Breakdown">
-  <meta property="og:description" content="Pinch a live CMOS gate dielectric to surf approaching voltage spikes without triggering 3D percolation breakdown. Rust → WebAssembly.">
+  <meta property="og:title" content="frenkel · Oxide Percolation &amp; Breakdown">
+  <meta property="og:description" content="Pinch a live CMOS gate dielectric to surf approaching voltage spikes without triggering 3D percolation breakdown. Rust + WebAssembly.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://frenkel.2amlogic.com/">
   <meta property="og:image" content="https://frenkel.2amlogic.com/og.png">
@@ -17,7 +17,6 @@
   <meta name="twitter:site" content="@2amlogicinc">
   <meta name="twitter:image" content="https://frenkel.2amlogic.com/og.png">
   <link rel="icon" type="image/webp" href="./brand/2am.webp">
-  <link rel="alternate icon" type="image/svg+xml" href="./favicon.svg">
   <link rel="stylesheet" href="./style.css">
 </head>
 <body>
@@ -37,18 +36,18 @@
             <span class="sep">//</span>
             <span class="instrument-id">frenkel</span>
           </div>
-          <div class="instrument-sub">DIELECTRIC BREAKDOWN · RUST → WASM</div>
+          <div class="instrument-sub">DIELECTRIC BREAKDOWN · 3D PERCOLATION</div>
         </div>
       </div>
 
       <nav class="mode-tabs" role="tablist" aria-label="Simulator Modes">
-        <button id="tab-game" class="mode-tab active" role="tab" aria-selected="true" data-mode="game">
+        <button id="tab-game" class="mode-tab active" role="tab" aria-selected="true" data-mode="game" type="button">
           <span class="tab-num">01</span> GAME
         </button>
-        <button id="tab-lab" class="mode-tab" role="tab" aria-selected="false" data-mode="lab">
+        <button id="tab-lab" class="mode-tab" role="tab" aria-selected="false" data-mode="lab" type="button">
           <span class="tab-num">02</span> WEIBULL LAB
         </button>
-        <button id="tab-about" class="mode-tab" role="tab" aria-selected="false" data-mode="about">
+        <button id="tab-about" class="mode-tab" role="tab" aria-selected="false" data-mode="about" type="button">
           <span class="tab-num">03</span> ABOUT
         </button>
       </nav>
@@ -58,8 +57,7 @@
           🔊 SOUND ON
         </button>
         <a href="/manual/" target="_blank" rel="noopener" class="chip-link">MANUAL</a>
-        <a href="https://github.com/2AMLogic/frenkel" target="_blank" rel="noopener" class="chip-link">GITHUB</a>
-        <a href="https://2amlogic.com" target="_blank" rel="noopener" class="chip-link">2AMLOGIC.COM</a>
+        <a href="https://github.com/2AMLogic/frenkel" target="_blank" rel="noreferrer" class="chip-link">GitHub ↗</a>
       </div>
     </header>
 
@@ -122,32 +120,13 @@
         <div class="scope-frame">
           <canvas id="game-canvas" width="1160" height="540" aria-label="Interactive Gate Oxide Pinch Game Oscilloscope"></canvas>
 
-          <!-- AMBIENT BENCH NEON-TUBE OWL SIGN (night-950 radial blend, AESTHETIC.md) -->
-          <div id="bench-owl" class="bench-owl-watermark" aria-hidden="true" data-owl-state="idle">
-            <img src="./brand/owl-hero.webp" alt="" class="owl-layer owl-on">
-            <img src="./brand/owl-hero-blink.webp" alt="" class="owl-layer owl-off">
-          </div>
-
           <!-- STAGE-UP BANNER (cuts in/out cleanly on level transition) -->
           <div id="stage-toast" class="stage-toast hidden" aria-live="polite"></div>
 
-          <!-- ATTRACT / START CALLOUT -->
-          <div id="start-overlay" class="scope-overlay">
-            <div class="overlay-card">
-              <div class="overlay-eyebrow">3D OXIDE PERCOLATION</div>
-              <h1 class="overlay-title">PINCH THE OXIDE.</h1>
-              <p class="overlay-copy">
-                Thin the dielectric gap to raise capacitance and ride the <span class="orange-inline">12× EDGE</span>.
-                Open up before an incoming voltage spike arcs across.
-              </p>
-              <div class="control-pills">
-                <span class="pill">PINCH / DRAG</span>
-                <span class="pill">WHEEL / ↑↓</span>
-              </div>
-              <div class="overlay-actions">
-                <button id="btn-start-game" class="btn btn-primary">▶ START</button>
-              </div>
-            </div>
+          <!-- UNOBSTRUCTED 1-LINE START PROMPT BAR -->
+          <div id="start-overlay" class="start-prompt-bar">
+            <span class="start-prompt-text">PINCH / DRAG GAP OR WHEEL TO SURF V(t) &amp; RIDE THE <span class="orange-inline">12× EDGE</span></span>
+            <button id="btn-start-game" class="btn btn-small btn-primary" type="button">▶ START</button>
           </div>
 
           <!-- ZAP / GAME OVER TELEMETRY CARD -->
@@ -166,12 +145,6 @@
                       <div class="hud-sub"><span id="zap-time">0.00 s</span> · <span id="zap-seed-tag">SEED 0x2A07</span></div>
                     </div>
                   </div>
-                </div>
-                <div id="zap-owl" class="zap-owl-sign" aria-hidden="true" data-owl-state="zap-watch">
-                  <span class="owl-stack">
-                    <img src="./brand/owl-hero.webp" alt="" class="owl-layer owl-on">
-                    <img src="./brand/owl-hero-blink.webp" alt="" class="owl-layer owl-off">
-                  </span>
                 </div>
               </div>
 
@@ -237,10 +210,10 @@
         <div class="deck-group">
           <span class="deck-label">DIELECTRIC</span>
           <div class="stage-selector" id="stage-buttons" role="group" aria-label="Starting Dielectric Level">
-            <button class="stage-btn active" data-level="0">01 SiO₂ <span>κ=3.9</span></button>
-            <button class="stage-btn" data-level="1">02 SiON <span>κ=5.2</span></button>
-            <button class="stage-btn" data-level="2">03 Al₂O₃ <span>κ=9.0</span></button>
-            <button class="stage-btn" data-level="3">04 HfO₂/SiO₂ <span>22/3.9</span></button>
+            <button class="stage-btn active" data-level="0" type="button">01 SiO₂ <span>κ=3.9</span></button>
+            <button class="stage-btn" data-level="1" type="button">02 SiON <span>κ=5.2</span></button>
+            <button class="stage-btn" data-level="2" type="button">03 Al₂O₃ <span>κ=9.0</span></button>
+            <button class="stage-btn" data-level="3" type="button">04 HfO₂/SiO₂ <span>22/3.9</span></button>
           </div>
         </div>
 
@@ -255,16 +228,16 @@
               <span>SEED</span>
               <input id="input-seed" type="text" value="0x2A07" maxlength="10" aria-label="Deterministic Wafer Seed">
             </div>
-            <button id="btn-random-seed" class="btn btn-small">NEW SEED</button>
-            <button id="btn-reset-run" class="btn btn-small">RESTART</button>
+            <button id="btn-random-seed" class="btn btn-small" type="button">NEW SEED</button>
+            <button id="btn-reset-run" class="btn btn-small" type="button">RESTART</button>
           </div>
         </div>
 
         <div class="deck-group share-group">
           <span class="deck-label">SHARE</span>
           <div class="share-buttons">
-            <button id="btn-copy-link" class="btn btn-cyan">COPY LINK</button>
-            <button id="btn-download-png" class="btn btn-orange-outline">SCORECARD PNG</button>
+            <button id="btn-copy-link" class="btn btn-cyan" type="button">COPY LINK</button>
+            <button id="btn-download-png" class="btn btn-orange-outline" type="button">SCORECARD PNG</button>
           </div>
         </div>
       </section>
@@ -281,10 +254,10 @@
           <div class="lab-field">
             <label for="lab-dielectric">Dielectric Stack</label>
             <select id="lab-dielectric">
-              <option value="sio2">SiO₂ — Thermal Gate Oxide (κ = 3.9)</option>
-              <option value="sion">SiON — Oxynitride (κ = 5.2)</option>
-              <option value="al2o3">Al₂O₃ — ALD Alumina (κ = 9.0)</option>
-              <option value="hfo2_sio2">HfO₂ / SiO₂ — High-κ Bilayer (κ = 22 / 3.9)</option>
+              <option value="sio2">SiO₂ · Thermal Gate Oxide (κ = 3.9)</option>
+              <option value="sion">SiON · Oxynitride (κ = 5.2)</option>
+              <option value="al2o3">Al₂O₃ · ALD Alumina (κ = 9.0)</option>
+              <option value="hfo2_sio2">HfO₂ / SiO₂ · High-κ Bilayer (κ = 22 / 3.9)</option>
             </select>
           </div>
 
@@ -337,11 +310,11 @@
           </div>
 
           <div class="lab-actions">
-            <button id="btn-run-lab" class="btn btn-primary full-w">▶ RUN MONTE CARLO SWEEP</button>
+            <button id="btn-run-lab" class="btn btn-primary full-w" type="button">▶ RUN MONTE CARLO SWEEP</button>
             <div class="lab-mini-btns">
-              <button id="btn-lab-seed" class="btn btn-small">🎲 NEW SEED</button>
-              <button id="btn-lab-copy" class="btn btn-cyan btn-small">⚡ COPY LINK</button>
-              <button id="btn-lab-png" class="btn btn-orange-outline btn-small">📷 PNG</button>
+              <button id="btn-lab-seed" class="btn btn-small" type="button">🎲 NEW SEED</button>
+              <button id="btn-lab-copy" class="btn btn-cyan btn-small" type="button">⚡ COPY LINK</button>
+              <button id="btn-lab-png" class="btn btn-orange-outline btn-small" type="button">📷 PNG</button>
             </div>
           </div>
         </aside>
@@ -351,23 +324,23 @@
           <div class="lab-kpis">
             <div class="kpi-box">
               <span class="hud-label">WEIBULL SLOPE β̂ (95% WILKS)</span>
-              <span id="lab-kpi-beta" class="kpi-val neon-orange">—</span>
-              <span id="lab-kpi-beta-ci" class="hud-sub">[— , —]</span>
+              <span id="lab-kpi-beta" class="kpi-val neon-orange">--</span>
+              <span id="lab-kpi-beta-ci" class="hud-sub">[-- , --]</span>
             </div>
             <div class="kpi-box">
               <span class="hud-label">CHARACTERISTIC SCALE η̂ (63.2%)</span>
-              <span id="lab-kpi-eta" class="kpi-val cyan-text">—</span>
-              <span id="lab-kpi-defects" class="hud-sub">MEAN DEFECTS: —</span>
+              <span id="lab-kpi-eta" class="kpi-val cyan-text">--</span>
+              <span id="lab-kpi-defects" class="hud-sub">MEAN DEFECTS: --</span>
             </div>
             <div class="kpi-box">
               <span class="hud-label">STACK FIELD &amp; WKB J<sub>leak</sub></span>
-              <span id="lab-kpi-field" class="kpi-val">—</span>
-              <span id="lab-kpi-leak" class="hud-sub">—</span>
+              <span id="lab-kpi-field" class="kpi-val">--</span>
+              <span id="lab-kpi-leak" class="hud-sub">--</span>
             </div>
             <div class="kpi-box">
               <span class="hud-label">POST-BD SPOT T<sub>spot</sub> / R<sub>BD</sub></span>
-              <span id="lab-kpi-spot" class="kpi-val">—</span>
-              <span id="lab-kpi-rbd" class="hud-sub">—</span>
+              <span id="lab-kpi-spot" class="kpi-val">--</span>
+              <span id="lab-kpi-rbd" class="hud-sub">--</span>
             </div>
           </div>
 
@@ -416,26 +389,26 @@
             <div class="milestone-row">
               <span class="ms-year">1926</span>
               <div>
-                <strong>Frenkel Defect</strong> — Thermal lattice displacement creating a vacancy–interstitial pair, founding point-defect kinetics in solids.
+                <strong>Frenkel Defect:</strong> Thermal lattice displacement creating a vacancy-interstitial pair, founding point-defect kinetics in solids.
               </div>
             </div>
             <div class="milestone-row">
               <span class="ms-year">1938</span>
               <div>
-                <strong>Poole–Frenkel Effect</strong> (<em>Phys. Rev.</em> 54, 647) — Electric-field lowering of a localized trap’s Coulomb barrier,
+                <strong>Poole–Frenkel Effect</strong> (<em>Phys. Rev.</em> 54, 647): Electric-field lowering of a localized trap’s Coulomb barrier,
                 <code class="formula-chip">ΔΦ_PF = √(q³ E / π ε₀ ε_r)</code>, driving pre-breakdown dielectric leakage.
               </div>
             </div>
             <div class="milestone-row">
               <span class="ms-year">1931–39</span>
               <div>
-                <strong>Excitons &amp; Dislocations</strong> — Bound electron–hole excitations (<strong>Frenkel exciton</strong>, 1931), the <strong>Frenkel–Kontorova</strong> dislocation model (1938), and liquid-drop nuclear fission (1939).
+                <strong>Excitons &amp; Dislocations:</strong> Bound electron-hole excitations (<strong>Frenkel exciton</strong>, 1931), the <strong>Frenkel–Kontorova</strong> dislocation model (1938), and liquid-drop nuclear fission (1939).
               </div>
             </div>
           </div>
 
           <div class="about-engine-box">
-            <div class="about-eyebrow">03 // ENGINE · 2AMLogic/frenkel (MIT)</div>
+            <div class="about-eyebrow">02 // ENGINE · 2AMLogic/frenkel (MIT)</div>
             <p>
               Runs the clean-room Rust <strong>frenkel</strong> engine (<code>#![forbid(unsafe_code)]</code>) client-side in WebAssembly (&lt; 250 KB), built from published device-physics models by <a href="https://2amlogic.com" target="_blank" rel="noopener" class="inline-cyan">2AM Logic</a>.
             </p>
@@ -443,37 +416,14 @@
               <button id="btn-about-play" class="btn btn-primary" type="button">← PLAY</button>
               <button id="btn-about-lab" class="btn btn-cyan" type="button">WEIBULL LAB</button>
               <a href="/manual/" target="_blank" rel="noopener" class="btn btn-ghost">MANUAL</a>
-              <a href="https://github.com/2AMLogic/frenkel" target="_blank" rel="noopener" class="btn btn-ghost">GITHUB</a>
-              <a href="https://2amlogic.com" target="_blank" rel="noopener" class="btn btn-ghost">2AMLOGIC.COM</a>
-            </div>
-          </div>
-
-          <div class="instrument-rack" aria-label="2AM Logic Instruments">
-            <div class="about-eyebrow">04 // MORE INSTRUMENTS</div>
-            <div class="rack-grid">
-              <a href="https://lindhard.org" target="_blank" rel="noopener" class="rack-chip">
-                <code>lindhard.org</code>
-                <span>Ion Transport WASM</span>
-              </a>
-              <a href="https://klayout-tools.org/#gallery" target="_blank" rel="noopener" class="rack-chip">
-                <code>klayout-tools.org</code>
-                <span>Open-PDK IC Layout</span>
-              </a>
-              <a href="https://kicad-tools.org/#demos" target="_blank" rel="noopener" class="rack-chip">
-                <code>kicad-tools.org</code>
-                <span>3D Routed Boards</span>
-              </a>
-              <a href="https://fasterhenry.org" target="_blank" rel="noopener" class="rack-chip">
-                <code>fasterhenry.org</code>
-                <span>3D PEEC Inductance</span>
-              </a>
+              <a href="https://github.com/2AMLogic/frenkel" target="_blank" rel="noreferrer" class="btn btn-ghost">GITHUB</a>
             </div>
           </div>
         </article>
 
         <!-- PHYSICS OF THE GAME COLUMN -->
         <article class="about-card">
-          <div class="about-eyebrow">02 // DEVICE PHYSICS</div>
+          <div class="about-eyebrow">03 // DEVICE PHYSICS</div>
           <h2 class="about-title">Gate Oxide Scaling &amp; Percolation</h2>
 
           <div class="physics-cards">
@@ -483,7 +433,7 @@
                 <strong>Why Pinch the Gap</strong>
               </div>
               <p>
-                <code>1.5 V</code> across a <code>1.5 nm</code> gate oxide produces <strong>10 MV/cm</strong> — over <code>300×</code> air’s breakdown strength. Thinner oxide raises gate capacitance and drive current, right up to the breakdown limit.
+                <code>1.5 V</code> across a <code>1.5 nm</code> gate oxide produces <strong>10 MV/cm</strong>, over <code>300×</code> air’s breakdown strength. Thinner oxide raises gate capacitance and drive current, right up to the breakdown limit.
               </p>
             </div>
 
@@ -527,23 +477,14 @@
     <!-- FOOTER -->
     <footer class="footer">
       <div class="footer-left">
-        <strong>frenkel</strong> · MIT Rust → WASM
-        <button id="btn-footer-about" class="footer-link-btn" type="button">Yakov Frenkel &amp; physics →</button>
+        <span class="mono">frenkel</span> · MIT · 2AM Logic
       </div>
-      <nav class="footer-rack" aria-label="Sibling Instruments">
-        <a href="https://lindhard.org" target="_blank" rel="noopener">lindhard.org</a>
+      <nav class="footer-rack" aria-label="Site Links">
+        <a href="/manual/">Manual</a>
         <span>·</span>
-        <a href="https://klayout-tools.org/#gallery" target="_blank" rel="noopener">klayout-tools.org</a>
+        <a href="https://github.com/2AMLogic/frenkel" target="_blank" rel="noreferrer">GitHub</a>
         <span>·</span>
-        <a href="https://kicad-tools.org/#demos" target="_blank" rel="noopener">kicad-tools.org</a>
-        <span>·</span>
-        <a href="https://fasterhenry.org" target="_blank" rel="noopener">fasterhenry.org</a>
-        <span>·</span>
-        <a href="/manual/" target="_blank" rel="noopener">manual</a>
-        <span>·</span>
-        <a href="https://github.com/2AMLogic/frenkel" target="_blank" rel="noopener">github</a>
-        <span>·</span>
-        <a href="https://2amlogic.com" target="_blank" rel="noopener" class="footer-brand-link">2amlogic.com</a>
+        <a href="https://2amlogic.com" target="_blank" rel="noreferrer" class="footer-brand-link">2amlogic.com</a>
       </nav>
     </footer>
   </div>

@@ -9,7 +9,7 @@ import init, {
 import { FrenkelAudioEngine } from "./audio.js";
 import { preloadScorecardOwl, renderScorecardPng } from "./scorecard.js";
 
-const MONO = '"JetBrains Mono", "SF Mono", "Menlo", "Consolas", monospace';
+const MONO = 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace';
 const MIN_TOX = 1.0;
 const MAX_TOX = 8.0;
 
@@ -70,11 +70,8 @@ const el = {
   panelAbout: document.getElementById("panel-about"),
   btnAboutPlay: document.getElementById("btn-about-play"),
   btnAboutLab: document.getElementById("btn-about-lab"),
-  btnFooterAbout: document.getElementById("btn-footer-about"),
   btnAudio: document.getElementById("btn-audio-toggle"),
   topbarOwl: document.getElementById("topbar-owl"),
-  benchOwl: document.getElementById("bench-owl"),
-  zapOwl: document.getElementById("zap-owl"),
 
   hudScore: document.getElementById("hud-score"),
   hudMult: document.getElementById("hud-mult"),
@@ -178,7 +175,7 @@ function randomSeed() {
 }
 
 function formatResistance(ohm) {
-  if (!Number.isFinite(ohm) || ohm <= 0) return "—";
+  if (!Number.isFinite(ohm) || ohm <= 0) return "--";
   if (ohm >= 1e6) return `${(ohm / 1e6).toFixed(2)} MΩ`;
   if (ohm >= 1e3) return `${(ohm / 1e3).toFixed(2)} kΩ`;
   return `${ohm.toFixed(0)} Ω`;
@@ -295,9 +292,7 @@ function updateLabSliderLabels() {
 function setOwlState(nextState) {
   if (state.owlState === nextState) return;
   state.owlState = nextState;
-  for (const node of [el.topbarOwl, el.benchOwl, el.zapOwl]) {
-    if (node) node.dataset.owlState = nextState;
-  }
+  if (el.topbarOwl) el.topbarOwl.dataset.owlState = nextState;
 }
 
 // ============================================================================
@@ -468,8 +463,8 @@ function populateZapOverlay(snap) {
     }`;
     el.zapRbd.textContent = formatResistance(snap.zap.r_bd_ohm);
   } else {
-    el.zapTspot.textContent = "—";
-    el.zapRbd.textContent = "—";
+    el.zapTspot.textContent = "--";
+    el.zapRbd.textContent = "--";
   }
   el.zapDefects.textContent = `${snap.defect_count} (${snap.breakdown_path.length} HOP)`;
 }
@@ -1656,15 +1651,15 @@ async function copyChallengeLink() {
     const s = state.snap;
     const score = Math.round(s.score).toLocaleString("en-US");
     if (s.broken_down && s.zap) {
-      text = `${score} pts on ${s.formula} (${s.closest_cut_mv_cm.toFixed(1)} MV/cm @ ${s.closest_cut_t_ox_nm.toFixed(2)} nm, ${Math.round(s.zap.t_spot_k)} K breakdown) — seed ${s.seed_hex}: ${url}`;
+      text = `${score} pts on ${s.formula} (${s.closest_cut_mv_cm.toFixed(1)} MV/cm @ ${s.closest_cut_t_ox_nm.toFixed(2)} nm, ${Math.round(s.zap.t_spot_k)} K breakdown) · seed ${s.seed_hex}: ${url}`;
     } else {
-      text = `${score} pts on ${s.formula} (${s.closest_cut_mv_cm.toFixed(1)} MV/cm @ ${s.closest_cut_t_ox_nm.toFixed(2)} nm) — seed ${s.seed_hex}: ${url}`;
+      text = `${score} pts on ${s.formula} (${s.closest_cut_mv_cm.toFixed(1)} MV/cm @ ${s.closest_cut_t_ox_nm.toFixed(2)} nm) · seed ${s.seed_hex}: ${url}`;
     }
   } else if (state.labData) {
     const d = state.labData;
-    text = `frenkel ${d.formula} ${d.t_ox_nm.toFixed(1)} nm (N=${d.samples}, β̂=${d.beta.toFixed(2)}) — seed ${d.seed_hex}: ${url}`;
+    text = `frenkel ${d.formula} ${d.t_ox_nm.toFixed(1)} nm (N=${d.samples}, β̂=${d.beta.toFixed(2)}) · seed ${d.seed_hex}: ${url}`;
   } else {
-    text = `frenkel — ${url}`;
+    text = `frenkel · ${url}`;
   }
 
   try {
@@ -1753,10 +1748,6 @@ function wireUiEvents() {
   el.tabAbout.addEventListener("click", () => setMode("about"));
   el.btnAboutPlay.addEventListener("click", () => setMode("game"));
   el.btnAboutLab.addEventListener("click", () => setMode("lab"));
-  el.btnFooterAbout.addEventListener("click", () => {
-    setMode("about");
-    window.scrollTo({ top: 0, behavior: "instant" });
-  });
 
   el.btnAudio.addEventListener("click", () => {
     const muted = audio.toggleMute();

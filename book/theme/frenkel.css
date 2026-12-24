@@ -1,16 +1,57 @@
-/* frenkel manual: the site palette of site/web/style.css on mdBook's themes.
-   mdBook sets the theme as a class on <html>. Light and rust are the two
-   light themes and take a darker orange for contrast; coal, navy and ayu
-   take the neon orange the site uses on its dark background. */
+/* frenkel manual (/manual/): dark #0b0e13 2AM Logic palette across mdBook themes. */
+
+:root {
+  color-scheme: dark;
+  --night-950: #0b0e13;
+  --night-900: #10141b;
+  --night-800: #161b24;
+  --night-700: #232a36;
+  --fog-400: #8d97a5;
+  --fog-200: #c6cdd6;
+  --neon-orange: #ffa028;
+  --neon-cyan: #3ee0e8;
+}
 
 html.light,
 html.rust,
-html:not(.js) {
-  --links: #a65a00;
-}
-
 html.coal,
 html.navy,
-html.ayu {
-  --links: #ffa028;
+html.ayu,
+html:not(.js) {
+  --bg: var(--night-950);
+  --fg: var(--fog-200);
+  --sidebar-bg: var(--night-900);
+  --sidebar-fg: var(--fog-200);
+  --sidebar-non-existant: var(--fog-400);
+  --sidebar-active: var(--neon-orange);
+  --sidebar-spacer: var(--night-700);
+  --scrollbar: var(--fog-400);
+  --icons: var(--fog-400);
+  --icons-hover: #ffffff;
+  --links: var(--neon-cyan);
+  --inline-code-color: var(--neon-cyan);
+  --theme-popup-bg: var(--night-800);
+  --theme-popup-border: var(--night-700);
+  --theme-hover: var(--night-700);
+  --quote-bg: var(--night-800);
+  --quote-border: var(--neon-orange);
+  --table-border-color: var(--night-700);
+  --table-header-bg: var(--night-800);
+  --table-alternate-bg: var(--night-900);
+  --searchbar-border-color: var(--night-700);
+  --searchbar-bg: var(--night-900);
+  --searchbar-fg: var(--fog-200);
+  --searchbar-shadow-color: var(--night-700);
+  --searchresults-header-fg: var(--fog-400);
+  --searchresults-border-color: var(--night-700);
+  --searchresults-li-bg: var(--night-800);
+  --search-mark-bg: var(--night-700);
+}
+
+html {
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+code, pre, .hljs {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 }

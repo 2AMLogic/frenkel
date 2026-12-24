@@ -18,5 +18,7 @@ command = "python3 resolve-links.py"
 
 [output.html]
 additional-css = ["theme/frenkel.css"]
+default-theme = "coal"
+preferred-dark-theme = "coal"
 git-repository-url = "https://github.com/2AMLogic/frenkel"
 site-url = "/manual/"
