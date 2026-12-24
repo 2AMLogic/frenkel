@@ -124,7 +124,7 @@ Reasons, each of which stands without the others:
 3. The dependency cost of `geode-fem` (gap 4: 242 crates, 3 min cold build, one
    MPL-2.0 crate) is a condition on taking it for M3. M7 should not make it
    a condition on the growth loop too. (Measured at the first pin. Gap 4 is
-   closed at the pin of #816: 120 crates on the normal edges and no MPL-2.0
+   closed at the pin of #816: 101 crates on the normal edges and no MPL-2.0
    crate, so the cost is smaller and no longer a licence condition.)
 
 Rejected: reusing `geode-fem` for the per-step solve. It would work on a

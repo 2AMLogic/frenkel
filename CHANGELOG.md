@@ -320,8 +320,8 @@ All notable changes to this project are recorded here. The format follows
   and `tiny-keccak` licence exceptions and the `bincode` and `paste`
   advisory ignores, and states `unmaintained = "workspace"` (cargo-deny
   0.22's default): the one unmaintained advisory left, for `paste` through
-  `faier`, fails only for a crate of this workspace. No result changes: the
-  field maps are bit-identical to the old pin's, and no reference number,
+  `faier`, would fail only if a workspace member depended on
+  it directly. No result changes: the field maps are bit-identical to the old pin's, and no reference number,
   tolerance or source changes. `geode-core`'s steady heat solve
   (`assembly::thermal::solve_thermal`) is now compiled but not used; the
   lattice heat solve stays (`docs/design/m5-thermal.md`, section 3).

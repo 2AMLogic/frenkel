@@ -237,8 +237,10 @@ default zero). No upstream change was needed. Checked by reading
   describes the same elimination as a Schur complement.
 - `ElectrostaticSystem::solve_with_pinned` is private, so the floating
   potentials are applied in one more forward solve with every conductor
-  pinned: `N + 1` solves in all. (The pin of #816 adds a public
-  `ElectrostaticFactor` with `solve_voltages`; the map does not use it yet.)
+  pinned: `N + 1` solves in all. (At the pin of #816, `extract_capacitance`
+  factorizes once and reuses that `ElectrostaticFactor` for its `N` solves;
+  the final forward solve assembles and factorizes again, so the path has two
+  sparse LU factorizations.)
 - `k_full` (the unconstrained stiffness) is public, so each conductor's net
   charge is read back from the final solve as `sum over its nodes of
   (K phi)`. A floating conductor's read-back charge must equal its requested
@@ -333,19 +335,21 @@ no breaking change to `assembly::electrostatic` or `mesh::TetMesh` since
 v0.9.0.
 
 **The graph.** `Cargo.lock` goes from 823 to 204 packages.
-`cargo tree --workspace --all-features --target all --locked` goes from 383
-to 230 packages, with no `burn*`, `bunsen*`, `colored` or `bincode`; the
-normal-edge tree of `crates/frenkel` (`cargo tree -e normal`) from 263 to 120
-crates. Every retained package keeps its version and checksum. No build time
-was measured, on a shared host.
+`cargo tree --workspace --all-features --target all --locked` goes from 312
+to 189 distinct packages (name and version pairs), with no `burn*`, `bunsen*`,
+`colored` or `bincode`; the normal-edge tree of `crates/frenkel` on the host
+target (`cargo tree -p frenkel -e normal`) from 219 to 101.
+Every retained package keeps its version and checksum. No build time was
+measured, on a shared host.
 
 **Policy.** Decision (a) has expired: the `colored` exception is gone from
 `deny.toml`, with the `foldhash` (Zlib) and `tiny-keccak` (CC0-1.0) ones,
 whose crates also left the graph, and with the two advisory ignores. One
 such advisory stays in the graph, RUSTSEC-2024-0436: `paste` is unmaintained,
 a compile-time macro helper reached as `geode-core -> faier -> gemm`. It
-needs no ignore, because cargo-deny 0.22 fails an unmaintained advisory only
-for a crate of this workspace, and `deny.toml` now states that setting.
+needs no ignore, because under `unmaintained = "workspace"` cargo-deny 0.22
+fails such an advisory only for a direct dependency of a workspace member, and
+`paste` is only reached transitively. `deny.toml` now states that setting.
 `cargo deny check licenses sources advisories` passes with cargo-deny 0.22.3.
 Run on the old manifest and lockfile with the new `deny.toml`, it fails on
 the `colored` licence (MPL-2.0, "rejected: license is not explicitly
@@ -367,12 +371,15 @@ currents, crossed-strip film fields and ratios, the first-defect cells of the
 edge and crossed-strip runs). No committed reference number changes, the
 staircase-cylinder errors above and the edge localisation of #210 included.
 
-**What the new pin offers that is not used yet.** `ElectrostaticSystem::factor`
+**What the new pin offers for factorization reuse.** `ElectrostaticSystem::factor`
 returns a public `ElectrostaticFactor`, whose `solve_voltages` and
 `solve_charge_voltages` reuse one LU across changed pinned values and a
 changed `rho`. That closes gap 3 for the trapped-charge loop of
-`docs/design/m9-trapped-charge.md`. `multi_electrode_map` still runs its
-`N + 1` solves as before; a factor reused across them is a separate change.
+`docs/design/m9-trapped-charge.md`. In `multi_electrode_map`, the
+floating-conductor path already reuses one factor for the `N` solves inside
+upstream's `extract_capacitance`; the final forward solve factorizes again
+(`N + 1` solves, two LU factorizations). Sharing the factor with that final
+solve is a possible separate change.
 
 ## Gap list
 
@@ -386,7 +393,7 @@ sit behind upstream's `tensor` feature, which frenkel does not compile.
 |---|---|---|---|---|
 | 1 | No public 2-D (`TriMesh`) Poisson solve with `rho` and field recovery | [#1362](https://github.com/rjwalters/geode-fem/issues/1362) | Closed (#1370: `assembly::electrostatic_2d`), behind `tensor`. The slab workaround stands. | Cheap cross-section field maps. Workaround without new solver code: a thin 3-D slab, at about 6x the elements |
 | 2 | No sampling of the per-tet field onto cells or points | [#1363](https://github.com/rjwalters/geode-fem/issues/1363) | Closed (#1368: `postproc::sample`, `sample_cell_average` and `sample_points`), behind `tensor`. Decision (c) stands. | Per-cell field for the rate law (cell averages) |
-| 3 | The LU factorization is not reusable across solves with changed `rho` or voltages | [#1364](https://github.com/rjwalters/geode-fem/issues/1364) | **Resolved** (#1374: `ElectrostaticSystem::factor` returns a public `ElectrostaticFactor`). Compiled here, not used yet. | The optional trapped-charge self-consistent loop |
+| 3 | The LU factorization is not reusable across solves with changed `rho` or voltages | [#1364](https://github.com/rjwalters/geode-fem/issues/1364) | **Resolved** (#1374: `ElectrostaticSystem::factor` returns a public `ElectrostaticFactor`). Used only inside upstream's `extract_capacitance` ("Pin moved"); frenkel does not call it directly. | The optional trapped-charge self-consistent loop |
 | 4 | Electrostatics requires the Burn/Bunsen stack: 3 min cold build, 242 crates, one MPL-2.0 crate | [#1365](https://github.com/rjwalters/geode-fem/issues/1365) | **Resolved** (#1376: `burn` and `bunsen` optional behind `tensor`). With `default-features = false` none of them is in the graph. | The license and build-cost policy in `CONTRIBUTING.md` |
 | 5 | Not published; no stated stability of the electrostatic API | [#1366](https://github.com/rjwalters/geode-fem/issues/1366) | Closed (#1367): its README states the SemVer intent and the tag-pin rule. Still not on crates.io. | A stable pin |
 

@@ -32,11 +32,12 @@ exceptions = [
 #
 # `unmaintained = "workspace"` is cargo-deny 0.22's default, written here so
 # that a change of the default is a visible decision: an unmaintained advisory
-# fails the job for a crate of this workspace only. One such advisory is in
-# the graph, RUSTSEC-2024-0436 for `paste` 1.0.15, a compile-time macro helper
-# reached as `geode-core -> faier -> gemm`; it needs no exception under this
-# policy. The two ignores that stood until the pin moved (added 2026-11-07)
-# were for the Burn stack of the previous pin: `bincode` (RUSTSEC-2025-0141),
+# fails the job only for a direct dependency of a workspace member (a
+# transitive one passes). One such advisory is in the graph, RUSTSEC-2024-0436
+# for `paste` 1.0.15, a compile-time macro helper reached only transitively,
+# as `geode-core -> faier -> gemm`; it needs no exception under this policy,
+# and would fail the job if a member depended on `paste` itself. The two
+# ignores that stood until the pin moved (added 2026-11-07) were for the Burn stack of the previous pin: `bincode` (RUSTSEC-2025-0141),
 # which left the graph with Burn, and this `paste`.
 [advisories]
 unmaintained = "workspace"
