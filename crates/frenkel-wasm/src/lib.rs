@@ -26,28 +26,6 @@ pub fn dielectric_catalog() -> String {
     dielectrics::catalog_json()
 }
 
-/// Samples a deterministic voltage waveform array (`Float64Array` in JS) without allocating a session.
-#[wasm_bindgen]
-#[must_use]
-pub fn preview_waveform(
-    seed: u32,
-    start_level: usize,
-    lock_level: bool,
-    t_start_s: f64,
-    horizon_s: f64,
-    count: usize,
-) -> Vec<f64> {
-    let n = count.max(2);
-    let h = horizon_s.max(0.1);
-    (0..n)
-        .map(|i| {
-            #[allow(clippy::cast_precision_loss)]
-            let dt = h * (i as f64) / ((n - 1) as f64);
-            game::waveform_voltage(u64::from(seed), start_level, lock_level, t_start_s + dt)
-        })
-        .collect()
-}
-
 /// Runs a batch Monte Carlo 3-D Percolation or 3-D Laplace DBM + Weibull MLE simulation (`MODE 02`).
 ///
 /// # Errors
