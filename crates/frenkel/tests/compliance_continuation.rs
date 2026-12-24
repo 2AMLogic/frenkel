@@ -10,19 +10,18 @@
 //! not a reproduction of data.
 
 mod common;
+#[path = "common/compliance.rs"]
+mod compliance;
 
 use common::p;
+use compliance::{cold, heating, law, limits, source, G0, V0};
 use frenkel::compliance::{
     continue_discharge_spot_with, continue_discharge_with, discharge, discharge_spot_with,
     stop_index, ContinuationError, CoupledDischarge, CoupledError, CoupledState, StopCriterion,
     MODEL_PREDICTION,
 };
 use frenkel::conduction::post_breakdown::{BarrierTable, PathBarrierSpot};
-use frenkel::constants::ELEMENTARY_CHARGE;
-use frenkel::growth::{
-    classify, GrowthError, GrowthLaw, Regime, RegimeCriteria, SpotHeating, Trajectory,
-    ValidityLimits,
-};
+use frenkel::growth::{classify, GrowthError, Regime, RegimeCriteria, SpotHeating, Trajectory};
 use frenkel::numerics::stencil::{Grid, Settings};
 use frenkel::parameter::{unit, Parameter, Source};
 use frenkel::stress::capacitive::{CapacitiveSource, Recharge, CAPACITANCE_UNIT, INDUCTANCE_UNIT};
@@ -30,13 +29,6 @@ use frenkel::testing::{assert_f64_bits_identical_across_threads, rel_err_ref};
 use frenkel::thermal::damage::{isotherm, Radius};
 use frenkel::thermal::field::{diffusion_time, Cell, HeatField, Material};
 use frenkel::thermal::ThermalError;
-
-const Q: f64 = ELEMENTARY_CHARGE.value();
-const KB: f64 = 1.380_649e-23;
-const T_OX: f64 = 2e-9;
-const V0: f64 = 2.0;
-const G0: f64 = 1e-6;
-const R_TH: f64 = 2e8;
 
 /// The generic example: `C = 10 uF` behind `R = 100 ohm` at `2 V` into an
 /// already-conducting spot, steps of `3e-4 s` (the storage-capacitance case
@@ -46,41 +38,9 @@ const R: f64 = 1e2;
 const DT: f64 = 3e-4;
 const STEPS: usize = 1500;
 
-fn source(c: f64, r: f64, l: f64) -> CapacitiveSource {
-    CapacitiveSource::new(
-        p(c, CAPACITANCE_UNIT),
-        p(V0, unit::VOLTAGE),
-        p(r, unit::RESISTANCE),
-        p(l, INDUCTANCE_UNIT),
-        None,
-    )
-    .unwrap()
-}
-
-/// Growth inputs as in `tests/compliance.rs` (`E_a` 0.5 eV, `D(1000 K)` =
-/// 1e-17 m^2/s, `f1` = 1, `f2` = 0.5); test inputs only.
-fn law() -> GrowthLaw {
-    let e_a = 0.5 * Q;
-    let d0 = 1e-17 * (e_a / (KB * 1000.0)).exp();
-    GrowthLaw::new(p(d0, "m^2/s"), p(e_a, "J"), p(1.0, "1"), T_OX).unwrap()
-}
-
-fn heating() -> SpotHeating {
-    SpotHeating::new(300.0, R_TH, p(0.5, "1")).unwrap()
-}
-
-/// A heating so weak that temperature plays no part (fixed-spot checks).
-fn cold() -> SpotHeating {
-    SpotHeating::new(300.0, 1e-3, p(0.5, "1")).unwrap()
-}
-
 /// The weaker heating of the inductive cases (`tests/compliance_capacitive.rs`).
 fn weak() -> SpotHeating {
     SpotHeating::new(300.0, 2e5, p(0.5, "1")).unwrap()
-}
-
-fn limits() -> ValidityLimits {
-    ValidityLimits::new(1500.0, 1e-3, 1e-9).unwrap()
 }
 
 fn start(g: f64) -> CoupledState {

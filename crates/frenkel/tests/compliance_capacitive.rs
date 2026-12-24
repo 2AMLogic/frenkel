@@ -7,53 +7,19 @@
 //! (`frenkel::compliance::MODEL_PREDICTION`), not a reproduction of data.
 
 mod common;
+#[path = "common/compliance.rs"]
+mod compliance;
 
 use common::p;
+use compliance::{cold, heating, law, limits, source, G0, V0};
 use frenkel::compliance::{
     discharge, discharge_with, governing_limit, CoupledDischarge, CoupledError, GoverningLimit,
     StopCriterion, MODEL_PREDICTION,
 };
-use frenkel::constants::ELEMENTARY_CHARGE;
-use frenkel::growth::{
-    GrowthError, GrowthLaw, OhmicDivider, Regime, RegimeCriteria, SpotHeating, ValidityLimits,
-};
+use frenkel::growth::{GrowthError, OhmicDivider, Regime, RegimeCriteria, SpotHeating};
 use frenkel::parameter::unit;
 use frenkel::stress::capacitive::{CapacitiveSource, Load, CAPACITANCE_UNIT, INDUCTANCE_UNIT};
 use frenkel::testing::{assert_f64_bits_identical_across_threads, rel_err_ref};
-
-const Q: f64 = ELEMENTARY_CHARGE.value();
-const KB: f64 = 1.380_649e-23;
-const T_OX: f64 = 2e-9;
-const V0: f64 = 2.0;
-const G0: f64 = 1e-6;
-const R_TH: f64 = 2e8;
-
-fn source(c: f64, r: f64, l: f64) -> CapacitiveSource {
-    CapacitiveSource::new(
-        p(c, CAPACITANCE_UNIT),
-        p(V0, unit::VOLTAGE),
-        p(r, unit::RESISTANCE),
-        p(l, INDUCTANCE_UNIT),
-        None,
-    )
-    .unwrap()
-}
-
-/// Growth inputs as in `tests/compliance.rs` (`E_a` 0.5 eV, `D(1000 K)` =
-/// 1e-17 m^2/s, `f1` = 1, `f2` = 0.5); test inputs only.
-fn law() -> GrowthLaw {
-    let e_a = 0.5 * Q;
-    let d0 = 1e-17 * (e_a / (KB * 1000.0)).exp();
-    GrowthLaw::new(p(d0, "m^2/s"), p(e_a, "J"), p(1.0, "1"), T_OX).unwrap()
-}
-
-fn heating() -> SpotHeating {
-    SpotHeating::new(300.0, R_TH, p(0.5, "1")).unwrap()
-}
-
-fn limits() -> ValidityLimits {
-    ValidityLimits::new(1500.0, 1e-3, 1e-9).unwrap()
-}
 
 fn run(c: f64, r: f64, l: f64, dt: f64, steps: usize) -> CoupledDischarge {
     discharge(
@@ -66,11 +32,6 @@ fn run(c: f64, r: f64, l: f64, dt: f64, steps: usize) -> CoupledDischarge {
         &limits(),
     )
     .unwrap()
-}
-
-/// A heating so weak that temperature plays no part (for the fixed-spot checks).
-fn cold() -> SpotHeating {
-    SpotHeating::new(300.0, 1e-3, p(0.5, "1")).unwrap()
 }
 
 /// A spot held at fixed resistance: the growth rate is zero.

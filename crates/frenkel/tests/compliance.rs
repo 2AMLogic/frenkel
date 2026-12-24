@@ -7,24 +7,21 @@
 //! (`Source::Assumed`), not material data (`docs/data-provenance.md`).
 
 mod common;
+#[path = "common/compliance.rs"]
+mod compliance;
 
 use common::{lattice, p, rel};
+use compliance::{law, limits, G0, Q, T_OX};
 use frenkel::compliance::{final_spot, stop_index, FinalSpot, StackCircuit, StopCriterion};
 use frenkel::conduction::qpc::{BranchThreshold, QuantumPointContact, SpotBranch};
 use frenkel::conduction::stack::{Drive, SeriesCircuit, SpotModel, StackError, StackIv};
 use frenkel::conduction::{Conduction, ConductionLayer, DirectTunnelling, DtQuadrature};
-use frenkel::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE};
+use frenkel::constants::ELECTRON_MASS;
 use frenkel::fields::Layer;
-use frenkel::growth::{
-    GrowthError, GrowthLaw, OhmicDivider, Sample, SpotHeating, Trajectory, ValidityLimits,
-};
+use frenkel::growth::{GrowthError, OhmicDivider, Sample, SpotHeating, Trajectory};
 use frenkel::lattice::Lattice;
 use frenkel::parameter::Source;
 use frenkel::testing::assert_f64_bits_identical_across_threads;
-
-const Q: f64 = ELEMENTARY_CHARGE.value();
-const KB: f64 = 1.380_649e-23;
-const T_OX: f64 = 2e-9;
 
 fn layers() -> Vec<ConductionLayer> {
     vec![ConductionLayer::from_ev(
@@ -63,20 +60,8 @@ fn path(l: &Lattice) -> Vec<u32> {
     vec![l.index(0, 0, 0).unwrap(), l.index(0, 0, 1).unwrap()]
 }
 
-/// Growth inputs inside the ranges of Palumbo et al. 2014 (`E_a` 0.5 eV,
-/// `D(1000 K)` = 1e-17 m^2/s, `f1` = 1, `f2` = 0.5); test inputs only.
-fn law() -> GrowthLaw {
-    let e_a = 0.5 * Q;
-    let d0 = 1e-17 * (e_a / (KB * 1000.0)).exp();
-    GrowthLaw::new(p(d0, "m^2/s"), p(e_a, "J"), p(1.0, "1"), T_OX).unwrap()
-}
-
 fn heating(r_th: f64) -> SpotHeating {
     SpotHeating::new(300.0, r_th, p(0.5, "1")).unwrap()
-}
-
-fn limits() -> ValidityLimits {
-    ValidityLimits::new(1500.0, 1e-3, 1e-9).unwrap()
 }
 
 /// `t_obs` = 1 s, `eps` = 5e-2: stopped once `alpha < 0.05 / s`.
@@ -84,7 +69,6 @@ fn stop() -> StopCriterion {
     StopCriterion::new(1.0, 5e-2).unwrap()
 }
 
-const G0: f64 = 1e-6;
 const DT: f64 = 5e-4;
 const STEPS: usize = 20_000;
 
