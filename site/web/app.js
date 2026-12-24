@@ -500,34 +500,53 @@ function drawGameCanvas(nowMs) {
     return;
   }
 
-  const splitX = Math.round(W * 0.39);
-  const padTop = 34;
-  const padBot = 34;
-  const plotH = H - padTop - padBot;
-  const midY = padTop + plotH * 0.5;
+  const isNarrow = W < 580;
+  const splitX = isNarrow ? 0 : Math.round(W * 0.39);
+  const splitY = isNarrow ? Math.round(H * 0.43) : 0;
 
-  // Subtle oscilloscope graticule across entire instrument
+  // Waveform plot bounds (right 61% on desktop; bottom 57% above docked prompt on mobile portrait)
+  const hwLeft = isNarrow ? 14 : splitX;
+  const hwRight = W - (isNarrow ? 14 : 16);
+  const hwW = Math.max(80, hwRight - hwLeft);
+  const hwTop = isNarrow ? splitY + 24 : 34;
+  const hwBot = isNarrow ? H - 52 : H - 34;
+  const hwPlotH = Math.max(80, hwBot - hwTop);
+
+  // Subtle oscilloscope graticule
   ctx.strokeStyle = "rgba(35, 42, 54, 0.55)";
   ctx.lineWidth = 1;
-  const gridStepY = plotH / 6;
-  for (let i = 0; i <= 6; i += 1) {
-    const gy = padTop + i * gridStepY;
+  if (isNarrow) {
+    const gridStepY = hwPlotH / 4;
+    for (let i = 0; i <= 4; i += 1) {
+      const gy = hwTop + i * gridStepY;
+      ctx.beginPath();
+      ctx.moveTo(12, gy);
+      ctx.lineTo(W - 12, gy);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = "#232a36";
+    ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(12, gy);
-    ctx.lineTo(W - 12, gy);
+    ctx.moveTo(10, splitY);
+    ctx.lineTo(W - 10, splitY);
     ctx.stroke();
+  } else {
+    const gridStepY = hwPlotH / 6;
+    for (let i = 0; i <= 6; i += 1) {
+      const gy = hwTop + i * gridStepY;
+      ctx.beginPath();
+      ctx.moveTo(12, gy);
+      ctx.lineTo(W - 12, gy);
+      ctx.stroke();
+    }
   }
 
   // --------------------------------------------------------------------------
-  // RIGHT 61%: RIGHT-TO-LEFT SCROLLING "GUITAR HERO" VOLTAGE HIGHWAY V(t)
+  // RIGHT 61% (DESKTOP) / BOTTOM 57% (MOBILE): SCROLLING VOLTAGE HIGHWAY V(t)
   // --------------------------------------------------------------------------
-  const hwLeft = splitX;
-  const hwRight = W - 16;
-  const hwW = Math.max(80, hwRight - hwLeft);
-
   // Voltage axis maximum adapts slightly for low-voltage high-k Stage 4 vs Stages 1-3
   const vMaxAxis = snap.level_index === 3 ? 4.8 : 6.8;
-  const vToY = (v) => padTop + plotH * (1 - clamp(v / vMaxAxis, 0, 1.04));
+  const vToY = (v) => hwTop + hwPlotH * (1 - clamp(v / vMaxAxis, 0, 1.04));
 
   // Vertical scrolling time graticules (0.5 s divisions across 3.5 s lookahead)
   const horizonS = 3.5;
@@ -538,23 +557,26 @@ function drawGameCanvas(nowMs) {
     if (tTick < 0.05) continue;
     const x = hwLeft + (tTick / horizonS) * hwW;
     ctx.strokeStyle = "rgba(35, 42, 54, 0.65)";
+    ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(x, padTop);
-    ctx.lineTo(x, H - padBot);
+    ctx.moveTo(x, hwTop);
+    ctx.lineTo(x, hwBot);
     ctx.stroke();
   }
 
   // Fixed horizon labels
   for (const sec of [0.5, 1.5, 2.5, 3.5]) {
     const x = hwLeft + (sec / horizonS) * hwW;
-    ctx.fillText(`+${sec.toFixed(1)}s`, x - 14, H - 12);
+    const lx = clamp(x - 14, hwLeft, hwRight - 28);
+    ctx.fillText(`+${sec.toFixed(1)}s`, lx, isNarrow ? hwBot + 13 : H - 12);
   }
   // Voltage axis ticks on right margin
   ctx.textAlign = "right";
-  for (let vTick = 1; vTick <= Math.floor(vMaxAxis); vTick += 1) {
+  const vStep = isNarrow ? 2 : 1;
+  for (let vTick = vStep; vTick <= Math.floor(vMaxAxis); vTick += vStep) {
     const y = vToY(vTick);
     ctx.fillStyle = "rgba(141, 151, 165, 0.7)";
-    ctx.fillText(`${vTick}V`, hwRight - 4, y - 4);
+    ctx.fillText(`${vTick}V`, hwRight - 4, y - 3);
   }
   ctx.textAlign = "left";
 
@@ -612,12 +634,12 @@ function drawGameCanvas(nowMs) {
   ctx.fillStyle = "#ff4d4d";
   ctx.fillText(
     `▲ ZAP CEILING ${vCritNow.toFixed(2)}V @ ${snap.t_ox_nm.toFixed(2)}nm`,
-    hwLeft + 10,
-    Math.max(padTop + 12, yCrit - 5)
+    hwLeft + (isNarrow ? 6 : 10),
+    Math.max(hwTop + 11, yCrit - 5)
   );
-  if (yClose - yCrit > 18) {
+  if (yClose - yCrit > 16) {
     ctx.fillStyle = "#ffa028";
-    ctx.fillText("12× EDGE", hwLeft + 10, Math.min(H - padBot - 6, yClose - 4));
+    ctx.fillText("12× EDGE", hwLeft + (isNarrow ? 6 : 10), Math.min(hwBot - 5, yClose - 4));
   }
 
   // Stage transition gate markers scrolling down the highway
@@ -631,16 +653,16 @@ function drawGameCanvas(nowMs) {
       ctx.lineWidth = 2;
       ctx.setLineDash([6, 4]);
       ctx.beginPath();
-      ctx.moveTo(gx, padTop);
-      ctx.lineTo(gx, H - padBot);
+      ctx.moveTo(gx, hwTop);
+      ctx.lineTo(gx, hwBot);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.fillStyle = "#0b0e13";
-      ctx.fillRect(gx + 5, padTop + 8, 136, 20);
-      ctx.strokeRect(gx + 5, padTop + 8, 136, 20);
+      ctx.fillRect(gx + 5, hwTop + 6, 132, 19);
+      ctx.strokeRect(gx + 5, hwTop + 6, 132, 19);
       ctx.font = `700 10px ${MONO}`;
       ctx.fillStyle = "#3ee0e8";
-      ctx.fillText(stageNames[lvls[i]] || "NEXT STAGE", gx + 10, padTop + 22);
+      ctx.fillText(stageNames[lvls[i]] || "NEXT STAGE", gx + 9, hwTop + 19);
       ctx.restore();
     }
   }
@@ -681,7 +703,7 @@ function drawGameCanvas(nowMs) {
       else ctx.lineTo(x, y);
     }
     ctx.strokeStyle = "rgba(255, 160, 40, 0.28)";
-    ctx.lineWidth = 8;
+    ctx.lineWidth = isNarrow ? 6 : 8;
     ctx.lineJoin = "round";
     ctx.stroke();
 
@@ -689,60 +711,76 @@ function drawGameCanvas(nowMs) {
     ctx.strokeStyle = "#ffa028";
     ctx.shadowColor = "rgba(255, 160, 40, 0.85)";
     ctx.shadowBlur = 12;
-    ctx.lineWidth = 2.6;
+    ctx.lineWidth = isNarrow ? 2.2 : 2.6;
     ctx.stroke();
     ctx.restore();
   }
 
-  // Vertical Gate Arrival Junction Line at splitX
+  // Vertical Gate Arrival Junction Line at hwLeft
   const vNowY = vToY(snap.voltage_v);
   ctx.strokeStyle = "#232a36";
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(hwLeft, padTop - 10);
-  ctx.lineTo(hwLeft, H - padBot + 10);
+  ctx.moveTo(hwLeft, hwTop - (isNarrow ? 3 : 10));
+  ctx.lineTo(hwLeft, hwBot + (isNarrow ? 3 : 10));
   ctx.stroke();
 
-  // Header titles for left vs right panes
+  // Header titles for capacitor vs voltage highway panes
   ctx.font = `700 10px ${MONO}`;
   ctx.fillStyle = "#8d97a5";
-  ctx.fillText("GATE CAPACITOR // PINCH OR DRAG", 16, 20);
-  ctx.fillText("GATE VOLTAGE V(t) // 3.5s", hwLeft + 10, 20);
+  if (isNarrow) {
+    ctx.fillText("GATE CAPACITOR // PINCH OR DRAG", 12, 17);
+    ctx.fillText("GATE VOLTAGE V(t) // 3.5s", 12, splitY + 15);
+  } else {
+    ctx.fillText("GATE CAPACITOR // PINCH OR DRAG", 16, 20);
+    ctx.fillText("GATE VOLTAGE V(t) // 3.5s", hwLeft + 10, 20);
+  }
 
   // --------------------------------------------------------------------------
-  // LEFT 39%: INTERACTIVE PINCHED CAPACITOR + 2.5D VOXEL PERCOLATION SLAB
+  // LEFT 39% (DESKTOP) / TOP 43% (MOBILE): INTERACTIVE PINCHED CAPACITOR
   // --------------------------------------------------------------------------
-  // Map t_ox (1.0 .. 8.0 nm) to physical gap pixels (34 .. 210 px)
-  const minGapPx = 34;
-  const maxGapPx = Math.min(216, plotH * 0.62);
+  const plateThickness = isNarrow ? 21 : 26;
+  const capAreaTop = isNarrow ? 26 : 34;
+  const capAreaBot = isNarrow ? splitY - 22 : H - 34;
+  const capAreaH = Math.max(76, capAreaBot - capAreaTop);
+  const midY = capAreaTop + capAreaH * 0.5;
+
+  // Map t_ox (1.0 .. 8.0 nm) to physical gap pixels
+  const minGapPx = isNarrow ? 24 : 34;
+  const maxGapPx = isNarrow
+    ? Math.max(42, capAreaH - 2 * plateThickness - 4)
+    : Math.min(216, capAreaH * 0.62);
   const gapFrac = (snap.t_ox_nm - MIN_TOX) / (MAX_TOX - MIN_TOX);
   const gapPx = minGapPx + gapFrac * (maxGapPx - minGapPx);
 
   const topPlateBottomY = midY - gapPx * 0.5;
   const botPlateTopY = midY + gapPx * 0.5;
-  const plateThickness = 26;
 
-  const capLeft = 58;
-  const capRight = splitX - 28;
+  const capLeft = isNarrow ? 54 : 58;
+  const capRight = isNarrow ? W - 14 : splitX - 28;
   const capW = Math.max(110, capRight - capLeft);
 
-  // Live glowing bus wire feeding V(t) from highway junction into the Top Gate Electrode!
+  // Live glowing bus wire / arrival node feeding V(t) into the Top Gate Electrode
   ctx.save();
-  ctx.strokeStyle = snap.broken_down ? "#ff4d4d" : "#ffa028";
-  ctx.shadowColor = snap.broken_down ? "rgba(255,77,77,0.8)" : "rgba(255,160,40,0.8)";
-  ctx.shadowBlur = 10;
-  ctx.lineWidth = 2.2;
-  ctx.beginPath();
-  ctx.moveTo(hwLeft, vNowY);
-  ctx.lineTo(capRight + 12, vNowY);
-  ctx.lineTo(capRight + 12, topPlateBottomY - plateThickness * 0.5);
-  ctx.lineTo(capRight, topPlateBottomY - plateThickness * 0.5);
-  ctx.stroke();
+  if (!isNarrow) {
+    ctx.strokeStyle = snap.broken_down ? "#ff4d4d" : "#ffa028";
+    ctx.shadowColor = snap.broken_down ? "rgba(255,77,77,0.8)" : "rgba(255,160,40,0.8)";
+    ctx.shadowBlur = 10;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(hwLeft, vNowY);
+    ctx.lineTo(capRight + 12, vNowY);
+    ctx.lineTo(capRight + 12, topPlateBottomY - plateThickness * 0.5);
+    ctx.lineTo(capRight, topPlateBottomY - plateThickness * 0.5);
+    ctx.stroke();
+  }
 
   // Glowing junction node at x = hwLeft
   ctx.fillStyle = "#ffffff";
+  ctx.shadowColor = snap.broken_down ? "rgba(255,77,77,0.9)" : "rgba(255,160,40,0.9)";
+  ctx.shadowBlur = 8;
   ctx.beginPath();
-  ctx.arc(hwLeft, vNowY, 4.5, 0, Math.PI * 2);
+  ctx.arc(hwLeft, vNowY, isNarrow ? 4.0 : 4.5, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
@@ -980,7 +1018,7 @@ function drawGameCanvas(nowMs) {
     const label = isTop
       ? `GATE +${snap.voltage_v.toFixed(2)} V`
       : `Si CHANNEL (0 V) · ${snap.formula}`;
-    ctx.fillText(label, capLeft + 10, yTop + 17);
+    ctx.fillText(label, capLeft + 10, yTop + (isNarrow ? 14 : 17));
     ctx.restore();
   };
 
@@ -988,7 +1026,7 @@ function drawGameCanvas(nowMs) {
   drawPlate(botPlateTopY, false);
 
   // Left Caliper Dimension Readout (t_ox nm)
-  const calX = 28;
+  const calX = isNarrow ? 26 : 28;
   ctx.save();
   ctx.strokeStyle = "#3ee0e8";
   ctx.lineWidth = 1.3;
@@ -1002,19 +1040,23 @@ function drawGameCanvas(nowMs) {
   ctx.stroke();
 
   ctx.fillStyle = "#0b0e13";
-  ctx.fillRect(4, midY - 11, 50, 22);
-  ctx.font = `700 11px ${MONO}`;
+  ctx.fillRect(4, midY - 10, 46, 20);
+  ctx.font = `700 ${isNarrow ? 10 : 11}px ${MONO}`;
   ctx.fillStyle = "#3ee0e8";
   ctx.fillText(`${snap.t_ox_nm.toFixed(1)}nm`, 6, midY + 4);
   ctx.restore();
 
   // Cluster percolation bridge warning meter under bottom plate
-  const meterY = Math.min(H - 20, botPlateTopY + plateThickness + 18);
-  ctx.font = `600 10px ${MONO}`;
+  const meterY = isNarrow
+    ? Math.min(splitY - 6, botPlateTopY + plateThickness + 13)
+    : Math.min(H - 20, botPlateTopY + plateThickness + 18);
+  ctx.font = `600 ${isNarrow ? 9.5 : 10}px ${MONO}`;
   ctx.fillStyle = "#8d97a5";
   const bridgePct = Math.round(snap.cluster_bridge_ratio * 100);
   ctx.fillText(
-    `CLUSTER SPAN: ${bridgePct}% (${snap.active_nz} HOP LAYERS · ${snap.defect_count} TRAPS)`,
+    isNarrow
+      ? `SPAN: ${bridgePct}% (${snap.active_nz} LAYERS · ${snap.defect_count} TRAPS)`
+      : `CLUSTER SPAN: ${bridgePct}% (${snap.active_nz} HOP LAYERS · ${snap.defect_count} TRAPS)`,
     capLeft,
     meterY
   );
@@ -1061,8 +1103,15 @@ function installGameInputHandlers() {
         dragStartTox = state.targetToxNm;
         const relX = t.clientX - rect.left;
         const relY = t.clientY - rect.top;
-        // On left capacitor half: grabbing bottom plate and pulling DOWN widens; top plate or right highway pulling UP widens
-        dragInvert = relX < rect.width * 0.39 && relY > rect.height * 0.54 ? 1 : -1;
+        // Bottom plate pulling DOWN widens; top plate or voltage highway pulling UP widens
+        dragInvert =
+          rect.width < 580
+            ? relY > rect.height * 0.22 && relY < rect.height * 0.43
+              ? 1
+              : -1
+            : relX < rect.width * 0.39 && relY > rect.height * 0.54
+            ? 1
+            : -1;
         startLiveRunIfArmed();
       }
     },
@@ -1113,7 +1162,14 @@ function installGameInputHandlers() {
     dragStartTox = state.targetToxNm;
     const relX = e.clientX - rect.left;
     const relY = e.clientY - rect.top;
-    dragInvert = relX < rect.width * 0.39 && relY > rect.height * 0.54 ? 1 : -1;
+    dragInvert =
+      rect.width < 580
+        ? relY > rect.height * 0.22 && relY < rect.height * 0.43
+          ? 1
+          : -1
+        : relX < rect.width * 0.39 && relY > rect.height * 0.54
+        ? 1
+        : -1;
     startLiveRunIfArmed();
   });
 

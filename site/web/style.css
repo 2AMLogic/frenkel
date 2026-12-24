@@ -221,6 +221,7 @@ code {
 
 .ext-links {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -487,6 +488,8 @@ code {
 
 #start-overlay #btn-start-game {
   pointer-events: auto;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .start-prompt-text {
@@ -1348,7 +1351,21 @@ code {
     grid-template-columns: 1fr 48px;
   }
   #game-canvas {
-    height: 410px;
+    height: 440px;
+  }
+  #start-overlay {
+    bottom: 6px;
+    gap: 6px;
+    padding: 4px 6px 4px 9px;
+    max-width: calc(100% - 14px);
+  }
+  .start-prompt-text {
+    font-size: 0.62rem;
+    letter-spacing: 0.02em;
+  }
+  #start-overlay #btn-start-game {
+    padding: 4px 8px;
+    font-size: 0.65rem;
   }
   .caliper-slider-wrap {
     min-height: 220px;
@@ -1368,8 +1385,5 @@ code {
   .btn-replay-seed {
     flex: 1 1 100%;
     padding: 9px 12px;
-  }
-  .ext-links .chip-link:not(.audio-btn) {
-    display: none;
   }
 }
