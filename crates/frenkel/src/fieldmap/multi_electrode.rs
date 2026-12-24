@@ -48,15 +48,17 @@
 //!
 //! The solves run on a one-thread rayon pool (the crate's shared
 //! `fieldmap::deterministic` helper), so the map is bit-identical
-//! whatever pool the caller runs it on. `geode-core`'s default
-//! `faer-parallel` feature factorises on the current pool, and that sparse
-//! LU was measured **not** bit-identical between 1 and 2 threads on a
-//! 12 x 12 x 4 lattice at `refine = 2` (5625 nodes), for this map and for
-//! [`super::field_map`] alike. The determinism decision (b) of
-//! `docs/design/m3-fields.md` names `default-features = false` as the fix;
-//! that is a manifest change, and the pool gives the same serial solve
-//! without one. Parallel work belongs to the Monte Carlo samples
-//! (`docs/architecture.md`, "Parallelism model"), not inside one solve.
+//! whatever pool the caller runs it on. The sparse LU of `geode-core`
+//! factorises on the current pool (faer's `rayon` feature is on in
+//! `geode-core`'s manifest, default features or not), and it was measured
+//! **not** bit-identical between 1 and 2 threads on a 12 x 12 x 4 lattice
+//! at `refine = 2` (5625 nodes), for this map and for [`super::field_map`]
+//! alike. `geode-core` is taken without its default features since #816,
+//! which changes nothing here: that leaves the parallel factorisation on,
+//! and the pool is what makes the solve serial ("Pin moved" in
+//! `docs/design/m3-fields.md`). Parallel work belongs to the Monte Carlo
+//! samples (`docs/architecture.md`, "Parallelism model"), not inside one
+//! solve.
 //!
 //! # Rates
 //!

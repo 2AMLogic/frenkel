@@ -18,7 +18,7 @@ license has been confirmed at the source and recorded in this table.
 
 | Code | License | Pinned commit | Exports relevant to frenkel | Useful for |
 |---|---|---|---|---|
-| geode-fem (sibling engine) | MIT (`LICENSE`, "Copyright (c) 2026 Robb Walters", read at the pinned commit) | `48fc4fea06ea057a86a3ed1601b0e5bca4f1fa14` (tag `v0.9.0`) | Finite-element field solves (electrostatic and electromagnetic assembly, linear solvers). No public Gauss-Legendre rule or scalar root finder: `fn bisect` (`crates/geode-core/src/analytic/loaded_guide.rs:362`) and `fn gauss_legendre01` (`crates/geode-core/src/assembly/electrostatic_dual.rs:1676`) are private. Its one time stepper (`driven/transient.rs`) is a linear second-order generalized-alpha stepper. No heat equation. | 2-D/3-D field solves, taken by a pinned reference rather than re-implemented |
+| geode-fem (sibling engine) | MIT (`LICENSE`, "Copyright (c) 2026 Robb Walters", read at the pinned commit) | `edfc87d958af32b45b18a0fc44a6b95d35496f43` (upstream `main` after tag `v0.9.0`, unreleased; taken with `default-features = false`, #816) | Compiled here, its default `tensor` feature being off: `assembly::{electrostatic, electrostatic_dual, thermal, conduction, eqs_transient, thermoelastic}`, `mesh` (`TetMesh`, the MSH reader), `elements`, `eigen`, `derham`, `constants`. Public: `assembly::electrostatic` (P1 assembly, sparse solve, the reusable `ElectrostaticFactor`, Maxwell capacitance, field recovery, `tet_p1_local`), `assembly::thermal::solve_thermal` (steady `div(k grad T) = -q` on tets with fixed-temperature node sets; no transient heat) and `assembly::conduction` (steady `div(sigma grad phi) = 0`). In the source but behind `tensor` (the Burn and Bunsen stack): 2-D electrostatics (`assembly::electrostatic_2d`), the tet-field samplers (`postproc::sample`), `driven`, `solver`, `analytic`. No public Gauss-Legendre rule or scalar root finder: `fn bisect` (`crates/geode-core/src/analytic/loaded_guide.rs:362`) and `fn gauss_legendre01` (`crates/geode-core/src/assembly/electrostatic_dual.rs:1679`) are private. Its time steppers, `driven/transient.rs` (second-order generalized-alpha) and `assembly::eqs_transient` (θ-method), step linear constant-coefficient finite-element systems, not a nonlinear ODE. Its SemVer intent is stated in its README ("Using `geode-core` as a library"): pre-1.0, a minor bump may break any public item. | 2-D/3-D field solves, taken by a pinned reference rather than re-implemented |
 | lindhard (sibling engine) | MIT (`LICENSE`, "Copyright (c) 2026 Two AM Logic, Inc", read at the pinned commit) | `994844384407682029bfd53b3a5139a807a53775` | Public: `lindhard::rng` (`stream`, `run_particles`, `uniform`), `tally` (including the damage-export v2 reader `VoxelReport::read_export_csv`, whose `VoxelRecord::mass_kg` is an `Option<f64>` that keeps an empty field apart from `0`), `constants`, `units`, `contour`, `exposure`, and `ion::scattering::theta_quadrature`. Crate-private only: Gauss-Legendre (`electron/elastic.rs:530` `fn gauss_legendre`, `electron/inelastic/quadrature.rs:35` `GaussLegendre`), `bisect_switch` (`electron/inelastic/full_penn.rs:224`, a predicate switch point, not a function root), the dense solver `linalg` (`linalg.rs`, `pub(crate)`) and the safeguarded Newton of `electron/elastic/table.rs:722` (`fn solve`). No ODE stepper, scalar root finder, or heat/radial solver: `pub fn solve` in `electron/elastic.rs` and `electron/elastic/table.rs` is the partial-wave elastic solver, and `tally::dose` is the electron tally's dose per layer and per fluence, neither a dose from the damage export. | Counter-based random streams, determinism tests, Monte Carlo tally layout, reading damage export v2 (`frenkel::radiation`) |
 
 These are the **only** pins. Design notes cite this table and do not record
@@ -113,11 +113,12 @@ These take effect as the code arrives (milestone M0 in `docs/roadmap.md`):
   macros expand to `unsafe` FFI glue. It has no hand-written `unsafe`.
 - No C/Fortran dependencies in the default build. Every dependency must be
   permissively licensed and come from crates.io or be a pinned sibling
-  engine. `cargo deny` enforces this. One scoped exception exists: the
-  MPL-2.0 crate `colored`, reached only through geode-fem's Burn dependency
-  (file-level copyleft, unmodified, no file enters this tree). It expires
-  when geode-fem#1365 lands and the pin moves; the decision is in
-  `docs/design/m3-fields.md`.
+  engine. `cargo deny` enforces this. No copyleft crate is in the graph:
+  `geode-core` is taken without its default `tensor` feature, so the Burn
+  stack and the one MPL-2.0 crate it carried (`colored`) are not resolved
+  (#816; the decision is in `docs/design/m3-fields.md`, "Pin moved"). From
+  2026-11-06 to that change they were resolved, behind a scoped `deny.toml`
+  exception for `colored`.
 - **`branches` 0.5.1 (MIT, no dependencies, one maintainer), pinned `=0.5.1`,
   for the CPU prefetch instruction only.** It keeps the library
   `#![forbid(unsafe_code)]`. Reviewed against the crates.io source: its

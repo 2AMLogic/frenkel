@@ -81,7 +81,9 @@ cell form: the charge of a defect is spread over the tet or tets that cover the
 cell. The stiffness matrix depends on `ε_r` only, so a new defect changes the
 right-hand side and not the matrix. That is why the loop needs the
 factorization to be reusable across solves with a changed `ρ` (upstream gap 3,
-geode-fem#1364); it needs nothing else from the solver.
+geode-fem#1364); it needs nothing else from the solver. Gap 3 is closed and
+in the pin since #816: `ElectrostaticFactor::solve_charge_voltages` is that
+reuse.
 
 In the 1-D stack, which M8 uses, no solver is needed: `m3-fields.md` already
 gives the layer fields for free sheet charge `σ_j` at layer interfaces. A
@@ -327,9 +329,10 @@ at. With trapped charge:
 4. **Even with the bound, the accepted event needs its exact `F_i`.** That
    requires the field at cell `i` given all charges: a sum over defects (kernel
    evaluation, `O(N_formed)` or `O(neighbours)` with a cutoff) or a solve with
-   the M3 solver. With the current geode-fem, a changed `ρ` needs a new
-   factorization (gap 3); even with a reusable one, a back-substitution per
-   event on a 3-D mesh is far above the per-event cost of the binned path.
+   the M3 solver. With the geode-fem of the first pin, a changed `ρ` needed a
+   new factorization (gap 3, closed and in the pin since #816); even with a
+   reusable one, a back-substitution per event on a 3-D mesh is far above
+   the per-event cost of the binned path.
 
 Conclusion: the binned path of #243 does not carry over unchanged; the cost of
 the self-consistent loop is the M10 case (b)/(c) cost, `O(K)` to `O(solve)` per
@@ -363,9 +366,10 @@ Reasons:
    power-law and 1/E laws the size scales with the assumed `σ_t` (below 5 %
    at 1 MV/cm for `1e11 cm⁻²`, 20 to 30 % at `1e12`), and no value of `σ_t`
    has a source.
-3. **The loop it needs is not available.** M3's loop waits on a reusable
-   factorization (geode-fem gap 3), and the cost (section 3) is the M10 case
-   (b)/(c) cost with no cheap path.
+3. **The loop it needs stays out of reach.** The reusable factorization it
+   waited on is in the pin since #816 (geode-fem gap 3 closed); what keeps
+   the loop out is the cost (section 3), the M10 case (b)/(c) cost with no
+   cheap path.
 4. **Charge state and capture are assumed.** Section 1.3 and 2.6.
 
 **Drafted clause, not adopted** (so the follow-up is ready when the gates

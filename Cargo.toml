@@ -41,22 +41,25 @@ rayon = "1.12.0"
 # re-reading its inline assembly (CONTRIBUTING.md, "Everything else"). Only
 # `frenkel::mem::prefetch_read` calls it; `clippy.toml` bans the rest.
 branches = { version = "=0.5.1", default-features = false, features = ["prefetch"] }
-# Sibling engine, taken by pinned commit (CONTRIBUTING.md, Tier A table, tag
-# v0.9.0; docs/design/m3-fields.md, "Decision"). Change the pin only together
-# with that table row. Only the `assembly::electrostatic` module is used
+# Sibling engine, taken by pinned commit (CONTRIBUTING.md, Tier A table;
+# docs/design/m3-fields.md, "Pin moved"). Change the pin only together with
+# that table row. Only the `assembly::electrostatic` module is used
 # (assembly, solve, field recovery, capacitance extraction and the P1
-# element routine), through `frenkel::fieldmap`.
-geode-core = { git = "https://github.com/rjwalters/geode-fem", rev = "48fc4fea06ea057a86a3ed1601b0e5bca4f1fa14" }
-# Input/output of the command-line front end (docs/design/m6-cli.md). All
-# three are already in Cargo.lock through geode-fem, under the same licences
-# `deny.toml` allows.
+# element routine), through `frenkel::fieldmap`. Without default features:
+# upstream's `tensor` feature is the Burn and Bunsen stack, with the one
+# MPL-2.0 crate, and nothing here reads it; its `faer-parallel` feature only
+# adds a direct `rayon` dependency (faer's own `rayon` feature is on in
+# `geode-core`'s manifest either way).
+geode-core = { git = "https://github.com/rjwalters/geode-fem", rev = "edfc87d958af32b45b18a0fc44a6b95d35496f43", default-features = false }
+# Input/output of the command-line front end (docs/design/m6-cli.md). `serde`
+# and `toml` are also dependencies of the pinned `lindhard` (`toml` of
+# `geode-core` too), so no second copy of either is built; all three are
+# under licences `deny.toml` allows.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1.2"
 # SHA-256 for the sweep driver's run ids and output hashes (docs/design/m6-cli.md,
 # "Sweep"). 0.11 is the line the pinned lindhard brings (above), so one
-# RustCrypto hash stack is built. The 0.10 entries in Cargo.lock come with
-# geode-fem's lockfile, for packages the Linux build never compiles: pinned
-# to 0.10.9, `frenkel-cli` was the only dependent of `sha2 0.10.9` there and
-# built a second stack behind it. MIT OR Apache-2.0.
+# RustCrypto hash stack is built. (The 0.10 line was in Cargo.lock until #816,
+# with the Burn stack of the previous `geode-core` pin.) MIT OR Apache-2.0.
 sha2 = "0.11"

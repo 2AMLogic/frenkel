@@ -68,7 +68,13 @@ its right-hand side. A step adds one cell to the set.
   1: no public 2-D path). `assemble_electrostatic` takes a scalar `eps_r` per
   tet; `∇·σ∇φ = 0` has the same form with `σ` in place of `eps0·eps_r`, so
   an assembly call could in principle serve the conducting path. This was read,
-  not run.
+  not run. Re-read at `edfc87d9`, when the pin moved (#816): `solve` still
+  factorizes on every call, and the public `ElectrostaticFactor` now reuses
+  one LU across changed pinned *values* and a changed `rho` (gap 3 closed);
+  it still cannot absorb a changed pinned *set*. Gap 1 is closed upstream for
+  2-D, behind the Burn feature frenkel does not compile, so the mesh is still
+  tetrahedral here. `assembly::conduction` now solves the steady conduction
+  problem on its own.
 - `geode-fem` `solver/ksp.rs`: Krylov solvers exist for the complex-symmetric
   driven system (COCG). `solver/iterate.rs` holds generic convergence-loop
   combinators. Neither is a real-SPD Laplace solve on a regular lattice that
@@ -117,7 +123,9 @@ Reasons, each of which stands without the others:
    (gap 1 workaround) for no accuracy benefit at lattice resolution.
 3. The dependency cost of `geode-fem` (gap 4: 242 crates, 3 min cold build, one
    MPL-2.0 crate) is a condition on taking it for M3. M7 should not make it
-   a condition on the growth loop too.
+   a condition on the growth loop too. (Measured at the first pin. Gap 4 is
+   closed at the pin of #816: 120 crates on the normal edges and no MPL-2.0
+   crate, so the cost is smaller and no longer a licence condition.)
 
 Rejected: reusing `geode-fem` for the per-step solve. It would work on a
 Kuhn-split slab with the grown cells pinned, but it re-factorizes every step,
@@ -172,6 +180,9 @@ Nothing in this note changes. The decision above does not use gap 3 (reason
 gap list), which is unrelated to growth. If gap 3 lands *and* upstream also
 offers a cheap update for a changed pinned set (not just changed values),
 revisit this decision in a new written note; do not drift into using both.
+(Gap 3 landed and is in the pin of #816, as `ElectrostaticFactor`: changed
+values and `rho`, not a changed pinned set, `eps_r` or mesh. So the condition
+of the last sentence is not met, and nothing changes here.)
 
 ### Compatibility with multi-conductor bias (#57)
 

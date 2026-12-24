@@ -113,9 +113,14 @@ tracker wins.
 - **Leakage and trends in magnitude (M4 #360, M5).** First: a read measured
   I–V curve for SiO2 and one high-k film, and a gate-oxide measurement at
   several compliance currents.
-- **Trapped-charge feedback on the field (M3, M9).** First: can geode-fem
-  reuse a factorization across solves (upstream gap 3 of
-  [`design/m3-fields.md`](design/m3-fields.md))?
+- **Trapped-charge feedback on the field (M3, M9).** The solver side is in
+  place: the `geode-fem` pin of #816 reuses a factorization across solves
+  (`ElectrostaticFactor`; upstream gap 3 of
+  [`design/m3-fields.md`](design/m3-fields.md) is resolved). First now: the
+  cost of the loop, the M10 case (b)/(c) cost with no cheap path
+  ([`design/m9-trapped-charge.md`](design/m9-trapped-charge.md), section 3),
+  and a source for the trapped sheet density. Out of scope under #285 until
+  then.
 - **A transfer-matrix direct-tunnelling channel.** First: do the stacks that
   matter have a well? WKB is wrong by a factor 3.4e3 at a double-barrier
   resonance, and `design/m4-conduction.md` §9 question 5 records the rest of
@@ -129,9 +134,6 @@ tracker wins.
   three read. First: a read dataset with the absolute `t_63` and the Weibull
   slope of one distribution, which the three papers do not give; the
   candidates are listed on #289.
-- **The heat solve, re-argued.** First: does the next geode-fem pin export a
-  conduction assembly? `design/shared-blocks.md` section B names the check owed
-  at that pin bump.
 - **Going public under MIT, and registry publishing.** First: an operator
   decision; #318 keeps a release to a tagged GitHub release until then.
 
@@ -180,7 +182,7 @@ tracker wins.
 
 ## Status at a glance
 
-Audited against main on 2026-11-08, after the first M6–M11 slices; the M6, M7 and M10 rows were corrected on 2026-11-14 (Python sweep binding landed, #196 run and reported, #317 ruled, clause (d) named), and the M10 row again on 2026-12-05 (clause (d) holds, #551; #317 closed by the operator's ruling), and the M1 row on 2026-12-15 (the Suñé 2001 comparison is run, #768). "Partly" means the code is in place
+Audited against main on 2026-11-08, after the first M6–M11 slices; the M6, M7 and M10 rows were corrected on 2026-11-14 (Python sweep binding landed, #196 run and reported, #317 ruled, clause (d) named), and the M10 row again on 2026-12-05 (clause (d) holds, #551; #317 closed by the operator's ruling), and the M1 row on 2026-12-15 (the Suñé 2001 comparison is run, #768), and the M3 row on 2026-12-24 (the `geode-fem` pin of #816 carries factorization reuse, so trapped-charge feedback no longer waits on the solver). "Partly" means the code is in place
 and a named clause of the done-when is still open; the status line under
 each milestone says which.
 
@@ -189,7 +191,7 @@ each milestone says which.
 | M0 Foundations | **done** | — |
 | M1 Percolation core | partly | At the largest sweep area, the two-layer slope intervals contain Suñé 2001 Eq. (9) under every rule, and Face passes all three Eq. (5) Weibit checks (#768, [`validation/percolation.md`](validation/percolation.md) § 11). Thicker lattices show Weibit departures. The magnitude at device area is open. A starting defect population is supported by the time-change and next-reaction paths (#398). |
 | M2 Kinetics and TDDB | partly | 1/E law has a sourced field coefficient for `Q_BD` only (Chen 1986, [read]) and no `t_BD` `G`: Chen, Holland and Hu 1985 ([read], #702) gives one slope, for a 7.9 nm oxide, with no prefactor, Fowler–Nordheim `B` or temperature term; `λ_ref` is assumed for every law (calibration is M11); the √E and impact-damage laws are in, reproduce their papers (#372, [read]) and are in the [comparison report](reports/m2-model-comparison.md#4-inter-conductor-comparison-laws-sources-and-anchor) (#769), where the impact-damage row rests on the figure-fit constants of a simulation illustration and the 0.5 MV/cm use point is an extrapolation for both |
-| M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (waits on geode-fem) |
+| M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (out of scope, #285; its solver side, factorization reuse, is in the `geode-fem` pin since #816) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
 | M5 Electro-thermal damage | partly | Trends hold in direction; gate-oxide magnitude measured for one device only (Linder 2001, `1.7 nm` NFET at `3.4 V`, readout `1.2 V`), not yet compared; Linder 2000 and Lombardo 2005 ([read], #702) give no resistance against the current limit |
 | M6 Interfaces and release | partly | CLI v1 in (#211, #216), with the M8/M9 sections (#241); sweep driver with manifests, resume and replay (#364); Python bindings in (#281, sweep #370; `frenkel.validate` in #552; wheels not yet); the validation report carries the M8–M11 rows; the user guide is in ([`usage.md`](usage.md), #554); release workflow in (#318) |
@@ -367,10 +369,11 @@ threads. A 3-D crossed-strip geometry (two strips over a thin film, sharp to
 rounded edges, fully and partly stressed) is mapped through
 `fieldmap::crossed_strips` on the same `multi_electrode_map`
 (#347, [`reports/m3-crossed-strips.md`](reports/m3-crossed-strips.md)).
-Open: trapped-charge feedback is not built; it waits on geode-fem reusing a
-factorization (upstream gap #3 in [`design/m3-fields.md`](design/m3-fields.md)).
-The design question, scaling and cost are in
-[`design/m9-trapped-charge.md`](design/m9-trapped-charge.md) (#285).
+Open: trapped-charge feedback is not built. It no longer waits on geode-fem:
+the pin of #816 reuses a factorization across solves (upstream gap #3 in
+[`design/m3-fields.md`](design/m3-fields.md), resolved). What keeps it out is
+scope (#285) and the cost of the loop. The design question, scaling and cost
+are in [`design/m9-trapped-charge.md`](design/m9-trapped-charge.md).
 
 ## M4 — Conduction
 
@@ -430,7 +433,10 @@ resistance in ohms and no stress voltage, area or temperature, and the
 Lombardo 2005 review ([read], #702) gives no `R(I_C)` either); no test sets growth rate against
 compliance current; most inputs are `assumed`. Ensemble quantiles, regime
 fractions and the broken-spot I–V read-out are in (#351); the example's spread
-is zero and the done-when check is written up in the same note.
+is zero and the done-when check is written up in the same note. The lattice
+heat solve of #60 was re-argued at the `geode-fem` pin bump (#816): the pin
+exports a steady heat-conduction solve on a tetrahedral mesh, and the
+per-cell lattice solve stays (`design/m5-thermal.md`, section 3).
 
 ## M6 — Interfaces, validation and release
 
@@ -804,8 +810,10 @@ exponents at low field by an amount set by the assumed trapped sheet density.
 The opt-in binned selection (#243) does not carry over. No clause is adopted:
 the candidate measured dataset (Wu and Suñé 2005 Fig. 10, ref. [39] of Vecchi
 et al. 2024, [read] in #683) prints plots only and follows `V_G^(−n)` (`n ≈
-44`) with no low-voltage bend across its `3.2` to `5.4 V` window, and the loop
-waits on M3 gap 3. A clause (d) is drafted in the note, not adopted.
+44`) with no low-voltage bend across its `3.2` to `5.4 V` window, and the loop's
+cost is the M10 case (b)/(c) cost (the reusable factorization it needed, M3
+gap 3, is in the `geode-fem` pin since #816). A clause (d) is drafted in the
+note, not adopted.
 
 **Risk.** Published recovery kinetics for generated defects (not trapped
 charge) are thin and mostly closed, and the two are hard to tell apart in

@@ -50,7 +50,7 @@ frenkel and is not named.
 | 3. Gauss-Legendre quadrature | agreed with condition | Record the owner so a fifth copy is not written by accident. frenkel offers no stability guarantee and asks no engine to migrate while it is private and at version `0.0.0`. |
 | 4. Regular-grid elliptic solve | agreed with correction | The operator, the discretisation and the ownership are right. The caller count is wrong and the floating-conductor mode is missing. |
 | 5. geode-fem field-solve consumption | agreed | Correct as written, for the whole of `fieldmap`, not only its top module. One nuance in section 5. |
-| 6. Heat conduction | agreed | Nothing moves, and the condition is the right one. One of the three reasons frenkel recorded against `geode-fem` for this solve has expired. |
+| 6. Heat conduction | agreed | Nothing moves, and the condition is the right one. Of the three reasons frenkel recorded against `geode-fem` for this solve, one had expired and another was rewritten at the pin bump (#816). |
 | 7. Material library | agreed with condition; **no** to joules-with-an-eV-comment | Store the source's own number in the source's own unit, with the unit a normative per-value field and `eV` a permitted unit. Four of frenkel's own 25 distinct eV values do not survive the round trip through joules. |
 | 8. Per-layer cell size | **no** | One cell size per layer is the wrong level: frenkel's one-lattice path refuses a stack whose layers disagree. The stack wants one `a0` and one lateral extent, and the per-layer thickness must be a whole number of cells. |
 | 9. Field map (format 1) | agreed, not needed yet | `cell_average` is the more useful form **only if** the format names the weighting and says the magnitude is averaged, not the vector. A per-element file is acceptable when element volumes are derivable. |
@@ -92,6 +92,24 @@ sentence is false at the new pin and must be rewritten, and the choice
 re-argued on what survives. Section 6 below says what survives — and records
 that the **first** of the three reasons has **already** expired for an
 unrelated reason, and should be struck in the same edit.
+
+**The check, made at the pin bump (issue #816, 2026-12-24).** The pin moved,
+and `geode-core` is now taken without its default features, so the Burn
+stack is not compiled. At the new revision the heat-conduction API is
+exported and compiled: `geode_core::assembly::thermal::solve_thermal`, a
+steady solve of `div(k grad T) = -q` on a tetrahedral mesh, with a
+conductivity and a heat source per tetrahedron and fixed-temperature node
+sets, returning the nodal temperature, the per-tetrahedron flux and an
+energy balance (`crates/geode-core/src/assembly/thermal.rs`, `solve_thermal`
+at line 123; `assembly/mod.rs`, lines 134–135, lists `thermal` and
+`thermoelastic` outside the `tensor` gate). The adjacent
+`assembly::conduction` is the steady DC conduction solve
+`div(sigma grad phi) = 0`. There is no transient heat solve and no thermal
+capacity matrix. The sentence reason 2 ends with is therefore false at the
+new pin, and the three reasons were rewritten on what survives in
+`docs/design/m5-thermal.md` section 3: the lattice solve stays. The first
+fact of this correction was re-read at the same time: `conduction.rs` and
+`thermoelastic.rs` are present at the new pin, both exported.
 
 ## 1. The value-with-provenance type: `agreed with condition`
 
@@ -338,6 +356,15 @@ substantive ones and both stand. It is a reason to rewrite that paragraph, and
 the right moment is the pin bump of correction B, when reason 2's last sentence
 has to be re-checked anyway. Both edits are to `docs/design/m5-thermal.md`
 section 3 and should be one change.
+
+**Done, at the pin bump (issue #816, 2026-12-24).** Correction B's check was
+made, and `docs/design/m5-thermal.md` section 3 now carries the three reasons
+as they stand at the new pin, in one change. Reason 1 is struck as expired.
+Reason 2 is rewritten: the pin exports a steady heat-conduction solve, so the
+`kappa / eps0` disguise and "found nothing" are gone, and what survives is
+that the solve is steady only and gives a nodal temperature on a tetrahedral
+mesh, where the rate laws read a temperature per lattice cell. Reason 3
+stands unchanged. The lattice solve stays.
 
 ## 7. Material library: `agreed with condition`, and **no** on joules
 
@@ -1534,7 +1561,8 @@ resolve under the rule above, and `HfO2`/`cubic` is refused.
 
 - It does not move the `geode-fem` pin, and it does not re-decide "Option C
   revisited". Correction B records the check owed; section 6 records what to
-  rewrite when it is done. Both are work for the pin-bump issue. It moves
+  rewrite when it is done. Both are work for the pin-bump issue, since done
+  (#816). It moves
   neither pin: section 12 names a public commit of `lindhard` as the version
   of a document it read, and the pin bump that would reach it is its own
   issue, since done and recorded in section 12.3 (#794).

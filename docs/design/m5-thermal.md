@@ -257,21 +257,36 @@ the name and interface the M7 note requires (a coefficient per cell, a source, a
 pinned set, no physical quantity by name), and M7 takes it from there. The
 transient adds only a non-negative diagonal `rho c / dt` and a source term
 `(rho c / dt) T_old` to that same solve, so there is no separate time stepper
-and no mass matrix to assemble. Reasons against `geode-fem` for this solve:
+and no mass matrix to assemble. Reasons against `geode-fem` for this solve,
+re-argued at the pin bump of #816 (2026-12-24), as `docs/design/shared-blocks.md`
+(correction B and section 6) asked:
 
-- It is not a dependency of frenkel. Taking it is the M3 coupling issue (#65),
-  which carries the conditions of `docs/design/m3-fields.md` (gap 4: the build
-  stack and one MPL-2.0 crate). A heat solve should not take those on first.
-- `assemble_electrostatic` at the pin bakes `eps0` into the element stiffness
-  (`eps_t = EPS_0 * eps_r[t]`, `assembly/electrostatic.rs`, read at the pin, not
-  run). Steady heat would have to pass `kappa / eps0` as `eps_r`, which works but
-  is a disguise, and transient needs a mass matrix and a first-order stepper
-  that the pin does not have (the one stepper is the second-order
-  generalized-alpha EM integrator, section 6). A search of the pinned tree for a
-  heat equation or thermal conductivity found nothing.
+- A first reason, that `geode-fem` was not yet a dependency and a heat solve
+  should not be the first to take it on (the build stack and one MPL-2.0
+  crate of geode-fem gap 4), expired when #65 took the dependency for the
+  field map. It is struck.
+- **What the pin exports for heat.** `geode_core::assembly::thermal::solve_thermal`
+  solves the steady problem `div(k grad T) = -q` on a tetrahedral mesh, with
+  `k` and `q` per tetrahedron and fixed-temperature node sets, and returns the
+  nodal temperature, the per-tetrahedron flux and an energy balance
+  (`crates/geode-core/src/assembly/thermal.rs`, `solve_thermal`, at the pin of
+  the Tier A table; read, not run). It is compiled in frenkel's build. So the
+  earlier form of this reason is gone: there is a heat equation, and `kappa`
+  no longer has to pass as `eps_r`. What stands is that it is **steady only**
+  (no thermal capacity, so the transient above has no stepper there: the
+  θ-method stepper of `assembly::eqs_transient` steps the linear
+  `C dphi/dt + K phi = 0` of a potential, with no source term), and that it
+  answers on a **tetrahedral mesh**, nodally, where the rate laws read a
+  temperature per lattice cell.
 - The consumer is per cell: the generation-rate laws read a temperature per
   lattice cell (#66). A solve on the cell lattice gives that directly, with no
-  sampling step (geode-fem gap 2).
+  sampling step (geode-fem gap 2; its sampler has landed upstream, behind the
+  Burn feature that frenkel does not compile).
+
+So the lattice solve stays: it is the one owner of the per-cell operator,
+it covers the transient, and its output is already a temperature per cell.
+The tetrahedral steady solve is available upstream if a later design wants
+temperature on real geometry; taking it is a new written decision.
 
 **2. Mesh: the M1 cell lattice.** The grid is a regular grid of cubic cells
 numbered `x + nx (y + ny z)`, the M1 lattice's numbering, so a temperature is a
@@ -553,17 +568,22 @@ Pins, licenses and what each sibling exports are in the Tier A table of
 `CONTRIBUTING.md`; this note does not record its own. The relevant findings at
 those pins: neither engine has an ODE stepper that fits M5 (geode-fem's
 `driven/transient.rs` is a linear second-order generalized-alpha stepper built
-from finite-element matrices), a scalar root finder, a heat equation or a 1-D
-radial solver. A Gauss-Legendre rule exists in lindhard only as `pub(crate)`.
+from finite-element matrices, and its `assembly::eqs_transient` a θ-method
+stepper for the linear `C dphi/dt + K phi = 0`), a scalar root finder, a
+transient heat equation or a 1-D radial solver. geode-fem has a **steady** heat
+equation since the pin bump of #816 (`assembly::thermal::solve_thermal`;
+section 3, "Option C revisited"). A Gauss-Legendre rule exists in lindhard
+only as `pub(crate)`.
 
 Decisions:
 
 - **Physical constants (`k_B`, `q`)**: taken from `lindhard::constants`
   through the one M0 constants module, not defined here. The decision and
   its reasons are in `docs/design/m0-constants.md`.
-- **Time stepping / ODE**: nothing to take. `lindhard` has none. The one in
-  `geode-fem` (`driven/transient.rs`) is built on a linear, constant-coefficient
-  second-order system from finite-element matrices and a factor-once back-solve,
+- **Time stepping / ODE**: nothing to take. `lindhard` has none. The steppers in
+  `geode-fem` (`driven/transient.rs`, and `assembly::eqs_transient` since the
+  pin bump of #816) are built on linear, constant-coefficient systems from
+  finite-element matrices and a factor-once back-solve,
   while M5's system is two nonlinear first-order variables (`G_BD`, `T_spot`)
   with state-dependent rates, so it does not fit and would drag in the mesh
   stack. M2's stochastic next-reaction integrator (#29) is a different problem
@@ -580,9 +600,12 @@ Decisions:
   one at the pinned commit, so it would be a new block and would take a written
   decision then.
 - **Field solve for heat (option C)**: `geode-fem` has electrostatic and
-  electromagnetic assembly and a transient EM integrator, but no heat equation,
-  so option C would need a new physics module there as well. That reinforces
-  its rejection.
+  electromagnetic assembly and a transient EM integrator. At the first pin it
+  had no heat equation, so option C would have needed a new physics module
+  there as well. Since the pin bump of #816 it has a steady one
+  (`assembly::thermal::solve_thermal`), and the rejection rests on the other
+  reasons of section 3: no transient, a nodal result on a tetrahedral mesh,
+  and one owner for the per-cell operator.
 - **Steady conduction operator**: `-div(kappa grad T) = q` is the operator
   `div(c grad u) = s` that `docs/design/m7-growth.md` §2 ("One owner")
   assigns to a single lattice stencil solver with a per-cell coefficient. Any
