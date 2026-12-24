@@ -295,6 +295,21 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- `docs/design/shared-blocks.md` gains section 13, frenkel's answer to four
+  questions on the proposed structure file (#817), completing section 8.
+  One stack-level `lattice_constant` and one `lateral_extent`, with every
+  finite thickness and the extent a whole number of cells under the binary64
+  nearest-integer check at relative tolerance 1e-6, is agreed without the
+  per-layer override; frenkel's reader takes the cell counts the rule yields
+  and builds from them, so its coordinate-unit and SI arithmetics never
+  meet. A square cross-section is agreed: one number is enough. An open
+  bottom layer is agreed as proposed, with no depth in the file; frenkel
+  does not truncate, and every layer it reads as a dielectric carries a
+  finite thickness. The permittivity pick rule is the reader's to state:
+  frenkel takes the record's one `relative_permittivity_static`, refuses a
+  record with none or several until the file gives an inline `eps_r`, takes
+  the real part with zero loss and refuses a nonzero imaginary part.
+  Documentation only.
 - The WASM filament series solve takes the shared root finder (#810). The
   post-breakdown spot voltage of the game and the Weibull lab, the `V_c` of
   `V_c + 650 ohm I_QPC(V_c) = V_abs`, was found by a private loop of 28
