@@ -8,6 +8,13 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ## Entries
 
+### 2026-12-24
+
+- **PR #819**: Answer four questions on the proposed structure file (#817)
+- **PR #795**: feat: add per-voxel dose from lindhard's damage export v2
+- **Issue #817** (closed): Structure file v1: review the shared lattice, lateral extent, open layer and permittivity pick rule
+- **Issue #794** (closed): Bump lindhard pin to 99484438 and add damage-export v2 per-voxel dose conversion in frenkel::radiation
+
 ### 2026-12-22
 
 - **PR #804**: Bump Repo Skills 0.29.20 -> 0.29.29
