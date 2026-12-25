@@ -102,8 +102,6 @@ const fn default_i_comp_ua() -> f64 {
 pub struct WeibullPointView {
     /// Breakdown time `t_BD` (s, uncalibrated scale).
     pub t_bd_s: f64,
-    /// Natural log `ln(t_BD)`.
-    pub ln_t: f64,
     /// Empirical CDF `F = (i - 0.3) / (n + 0.4)`.
     pub f: f64,
     /// Weibull ordinate `ln(-ln(1 - F))`.
@@ -256,7 +254,6 @@ pub fn run_weibull_lab(req: &WeibullLabRequest) -> Result<WeibullLabResponse, &'
         .filter_map(|(pt, &(_, defects))| {
             Some(WeibullPointView {
                 t_bd_s: pt.x,
-                ln_t: pt.ln_x,
                 f: pt.f?,
                 weibit: pt.ln_neg_ln_1mf?,
                 defects,

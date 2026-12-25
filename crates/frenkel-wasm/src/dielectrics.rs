@@ -43,8 +43,6 @@ pub struct DielectricDescriptor {
     pub id: &'static str,
     /// Zero-based stage index (`0..=3`).
     pub index: usize,
-    /// Short display label.
-    pub label: &'static str,
     /// Chemical formula label.
     pub formula: &'static str,
     /// Relative permittivity display string.
@@ -59,8 +57,6 @@ pub struct DielectricDescriptor {
     pub score_bonus: f64,
     /// Local melting reference temperature (K) from Palumbo et al. 2014 Table I (or assumed for SiON).
     pub t_melt_k: f64,
-    /// Waveform stage subtitle.
-    pub subtitle: &'static str,
 }
 
 impl DielectricId {
@@ -113,7 +109,6 @@ impl DielectricId {
             Self::Sio2 => DielectricDescriptor {
                 id: "sio2",
                 index: 0,
-                label: "LVL 01 // SiO2",
                 formula: "SiO₂",
                 kappa_display: "3.9",
                 kappa_bulk: 3.9,
@@ -121,12 +116,10 @@ impl DielectricId {
                 critical_field_mv_cm: 14.5,
                 score_bonus: 1.0,
                 t_melt_k: 1900.0,
-                subtitle: "Thermal Oxide · Smooth Clock & Swells",
             },
             Self::Sion => DielectricDescriptor {
                 id: "sion",
                 index: 1,
-                label: "LVL 02 // SiON",
                 formula: "SiON",
                 kappa_display: "5.2",
                 kappa_bulk: 5.2,
@@ -134,12 +127,10 @@ impl DielectricId {
                 critical_field_mv_cm: 12.6,
                 score_bonus: 1.35,
                 t_melt_k: 2000.0,
-                subtitle: "Oxynitride · Digital Edges & RLC Ringing",
             },
             Self::Al2o3 => DielectricDescriptor {
                 id: "al2o3",
                 index: 2,
-                label: "LVL 03 // Al2O3",
                 formula: "Al₂O₃",
                 kappa_display: "9.0",
                 kappa_bulk: 9.0,
@@ -147,12 +138,10 @@ impl DielectricId {
                 critical_field_mv_cm: 10.4,
                 score_bonus: 1.8,
                 t_melt_k: 2300.0,
-                subtitle: "ALD Alumina · Charge-Pump Doublets",
             },
             Self::Hfo2Sio2 => DielectricDescriptor {
                 id: "hfo2_sio2",
                 index: 3,
-                label: "LVL 04 // HfO2/SiO2",
                 formula: "HfO₂ / SiO₂",
                 kappa_display: "22.0 / 3.9",
                 kappa_bulk: 22.0,
@@ -160,7 +149,6 @@ impl DielectricId {
                 critical_field_mv_cm: 5.4,
                 score_bonus: 2.5,
                 t_melt_k: 3000.0,
-                subtitle: "High-κ Bilayer · Interfacial Field Overdrive",
             },
         }
     }

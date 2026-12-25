@@ -99,14 +99,10 @@ pub struct GameSnapshot {
     pub level_index: usize,
     /// Current dielectric stage ID (`sio2`, `sion`, `al2o3`, `hfo2_sio2`).
     pub level_id: &'static str,
-    /// Current dielectric display label.
-    pub level_label: &'static str,
     /// Current dielectric chemical formula.
     pub formula: &'static str,
     /// Relative permittivity display string.
     pub kappa_display: &'static str,
-    /// Stage subtitle.
-    pub subtitle: &'static str,
     /// Seconds remaining until the next dielectric stage (`0.0` in Stage 4 Overdrive or locked mode).
     pub next_stage_in_s: f64,
     /// Current physical oxide thickness `t_ox` (nm).
@@ -135,20 +131,12 @@ pub struct GameSnapshot {
     pub cap_density_uf_cm2: f64,
     /// Real WKB Tsu-Esaki pre-breakdown tunneling leakage (`A/cm^2`).
     pub leakage_a_cm2: f64,
-    /// Total expected trap nucleation rate across the slab (`traps/s`).
-    pub slab_trap_rate_per_s: f64,
     /// Active Close-Cut Multiplier (`1.0 ..= 12.0`).
     pub close_cut_multiplier: f64,
     /// Zone callout (`SAFE`, `WARM`, `CLOSE CUT`, `CRITICAL`, `RAZOR EDGE`, or `FILAMENT ZAP`).
     pub zone_label: &'static str,
-    /// Stage dielectric bonus (`1.0 ..= 2.5`).
-    pub stage_bonus: f64,
-    /// Continuous close-cut streak duration (s).
-    pub streak_s: f64,
     /// Accumulated player score.
     pub score: f64,
-    /// Points per second earned at the current instant.
-    pub points_per_s: f64,
     /// Total nucleated traps currently in the oxide slab.
     pub defect_count: usize,
     /// Active defect voxels for 3-D rendering.
@@ -850,12 +838,6 @@ impl OxideGameSession {
         } else {
             close_cut_band(danger)
         };
-        let streak_bonus = 1.0 + 0.5 * (self.streak_s.min(6.0) / 6.0);
-        let points_per_s = if self.broken_down {
-            0.0
-        } else {
-            45.0 * eval.cap_density_uf_cm2 * mult * desc.score_bonus * streak_bonus
-        };
 
         let (_, stage_elapsed, _) =
             stage_at_time(self.elapsed_s, self.start_level, self.lock_level);
@@ -870,24 +852,6 @@ impl OxideGameSession {
         } else {
             0.0
         };
-
-        // Expected slab-wide trap rate across the active cells.
-        let total_t = eval.specs.iter().map(|s| s.layer.thickness).sum::<f64>();
-        let first_frac = eval
-            .specs
-            .first()
-            .map_or(1.0, |s| (s.layer.thickness / total_t).clamp(0.0, 1.0));
-        let cols = f64::from(GRID_NX * GRID_NY);
-        let mut slab_trap_rate_per_s = 0.0;
-        for z in 0..kz {
-            let zf = (f64::from(z) + 0.5) / f64::from(kz);
-            let li = if eval.layer_rates_per_s.len() > 1 && zf >= first_frac {
-                1
-            } else {
-                0
-            };
-            slab_trap_rate_per_s += cols * eval.layer_rates_per_s[li];
-        }
 
         let defects: Vec<DefectView> = self
             .defects
@@ -911,10 +875,8 @@ impl OxideGameSession {
             elapsed_s: self.elapsed_s,
             level_index: desc.index,
             level_id: desc.id,
-            level_label: desc.label,
             formula: desc.formula,
             kappa_display: desc.kappa_display,
-            subtitle: desc.subtitle,
             next_stage_in_s,
             t_ox_nm: self.t_ox_nm,
             eot_nm: eval.eot_nm,
@@ -929,13 +891,9 @@ impl OxideGameSession {
             cluster_bridge_ratio: bridge_ratio,
             cap_density_uf_cm2: eval.cap_density_uf_cm2,
             leakage_a_cm2: eval.leakage_a_cm2,
-            slab_trap_rate_per_s,
             close_cut_multiplier: mult,
             zone_label: band,
-            stage_bonus: desc.score_bonus,
-            streak_s: self.streak_s,
             score: self.score,
-            points_per_s,
             defect_count: defects.len(),
             defects,
             closest_cut_mv_cm: if self.closest_cut_mv_cm > 0.0 {
