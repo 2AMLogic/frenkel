@@ -22,7 +22,7 @@ pub const SUPPORTED_VERSIONS: [u32; 1] = [1];
 
 /// A number as the user writes it: a bare value, or a table with an
 /// uncertainty, `{ value = 1.0e-9, uncertainty = 1.0e-10 }`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Number {
     /// The value, in the field's SI unit.
     pub value: f64,
@@ -686,6 +686,51 @@ impl IntegratorSection {
     }
 }
 
+/// `[population]`: dimensionless variation about the nominal film or stack.
+/// Omitted values give the uniform population, with no report times.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct PopulationSection {
+    /// Relative standard deviation of thickness.
+    pub thickness_spread: Number,
+    /// Relative standard deviation of area before rounding to cells.
+    pub area_spread: Number,
+    /// Half-normal scale of the excess edge field factor.
+    pub edge_spread: Number,
+    /// Half-normal scale of the local thinning per column.
+    pub roughness: Number,
+    /// Probability that a sample is extrinsic.
+    pub extrinsic_fraction: Number,
+    /// Effective fractional thinning of an extrinsic sample.
+    pub extrinsic_thinning: Number,
+    /// Times (s) at which to report the failure fractions, in input order.
+    pub report_times: Vec<f64>,
+}
+
+impl PopulationSection {
+    pub(crate) fn spec(&self) -> frenkel::population::PopulationSpec {
+        frenkel::population::PopulationSpec {
+            thickness_spread: self.thickness_spread.value,
+            area_spread: self.area_spread.value,
+            edge_spread: self.edge_spread.value,
+            roughness: self.roughness.value,
+            extrinsic_fraction: self.extrinsic_fraction.value,
+            extrinsic_thinning: self.extrinsic_thinning.value,
+        }
+    }
+
+    pub(crate) fn entries(&self) -> [(&'static str, Number); 6] {
+        [
+            ("population.thickness_spread", self.thickness_spread),
+            ("population.area_spread", self.area_spread),
+            ("population.edge_spread", self.edge_spread),
+            ("population.roughness", self.roughness),
+            ("population.extrinsic_fraction", self.extrinsic_fraction),
+            ("population.extrinsic_thinning", self.extrinsic_thinning),
+        ]
+    }
+}
+
 /// `[initial_defects]`: the starting defect population of `[integrator]`
 /// (`frenkel::initial_defects`). Exactly one of `density`, `layer_density`
 /// and `cells`.
@@ -1178,6 +1223,8 @@ pub struct Input {
     pub stress: Option<StressSection>,
     /// `[integrator]`.
     pub integrator: Option<IntegratorSection>,
+    /// `[population]`, with `[integrator]` or `[stack_mc]`.
+    pub population: Option<PopulationSection>,
     /// `[initial_defects]`, with `[integrator]`.
     pub initial_defects: Option<InitialDefectsSection>,
     /// `[radiation]`, with `[integrator]`; not together with `[initial_defects]`.

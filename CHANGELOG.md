@@ -11,6 +11,10 @@ All notable changes to this project are recorded here. The format follows
   table of right-censored observations at several stress voltages (#830).
   The summary compares four fits and their 95% life intervals. When the
   candidate laws disagree it reports their individual lives and spread.
+- `frenkel-cli` accepts an optional `[population]` section for constant-voltage
+  films and planar stacks without conduction (#829). It records each sample's
+  draws and reports intrinsic, extrinsic and combined failure fractions at
+  requested times. See [the example](examples/population.toml).
 - Per-voxel absorbed dose from a `lindhard` damage export v2 (#794). The
   Tier A pin of `lindhard` moves from `c0eb1da7` to `99484438` (the merge
   of its PR 909, which ships `# damage export v2`); the crate's

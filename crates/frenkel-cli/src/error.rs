@@ -37,3 +37,34 @@ impl fmt::Display for CliError {
 }
 
 impl std::error::Error for CliError {}
+
+impl From<frenkel::population::PopulationError> for CliError {
+    fn from(error: frenkel::population::PopulationError) -> Self {
+        use frenkel::population::PopulationError as E;
+        match error {
+            E::BadParameter { name: "field", .. } => Self::Invalid(
+                "[population] needs a positive finite field from stress.voltage / lattice.thickness".into(),
+            ),
+            E::BadParameter { name, .. } | E::SpreadTooLarge { name, .. } => {
+                Self::Invalid(format!("population.{name}: {error}"))
+            }
+            E::BelowOneCell { .. } | E::Lattice(_) => {
+                Self::Run(format!("population.area_spread: {error}"))
+            }
+            E::Integrator(_) | E::TooManySamples(_) => Self::Run(format!("[population]: {error}")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CliError;
+    use frenkel::population::PopulationError;
+
+    #[test]
+    fn area_below_one_cell_names_the_key_and_sample() {
+        let error = CliError::from(PopulationError::BelowOneCell { sample: 17 }).to_string();
+        assert!(error.contains("population.area_spread"), "{error}");
+        assert!(error.contains("sample 17"), "{error}");
+    }
+}
