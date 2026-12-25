@@ -19,13 +19,6 @@ pub fn engine_version() -> String {
     frenkel::version().to_owned()
 }
 
-/// Returns the JSON array of all four dielectric stages (`SiO2`, `SiON`, `Al2O3`, `HfO2 / SiO2`).
-#[wasm_bindgen]
-#[must_use]
-pub fn dielectric_catalog() -> String {
-    dielectrics::catalog_json()
-}
-
 /// Runs a batch Monte Carlo 3-D Percolation or 3-D Laplace DBM + Weibull MLE simulation (`MODE 02`).
 ///
 /// # Errors
