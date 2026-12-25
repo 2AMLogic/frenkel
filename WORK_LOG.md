@@ -10,6 +10,22 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ### 2026-12-25
 
+- **PR #841**: feat: project lifetime from censored stress data in frenkel-cli
+- **PR #844**: chore: remove the single-campaign scripts/m7-dimension-shard.sh
+- **PR #843**: feat(cli): run breakdown-path growth from TOML
+- **PR #842**: Remove the unused from_seed_hex seed parser from the WASM front end
+- **PR #840**: feat(cli): model sample variation and extrinsic failures
+- **PR #838**: Remove the write-only dielectric catalog from the WASM front end (#832)
+- **PR #837**: refactor(site): remove the uncalled speech-synthesis announcer path
+- **PR #836**: refactor: remove the unread snapshot fields of the WASM front end (#833)
+- **Issue #830** (closed): M6/M11: lifetime projection to a use voltage from a [projection] section of the CLI input
+- **Issue #835** (closed): Remove the single-campaign scripts/m7-dimension-shard.sh now that #196 is closed
+- **Issue #828** (closed): M6/M7: run breakdown-path growth from a [growth] section of the CLI input
+- **Issue #839** (closed): Remove the unused from_seed_hex seed parser from the WASM front end
+- **Issue #829** (closed): M6/M8: sample-to-sample variation and early failures from a [population] section of the CLI input
+- **Issue #832** (closed): Remove the write-only dielectric catalog from the WASM front end
+- **Issue #831** (closed): Remove the uncalled speech-synthesis announcer path from site/web/audio.js
+- **Issue #833** (closed): Remove snapshot fields the WASM front end serializes but nothing reads
 - **PR #821**: build: move the geode-core pin past v0.9.0 and drop the Burn dependency stack
 - **Issue #816** (closed): Move the geode-core pin past v0.9.0 and drop the Burn dependency stack
 
