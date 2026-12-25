@@ -1,20 +1,8 @@
 // Clean-room MIT WebAudio procedural synthwave soundtrack, reactive close-cut
 // high-voltage corona hum, Geiger defect-nucleation ticks, capacitor plasma zap,
-// and dual-layer Mortal-Kombat-style "DIELECTRIC... BREAKDOWN." deep announcer.
-// Zero external dependencies or audio samples.
-
-const PREFERRED_DEEP_VOICES = [
-  "alex",
-  "daniel",
-  "fred",
-  "aaron",
-  "arthur",
-  "google uk english male",
-  "microsoft guy",
-  "reed",
-  "rocko",
-  "english (uk)",
-];
+// and a Mortal-Kombat-style "DIELECTRIC... BREAKDOWN." deep announcer: an MP3
+// clip from sfx/, or the WebAudio formant synth while the clip is unavailable.
+// Zero external dependencies; the announcer clips in sfx/ are the only samples.
 
 function midiToHz(midi) {
   return 440 * Math.pow(2, (midi - 69) / 12);
@@ -195,13 +183,6 @@ export class FrenkelAudioEngine {
     this.muted = Boolean(muted);
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.85, this.ctx.currentTime, 0.015);
-    }
-    if (this.muted && typeof window !== "undefined" && "speechSynthesis" in window) {
-      try {
-        window.speechSynthesis.cancel();
-      } catch (_) {
-        // ignore WebView speechSynthesis errors
-      }
     }
     return this.muted;
   }
@@ -608,26 +589,8 @@ export class FrenkelAudioEngine {
     }
   }
 
-  _speakDeepUtterance() {
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    try {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance("Dielectric... Breakdown.");
-      if (this.deepVoice) {
-        utter.voice = this.deepVoice;
-      }
-      utter.lang = "en-US";
-      utter.pitch = 0.15; // Deepest Mortal-Kombat register
-      utter.rate = 0.70; // Dramatic arcade cadence
-      utter.volume = 1.0;
-      window.speechSynthesis.speak(utter);
-    } catch (_) {
-      // Layer 2 formant voice still carries browsers without TTS
-    }
-  }
-
   _scheduleFormantDoomVoice(t0) {
-    // Layer 2: Sub-bass 55 Hz + 27.5 Hz formant vocoder growl sweeping the 6 syllables
+    // Sub-bass 55 Hz + 27.5 Hz formant vocoder growl sweeping the 6 syllables
     // ("DAI - EH - LEK - TRIK ... [pause] ... BREYK - DOWN") into cavernous hall reverb.
     const ctx = this.ctx;
     const totalDur = 2.15;

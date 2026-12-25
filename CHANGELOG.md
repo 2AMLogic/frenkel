@@ -437,6 +437,24 @@ All notable changes to this project are recorded here. The format follows
   alone); the `wasm-opt -Oz` binary shrinks from 240,620 to 239,038 bytes
   (binaryen `version_123`, the version CI installs). No numeric result can
   change: nothing read the removed values.
+- Six fields of the WASM game snapshot, one of its Weibull lab points and two
+  of its dielectric descriptors (#833), none of them read by the site or by
+  the Node tests: `GameSnapshot::{level_label, subtitle,
+  slab_trap_rate_per_s, stage_bonus, streak_s, points_per_s}`,
+  `WeibullPointView::ln_t` and `DielectricDescriptor::{label, subtitle}`
+  with their four strings each. The site builds its stage text from
+  `level_index` and `formula` and plots the lab points from `t_bd_s` and
+  `weibit`. `build_snapshot` loses its slab trap-rate loop and its second
+  copy of the scoring formula (`points_per_s`), which could drift from the
+  `pts_per_s` of the scoring step; that step with its `stage_bonus` and
+  `streak_bonus`, the session's internal `streak_s`, the descriptor's
+  `score_bonus` and `WeibullLabResponse::provenance_note` (a disclosure
+  statement) stay. The `dielectric_catalog()` JSON loses `label` and
+  `subtitle` as well. Every retained key is unchanged: 681 snapshots and 10
+  lab runs on fixed seeds, taken from `2577e29` and from this change, are
+  byte-identical once the removed key-value pairs are cut from the former.
+  The `wasm-opt -Oz` binary shrinks from 239,835 to 238,805 bytes (binaryen
+  133).
 
 ### Fixed
 
