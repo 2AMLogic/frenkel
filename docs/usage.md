@@ -246,6 +246,8 @@ gives the best fit's life in hours and the range across candidate laws.
 Change `use_voltage` to 1.0 V and rerun to see how far the candidates
 diverge outside the tested range. The CLI prints a warning and reports
 each candidate's life and the ratio of the longest to the shortest.
+`frenkel.run` in Python prints no such warning; check whether
+`statement.kind` is `disagree`.
 These synthetic times illustrate extrapolation and carry no calibration.
 
 Every `run` input in this table is also exercised by the test suite
