@@ -15,9 +15,9 @@ use crate::error::CliError;
 
 use super::{
     CircuitSection, GradingInput, GradingKeys, Input, IntegratorSection, IntegratorTable, LawName,
-    LowTailMethod, LowTailSection, MechanismInput, Number, Quantity, RateLawSection, SegmentInput,
-    StackGeometry, StackMcSection, StackSection, StressMode, StressSection, UncertaintySection,
-    SUPPORTED_VERSIONS,
+    LowTailMethod, LowTailSection, MechanismInput, Number, PopulationSection, Quantity,
+    RateLawSection, SegmentInput, StackGeometry, StackMcSection, StackSection, StressMode,
+    StressSection, UncertaintySection, SUPPORTED_VERSIONS,
 };
 
 fn names<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> String {
@@ -258,6 +258,9 @@ impl Input {
     }
 
     fn validate(&self) -> Result<(), CliError> {
+        if let Some(p) = &self.population {
+            self.validate_population(p)?;
+        }
         self.validate_integrator()?;
         if let Some(growth) = &self.growth {
             growth.validate()?;
@@ -394,6 +397,51 @@ impl Input {
         }
         if let Some(u) = &self.uncertainty {
             self.validate_uncertainty(u)?;
+        }
+        Ok(())
+    }
+
+    // The population runners build their own sample problems. Reject anything
+    // they cannot apply before loading initial defects or building a stack.
+    fn validate_population(&self, p: &PopulationSection) -> Result<(), CliError> {
+        let invalid = |reason: &str| CliError::Invalid(format!("[population] {reason}"));
+        if self.integrator.is_none() && self.stack_mc.is_none() {
+            return Err(invalid("requires [integrator] or [stack_mc]"));
+        }
+        if let Some(s) = &self.stress {
+            if parse_mode(s.mode.as_deref())? != StressMode::ConstantVoltage {
+                return Err(invalid("requires stress.mode = \"constant_voltage\""));
+            }
+        }
+        if let Some(i) = &self.integrator {
+            if parse_table(i.table.as_deref())? != IntegratorTable::Samples {
+                return Err(invalid("requires integrator.table = \"samples\""));
+            }
+        }
+        if self.initial_defects.is_some() {
+            return Err(invalid("cannot be combined with [initial_defects]"));
+        }
+        if self.radiation.is_some() {
+            return Err(invalid("cannot be combined with [radiation]"));
+        }
+        if let Some(m) = &self.stack_mc {
+            if m.conduction.is_some() {
+                return Err(invalid("cannot be combined with [stack_mc.conduction]"));
+            }
+            if parse_geometry("stack_mc", m.geometry.as_deref())? != StackGeometry::Planar {
+                return Err(invalid("requires stack_mc.geometry = \"planar\""));
+            }
+        }
+        for (key, number) in p.entries() {
+            check_number(key, number)?;
+        }
+        p.spec().validate()?;
+        for (i, t) in p.report_times.iter().enumerate() {
+            if !t.is_finite() || *t < 0.0 {
+                return Err(CliError::Invalid(format!(
+                    "population.report_times[{i}] must be finite and non-negative"
+                )));
+            }
         }
         Ok(())
     }

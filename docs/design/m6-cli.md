@@ -414,6 +414,43 @@ drive per layer and takes no `PulsedStress`; `stress.mode = "pulsed"` works
 with `[integrator]` only. Rejected: a `[stack_mc]` pulse key (it needs a
 scheduled drive in the library `Stack`).
 
+### `[population]` (M6/M8, #829)
+
+Use this optional section to vary the film from sample to sample and
+compare early failures with the rest of the population. It takes the seed,
+first sample and sample count of the run. There are two supported cases.
+
+- `[integrator]` uses `frenkel::population::Population` with
+  `stress.mode = "constant_voltage"` and `integrator.table = "samples"`
+  (the default). The nominal field must be positive and finite if any of the
+  six parameters is nonzero. The runner builds each sample's problem
+  from scratch, so the CLI refuses `[initial_defects]` and `[radiation]`.
+- `[stack_mc]` uses `frenkel::stack::StackPopulation` with planar geometry
+  and no `[stack_mc.conduction]`. The layers share a sample draw and keep
+  their own rate laws.
+
+The six dimensionless parameters default to zero. With all spreads and
+`extrinsic_fraction` zero the same samples have the same breakdown times
+and defect counts as a run without the section. The distributions are
+assumptions, described in [the population model](m1-m8-population.md).
+
+| Key in `[population]` | Range | Meaning |
+|---|---|---|
+| `thickness_spread` | ≥ 0 | Relative standard deviation of thickness. The field changes while the layer count stays fixed. |
+| `area_spread` | ≥ 0 | Relative standard deviation of area before rounding to whole cells. |
+| `edge_spread` | ≥ 0 | Half-normal scale of the increase in the edge field factor above one. |
+| `roughness` | ≥ 0 | Half-normal scale of fractional thinning, drawn independently per column. |
+| `extrinsic_fraction` | [0, 1] | Probability of drawing an extrinsic sample. |
+| `extrinsic_thinning` | [0, 1) | Fractional thinning applied to the extrinsic samples. |
+| `report_times` | Optional array of finite, non-negative times in seconds | Times at which to count failures. Omit for counts alone. |
+
+The library requires `spread × 8.6 < 1` for `thickness_spread`,
+`area_spread` and `roughness` so a draw cannot give zero or negative
+thickness or area. An area that rounds below one lateral cell also fails
+the run. See [the runnable example](../../examples/population.toml).
+To vary the spread itself across runs, use the sweep axis
+`population.thickness_spread`.
+
 ### `[stack]` (M3, #216)
 
 | Key | Type / unit | Meaning |
@@ -606,6 +643,12 @@ Columns a section does not produce are absent, not blank.
   breakdown is censored at `end_time`, or at `inf` when there is none. There
   is no `Q_BD`: the stack sets no current density. A pulsed integrator run
   has the integrator columns, without `Q_BD`.
+- `[population]` appends `thickness_ratio,area_ratio,edge_enhancement,extrinsic`
+  to either sample table. The first three are the thickness draw relative
+  to nominal, the realised area relative to nominal after rounding, and
+  the edge field multiplier. In a stack, each layer rounds separately and
+  the CSV gives layer 0's area ratio. For the integrator, `N_BD` uses the
+  realised lattice volume. The last column is a boolean.
 - `[stack]` has no per-sample rows. A run with no per-sample rows writes no
   `samples.csv`.
 
@@ -627,6 +670,18 @@ library (next section), so it is reported `false` too: a value the user
 typed is not a calibration the library can vouch for. `out_of_range` lists
 each quantity the library found outside the law's validated range in any
 sample, once, as the library's message.
+
+With `[population]`, the six `population.*` entries in `parameters` have
+`source = "assumed"` even when supplied explicitly. The `population` block
+gives `intrinsic_count`, `extrinsic_count` and a `failure_fractions` array
+with one row per report time in input order. For each `time`, `intrinsic`,
+`extrinsic` and `combined` give the fractions for the two groups and all
+samples. To reproduce a fraction, select the group by the CSV's `extrinsic`
+flag, count rows with `censored = false` and `t_BD <= time`, and divide
+by the entire group size. The fraction key is absent for an empty group. With no
+report times the array is empty. The reported `cells` and `layer_field` are
+nominal. The CLI omits `integrator.path` or `stack_mc.paths` because the
+library chooses paths per sample and does not expose them.
 
 With `integrator.table = "quantiles"` (#697, additive under
 `schema_version = 1`) the `integrator` block carries `t_bd_quantiles`; with
@@ -695,7 +750,9 @@ Decision: `frenkel::parameter::Source` is left unchanged, and the CLI report
 layer carries its own `Origin` enum with the extra `user` value. A
 `Source::Citation(&'static str)` shape is a library-wide invariant, and a
 runtime string cannot be a `&'static str` without leaking. Inside the library
-a user number is a `Parameter` marked `Assumed`; the report says `user`.
+a user number is a `Parameter` marked `Assumed`. The report says `user`
+except for the six distribution parameters of `[population]`, which keep
+their `assumed` source.
 Rejected: a `Source::User` variant now (it changes a type used by every model
 and by the provenance-table test). File it separately if wanted.
 

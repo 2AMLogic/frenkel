@@ -13,6 +13,7 @@ use frenkel::kinetics::{GenerationRate, InvalidParameter, OutOfRange};
 use frenkel::lattice::Lattice;
 use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation::{self, splitting};
+use frenkel::population::{self, FailureFractions, Population, SampleDraw};
 use frenkel::stats::low_tail::{self, IntervalBasis};
 use frenkel::stats::low_tail_uncertainty::{self as lt_unc, Declarations};
 use frenkel::stats::streaming_quantile::StreamingQuantile;
@@ -26,15 +27,15 @@ use frenkel::validation::SWEEP_A0;
 
 use crate::error::CliError;
 use crate::input::{
-    InitialDefectsSection, Input, IntegratorSection, IntegratorTable, LatticeSection, LawName,
-    LowTailMethod, Number, Quantity, RadiationSection, RateLawSection, SegmentInput, StressMode,
-    StressSection,
+    Input, IntegratorSection, IntegratorTable, LatticeSection, LawName, LowTailMethod, Number,
+    Quantity, RateLawSection, SegmentInput, StressMode, StressSection,
 };
 use crate::output::{
     AlternativeBound, AlternativesSummary, Bounds, Column, IntegratorSummary, LowTailSummary,
-    Origin, PercolationSummary, Report, ReportedParameter, SampleTable, ScheduleSummary,
-    SegmentFailureSummary, Summary, TBdQuantilesSummary, TimeQuantile, UncertainInputSummary,
-    UncertaintySummary, WarningSummary, WeibullSummary, T_BD_QUANTILE_LEVELS,
+    Origin, PercolationSummary, PopulationSummary, Report, ReportedParameter, SampleTable,
+    ScheduleSummary, SegmentFailureSummary, Summary, TBdQuantilesSummary, TimeQuantile,
+    UncertainInputSummary, UncertaintySummary, WarningSummary, WeibullSummary,
+    T_BD_QUANTILE_LEVELS,
 };
 
 mod circuit;
@@ -329,12 +330,43 @@ const fn path_name(path: IntegrationPath) -> &'static str {
     }
 }
 
-/// What `[integrator]` adds to the report: its summary, its parameters and
-/// its CSV columns.
-type IntegratorOutput = (
-    IntegratorSummary,
+/// Both sample runners return the usual table and, when requested, the
+/// population that produced it. Append the draws after the last column.
+struct PopulationOutput {
+    draws: Vec<SampleDraw>,
+    fractions: FailureFractions,
+}
+
+impl PopulationOutput {
+    fn append_to(self, columns: &mut Vec<(Cow<'static, str>, Column)>) -> PopulationSummary {
+        let draws = self.draws;
+        columns.extend([
+            (
+                "thickness_ratio".into(),
+                Column::Float(draws.iter().map(|d| d.thickness_ratio).collect()),
+            ),
+            (
+                "area_ratio".into(),
+                Column::Float(draws.iter().map(|d| d.area_ratio).collect()),
+            ),
+            (
+                "edge_enhancement".into(),
+                Column::Float(draws.iter().map(|d| d.edge_enhancement).collect()),
+            ),
+            (
+                "extrinsic".into(),
+                Column::Flag(draws.iter().map(|d| d.extrinsic).collect()),
+            ),
+        ]);
+        self.fractions.into()
+    }
+}
+
+type SampleOutput<T> = (
+    T,
     Vec<ReportedParameter>,
     Vec<(Cow<'static, str>, Column)>,
+    Option<PopulationOutput>,
 );
 
 /// The `t_bd_quantiles` block of a quantile table run (#697): the sketch's
@@ -362,9 +394,10 @@ fn run_integrator(
     r: &RateLawSection,
     s: &StressSection,
     i: &IntegratorSection,
-    initial: Option<&InitialDefectsSection>,
-    radiation: Option<&RadiationSection>,
-) -> Result<IntegratorOutput, CliError> {
+    input: &Input,
+) -> Result<SampleOutput<IntegratorSummary>, CliError> {
+    let initial = input.initial_defects.as_ref();
+    let radiation = input.radiation.as_ref();
     let t_ox = lattice.thickness().value();
     let (law, mut reported) = build_law(r, t_ox)?;
     let (stress, stress_reported, schedule) = build_stress(s, t_ox)?;
@@ -407,18 +440,45 @@ fn run_integrator(
     let mut columns: Vec<(Cow<'static, str>, Column)> = Vec::new();
     let mut schedule_summary = None;
     let mut t_bd_quantiles = None;
+    let mut population = None;
     // What both tables report of the run. `integrator.table` picks what else
     // it keeps: a row per sample, or the quantile sketch and no table (#697).
     let table = i.table_name();
     let (broken_down, time_calibrated, out_of_range): (u64, bool, Vec<OutOfRange>) = match table {
         IntegratorTable::Samples => {
-            let results = integrator::run(&problem, i.seed, first, i.samples)
-                .map_err(|e| CliError::Run(format!("[integrator]: {e}")))?;
+            let results = if let Some(p) = &input.population {
+                let runner = Population::new(
+                    p.spec(),
+                    lattice,
+                    rule.to_library(),
+                    law.as_ref(),
+                    stress.drive_at(0.0, &[]),
+                    end,
+                )?;
+                let samples = runner.run(i.seed, first, i.samples)?;
+                let fractions = population::failure_fractions(&samples, &p.report_times);
+                let (draws, results) = samples.into_iter().map(|s| (s.draw, s.result)).unzip();
+                population = Some(PopulationOutput { draws, fractions });
+                results
+            } else {
+                integrator::run(&problem, i.seed, first, i.samples)
+                    .map_err(|e| CliError::Run(format!("[integrator]: {e}")))?
+            };
             let mut out_of_range: Vec<OutOfRange> = Vec::new();
             OutOfRange::keep_first(
                 &mut out_of_range,
                 results.iter().flat_map(|r| &r.out_of_range),
             );
+            // Area changes the integer lateral size. Thickness variation
+            // acts on the field only, so the layer count stays fixed.
+            let sample_volume = |index: usize| {
+                population.as_ref().map_or(volume, |p| {
+                    let n = p.draws[index].lateral_cells.expect("realised sample");
+                    Lattice::from_cells(n, n, lattice.layers(), lattice.a0())
+                        .expect("the population ran on this lattice")
+                        .volume()
+                })
+            };
             columns = vec![
                 (
                     "sample".into(),
@@ -433,7 +493,8 @@ fn run_integrator(
                     Column::Float(
                         results
                             .iter()
-                            .map(|r| f64::from(r.defects) / volume)
+                            .enumerate()
+                            .map(|(index, r)| f64::from(r.defects) / sample_volume(index))
                             .collect(),
                     ),
                 ),
@@ -495,7 +556,9 @@ fn run_integrator(
     let summary = IntegratorSummary {
         law: r.law_name().name().to_owned(),
         stress: s.mode_name().name().to_owned(),
-        path: path_name(problem.path()).to_owned(),
+        path: population
+            .is_none()
+            .then(|| path_name(problem.path()).to_owned()),
         seed: i.seed,
         first_sample: first,
         samples: i.samples,
@@ -507,7 +570,7 @@ fn run_integrator(
         schedule: schedule_summary,
         t_bd_quantiles,
     };
-    Ok((summary, reported, columns))
+    Ok((summary, reported, columns, population))
 }
 
 /// The route-independent part of a [`LowTailSummary`]; the caller fills the
@@ -729,6 +792,7 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
     let mut integrator_summary = None;
     let mut stack_summary = None;
     let mut stack_mc_summary = None;
+    let mut population = None;
     let mut circuit_summary = None;
     let mut closed_loop_summary = None;
 
@@ -763,18 +827,11 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
             closed_loop_summary = Some(summary);
             columns = cols;
         } else {
-            let (summary, reported, cols) = run_integrator(
-                lattice,
-                rule,
-                r,
-                s,
-                i,
-                input.initial_defects.as_ref(),
-                input.radiation.as_ref(),
-            )?;
+            let (summary, reported, cols, pop) = run_integrator(lattice, rule, r, s, i, input)?;
             parameters.extend(reported);
             integrator_summary = Some(summary);
             columns = cols;
+            population = pop;
         }
     }
 
@@ -891,10 +948,19 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
     }
 
     if let (Some(r), Some(m)) = (&input.rate_law, &input.stack_mc) {
-        let (summary, reported, cols) = run_stack_mc(r, m)?;
+        let (summary, reported, cols, pop) = run_stack_mc(r, m, input.population.as_ref())?;
         parameters.extend(reported);
         stack_mc_summary = Some(summary);
         columns = cols;
+        population = pop;
+    }
+
+    if let Some(p) = &input.population {
+        // Even an explicitly supplied spread is an assumed model parameter.
+        for (key, number) in p.entries() {
+            let value = user_parameter(key, number, "1")?;
+            parameters.push(ReportedParameter::library(key, &value));
+        }
     }
 
     if let (Some((lattice, rule)), Some(c)) = (
@@ -921,6 +987,7 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
         (None, None)
     };
 
+    let population = population.map(|p| p.append_to(&mut columns));
     Ok(Report {
         summary: Summary {
             frenkel_version: frenkel::version().to_owned(),
@@ -933,6 +1000,7 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
             stack: stack_summary,
             stack_mc: stack_mc_summary,
             growth,
+            population,
             circuit: circuit_summary,
             closed_loop: closed_loop_summary,
         },

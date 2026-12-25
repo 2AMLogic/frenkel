@@ -117,6 +117,27 @@ fn axis_on_an_absent_key_creates_it() {
 }
 
 #[test]
+fn population_spread_gives_one_row_per_run() {
+    let d = setup(
+        "population",
+        include_str!("../../../examples/integrator.toml"),
+        "[[axis]]\nkey = \"population.thickness_spread\"\nvalues = [0.0, 0.02, 0.04]\n",
+    );
+    let plan = sweep::plan_from_file(&d.join("sweep.toml")).unwrap();
+    let out = d.join("out");
+    assert!(go(&plan, &out, Some(2)).failed.is_empty());
+    let csv = fs::read_to_string(out.join("results.csv")).unwrap();
+    let mut rows = csv.lines();
+    let header = rows.next().unwrap();
+    assert!(header.starts_with("id,index,population.thickness_spread,"));
+    assert!(header.contains("population.intrinsic_count"));
+    let spreads: Vec<f64> = rows
+        .map(|row| row.split(',').nth(2).unwrap().parse().unwrap())
+        .collect();
+    assert_eq!(spreads, [0.0, 0.02, 0.04]);
+}
+
+#[test]
 fn single_point_grid_runs() {
     let d = setup("single", BASE, "");
     let plan = sweep::plan_from_file(&d.join("sweep.toml")).unwrap();
