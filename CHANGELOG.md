@@ -422,7 +422,7 @@ All notable changes to this project are recorded here. The format follows
   `dielectric_catalog()` returned a JSON array of the four
   `DielectricDescriptor`s, and `site/web/app.js` parsed it at startup into a
   `state.catalog` field that nothing read: the page takes its stage text from
-  the game snapshot (`formula`, `kappa_display`, `subtitle`) and from strings
+  the game snapshot (`formula`, `kappa_display`) and from strings
   written into `index.html` and `app.js`, and the only other consumer was the
   Node parity test asserting properties of the catalog itself. The export,
   `dielectrics::catalog_json`, the import and the state field, the three
@@ -435,7 +435,8 @@ All notable changes to this project are recorded here. The format follows
   generated bindings lose this one function and nothing else (the before and
   after `wasm-bindgen` output differ by the `dielectric_catalog` block
   alone); the `wasm-opt -Oz` binary shrinks from 240,620 to 239,038 bytes
-  (binaryen `version_123`, the version CI installs). No numeric result can
+  (binaryen `version_123`, the version CI installs; measured against
+  `2577e29`, before #833 below). No numeric result can
   change: nothing read the removed values.
 - Six fields of the WASM game snapshot, one of its Weibull lab points and two
   of its dielectric descriptors (#833), none of them read by the site or by
@@ -449,8 +450,7 @@ All notable changes to this project are recorded here. The format follows
   `pts_per_s` of the scoring step; that step with its `stage_bonus` and
   `streak_bonus`, the session's internal `streak_s`, the descriptor's
   `score_bonus` and `WeibullLabResponse::provenance_note` (a disclosure
-  statement) stay. The `dielectric_catalog()` JSON loses `label` and
-  `subtitle` as well. Every retained key is unchanged: 681 snapshots and 10
+  statement) stay. Every retained key is unchanged: 681 snapshots and 10
   lab runs on fixed seeds, taken from `2577e29` and from this change, are
   byte-identical once the removed key-value pairs are cut from the former.
   The `wasm-opt -Oz` binary shrinks from 239,835 to 238,805 bytes (binaryen
