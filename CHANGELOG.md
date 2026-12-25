@@ -310,6 +310,21 @@ All notable changes to this project are recorded here. The format follows
   record with none or several until the file gives an inline `eps_r`, takes
   the real part with zero loss and refuses a nonzero imaginary part.
   Documentation only.
+- The Tier A pin of `geode-fem` (`geode-core`) moves from tag `v0.9.0`
+  (`48fc4fea`) to `edfc87d9`, a commit of upstream `main` that carries the
+  reusable electrostatic factorization (geode-fem#1364) and the Burn-free
+  build (geode-fem#1365), and the crate is taken with
+  `default-features = false` (#816). `Cargo.lock` goes from 823 to 204
+  packages: the Burn and Bunsen stack, `colored` (the one MPL-2.0 crate)
+  and `bincode` leave the graph. `deny.toml` drops the `colored`, `foldhash`
+  and `tiny-keccak` licence exceptions and the `bincode` and `paste`
+  advisory ignores, and states `unmaintained = "workspace"` (cargo-deny
+  0.22's default): the one unmaintained advisory left, for `paste` through
+  `faier`, would fail only if a workspace member depended on
+  it directly. No result changes: the field maps are bit-identical to the old pin's, and no reference number,
+  tolerance or source changes. `geode-core`'s steady heat solve
+  (`assembly::thermal::solve_thermal`) is now compiled but not used; the
+  lattice heat solve stays (`docs/design/m5-thermal.md`, section 3).
 - The WASM filament series solve takes the shared root finder (#810). The
   post-breakdown spot voltage of the game and the Weibull lab, the `V_c` of
   `V_c + 650 ohm I_QPC(V_c) = V_abs`, was found by a private loop of 28

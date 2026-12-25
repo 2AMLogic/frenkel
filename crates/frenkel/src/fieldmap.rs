@@ -490,11 +490,13 @@ pub(crate) fn lattice_mesh(
 /// Runs `f` on a fresh one-thread rayon pool, so that a solve inside it is
 /// bit-identical whatever pool the caller runs on.
 ///
-/// `geode-core`'s default `faer-parallel` feature factorises on the current
-/// rayon pool, and faer's parallel sparse factorisation is **not**
-/// bit-identical across thread counts: it was measured to differ between 1
-/// and 2 threads on a 12 x 12 x 4 lattice at `refine = 2` (5625 nodes), for
-/// [`multi_electrode::multi_electrode_map`] and [`field_map`] alike (#167).
+/// The sparse LU of `geode-core`'s electrostatic solve factorises on the
+/// current rayon pool (faer's `rayon` feature is on in `geode-core`'s
+/// manifest, default features or not), and faer's parallel sparse
+/// factorisation is **not** bit-identical across thread counts: it was
+/// measured to differ between 1 and 2 threads on a 12 x 12 x 4 lattice at
+/// `refine = 2` (5625 nodes), for [`multi_electrode::multi_electrode_map`]
+/// and [`field_map`] alike (#167).
 /// Determinism across thread counts is a tested invariant of this crate, and
 /// parallel work belongs to the Monte Carlo samples (`docs/architecture.md`,
 /// "Parallelism model"), not inside one solve. This is the one place that

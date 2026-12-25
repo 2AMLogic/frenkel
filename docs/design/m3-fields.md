@@ -14,12 +14,14 @@ It also specifies the 1-D multilayer stack solver, which needs no FEM.
   None of them needs a second solver in frenkel. None of them blocks M1 or M2,
   and the dependency is not taken until the M3 coupling issue.
 - **Pin:** the geode-fem pin in the Tier A table of `CONTRIBUTING.md` (tag
-  `v0.9.0`; the electrostatic API used below is present at that tag). The
+  `v0.9.0` when this was written; issue #816 moved it past that tag, see
+  "Pin moved"). The electrostatic API used below is present at both. The
   trials were run on `main` at `9f90ff696ae634f7894f5f430d0917eb4a4d6a7c`, a
   trial commit and not a pin.
 - Two gaps are conditions on taking the dependency, not on the physics: the
   build cost, and one MPL-2.0 crate in the default dependency tree
-  ([#1365](https://github.com/rjwalters/geode-fem/issues/1365)).
+  ([#1365](https://github.com/rjwalters/geode-fem/issues/1365)). Both are
+  resolved at the new pin.
 - The 1-D stack solver is specified below. Its implementation is
   [#34](https://github.com/2AMLogic/frenkel/issues/34).
 
@@ -157,7 +159,8 @@ date also found two permissive licences that were not on the allow list and are
 reached only through `geode-core` (`foldhash`, Zlib; `tiny-keccak`, CC0-1.0),
 which get the same kind of one-crate exception. `cargo deny` was not run in the
 authoring session (it is not installed there); CI is the check, and a crate it
-flags beyond these is added the same way or reported.
+flags beyond these is added the same way or reported. (The `colored`
+exception expired with the pin move: "Pin moved".)
 
 **(b) Thread-count determinism.** `assemble_electrostatic`, the sparse solve,
 field recovery and the cell averaging were first run under
@@ -183,7 +186,8 @@ to the same effect. `tests/fieldmap_determinism.rs` covers both the 12 x 12 x 2
 case and the failing 12 x 12 x 4 case (confirmed to fail before the wrapper and
 pass after). This is still evidence for these geometries on one machine, not a
 proof. Re-enabling a parallel solve needs a deterministic reduction and is a
-separate piece of work.
+separate piece of work. (`default-features = false` has since been taken, for
+the Burn removal and not as a determinism fix: "Pin moved".)
 
 **(c) Cell averages (geode-fem#1363, open and not in the pin).** No general
 sampler is written. The mesh is built here, aligned with the lattice: each cell
@@ -233,7 +237,10 @@ default zero). No upstream change was needed. Checked by reading
   describes the same elimination as a Schur complement.
 - `ElectrostaticSystem::solve_with_pinned` is private, so the floating
   potentials are applied in one more forward solve with every conductor
-  pinned: `N + 1` solves in all.
+  pinned: `N + 1` solves in all. (At the pin of #816, `extract_capacitance`
+  factorizes once and reuses that `ElectrostaticFactor` for its `N` solves;
+  the final forward solve assembles and factorizes again, so the path has two
+  sparse LU factorizations.)
 - `k_full` (the unconstrained stiffness) is public, so each conductor's net
   charge is read back from the final solve as `sum over its nodes of
   (K phi)`. A floating conductor's read-back charge must equal its requested
@@ -314,24 +321,87 @@ asserts the measured values (with a small margin) and the halving. The
 choice of effective radius is itself an order-one-cell ambiguity, which is
 why a tighter tolerance is not claimed.
 
+## Pin moved, 2026-12-24 (issue #816)
+
+The pin of the Tier A table moves from tag `v0.9.0` to a commit of upstream
+`main` that contains the fixes for gaps 3 and 4 (geode-fem#1364 and #1365,
+both closed upstream), and `geode-core` is taken with
+`default-features = false`. Upstream's default features are now `tensor`
+(the Burn and Bunsen stack, optional since #1365) and `faer-parallel`; the
+electrostatic module needs neither. The commit is unreleased: the latest
+upstream tag is still `v0.9.0`, and upstream's README asks for a commit pin
+only to pick up unreleased work, which is this case. Its CHANGELOG records
+no breaking change to `assembly::electrostatic` or `mesh::TetMesh` since
+v0.9.0.
+
+**The graph.** `Cargo.lock` goes from 823 to 204 packages.
+`cargo tree --workspace --all-features --target all --locked` goes from 312
+to 189 distinct packages (name and version pairs), with no `burn*`, `bunsen*`,
+`colored` or `bincode`; the normal-edge tree of `crates/frenkel` on the host
+target (`cargo tree -p frenkel -e normal`) from 219 to 101.
+Every retained package keeps its version and checksum. No build time was
+measured, on a shared host.
+
+**Policy.** Decision (a) has expired: the `colored` exception is gone from
+`deny.toml`, with the `foldhash` (Zlib) and `tiny-keccak` (CC0-1.0) ones,
+whose crates also left the graph, and with the two advisory ignores. One
+such advisory stays in the graph, RUSTSEC-2024-0436: `paste` is unmaintained,
+a compile-time macro helper reached as `geode-core -> faier -> gemm`. It
+needs no ignore, because under `unmaintained = "workspace"` cargo-deny 0.22
+fails such an advisory only for a direct dependency of a workspace member, and
+`paste` is only reached transitively. `deny.toml` now states that setting.
+`cargo deny check licenses sources advisories` passes with cargo-deny 0.22.3.
+Run on the old manifest and lockfile with the new `deny.toml`, it fails on
+the `colored` licence (MPL-2.0, "rejected: license is not explicitly
+allowed"), and then on `foldhash` and `tiny-keccak`.
+
+**The results are unchanged.** With the old pin the solve ran on a
+one-thread pool with `faer-parallel` on; with the new one it runs on the
+same pool with `geode-core`'s default features off. That leaves faer's
+`rayon` feature on, because `geode-core`'s manifest enables it outside its
+own features, so the parallel factorisation and the pool that contains it
+are both as before. Decision (b) above therefore reads as history:
+`default-features = false` is now the manifest, for the Burn removal, and it
+is not what makes the solve serial. The nine field-map and electrode test
+suites pass with their tolerances intact, and every output they read is
+bit-identical to the old pin's: 100,043 dumped entries, compared exactly
+(cell fields, potentials, charges, capacitance matrices, rates and drives,
+floating-conductor reports, tie responses, conducting potentials, fields and
+currents, crossed-strip film fields and ratios, the first-defect cells of the
+edge and crossed-strip runs). No committed reference number changes, the
+staircase-cylinder errors above and the edge localisation of #210 included.
+
+**What the new pin offers for factorization reuse.** `ElectrostaticSystem::factor`
+returns a public `ElectrostaticFactor`, whose `solve_voltages` and
+`solve_charge_voltages` reuse one LU across changed pinned values and a
+changed `rho`. That closes gap 3 for the trapped-charge loop of
+`docs/design/m9-trapped-charge.md`. In `multi_electrode_map`, the
+floating-conductor path already reuses one factor for the `N` solves inside
+upstream's `extract_capacitance`; the final forward solve factorizes again
+(`N + 1` solves, two LU factorizations). Sharing the factor with that final
+solve is a possible separate change.
+
 ## Gap list
 
-Each gap is an issue on `rjwalters/geode-fem`. No workaround code for any of
-them is added to frenkel.
+Each gap is an issue on `geode-fem`, filed under `rjwalters/geode-fem`, which
+redirects to `2AMLogic/geode-fem`. No workaround code for any of them is
+added to frenkel. The gaps are stated as they were filed; the state column
+is at the new pin ("Pin moved"), where all five are closed upstream and two
+sit behind upstream's `tensor` feature, which frenkel does not compile.
 
-| # | Gap | Upstream issue | Needed for |
-|---|---|---|---|
-| 1 | No public 2-D (`TriMesh`) Poisson solve with `rho` and field recovery | [#1362](https://github.com/rjwalters/geode-fem/issues/1362) | Cheap cross-section field maps. Workaround without new solver code: a thin 3-D slab, at about 6x the elements |
-| 2 | No sampling of the per-tet field onto cells or points | [#1363](https://github.com/rjwalters/geode-fem/issues/1363) | Per-cell field for the rate law (cell averages) |
-| 3 | The LU factorization is not reusable across solves with changed `rho` or voltages | [#1364](https://github.com/rjwalters/geode-fem/issues/1364) | The optional trapped-charge self-consistent loop |
-| 4 | Electrostatics requires the Burn/Bunsen stack: 3 min cold build, 242 crates, one MPL-2.0 crate | [#1365](https://github.com/rjwalters/geode-fem/issues/1365) | The license and build-cost policy in `CONTRIBUTING.md` |
-| 5 | Not published; no stated stability of the electrostatic API | [#1366](https://github.com/rjwalters/geode-fem/issues/1366) | A stable pin |
+| # | Gap | Upstream issue | State at the new pin | Needed for |
+|---|---|---|---|---|
+| 1 | No public 2-D (`TriMesh`) Poisson solve with `rho` and field recovery | [#1362](https://github.com/rjwalters/geode-fem/issues/1362) | Closed (#1370: `assembly::electrostatic_2d`), behind `tensor`. The slab workaround stands. | Cheap cross-section field maps. Workaround without new solver code: a thin 3-D slab, at about 6x the elements |
+| 2 | No sampling of the per-tet field onto cells or points | [#1363](https://github.com/rjwalters/geode-fem/issues/1363) | Closed (#1368: `postproc::sample`, `sample_cell_average` and `sample_points`), behind `tensor`. Decision (c) stands. | Per-cell field for the rate law (cell averages) |
+| 3 | The LU factorization is not reusable across solves with changed `rho` or voltages | [#1364](https://github.com/rjwalters/geode-fem/issues/1364) | **Resolved** (#1374: `ElectrostaticSystem::factor` returns a public `ElectrostaticFactor`). Used only inside upstream's `extract_capacitance` ("Pin moved"); frenkel does not call it directly. | The optional trapped-charge self-consistent loop |
+| 4 | Electrostatics requires the Burn/Bunsen stack: 3 min cold build, 242 crates, one MPL-2.0 crate | [#1365](https://github.com/rjwalters/geode-fem/issues/1365) | **Resolved** (#1376: `burn` and `bunsen` optional behind `tensor`). With `default-features = false` none of them is in the graph. | The license and build-cost policy in `CONTRIBUTING.md` |
+| 5 | Not published; no stated stability of the electrostatic API | [#1366](https://github.com/rjwalters/geode-fem/issues/1366) | Closed (#1367): its README states the SemVer intent and the tag-pin rule. Still not on crates.io. | A stable pin |
 
-Gap 4 is the only one that can stop the dependency: `CONTRIBUTING.md` requires
-every dependency to be permissively licensed and enforces that with
-`cargo deny`. Until it is fixed upstream, taking geode-fem needs either a
-written, scoped exception for `colored` in `deny.toml`, or waiting for the
-upstream change. That decision is for the M3 coupling issue, not for this note.
+At the first pin, gap 4 was the only one that could stop the dependency:
+`CONTRIBUTING.md` requires every dependency to be permissively licensed and
+enforces that with `cargo deny`. The M3 coupling issue answered it with a
+written, scoped exception for `colored` in `deny.toml` (decision (a)), which
+expired when the pin moved.
 
 Not a gap, but a consequence: building the input mesh for a device geometry is
 frenkel's side of the interface. `TetMesh` has public fields and the
@@ -352,6 +422,10 @@ earlier. Do not write a second field solver. Conditions, in order:
 Gaps 1, 3 and 5 are conveniences for 2-D and the self-consistent loop. If
 gap 2 does not land, the decision to write a sampler in frenkel is a written
 decision of its own.
+
+(Conditions 1 and 2 were settled by the Decision of 2026-11-06 and condition
+3 by its decision (c). The pin has since moved past the tag named above:
+"Pin moved".)
 
 Housekeeping for the same milestone: `CONTRIBUTING.md` lists geode-fem's
 license as "see its repository". The license is MIT as of the pinned commit,

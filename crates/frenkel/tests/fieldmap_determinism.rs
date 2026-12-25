@@ -1,8 +1,8 @@
 //! The whole map is bit-identical at 1, 2 and 8 rayon threads. The knob is
 //! the rayon pool that `frenkel::testing` installs. `field_map` runs assembly,
 //! solve and recovery on a one-thread pool of its own, because faer's parallel
-//! sparse LU (`geode-core`'s default `faer-parallel` feature) is not
-//! bit-reproducible across thread counts on larger meshes.
+//! sparse LU (on through `geode-core`'s manifest, default features or not) is
+//! not bit-reproducible across thread counts on larger meshes.
 
 use frenkel::fieldmap::{field_map, FieldMapSpec};
 use frenkel::kinetics::one_over_e::OneOverE;
