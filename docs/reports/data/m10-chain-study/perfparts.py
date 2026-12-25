@@ -4,6 +4,9 @@ Reads what `scripts/m10-study/run.sh perfparts` wrote and prints, per THP
 setting, one table per event: the count per defect for each breakdown part at
 each lattice size.
 
+The driver and the example's `part` subcommand have since been removed from
+`main`; both are available at commit `dd50fbc`.
+
 `perf stat` counts a whole process, so each part ran alone in its own process
 with the counters gated to the measured region (`--delay=-1` plus `--control`).
 The `none` row is the control: the same setup with an empty gated region, so it

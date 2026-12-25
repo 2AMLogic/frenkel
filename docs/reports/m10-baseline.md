@@ -1102,7 +1102,8 @@ Operator ruling of 2026-11-09: measure the clause (a) slope on a quiet host
 with hardware counters before any more tuning. This section is that study.
 **No file under `crates/*/src` changed.** The raw outputs and the analysis
 scripts are in `docs/reports/data/m10-slope-study/`; the driver that produced
-them is `scripts/m10-study/run.sh` (`timing`, `perf`, `big`, `arch` stages).
+them is `scripts/m10-study/run.sh` (`timing`, `perf`, `big`, `arch` stages),
+since removed from `main`; it is available at commit `dd50fbc`.
 
 ### Host and settings
 
@@ -1309,7 +1310,8 @@ declined that twice), or fund the swap-table order, whose expected gain (about
 ### Reproducing this section
 
 ```text
-# on a dedicated instance, one stage at a time, from a frenkel checkout
+# on a dedicated instance, one stage at a time, from a checkout of dd50fbc
+# (the driver has since been removed from main)
 sudo scripts/m10-study/run.sh timing
 sudo scripts/m10-study/run.sh perf
 sudo scripts/m10-study/run.sh big
@@ -1328,6 +1330,8 @@ operator. The four items were per-part `perf stat` attribution, the union-find
 recommendation on huge pages. This section is that measurement. The raw outputs
 and the three analysis scripts are in `docs/reports/data/m10-chain-study/`; the
 driver is `scripts/m10-study/run.sh` (`perfparts`, `chain` and `bigrep` stages).
+The driver and the `defects`, `part` and `chain` subcommands have since been
+removed from `main`; they are available at commit `dd50fbc`.
 
 ### Why the parts needed a new subcommand
 
@@ -1582,7 +1586,8 @@ lever these counters leave.
 ### Reproducing this section
 
 ```text
-# on a dedicated instance, one stage at a time, from a frenkel checkout
+# on a dedicated instance, one stage at a time, from a checkout of dd50fbc
+# (the driver and subcommands have since been removed from main)
 sudo scripts/m10-study/probe.sh                # includes the --control gate check
 sudo scripts/m10-study/run.sh perfparts
 sudo scripts/m10-study/run.sh chain
