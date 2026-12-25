@@ -16,6 +16,7 @@ use std::fmt::Write as _;
 use frenkel::parameter::{Parameter, Source};
 use serde::Serialize;
 
+pub mod projection;
 mod stack;
 
 pub use stack::{
@@ -653,6 +654,9 @@ pub struct Summary {
     /// Present when `[weibull]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weibull: Option<WeibullSummary>,
+    /// Present when `[projection]` ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub projection: Option<projection::ProjectionSummary>,
     /// Present when `[low_tail]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub low_tail: Option<LowTailSummary>,

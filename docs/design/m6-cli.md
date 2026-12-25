@@ -15,8 +15,9 @@ line.
 
 ## Input contract (`schema_version = 1`)
 
-The meanings and units below are frozen for version 1. Every number is SI.
-A number is a bare value or `{ value = ..., uncertainty = ... }`.
+The meanings and units below are frozen for version 1. Units are SI except
+for the common time unit chosen for `[projection]`. A number is a bare value
+or `{ value = ..., uncertainty = ... }` where the key supports uncertainty.
 
 | Key | Type / unit | Meaning |
 |---|---|---|
@@ -53,12 +54,20 @@ declares the uncertainty of the inputs of the extrapolation, which
 `frenkel::stats::low_tail_uncertainty` propagates. It is additive under
 `schema_version = 1`: no meaning, unit or default of an existing key changes,
 so no version bump. **One table, one subtable per named input** was chosen
-over per-parameter keys in `[low_tail]`: the declarations stay apart from the
-question asked, and a later section (a projection, a rating) can add its own
-subtables. Rejected: `sigma` and `relative_sigma` keys inside `[low_tail]`.
-The projection and rating results of the library (`projection_uncertainty`,
-`rating_uncertainty`) have no CLI section yet, so they have no input table;
-`[uncertainty.tau]` and the like are refused as unknown keys.
+over per-parameter keys in `[low_tail]` to keep the declarations separate
+from the question asked. The CLI has no input for `projection_uncertainty`
+or `rating_uncertainty`. A run containing both `[uncertainty]` and
+`[projection]` fails even if it also requests an analytic low tail.
+
+The refusal is deliberate (#830). `[uncertainty]` is a run-wide table and
+does not say which result it describes. Its `area-ratio` subtable names a
+quantity that `[projection]` also has (`area_ratio`), and the projection's
+`interval_95` would ignore that declaration. A warning on stderr does not
+travel with `summary.json`, so a saved report could be read as if the
+declared uncertainty were included in the projected life. The cost is that a
+meaningful low-tail declaration cannot share a run with `[projection]`: put
+the two questions in separate input files. Allowing the combination later
+is additive.
 
 | Key | Type / unit | Meaning |
 |---|---|---|
@@ -70,9 +79,9 @@ The projection and rating results of the library (`projection_uncertainty`,
 
 A subtable needs at least one of its keys. A refusal names the key, for
 example `uncertainty.extension-slope.sigma`. The inputs are taken as
-independent. An `[uncertainty]` with no analytic `[low_tail]` is ignored and
-warned about on stderr, not refused. Example:
-`examples/low_tail_uncertainty.toml`.
+independent. In the absence of both an analytic `[low_tail]` and
+`[projection]`, the CLI ignores `[uncertainty]` with a warning on stderr.
+See `examples/low_tail_uncertainty.toml`.
 
 `[low_tail]` with `method = "multilevel-splitting"` (#353) estimates, by
 `frenkel::percolation::splitting`, the probability that the `[lattice]` has
@@ -91,8 +100,29 @@ combined with `[percolation]` (one `[lattice]` serves both). Example:
 `[integrator]` (the CSV has one table, one row per sample, so it cannot hold
 both). For the same reason `[percolation]` and `[integrator]` cannot be
 combined. `[lattice]` also goes with `[circuit]`. A run needs at least one of
-`[percolation]`, `[integrator]`, `[weibull]`, `[circuit]` and `[stack]`. A thread count is not an input key: `--threads N`
+`[percolation]`, `[integrator]`, `[weibull]`, `[circuit]`, `[stack]`, `[stack_mc]`,
+`[low_tail]` and `[projection]`. The command-line option `--threads N`
 sets only the rayon pool size and cannot change results.
+
+### `[projection]` (M11, #830)
+
+This section can run alone with `schema_version = 1`. All keys are required.
+Use bare finite numbers and a single time unit throughout. The three
+nonempty arrays must have equal length. Entry `i` in each describes the same
+device. Supply at least two distinct stress voltages and at least one failure
+at each voltage. The fit uses these rows independently of any `[weibull]`
+section. See [the synthetic example](../../examples/projection.toml).
+
+| Key in `[projection]` | Type / unit | Meaning |
+|---|---|---|
+| `times` | array of positive numbers | Time of failure or end of observation. |
+| `censored` | array of booleans | `true` for right censoring, `false` for an observed failure. |
+| `voltage` | array of positive numbers, V | Stress voltage for each observation. |
+| `use_voltage` | positive number, V | Voltage at which to project life. |
+| `area_ratio` | positive number | Use area divided by test area. |
+| `temperature_factor` | positive number | Caller-supplied Weibull scale ratio η(use temperature) / η(stress temperature), shared by all four laws. |
+| `target_fraction` | number in (0, 1) | Cumulative failure fraction at the use area. |
+| `target_life` | positive number, same unit as `times` | Life to meet when finding the maximum use voltage. |
 
 ### `[rate_law]`, `[stress]` and `[integrator]` (M2, #216)
 
@@ -714,6 +744,49 @@ one shape every low-percentile route reports:
 | `extrapolated` | Analytic: `true` when `probability < 1/n`, the value rests on the Weibull form alone. Splitting: `true` when some level of some replicate kept fewer than 5 survivors, the target lies beyond the support of the levels. |
 | `warnings` | Array of `{code, message}`; empty when none apply. Codes: `thin-oxide`, `thick-oxide`, `multilayer-stack`, `beta-below-measured`, `beta-above-measured`, `sparse-levels` (splitting). |
 | `uncertainty` | `weibull-analytic` only (#406, additive). Always present with `treated_exact` (the inputs counted as exact: none declared, or declared zero) and `statement` (the same as a sentence). With `[uncertainty]` declared it adds `independence`, `anchor_quantile`, `sampling_interval_95` (equal to `interval_95`), `parameter_interval_95` (the declared parameter uncertainty alone), `combined_interval_95`, `dominant_input`, `alternatives` (`low` and `high`, each `{probability, value, source}`, when slope alternatives are declared), `inputs` (one row per input: `name`, `status` of `declared`, `exact` or `assumed-no-uncertainty`, `scale`, `sensitivity`, `variance`, `curvature_ratio`) and `first_order_adequate`. Without `[uncertainty]` every other field of `low_tail` is as before. |
+
+### Projection report
+
+When `[projection]` runs, `summary.json` includes `projection`. This section
+contributes no `samples.csv` rows. As for the analytic low tail, the query
+inputs appear directly in this block. It echoes `use_voltage`, `area_ratio`,
+`target_fraction` and `target_life`. The `temperature_factor` object gives
+the caller's `value`, `source = "user"` and `treated_exact = true`. The 95%
+intervals cover fit uncertainty with that factor held fixed. All lives,
+including interval bounds, use the unit of `times`. All voltages are in V.
+
+- `laws` preserves the order of `stats::projection::project`. The `law` IDs
+  are `thermochemical_e`, `one_over_e`, `power_law` and `hydrogen_release`.
+  The last two share a fit. Each `fit` gives `beta`, `intercept`, `slope`,
+  `log_likelihood`, observation count `n` (including censored rows),
+  `failures` and `levels`. The slope is the change in ln η per unit of the
+  law's covariate. The first law uses field E (V/m), the second uses 1/E
+  (m/V) and the last two use ln(V). The library uses its reference thickness
+  `comparison::OXIDE_THICKNESS` (2.67 nm) to convert voltage to field.
+- Each row also gives `delta_aic` relative to the best fit, `candidate`
+  (ΔAIC ≤ 2), projected `life`, delta-method `interval_95` with `lower` and
+  `upper`, and `life_over_longest`. The `max_voltage` object has either a
+  numeric `limit` meeting the target life or a `no_limit` reason. The search
+  runs from one quarter of the lowest stress voltage to four times the
+  highest. `bracket_top` means life still meets the target at the top,
+  `bracket_bottom` means it falls short even at the bottom, and
+  `not_decreasing` means fitted life does not decrease with voltage.
+- `statement.kind` is `agree` when the candidate lives are within a factor
+  of two. It gives the best-AIC `law`, its `life`, and the candidate range
+  `low` to `high`. For `disagree`, `statement` has only `kind`, `lives`
+  (candidate `{law, life}` pairs in library order, best first) and `ratio`
+  (largest life divided by smallest). `run` prints a one-line notice on
+  stderr and gives no aggregate life.
+- `extrapolation` reports `voltage_over_highest` and `voltage_over_lowest`
+  relative to the stress voltages, `longest_observed` including censoring,
+  the area-scaled `fraction_at_test_area`, `lowest_observed_fraction`
+  (the smallest failure plotting position across levels) and their ratio
+  `fraction_over_lowest`.
+
+If any projected number is non-finite, including an interval bound, the
+run fails before writing the report.
+
+### Numeric representation
 
 `summary.json` carries no per-sample values, so no `t_BD`: a sample that
 never breaks down shows there only as the gap between `broken_down` and

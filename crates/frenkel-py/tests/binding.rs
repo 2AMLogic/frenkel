@@ -7,13 +7,14 @@ use frenkel_cli::output::Column;
 use frenkel_cli::run::{run_text, run_text_threads};
 use frenkel_py::core::{self, Value};
 
-const EXAMPLES: [&str; 6] = [
+const EXAMPLES: [&str; 7] = [
     "growth.toml",
     "percolation.toml",
     "weibull.toml",
     "integrator.toml",
     "pulsed.toml",
     "stack.toml",
+    "projection.toml",
 ];
 
 fn example(name: &str) -> String {

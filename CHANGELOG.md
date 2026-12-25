@@ -7,6 +7,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel-cli run` and `frenkel.run` accept a standalone `[projection]`
+  table of right-censored observations at several stress voltages (#830).
+  The summary compares four fits and their 95% life intervals. When the
+  candidate laws disagree it reports their individual lives and spread.
 - `[growth]` runs field-driven breakdown paths from TOML in the CLI and
   Python (#828). Reports include contact probabilities, stopping reasons,
   step quantiles and optional paths. Sweeps can vary a named conductor's

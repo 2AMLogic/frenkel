@@ -187,6 +187,28 @@ pub struct WeibullSection {
     pub quantity: Option<Quantity>,
 }
 
+/// `[projection]` (M11). Row i of the three arrays is one observation.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectionSection {
+    /// Failure or censoring times in one common unit.
+    pub times: Vec<f64>,
+    /// True for a right-censored observation.
+    pub censored: Vec<bool>,
+    /// Stress voltage of each observation (V).
+    pub voltage: Vec<f64>,
+    /// Voltage at which to project life (V).
+    pub use_voltage: f64,
+    /// Use area divided by test area.
+    pub area_ratio: f64,
+    /// Caller-supplied ratio of Weibull scales at use and stress temperatures.
+    pub temperature_factor: f64,
+    /// Cumulative failure fraction at the use area.
+    pub target_fraction: f64,
+    /// Life required for the maximum voltage, in the unit of `times`.
+    pub target_life: f64,
+}
+
 /// The route of `[low_tail]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub enum LowTailMethod {
@@ -1192,6 +1214,8 @@ pub struct Input {
     pub percolation: Option<PercolationSection>,
     /// `[weibull]`.
     pub weibull: Option<WeibullSection>,
+    /// `[projection]`.
+    pub projection: Option<ProjectionSection>,
     /// `[low_tail]`.
     pub low_tail: Option<LowTailSection>,
     /// `[uncertainty]`: declared uncertainty of the `[low_tail]` inputs.
