@@ -439,21 +439,6 @@ impl OxideGameSession {
         Self::with_seed64(u64::from(seed), start_level, lock_level)
     }
 
-    /// Creates a new game session parsing a hex (`"0x2A07"` / `"2a07"`) or decimal seed string.
-    #[wasm_bindgen]
-    #[must_use]
-    pub fn from_seed_hex(seed_str: &str, start_level: usize, lock_level: bool) -> Self {
-        let trimmed = seed_str.trim();
-        let clean = trimmed
-            .strip_prefix("0x")
-            .or_else(|| trimmed.strip_prefix("0X"))
-            .unwrap_or(trimmed);
-        let parsed = u64::from_str_radix(clean, 16)
-            .or_else(|_| trimmed.parse::<u64>())
-            .unwrap_or(0x2A07);
-        Self::with_seed64(parsed, start_level, lock_level)
-    }
-
     /// Immediately sets `t_ox_nm` (`1.0 ..= 8.0`) without slew lag and checks whether
     /// pinching compressed existing defects into a spanning percolation cluster.
     #[wasm_bindgen]

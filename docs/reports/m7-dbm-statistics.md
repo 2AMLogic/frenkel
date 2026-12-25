@@ -572,18 +572,28 @@ the run was Spot and not on-demand.
 Two things cost money without producing records and are listed so the figure
 above is not read as the price of a clean run: a first pair of shards failed in
 seconds because the batch image carries no C compiler for the Rust linker (the
-shard script now installs one and records what it did), and one shard was
-refused at launch on the fleet's vCPU budget and relaunched when earlier shards
-finished. Neither is a frenkel defect and neither needed a change outside this
-repository.
+campaign's shard script was then changed to install one and record what it
+did), and one shard was refused at launch on the fleet's vCPU budget and
+relaunched when earlier shards finished. Neither is a frenkel defect and
+neither needed a change outside this repository.
 
-**Regenerating the block.** The merge is
+**Regenerating the block.** Growth is the example's `shard` mode, one call per
+shard:
+`cargo run --release --example m7_dbm_statistics -- shard resolve <first> <count> <file>`.
+It grows samples `first .. first + count` of the 1300 and writes their records
+to `<file>`; the eight shards above are four calls with `<count>` 163 and four
+with 162. The merge is
 `cargo run --release --example m7_dbm_statistics -- merge <dir-of-records>`,
 and `radial_resolve_block_of_the_report_is_the_library_output` checks the
 embedded block byte for byte. That test is `#[ignore]`d, like `radial-full`'s
 and for the same reason: regenerating the records from scratch is about 4.5
 hours on 16 threads in a release build (9.85 instance-hours as actually run
-above), so the block is not re-derived on an ordinary `cargo test`.
+above), so the block is not re-derived on an ordinary `cargo test`. The
+campaign's machine-bootstrap wrapper, `scripts/m7-dimension-shard.sh`, was
+written for this one campaign (#196) and is not in the tree; its last version
+is at commit `ea838b5` (`git show ea838b5:scripts/m7-dimension-shard.sh`). It
+installed a C compiler and the Rust toolchain, built the example, recorded the
+machine, and ran the built binary in that `shard` mode.
 
 **Which trees grew it.** The 1300 records were grown across two trees: shards
 1 to 7 (samples 0 to 1138, 87.5 % of the runs) at a commit that is in neither

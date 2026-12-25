@@ -10,6 +10,7 @@
 //! is an absent `uncertainty`.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use frenkel::parameter::{Parameter, Source};
@@ -591,6 +592,50 @@ pub struct SegmentFailureSummary {
     pub upper: Option<f64>,
 }
 
+/// A DBM contact frequency and its Wilson score interval.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ContactEstimate {
+    /// Runs with this outcome.
+    pub count: u64,
+    /// Fraction of the ensemble.
+    pub probability: f64,
+    /// Two-sided Wilson interval.
+    pub interval_95: Bounds,
+}
+
+/// One observed set of contacted conductors.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GrowthOutcome {
+    /// In conductor index order. Empty for no contact.
+    pub conductors: Vec<String>,
+    /// Probability of exactly this set.
+    #[serde(flatten)]
+    pub estimate: ContactEstimate,
+}
+
+/// Summary of a breakdown-path ensemble.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GrowthSummary {
+    /// Random seed.
+    pub seed: u64,
+    /// First sample index.
+    pub first_sample: u32,
+    /// Number of paths.
+    pub samples: u64,
+    /// Grid dimensions.
+    pub cells: [usize; 3],
+    /// Starting conductor.
+    pub origin: String,
+    /// Observed contact sets, including simultaneous contacts.
+    pub outcomes: Vec<GrowthOutcome>,
+    /// Marginal probability for each non-origin conductor, including zeros.
+    pub touched: BTreeMap<String, ContactEstimate>,
+    /// Counts by reason for stopping.
+    pub stop_reasons: BTreeMap<&'static str, u64>,
+    /// Type-7 quantiles of the number of grown cells over all runs.
+    pub step_quantiles: BTreeMap<&'static str, f64>,
+}
+
 /// The whole `summary.json`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Summary {
@@ -621,6 +666,9 @@ pub struct Summary {
     /// Present when `[stack_mc]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stack_mc: Option<StackMcSummary>,
+    /// Present when `[growth]` ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub growth: Option<GrowthSummary>,
     /// Present for a film or stack run with `[population]`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub population: Option<PopulationSummary>,
@@ -632,20 +680,22 @@ pub struct Summary {
     pub closed_loop: Option<ClosedLoopSummary>,
 }
 
-/// One column of `samples.csv`.
+/// One column of `samples.csv` or `grown.csv`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Column {
     /// Sample index.
     Index(Vec<u32>),
     /// Integer count.
     Count(Vec<u32>),
-    /// A layer index that a sample may not have; an empty cell when absent.
+    /// A layer index or contact step. The cell is empty when absent.
     OptionalIndex(Vec<Option<usize>>),
     /// Float, written shortest-round-trip (`{:e}`); positive infinity is
     /// written `inf`.
     Float(Vec<f64>),
     /// Float that a sample may not have; an empty cell when absent.
     OptionalFloat(Vec<Option<f64>>),
+    /// Stop reason or conductor name, with an empty cell for no contact.
+    Text(Vec<Option<String>>),
     /// Boolean flag, such as `censored` or `extrinsic`.
     Flag(Vec<bool>),
 }
@@ -657,6 +707,7 @@ impl Column {
             Self::Float(v) => v.len(),
             Self::OptionalFloat(v) => v.len(),
             Self::OptionalIndex(v) => v.len(),
+            Self::Text(v) => v.len(),
             Self::Flag(v) => v.len(),
         }
     }
@@ -674,8 +725,18 @@ impl Column {
                 Some(x) => write!(out, "{x}"),
                 None => Ok(()),
             },
+            Self::Text(v) => out.write_str(&csv_text(v[row].as_deref().unwrap_or_default())),
             Self::Flag(v) => write!(out, "{}", v[row]),
         };
+    }
+}
+
+/// Quote a CSV text cell only when required.
+pub(crate) fn csv_text(s: &str) -> Cow<'_, str> {
+    if s.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", s.replace('"', "\"\"")).into()
+    } else {
+        s.into()
     }
 }
 
@@ -711,13 +772,15 @@ impl SampleTable {
     }
 }
 
-/// The result of a run: what `summary.json` and `samples.csv` hold.
+/// The summary, samples and any saved growth paths from one run.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Report {
     /// The summary.
     pub summary: Summary,
     /// The per-sample table.
     pub samples: SampleTable,
+    /// Optional per-step table for the first `growth.save_paths` paths.
+    pub grown: Option<SampleTable>,
 }
 
 impl Report {

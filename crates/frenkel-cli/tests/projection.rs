@@ -132,6 +132,8 @@ fn cli(text: &str, threads: usize, success: bool) -> (Vec<u8>, String) {
         std::process::id(),
         std::thread::current().id()
     ));
+    // A test that panicked earlier in this process may have left it behind.
+    let _ = fs::remove_dir_all(&dir);
     fs::create_dir(&dir).unwrap();
     fs::write(dir.join("input.toml"), text).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_frenkel-cli"))

@@ -11,6 +11,10 @@ All notable changes to this project are recorded here. The format follows
   table of right-censored observations at several stress voltages (#830).
   The summary compares four fits and their 95% life intervals. When the
   candidate laws disagree it reports their individual lives and spread.
+- `[growth]` runs field-driven breakdown paths from TOML in the CLI and
+  Python (#828). Reports include contact probabilities, stopping reasons,
+  step quantiles and optional paths. Sweeps can vary a named conductor's
+  voltage and plot its contact probability.
 - `frenkel-cli` accepts an optional `[population]` section for constant-voltage
   films and planar stacks without conduction (#829). It records each sample's
   draws and reports intrinsic, extrinsic and combined failure fractions at
@@ -416,6 +420,9 @@ All notable changes to this project are recorded here. The format follows
 ### Removed
 
 - Four uncalled `pub` accessors (#566): `percolation::WeightedOrder::remaining_weight`, `RecoveryStress::with_off_field`, `Cycle::hazard_per_period` and `HeatField::with_settings`, each with no caller, test or doc reference anywhere in the tree (operator ruling 2026-11-23). `with_off_field` re-assigned `e_off` without the finiteness check `RecoveryStress::new` enforces, so removing it closes a path to a non-finite off-field in an otherwise validated value; `HeatField` solver settings stay write-once at `Settings::default()` (the field and its reads are unchanged). `Propagation::sampling_sd` and `FrequencyTerm::eps_r_f0` stay, completing symmetric accessor sets whose siblings are in use; the wider class of uncalled accessors is explicitly deferred. No numeric result can change: nothing called the removed functions.
+- The `OxideGameSession.from_seed_hex` export of the WASM front end (#839), a
+  second seed parser that the site never called; its one caller, a Node parity
+  test, now uses the constructor as the site does.
 - The uncalled `preview_waveform` export of the WASM front end (#820). It
   sampled `game::waveform_voltage` into a `Float64Array` without allocating a
   session, and nothing called it: its definition in

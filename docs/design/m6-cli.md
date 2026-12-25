@@ -59,6 +59,16 @@ from the question asked. The CLI has no input for `projection_uncertainty`
 or `rating_uncertainty`. A run containing both `[uncertainty]` and
 `[projection]` fails even if it also requests an analytic low tail.
 
+The refusal is deliberate (#830). `[uncertainty]` is a run-wide table and
+does not say which result it describes. Its `area-ratio` subtable names a
+quantity that `[projection]` also has (`area_ratio`), and the projection's
+`interval_95` would ignore that declaration. A warning on stderr does not
+travel with `summary.json`, so a saved report could be read as if the
+declared uncertainty were included in the projected life. The cost is that a
+meaningful low-tail declaration cannot share a run with `[projection]`: put
+the two questions in separate input files. Allowing the combination later
+is additive.
+
 | Key | Type / unit | Meaning |
 |---|---|---|
 | `[uncertainty].anchor_quantile` | number in (0, 1), default 0.1 | Anchor quantile of the extension (assumed convention). |
@@ -535,6 +545,81 @@ model's own and is tested; the magnitude waits on a read source
 Out of scope: resistance quantiles over many runs, I-V of the broken spot,
 shunt networks (#346), continued stress (#345).
 
+### `[growth]` (M7, #828)
+
+The optional `[growth]` section runs a dielectric breakdown model (DBM)
+ensemble on its own grid. See [the growth design](m7-growth.md) and the
+[three-conductor example](../../examples/growth.toml). The numbers in the
+example are illustrative. The CLI passes the specification and options to
+`dbm_stats::run_ensemble_with` and reports `contact_statistics` and `touched`.
+
+| Key under `[growth]` | Type / unit | Meaning |
+|---|---|---|
+| `nx`, `ny`, `nz` | positive integers | Cell counts. Use `nz = 1` for 2-D. The grid can have at most 262,144 cells. |
+| `h` | positive number, m | Cubic cell edge. |
+| `conductors.<name>.min`, `max` | triples of integers | Lower and upper corners in zero-based cell coordinates `[x,y,z]`. Include `min` and exclude `max` on each axis. Boxes must be nonempty, inside the grid and pairwise disjoint. |
+| `conductors.<name>.voltage` or `charge` | number, V or C | Give exactly one. A charge makes this conductor float. Give zero explicitly for an isolated conductor. At most one may float, only in ideal mode, and a nonzero charge needs `permittivity`. |
+| `origin` | name | Fixed-voltage conductor where growth starts. |
+| `stop_on` | optional array of names | Stop at the first contact with any listed conductor. Defaults to all except the origin. `[]` lets growth continue after any contact. Listing the origin is an error. |
+| `eta` | nonnegative number | Growth exponent. |
+| `max_steps` | positive integer | Limit on the number of grown cells, at most 2^32 − 1. |
+| `threshold` | optional nonnegative number, V/m | Minimum candidate field, in addition to the model's field cutoff. |
+| `channel` | optional table | Omit for ideal mode. A finite channel requires both `conductivity` and `dielectric_conductivity`, positive numbers in S/m. |
+| `tolerance` | optional positive number | Relative tolerance of the stencil solve. The library default is 1e-12. The ratio of channel to dielectric conductivity must be at most 1e6 and its product with the tolerance at most 1e-6. |
+| `permittivity` | optional positive number, F/m | Ideal mode only. |
+| `charge_budget`, `energy_budget` | optional positive numbers, C and J | Stop on reaching the limit on absolute origin charge or energy. Either needs ideal mode and `permittivity`. |
+| `seed`, `samples`, `first_sample` | as for `[percolation]` | Give the seed and a positive sample count. The first index defaults to 0 and the last must fit in a `u32`. Use a distinct seed for growth when combining runs. |
+| `save_paths` | optional integer, default 0 | Save this many paths starting at `first_sample`, up to 16 or `samples`, whichever is smaller. |
+
+The CLI checks the cell product for overflow and applies the limit before
+expanding any box. Each worker needs field arrays the size of the grid. The
+limit bounds those arrays per worker, while the ensemble retains records for
+all samples regardless of `save_paths`.
+
+Use a named table such as `[growth.conductors.right]` so that
+`growth.conductors.right.voltage` works as a sweep axis. A name is a nonempty
+sequence of ASCII letters, digits, underscores and hyphens. Library indices
+start at zero in case-sensitive lexicographic order of the names, independent
+of table order. Within each box, cells are in increasing grid index
+`x + nx * (y + ny * z)`.
+
+Only one section can write `samples.csv`. Growth excludes `[percolation]`,
+`[stack_mc]`, `weibull.samples` and an `[integrator]` that writes samples.
+An integrator with `table = "quantiles"` can accompany growth.
+
+#### Growth output
+
+`summary.json` has a `growth` block with the seed, first sample, sample count,
+grid dimensions (`cells`), origin and the following statistics.
+
+- `outcomes` lists each observed exact contact set. Its `conductors` array
+  holds names in index order, e.g. `["left","right"]` for both electrodes or
+  `[]` for no contact. Each entry reports `count`, `probability` and a Wilson
+  `interval_95` with `lower` and `upper`. Unobserved sets are omitted.
+- `touched.<name>` reports the same quantities for contact with that conductor
+  alone or in combination. Every non-origin conductor appears, even with
+  zero contacts. These scalar leaves give the sweep its probability columns,
+  e.g. `growth.touched.right.probability`. A run may touch several conductors,
+  so these probabilities need not sum to one. The exact sets stay in JSON.
+- `stop_reasons` counts all five reasons, including zeros, under `contact`,
+  `step_limit`, `no_candidate`, `charge_budget` and `energy_budget`.
+- `step_quantiles` gives `p05`, `p50` and `p95` over all samples including
+  zero-step runs. At probability `p` (0.05, 0.50 or 0.95),
+  `frenkel::compliance::quantile` linearly interpolates the sorted step
+  counts at zero-based position `(samples − 1) p` (Hyndman–Fan type 7).
+
+`samples.csv` has columns
+`sample,stop_reason,steps,first_contact,first_contact_step,path_resistance`.
+First contact includes contacts outside `stop_on` and contacts already present
+at step zero. The earliest step wins, then the lowest conductor index. With
+no contact the last three cells are empty. A finite channel reports the
+first contact's path resistance in ohms, the library's upper bound on network
+resistance. In ideal mode this cell is empty.
+
+Positive `save_paths` adds `grown.csv` with columns `sample,step,cell`. Each
+row is a cell in `DbmRecord::grown`, in sample then growth order. Steps
+start at one. A sample that grows no cells contributes no rows.
+
 ### Versioning policy
 
 New optional keys and sections may be added without a bump (#241 adds
@@ -827,13 +912,14 @@ DIR/manifest.json -o NEW_DIR [--threads N]` replays a finished sweep.
   running grid points concurrently (a second level of parallelism; the
   per-run result does not depend on it).
 - **Outputs.** `DIR/runs/<id>/summary.json` and `samples.csv` (absent for a
-  run with no per-sample rows), written by `write_report`.
+  run with no per-sample rows), plus `grown.csv` for saved growth paths,
+  written by `write_report`.
 - **Manifest.** `DIR/manifest.json`, `manifest_version = 1`: `engine`
   (`version`, and `commit` embedded by `build.rs` from `git rev-parse HEAD`,
   else `FRENKEL_COMMIT`, else `unknown`), `sweep_hash` (SHA-256 of the base and
   the axes), `threads` (as passed, else `null`), `axis_keys`, and per run `id`,
   `index`, `axes`, `input_hash`, the resolved `input` inline, `seeds` (`seed`,
-  `first_sample`, `samples` of `percolation`, `integrator` and `stack_mc`),
+  `first_sample`, `samples` of `percolation`, `integrator`, `stack_mc` and `growth`),
   `status` (`ok` or `failed`, with `error`), `output_hashes` (SHA-256 of each
   output file), `wall_s` and `cpu_s`. Timings and `threads` appear only here,
   never in a run's outputs, so the output hashes do not depend on the thread
@@ -876,8 +962,9 @@ DIR/manifest.json -o NEW_DIR [--threads N]` replays a finished sweep.
 or a TOML `str`; the result is `{"summary": dict, "samples": {column: list}}`
 with the content of `summary.json` and `samples.csv` (absent optional cells
 are `None`, `inf` stays `float('inf')`, TOML integers and floats stay
-distinct). A dict is written to TOML text and fed to the one parser; the
-thread pool is `frenkel_cli::run::run_text_threads`, shared with `main.rs`.
+distinct). With positive `growth.save_paths`, the result also has `grown`,
+the columns of `grown.csv` as lists. Dict input goes through the same TOML
+parser. Both Python and `main.rs` use `frenkel_cli::run::run_text_threads`.
 `threads=0` is refused as on the command line.
 
 Decision: conversion lives in a pyo3-free module (`core.rs`) tested natively,

@@ -496,8 +496,8 @@ The report also carries the M8, M9, M10 and M11 rows (#294, #295, #299, #301, #3
 ## M7 — Field-driven growth of the breakdown path
 
 Where the damage goes after the first connection. M6's release does not wait
-on this milestone; it builds on M0, M1, M3 and the conducting-path solve, and
-reaches the CLI through an input-schema addition once it lands. Decisions are
+on this milestone. It builds on M0, M1, M3 and the conducting-path solve.
+The CLI runs it through [`[growth]`](design/m6-cli.md) (#828). Decisions are
 in [`docs/design/m7-growth.md`](design/m7-growth.md).
 
 - Step-by-step growth of the broken region on the cell lattice, with growth

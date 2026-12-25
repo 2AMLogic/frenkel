@@ -7,7 +7,8 @@ use frenkel_cli::output::Column;
 use frenkel_cli::run::{run_text, run_text_threads};
 use frenkel_py::core::{self, Value};
 
-const EXAMPLES: [&str; 6] = [
+const EXAMPLES: [&str; 7] = [
+    "growth.toml",
     "percolation.toml",
     "weibull.toml",
     "integrator.toml",
@@ -48,6 +49,7 @@ fn binding_output_is_bit_identical_to_cli_on_1_2_and_8_threads() {
                 same(&got.summary, &want.summary),
                 "{name} summary, {n} threads"
             );
+            assert_eq!(got.grown, want.grown, "{name} grown, {n} threads");
             assert_eq!(got.samples.len(), want.samples.len(), "{name}");
             for ((gk, gv), (wk, wv)) in got.samples.iter().zip(&want.samples) {
                 assert_eq!(gk, wk);
@@ -65,6 +67,37 @@ fn binding_output_is_bit_identical_to_cli_on_1_2_and_8_threads() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn growth_text_missing_contacts_and_saved_cells() {
+    let text = example("growth.toml");
+    let run = core::run(&text, None).unwrap();
+    let report = run_text(&text).unwrap();
+    let cells = run.grown.unwrap();
+    assert_eq!(cells[2].0, "cell");
+    let Column::Index(indices) = &report.grown.unwrap().columns[2].1 else {
+        panic!("expected cell indices")
+    };
+    assert_eq!(
+        cells[2].1,
+        indices
+            .iter()
+            .map(|&i| Value::Int(i.into()))
+            .collect::<Vec<_>>()
+    );
+    assert!(run.samples[3]
+        .1
+        .iter()
+        .any(|c| matches!(c, Value::Str(s) if s == "left" || s == "right")));
+
+    let no_path = text.replace("save_paths = 3", "threshold = 1e12");
+    let run = core::run(&no_path, None).unwrap();
+    assert!(run.grown.is_none());
+    assert_eq!(run.samples[1].1[0], Value::Str("no_candidate".into()));
+    for (_, column) in &run.samples[3..] {
+        assert!(column.iter().all(|c| *c == Value::Null));
     }
 }
 
