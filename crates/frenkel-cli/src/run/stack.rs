@@ -27,14 +27,14 @@ use frenkel::fields::{self, Geometry, GeometrySolution, Layer};
 use frenkel::kinetics::{GenerationRate, OutOfRange, YieldBranch};
 use frenkel::lattice::Lattice;
 use frenkel::parameter::{Parameter, Source};
-use frenkel::stack::{self, Stack, StackError, StackLayer};
+use frenkel::stack::{self, Stack, StackError, StackLayer, StackPopulation, StackPopulationError};
 use frenkel::validation::SWEEP_A0;
 
-use super::{build_law, build_law_in, path_name, reported_user};
+use super::{build_law, build_law_in, path_name, reported_user, PopulationOutput, SampleOutput};
 use crate::error::CliError;
 use crate::input::{
-    GradingKeys, Number, RateLawSection, StackConductionInput, StackGeometry, StackMcSection,
-    StackSection, DEFAULT_IMAGE_FORCE_PIECES,
+    GradingKeys, Number, PopulationSection, RateLawSection, StackConductionInput, StackGeometry,
+    StackMcSection, StackSection, DEFAULT_IMAGE_FORCE_PIECES,
 };
 use crate::output::{
     Column, InterfaceField, ReportedParameter, ShellBoundaryField, StackConductionSummary,
@@ -188,13 +188,12 @@ fn stack_error(e: &StackError) -> CliError {
     })
 }
 
-/// What `[stack_mc]` adds to the report: its summary, its parameters and
-/// its CSV columns.
-type StackMcOutput = (
-    StackMcSummary,
-    Vec<ReportedParameter>,
-    Vec<(Cow<'static, str>, Column)>,
-);
+fn stack_population_error(e: StackPopulationError) -> CliError {
+    match e {
+        StackPopulationError::Population(error) => error.into(),
+        StackPopulationError::Stack(error) => stack_error(&error),
+    }
+}
 
 /// Each mechanism's energy-window report paired with where its window came
 /// from (`None` for a mechanism without an energy window), in mechanism
@@ -443,7 +442,8 @@ fn solve_stack_conduction(
 pub(super) fn run_stack_mc(
     r: &RateLawSection,
     m: &StackMcSection,
-) -> Result<StackMcOutput, CliError> {
+    population: Option<&PopulationSection>,
+) -> Result<SampleOutput<StackMcSummary>, CliError> {
     let mut reported = Vec::new();
     // The power law needs one thickness and `Input::parse` refused it, so
     // no law built here reads `t_ox`; NaN makes a slip fail loudly.
@@ -498,19 +498,46 @@ pub(super) fn run_stack_mc(
         .iter()
         .map(|o| o.as_deref().unwrap_or(law.as_ref()))
         .collect();
-    let stack = Stack::new(
-        &layers,
-        rule.to_library(),
-        &laws,
-        voltage,
-        temperature,
-        end_time,
-    )
-    .map_err(|e| stack_error(&e))?
-    .with_geometry(geometry)
-    .map_err(|e| stack_error(&e))?;
-    let (stack, solve) = match &m.conduction {
-        Some(c) => {
+    let first = m.first_sample.unwrap_or(0);
+    // Reuse the runner's nominal stack for the field report in either case.
+    let varied;
+    let mut plain;
+    let (stack, solve, paths, results, population) = if let Some(p) = population {
+        varied = StackPopulation::new(
+            p.spec(),
+            &layers,
+            rule.to_library(),
+            &laws,
+            voltage,
+            temperature,
+            end_time,
+        )
+        .map_err(stack_population_error)?;
+        let samples = varied
+            .run(m.seed, first, m.samples)
+            .map_err(stack_population_error)?;
+        let fractions = stack::failure_fractions(&samples, &p.report_times);
+        let (draws, results) = samples.into_iter().map(|s| (s.draw, s.stack)).unzip();
+        (
+            varied.stack(),
+            None,
+            Vec::new(),
+            results,
+            Some(PopulationOutput { draws, fractions }),
+        )
+    } else {
+        plain = Stack::new(
+            &layers,
+            rule.to_library(),
+            &laws,
+            voltage,
+            temperature,
+            end_time,
+        )
+        .map_err(|e| stack_error(&e))?
+        .with_geometry(geometry)
+        .map_err(|e| stack_error(&e))?;
+        let solve = if let Some(c) = &m.conduction {
             let (solve, windows) = solve_stack_conduction(
                 c,
                 m,
@@ -533,19 +560,20 @@ pub(super) fn run_stack_mc(
                     c.mechanisms[j].kind, w.window_kt_used
                 );
             }
-            let stack = stack.with_conduction(&solve).map_err(|e| stack_error(&e))?;
-            (stack, Some((solve, windows)))
-        }
-        None => (stack, None),
+            plain = plain.with_conduction(&solve).map_err(|e| stack_error(&e))?;
+            Some((solve, windows))
+        } else {
+            None
+        };
+        let problems = plain.problems().map_err(|e| stack_error(&e))?;
+        let paths: Vec<String> = problems
+            .iter()
+            .map(|p| path_name(p.path()).to_owned())
+            .collect();
+        let results = stack::run_problems(&problems, m.seed, first, m.samples)
+            .map_err(|e| stack_error(&e))?;
+        (&plain, solve, paths, results, None)
     };
-    let problems = stack.problems().map_err(|e| stack_error(&e))?;
-    let paths: Vec<String> = problems
-        .iter()
-        .map(|p| path_name(p.path()).to_owned())
-        .collect();
-    let first = m.first_sample.unwrap_or(0);
-    let results =
-        stack::run_problems(&problems, m.seed, first, m.samples).map_err(|e| stack_error(&e))?;
 
     let n_layers = layers.len();
     let fractions = stack::layer_fractions(n_layers, results.iter().map(|r| r.layer));
@@ -600,7 +628,7 @@ pub(super) fn run_stack_mc(
             .map(|i| {
                 (
                     format!("layer_{i}"),
-                    layer_conduction_summary(&stack, i, solve.energy[i]),
+                    layer_conduction_summary(stack, i, solve.energy[i]),
                 )
             })
             .collect();
@@ -667,7 +695,7 @@ pub(super) fn run_stack_mc(
         out_of_range: out_of_range.iter().map(ToString::to_string).collect(),
         conduction,
     };
-    Ok((summary, reported, columns))
+    Ok((summary, reported, columns, population))
 }
 
 fn layer_conduction_summary(stack: &Stack<'_>, i: usize, energy: f64) -> StackLayerConduction {
