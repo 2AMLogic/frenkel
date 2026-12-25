@@ -82,7 +82,9 @@ pub struct StackMcSummary {
     /// over the radial path of a shell in a coaxial one, where the cells
     /// read their sub-slab's local field.
     pub layer_field: Vec<f64>,
-    /// The integration path the library chose for each layer.
+    /// The integration path the library chose for each layer. Omitted
+    /// for populations, which do not expose their per-sample paths.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub paths: Vec<String>,
     /// Seed.
     pub seed: u64,
