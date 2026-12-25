@@ -1,0 +1,33 @@
+# M6/M8: sample-to-sample variation under a constant voltage. Compare the
+# intrinsic and extrinsic failure fractions at four times. All values are
+# illustrative, and the spreads are assumed. Absolute times are uncalibrated.
+schema_version = 1
+
+[lattice]
+area = 6.4e-17         # m^2, nominally 8 by 8 cells
+thickness = 3.0e-9     # m
+
+[rate_law]
+law = "one_over_e"
+lambda_ref = 1.0e-3   # 1/s
+E_ref = 5.0e8         # V/m
+G = 3.0e9             # V/m
+
+[stress]
+mode = "constant_voltage"
+voltage = 1.5          # V
+temperature = 398.15   # K
+current_density = 100  # A/m^2
+
+[integrator]
+seed = 1
+samples = 64
+
+[population]
+thickness_spread = 0.04
+area_spread = 0.10
+edge_spread = 0.05
+roughness = 0.02
+extrinsic_fraction = 0.2
+extrinsic_thinning = 0.15
+report_times = [50, 100, 200, 400]  # s

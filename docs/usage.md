@@ -102,7 +102,8 @@ It writes:
 
 - **`summary.json`** — the frenkel version, the input's `schema_version`, a
   `parameters` list (every value the run used, with its unit and its `source`:
-  `user` for a value you supplied, `assumed` for a library default), and one
+  `user` for a value you supplied, `assumed` for an unsourced default or
+  population parameter), and one
   block per section that ran. For `examples/percolation.toml` those blocks are
   `percolation` (cell counts, mean defects at breakdown, mean `N_BD`) and
   `weibull` (the fit of `N_BD`: `beta`, `eta`, their 95 % bounds, and the log
@@ -206,7 +207,7 @@ are [`data-provenance.md`](data-provenance.md).
 
 ## The examples
 
-Sixteen inputs are committed under [`examples/`](../examples). Fifteen are
+Seventeen inputs are committed under [`examples/`](../examples). Sixteen are
 `run` inputs, one is the `sweep` file above. Each file's leading comment names
 the milestone it demonstrates and what its numbers do and do not mean; the
 table is the short form of those comments.
@@ -225,6 +226,7 @@ contains.
 | [`examples/stack_coaxial.toml`](../examples/stack_coaxial.toml) | M3 | The same two layers as concentric shells around an inner electrode (`geometry = "coaxial_cylindrical"`, `r_inner` in metres): the field falls as `1 / r` through each shell and the capacitance is per unit axial length. One solve, no samples. | `stack` |
 | [`examples/circuit.toml`](../examples/circuit.toml) | M5/M6 | A breakdown spot grown through a current limit (compliance), reported at the stop of its growth. The lower the limit, the higher the final spot resistance. | `circuit` |
 | [`examples/pulsed.toml`](../examples/pulsed.toml) | M8 | Time to breakdown under a unipolar pulsed stress: `v_on` for `duty × period` of each period, `v_off` for the rest, until `horizon`. `time_calibrated = false`. | `integrator` |
+| [`examples/population.toml`](../examples/population.toml) | M6/M8 | Failure fractions at four times for intrinsic and extrinsic samples under constant voltage. The CSV gives each sample's thickness ratio, realised area ratio, edge field factor and extrinsic flag. | `integrator`, `population` |
 | [`examples/stack_mc.toml`](../examples/stack_mc.toml) | M8 | Breakdown of a two-layer stack at constant voltage: each layer runs its own Monte Carlo under its own field, and the stack breaks down when its first layer does. `samples.csv` says which layer that was. | `stack_mc` |
 | [`examples/stack_mc_polarity.toml`](../examples/stack_mc_polarity.toml) | M8 + M6 | The polarity-dependent breakdown of an asymmetric stack, through the conduction solve: one call gives the current density, each layer's field and the carrier energy, and the injection-energy law turns them into a rate. Flip the sign of `voltage` to swap cathode and anode. | `stack_mc` |
 | [`examples/schedule.toml`](../examples/schedule.toml) | M9 | A piecewise-constant stress schedule — a train of high-voltage pulses, then a long dwell at a lower voltage — with the failure fraction reported at the end of every segment. | `integrator` |

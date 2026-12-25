@@ -32,7 +32,7 @@ pub enum Origin {
     Citation,
     /// A published formula, named in `reference`.
     Formula,
-    /// A library default that nobody has sourced.
+    /// An unsourced library default or assumed model parameter.
     Assumed,
 }
 
@@ -424,9 +424,10 @@ pub struct IntegratorSummary {
     pub law: String,
     /// The stress mode (`stress.mode`).
     pub stress: String,
-    /// The integration path the library chose: `time_change` or
-    /// `next_reaction`.
-    pub path: String,
+    /// The integration path. A population has a separate problem per
+    /// sample and does not expose its paths.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     /// Seed.
     pub seed: u64,
     /// Index of the first sample.
@@ -456,6 +457,53 @@ pub struct IntegratorSummary {
     /// without the key reports what it did before.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub t_bd_quantiles: Option<TBdQuantilesSummary>,
+}
+
+/// Failure fractions at one report time. An empty group has no fraction.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PopulationFraction {
+    /// Report time in seconds.
+    pub time: f64,
+    /// Fraction of intrinsic samples that failed by this time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub intrinsic: Option<f64>,
+    /// Fraction of extrinsic samples that failed by this time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extrinsic: Option<f64>,
+    /// Fraction of all samples that failed by this time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub combined: Option<f64>,
+}
+
+/// Realised counts and failure fractions for a film or stack population.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PopulationSummary {
+    /// Number of intrinsic samples, including censored ones.
+    pub intrinsic_count: usize,
+    /// Number of extrinsic samples, including censored ones.
+    pub extrinsic_count: usize,
+    /// One row per requested time, in input order.
+    pub failure_fractions: Vec<PopulationFraction>,
+}
+
+impl From<frenkel::population::FailureFractions> for PopulationSummary {
+    fn from(f: frenkel::population::FailureFractions) -> Self {
+        Self {
+            intrinsic_count: f.intrinsic_count,
+            extrinsic_count: f.extrinsic_count,
+            failure_fractions: f
+                .times
+                .into_iter()
+                .enumerate()
+                .map(|(i, time)| PopulationFraction {
+                    time,
+                    intrinsic: f.intrinsic[i],
+                    extrinsic: f.extrinsic[i],
+                    combined: f.combined[i],
+                })
+                .collect(),
+        }
+    }
 }
 
 /// Summary of a `closed_loop` stress (`frenkel::stress::closed_loop`,
@@ -569,6 +617,9 @@ pub struct Summary {
     /// Present when `[stack_mc]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stack_mc: Option<StackMcSummary>,
+    /// Present for a film or stack run with `[population]`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub population: Option<PopulationSummary>,
     /// Present when `[circuit]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub circuit: Option<CircuitSummary>,
@@ -591,7 +642,7 @@ pub enum Column {
     Float(Vec<f64>),
     /// Float that a sample may not have; an empty cell when absent.
     OptionalFloat(Vec<Option<f64>>),
-    /// Censoring flag, `true` for a run stopped before breakdown.
+    /// Boolean flag, such as `censored` or `extrinsic`.
     Flag(Vec<bool>),
 }
 
