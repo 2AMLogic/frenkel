@@ -4,6 +4,7 @@
 //!
 //! `input` is the versioned input schema of `frenkel-cli`, as a `dict` or a
 //! TOML `str`. The result is `{"summary": dict, "samples": {column: list}}`.
+//! With saved growth paths it also has `grown` in the same column format.
 //! Parsing and running are `frenkel-cli`'s (`run_text_threads`); the
 //! conversion logic is in the pyo3-free [`core`] module.
 //!
@@ -97,7 +98,16 @@ fn to_py<'py>(py: Python<'py>, v: &Value) -> PyResult<Bound<'py, PyAny>> {
     })
 }
 
-/// Runs a frenkel input (dict or TOML string); see the crate docs.
+fn table_value(columns: Vec<(String, Vec<Value>)>) -> Value {
+    Value::Map(
+        columns
+            .into_iter()
+            .map(|(k, v)| (k, Value::List(v)))
+            .collect(),
+    )
+}
+
+/// Runs a frenkel input (dict or TOML string). See the crate docs.
 #[pyfunction]
 #[pyo3(signature = (input, threads=None))]
 fn run<'py>(
@@ -113,15 +123,12 @@ fn run<'py>(
     let out = py
         .detach(|| core::run(&text, threads))
         .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
-    let samples = Value::Map(
-        out.samples
-            .into_iter()
-            .map(|(k, v)| (k, Value::List(v)))
-            .collect(),
-    );
     let d = PyDict::new(py);
     d.set_item("summary", to_py(py, &out.summary)?)?;
-    d.set_item("samples", to_py(py, &samples)?)?;
+    d.set_item("samples", to_py(py, &table_value(out.samples))?)?;
+    if let Some(grown) = out.grown {
+        d.set_item("grown", to_py(py, &table_value(grown))?)?;
+    }
     Ok(d)
 }
 
@@ -152,12 +159,7 @@ fn sweep<'py>(
     let out = py
         .detach(|| core::sweep(text.as_deref(), from_manifest.as_deref(), &out_dir, threads))
         .map_err(err)?;
-    let table = Value::Map(
-        out.table
-            .into_iter()
-            .map(|(k, v)| (k, Value::List(v)))
-            .collect(),
-    );
+    let table = table_value(out.table);
     PyTuple::new(py, [to_py(py, &table)?, to_py(py, &out.manifest)?])
 }
 

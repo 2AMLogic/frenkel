@@ -25,7 +25,7 @@ const ID_LEN: usize = 12;
 /// The commit the CLI was built from (`build.rs`).
 const COMMIT: &str = env!("FRENKEL_CLI_COMMIT");
 /// Output files of a run that the manifest hashes.
-const OUTPUT_FILES: [&str; 2] = ["summary.json", "samples.csv"];
+const OUTPUT_FILES: [&str; 3] = ["summary.json", "samples.csv", "grown.csv"];
 
 fn io_err(what: &Path, e: &std::io::Error) -> CliError {
     CliError::Io(format!("{}: {e}", what.display()))
@@ -258,7 +258,7 @@ pub struct RunEntry {
     /// The resolved input text, so a replay needs the manifest alone.
     pub input: String,
     /// `seed`, `first_sample` and `samples` of each of `percolation`,
-    /// `integrator` and `stack_mc` the input has (`null` when absent).
+    /// `integrator`, `stack_mc` and `growth` the input has (`null` when absent).
     pub seeds: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
     /// `ok` or `failed`.
     pub status: String,
@@ -306,7 +306,7 @@ fn seeds_of(input: &str) -> BTreeMap<String, BTreeMap<String, serde_json::Value>
     let Ok(table) = toml::from_str::<toml::Table>(input) else {
         return out;
     };
-    for section in ["percolation", "integrator", "stack_mc"] {
+    for section in ["percolation", "integrator", "stack_mc", "growth"] {
         if let Some(t) = table.get(section).and_then(toml::Value::as_table) {
             let m = ["seed", "first_sample", "samples"]
                 .iter()
@@ -430,13 +430,7 @@ fn csv_cell(v: Option<&serde_json::Value>) -> String {
                 format!("{:e}", n.as_f64().expect("a JSON number is an f64"))
             }
         }
-        Some(serde_json::Value::String(s)) => {
-            if s.contains([',', '"', '\n', '\r']) {
-                format!("\"{}\"", s.replace('"', "\"\""))
-            } else {
-                s.clone()
-            }
-        }
+        Some(serde_json::Value::String(s)) => crate::output::csv_text(s).into_owned(),
         Some(other) => other.to_string(),
     }
 }

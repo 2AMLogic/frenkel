@@ -7,6 +7,11 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `[growth]` runs field-driven breakdown paths from TOML in the CLI and
+  Python (#828). Reports include contact probabilities, stopping reasons,
+  step quantiles and optional paths. Sweeps can vary a named conductor's
+  voltage and plot its contact probability.
+
 - Per-voxel absorbed dose from a `lindhard` damage export v2 (#794). The
   Tier A pin of `lindhard` moves from `c0eb1da7` to `99484438` (the merge
   of its PR 909, which ships `# damage export v2`); the crate's

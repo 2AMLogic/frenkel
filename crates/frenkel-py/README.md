@@ -3,7 +3,8 @@
 Python bindings for frenkel:
 
 - `frenkel.run(input, threads=None)` — one run; returns
-  `{"summary": dict, "samples": {column: list}}`.
+  `{"summary": dict, "samples": {column: list}}`. With `growth.save_paths`
+  above zero, `grown` holds the columns of `grown.csv` in the same format.
 - `frenkel.sweep(spec=None, out_dir=..., threads=None, from_manifest=None)` —
   a grid of runs; returns `(table, manifest)`.
 - `frenkel.validate(format="markdown", threads=None)` — the validation report

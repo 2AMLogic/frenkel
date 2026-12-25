@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use frenkel_cli::output::{Column, Report};
+use frenkel_cli::output::{Column, Report, SampleTable};
 use frenkel_cli::run::run_text_threads;
 use frenkel_cli::validate::{validate_threads, Format, Validation};
 use frenkel_cli::{sweep as cli_sweep, CliError};
@@ -37,6 +37,8 @@ pub struct RunOutput {
     pub summary: Value,
     /// Column name to cells; absent optional cells are `Null`.
     pub samples: Vec<(String, Vec<Value>)>,
+    /// Same columns as `grown.csv` when growth paths were requested.
+    pub grown: Option<Vec<(String, Vec<Value>)>>,
 }
 
 /// Serialises a value tree to TOML text for the CLI's parser. `Null` entries
@@ -116,6 +118,10 @@ fn column_cells(c: &Column) -> Vec<Value> {
             .iter()
             .map(|x| x.map_or(Value::Null, Value::Float))
             .collect(),
+        Column::Text(v) => v
+            .iter()
+            .map(|x| x.clone().map_or(Value::Null, Value::Str))
+            .collect(),
         Column::Flag(v) => v.iter().map(|x| Value::Bool(*x)).collect(),
     }
 }
@@ -128,14 +134,17 @@ fn column_cells(c: &Column) -> Vec<Value> {
 #[must_use]
 pub fn report_to_output(report: &Report) -> RunOutput {
     let j = serde_json::to_value(&report.summary).expect("summary serialises");
-    RunOutput {
-        summary: from_json(&j),
-        samples: report
-            .samples
+    let columns = |table: &SampleTable| {
+        table
             .columns
             .iter()
             .map(|(h, c)| (h.to_string(), column_cells(c)))
-            .collect(),
+            .collect()
+    };
+    RunOutput {
+        summary: from_json(&j),
+        samples: columns(&report.samples),
+        grown: report.grown.as_ref().map(columns),
     }
 }
 

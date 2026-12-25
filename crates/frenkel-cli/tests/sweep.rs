@@ -407,3 +407,52 @@ layers = [{ thickness = 1.0e-9, eps_r = 3.9 }, { thickness = 2.0e-9, eps_r = 22.
     assert_eq!(o.skipped, std::slice::from_ref(&plan.runs[1].id));
     assert_eq!(o.failed.len(), 1);
 }
+
+#[test]
+fn growth_voltage_axis_includes_zero_probabilities_and_hashes_paths() {
+    let base =
+        include_str!("../../../examples/growth.toml").replace("voltage = 1.0", "voltage = 0.0");
+    let d = setup(
+        "growth",
+        &base,
+        "[[axis]]\nkey = 'growth.conductors.right.voltage'\nvalues = [0.0, -1.0]\n",
+    );
+    let plan = sweep::plan_from_file(&d.join("sweep.toml")).unwrap();
+    let out = d.join("out");
+    let result = go(&plan, &out, Some(1));
+    assert!(result.failed.is_empty(), "{:?}", result.failed);
+    let m = manifest(&out);
+    let csv = fs::read_to_string(out.join("results.csv")).unwrap();
+    let mut lines = csv.lines();
+    let header: Vec<_> = lines.next().unwrap().split(',').collect();
+    let rows: Vec<_> = lines.map(|r| r.split(',').collect::<Vec<_>>()).collect();
+    assert_eq!(rows.len(), 2);
+    for (i, e) in m.runs.iter().enumerate() {
+        assert_eq!(e.seeds["growth"]["seed"], 42);
+        assert_eq!(e.seeds["growth"]["samples"], 32);
+        assert!(e.output_hashes.contains_key("grown.csv"));
+        let summary = run_text_threads(&e.input, Some(2)).unwrap().summary_json();
+        let s: serde_json::Value = serde_json::from_str(&summary).unwrap();
+        for name in ["left", "right"] {
+            let key = format!("growth.touched.{name}.probability");
+            let col = header.iter().position(|&h| h == key).unwrap();
+            let p = rows[i][col].parse::<f64>().unwrap();
+            assert_eq!(
+                p.to_bits(),
+                s["growth"]["touched"][name]["probability"]
+                    .as_f64()
+                    .unwrap()
+                    .to_bits()
+            );
+            if i == 0 {
+                assert_eq!(p, 0.0);
+            }
+        }
+    }
+    let path = out.join("runs").join(&m.runs[1].id).join("grown.csv");
+    let expected = fs::read(&path).unwrap();
+    fs::write(&path, "torn").unwrap();
+    go(&plan, &out, Some(8));
+    assert_eq!(fs::read(path).unwrap(), expected);
+    fs::remove_dir_all(d).unwrap();
+}

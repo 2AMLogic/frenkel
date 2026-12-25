@@ -35,9 +35,9 @@ to be finished: growth here is field-driven only.
 
 M6 is the interface-and-release milestone and its scope is fixed (the issue
 rules out changes to M1–M6). M7 is a model family on top of the M1 core. It
-can proceed in parallel with M6. The M6 CLI and validation suite pick it up
-through an input-schema addition when M7 lands, not through a change to M6's
-"done when".
+can proceed in parallel with M6. The M6 CLI runs the ensemble through the
+optional [`[growth]` input section](m6-cli.md) (#828). A validation report
+row remains separate from the input schema.
 
 Rejected: renumbering so growth sits before the release milestone. It renames
 M6 in every existing issue title and design note, for no technical gain.
