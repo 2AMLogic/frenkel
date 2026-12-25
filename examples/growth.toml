@@ -1,0 +1,31 @@
+# M7 illustrative breakdown-path growth. All numbers are assumed, with no
+# material calibration. Grow from the tip towards either side of a 2-D grid.
+schema_version = 1
+
+[growth]
+nx = 9
+ny = 7
+nz = 1
+h = 1e-9                 # cell edge (m)
+origin = "needle"
+eta = 2.0
+max_steps = 20
+seed = 42
+samples = 32
+save_paths = 3          # write the first three paths to grown.csv
+
+# Each box includes min and excludes max, in cells (x, y, z).
+[growth.conductors.needle]
+min = [4, 3, 0]
+max = [5, 4, 1]
+voltage = 0.0
+
+[growth.conductors.left]
+min = [0, 0, 0]
+max = [1, 7, 1]
+voltage = 1.0
+
+[growth.conductors.right]
+min = [8, 0, 0]
+max = [9, 7, 1]
+voltage = -1.0

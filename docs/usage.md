@@ -113,6 +113,8 @@ It writes:
   per-sample rows writes no `samples.csv` at all; of the examples below,
   `circuit.toml`, `low_tail_splitting.toml`, `stack.toml` and
   `stack_coaxial.toml` are the four that write only `summary.json`.
+- **`grown.csv`** is optional. In `examples/growth.toml`, `save_paths = 3`
+  records each cell added to the first three paths in growth order.
 
 Columns a section does not produce are absent rather than blank, and a sample
 stopped before breakdown is a row with `censored = true` rather than a dropped
@@ -145,7 +147,7 @@ committed file sweeps `stress.voltage` over three values of
 It writes into `-o DIR`:
 
 - **`runs/<id>/`** — one directory per grid point, holding exactly the
-  `summary.json` and `samples.csv` that `run` would have written. `<id>` is the
+  files that `run` would have written, including any saved paths. `<id>` is the
   first 12 hex digits of the SHA-256 of that run's resolved input, so it is
   content-addressed: the same input always has the same id.
 - **`results.csv`** and **`results.json`** — one row per run: `id`, `index`,
@@ -207,15 +209,12 @@ are [`data-provenance.md`](data-provenance.md).
 
 ## The examples
 
-Seventeen inputs are committed under [`examples/`](../examples). Sixteen are
-`run` inputs, one is the `sweep` file above. Each file's leading comment names
-the milestone it demonstrates and what its numbers do and do not mean; the
-table is the short form of those comments.
+Of the eighteen files under [`examples/`](../examples), seventeen are
+`run` inputs and one is the `sweep` file above. Each file's leading comment
+names its milestone and explains what the numbers mean.
 
-The examples cover milestones M1, M2, M3, M5, M6, M8, M9 and M11 — not every
-milestone has one, and the examples are not a milestone checklist. The
-`summary.json` sections column names the top-level blocks that input's report
-contains.
+The examples cover milestones M1, M2, M3, M5, M6, M7, M8, M9 and M11.
+The `summary.json` sections column names the top-level blocks in each report.
 
 | example | milestone | what the output shows | `summary.json` sections |
 |---|---|---|---|
@@ -225,6 +224,7 @@ contains.
 | [`examples/stack.toml`](../examples/stack.toml) | M3 | The field in each layer of a planar two-layer stack, solved in 1-D from continuity of the normal displacement field. One solve, no samples. | `stack` |
 | [`examples/stack_coaxial.toml`](../examples/stack_coaxial.toml) | M3 | The same two layers as concentric shells around an inner electrode (`geometry = "coaxial_cylindrical"`, `r_inner` in metres): the field falls as `1 / r` through each shell and the capacitance is per unit axial length. One solve, no samples. | `stack` |
 | [`examples/circuit.toml`](../examples/circuit.toml) | M5/M6 | A breakdown spot grown through a current limit (compliance), reported at the stop of its growth. The lower the limit, the higher the final spot resistance. | `circuit` |
+| [`examples/growth.toml`](../examples/growth.toml) | M7 | Paths grow from a needle towards two electrodes. Compare `growth.touched.left.probability` and `growth.touched.right.probability` and trace the first three paths in `grown.csv`. | `growth` |
 | [`examples/pulsed.toml`](../examples/pulsed.toml) | M8 | Time to breakdown under a unipolar pulsed stress: `v_on` for `duty × period` of each period, `v_off` for the rest, until `horizon`. `time_calibrated = false`. | `integrator` |
 | [`examples/population.toml`](../examples/population.toml) | M6/M8 | Failure fractions at four times for intrinsic and extrinsic samples under constant voltage. The CSV gives each sample's thickness ratio, realised area ratio, edge field factor and extrinsic flag. | `integrator`, `population` |
 | [`examples/stack_mc.toml`](../examples/stack_mc.toml) | M8 | Breakdown of a two-layer stack at constant voltage: each layer runs its own Monte Carlo under its own field, and the stack breaks down when its first layer does. `samples.csv` says which layer that was. | `stack_mc` |
@@ -238,7 +238,7 @@ contains.
 | [`examples/sweep.toml`](../examples/sweep.toml) | M6 | Not a `run` input: the `sweep` file used above, sweeping `stress.voltage` over three values of `examples/integrator.toml`. | — (writes `results.csv`) |
 
 Every `run` input in this table is also exercised by the test suite
-(`crates/frenkel-cli/tests/examples.rs`), and
+(including `crates/frenkel-cli/tests/examples.rs`, `growth.rs` and `population.rs`), and
 `crates/frenkel-cli/tests/usage_guide.rs` fails if a file is added to
 `examples/` without a row here, or if a row here names a file that does not
 exist.
@@ -274,7 +274,8 @@ frenkel.validate(format="markdown", threads=None)
 
 `run` takes either a TOML string or a dict in the same shape, and returns a
 dict with `summary` (what `summary.json` holds) and `samples` (the columns of
-`samples.csv`, as lists) — in memory, with no files written:
+`samples.csv`, as lists). When you request growth paths, `grown` contains
+the columns of `grown.csv` in the same format. All results stay in memory.
 
 ```python
 import frenkel

@@ -262,17 +262,41 @@ impl Input {
             self.validate_population(p)?;
         }
         self.validate_integrator()?;
+        if let Some(growth) = &self.growth {
+            growth.validate()?;
+            for (name, writes_samples) in [
+                ("[percolation]", self.percolation.is_some()),
+                (
+                    "[integrator]",
+                    self.integrator
+                        .as_ref()
+                        .is_some_and(|i| i.table_name() == IntegratorTable::Samples),
+                ),
+                ("[stack_mc]", self.stack_mc.is_some()),
+                (
+                    "weibull.samples",
+                    self.weibull.as_ref().is_some_and(|w| w.samples.is_some()),
+                ),
+            ] {
+                if writes_samples {
+                    return Err(CliError::Invalid(format!(
+                        "[growth] cannot be combined with {name}: samples.csv holds one table, one row per sample"
+                    )));
+                }
+            }
+        }
         if self.percolation.is_none()
             && self.weibull.is_none()
             && self.integrator.is_none()
             && self.stack.is_none()
             && self.stack_mc.is_none()
+            && self.growth.is_none()
             && self.circuit.is_none()
             && self.low_tail.is_none()
         {
             return Err(CliError::Invalid(
                 "nothing to run: give [percolation], [integrator], [stack_mc], [weibull], \
-                 [circuit], [stack] and/or [low_tail]"
+                 [circuit], [stack], [growth] and/or [low_tail]"
                     .into(),
             ));
         }

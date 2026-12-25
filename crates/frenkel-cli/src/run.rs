@@ -39,6 +39,7 @@ use crate::output::{
 };
 
 mod circuit;
+mod growth;
 mod stack;
 
 use circuit::{run_circuit, run_loop};
@@ -978,6 +979,14 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
         stack_summary = Some(summary);
     }
 
+    let (growth, grown) = if let Some(g) = &input.growth {
+        let output = growth::run_growth(g, &mut parameters)?;
+        columns = output.samples.columns;
+        (Some(output.summary), output.grown)
+    } else {
+        (None, None)
+    };
+
     let population = population.map(|p| p.append_to(&mut columns));
     Ok(Report {
         summary: Summary {
@@ -990,11 +999,13 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
             low_tail: low_tail_summary_out,
             stack: stack_summary,
             stack_mc: stack_mc_summary,
+            growth,
             population,
             circuit: circuit_summary,
             closed_loop: closed_loop_summary,
         },
         samples: SampleTable { columns },
+        grown,
     })
 }
 
@@ -1018,7 +1029,7 @@ pub fn run_text_threads(text: &str, threads: Option<usize>) -> Result<Report, Cl
     crate::threads::run_on(threads, || run_text(text))
 }
 
-/// Writes `summary.json` and `samples.csv` into `dir`, creating it. A run
+/// Writes the summary, samples and optional grown cells into `dir`. A run
 /// with no per-sample rows (`[stack]` alone) writes no `samples.csv`.
 ///
 /// # Errors
@@ -1032,6 +1043,10 @@ pub fn write_report(report: &Report, dir: &Path) -> Result<(), CliError> {
     if !report.samples.columns.is_empty() {
         let samples = dir.join("samples.csv");
         std::fs::write(&samples, report.samples_csv()).map_err(|e| io(&samples, e))?;
+    }
+    if let Some(table) = &report.grown {
+        let grown = dir.join("grown.csv");
+        std::fs::write(&grown, table.to_csv()).map_err(|e| io(&grown, e))?;
     }
     Ok(())
 }

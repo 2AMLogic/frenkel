@@ -11,7 +11,10 @@ use serde::Deserialize;
 
 use crate::error::CliError;
 
+mod growth;
 mod validate;
+
+pub use growth::{GrowthChannel, GrowthConductor, GrowthSection};
 
 use validate::{
     check_number, parse_geometry, parse_law, parse_mode, parse_table, quantile_capacity,
@@ -1209,6 +1212,8 @@ pub struct Input {
     pub stack: Option<StackSection>,
     /// `[stack_mc]`.
     pub stack_mc: Option<StackMcSection>,
+    /// `[growth]`.
+    pub growth: Option<GrowthSection>,
     /// `[circuit]`.
     pub circuit: Option<CircuitSection>,
 }

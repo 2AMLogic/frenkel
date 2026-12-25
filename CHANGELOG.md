@@ -7,6 +7,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `[growth]` runs field-driven breakdown paths from TOML in the CLI and
+  Python (#828). Reports include contact probabilities, stopping reasons,
+  step quantiles and optional paths. Sweeps can vary a named conductor's
+  voltage and plot its contact probability.
 - `frenkel-cli` accepts an optional `[population]` section for constant-voltage
   films and planar stacks without conduction (#829). It records each sample's
   draws and reports intrinsic, extrinsic and combined failure fractions at
