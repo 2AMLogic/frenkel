@@ -26,7 +26,7 @@ test("engine metadata", () => {
 
 test("OxideGameSession is bit-identical for equal seeds and pinch trajectories", () => {
   const runTrajectory = () => {
-    const session = wasm.OxideGameSession.from_seed_hex("0x2A07", 0, false);
+    const session = new wasm.OxideGameSession(0x2a07, 0, false);
     const wave = Array.from(session.lookahead_voltages(3.5, 64));
     const trace = [3.2, 2.4, 1.8, 1.4, 2.8, 4.2, 1.6, 1.25];
     let snap = null;
