@@ -110,8 +110,8 @@ It writes:
 - **`samples.csv`** — a header and one row per sample. For this input the
   columns are `sample,defects,N_BD`. An input whose sections produce no
   per-sample rows writes no `samples.csv` at all; of the examples below,
-  `circuit.toml`, `low_tail_splitting.toml`, `stack.toml` and
-  `stack_coaxial.toml` are the four that write only `summary.json`.
+  `circuit.toml`, `low_tail_splitting.toml`, `projection.toml`, `stack.toml`
+  and `stack_coaxial.toml` write only `summary.json`.
 
 Columns a section does not produce are absent rather than blank, and a sample
 stopped before breakdown is a row with `censored = true` rather than a dropped
@@ -206,10 +206,9 @@ are [`data-provenance.md`](data-provenance.md).
 
 ## The examples
 
-Sixteen inputs are committed under [`examples/`](../examples). Fifteen are
-`run` inputs, one is the `sweep` file above. Each file's leading comment names
-the milestone it demonstrates and what its numbers do and do not mean; the
-table is the short form of those comments.
+The inputs under [`examples/`](../examples) use `run` except for the
+`sweep` file above. Each file's leading comment names the milestone it
+demonstrates and explains its numbers. The table summarizes those comments.
 
 The examples cover milestones M1, M2, M3, M5, M6, M8, M9 and M11 — not every
 milestone has one, and the examples are not a milestone checklist. The
@@ -233,10 +232,24 @@ contains.
 | [`examples/low_tail.toml`](../examples/low_tail.toml) | M1/M11 | The failure probability of a small device at a stated time and area, extrapolated from the Weibull fit of your own data by weakest-link area scaling. | `weibull`, `low_tail` |
 | [`examples/low_tail_splitting.toml`](../examples/low_tail_splitting.toml) | M11 | The same low-tail probability by multilevel splitting instead of the analytic route, on a case whose exact value is known: 64 / C(256, 4) = 3.66e-7. | `low_tail` |
 | [`examples/low_tail_uncertainty.toml`](../examples/low_tail_uncertainty.toml) | M11 | The low-tail probability of `low_tail.toml` with the uncertainty of the extension slope stated: sampling, parameter and combined intervals, the dominant input, and the sensitivity rows. | `weibull`, `low_tail` |
+| [`examples/projection.toml`](../examples/projection.toml) | M11 | Projected life at a use voltage from right-censored data at three stress voltages, with four fits, their spread and maximum use voltages. | `projection` |
 | [`examples/sweep.toml`](../examples/sweep.toml) | M6 | Not a `run` input: the `sweep` file used above, sweeping `stress.voltage` over three values of `examples/integrator.toml`. | — (writes `results.csv`) |
 
+To compare projected lives at 10% cumulative failure, run
+
+```sh
+cargo run --release -p frenkel-cli -- run examples/projection.toml -o /tmp/projection
+```
+
+Read `projection.statement` in `/tmp/projection/summary.json`. At 3.0 V it
+gives the best fit's life in hours and the range across candidate laws.
+Change `use_voltage` to 1.0 V and rerun to see how far the candidates
+diverge outside the tested range. The CLI prints a warning and reports
+each candidate's life and the ratio of the longest to the shortest.
+These synthetic times illustrate extrapolation and carry no calibration.
+
 Every `run` input in this table is also exercised by the test suite
-(`crates/frenkel-cli/tests/examples.rs`), and
+(`crates/frenkel-cli/tests/`), and
 `crates/frenkel-cli/tests/usage_guide.rs` fails if a file is added to
 `examples/` without a row here, or if a row here names a file that does not
 exist.

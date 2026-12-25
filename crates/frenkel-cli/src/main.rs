@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use frenkel_cli::output::projection::Statement;
 use frenkel_cli::run::{run_text_threads, write_report};
 use frenkel_cli::sweep;
 use frenkel_cli::validate::{validate_threads, write_validation, Format};
@@ -148,7 +149,15 @@ fn run(args: &[String]) -> Result<(), CliError> {
             let text = std::fs::read_to_string(input)
                 .map_err(|e| CliError::Io(format!("{}: {e}", input.display())))?;
             let report = run_text_threads(&text, a.threads)?;
-            write_report(&report, &a.out)
+            write_report(&report, &a.out)?;
+            if let Some(Statement::Disagree { .. }) =
+                report.summary.projection.as_ref().map(|p| &p.statement)
+            {
+                eprintln!(
+                    "warning: [projection] candidate laws disagree. See individual lives in summary.json."
+                );
+            }
+            Ok(())
         }
         Some("sweep") => sweep_command(&args[1..]),
         Some("validate") => {

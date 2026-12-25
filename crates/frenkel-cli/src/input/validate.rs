@@ -15,9 +15,9 @@ use crate::error::CliError;
 
 use super::{
     CircuitSection, GradingInput, GradingKeys, Input, IntegratorSection, IntegratorTable, LawName,
-    LowTailMethod, LowTailSection, MechanismInput, Number, Quantity, RateLawSection, SegmentInput,
-    StackGeometry, StackMcSection, StackSection, StressMode, StressSection, UncertaintySection,
-    SUPPORTED_VERSIONS,
+    LowTailMethod, LowTailSection, MechanismInput, Number, ProjectionSection, Quantity,
+    RateLawSection, SegmentInput, StackGeometry, StackMcSection, StackSection, StressMode,
+    StressSection, UncertaintySection, SUPPORTED_VERSIONS,
 };
 
 fn names<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> String {
@@ -261,6 +261,7 @@ impl Input {
         self.validate_integrator()?;
         if self.percolation.is_none()
             && self.weibull.is_none()
+            && self.projection.is_none()
             && self.integrator.is_none()
             && self.stack.is_none()
             && self.stack_mc.is_none()
@@ -269,7 +270,7 @@ impl Input {
         {
             return Err(CliError::Invalid(
                 "nothing to run: give [percolation], [integrator], [stack_mc], [weibull], \
-                 [circuit], [stack] and/or [low_tail]"
+                 [circuit], [stack], [low_tail] and/or [projection]"
                     .into(),
             ));
         }
@@ -365,11 +366,74 @@ impl Input {
                 }
             }
         }
+        if let Some(p) = &self.projection {
+            if self.uncertainty.is_some() {
+                return Err(CliError::Invalid(
+                    "[uncertainty] cannot be combined with [projection], which reports fit uncertainty only".into(),
+                ));
+            }
+            Self::validate_projection(p)?;
+        }
         if let Some(l) = &self.low_tail {
             self.validate_low_tail(l)?;
         }
         if let Some(u) = &self.uncertainty {
             self.validate_uncertainty(u)?;
+        }
+        Ok(())
+    }
+
+    fn validate_projection(p: &ProjectionSection) -> Result<(), CliError> {
+        let n = p.times.len();
+        if n == 0 || p.voltage.len() != n || p.censored.len() != n {
+            return Err(CliError::Invalid(format!(
+                "projection.times ({n}), projection.censored ({}) and projection.voltage ({}) \
+                 must be nonempty and have equal lengths",
+                p.censored.len(),
+                p.voltage.len()
+            )));
+        }
+        for (key, values) in [("times", &p.times), ("voltage", &p.voltage)] {
+            if let Some(i) = values.iter().position(|v| !v.is_finite() || *v <= 0.0) {
+                return Err(CliError::Invalid(format!(
+                    "projection.{key}[{i}] must be positive and finite"
+                )));
+            }
+        }
+        // Positive finite voltages have unique bit patterns. Check for failures
+        // at the original stress levels before any law transforms the voltage.
+        let mut levels = std::collections::BTreeMap::new();
+        for (&v, &censored) in p.voltage.iter().zip(&p.censored) {
+            *levels.entry(v.to_bits()).or_insert(false) |= !censored;
+        }
+        if levels.len() < 2 {
+            return Err(CliError::Invalid(
+                "projection.voltage needs at least two distinct stress voltages".into(),
+            ));
+        }
+        if let Some((v, _)) = levels.into_iter().find(|(_, failed)| !failed) {
+            return Err(CliError::Invalid(format!(
+                "projection.censored must include a failure at each projection.voltage level \
+                 (all observations at {} V are censored)",
+                f64::from_bits(v)
+            )));
+        }
+        for (key, value) in [
+            ("use_voltage", p.use_voltage),
+            ("area_ratio", p.area_ratio),
+            ("temperature_factor", p.temperature_factor),
+            ("target_life", p.target_life),
+        ] {
+            if !value.is_finite() || value <= 0.0 {
+                return Err(CliError::Invalid(format!(
+                    "projection.{key} must be positive and finite"
+                )));
+            }
+        }
+        if !(p.target_fraction > 0.0 && p.target_fraction < 1.0) {
+            return Err(CliError::Invalid(
+                "projection.target_fraction must be in (0, 1)".into(),
+            ));
         }
         Ok(())
     }

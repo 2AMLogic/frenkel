@@ -1,0 +1,26 @@
+# M11. Synthetic times in hours at three stress voltages. At each voltage
+# the first five devices failed and the last was still running at its stop.
+# Change the use voltage to 1.0 V to see the candidate laws disagree.
+schema_version = 1
+
+[projection]
+times = [
+    4.0, 6.4, 8.0, 9.6, 12.0, 16.0,
+    2.0, 3.2, 4.0, 4.8,  6.0,  8.0,
+    1.0, 1.6, 2.0, 2.4,  3.0,  4.0,
+]
+censored = [
+    false, false, false, false, false, true,
+    false, false, false, false, false, true,
+    false, false, false, false, false, true,
+]
+voltage = [
+    2.9, 2.9, 2.9, 2.9, 2.9, 2.9,
+    3.0, 3.0, 3.0, 3.0, 3.0, 3.0,
+    3.1, 3.1, 3.1, 3.1, 3.1, 3.1,
+]
+use_voltage = 3.0        # V
+area_ratio = 1.0         # use area / test area
+temperature_factor = 1.0 # same temperature, treated as exact
+target_fraction = 0.1    # cumulative failure fraction at the use area
+target_life = 0.1        # hours, for the maximum use voltage

@@ -38,6 +38,7 @@ use crate::output::{
 };
 
 mod circuit;
+mod projection;
 mod stack;
 
 use circuit::{run_circuit, run_loop};
@@ -920,6 +921,7 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
             percolation: percolation_summary,
             integrator: integrator_summary,
             weibull: weibull_summary_out,
+            projection: input.projection.as_ref().map(projection::run).transpose()?,
             low_tail: low_tail_summary_out,
             stack: stack_summary,
             stack_mc: stack_mc_summary,
