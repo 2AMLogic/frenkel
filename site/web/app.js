@@ -3,7 +3,6 @@
 
 import init, {
   OxideGameSession,
-  dielectric_catalog,
   run_weibull_lab,
 } from "./pkg/frenkel_wasm.js";
 import { FrenkelAudioEngine } from "./audio.js";
@@ -19,7 +18,6 @@ const audio = new FrenkelAudioEngine();
 const state = {
   wasmReady: false,
   wasmBytesRaw: 0,
-  catalog: [],
   mode: "game", // "game" | "lab"
   seedHex: "0x2A07",
   seedNum: 0x2a07,
@@ -1969,7 +1967,6 @@ async function bootstrap() {
   }
 
   state.wasmReady = true;
-  state.catalog = JSON.parse(dielectric_catalog());
   initLabWorker();
 
   const autoStart = state.pendingAutoStart;

@@ -37,7 +37,7 @@ pub enum DielectricId {
 }
 
 /// Static descriptor of one dielectric level for UI and scorecard rendering.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
 pub struct DielectricDescriptor {
     /// Stable URL/API identifier (`sio2`, `sion`, `al2o3`, `hfo2_sio2`).
     pub id: &'static str,
@@ -47,12 +47,6 @@ pub struct DielectricDescriptor {
     pub formula: &'static str,
     /// Relative permittivity display string.
     pub kappa_display: &'static str,
-    /// Effective bulk relative permittivity (for single layers; high-k bulk for bilayer).
-    pub kappa_bulk: f64,
-    /// Experimental band gap (eV).
-    pub band_gap_ev: f64,
-    /// Nominal critical breakdown field (MV/cm) at 1 s interactive stress scale.
-    pub critical_field_mv_cm: f64,
     /// Arcade score multiplier bonus for this stage.
     pub score_bonus: f64,
     /// Local melting reference temperature (K) from Palumbo et al. 2014 Table I (or assumed for SiON).
@@ -111,9 +105,6 @@ impl DielectricId {
                 index: 0,
                 formula: "SiO₂",
                 kappa_display: "3.9",
-                kappa_bulk: 3.9,
-                band_gap_ev: 9.0,
-                critical_field_mv_cm: 14.5,
                 score_bonus: 1.0,
                 t_melt_k: 1900.0,
             },
@@ -122,9 +113,6 @@ impl DielectricId {
                 index: 1,
                 formula: "SiON",
                 kappa_display: "5.2",
-                kappa_bulk: 5.2,
-                band_gap_ev: 7.8,
-                critical_field_mv_cm: 12.6,
                 score_bonus: 1.35,
                 t_melt_k: 2000.0,
             },
@@ -133,9 +121,6 @@ impl DielectricId {
                 index: 2,
                 formula: "Al₂O₃",
                 kappa_display: "9.0",
-                kappa_bulk: 9.0,
-                band_gap_ev: 6.5,
-                critical_field_mv_cm: 10.4,
                 score_bonus: 1.8,
                 t_melt_k: 2300.0,
             },
@@ -144,9 +129,6 @@ impl DielectricId {
                 index: 3,
                 formula: "HfO₂ / SiO₂",
                 kappa_display: "22.0 / 3.9",
-                kappa_bulk: 22.0,
-                band_gap_ev: 5.7,
-                critical_field_mv_cm: 5.4,
                 score_bonus: 2.5,
                 t_melt_k: 3000.0,
             },
@@ -537,16 +519,6 @@ fn series_spot_voltage(qpc: &QuantumPointContact, r_series: f64, v_abs: f64) -> 
     } else {
         v_spot
     }
-}
-
-/// JSON array of all four dielectric stage descriptors.
-#[must_use]
-pub fn catalog_json() -> String {
-    let list: Vec<DielectricDescriptor> = DielectricId::ALL
-        .into_iter()
-        .map(DielectricId::descriptor)
-        .collect();
-    serde_json::to_string(&list).expect("serialize dielectric catalog")
 }
 
 #[cfg(test)]

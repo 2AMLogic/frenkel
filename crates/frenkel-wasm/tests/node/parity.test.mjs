@@ -19,22 +19,9 @@ test("WASM binary size stays strictly under 250 KB raw", () => {
   );
 });
 
-test("engine metadata and four-stage dielectric catalog", () => {
+test("engine metadata", () => {
   const ver = wasm.engine_version();
   assert.ok(typeof ver === "string" && ver.length > 0);
-
-  const catalog = JSON.parse(wasm.dielectric_catalog());
-  assert.equal(catalog.length, 4);
-  assert.deepEqual(
-    catalog.map((d) => d.id),
-    ["sio2", "sion", "al2o3", "hfo2_sio2"]
-  );
-  for (let i = 1; i < catalog.length; i += 1) {
-    assert.ok(
-      catalog[i].kappa_bulk > catalog[i - 1].kappa_bulk,
-      "dielectric stages should progress monotonically in bulk permittivity"
-    );
-  }
 });
 
 test("OxideGameSession is bit-identical for equal seeds and pinch trajectories", () => {
