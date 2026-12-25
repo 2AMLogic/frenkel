@@ -8,8 +8,19 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ## Entries
 
+### 2026-12-25
+
+- **PR #821**: build: move the geode-core pin past v0.9.0 and drop the Burn dependency stack
+- **Issue #816** (closed): Move the geode-core pin past v0.9.0 and drop the Burn dependency stack
+
 ### 2026-12-24
 
+- **PR #826**: chore: remove the single-shot scripts/dbm-report-check.sh
+- **PR #825**: test: share the circuit and growth fixtures of the compliance tests (#818)
+- **PR #823**: Remove the uncalled preview_waveform export from frenkel-wasm (#820)
+- **Issue #824** (closed): Remove the single-shot scripts/dbm-report-check.sh now that #190 is closed
+- **Issue #818** (closed): Share the duplicated circuit and growth fixtures of the compliance tests
+- **Issue #820** (closed): Remove the uncalled preview_waveform export from frenkel-wasm
 - **PR #819**: Answer four questions on the proposed structure file (#817)
 - **PR #795**: feat: add per-voxel dose from lindhard's damage export v2
 - **Issue #817** (closed): Structure file v1: review the shared lattice, lateral extent, open layer and permittivity pick rule
