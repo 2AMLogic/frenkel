@@ -418,6 +418,25 @@ All notable changes to this project are recorded here. The format follows
   directly). The generated bindings lose this one function and nothing else;
   the `wasm-opt -Oz` binary shrinks from 241,622 to 240,620 bytes. It is not
   one of the deferred accessors of #566. No numeric result can change.
+- The write-only dielectric catalog of the WASM front end (#832).
+  `dielectric_catalog()` returned a JSON array of the four
+  `DielectricDescriptor`s, and `site/web/app.js` parsed it at startup into a
+  `state.catalog` field that nothing read: the page takes its stage text from
+  the game snapshot (`formula`, `kappa_display`, `subtitle`) and from strings
+  written into `index.html` and `app.js`, and the only other consumer was the
+  Node parity test asserting properties of the catalog itself. The export,
+  `dielectrics::catalog_json`, the import and the state field, the three
+  descriptor fields that only the catalog serialized (`kappa_bulk`,
+  `band_gap_ev`, `critical_field_mv_cm`) and the `Serialize` derive on
+  `DielectricDescriptor` are removed with it. The other descriptor fields
+  are left alone (`game.rs`, `lab.rs` and `dielectrics.rs` read them), and
+  `stack_layers` still carries the permittivities and critical fields the
+  solvers use. The parity test keeps its `engine_version` assertion. The
+  generated bindings lose this one function and nothing else (the before and
+  after `wasm-bindgen` output differ by the `dielectric_catalog` block
+  alone); the `wasm-opt -Oz` binary shrinks from 240,620 to 239,038 bytes
+  (binaryen `version_123`, the version CI installs). No numeric result can
+  change: nothing read the removed values.
 
 ### Fixed
 
