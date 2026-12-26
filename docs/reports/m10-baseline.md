@@ -664,16 +664,22 @@ No profiler was used. Each item names the measurement behind it.
 
 Clause (a) still wants a log-log slope of 1.00 +/- 0.05 against defects from
 1e5 to 5e7 cells. #260 left three approaches open. This section tries each.
-Nothing in `src/` changed; the variants are bench-local in
-`m10_percolation_sweep -- variants LATERAL LAYERS SAMPLES [D1,D2,D3]`, which
-replays the library's own `DefectOrder` and asserts that every variant breaks
-down at the same defect as `Detector` (and that each order variant equals
-`DefectOrder` element for element). Everything below was measured at
-frenkel commit `4b6e909` (the example; the report commit only adds this text),
-`rustc 1.99.0 (b940084d7 2026-09-28)`. An earlier draft of this section,
-measured with demand-load look-ahead and without Morton, was replaced by these
-runs; its absolute times (up to 40 % higher for `lib add`) are not comparable,
-so compare columns only within a pass.
+Nothing in `src/` changed; the variants were bench-local in
+`m10_percolation_sweep -- variants LATERAL LAYERS SAMPLES [D1,D2,D3]`, a
+subcommand that no longer exists at `HEAD`: issue #334 ported the `pfn4`
+experiment into the library as `DetectorPath::Prefetch`, and issue #834 then
+removed the concluded alternatives (the cell-indexed union-find in four
+layouts and the open-addressing order table), as #493 did for `sparse`.
+**This section reproduces from the pinned commit `4b6e909`**, which still
+carries the subcommand (`git checkout 4b6e909`); see "Reproducing" below.
+The variants replay the library's own `DefectOrder` and assert that every
+variant breaks down at the same defect as `Detector` (and that each order
+variant equals `DefectOrder` element for element). Everything below was
+measured at frenkel commit `4b6e909` (the example; the report commit only
+adds this text), `rustc 1.99.0 (b940084d7 2026-09-28)`. An earlier draft of
+this section, measured with demand-load look-ahead and without Morton, was
+replaced by these runs; its absolute times (up to 40 % higher for `lib add`)
+are not comparable, so compare columns only within a pass.
 
 Protocol as in #260: release build, `RAYON_NUM_THREADS=1`, `Face` rule, seed
 1, one process per size, samples 10, 5, 3, 2 at 1e5, 1e6, 1e7, 4.7e7 cells
@@ -1080,7 +1086,11 @@ pages for the sparse tables.
 cargo build --release --examples -j2
 for s in "100 10 20" "316 10 10" "1000 10 5" "1000 20 3" "1000 47 3"; do
   target/release/examples/m10_percolation_sweep sweep $s; done
-target/release/examples/m10_percolation_sweep variants 1000 47 2    # issue #317, column names on stderr; likewise 100 10 10, 316 10 5, 1000 10 3
+# `variants` (issue #317) was removed from the example in issue #834, after
+# #334 landed the prefetch variant in the library. Reproduce that section from
+# the pinned commit that still contains the subcommand:
+#   git checkout 4b6e909 && cargo build --release --examples -j2
+#   target/release/examples/m10_percolation_sweep variants 1000 47 2   # column names on stderr; likewise 100 10 10, 316 10 5, 1000 10 3
 # `sparse` (issue #317 second pass) was removed from the example in issue #493,
 # after #334 landed the winning variant in the library. Reproduce that section
 # from the pinned commit that still contains the subcommand:
