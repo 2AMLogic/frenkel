@@ -15,6 +15,7 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ### 2026-12-25
 
+- **PR #846**: refactor: remove the finished #317 counter-study tooling
 - **PR #841**: feat: project lifetime from censored stress data in frenkel-cli
 - **PR #844**: chore: remove the single-campaign scripts/m7-dimension-shard.sh
 - **PR #843**: feat(cli): run breakdown-path growth from TOML
@@ -23,6 +24,7 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 - **PR #838**: Remove the write-only dielectric catalog from the WASM front end (#832)
 - **PR #837**: refactor(site): remove the uncalled speech-synthesis announcer path
 - **PR #836**: refactor: remove the unread snapshot fields of the WASM front end (#833)
+- **Issue #845** (closed): Remove the finished #317 counter-study tooling: scripts/m10-study and the defects, part and chain subcommands
 - **Issue #830** (closed): M6/M11: lifetime projection to a use voltage from a [projection] section of the CLI input
 - **Issue #835** (closed): Remove the single-campaign scripts/m7-dimension-shard.sh now that #196 is closed
 - **Issue #828** (closed): M6/M7: run breakdown-path growth from a [growth] section of the CLI input
