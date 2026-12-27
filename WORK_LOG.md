@@ -8,6 +8,11 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ## Entries
 
+### 2026-12-26
+
+- **PR #848**: refactor: drop the concluded variants study subcommand from m10_percolation_sweep
+- **Issue #834** (closed): Remove the concluded variants study subcommand from m10_percolation_sweep
+
 ### 2026-12-25
 
 - **PR #841**: feat: project lifetime from censored stress data in frenkel-cli
