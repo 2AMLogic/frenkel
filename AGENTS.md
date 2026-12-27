@@ -13,3 +13,7 @@ Hygiene commands apply safe, reversible fixes by default and report each change;
 `--ask` to review first, and `--prune` to allow irreversible removals. Managed by
 `install.sh` — edit outside the markers only.
 <!-- END REPO-SKILLS -->
+
+Keep the Repo Skills Antigravity `SessionStart` handoff hook disabled until a
+Repo Skills release confines handoff reads to the checkout. Reinstalling
+v0.31.2 can restore the hook in `.agents/hooks.json`.
