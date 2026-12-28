@@ -26,6 +26,9 @@
 //! - [`projection`]: lifetime projection to a use condition with intervals and the
 //!   spread across rate laws the data cannot reject (M11); report
 //!   `docs/reports/m11-projection.md`.
+//! - [`projection_profile`]: the same projection under a periodic profile of
+//!   voltage levels, additive damage and no recovery (M11, #858); report
+//!   `docs/reports/m11-projection.md`, section 5.
 //! - [`projection_uncertainty`]: declared uncertainty of the temperature factor
 //!   and the target fraction in a lifetime projection, beside the fit interval
 //!   (M11, #405).
@@ -40,6 +43,7 @@ pub mod low_tail_uncertainty;
 pub mod mixture;
 pub mod model_selection;
 pub mod projection;
+pub mod projection_profile;
 pub mod projection_uncertainty;
 pub mod streaming_quantile;
 pub mod summary;
