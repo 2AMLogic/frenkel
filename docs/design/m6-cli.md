@@ -135,7 +135,7 @@ is `[lattice].thickness`: there is one oxide, so it is given once.
 
 | Key | Type / unit | Meaning |
 |---|---|---|
-| `[rate_law].law` | `power_law`, `thermochemical_e`, `one_over_e`, `hydrogen_release`, `injection_energy` (`[stack_mc]` with `[stack_mc.conduction]` only); required | The law. |
+| `[rate_law].law` | `power_law`, `thermochemical_e`, `one_over_e`, `hydrogen_release`, `injection_energy` (`[stack_mc]` with `[stack_mc.conduction]` only), `sqrt_e`, `impact_damage`; required | The law. |
 | `[integrator].seed` | integer, 0 to 2^63-1 | Random seed. |
 | `[integrator].samples` | integer, at least 1 | Number of samples. |
 | `[integrator].first_sample` | integer, default 0 | Index of the first sample. |
@@ -237,6 +237,13 @@ The keys of each law are the parameter names the library law reports
 | `one_over_e` | `lambda_ref` (1/s), `E_ref` (V/m), `G` (V/m), all required | `OneOverE::try_new`. |
 | `hydrogen_release` | none | `HydrogenRelease::new()`. |
 | `injection_energy` | none | `InjectionEnergy::new()`; runs in `[stack_mc]` with `[stack_mc.conduction]` only, which supplies its flux and energy. |
+| `sqrt_e` | `lambda_ref` (1/s), `E_ref` (V/m), `T_ref` (K), `Ea0` (J), `g` (J (m/V)^(1/2)), all required; `ion_flux` (`schottky`, the default, or `poole_frenkel`), optional (#863) | `SqrtE::new`, `with_ion_flux`, with its model validity. |
+| `impact_damage` | `lambda_ref` (1/s), `E_ref` (V/m), `gamma` ((m/V)^(1/2)), `a` (V/m), all required (#863) | `ImpactDamage::new`, with its model validity. |
+
+`sqrt_e` and `impact_damage` read the field (and, for `sqrt_e`, the
+temperature) and no thickness, so they run in `[integrator]`, `[stack_mc]`
+(top level and per layer) and `[gap]`. `g` of `sqrt_e` is not the `G` of
+`one_over_e`. `ion_flux` is refused with any other law.
 
 The keys of each stress mode, besides `temperature` and `current_density`:
 
@@ -384,8 +391,8 @@ Signed-voltage stack runs are #467.
 Decision: `law = "power_law"` is refused with `[stack_mc]`, with a message
 naming `rate_law.law`. `PowerLaw::new(t_ox)` evaluates its thickness-dependent
 parameters and checks its validated range at one oxide thickness, and a
-stack has several. `thermochemical_e`, `one_over_e` and `hydrogen_release`
-do not take a thickness. Rejected: building the power law at the first
+stack has several. `thermochemical_e`, `one_over_e`, `hydrogen_release`,
+`sqrt_e` and `impact_damage` do not take a thickness. Rejected: building the power law at the first
 layer's thickness, or at the total thickness (the CLI would invent a
 thickness for the law that no layer has). `hydrogen_release` needs a current
 density, which `Stack` does not set, so the library refuses it and the error
@@ -547,12 +554,12 @@ of one layer of `eps_r` through `fields::solve_stack_uncharged`, which is
 `V / s` up to a rounding.
 
 **Supported rate laws.** `[gap]` needs `[rate_law]`, and the gap drive sets
-a constant field and voltage and nothing else, so `thermochemical_e` and
-`one_over_e` run. `power_law` is refused as with `[stack_mc]` (it is
+a constant field and voltage and nothing else, so `thermochemical_e`,
+`one_over_e`, `sqrt_e` and `impact_damage` run. `power_law` is refused as with `[stack_mc]` (it is
 evaluated at one oxide thickness and a gap has one per spacing class),
 `hydrogen_release` (it reads a current density) and `injection_energy` (it
 reads the flux and energy of `[stack_mc.conduction]`) are refused too; each
-refusal names `rate_law.law` and the two laws that run.
+refusal names `rate_law.law` and the four laws that run.
 
 **Combinations.** The gap has its own tiles and its own stress, so it takes
 no `[lattice]` and no `[stress]`. It cannot be combined with `[percolation]`,
@@ -825,9 +832,29 @@ end), `tiles` (`n`), `tile_cells` (`T`), `mean_spacing_cells`,
 `max_spacing_cells` (the largest spacing class a tile can draw: the mean
 when the spread is zero), `seed`, `first_sample`, `samples`,
 `neighbour_rule`, `broken_down`, `censored` (the samples that did not break
-down), `time_calibrated` (as the `integrator` block) and `weibull`. The
-block has no `out_of_range`: `GapSample` carries no validity flags, and the
-CLI reports what the library returns. Every other number in it is finite.
+down), `time_calibrated` (as the `integrator` block), `ion_flux` (`sqrt_e`
+only), `out_of_range` and `weibull`. Every number in it is finite.
+
+`gap.out_of_range` (#863) is a list of messages, empty when every drive is
+inside. `GapSample` carries no validity flags, so the CLI checks the drive
+(`Gap::field_of` and `gap.temperature`) of each spacing class that a tile
+drew in the run. It checks two ranges, for each quantity and side at the
+value furthest out:
+
+- the law's own `validity()`, for every law (`... of the law's own
+  validity`);
+- the range of the cited paper data, for `sqrt_e`
+  (`sqrt_e::chen_2006::VALIDITY`, 2.25e8 to 5.5e8 V/m and 348.15 to
+  568.15 K) and `impact_damage` (`impact_damage::TDDB_FIELD_RANGE`, 2e8 to
+  5e8 V/m), naming the source. A relative slack of 1e-12 absorbs the
+  rounding of `V / (n a0)`.
+
+Decision: the paper ranges are checked beside the law, not set on it with
+`with_validity`, which would replace the law's own limits. Rejected:
+checking every class up to `max_spacing_cells` (the six-sigma classes are
+almost never drawn, so nearly every run with a spread would warn). The other
+two gap laws get no paper-data range: the user's constants have no source
+whose range the CLI could name.
 
 `gap.weibull` is the maximum-likelihood Weibull fit of the run's `t_BD`
 (`frenkel::stats::weibull::fit`, right-censoring included, so a sample

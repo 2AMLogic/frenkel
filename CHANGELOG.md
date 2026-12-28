@@ -18,6 +18,11 @@ All notable changes to this project are recorded here. The format follows
   given as text need an absolute one. `RadiationSection::dose_gy` is now an
   `Option`, and `RadiationSection::to_library` takes the doses.
 
+- `rate_law.law` accepts `sqrt_e` (keys `lambda_ref`, `E_ref`, `T_ref`,
+  `Ea0`, `g`, optional `ion_flux`) and `impact_damage` (`lambda_ref`,
+  `E_ref`, `gamma`, `a`) in `[integrator]`, `[stack_mc]` and `[gap]` (#863).
+  The `gap` block of `summary.json` gains `out_of_range`, and `ion_flux` for
+  `sqrt_e`. See [the example](examples/gap_sqrt_e.toml).
 - Lifetime projection under a duty-cycled use voltage (#858, M11).
   `frenkel::stats::projection_profile` projects the four fitted laws to a
   periodic profile of voltage levels (`Level`, `UseProfile`) under additive

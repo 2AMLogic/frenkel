@@ -638,7 +638,7 @@ fn a_gap_needs_a_law_its_drive_can_run() {
             e.contains(&format!("`rate_law.law = \"{law}\"`"))
                 && e.contains("[gap]")
                 && e.contains(why)
-                && e.contains("use thermochemical_e or one_over_e"),
+                && e.contains("use thermochemical_e, one_over_e, sqrt_e or impact_damage"),
             "{law}: {e}"
         );
     }

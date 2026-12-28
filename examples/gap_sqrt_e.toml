@@ -1,0 +1,32 @@
+# M8: breakdown across a lateral gap under the square-root-E law (Cu-ion
+# drift between neighbouring lines, frenkel::kinetics::sqrt_e). Ea0 and g are
+# the fit of Chen et al. 2006 (doi:10.1109/RELPHY.2006.251190, Fig. 3:
+# Ea = 2.38 - 0.26 V^0.5 eV at 0.1 um spacing), carried to the field as
+# g = slope * sqrt(spacing). summary.json reports them as `user`, since they
+# are typed here. lambda_ref, the reference condition and the geometry are
+# illustrative and `assumed`, so absolute t_BD is uncalibrated
+# (`gap.time_calibrated = false`). The spacing spread is `assumed` too.
+# `gap.out_of_range` lists every drive outside the paper's data (2.25e8 to
+# 5.5e8 V/m, 348.15 to 568.15 K); it is empty here.
+schema_version = 1
+
+[rate_law]
+law = "sqrt_e"
+ion_flux = "schottky"  # or "poole_frenkel"
+lambda_ref = 1.0e-3    # 1/s, rate per vacant cell at E_ref and T_ref
+E_ref = 5.0e8          # V/m
+T_ref = 423.15         # K
+Ea0 = 3.81318e-19      # J, 2.38 eV
+g = 1.3173e-23         # J (m/V)^(1/2)
+
+[gap]
+geometry = "lateral"
+spacing = 1.0e-8       # m: 10 cells of the 1 nm default a0
+spread = 5.0e-10       # m, standard deviation of the spacing
+tile_cells = 4
+length = 1.2e-8        # m: 3 tiles
+thickness = 4.0e-9     # m
+voltage = 4.0          # V: 4e8 V/m at the mean spacing
+temperature = 423.15   # K
+seed = 1
+samples = 64
