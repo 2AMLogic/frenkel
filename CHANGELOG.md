@@ -24,6 +24,32 @@ All notable changes to this project are recorded here. The format follows
   and `render_coupled`, `Branches` on `LimitResult` (the median member's
   spot branch at the first stress sample, at the stop and at the read) and
   `branch_start` on `Member`.
+- `rate_law.law` accepts `sqrt_e` (keys `lambda_ref`, `E_ref`, `T_ref`,
+  `Ea0`, `g`, optional `ion_flux`) and `impact_damage` (`lambda_ref`,
+  `E_ref`, `gamma`, `a`) in `[integrator]`, `[stack_mc]` and `[gap]` (#863).
+  The `gap` block of `summary.json` gains `out_of_range`, and `ion_flux` for
+  `sqrt_e`. See [the example](examples/gap_sqrt_e.toml).
+- Lifetime projection under a duty-cycled use voltage (#858, M11).
+  `frenkel::stats::projection_profile` projects the four fitted laws to a
+  periodic profile of voltage levels (`Level`, `UseProfile`) under additive
+  damage with no recovery: the life is Weibull with the fitted shape and the
+  effective scale `1 / η_eff = Σ_i f_i / η(V_i)`, the same fraction, area and
+  temperature factors as `stats::projection`, a delta-method interval through
+  the joint fit uncertainty of the combined rate, the same ΔAIC candidate and
+  factor-2 spread rules, and per law the bound on its period-average error
+  when the profile carries its period. A level at 0 V adds no damage. One
+  level is `stats::projection::project` at that voltage bit for bit; an on
+  level at duty `D` with an off state at 0 V gives `t_F(on) / D`. Empty
+  profiles, negative or non-finite voltages and fractions, fractions not
+  summing to 1 within `FRACTION_SUM_TOL` (1e-9) and profiles with no level
+  adding damage are refused. `frenkel::projection_pulsed_validation` checks it
+  against `PulsedStress` Monte Carlo of the power law on the M9 test lattice
+  (three duties and one two-active-level wave, period 1 ms, `F` = 0.1):
+  every case agrees within 3.5 standard deviations of sampling and fitting
+  plus the period-average bound; the block is in
+  `docs/reports/m11-projection.md`, section 5, with the limits of period
+  averaging in section 6. Not built: a maximum use voltage for a profile,
+  the CLI `[projection]` table for profiles, and recovery.
 - `frenkel-cli run` and `frenkel.run` accept an optional `[gap]` section
   (#859) for breakdown across a lateral or vertical gap at constant voltage
   (`frenkel::gap`, M8), with either geometry, an optional spacing spread, an

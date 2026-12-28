@@ -1,0 +1,7 @@
+# Keep the checked handoff reader until the pinned release validates local notes.
+.claude/skills/repo/hooks/session-start-handoff.sh
+# These guides check the local Python dependency and use the private note writer.
+.claude/commands/repo/handoff.md
+.claude/skills/repo/references/handoff-runtimes.md
+.agents/skills/repo-handoff/SKILL.md
+.agents/skills/repo/references/handoff-runtimes.md
