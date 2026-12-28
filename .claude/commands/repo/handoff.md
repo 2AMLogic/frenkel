@@ -132,10 +132,11 @@ jq -e -r --arg d "$D" --arg re 'session-start-handoff\.sh' '
          any($g[]; (.hooks // []) | any(.[]?; managed($d))) or any($g[]; foreign($re))))
     ' .claude/settings.json
 
-# 3. Is the script that will actually run present and executable?
-#    Take the matched command (the foreign one when 2b matched), expand
-#    ${CLAUDE_PROJECT_DIR} to the repo root, THEN test it.
-test -x .claude/skills/repo/hooks/session-start-handoff.sh
+# 3. Can the copy-installed reader run? For the managed reader (2a), also
+#    check that Python 3 starts in the isolated mode used to read local notes.
+#    For a foreign reader (2b), expand ${CLAUDE_PROJECT_DIR} in its command
+#    to the repo root and test that script's executability instead.
+test -x .claude/skills/repo/hooks/session-start-handoff.sh && python3 -I -c 'pass'
 
 # 3L. Linked consumer only — replaces the line above. The dispatcher and the
 #     handoff script it delegates to, then each foreign reader 2L listed as in
@@ -224,6 +225,7 @@ the wrong one:
 | Failing check | Repair |
 |---|---|
 | No script at the installed path, or not executable | `install.sh` re-copies it |
+| The managed copy reader's Python probe fails | Make `python3` available on the session's PATH and rerun check 3. With `--force`, follow step 5's manual read for a saved note. |
 | 2b matched, but the *foreign* script is missing or not executable | By hand (above) |
 | No `.claude/settings.json` at all | `install.sh` creates and wires one |
 | No wiring at all (2a and 2b both fail) | `install.sh` merges it |

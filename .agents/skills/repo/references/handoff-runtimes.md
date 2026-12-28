@@ -57,7 +57,14 @@ fi
     while IFS= read -r c; do
       case "$c" in
         */guard-agy-bridge.sh)
-          (cd .agents && test -x "$c" && test -x "${c%/*}/session-start-handoff.sh") && exit 0
+          (
+            cd .agents || exit 1
+            reader="${c%/*}/session-start-handoff.sh"
+            test -x "$c" && test -x "$reader" || exit 1
+            if [[ "$reader" -ef ../.claude/skills/repo/hooks/session-start-handoff.sh ]]; then
+              python3 -I -c 'pass'
+            fi
+          ) && exit 0
           ;;
       esac
     done <<<"$AGY_CMDS"
@@ -65,6 +72,11 @@ fi
   exit 1
 )
 ```
+
+The repository's copy-installed reader uses Python 3 to validate local notes.
+If its Python probe fails, make `python3` available on the session's PATH
+and rerun the preflight. With `--force`, use the manual read in step 5 for a
+saved note.
 
 If the entry or its command is missing, disabled, or stale, re-run the
 installer in the consumer's copy or linked mode with `--no-codex` omitted.

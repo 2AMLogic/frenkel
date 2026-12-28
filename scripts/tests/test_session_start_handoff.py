@@ -2,13 +2,15 @@
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
 
-HOOKS = Path(__file__).resolve().parents[2] / ".claude/skills/repo/hooks"
+ROOT = Path(__file__).resolve().parents[2]
+HOOKS = ROOT / ".claude/skills/repo/hooks"
 READER = HOOKS / "session-start-handoff.sh"
 BRIDGE = HOOKS / "guard-agy-bridge.sh"
 NOTE = ".claude/handoff.md"
@@ -59,6 +61,55 @@ class HandoffReaderTest(unittest.TestCase):
         self.env["LOOM_ROLE"] = "doctor"
         self.assertEqual(self.hook(), "")
         self.assertEqual(json.loads(self.hook(BRIDGE)), {})
+
+    def test_copy_reader_preflight_matches_startup_with_and_without_python(self):
+        hooks = self.repo / ".claude/skills/repo/hooks"
+        shutil.copytree(HOOKS, hooks)
+        (self.repo / ".agents").mkdir()
+        shutil.copy(ROOT / ".agents/hooks.json", self.repo / ".agents/hooks.json")
+        self.note.write_text("Local preflight fixture.\n")
+
+        # Run the installed instructions. Claude lists checks by mode, so take
+        # its copy-reader check (3). Antigravity runs the whole preflight block.
+        checks = {}
+        for document in (
+            ".claude/commands/repo/handoff.md",
+            ".agents/skills/repo-handoff/SKILL.md",
+            ".claude/skills/repo/references/handoff-runtimes.md",
+            ".agents/skills/repo/references/handoff-runtimes.md",
+        ):
+            block = (ROOT / document).read_text().split("```bash\n", 1)[1].split("\n```", 1)[0]
+            if not document.endswith("handoff-runtimes.md"):
+                block = block[block.index("# 3. "):block.index("# 3L.")]
+            checks[document] = block
+
+        bin_dir = self.scratch / "bin"
+        bin_dir.mkdir()
+        for tool in ("bash", "cat", "dirname", "git", "jq"):
+            (bin_dir / tool).symlink_to(shutil.which(tool))
+        self.env["PATH"] = str(bin_dir)
+
+        for has_python in (False, True):
+            if has_python:
+                (bin_dir / "python3").symlink_to(shutil.which("python3"))
+            for document, script in checks.items():
+                with self.subTest(document=document, has_python=has_python):
+                    result = subprocess.run(
+                        ["bash", "-c", script], cwd=self.repo, env=self.env,
+                        capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertEqual(result.returncode == 0, has_python, result.stderr)
+
+            with self.subTest(startup=True, has_python=has_python):
+                claude = self.hook(hooks / READER.name)
+                agy = json.loads(self.hook(hooks / BRIDGE.name))
+                if has_python:
+                    context = json.loads(claude)["hookSpecificOutput"]["additionalContext"]
+                    self.assertIn("Local preflight fixture.", context)
+                    self.assertEqual(agy["injectSteps"][0]["systemMessage"]["systemMessage"], context)
+                else:
+                    self.assertEqual(claude, "")
+                    self.assertEqual(agy, {})
 
     def test_tracked_note_with_ignore_rule(self):
         self.note.write_text("Index fixture.")
