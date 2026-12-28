@@ -27,9 +27,9 @@
 //! built here by the **delta method** on the maximum-likelihood estimate
 //! \[textbook\] (Lawless 2002 and Meeker and Escobar 1998, **\[unchecked\]**,
 //! name it for censored location-scale models; nothing from them is used
-//! beyond that). With `θ = (ln β, a_u, b)`, `a_u = a + b x_u` the log-scale at
-//! the use covariate, and `d_i = x_i - x_u`, the log-likelihood of
-//! [`model_selection`] is, for `w_i = β (ln t_i - a_u - b d_i)`,
+//! beyond that). Let `x̄` be the mean stress covariate and `a_ref = a + b x̄`.
+//! In coordinates `θ = (ln β, a_ref, b)` with `d_i = x_i − x̄`, the
+//! log-likelihood of [`model_selection`] is, for `w_i = β (ln t_i − a_ref − b d_i)`,
 //!
 //! ```text
 //! ℓ = r ln β + Σ_fail (w_i - ln t_i) - Σ_all e^(w_i)
@@ -37,10 +37,11 @@
 //!
 //! and the observed information `-∂²ℓ/∂θ∂θᵀ` is evaluated in closed form at the
 //! estimate (`information`, private). The projected log-life is
-//! `ψ = ln τ + a_u + ln(c) / β`, with gradient `(-ln(c)/β, 1, 0)` in `θ`, so
+//! `ψ = ln τ + a_ref + b (x_u − x̄) + ln(c) / β`, with gradient
+//! `(−ln(c)/β, 1, x_u − x̄)` in `θ`, so
 //! `Var ψ = gᵀ I⁻¹ g` and the 95 % interval is `exp(ψ ± z Var(ψ)^½)` with
-//! [`Z_95`]. Centring the covariate at `x_u` makes the use point the intercept,
-//! which keeps the matrix well conditioned. It is a Wald interval: the
+//! [`Z_95`]. Centring on the observations keeps the information independent
+//! of how far the use voltage extrapolates. It is a Wald interval: the
 //! coverage study (`docs/reports/m11-projection.md`) is the check of how far it
 //! holds, not a proof.
 //!
@@ -218,8 +219,8 @@ pub struct Extrapolation {
     /// Lowest observed failure fraction: the smallest Benard plotting
     /// position of any level ([`weibull_plot`]).
     pub lowest_observed_fraction: f64,
-    /// `fraction_at_test_area / lowest_observed_fraction`; below 1 the
-    /// percentile is inside what was observed.
+    /// `fraction_at_test_area / lowest_observed_fraction`. A value below
+    /// one means the target percentile is below the observed range.
     pub fraction_over_lowest: f64,
 }
 
@@ -296,24 +297,24 @@ pub(super) fn ln_c(fraction: f64, area_ratio: f64) -> Result<f64, ProjectionErro
     Ok((-(-fraction).ln_1p() / area_ratio).ln())
 }
 
-/// Observed information `-∂²ℓ/∂θ∂θᵀ` for `θ = (ln β, a_u, b)` at the fit, with
-/// the covariate centred at `x_u` (module documentation).
+/// Observed information `-∂²ℓ/∂θ∂θᵀ` for `θ = (ln β, a_ref, b)` at the fit,
+/// with the covariate centred at `x_ref` (module documentation).
 pub(super) fn information(
     fit: &StressFit,
     x: &[f64],
-    x_u: f64,
+    x_ref: f64,
     times: &[f64],
     censored: &[bool],
 ) -> [[f64; 3]; 3] {
     let beta = fit.beta;
-    let a_u = fit.intercept + fit.slope * x_u;
+    let a_ref = fit.intercept + fit.slope * x_ref;
     let (mut r, mut sum_fail_w, mut sum_fail_d) = (0.0, 0.0, 0.0);
     let (mut e0, mut e1, mut e2) = (0.0, 0.0, 0.0); // Σ e^w, Σ d e^w, Σ d² e^w
     let mut f0 = 0.0; // Σ w (1+w) e^w
     let (mut g0, mut g1) = (0.0, 0.0); // Σ (1+w) e^w, Σ d (1+w) e^w
     for ((&t, &c), &xi) in times.iter().zip(censored).zip(x) {
-        let d = xi - x_u;
-        let w = beta * (t.ln() - a_u - fit.slope * d);
+        let d = xi - x_ref;
+        let w = beta * (t.ln() - a_ref - fit.slope * d);
         let ew = w.exp();
         e0 += ew;
         e1 += d * ew;
@@ -370,25 +371,16 @@ pub fn life_with_interval(
 ) -> Result<(f64, Interval), ProjectionError> {
     validate(data, use_cond)?;
     let ln_c = ln_c(fraction, use_cond.area_ratio)?;
-    if fit.levels < 2 {
-        return Err(ProjectionError::Singular);
-    }
-    let x: Vec<f64> = data
-        .voltage
-        .iter()
-        .map(|&v| model_selection::covariate(law, v))
-        .collect();
     let x_u = model_selection::covariate(law, use_cond.voltage);
-    let (life, _, interval) = life_under_levels(
+    let estimate = life_under_levels(
+        law,
         fit,
-        &x,
-        data.times,
-        data.censored,
+        data,
         &[(x_u, 1.0)],
         use_cond.temperature_factor.ln(),
         ln_c,
     )?;
-    Ok((life, interval))
+    Ok((estimate.ln_life.exp(), estimate.interval))
 }
 
 fn max_voltage(

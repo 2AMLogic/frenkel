@@ -1007,8 +1007,8 @@ of duty 0.2, 0.5 and 0.8 and one with both levels active, period 1 ms,
 projected one at every case within 3.5 standard deviations of sampling and
 fitting plus the period-average bound (deviations 0.04 to 0.09 in `ln` life
 against 0.14; [`reports/m11-projection.md`](reports/m11-projection.md),
-section 5). The limits are stated there (section 6): the sawtooth of a
-partial cycle bounds the overestimate by `P Σ_i f_i (η_eff / η(V_i) − 1)₊`,
+section 5). The limits are stated there (section 6): the absolute time error
+from a partial cycle is at most `P Σ_i f_i (η_eff / η(V_i) − 1)₊`,
 reported per law when the profile carries its period; recovery between pulses
 makes the damage history-dependent and is neither modelled nor detected; the
 frequency term of #235, a maximum use voltage for a profile and a coverage

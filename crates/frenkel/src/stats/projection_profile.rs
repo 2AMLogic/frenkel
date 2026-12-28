@@ -63,37 +63,35 @@
 //!
 //! The delta-method interval of [`super::projection`] propagates the **joint**
 //! fit uncertainty of `(ln β, a, b)` through the combined rate. With the
-//! covariate centred at the fraction-weighted mean `x̄` of the active levels
-//! (`a_u = a + b x̄`, `d_i = x_i − x̄`) and `S = Σ_i f_i exp(−b d_i)`,
+//! covariate centred at the mean `x̄` of the **stress observations**, write
+//! `a_ref = a + b x̄`, `d_i = x_i − x̄` for each active use level, and
+//! `S = Σ_i f_i exp(−b d_i)`. Then
 //!
 //! ```text
-//! ψ = ln t_F = ln τ + a_u + ln(c) / β − ln S
-//! ∂ψ/∂(ln β, a_u, b) = ( −ln(c) / β,  1,  Σ_i ω_i d_i ),    ω_i = f_i exp(−b d_i) / S
+//! ψ = ln t_F = ln τ + a_ref + ln(c) / β − ln S
+//! ∂ψ/∂(ln β, a_ref, b) = ( −ln(c) / β,  1,  Σ_i ω_i d_i ),    ω_i = f_i g_i / ḡ
 //! ```
 //!
-//! and `Var ψ = gᵀ I⁻¹ g` with the same observed information `I` as in
-//! [`super::projection`]. The third component is new: the slope `b` moves the
-//! levels relative to each other, so it enters the combined rate with the
-//! weighted mean of their covariates (positive: a less negative `b` lengthens
-//! the life at the high-rate levels that carry the weights). With one level
-//! `d = 0`, `S = 1`, and the gradient, the life and the interval are those of
-//! [`super::projection`] at that voltage, bit for bit
-//! (`crates/frenkel/tests/projection_profile.rs`, which also checks the
-//! variance against numerical differences of the likelihood and of `ψ`).
+//! and `Var ψ = gᵀ I⁻¹ g` with the observed information `I` in the same
+//! coordinates. The stress reference keeps `I` independent of the use profile.
+//! Each level's share of damage `ω_i` weights its contribution to the slope
+//! derivative. With one level its share is one and the slope derivative is
+//! `x_u − x̄`, as in [`super::projection`] at that voltage.
 //!
 //! # The error of period averaging
 //!
-//! Within a period `Γ(t) − ḡ t` rises by `(g_i − ḡ) f_i P` over level `i` and
-//! is back to zero at the period end, so
-//! `ḡ t ≤ Γ(t) ≤ ḡ t + P Σ_i f_i (g_i − ḡ)₊`. Since `t_BD = Γ⁻¹(W)` with
-//! `Γ⁻¹` increasing, every breakdown time lies in `[W / ḡ − B, W / ḡ]` with
-//! `B = P Σ_i f_i (η_eff / η(V_i) − 1)₊`, and so does every quantile: **the
-//! period-average life overestimates the breakdown time by at most `B`** (for
-//! the on/off profile, `(1 − D) P`). A profile that carries its period gets
-//! `B / t_F` per law as [`ProfileLawProjection::period_average_bound`]. A
-//! partial cycle at the end of a life, or a period that is not small against
-//! the life, is where the approximation is felt; the Monte Carlo check of the
-//! limit is section 5 of `docs/reports/m11-projection.md`.
+//! Within one period the deviation `Γ(t) − ḡ t` starts and ends at zero.
+//! Its total rise equals its total fall in magnitude, `P Σ_i f_i (g_i − ḡ)₊`,
+//! which bounds its absolute value at every phase. At the first crossing
+//! `Γ(t_BD) = W`, this gives `|t_BD − W / ḡ| ≤ B`, where
+//! `B = P Σ_i (ω_i − f_i)₊`. The same bound holds for each quantile.
+//! For an on/off wave of duty `D`, `B = (1 − D) P`. With the on level first,
+//! damage stays at or above its average line and breakdown is at or before
+//! `W / ḡ`. Starting with the off level reverses the inequality.
+//! A profile with a period reports `B / t_F` for each law in
+//! [`ProfileLawProjection::period_average_bound`]. Section 5 of
+//! `docs/reports/m11-projection.md` compares the approximation with Monte Carlo
+//! breakdown times for four duty-cycled profiles.
 //!
 //! # What is not modelled
 //!
@@ -160,7 +158,8 @@ pub struct ProfileLawProjection {
     /// Whether the law is within [`CANDIDATE_DELTA_AIC`] of the best.
     pub candidate: bool,
     /// The effective scale `η_eff` of the profile, in the unit of the times,
-    /// before the temperature, area and fraction factors.
+    /// before the temperature, area and fraction factors. It can overflow
+    /// even when the projected life and its period-average bound are finite.
     pub effective_scale: f64,
     /// Projected life at the target fraction.
     pub life: f64,
@@ -168,8 +167,8 @@ pub struct ProfileLawProjection {
     pub interval: Interval,
     /// Projected life over the longest observed time.
     pub life_over_longest: f64,
-    /// The most the period-average life can exceed a breakdown time, as a
-    /// fraction of `life` (module documentation); `None` without a period.
+    /// Bound on the absolute difference between the exact and period-average
+    /// quantiles, as a fraction of `life`. `None` without a period.
     pub period_average_bound: Option<f64>,
 }
 
@@ -187,8 +186,8 @@ pub struct ProfileExtrapolation {
     /// Lowest observed failure fraction: the smallest Benard plotting
     /// position of any level.
     pub lowest_observed_fraction: f64,
-    /// `fraction_at_test_area / lowest_observed_fraction`; below 1 the
-    /// percentile is inside what was observed.
+    /// `fraction_at_test_area / lowest_observed_fraction`. A value below
+    /// one means the target percentile is below the observed range.
     pub fraction_over_lowest: f64,
 }
 
@@ -256,91 +255,83 @@ fn validate(profile: &UseProfile<'_>) -> Result<(), ProjectionError> {
     Ok(())
 }
 
-/// `ln S` and `Σ_i ω_i d_i`, the weighted mean of `d_i = x_i − x̄` over the
-/// active levels `(x_i, f_i)`, with `S = Σ_i f_i exp(−b d_i)`,
-/// `ω_i = f_i exp(−b d_i) / S` and `x̄` the fraction-weighted mean of their
-/// covariates: `ln S` is the last term of `ψ` and the mean is `∂ψ/∂b` (module
-/// documentation). `S` is summed about its largest exponent, so no `exp`
-/// overflows. With one level both are `0` exactly.
-fn combined(fit: &StressFit, levels: &[(f64, f64)], x_bar: f64) -> (f64, f64) {
-    let exponents: Vec<f64> = levels
-        .iter()
-        .map(|&(x, _)| -fit.slope * (x - x_bar))
-        .collect();
-    let m = exponents.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let weights: Vec<f64> = exponents.iter().map(|e| (e - m).exp()).collect();
-    let s: f64 = levels.iter().zip(&weights).map(|(&(_, f), &w)| f * w).sum();
-    let mean_d: f64 = levels
-        .iter()
-        .zip(&weights)
-        .map(|(&(x, f), &w)| (f * w / s) * (x - x_bar))
-        .sum();
-    (m + s.ln(), mean_d)
+/// The projected log-life and its interval, with the scale and the
+/// dimensionless period bound derived from the same combined damage rate.
+pub(super) struct LevelLife {
+    pub(super) ln_life: f64,
+    pub(super) interval: Interval,
+    effective_scale: f64,
+    excess_share: f64,
 }
 
 /// The projected life of a fitted law under the active `levels` `(x_i, f_i)`
-/// (covariate, positive fraction): the life, `η_eff`, and the 95 % interval,
-/// by the delta method of the module documentation. `x` is the law's
-/// covariate of every observation. The one-voltage projection of
+/// (covariate, positive fraction), with its scale, period bound and 95 % interval
+/// by the delta method of the module documentation. The one-voltage projection of
 /// [`super::projection`] is the case `levels = [(x_u, 1)]`.
 pub(super) fn life_under_levels(
+    law: Law,
     fit: &StressFit,
-    x: &[f64],
-    times: &[f64],
-    censored: &[bool],
+    data: &Observations<'_>,
     levels: &[(f64, f64)],
     ln_tau: f64,
     ln_c: f64,
-) -> Result<(f64, f64, Interval), ProjectionError> {
+) -> Result<LevelLife, ProjectionError> {
     if fit.levels < 2 {
         return Err(ProjectionError::Singular);
     }
-    let sum_f: f64 = levels.iter().map(|l| l.1).sum();
-    let x_bar = levels.iter().map(|&(x, f)| f * x).sum::<f64>() / sum_f;
-    let (ln_s, mean_d) = combined(fit, levels, x_bar);
-    let info = information(fit, x, x_bar, times, censored);
-    let g = [-ln_c / fit.beta, 1.0, mean_d];
-    let var = quadratic_form_inverse(&info, &g).ok_or(ProjectionError::Singular)?;
-    let psi = ln_tau + fit.intercept + fit.slope * x_bar + ln_c / fit.beta - ln_s;
-    let half = Z_95 * var.sqrt();
-    let ln_eta_eff = fit.intercept + fit.slope * x_bar - ln_s;
-    Ok((
-        psi.exp(),
-        ln_eta_eff.exp(),
-        Interval {
-            lower: (psi - half).exp(),
-            upper: (psi + half).exp(),
-        },
-    ))
-}
-
-/// `ln η(V)` of the fitted law.
-fn ln_eta(fit: &StressFit, x: f64) -> f64 {
-    fit.intercept + fit.slope * x
-}
-
-/// The most the period-average life can exceed a breakdown time, as a
-/// fraction of the projected life: `B / t_F` with
-/// `B = P Σ_i f_i (η_eff / η(V_i) − 1)₊` (module documentation). `None`
-/// without a period.
-fn period_average_bound(
-    fit: &StressFit,
-    law: Law,
-    levels: &[Level],
-    ln_eta_eff: f64,
-    period: Option<f64>,
-    life: f64,
-) -> Option<f64> {
-    let period = period?;
-    let excess: f64 = levels
+    // Centre the information and its gradient in the observed stress data.
+    // An extrapolated use voltage can be far outside the fitted range.
+    let x: Vec<f64> = data
+        .voltage
         .iter()
-        .filter(|l| is_active(l))
-        .map(|l| {
-            let ln_ratio = ln_eta_eff - ln_eta(fit, model_selection::covariate(law, l.voltage));
-            l.fraction * ln_ratio.max(0.0).exp_m1()
-        })
-        .sum();
-    Some(period * excess / life)
+        .map(|&v| model_selection::covariate(law, v))
+        .collect();
+    let x_ref = x.iter().sum::<f64>() / x.len() as f64;
+    let info = information(fit, &x, x_ref, data.times, data.censored);
+
+    // Scale rates relative to the fastest level, so equal rates give
+    // weights exactly equal to their time fractions. If even the largest
+    // weighted term would be subnormal, lower the reference just enough
+    // to keep that term in the normal range.
+    let mut rates: Vec<f64> = levels
+        .iter()
+        .map(|&(xi, _)| -(fit.intercept + fit.slope * xi))
+        .collect();
+    let max_log_rate = rates.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let max_log_term = rates
+        .iter()
+        .zip(levels)
+        .map(|(&rate, &(_, fraction))| rate + fraction.ln())
+        .fold(f64::NEG_INFINITY, f64::max);
+    let reference = max_log_rate.min(max_log_term - f64::MIN_POSITIVE.ln());
+    for (rate, &(_, fraction)) in rates.iter_mut().zip(levels) {
+        *rate = fraction * (*rate - reference).exp();
+    }
+    let total: f64 = rates.iter().sum();
+    let mut mean_offset = 0.0;
+    let mut excess_share = 0.0;
+    for (&(xi, fraction), rate) in levels.iter().zip(rates) {
+        let share = rate / total;
+        if share > 0.0 {
+            mean_offset += share * (xi - x_ref);
+        }
+        excess_share += (share - fraction).max(0.0);
+    }
+
+    let g = [-ln_c / fit.beta, 1.0, mean_offset];
+    let var = quadratic_form_inverse(&info, &g).ok_or(ProjectionError::Singular)?;
+    let ln_eta_eff = -(reference + total.ln());
+    let ln_life = ln_tau + ln_eta_eff + ln_c / fit.beta;
+    let half = Z_95 * var.sqrt();
+    Ok(LevelLife {
+        ln_life,
+        interval: Interval {
+            lower: (ln_life - half).exp(),
+            upper: (ln_life + half).exp(),
+        },
+        effective_scale: ln_eta_eff.exp(),
+        excess_share,
+    })
 }
 
 /// The active `(covariate, fraction)` levels of `law`, in the profile's order.
@@ -412,38 +403,28 @@ pub fn project_profile(
     let longest = data.times.iter().copied().fold(0.0, f64::max);
     let mut laws = Vec::with_capacity(fits.len());
     for (law, fit) in &fits {
-        let x: Vec<f64> = data
-            .voltage
-            .iter()
-            .map(|&v| model_selection::covariate(*law, v))
-            .collect();
-        let (life, effective_scale, interval) = life_under_levels(
+        let estimate = life_under_levels(
+            *law,
             fit,
-            &x,
-            data.times,
-            data.censored,
+            data,
             &active_levels(*law, profile.levels),
             profile.temperature_factor.ln(),
             ln_c,
         )?;
+        let life = estimate.ln_life.exp();
         let delta_aic = fit.aic() - best;
         laws.push(ProfileLawProjection {
             law: *law,
             fit: *fit,
             delta_aic,
             candidate: delta_aic <= CANDIDATE_DELTA_AIC,
-            effective_scale,
+            effective_scale: estimate.effective_scale,
             life,
-            interval,
+            interval: estimate.interval,
             life_over_longest: life / longest,
-            period_average_bound: period_average_bound(
-                fit,
-                *law,
-                profile.levels,
-                effective_scale.ln(),
-                profile.period,
-                life,
-            ),
+            period_average_bound: profile
+                .period
+                .map(|period| (period.ln() + estimate.excess_share.ln() - estimate.ln_life).exp()),
         });
     }
     let extrapolation = extrapolation(data, profile.levels, fraction, profile.area_ratio)?;

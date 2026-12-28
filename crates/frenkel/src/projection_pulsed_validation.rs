@@ -40,9 +40,9 @@
 //!   and for a Weibull `f(q_F) = (β / q_F) (−ln(1 − F)) (1 − F)`, so
 //!   `sd_emp² = F / (m β² (−ln(1 − F))² (1 − F))`;
 //! - `B / t_F`, the period-average bound of the best law
-//!   ([`crate::stats::projection_profile`]): the sawtooth makes every
-//!   breakdown time at most `B` shorter than the period-average value, and
-//!   the check must not count that as a disagreement.
+//!   ([`crate::stats::projection_profile`]). These square waves start at the
+//!   higher rate, so each exact breakdown time is at most `B` earlier than
+//!   its period-average value.
 //!
 //! The functions return the observables ([`PulsedCase`]); the test asserts
 //! [`PulsedCase::agrees`] of every case and the report block. The lattice's

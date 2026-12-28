@@ -48,9 +48,10 @@ uncertainty and one factor is applied to all four laws.
 
 `StressFit` carries no covariance, so the interval is a **delta-method** Wald
 interval on the maximum-likelihood estimate, written here: the observed
-information of `(ln β, a_u, b)` is evaluated in closed form at the fit, with
-the covariate centred at the use point so that `a_u` is the log-scale at the
-use voltage, and `Var ln t_F = gᵀ I⁻¹ g` with `g = (−ln c/β, 1, 0)`. The
+information of `(ln β, a_ref, b)` is evaluated in closed form at the fit.
+Here `a_ref = a + b x̄` is the log-scale at the mean stress covariate. This
+keeps the information matrix independent of the use voltage, which enters
+the variance `Var ln t_F = gᵀ I⁻¹ g` through `g = (−ln c/β, 1, x_u − x̄)`. The
 method is a textbook result; Lawless 2002 and Meeker and Escobar 1998 are
 **[unchecked]** and nothing is taken from them. A profile-likelihood bound for
 the projected life would need a constrained refit per bound and is not built.
@@ -159,10 +160,10 @@ fraction, if its fractions do not sum to 1 within `1e-9`
 
 **The interval** is the delta method of section 2 with the joint uncertainty
 of `(ln β, a, b)` propagated through the combined rate. In the covariate
-centred at the fraction-weighted mean `x̄` of the active levels,
-`ln t_F = ln τ + a_u + ln(c) / β − ln Σ_i f_i exp(−b (x_i − x̄))`, whose
-gradient in the slope is the **rate-weighted** mean of the level covariates
-`Σ_i ω_i (x_i − x̄)`, `ω_i ∝ f_i exp(−b (x_i − x̄))`. The test
+centred at the same mean stress covariate `x̄`,
+`ln t_F = ln τ + a_ref + ln(c) / β − ln Σ_i f_i exp(−b (x_i − x̄))`.
+The slope derivative is `Σ_i ω_i (x_i − x̄)`, where `ω_i = f_i g_i / ḡ`
+is the share of a period's damage accumulated at level `i`. The test
 `projection_profile.rs` recovers the variance from the interval and matches it
 to `gᵀ I⁻¹ g` with `g` and `I` taken by numerical differences of the
 likelihood and of `ln t_F`, written independently, to 1e-4; it found and fixed
@@ -207,8 +208,9 @@ harmonic sum of the scales gives a life 1.51 times the on-state life against
 period-average bound is 0.3 to 0.5 % of the life (65 to 260 periods within a
 life at the 10 % fraction). The four cases share one stress sample, so their
 deviations are correlated: all are positive, the empirical lives lying 4 to
-9 % above the projected ones, where the sawtooth alone would put them at most
-0.5 % below. The shared stress sample explains it: its fitted quantile is low
+9 % above the projected ones. Each simulated wave begins at its higher rate,
+so the partial cycle alone could only move these times earlier, by at most
+0.5 %. The shared stress sample explains it: its fitted quantile is low
 by that amount, within 2.4 fit standard deviations. The breakdown times of
 the lattice are not exactly Weibull, so a quantile of a fitted law carries a
 shape error that is in neither standard deviation; it is small at `F = 0.1`,
@@ -216,19 +218,22 @@ where every case agrees, and would grow at a smaller fraction.
 
 ## 6. Limits of period averaging
 
-- **Partial cycles.** Within a period `Γ(t) − ḡ t` rises over the stressing
-  levels and returns to zero at the period end, so every breakdown time lies
-  in `[W / ḡ − B, W / ḡ]` with `B = P Σ_i f_i (η_eff / η(V_i) − 1)₊` (for the
-  on/off profile, `(1 − D) P`): the period-average life **overestimates** the
-  breakdown time by at most `B`, and so does every quantile. A profile that
-  carries its period reports `B / t_F` per law
+- **Partial cycles.** Within a period the deviation `Γ(t) − ḡ t` starts and
+  ends at zero. Its total rise and total fall each have magnitude
+  `P Σ_i f_i (g_i − ḡ)₊`. At any starting phase, every exact breakdown time
+  lies in `[W / ḡ − B, W / ḡ + B]`, where `B = P Σ_i f_i (η_eff / η(V_i) − 1)₊`.
+  The absolute error of each predicted quantile is therefore at most `B`.
+  For an on/off wave, `B = (1 − D) P`. Starting with the on level puts the
+  crossing at or before the average prediction. Starting with the off level
+  puts it at or after the prediction. A profile with a period reports
+  `B / t_F` per law
   (`ProfileLawProjection::period_average_bound`). A period that is not small
   against the life, or a life of a few periods, is outside the approximation;
   the bound says by how much, and `PulsedStress` with materialised edges
   remains the exact route.
 - **History-dependent damage.** Additive damage is what makes `Γ` an integral
   and `1 / η_eff` a sum of rates. With recovery between pulses
-  (`stress::recovery`, McPherson 2023 Eqs. (10)–(11)) the damage of a level
+  (`frenkel::recovery`, McPherson 2023 Eqs. (10)–(11)) the damage of a level
   depends on what came before it, and the sum is wrong. Nothing in the
   projection detects recovery: a profile with recovery is outside it, and the
   Monte Carlo check runs without a recovery model by construction (the

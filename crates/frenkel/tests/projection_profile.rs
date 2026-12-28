@@ -355,6 +355,112 @@ fn an_on_level_at_duty_d_with_a_zero_off_state_divides_the_on_life() {
 }
 
 #[test]
+fn low_positive_idle_recovers_the_one_over_e_on_off_limit() {
+    let s = draw(&cell(Law::OneOverE, 1.05, 100), 1);
+    let data = observations(&s);
+    let run = |idle| {
+        let levels = [level(3.0, 0.5), level(idle, 0.5)];
+        project_profile(&data, &profile(&levels, 1.0, 1.0), 0.05)
+            .expect("identifiable stress fit")
+            .laws[index(Law::OneOverE)]
+    };
+    let off = run(0.0);
+    let idle = run(1.0e-6);
+    assert!(rel(idle.life, off.life) < 1e-12);
+    assert!(rel(idle.interval.lower, off.interval.lower) < 1e-12);
+    assert!(rel(idle.interval.upper, off.interval.upper) < 1e-12);
+}
+
+#[test]
+fn a_rare_pulse_and_a_slow_idle_level_keep_their_relative_damage() {
+    let s = draw(&cell(Law::OneOverE, 1.5, 100), 1);
+    let data = observations(&s);
+    let v = 3.0;
+    let on = project_profile(&data, &profile(&[level(v, 1.0)], 1.0, 1.0), 0.05)
+        .expect("projects")
+        .laws[index(Law::OneOverE)];
+    // The pulse occupies the smallest positive fraction. Choose the idle
+    // voltage for a rate half that fraction of the on rate, so the pulse
+    // and idle contribute damage in a 2:1 ratio.
+    let duty = f64::from_bits(1);
+    let x_on = covariate(Law::OneOverE, v);
+    let x_idle = x_on + (2.0_f64.ln() - duty.ln()) / on.fit.slope;
+    let levels = [level(v, duty), level(v * x_on / x_idle, 1.0 - duty)];
+    // τ = duty keeps the life representable even though η_eff overflows.
+    let p = UseProfile {
+        period: Some(1.0),
+        ..profile(&levels, duty, 1.0)
+    };
+    let law = project_profile(&data, &p, 0.05).expect("projects").laws[index(Law::OneOverE)];
+    assert!(rel(law.life, on.life * 2.0 / 3.0) < 1e-12);
+    assert!(rel(law.period_average_bound.unwrap() * law.life, 2.0 / 3.0) < 1e-12);
+}
+
+#[test]
+fn period_bound_survives_an_unrepresentable_effective_scale() {
+    let s = draw(&cell(Law::OneOverE, 1.5, 100), 1);
+    let v = 0.17625;
+    for (levels, duty, period) in [
+        ([level(v, 1.0), level(0.0, 0.0)], 1.0, 0.001),
+        ([level(v, 0.75), level(0.0, 0.25)], 0.75, 0.001),
+        ([level(v, 0.3), level(v, 0.7)], 1.0, 1.0),
+    ] {
+        let p = UseProfile {
+            period: Some(period),
+            ..profile(&levels, 1.0, 1.0)
+        };
+        let result = project_profile(&observations(&s), &p, 0.05).expect("projects");
+        let law = &result.laws[index(Law::OneOverE)];
+        assert!(law.effective_scale.is_infinite());
+        assert!(law.life.is_finite() && law.life > 0.0);
+        let bound = law.period_average_bound.unwrap();
+        if duty == 1.0 {
+            assert_eq!(bound, 0.0);
+        } else {
+            assert!(rel(bound * law.life, (1.0 - duty) * period) < 1e-12);
+        }
+    }
+}
+
+#[test]
+fn period_bound_covers_exact_crossings_in_both_starting_phases() {
+    let s = draw(&cell(Law::OneOverE, 1.5, 100), 1);
+    let data = observations(&s);
+    let on = level(3.0, 0.5);
+    let off = level(0.0, 0.5);
+    let (period, on_rate, threshold) = (1.0, 0.02, 1.0025_f64);
+    let law = &project_profile(&data, &profile(&[level(on.voltage, 1.0)], 1.0, 1.0), 0.05)
+        .expect("projects")
+        .laws[index(Law::OneOverE)];
+    // Choose the temperature factor for the specified on-rate and the
+    // Weibull fraction whose damage threshold is W = 1.0025.
+    let tau = 1.0 / (law.effective_scale * on_rate);
+    let fraction = -(-threshold.powf(law.fit.beta)).exp_m1();
+    let damage_per_period = period * on.fraction * on_rate;
+    let cycles = (threshold / damage_per_period).floor();
+    let residual_on_time = (threshold - cycles * damage_per_period) / on_rate;
+    for (levels, expected_crossing) in [([on, off], 100.125), ([off, on], 100.625)] {
+        let p = UseProfile {
+            period: Some(period),
+            ..profile(&levels, tau, 1.0)
+        };
+        let result = project_profile(&data, &p, fraction).expect("projects");
+        let law = &result.laws[index(Law::OneOverE)];
+        let wait = if levels[0] == off {
+            off.fraction * period
+        } else {
+            0.0
+        };
+        let crossing = cycles * period + wait + residual_on_time;
+        assert!(rel(crossing, expected_crossing) < 1e-12);
+        assert!(rel(law.life, 100.25) < 1e-12);
+        let bound = law.period_average_bound.unwrap() * law.life;
+        assert!(rel(bound, 0.5) < 1e-12);
+        assert!((crossing - law.life).abs() <= bound);
+    }
+}
+
+#[test]
 fn interval_is_the_joint_fit_uncertainty_through_the_combined_rate() {
     let s = draw(&cell(Law::OneOverE, 1.5, 100), 1);
     let data = observations(&s);
@@ -372,6 +478,8 @@ fn interval_is_the_joint_fit_uncertainty_through_the_combined_rate() {
         // Dimensionless slope c = b Δ, Δ the covariate span of the data.
         let delta = x.iter().copied().fold(f64::NEG_INFINITY, f64::max)
             - x.iter().copied().fold(f64::INFINITY, f64::min);
+        // Centre this independent numerical check on the use levels. The
+        // resulting variance must agree with the stress-centred calculation.
         let x_bar: f64 = fr.iter().zip(&xl).map(|(&a, &b)| a * b).sum();
         // ln t_F in the coordinates θ = (ln β, a_u, c), written here.
         let psi = |t: f64, a_u: f64, c: f64| -> f64 {
