@@ -186,8 +186,17 @@ fn projection_uncertainty_reaches_the_binding_bit_for_bit() {
         panic!("no laws");
     };
     for law in &laws {
-        for key in ["parameter_interval", "combined_interval", "alternatives"] {
+        for key in ["parameter_interval", "combined_interval"] {
             assert!(field(law, key).is_some(), "{key}");
+        }
+        let Some(Value::List(alternatives)) = field(law, "alternatives") else {
+            panic!("no alternatives");
+        };
+        assert_eq!(alternatives.len(), 1);
+        for end in ["low", "high"] {
+            let bound = field(&alternatives[0], end).unwrap();
+            let source = field(&bound, "source").unwrap();
+            assert!(matches!(source, Value::Str(key) if key == "key"));
         }
     }
 }

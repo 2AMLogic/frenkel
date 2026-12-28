@@ -689,27 +689,23 @@ fn low_tail_summary(lt: &low_tail::LowTail) -> LowTailSummary {
     }
 }
 
-/// The library form of validated alternatives. A citation key must be
-/// `'static` in the library; the CLI runs once and exits, so the few keys of
-/// one input file are leaked.
-fn alternatives(u: Option<&ValueUncertainty>) -> Vec<Alternative> {
+/// The library form of validated alternatives, borrowing their source text.
+fn alternatives(u: Option<&ValueUncertainty>) -> Vec<Alternative<'_>> {
     u.and_then(|u| u.alternatives.as_deref())
         .unwrap_or_default()
         .iter()
         .map(|a| Alternative {
             value: a.value.expect("validated: alternative has a value"),
-            citation: Box::leak(
-                a.source
-                    .clone()
-                    .expect("validated: alternative has a source")
-                    .into_boxed_str(),
-            ),
+            citation: a
+                .source
+                .as_deref()
+                .expect("validated: alternative has a source"),
         })
         .collect()
 }
 
 /// The library declarations of `[uncertainty]`.
-fn declarations(u: &crate::input::UncertaintySection) -> Declarations {
+fn declarations(u: &crate::input::UncertaintySection) -> Declarations<'_> {
     let slope = u.extension_slope.as_ref();
     Declarations {
         slope_sigma: slope.and_then(|s| s.sigma),
@@ -783,8 +779,8 @@ fn input_row(r: &InputReport) -> UncertainInputSummary {
     }
 }
 
-fn uncertainty_summary(u: &lt_unc::LowTailUncertainty) -> UncertaintySummary {
-    let bound = |(p, a): (f64, Alternative)| AlternativeBound {
+fn uncertainty_summary(u: &lt_unc::LowTailUncertainty<'_>) -> UncertaintySummary {
+    let bound = |(p, a): (f64, Alternative<'_>)| AlternativeBound {
         probability: p,
         value: a.value,
         source: a.citation.to_owned(),

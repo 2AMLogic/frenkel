@@ -358,7 +358,7 @@ fn low_tail_uncertainty_example_has_three_intervals_and_a_dominant_input() {
     assert!(plain.summary.low_tail.is_some());
 }
 
-fn uncertainty_example_declarations() -> Declarations {
+fn uncertainty_example_declarations() -> Declarations<'static> {
     use frenkel::stats::uncertainty::Alternative;
     Declarations {
         slope_alternatives: vec![
@@ -381,7 +381,7 @@ fn assert_analytic_low_tail_is_the_library(
     x: &[f64],
     c: &[bool],
     query: &Query,
-    decl: Option<&Declarations>,
+    decl: Option<&Declarations<'_>>,
 ) {
     use frenkel::stats::low_tail::{low_tail, IntervalBasis, LowTail};
     use frenkel::stats::low_tail_uncertainty::low_tail_uncertainty;

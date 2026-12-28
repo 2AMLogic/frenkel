@@ -66,11 +66,11 @@ pub struct Declared<'a> {
     /// Standard uncertainty of the temperature factor `τ`.
     pub temperature_factor_sigma: Option<f64>,
     /// Alternative sourced values of `τ`.
-    pub temperature_factor_alternatives: &'a [Alternative],
+    pub temperature_factor_alternatives: &'a [Alternative<'a>],
     /// Standard uncertainty of the target fraction `F`.
     pub fraction_sigma: Option<f64>,
     /// Alternative sourced values of `F`.
-    pub fraction_alternatives: &'a [Alternative],
+    pub fraction_alternatives: &'a [Alternative<'a>],
 }
 
 /// Why an uncertain projection failed.
@@ -107,7 +107,7 @@ impl From<UncertaintyError> for ProjectionUncertaintyError {
 
 /// One law's projected life with the three intervals.
 #[derive(Debug, Clone, PartialEq)]
-pub struct LawUncertainty {
+pub struct LawUncertainty<'a> {
     /// The law.
     pub law: Law,
     /// The projected life (the fit's own value).
@@ -122,16 +122,16 @@ pub struct LawUncertainty {
     pub combined_interval: Interval,
     /// The propagation: sensitivity rows, dominant input, exact list,
     /// alternative ranges.
-    pub propagation: Propagation,
+    pub propagation: Propagation<'a>,
 }
 
 /// A projection with parameter uncertainty beside it.
 #[derive(Debug, Clone, PartialEq)]
-pub struct UncertainProjection {
+pub struct UncertainProjection<'a> {
     /// The unchanged projection, including the spread across rate laws.
     pub projection: Projection,
     /// One entry per law, in the order of `projection.laws`.
-    pub laws: Vec<LawUncertainty>,
+    pub laws: Vec<LawUncertainty<'a>>,
 }
 
 fn interval(nominal: f64, sd_ln: f64) -> Interval {
@@ -151,12 +151,12 @@ fn interval(nominal: f64, sd_ln: f64) -> Interval {
 /// (negative or non-finite `σ`, empty citation, …) or a `τ`/`F` (nominal, at a
 /// finite-difference point or at an alternative) outside the function's
 /// domain.
-pub fn project_with_uncertainty(
+pub fn project_with_uncertainty<'a>(
     data: &Observations<'_>,
     use_cond: &UseCondition,
     target: &Target,
-    declared: &Declared<'_>,
-) -> Result<UncertainProjection, ProjectionUncertaintyError> {
+    declared: &Declared<'a>,
+) -> Result<UncertainProjection<'a>, ProjectionUncertaintyError> {
     let projection = project(data, use_cond, target)?;
     let mut tau = Input::new(TAU, Parameter::assumed(use_cond.temperature_factor, "1")).log_scale();
     if let Some(s) = declared.temperature_factor_sigma {
@@ -221,7 +221,7 @@ fn pair(i: &Interval) -> String {
 /// the inputs treated as exact and the sensitivity table, then the spread
 /// across rate laws on its own line.
 #[must_use]
-pub fn render_uncertainty(u: &UncertainProjection) -> String {
+pub fn render_uncertainty(u: &UncertainProjection<'_>) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "Parameter uncertainty ({INDEPENDENCE}).");
     for l in &u.laws {
@@ -294,7 +294,7 @@ pub fn render_uncertainty(u: &UncertainProjection) -> String {
 
 /// The status of an input by name in a law's propagation, for callers.
 #[must_use]
-pub fn status_of(l: &LawUncertainty, name: &str) -> Option<InputStatus> {
+pub fn status_of(l: &LawUncertainty<'_>, name: &str) -> Option<InputStatus> {
     l.propagation
         .inputs
         .iter()

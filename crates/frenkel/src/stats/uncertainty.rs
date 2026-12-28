@@ -96,11 +96,11 @@ impl InputStatus {
 
 /// An alternative sourced value of an input.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Alternative {
+pub struct Alternative<'a> {
     /// The value, in the input's unit.
     pub value: f64,
     /// Citation key (`CONTRIBUTING.md`, "Data"). Not empty.
-    pub citation: &'static str,
+    pub citation: &'a str,
 }
 
 /// Why a propagation was refused.
@@ -155,15 +155,15 @@ impl std::error::Error for UncertaintyError {}
 
 /// One declared input of a propagation.
 #[derive(Debug, Clone)]
-pub struct Input {
+pub struct Input<'a> {
     name: &'static str,
     parameter: Parameter,
     sigma: Option<f64>,
     scale: Scale,
-    alternatives: Vec<Alternative>,
+    alternatives: Vec<Alternative<'a>>,
 }
 
-impl Input {
+impl<'a> Input<'a> {
     /// An input taking its value and standard uncertainty from `parameter`.
     pub fn new(name: &'static str, parameter: Parameter) -> Self {
         Self {
@@ -191,7 +191,7 @@ impl Input {
 
     /// Add alternative sourced values, evaluated one at a time.
     #[must_use]
-    pub fn with_alternatives(mut self, alternatives: &[Alternative]) -> Self {
+    pub fn with_alternatives(mut self, alternatives: &[Alternative<'a>]) -> Self {
         self.alternatives.extend_from_slice(alternatives);
         self
     }
@@ -228,13 +228,13 @@ impl Input {
 
 /// The range of the output over one input's alternatives.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct AlternativeSpread {
+pub struct AlternativeSpread<'a> {
     /// The input.
     pub input: &'static str,
     /// Smallest output, and the alternative that gives it.
-    pub low: (f64, Alternative),
+    pub low: (f64, Alternative<'a>),
     /// Largest output, and the alternative that gives it.
-    pub high: (f64, Alternative),
+    pub high: (f64, Alternative<'a>),
 }
 
 /// What the propagation says about one input.
@@ -256,7 +256,7 @@ pub struct InputReport {
 
 /// The result of [`propagate`].
 #[derive(Debug, Clone, PartialEq)]
-pub struct Propagation {
+pub struct Propagation<'a> {
     /// `f` at the nominal inputs.
     pub nominal: f64,
     /// One report per input, in input order.
@@ -272,10 +272,10 @@ pub struct Propagation {
     /// (the first one on a tie).
     pub dominant: Option<&'static str>,
     /// Output range over each input that has alternatives.
-    pub spreads: Vec<AlternativeSpread>,
+    pub spreads: Vec<AlternativeSpread<'a>>,
 }
 
-impl Propagation {
+impl Propagation<'_> {
     /// Standard deviation of `ln y` from the parameters.
     pub fn parameter_sd(&self) -> f64 {
         self.parameter_variance.sqrt()
@@ -329,11 +329,11 @@ impl Propagation {
 /// # Errors
 ///
 /// See [`UncertaintyError`].
-pub fn propagate<F>(
-    inputs: &[Input],
+pub fn propagate<'a, F>(
+    inputs: &[Input<'a>],
     f: F,
     sampling_variance: Option<f64>,
-) -> Result<Propagation, UncertaintyError>
+) -> Result<Propagation<'a>, UncertaintyError>
 where
     F: Fn(&[f64]) -> f64,
 {
@@ -385,19 +385,16 @@ where
         // second difference.
         let slope = (8.0 * (p1 - m1) - (p2 - m2)) / (12.0 * h);
         let curv = (p1 - 2.0 * l0 + m1) / (h * h);
-        // d ln y / d x for the variance, whatever the reported scale.
-        let slope_x = match input.scale {
-            Scale::Linear => slope,
-            Scale::Log => slope / x,
+        // For g = ln y against ln x, d ln y/dx = g'/x and d²ln y/dx² =
+        // (g'' - g')/x². Use the relative sigma directly so neither x² nor
+        // (g'/x)² has to be representable.
+        let (scaled_sigma, curvature_term) = match input.scale {
+            Scale::Linear => (sigma, curv),
+            Scale::Log => (sigma / x, curv - slope),
         };
-        let variance = slope_x * slope_x * sigma * sigma;
-        let ratio = if sigma > 0.0 && slope_x != 0.0 {
-            let curv_x = match input.scale {
-                Scale::Linear => curv,
-                // d²/dx² = (g'' - g') / x² for g = ln y against ln x.
-                Scale::Log => (curv - slope) / (x * x),
-            };
-            (curv_x * sigma / slope_x).abs()
+        let variance = (slope * scaled_sigma).powi(2);
+        let ratio = if sigma > 0.0 && slope != 0.0 {
+            (curvature_term / slope).abs() * scaled_sigma
         } else {
             0.0
         };
@@ -414,8 +411,8 @@ where
             curvature_ratio: ratio,
         });
         if !input.alternatives.is_empty() {
-            let mut lo: Option<(f64, Alternative)> = None;
-            let mut hi: Option<(f64, Alternative)> = None;
+            let mut lo: Option<(f64, Alternative<'_>)> = None;
+            let mut hi: Option<(f64, Alternative<'_>)> = None;
             for a in &input.alternatives {
                 let mut xs = x0.clone();
                 xs[k] = a.value;
@@ -463,7 +460,7 @@ mod tests {
         (x[1] / x[2]).powf(x[0])
     }
 
-    fn power_law_inputs(sigma_n: Option<f64>) -> Vec<Input> {
+    fn power_law_inputs(sigma_n: Option<f64>) -> Vec<Input<'static>> {
         vec![
             Input::new("n", Parameter::new(44.0, "1", SRC, sigma_n)),
             Input::new("V1", Parameter::assumed(V1, "V")).log_scale(),

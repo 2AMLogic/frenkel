@@ -84,7 +84,7 @@ pub struct AlternativeRange {
 pub struct AlternativeLife {
     pub life: f64,
     pub value: f64,
-    pub source: &'static str,
+    pub source: String,
 }
 
 /// Weibull log scale = intercept + slope times the law's covariate

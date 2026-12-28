@@ -5,7 +5,7 @@ use std::process::Command;
 
 use frenkel::comparison::Law;
 use frenkel::stats::projection::{
-    project, MaxVoltage, NoLimit, Observations, Statement, Target, UseCondition,
+    project, MaxVoltage, NoLimit, Observations, Statement, Target, UseCondition, Z_95,
 };
 use frenkel::stats::projection_uncertainty::{project_with_uncertainty, Declared};
 use frenkel::stats::uncertainty::{Alternative, Scale, INDEPENDENCE};
@@ -332,14 +332,14 @@ fn check_uncertainty(input: &toml::Table, p: &Value) {
     let declared = |key: &str| {
         let d = t["uncertainty"].get(key);
         let sigma = d.and_then(|d| d.get("sigma")).and_then(|v| v.as_float());
-        let alternatives: Vec<Alternative> = d
+        let alternatives: Vec<Alternative<'_>> = d
             .and_then(|d| d.get("alternatives"))
             .and_then(|a| a.as_array())
             .into_iter()
             .flatten()
             .map(|a| Alternative {
                 value: a["value"].as_float().unwrap(),
-                citation: a["source"].as_str().unwrap().to_owned().leak(),
+                citation: a["source"].as_str().unwrap(),
             })
             .collect();
         (sigma, alternatives)
@@ -510,6 +510,49 @@ fn invalid_declarations_name_the_key() {
         &declaring("target_fraction.alternatives = [{ value = 1.0, source = \"k\" }]\n"),
         "projection.uncertainty.target_fraction.alternatives[0].value",
     );
+}
+
+#[test]
+fn temperature_uncertainty_depends_on_relative_scale() {
+    for factor in [1.0, 1e-200, 1e200] {
+        for relative_sigma in [0.1_f64, 0.5] {
+            let mut input = declaring(&format!(
+                "temperature_factor.sigma = {:e}",
+                factor * relative_sigma
+            ));
+            input["projection"]["temperature_factor"] = factor.into();
+            let p = projection(&input);
+            for row in p["laws"].as_array().unwrap() {
+                let tau = &row["inputs"][0];
+                assert_eq!(tau["name"], "temperature factor");
+                let variance = tau["variance"].as_f64().unwrap();
+                let curvature = tau["curvature_ratio"].as_f64().unwrap();
+                assert!((variance - relative_sigma.powi(2)).abs() < 1e-9, "{tau}");
+                assert!((curvature - relative_sigma).abs() < 1e-6, "{tau}");
+                assert_eq!(row["first_order_adequate"], relative_sigma < 0.2);
+                assert_eq!(row["dominant_input"], "temperature factor");
+
+                let life = row["life"].as_f64().unwrap();
+                let interval = &row["parameter_interval"];
+                let lower = interval["lower"].as_f64().unwrap() / life;
+                let upper = interval["upper"].as_f64().unwrap() / life;
+                let half_width = Z_95 * relative_sigma;
+                assert!((lower - (-half_width).exp()).abs() < 1e-9, "{interval}");
+                assert!((upper - half_width.exp()).abs() < 1e-9, "{interval}");
+                assert!(
+                    row["combined_interval"]["upper"].as_f64().unwrap()
+                        > row["interval_95"]["upper"].as_f64().unwrap()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_large_temperature_factor_does_not_hide_an_overflowing_interval() {
+    let mut input = declaring("temperature_factor.sigma = 1.5e202\n");
+    input["projection"]["temperature_factor"] = 1e200.into();
+    refused(&input, "non-finite parameter_interval.upper");
 }
 
 #[test]

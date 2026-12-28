@@ -55,9 +55,7 @@ use crate::dbm_stats::Z_95;
 use crate::parameter::{Parameter, ParameterError, Source};
 use crate::rng::{open_unit_uniform, run_samples, standard_normal, stream};
 use crate::stats::low_tail::{low_tail_from_fit, IntervalBasis, LowTail, Query};
-use crate::stats::uncertainty::{
-    propagate, Alternative, AlternativeSpread, Input, Propagation, UncertaintyError,
-};
+use crate::stats::uncertainty::{propagate, Alternative, Input, Propagation, UncertaintyError};
 use crate::stats::weibull::{fit, Interval, Likelihood, WeibullError, WeibullFit};
 use crate::stats::{in_band, BAND, REQUIRED_FAILURES};
 
@@ -75,11 +73,11 @@ pub const INPUT_TIME: &str = "time";
 /// What is declared about the inputs of the extrapolation. The default
 /// declares nothing: every input is `assumed-no-uncertainty`.
 #[derive(Debug, Clone, Default)]
-pub struct Declarations {
+pub struct Declarations<'a> {
     /// Standard uncertainty of the extension slope `b` (absolute).
     pub slope_sigma: Option<f64>,
     /// Alternative sourced extension slopes, each with a citation key.
-    pub slope_alternatives: Vec<Alternative>,
+    pub slope_alternatives: Vec<Alternative<'a>>,
     /// Relative standard uncertainty of the area ratio.
     pub area_ratio_relative: Option<f64>,
     /// Relative standard uncertainty of the time.
@@ -119,16 +117,16 @@ impl From<ParameterError> for ExtensionError {
 
 /// The range of `F` over the alternative slopes.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct AlternativeRange {
+pub struct AlternativeRange<'a> {
     /// Smallest `F` and the alternative that gives it.
-    pub low: (f64, Alternative),
+    pub low: (f64, Alternative<'a>),
     /// Largest `F` and the alternative that gives it.
-    pub high: (f64, Alternative),
+    pub high: (f64, Alternative<'a>),
 }
 
 /// A low-tail result with its parameter uncertainty reported apart.
 #[derive(Debug, Clone, PartialEq)]
-pub struct LowTailUncertainty {
+pub struct LowTailUncertainty<'a> {
     /// The unchanged result of [`crate::stats::low_tail`], including its
     /// sampling interval (`base.interval`).
     pub base: LowTail,
@@ -141,16 +139,16 @@ pub struct LowTailUncertainty {
     /// Sampling and parameter parts combined.
     pub combined_interval: Interval,
     /// Range of `F` over the alternative slopes, if any.
-    pub alternatives: Option<AlternativeRange>,
+    pub alternatives: Option<AlternativeRange<'a>>,
     /// The propagation (sensitivities, variances, curvature check).
-    pub propagation: Propagation,
+    pub propagation: Propagation<'a>,
     /// The input contributing most to the parameter interval, if any.
     pub dominant: Option<&'static str>,
     /// Inputs counted as exact (`exact` or `assumed-no-uncertainty`).
     pub treated_exact: Vec<&'static str>,
 }
 
-impl LowTailUncertainty {
+impl LowTailUncertainty<'_> {
     /// The sampling interval (the profile interval of the fit).
     #[must_use]
     pub fn sampling_interval(&self) -> Interval {
@@ -196,13 +194,13 @@ fn log_dist(a: f64, b: f64) -> f64 {
 /// [`ExtensionError`]: the query or fit is refused, a declaration is invalid,
 /// or `F` is not positive and finite at the nominal point (then `ln F`, and so
 /// the propagation, is undefined).
-pub fn low_tail_with_uncertainty(
+pub fn low_tail_with_uncertainty<'a>(
     fit_result: &WeibullFit,
     likelihood: &Likelihood,
     query: &Query,
     basis: IntervalBasis,
-    decl: &Declarations,
-) -> Result<LowTailUncertainty, ExtensionError> {
+    decl: &Declarations<'a>,
+) -> Result<LowTailUncertainty<'a>, ExtensionError> {
     let base = low_tail_from_fit(fit_result, likelihood, query, basis)?;
     let p_a = decl.anchor_quantile.unwrap_or(DEFAULT_ANCHOR_QUANTILE);
     if !(p_a > 0.0 && p_a < 1.0) {
@@ -251,14 +249,14 @@ pub fn low_tail_with_uncertainty(
     )?;
 
     let f = base.probability;
-    let alternatives =
-        prop.spreads
-            .iter()
-            .find(|s| s.input == INPUT_SLOPE)
-            .map(|s: &AlternativeSpread| AlternativeRange {
-                low: (f * s.low.0 / prop.nominal, s.low.1),
-                high: (f * s.high.0 / prop.nominal, s.high.1),
-            });
+    let alternatives = prop
+        .spreads
+        .iter()
+        .find(|s| s.input == INPUT_SLOPE)
+        .map(|s| AlternativeRange {
+            low: (f * s.low.0 / prop.nominal, s.low.1),
+            high: (f * s.high.0 / prop.nominal, s.high.1),
+        });
     let (a_lo, a_hi) = alternatives.map_or((0.0, 0.0), |r| {
         (log_dist(f, r.low.0), log_dist(r.high.0, f))
     });
@@ -333,13 +331,13 @@ pub fn low_tail_with_uncertainty(
 /// # Errors
 ///
 /// As [`low_tail_with_uncertainty`], and any error of [`fit`].
-pub fn low_tail_uncertainty(
+pub fn low_tail_uncertainty<'a>(
     samples: &[f64],
     censored: &[bool],
     query: &Query,
     basis: IntervalBasis,
-    decl: &Declarations,
-) -> Result<LowTailUncertainty, ExtensionError> {
+    decl: &Declarations<'a>,
+) -> Result<LowTailUncertainty<'a>, ExtensionError> {
     let f = fit(samples, censored)?;
     let lik = Likelihood::new(samples, censored)?;
     low_tail_with_uncertainty(&f, &lik, query, basis, decl)
@@ -366,7 +364,7 @@ pub const LINE_DEGRAEVE1995: (f64, f64) = (1.05, -1.6);
 /// The two published slope lines evaluated at `t_ox_nm`, as alternatives.
 /// The thickness should lie in both series' range (2.2–5.0 nm).
 #[must_use]
-pub fn published_slope_alternatives(t_ox_nm: f64) -> [Alternative; 2] {
+pub fn published_slope_alternatives(t_ox_nm: f64) -> [Alternative<'static>; 2] {
     [
         Alternative {
             value: LINE_WU2002.1 + LINE_WU2002.0 * t_ox_nm,
@@ -621,9 +619,9 @@ pub struct WorkedCase {
     /// Its profile bounds on `β`.
     pub beta_bounds: Interval,
     /// Result with the two published lines declared.
-    pub with_lines: LowTailUncertainty,
+    pub with_lines: LowTailUncertainty<'static>,
     /// Result with `σ_b = 0.5` declared.
-    pub with_sigma: LowTailUncertainty,
+    pub with_sigma: LowTailUncertainty<'static>,
     /// The query.
     pub query: Query,
 }
@@ -680,7 +678,7 @@ pub fn worked_case() -> Result<WorkedCase, String> {
         slope_sigma: Some(0.5),
         ..Declarations::default()
     };
-    let go = |d: &Declarations| {
+    let go = |d: &Declarations<'static>| {
         low_tail_with_uncertainty(&f, &lik, &query, IntervalBasis::Profile, d)
             .map_err(|e| format!("{e:?}"))
     };

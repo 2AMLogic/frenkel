@@ -48,7 +48,7 @@ fn parameter_bounds(field: &str, i: Interval) -> Result<Bounds, CliError> {
     })
 }
 
-fn law_uncertainty(l: &unc::LawUncertainty) -> Result<out::LawUncertainty, CliError> {
+fn law_uncertainty(l: &unc::LawUncertainty<'_>) -> Result<out::LawUncertainty, CliError> {
     let p = &l.propagation;
     let parameter_interval = l
         .parameter_interval
@@ -67,11 +67,11 @@ fn law_uncertainty(l: &unc::LawUncertainty) -> Result<out::LawUncertainty, CliEr
         finite("inputs.variance", r.variance)?;
         finite("inputs.curvature_ratio", r.curvature_ratio)?;
     }
-    let end = |(life, a): (f64, Alternative)| {
+    let end = |(life, a): (f64, Alternative<'_>)| {
         Ok::<_, CliError>(out::AlternativeLife {
             life: finite("alternatives.life", life)?,
             value: a.value,
-            source: a.citation,
+            source: a.citation.to_owned(),
         })
     };
     Ok(out::LawUncertainty {
@@ -143,11 +143,11 @@ pub(super) fn run(p: &ProjectionSection) -> Result<out::ProjectionSummary, CliEr
         fraction: p.target_fraction,
         life: p.target_life,
     };
-    let (result, uncertain) = match &p.uncertainty {
+    let (result, uncertain, tau_declared) = match &p.uncertainty {
         None => {
             let result = projection::project(&data, &use_condition, &target)
                 .map_err(|e| CliError::Run(format!("[projection]: {e}")))?;
-            (result, None)
+            (result, None, false)
         }
         Some(u) => {
             let tau = u.temperature_factor.as_ref();
@@ -169,22 +169,29 @@ pub(super) fn run(p: &ProjectionSection) -> Result<out::ProjectionSummary, CliEr
                         CliError::Run(format!("[projection.uncertainty]: {e}"))
                     }
                 })?;
-            (r.projection, Some(r.laws))
+            // τ is shared by every law. Copy the report's citations before the
+            // borrowed alternatives go out of scope.
+            let tau_declared = r
+                .laws
+                .first()
+                .is_some_and(|l| unc::status_of(l, unc::TAU) == Some(InputStatus::Declared));
+            let uncertainty = r
+                .laws
+                .iter()
+                .map(law_uncertainty)
+                .collect::<Result<Vec<_>, _>>()?;
+            (r.projection, Some(uncertainty), tau_declared)
         }
     };
-    // τ is the same input of every law, so any law gives its status.
-    let tau_declared = uncertain
-        .as_deref()
-        .and_then(|laws| laws.first())
-        .is_some_and(|l| unc::status_of(l, unc::TAU) == Some(InputStatus::Declared));
     let mut laws = result
         .laws
         .into_iter()
         .map(law_summary)
         .collect::<Result<Vec<_>, _>>()?;
-    if let Some(uncertain) = &uncertain {
+    let independence = uncertain.as_ref().map(|_| INDEPENDENCE);
+    if let Some(uncertain) = uncertain {
         for (row, u) in laws.iter_mut().zip(uncertain) {
-            row.uncertainty = Some(law_uncertainty(u)?);
+            row.uncertainty = Some(u);
         }
     }
     let e = result.extrapolation;
@@ -235,6 +242,6 @@ pub(super) fn run(p: &ProjectionSection) -> Result<out::ProjectionSummary, CliEr
             )?,
             fraction_over_lowest: finite("fraction_over_lowest", e.fraction_over_lowest)?,
         },
-        independence: uncertain.map(|_| INDEPENDENCE),
+        independence,
     })
 }
