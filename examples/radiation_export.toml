@@ -1,0 +1,30 @@
+# M2 + M4: the run of integrator.toml started from the defects that a damage
+# export leaves. radiation_export.csv is hand-written, not the output of a
+# transport run: a uniform 10 Gy over a film from x = 11 nm to 14 nm in the
+# export's frame. The dose values and yield_per_gy are illustrative
+# (`assumed`), not measurements.
+schema_version = 1
+
+[lattice]
+area = 6.4e-17        # m^2   (sqrt(A)/a0 = 8 cells; a0 is the 1 nm default)
+thickness = 3.0e-9    # m     (t_ox/a0 = 3 layers; also the law's t_ox)
+neighbour_rule = "face"
+
+[rate_law]
+law = "power_law"     # power_law, thermochemical_e, one_over_e, hydrogen_release
+# E_a_ref = 1.602176634e-19   # J; optional, default the library's `assumed` 1 eV
+
+[stress]
+mode = "constant_voltage"     # constant_voltage, voltage_ramp, schedule
+voltage = 4.5                 # V
+temperature = 398.15          # K
+current_density = 1.0e2       # A/m^2, static; optional, gives the Q_BD column
+
+[integrator]
+seed = 1
+samples = 64
+
+[radiation]
+damage_export = "radiation_export.csv"   # relative to this file
+film_top_m = 1.1e-8                      # m, x of the film top in the export
+yield_per_gy = 1.0e24                    # m^-3 Gy^-1

@@ -99,15 +99,39 @@
 //! target: it gets no dose and no division, and its energy is counted once
 //! in the total, with the three `outside` channels.
 //!
-//! The result is a dose per voxel of the **export's** grid. Assigning those
-//! doses to layers, mapping the export's depth axis (`x`) onto frenkel's
-//! (`z`) and resampling to another lattice are not done here.
+//! The result is a dose per voxel of the **export's** grid.
+//!
+//! # Dose per lattice layer
+//!
+//! [`film_layer_doses`] maps those voxels onto the layers of a [`Lattice`].
+//! The caller gives the film top as an absolute `x` coordinate (m) in the
+//! export's frame. The export's `x` increases with frenkel's `z`, so the film
+//! is `[top, top + thickness]` and layer 0, at the top electrode, starts at
+//! `top`. The thickness is divided into the lattice's layer count.
+//!
+//! Each positive-mass voxel gives each layer the fraction of its **depth**
+//! that overlaps the layer, of both its energy and its mass. A layer's dose
+//! is its summed joules over its summed kilograms, taken over every lateral
+//! cell of the export: lateral variation is averaged out, and the split
+//! assumes that density and energy deposition are uniform within a voxel.
+//! The grid's `y` and `z` extents are not compared with the lattice's area.
+//!
+//! A film or layer edge within [`EDGE_TOLERANCE`] voxel spacings of a voxel
+//! edge is taken to be on it, so that rounding of the coordinates neither
+//! refuses an exactly aligned film nor gives a layer a sliver of its
+//! neighbour voxel. The layer energies and masses add up to the in-film
+//! fractions of the positive-mass rows to within a relative `1e-12` plus the
+//! effect of that snapping.
+//!
+//! Resampling to a laterally resolved lattice is not done here.
 
 use std::fmt;
 
 use lindhard::tally::{ExportProvenance, VoxelCell, VoxelReport, VoxelTallyError, VoxelTallyGrid};
 
 use crate::initial_defects::{DefectKind, InitialDefects};
+use crate::lattice::Lattice;
+use crate::numerics::CompensatedSum;
 use crate::parameter::{Parameter, Source};
 
 /// The unit of a yield: generated traps per cubic metre per gray.
@@ -681,6 +705,186 @@ pub fn read_damage_export(
     Ok((dose, provenance))
 }
 
+/// Distance, in voxel spacings, within which a film or layer edge is taken to
+/// lie on a voxel edge. It absorbs the rounding of coordinates such as
+/// `10 nm + 2 * 2 nm` and is a numerical choice, not a physical constant.
+pub const EDGE_TOLERANCE: f64 = 1.0e-9;
+
+/// The energy, mass and absorbed dose of one lattice layer, summed over the
+/// lateral extent of a damage export. See
+/// [Dose per lattice layer](self#dose-per-lattice-layer).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DepthLayerDose {
+    /// Deposited energy in the layer, J.
+    pub energy_j: f64,
+    /// Target mass in the layer, kg (positive).
+    pub mass_kg: f64,
+    /// Absorbed dose, Gy: `energy_j / mass_kg`.
+    pub dose_gy: f64,
+}
+
+/// An edge of the film along the depth axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilmEdge {
+    /// The top, at the smaller `x`.
+    Top,
+    /// The bottom, at the larger `x`.
+    Bottom,
+}
+
+/// Why the doses of an export could not be mapped onto lattice layers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LayerDoseError {
+    /// The film top or bottom coordinate is not finite.
+    NonFiniteDepth {
+        /// The value, m.
+        depth_m: f64,
+    },
+    /// The export's grid does not reach a film edge.
+    Uncovered {
+        /// The edge.
+        edge: FilmEdge,
+        /// The film edge, m.
+        film_m: f64,
+        /// The grid edge on that side, m.
+        grid_m: f64,
+    },
+    /// No positive-mass voxel overlaps the layer.
+    EmptyLayer {
+        /// The layer, 0 at the top electrode.
+        layer: usize,
+    },
+    /// A layer's energy, mass or dose overflows binary64.
+    NotFinite {
+        /// The layer.
+        layer: usize,
+    },
+}
+
+impl fmt::Display for LayerDoseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NonFiniteDepth { depth_m } => {
+                write!(f, "film depth {depth_m} m is not finite")
+            }
+            Self::Uncovered {
+                edge,
+                film_m,
+                grid_m,
+            } => {
+                let (edge, verb) = match edge {
+                    FilmEdge::Top => ("top", "starts"),
+                    FilmEdge::Bottom => ("bottom", "ends"),
+                };
+                write!(
+                    f,
+                    "the export grid does not cover the film {edge}: the film {edge} is at \
+                     x = {film_m:e} m and the grid {verb} at x = {grid_m:e} m"
+                )
+            }
+            Self::EmptyLayer { layer } => write!(
+                f,
+                "layer {layer} has zero mass: no positive-mass voxel of the export overlaps it"
+            ),
+            Self::NotFinite { layer } => {
+                write!(f, "the energy, mass or dose of layer {layer} is not finite")
+            }
+        }
+    }
+}
+
+impl std::error::Error for LayerDoseError {}
+
+/// One absorbed dose per layer of `lattice`, layer 0 first, from the voxel
+/// doses of a damage export. `film_top_m` is the absolute `x` coordinate (m)
+/// of the film top in the export's frame. See
+/// [Dose per lattice layer](self#dose-per-lattice-layer).
+///
+/// # Errors
+///
+/// [`LayerDoseError`] for a non-finite depth, a grid that does not reach both
+/// film edges, a layer with zero mass or a sum that overflows.
+pub fn film_layer_doses(
+    dose: &DamageExportDose,
+    film_top_m: f64,
+    lattice: &Lattice,
+) -> Result<Vec<DepthLayerDose>, LayerDoseError> {
+    let thickness = lattice.thickness().value();
+    let film_bottom_m = film_top_m + thickness;
+    for depth_m in [film_top_m, film_bottom_m] {
+        if !depth_m.is_finite() {
+            return Err(LayerDoseError::NonFiniteDepth { depth_m });
+        }
+    }
+    let (origin, spacing) = (dose.grid.origin_m()[0], dose.grid.spacing_m()[0]);
+    let voxels = dose.grid.dims()[0] as f64;
+    // Subtract the common origin before adding nanometre-scale layer offsets.
+    // In these coordinates voxel `i` spans [i, i + 1].
+    let top_from_origin = film_top_m - origin;
+    let edge_in_voxels = |depth_from_top: f64| {
+        let u = (top_from_origin + depth_from_top) / spacing;
+        if (u - u.round()).abs() <= EDGE_TOLERANCE {
+            u.round()
+        } else {
+            u
+        }
+    };
+    if edge_in_voxels(0.0) < 0.0 {
+        return Err(LayerDoseError::Uncovered {
+            edge: FilmEdge::Top,
+            film_m: film_top_m,
+            grid_m: origin,
+        });
+    }
+    if edge_in_voxels(thickness) > voxels {
+        return Err(LayerDoseError::Uncovered {
+            edge: FilmEdge::Bottom,
+            film_m: film_bottom_m,
+            grid_m: origin + voxels * spacing,
+        });
+    }
+    let layers = lattice.layers();
+    // Shared edges, so the overlaps of adjacent layers add up to the film's.
+    let edges: Vec<f64> = (0..=layers)
+        .map(|k| edge_in_voxels(thickness * (f64::from(k) / f64::from(layers))))
+        .collect();
+    let mut sums = vec![(CompensatedSum::default(), CompensatedSum::default()); edges.len() - 1];
+    for v in &dose.doses {
+        let lo = v.index[0] as f64;
+        let hi = lo + 1.0;
+        // The first layer that ends below the voxel's upper face.
+        let first = edges[1..].partition_point(|&end| end <= lo);
+        for (k, (energy, mass)) in sums.iter_mut().enumerate().skip(first) {
+            if edges[k] >= hi {
+                break;
+            }
+            let fraction = hi.min(edges[k + 1]) - lo.max(edges[k]);
+            if fraction > 0.0 {
+                energy.add(fraction * (v.deposited_ev * J_PER_EV));
+                mass.add(fraction * v.mass_kg);
+            }
+        }
+    }
+    sums.into_iter()
+        .enumerate()
+        .map(|(layer, (energy, mass))| {
+            let (energy_j, mass_kg) = (energy.value(), mass.value());
+            if mass_kg == 0.0 {
+                return Err(LayerDoseError::EmptyLayer { layer });
+            }
+            let dose_gy = energy_j / mass_kg;
+            if !(energy_j.is_finite() && mass_kg.is_finite() && dose_gy.is_finite()) {
+                return Err(LayerDoseError::NotFinite { layer });
+            }
+            Ok(DepthLayerDose {
+                energy_j,
+                mass_kg,
+                dose_gy,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1176,5 +1380,142 @@ i,j,k,x_m,y_m,z_m,implanted,displacements,electronic_ev,lattice_ev,rest_ev,depos
             "energy total inf eV is not finite"
         );
         assert_eq!(EnergyChannel::Deposited.to_string(), "deposited_ev");
+    }
+
+    fn mapped(dims: [usize; 3], rows: &[([usize; 3], f64, f64)]) -> DamageExportDose {
+        let grid = VoxelTallyGrid::new([1.0e-8, 0.0, 0.0], [2.0e-9, 1.0e-8, 1.0e-8], dims).unwrap();
+        let doses = rows
+            .iter()
+            .map(|&(index, joules, mass_kg)| VoxelDose {
+                index,
+                deposited_ev: joules / J_PER_EV,
+                mass_kg,
+                dose_gy: joules / mass_kg,
+            })
+            .collect();
+        DamageExportDose {
+            grid,
+            doses,
+            total_ev: 0.0,
+        }
+    }
+
+    fn film(layers: u32) -> Lattice {
+        Lattice::from_cells(2, 2, layers, Parameter::assumed(1.0e-9, "m")).unwrap()
+    }
+
+    fn close(a: f64, b: f64) {
+        assert!((a / b - 1.0).abs() < 1e-12, "{a} != {b}");
+    }
+
+    fn hand() -> DamageExportDose {
+        mapped(
+            [2, 2, 1],
+            &[
+                ([0, 0, 0], 2.0, 1.0),
+                ([0, 1, 0], 12.0, 3.0),
+                ([1, 0, 0], 10.0, 2.0),
+            ],
+        )
+    }
+
+    #[test]
+    fn film_layer_doses_match_the_hand_calculation() {
+        let d = film_layer_doses(&hand(), 1.1e-8, &film(2)).unwrap();
+        assert_eq!(d.len(), 2);
+        for (got, (m, e, gy)) in d.iter().zip([(2.0, 7.0, 3.5), (1.0, 5.0, 5.0)]) {
+            close(got.mass_kg, m);
+            close(got.energy_j, e);
+            close(got.dose_gy, gy);
+        }
+        close(d.iter().map(|l| l.mass_kg).sum(), 3.0);
+        close(d.iter().map(|l| l.energy_j).sum(), 12.0);
+    }
+
+    #[test]
+    fn film_layer_doses_conserve_the_in_film_energy_and_mass() {
+        // Uneven rows, and layer edges that fall inside voxels.
+        let rows: Vec<_> = (0..20)
+            .map(|n| {
+                let x = f64::from(n);
+                (
+                    [n as usize % 5, n as usize / 5, 0],
+                    1.0 + 0.37 * x,
+                    2.0 + 0.11 * x * x,
+                )
+            })
+            .collect();
+        let (top, lattice) = (1.07e-8, film(7));
+        let layers = film_layer_doses(&mapped([5, 4, 1], &rows), top, &lattice).unwrap();
+        let (mut energy, mut mass) = (0.0, 0.0);
+        for &(index, e, m) in &rows {
+            let lo = 1.0e-8 + index[0] as f64 * 2.0e-9;
+            let inside = ((lo + 2.0e-9).min(top + 7.0e-9) - lo.max(top)).max(0.0) / 2.0e-9;
+            energy += inside * e;
+            mass += inside * m;
+        }
+        let got_e: f64 = layers.iter().map(|l| l.energy_j).sum();
+        let got_m: f64 = layers.iter().map(|l| l.mass_kg).sum();
+        assert!((got_e / energy - 1.0).abs() < 1e-12);
+        assert!((got_m / mass - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn film_layer_doses_accept_exact_alignment_and_refuse_uncovered_edges() {
+        // The grid is [10, 14] nm. `1.2e-8 + 2e-9` rounds above `1.4e-8`.
+        for (top, layers) in [(1.0e-8, 4), (1.2e-8, 2), (1.0e-8, 2)] {
+            film_layer_doses(&hand(), top, &film(layers)).unwrap();
+        }
+        let aligned = film_layer_doses(&hand(), 1.2e-8, &film(2)).unwrap();
+        close(aligned[0].mass_kg, 1.0);
+        close(aligned[1].dose_gy, 5.0);
+        for (top, edge) in [(9.9e-9, FilmEdge::Top), (1.21e-8, FilmEdge::Bottom)] {
+            match film_layer_doses(&hand(), top, &film(2)) {
+                Err(LayerDoseError::Uncovered { edge: got, .. }) => assert_eq!(got, edge),
+                other => panic!("{top}: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn film_layer_doses_at_a_translated_origin_match_every_aligned_layer() {
+        let mut dose = hand();
+        let reference = film_layer_doses(&dose, dose.grid.origin_m()[0], &film(4)).unwrap();
+        dose.grid =
+            VoxelTallyGrid::new([1.0, 0.0, 0.0], dose.grid.spacing_m(), dose.grid.dims()).unwrap();
+        assert_eq!(film_layer_doses(&dose, 1.0, &film(4)).unwrap(), reference);
+    }
+
+    #[test]
+    fn film_layer_doses_conserve_large_lateral_totals() {
+        let mass = 1.408_000_000_000_000_3e-22;
+        let energy = 10.0 * mass;
+        let rows: Vec<_> = (0..512)
+            .flat_map(|y| (0..512).map(move |z| ([0, y, z], energy, mass)))
+            .collect();
+        let dose = mapped([1, 512, 512], &rows);
+        let lattice = Lattice::from_cells(1, 1, 1, Parameter::assumed(2.0e-9, "m")).unwrap();
+        let layer = film_layer_doses(&dose, 1.0e-8, &lattice).unwrap()[0];
+        close(layer.mass_kg, 262_144.0 * mass);
+        close(layer.energy_j, 262_144.0 * energy);
+    }
+
+    #[test]
+    fn film_layer_doses_refuse_a_non_finite_depth_and_an_empty_layer() {
+        for top in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert!(matches!(
+                film_layer_doses(&hand(), top, &film(2)),
+                Err(LayerDoseError::NonFiniteDepth { .. })
+            ));
+        }
+        // Only the second depth has mass: the layer above it is empty, also
+        // when an edge misses the voxel face by rounding.
+        let d = mapped([2, 1, 1], &[([1, 0, 0], 1.0, 1.0)]);
+        for top in [1.0e-8, 1.1e-8] {
+            assert_eq!(
+                film_layer_doses(&d, top, &film(2)),
+                Err(LayerDoseError::EmptyLayer { layer: 0 })
+            );
+        }
     }
 }

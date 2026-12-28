@@ -605,3 +605,104 @@ fn gap_voltage_sweeps_with_the_square_root_law() {
     assert_eq!(manifest(&out).runs.len(), 2);
     fs::remove_dir_all(d).unwrap();
 }
+
+#[test]
+fn a_sweep_captures_the_export_for_resume_and_standalone_replay() {
+    let d = tmp("damage-export");
+    let base_dir = d.join("inputs");
+    fs::create_dir(&base_dir).unwrap();
+    let base = include_str!("../../../examples/radiation_export.toml");
+    let csv = include_str!("../../../examples/radiation_export.csv");
+    fs::write(base_dir.join("base.toml"), base).unwrap();
+    let path = base_dir.join("radiation_export.csv");
+    fs::write(&path, csv).unwrap();
+    let spec = "schema_version = 1\nbase = \"inputs/base.toml\"\n";
+    let original = sweep::plan_from_text(spec, &d).unwrap();
+    let out = d.join("original");
+
+    // Mutate the file between planning and execution. The plan still uses its own bytes.
+    let doubled = csv.replace("8.78804477684075672e-03", "1.75760895536815134e-02");
+    assert_ne!(csv, doubled);
+    fs::write(&path, doubled).unwrap();
+    assert!(go(&original, &out, Some(1)).failed.is_empty());
+    let summary = |out: &Path, id: &str| -> serde_json::Value {
+        let bytes = fs::read(out.join("runs").join(id).join("summary.json")).unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    };
+    let first = summary(&out, &original.runs[0].id);
+    let first_export = &first["damage_export"];
+    for dose in first_export["dose_gy"].as_array().unwrap() {
+        assert!((dose.as_f64().unwrap() / 10.0 - 1.0).abs() < 1e-12);
+    }
+
+    let changed = sweep::plan_from_text(spec, &d).unwrap();
+    assert_ne!(original.runs[0].id, changed.runs[0].id);
+    assert_ne!(original.sweep_hash, changed.sweep_hash);
+    let error = sweep::execute(&changed, &out, None, &mut |_| {}).unwrap_err();
+    assert!(
+        error.to_string().contains("belongs to a different sweep"),
+        "{error}"
+    );
+    let fresh = d.join("changed");
+    assert!(go(&changed, &fresh, Some(1)).failed.is_empty());
+    let second = summary(&fresh, &changed.runs[0].id);
+    assert_ne!(second["damage_export"]["sha256"], first_export["sha256"]);
+    for dose in second["damage_export"]["dose_gy"].as_array().unwrap() {
+        assert!((dose.as_f64().unwrap() / 20.0 - 1.0).abs() < 1e-12);
+    }
+
+    // Copy only the manifest, then move the whole base input directory away.
+    let detached = d.join("detached.json");
+    fs::copy(out.join("manifest.json"), &detached).unwrap();
+    fs::rename(base_dir, d.join("moved")).unwrap();
+    let replayed = sweep::replay(&detached, &d.join("replayed"), Some(2), &mut |_| {}).unwrap();
+    assert!(replayed.sweep.failed.is_empty());
+    assert!(replayed.mismatches.is_empty(), "{:?}", replayed.mismatches);
+    assert_eq!(summary(&d.join("replayed"), &original.runs[0].id), first);
+
+    let mut corrupted: serde_json::Value =
+        serde_json::from_slice(&fs::read(&detached).unwrap()).unwrap();
+    corrupted["damage_exports"]["radiation_export.csv"]["csv"] =
+        csv.replace("# seed = 1", "# seed = 2").into();
+    fs::write(&detached, serde_json::to_vec(&corrupted).unwrap()).unwrap();
+    let error = sweep::replay(&detached, &d.join("corrupt"), None, &mut |_| {}).unwrap_err();
+    assert!(error.to_string().contains("input_hash"), "{error}");
+    fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn an_export_axis_captures_absolute_paths_and_replays_file_errors_per_run() {
+    let d = tmp("export-axis");
+    let source = d.join("original.csv");
+    let csv = include_str!("../../../examples/radiation_export.csv");
+    fs::write(&source, csv).unwrap();
+    fs::write(
+        d.join("base.toml"),
+        include_str!("../../../examples/radiation_export.toml"),
+    )
+    .unwrap();
+    let spec = format!(
+        "schema_version = 1\nbase = \"base.toml\"\n[[axis]]\nkey = \"radiation.damage_export\"\nvalues = [{:?}, \"missing.csv\"]",
+        source.to_str().unwrap()
+    );
+    let plan = sweep::plan_from_text(&spec, &d).unwrap();
+    let out = d.join("out");
+    let original = go(&plan, &out, Some(1));
+    assert_eq!(original.computed.len(), 2);
+    assert_eq!(original.failed.len(), 1);
+    assert_eq!(original.failed[0].0, plan.runs[1].id);
+    assert!(original.failed[0].1.contains("missing.csv"));
+
+    // Reverse which file exists. Replay must use both captured outcomes.
+    fs::rename(source, d.join("missing.csv")).unwrap();
+    let replay = sweep::replay(
+        &out.join("manifest.json"),
+        &d.join("replay"),
+        None,
+        &mut |_| {},
+    )
+    .unwrap();
+    assert!(replay.mismatches.is_empty(), "{:?}", replay.mismatches);
+    assert_eq!(replay.sweep.failed, original.failed);
+    fs::remove_dir_all(d).unwrap();
+}
