@@ -73,10 +73,10 @@ fi
 )
 ```
 
-The repository's copy-installed reader uses Python 3 to validate local notes.
-If its Python probe fails, make `python3` available on the session's PATH
-and rerun the preflight. With `--force`, use the manual read in step 5 for a
-saved note.
+The repository's reader and writer use Python 3 to validate local notes.
+If the Python probe fails, make `python3` available on the session's PATH
+and rerun the preflight. If a forced handoff cannot save the note in step 4,
+give it in chat.
 
 If the entry or its command is missing, disabled, or stale, re-run the
 installer in the consumer's copy or linked mode with `--no-codex` omitted.

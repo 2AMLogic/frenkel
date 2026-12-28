@@ -96,3 +96,7 @@ __pycache__/
 
 # Repo Skills Codex-side machine-local install metadata (never committed)
 .agents/skills/repo/.install-local.json
+
+# Private handoff notes and in-progress saves
+/.claude/handoff.md
+/.claude/.handoff-*.tmp

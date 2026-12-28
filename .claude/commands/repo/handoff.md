@@ -225,7 +225,7 @@ the wrong one:
 | Failing check | Repair |
 |---|---|
 | No script at the installed path, or not executable | `install.sh` re-copies it |
-| The managed copy reader's Python probe fails | Make `python3` available on the session's PATH and rerun check 3. With `--force`, follow step 5's manual read for a saved note. |
+| The managed copy reader's Python probe fails | Make `python3` available on the session's PATH and rerun check 3. The writer also needs Python. If a forced handoff cannot save the note, give it in chat. |
 | 2b matched, but the *foreign* script is missing or not executable | By hand (above) |
 | No `.claude/settings.json` at all | `install.sh` creates and wires one |
 | No wiring at all (2a and 2b both fail) | `install.sh` merges it |
@@ -323,24 +323,34 @@ suggest `/compact` instead), or **unknown** (say so plainly — do not guess).
 Written last because it must record what followups actually filed and what
 reset actually did — any earlier and it is speculative.
 
-**Where it lives (both halves required):**
+**Save the note before recording a pointer.** From the repository root after
+reset, pass the full note on stdin to the repository's writer. Use a quoted
+delimiter that does not occur on its own line in the note.
 
-1. `.claude/handoff.md`, never committed. Just before writing, run
-   `git check-ignore -q` on it, adding the `.gitignore` entry if missing. If
-   it fails (tracked, or a `!` rule wins), write neither half: say why and give
-   the note in chat.
-2. **Claude Code only:** a pointer in the agent's auto-memory index
-   (`MEMORY.md` in the memory directory, when one exists): a single line —
-   `- Handoff note at .claude/handoff.md — READ FIRST, then delete note + this line.`
-   The memory index is read automatically at session start, but it arrives as
-   passive background context, not an instruction — so the pointer is a
-   *best-effort backup*, not a guarantee the note is read (a live handoff has
-   been observed to slip past it). The mechanism that actively announces the
-   note is the `session-start-handoff.sh` **SessionStart hook** — whose
-   presence and wiring step 0 has already verified rather than assumed —
-   which surfaces the note as session context on startup and resume — the
-   full body inlined when the note is small, a header outline plus an
-   oversize warning when it is large.
+```bash
+python3 -I scripts/write-handoff.py <<'HANDOFF_NOTE'
+<complete note>
+HANDOFF_NOTE
+```
+
+The helper enforces the Git rule for `.claude/handoff.md`. Just before
+writing, run `git check-ignore -q` on it through the helper. If it fails
+(tracked, or a `!` rule wins), write neither half: say why and give the note
+in chat.
+
+The helper also verifies that `.claude` is a real directory in the current
+worktree and saves a private, regular file with one link. Use the same
+chat-only path whenever the helper fails or cannot run, even under `--force`.
+Follow step 5's chat-only reminder.
+
+**After a successful save in Claude Code,** add this line to the agent's
+auto-memory index (`MEMORY.md`) when one exists.
+
+`- Handoff note at .claude/handoff.md — READ FIRST, then delete note + this line.`
+
+The memory index provides a best-effort backup. The `session-start-handoff.sh`
+**SessionStart hook** announces the note on startup and resume. It includes
+the full body for small notes and a header outline and warning for large ones.
 
 **Both halves are repo-scoped, and that is the point** — a note belongs to the
 repo it was written in, and is invisible from any other one. The cost is that
