@@ -127,7 +127,12 @@
 //! that keeps the closed-barrier limit: as `x -> -inf` both `L` and
 //! `sigma(x)` underflow on their own, while `e^u (1 + e^{x}) (1 - e^{-2u}) /
 //! (1 + e^{x-u})` does not. The other two pieces of `window` are multiplied by
-//! `1 + e^{-x}`, which is at most 2 there.
+//! `1 + e^{-x}`, which is at most 2 there. The ratios `sigma(x ± u) /
+//! sigma(x)` of the differential conductance are formed the same way, each
+//! in whichever of its two forms no exponential overflows before the ratio
+//! itself does, so the differential conductance is never a `NaN` where the
+//! ratio is finite, and returns `QpcError::NonFiniteResult` where the ratio
+//! itself overflows (`sigma(x)` underflowed at a large `u`).
 //!
 //! # Sources
 //!
@@ -406,13 +411,17 @@ impl QuantumPointContact {
     /// The mode count of the coupled contact, `N(G_BD) = G_BD / (G0 σ(x))`:
     /// the number of modes that give this contact's barrier the zero-bias
     /// conductance `g_bd` (S), the grown spot conductance (module docs, "The
-    /// coupled contact"). `g_bd = 0` gives `0`. A closed barrier (`x` so
-    /// negative that `σ(x)` underflows) gives `+inf` for `g_bd > 0`: the
-    /// current itself stays finite ([`Self::coupled_current`]), only the
-    /// count does not represent it.
+    /// coupled contact"). `g_bd = 0` gives `0`, whatever the barrier. A
+    /// closed barrier (`x` so negative that `σ(x)` underflows) gives `+inf`
+    /// for `g_bd > 0`: the current itself stays finite
+    /// ([`Self::coupled_current`]), only the count does not represent it.
     #[must_use]
     pub fn coupled_modes(&self, g_bd: f64) -> f64 {
-        g_bd / (CONDUCTANCE_QUANTUM.value() * logistic(self.x()))
+        if g_bd == 0.0 {
+            g_bd
+        } else {
+            g_bd / (CONDUCTANCE_QUANTUM.value() * logistic(self.x()))
+        }
     }
 
     /// The current of the coupled contact at `v_c` (V) for a grown
@@ -423,7 +432,8 @@ impl QuantumPointContact {
     /// and strictly increasing for `g_bd > 0`. At finite bias it exceeds
     /// the ohmic `g_bd v_c` when the barrier top is above `E_F` (`x < 0`),
     /// equals it at `x = 0` or for an open barrier, and is below it for
-    /// `0 < x`.
+    /// `0 < x`. The current is exactly proportional to `g_bd`, so `g_bd = 0`
+    /// is `0.0` at every finite bias, whatever the barrier.
     ///
     /// # Errors
     ///
@@ -432,7 +442,12 @@ impl QuantumPointContact {
     /// [`QpcError::NonFiniteResult`] if the current overflows `f64`.
     pub fn coupled_current(&self, g_bd: f64, v_c: f64) -> Result<f64, QpcError> {
         self.check_coupled(g_bd, v_c)?;
-        let magnitude = g_bd * v_c.abs() * self.shape(u_of(self.alpha.value(), v_c));
+        let shape = if g_bd == 0.0 {
+            1.0
+        } else {
+            self.shape(u_of(self.alpha.value(), v_c))
+        };
+        let magnitude = g_bd * v_c.abs() * shape;
         if !magnitude.is_finite() {
             return Err(QpcError::NonFiniteResult);
         }
@@ -446,16 +461,24 @@ impl QuantumPointContact {
     ///
     /// # Errors
     ///
-    /// As [`Self::coupled_current`].
+    /// [`QpcError::InvalidSpotConductance`] for a `g_bd` that is negative or
+    /// not finite, [`QpcError::InvalidVoltage`] for a non-finite `v_c`, and
+    /// [`QpcError::NonFiniteResult`] if it overflows `f64` (a closed
+    /// barrier at a large bias, where it grows like `e^u`; the current
+    /// overflows there too).
     pub fn coupled_differential_conductance(&self, g_bd: f64, v_c: f64) -> Result<f64, QpcError> {
         self.check_coupled(g_bd, v_c)?;
         let u = u_of(self.alpha.value(), v_c);
-        let d = if u == 0.0 {
+        if g_bd == 0.0 || u == 0.0 {
             return Ok(g_bd);
+        }
+        let d = 0.5 * (sigma_ratio(self.x(), u) + sigma_ratio(self.x(), -u));
+        let d = g_bd * d;
+        if d.is_finite() {
+            Ok(d)
         } else {
-            0.5 * (sigma_ratio(self.x(), u) + sigma_ratio(self.x(), -u))
-        };
-        Ok(g_bd * d)
+            Err(QpcError::NonFiniteResult)
+        }
     }
 
     /// The checks shared by the coupled current and its derivative.
@@ -520,14 +543,19 @@ fn window_over_sigma(x: f64, u: f64) -> f64 {
     }
 }
 
-/// `σ(x + d) / σ(x) = e^d (1 + e^x) / (1 + e^{x+d})`, in the form that keeps
-/// the limits `x -> -inf` (`e^d`, the closed barrier) and `x -> +inf` (`1`,
-/// the open one).
+/// `σ(x + d) / σ(x) = (1 + e^{-x}) / (1 + e^{-x-d}) = e^d (1 + e^x) /
+/// (1 + e^{x+d})`, in the form that keeps the limits `x -> -inf` (`e^d`,
+/// the closed barrier) and `x -> +inf` (`1`, the open one). The second
+/// form is used only when `x < 0` and `x + d < 0`, where `e^d` is the
+/// ratio's own size: beyond that its `e^d` and `e^{x+d}` overflow together
+/// into `inf / inf` where the ratio is finite (`x + d` above about `709`,
+/// a barrier above `E_F` at a large bias). The first form has no
+/// exponential above `e^{-x}` there.
 fn sigma_ratio(x: f64, d: f64) -> f64 {
-    if x >= 0.0 {
-        (1.0 + (-x).exp()) / (1.0 + (-(x + d)).exp())
-    } else {
+    if x < 0.0 && x + d < 0.0 {
         d.exp() * (1.0 + x.exp()) / (1.0 + (x + d).exp())
+    } else {
+        (1.0 + (-x).exp()) / (1.0 + (-(x + d)).exp())
     }
 }
 
@@ -795,6 +823,33 @@ mod tests {
             assert_eq!(sigma_ratio(f64::INFINITY, d), 1.0);
             assert!((sigma_ratio(-800.0, d) / d.exp() - 1.0).abs() < 1e-12);
         }
+    }
+
+    #[test]
+    fn sigma_ratio_stays_finite_beyond_the_overflow_of_the_exponential() {
+        // `x < 0` with `x + d` above 709: `e^d` and `e^{x+d}` overflow
+        // together, but the ratio `sigma(x + d) / sigma(x)` is about
+        // `1 / sigma(x)`, finite.
+        for &x in &[-20.0, -2.0, -0.3] {
+            for &d in &[600.0, 709.0, 712.0, 800.0, 2000.0, 1e300] {
+                let (r, truth) = (sigma_ratio(x, d), logistic(x + d) / logistic(x));
+                assert!(r.is_finite(), "x={x} d={d}: {r}");
+                assert!(
+                    (r / truth - 1.0).abs() < 1e-15,
+                    "x={x} d={d}: {r} vs {truth}"
+                );
+            }
+        }
+        // An open barrier far below `E_F` on the other side.
+        let r = sigma_ratio(800.0, -900.0);
+        assert!((r / logistic(-100.0) - 1.0).abs() < 1e-15, "{r}");
+        // Where the ratio itself overflows (`sigma(x)` underflowed) it is an
+        // infinity, never a NaN; below that it is the finite `e^d`.
+        for &d in &[800.0, 900.0, 2000.0] {
+            assert_eq!(sigma_ratio(-800.0, d), f64::INFINITY);
+            assert_eq!(sigma_ratio(f64::NEG_INFINITY, d), d.exp());
+        }
+        assert!((sigma_ratio(-800.0, 700.0) / 700.0f64.exp() - 1.0).abs() < 1e-12);
     }
 
     fn contact(alpha_per_ev: f64, x: f64) -> QuantumPointContact {

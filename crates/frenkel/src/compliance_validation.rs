@@ -1423,6 +1423,9 @@ pub fn render_coupled(
     let mut s = String::new();
     for (name, inputs, results) in runs {
         debug_assert_eq!(inputs.law, SpotLaw::Coupled);
+        if !s.is_empty() {
+            s.push('\n');
+        }
         let _ = writeln!(
             s,
             "**{}** (coupled contact, `g_c` = {} G0).",

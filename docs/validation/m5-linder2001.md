@@ -342,6 +342,7 @@ stop and at the read.
 | 30.00 mA | > 1.00 mA | 45.00 A | 157.28 A | 3.49x | exceeds the bound, 157282x | QPC / QPC / QPC | 6.32 s | 1103 K | 8 / 0 / 0 |
 
 Initial spot voltages at fixed `G_BD0 = I_lim / V_engage` (first sample) in this run: 10.00 µA: 0.79576 V, 65.00 µA: 0.79576 V, 130.00 µA: 0.79576 V, 950.00 µA: 0.79576 V, 30.00 mA: 0.79576 V.
+
 **the sweep's cut-off, with crossings** (coupled contact, `g_c` = 1 G0).
 
 | Limit | Measured `I_BD` at 1.2 V, P10 to P90 | Ohmic median | Coupled median | Coupled / ohmic | Verdict on the coupled median | Spot branch: first sample, stop, read | `t_stop` | `T_spot` at the stop | stopped / unfinished / failed |

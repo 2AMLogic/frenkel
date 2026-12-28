@@ -555,3 +555,64 @@ fn coupled_contact_at_the_boundaries_of_the_design() {
         Err(QpcError::NonFiniteResult)
     );
 }
+
+/// Beyond the overflow of `e^u` (`u > 709`): the differential conductance is
+/// the slope of the current, finite where that is finite, and an error where
+/// the ratio itself overflows (`sigma(x)` underflowed). The lower boundary
+/// `G_BD = 0` gives no mode count on a closed barrier either, not `0 / 0`.
+#[test]
+fn coupled_contact_beyond_the_overflow_of_the_exponential() {
+    let g0 = CONDUCTANCE_QUANTUM.value();
+    let g = 3.0 * g0;
+    let v = 1.4;
+    for &x in &[-20.0, -2.0, -0.3] {
+        for &u in &[600.0, 709.0, 712.0, 800.0, 2000.0] {
+            // A curvature that puts `u = alpha_per_ev V / 2` here at `v`.
+            let c = contact(1.0, 2.0 * u / v, x);
+            let i = c.coupled_current(g, v).unwrap();
+            assert!(i.is_finite() && i > g * v, "x={x} u={u}: {i}");
+            let d = c.coupled_differential_conductance(g, v).unwrap();
+            let truth = g * 0.5 * (sigma(x + u) + sigma(x - u)) / sigma(x);
+            assert!(
+                (d / truth - 1.0).abs() < 1e-13,
+                "x={x} u={u}: {d} vs {truth}"
+            );
+            assert_eq!(c.coupled_differential_conductance(g, -v).unwrap(), d);
+            // The slope of the current, to a central difference.
+            let h = 1e-7;
+            let slope = (c.coupled_current(g, v + h).unwrap()
+                - c.coupled_current(g, v - h).unwrap())
+                / (2.0 * h);
+            assert!(
+                (slope / d - 1.0).abs() < 1e-6,
+                "x={x} u={u}: {slope} vs {d}"
+            );
+            assert_eq!(c.coupled_current(0.0, v).unwrap(), 0.0);
+            assert_eq!(c.coupled_differential_conductance(0.0, v).unwrap(), 0.0);
+        }
+    }
+    // A closed barrier at a large bias: the sinh law up to the overflow of
+    // the current, then an error on both, on either sign.
+    let deep = contact(1.0, 2.0 * 800.0 / 1.0, -1000.0);
+    for &v in &[1.0, -1.0] {
+        assert_eq!(deep.coupled_current(g, v), Err(QpcError::NonFiniteResult));
+        assert_eq!(
+            deep.coupled_differential_conductance(g, v),
+            Err(QpcError::NonFiniteResult)
+        );
+        assert_eq!(deep.coupled_current(0.0, v), Ok(0.0));
+        assert_eq!(deep.coupled_differential_conductance(0.0, v), Ok(0.0));
+    }
+    let (u, v) = (300.0, 0.3);
+    let closed = contact(1.0, 2.0 * u / v, -1e5);
+    let sinh = g * v * u.sinh() / u;
+    assert!((closed.coupled_current(g, v).unwrap() / sinh - 1.0).abs() < 1e-12);
+    let cosh = g * u.cosh();
+    assert!((closed.coupled_differential_conductance(g, v).unwrap() / cosh - 1.0).abs() < 1e-12);
+    // The mode count at `G_BD = 0` is `0`, whatever the barrier.
+    for &x in &[-12.0, -800.0, -1e5, 0.0, 1e5] {
+        let c = contact(1.0, ALPHA, x);
+        assert_eq!(c.coupled_modes(0.0), 0.0, "x={x}");
+    }
+    assert!(deep.coupled_modes(g).is_infinite());
+}

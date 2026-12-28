@@ -170,10 +170,10 @@ and no source read gives it.
 
 | Case | Behaviour | Where checked |
 |---|---|---|
-| `G_BD = 0` | `N = 0`, `I = 0` at every bias; the spot carries no current, and a current-driven solve returns `TargetUnreachable` | `conduction_qpc.rs` `coupled_contact_at_the_boundaries_of_the_design`; `conduction_stack.rs` `the_coupled_spot_at_its_boundaries_and_the_cut_off` |
+| `G_BD = 0` | `N = 0`, `I = 0` and `dI/dV = 0` at every finite bias, whatever the barrier; the spot carries no current, and a current-driven solve returns `TargetUnreachable` | `conduction_qpc.rs` `coupled_contact_at_the_boundaries_of_the_design`, `coupled_contact_beyond_the_overflow_of_the_exponential`; `conduction_stack.rs` `the_coupled_spot_at_its_boundaries_and_the_cut_off` |
 | `0 < G_BD < inf` | Supported without ceiling; `I` is exactly proportional to `G_BD` (doubling it doubles the current) | same |
-| Barrier above `E_F` (`x < 0`) | Supra-ohmic, `F > 1`; `F` grows like `e^u / u` at large `u`, so a closed barrier at a large bias can overflow: `QpcError::NonFiniteResult`, as for the fixed contact | `conduction_qpc.rs` `coupled_contact_at_the_boundaries_of_the_design` |
-| Closed barrier (`x <= −745`, `sigma(x)` underflows; `x = −inf`) | The `sinh` law `I = G_BD V sinh(u) / u`, finite; `coupled_modes` is `+inf`, since no finite count represents it | same |
+| Barrier above `E_F` (`x < 0`) | Supra-ohmic, `F > 1`; `F` grows like `e^u / u` at large `u`, so a closed barrier at a large bias can overflow: `QpcError::NonFiniteResult`, as for the fixed contact. The differential conductance, which grows like `e^u` there, overflows with it and is an error too; where the ratio `sigma(x + u) / sigma(x)` is finite it is computed without overflow, above the overflow of `e^u` itself (`u > 709`) | `conduction_qpc.rs` `coupled_contact_at_the_boundaries_of_the_design`, `coupled_contact_beyond_the_overflow_of_the_exponential` |
+| Closed barrier (`x <= −745`, `sigma(x)` underflows; `x = −inf`) | The `sinh` law `I = G_BD V sinh(u) / u`, finite; `coupled_modes` is `+inf` for `G_BD > 0` (`0` at `G_BD = 0`), since no finite count represents it | same |
 | Barrier top at `E_F` (`x = 0`) | Exactly ohmic, `N = 2 G_BD / G0` | same |
 | Open barrier (`x = +inf`) | Exactly ohmic at `G_BD`, whatever the bias | same |
 | `G_BD` negative or not finite | `QpcError::InvalidSpotConductance`, never a value or a branch | same |
@@ -182,7 +182,11 @@ and no source read gives it.
 The ratio `L / sigma(x)` is computed as `(1 + e^{−x}) L` in an arrangement
 that keeps the closed-barrier limit (`window_over_sigma`, module docs of
 `conduction::qpc`), and agrees with the plain ratio to `1e-13` wherever
-both are finite.
+both are finite. The two ratios `sigma(x ± u) / sigma(x)` of the
+differential conductance (`sigma_ratio`) are formed the same way, each in
+whichever of its two forms no exponential overflows before the ratio itself
+does, so neither their sum nor the conductance is a `NaN` at a finite
+ratio.
 
 ## 6. The branch transition
 
@@ -253,6 +257,7 @@ from simulator output.
 | Zero at zero, odd, strictly increasing, even differential conductance | `conduction_qpc.rs` `coupled_iv_is_zero_at_zero_odd_and_monotone` |
 | Equals the fixed contact at `N(G_BD)` | `conduction_qpc.rs` `coupled_current_is_the_fixed_contact_at_the_derived_mode_count` |
 | Boundaries: zero, proportionality, closed, open, `x = 0`, errors | `conduction_qpc.rs` `coupled_contact_at_the_boundaries_of_the_design`; unit tests of `window_over_sigma` and `sigma_ratio` |
+| Above the overflow of `e^u` (`u > 709`): the differential conductance is the slope of the current where that is finite, an error where the ratio overflows; `G_BD = 0` gives `0` everywhere | `conduction_qpc.rs` `coupled_contact_beyond_the_overflow_of_the_exponential`; unit test `sigma_ratio_stays_finite_beyond_the_overflow_of_the_exponential` |
 | The opt-in changes only the QPC branch; fixed and ohmic paths give their former bits | `conduction_stack.rs` `the_coupled_law_changes_only_the_qpc_branch`; `m5_linder2001.rs` `the_coupled_law_is_bit_identical_to_the_baseline_below_its_cut_off` |
 | Through the stack solve on both drive modes, with a series element and background columns | `conduction_stack.rs` `the_coupled_spot_has_its_grown_conductance_through_the_stack_solve` |
 | The step at the cut-off on both drive modes | `conduction_stack.rs` `the_coupled_spot_at_its_boundaries_and_the_cut_off` |
