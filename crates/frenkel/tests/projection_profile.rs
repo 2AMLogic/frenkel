@@ -1,0 +1,637 @@
+//! Lifetime projection under a duty-cycled use voltage (milestone M11, issue
+//! #858): `frenkel::stats::projection_profile`.
+//!
+//! Checked here:
+//!
+//! - invalid profiles are refused and the constant-voltage calls are untouched;
+//! - a two-active-level profile equals independent arithmetic for every law:
+//!   `1 / η_eff = Σ f_i / η(V_i)`, then the failure fraction, area and
+//!   temperature factors; splitting a level into equal-voltage segments
+//!   preserves the result;
+//! - one level is `stats::projection::project` at that voltage, bit for bit,
+//!   with its interval and its statement; an on level at duty `D` with a
+//!   zero off state gives `t_F(on) / D`, for every law;
+//! - the interval is the joint fit uncertainty through the combined rate:
+//!   the variance recovered from it equals `gᵀ I⁻¹ g` with `g` and `I` taken
+//!   by numerical differences of the likelihood and of the projected life,
+//!   written here;
+//! - the candidate and spread rules hold under a profile (agreement and
+//!   refusal of one number), and the report names the profile;
+//! - the `PulsedStress` Monte Carlo of `projection_pulsed_validation` agrees
+//!   with the projection at every duty within its prespecified tolerance, the
+//!   report block equals the library's output byte for byte, and the run is
+//!   bit-identical on 1, 2 and 8 threads.
+//!
+//! Regenerate a stale block with
+//! `cargo run --release --example m11_projection -- pulsed`.
+//!
+//! Tolerances: 1e-12 relative against independent arithmetic in `f64`
+//! (summation order differs); 1e-4 relative for the numerical Hessian of the
+//! likelihood (central differences at `h = 3e-4`).
+
+use frenkel::comparison::Law;
+use frenkel::numerics::solve_spd;
+use frenkel::projection_pulsed_validation::{
+    render_pulsed, run_cases, CASES, PERIOD_BOUND_MAX, SEED_PULSED,
+};
+use frenkel::stats::model_selection::{cells, covariate, draw, log_likelihood, Cell, Sample};
+use frenkel::stats::projection::{
+    project, Observations, Projection, ProjectionError, Statement, Target, UseCondition,
+    CANDIDATE_DELTA_AIC, SPREAD_FACTOR, Z_95,
+};
+use frenkel::stats::projection_profile::{
+    project_profile, render_profile_projection, Level, UseProfile, FRACTION_SUM_TOL,
+};
+use frenkel::testing::{assert_embedded_block, assert_f64_bits_identical_across_threads};
+
+const REPORT: &str = include_str!("../../../docs/reports/m11-projection.md");
+
+fn assert_block(name: &str, generated: &str) {
+    assert_embedded_block(
+        REPORT,
+        "m11-pj-",
+        "m11_projection",
+        "docs/reports/m11-projection.md",
+        name,
+        generated,
+    );
+}
+
+fn cell(law: Law, ratio: f64, n: usize) -> Cell {
+    cells()
+        .into_iter()
+        .find(|c| c.law == law && c.ratio == ratio && c.n == n)
+        .expect("cell exists")
+}
+
+fn observations(s: &Sample) -> Observations<'_> {
+    Observations {
+        times: &s.times,
+        censored: &s.censored,
+        voltage: &s.voltage,
+    }
+}
+
+fn level(voltage: f64, fraction: f64) -> Level {
+    Level { voltage, fraction }
+}
+
+fn profile(levels: &[Level], temperature_factor: f64, area_ratio: f64) -> UseProfile<'_> {
+    UseProfile {
+        levels,
+        period: None,
+        temperature_factor,
+        area_ratio,
+    }
+}
+
+/// Index of `law` in the laws of a projection.
+fn index(law: Law) -> usize {
+    Law::ALL.iter().position(|&x| x == law).expect("in ALL")
+}
+
+/// Relative difference of `a` to the reference `b`.
+fn rel(a: f64, b: f64) -> f64 {
+    ((a - b) / b).abs()
+}
+
+const TARGET: Target = Target {
+    fraction: 0.01,
+    life: 0.1,
+};
+
+#[test]
+fn invalid_profiles_are_refused() {
+    let s = draw(&cell(Law::PowerLaw, 1.5, 10), 0);
+    let data = observations(&s);
+    let run = |p: &UseProfile<'_>, f: f64| project_profile(&data, p, f);
+    for (levels, what) in [
+        (vec![], "profile has no level"),
+        (
+            vec![level(2.0, 1.0), level(-1.0, 0.0)],
+            "level voltage negative",
+        ),
+        (
+            vec![level(f64::NAN, 1.0)],
+            "level voltage negative or not finite",
+        ),
+        (
+            vec![level(2.0, 1.0), level(3.0, -0.1)],
+            "level fraction negative",
+        ),
+        (
+            vec![level(2.0, f64::INFINITY)],
+            "level fraction negative or not finite",
+        ),
+        (vec![level(2.0, 0.5), level(3.0, 0.4)], "do not sum to 1"),
+        (vec![level(2.0, 0.3), level(3.0, 0.3)], "do not sum to 1"),
+        (vec![level(2.0, 0.0)], "do not sum to 1"),
+        (vec![level(2.0, 0.0), level(3.0, 0.0)], "do not sum to 1"),
+        (
+            vec![level(0.0, 0.6), level(0.0, 0.4)],
+            "no level adds damage",
+        ),
+        (vec![level(0.0, 1.0)], "no level adds damage"),
+        (
+            vec![level(0.0, 0.6), level(3.0, 0.0), level(0.0, 0.4)],
+            "no level adds damage",
+        ),
+    ] {
+        let p = profile(&levels, 1.0, 1.0);
+        match run(&p, 0.01) {
+            Err(ProjectionError::InvalidInput(m)) => {
+                assert!(m.contains(what), "{m:?} for {levels:?}")
+            }
+            other => panic!("{levels:?}: {other:?}"),
+        }
+    }
+    let one = [level(2.0, 1.0)];
+    for (p, what) in [
+        (
+            UseProfile {
+                period: Some(0.0),
+                ..profile(&one, 1.0, 1.0)
+            },
+            "period not positive",
+        ),
+        (
+            UseProfile {
+                period: Some(f64::NAN),
+                ..profile(&one, 1.0, 1.0)
+            },
+            "period not positive",
+        ),
+        (profile(&one, -1.0, 1.0), "temperature factor not positive"),
+        (profile(&one, 1.0, 0.0), "area ratio not positive"),
+    ] {
+        assert!(
+            matches!(run(&p, 0.01), Err(ProjectionError::InvalidInput(m)) if m == what),
+            "{what}"
+        );
+    }
+    for f in [0.0, 1.0, f64::NAN] {
+        assert!(run(&profile(&one, 1.0, 1.0), f).is_err());
+    }
+    // The fractions are checked to FRACTION_SUM_TOL, not to the last bit:
+    // 0.3 + 0.35 + 0.35 is 1 - 1.1e-16 in binary64.
+    let decimal = [level(2.0, 0.3), level(2.5, 0.35), level(3.0, 0.35)];
+    let sum: f64 = decimal.iter().map(|l| l.fraction).sum();
+    assert!((sum - 1.0).abs() > 0.0 && (sum - 1.0).abs() <= FRACTION_SUM_TOL);
+    assert!(run(&profile(&decimal, 1.0, 1.0), 0.01).is_ok());
+    assert_eq!(FRACTION_SUM_TOL, 1.0e-9);
+    // The data are checked as before.
+    let bad = Observations {
+        times: &s.times[..3],
+        censored: &s.censored,
+        voltage: &s.voltage,
+    };
+    assert!(matches!(
+        project_profile(&bad, &profile(&one, 1.0, 1.0), 0.01),
+        Err(ProjectionError::InvalidInput("lengths differ"))
+    ));
+}
+
+#[test]
+fn two_active_levels_match_independent_arithmetic_for_every_law() {
+    let s = draw(&cell(Law::OneOverE, 1.5, 100), 1);
+    let data = observations(&s);
+    let (tau, rho, f) = (2.0, 4.0, 0.05);
+    let levels = [level(2.5, 0.3), level(3.5, 0.7)];
+    let p = project_profile(&data, &profile(&levels, tau, rho), f).expect("projects");
+    let c = -(-f).ln_1p() / rho;
+    for l in &p.laws {
+        // Independent arithmetic: η(V) = exp(a + b g(V)) of the fit, the
+        // harmonic sum of the scales, then the three factors.
+        let eta = |v: f64| (l.fit.intercept + l.fit.slope * covariate(l.law, v)).exp();
+        let inverse = 0.3 / eta(2.5) + 0.7 / eta(3.5);
+        let life = tau * c.powf(1.0 / l.fit.beta) / inverse;
+        assert!(rel(l.effective_scale * inverse, 1.0) < 1e-12, "{:?}", l.law);
+        assert!(
+            rel(l.life, life) < 1e-12,
+            "{:?}: {} vs {life}",
+            l.law,
+            l.life
+        );
+        assert!(l.interval.lower < l.life && l.life < l.interval.upper);
+        // The area factor is the weakest link, the temperature factor a
+        // multiplier: the same laws as the one-voltage projection.
+        let plain = project_profile(&data, &profile(&levels, 1.0, 1.0), f).expect("projects");
+        let q = &plain.laws[index(l.law)];
+        let want = q.life * tau * rho.powf(-1.0 / l.fit.beta);
+        assert!(rel(l.life, want) < 1e-12, "{:?}", l.law);
+    }
+    // Splitting a level into equal-voltage segments preserves the result; so
+    // do a dropped level, and the order of the levels.
+    let split = [level(2.5, 0.15), level(2.5, 0.15), level(3.5, 0.7)];
+    let dropped = [level(2.5, 0.3), level(3.5, 0.7), level(1.0, 0.0)];
+    let reversed = [level(3.5, 0.7), level(2.5, 0.3)];
+    for other in [&split[..], &dropped[..], &reversed[..]] {
+        let q = project_profile(&data, &profile(other, tau, rho), f).expect("projects");
+        for (a, b) in p.laws.iter().zip(&q.laws) {
+            assert!(rel(b.life, a.life) < 1e-12, "{:?} of {other:?}", a.law);
+            assert!(rel(b.interval.upper, a.interval.upper) < 1e-12);
+            assert!(rel(b.interval.lower, a.interval.lower) < 1e-12);
+        }
+        assert_eq!(q.statement, p.statement);
+    }
+}
+
+#[test]
+fn one_level_is_the_constant_projection_bit_for_bit() {
+    let s = draw(&cell(Law::PowerLaw, 1.5, 100), 2);
+    let data = observations(&s);
+    let u = UseCondition {
+        voltage: 2.0,
+        temperature_factor: 3.0,
+        area_ratio: 4.0,
+    };
+    let a: Projection = project(&data, &u, &TARGET).expect("projects");
+    let levels = [level(2.0, 1.0)];
+    let b = project_profile(
+        &data,
+        &UseProfile {
+            period: Some(1.0e-3),
+            ..profile(&levels, u.temperature_factor, u.area_ratio)
+        },
+        TARGET.fraction,
+    )
+    .expect("projects");
+    assert_eq!(a.statement, b.statement);
+    for (x, y) in a.laws.iter().zip(&b.laws) {
+        assert_eq!(x.law, y.law);
+        assert_eq!(x.fit, y.fit);
+        assert_eq!(x.delta_aic.to_bits(), y.delta_aic.to_bits(), "{:?}", x.law);
+        assert_eq!(x.candidate, y.candidate);
+        assert_eq!(x.life.to_bits(), y.life.to_bits(), "{:?}", x.law);
+        assert_eq!(x.interval.lower.to_bits(), y.interval.lower.to_bits());
+        assert_eq!(x.interval.upper.to_bits(), y.interval.upper.to_bits());
+        assert_eq!(x.life_over_longest.to_bits(), y.life_over_longest.to_bits());
+        // η_eff of one level is η(V_u), and there is no sawtooth.
+        let eta = (y.fit.intercept + y.fit.slope * covariate(y.law, u.voltage)).exp();
+        assert_eq!(y.effective_scale.to_bits(), eta.to_bits(), "{:?}", y.law);
+        assert_eq!(y.period_average_bound, Some(0.0));
+    }
+    let (ea, eb) = (&a.extrapolation, &b.extrapolation);
+    assert_eq!(
+        ea.voltage_over_highest.to_bits(),
+        eb.highest_over_highest.to_bits()
+    );
+    assert_eq!(
+        ea.voltage_over_lowest.to_bits(),
+        eb.lowest_over_lowest.to_bits()
+    );
+    assert_eq!(ea.longest_observed.to_bits(), eb.longest_observed.to_bits());
+    assert_eq!(
+        ea.fraction_at_test_area.to_bits(),
+        eb.fraction_at_test_area.to_bits()
+    );
+    assert_eq!(
+        ea.lowest_observed_fraction.to_bits(),
+        eb.lowest_observed_fraction.to_bits()
+    );
+    assert_eq!(
+        ea.fraction_over_lowest.to_bits(),
+        eb.fraction_over_lowest.to_bits()
+    );
+    // A fraction within FRACTION_SUM_TOL of one is accepted and moves the
+    // life by its own amount: nothing is renormalised.
+    let nearly = [level(2.0, 1.0 - 1e-12)];
+    let c = project_profile(&data, &profile(&nearly, 3.0, 4.0), TARGET.fraction).expect("projects");
+    for (x, y) in a.laws.iter().zip(&c.laws) {
+        assert!(rel(y.life, x.life / (1.0 - 1e-12)) < 1e-12, "{:?}", x.law);
+    }
+    // The one-voltage calls are untouched.
+    let d = project(&data, &u, &TARGET).expect("projects");
+    assert_eq!(d.statement, a.statement);
+    for (x, y) in a.laws.iter().zip(&d.laws) {
+        assert_eq!(x.life.to_bits(), y.life.to_bits());
+    }
+}
+
+#[test]
+fn an_on_level_at_duty_d_with_a_zero_off_state_divides_the_on_life() {
+    let s = draw(&cell(Law::PowerLaw, 1.5, 100), 2);
+    let data = observations(&s);
+    let period = 1.0e-3;
+    let on = [level(3.0, 1.0)];
+    let a = project_profile(&data, &profile(&on, 1.0, 1.0), TARGET.fraction).expect("projects");
+    for duty in [0.2, 0.5, 0.8] {
+        // The 0 V level is an off state: it adds nothing, for every law,
+        // including 1/E and the power law whose covariate is undefined at
+        // 0 V (module documentation).
+        let levels = [level(3.0, duty), level(0.0, 1.0 - duty)];
+        let b = project_profile(
+            &data,
+            &UseProfile {
+                period: Some(period),
+                ..profile(&levels, 1.0, 1.0)
+            },
+            TARGET.fraction,
+        )
+        .expect("projects");
+        for (x, y) in a.laws.iter().zip(&b.laws) {
+            assert!(rel(y.life, x.life / duty) < 1e-12, "{:?} at {duty}", x.law);
+            assert!(rel(y.interval.lower, x.interval.lower / duty) < 1e-12);
+            assert!(rel(y.interval.upper, x.interval.upper / duty) < 1e-12);
+            // The sawtooth: a breakdown time is at most (1 - D) P below the
+            // period-average value.
+            let bound = (1.0 - duty) * period / y.life;
+            assert!(rel(y.period_average_bound.unwrap(), bound) < 1e-12);
+        }
+        // The decision is the one-voltage decision: the same best law and
+        // candidates, every life over D.
+        let Statement::Agree { law, life, .. } = b.statement else {
+            panic!("the statement is unchanged by the duty")
+        };
+        let Statement::Agree { law: law_on, .. } = a.statement else {
+            panic!("the on state agrees with itself")
+        };
+        assert_eq!(law, law_on);
+        assert!(rel(life, a.laws[index(law)].life / duty) < 1e-12);
+        for (x, y) in a.laws.iter().zip(&b.laws) {
+            assert_eq!(x.candidate, y.candidate);
+        }
+    }
+}
+
+#[test]
+fn interval_is_the_joint_fit_uncertainty_through_the_combined_rate() {
+    let s = draw(&cell(Law::OneOverE, 1.5, 100), 1);
+    let data = observations(&s);
+    let levels = [level(2.5, 0.3), level(3.5, 0.7)];
+    let (tau, rho, f) = (2.0, 4.0, 0.05);
+    let p = project_profile(&data, &profile(&levels, tau, rho), f).expect("projects");
+    let fr: Vec<f64> = levels.iter().map(|l| l.fraction).collect();
+    let ln_c = (-(-f).ln_1p() / rho).ln();
+    for l in &p.laws {
+        let x: Vec<f64> = s.voltage.iter().map(|&v| covariate(l.law, v)).collect();
+        let xl: Vec<f64> = levels
+            .iter()
+            .map(|lv| covariate(l.law, lv.voltage))
+            .collect();
+        // Dimensionless slope c = b Δ, Δ the covariate span of the data.
+        let delta = x.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+            - x.iter().copied().fold(f64::INFINITY, f64::min);
+        let x_bar: f64 = fr.iter().zip(&xl).map(|(&a, &b)| a * b).sum();
+        // ln t_F in the coordinates θ = (ln β, a_u, c), written here.
+        let psi = |t: f64, a_u: f64, c: f64| -> f64 {
+            let b = c / delta;
+            let sum: f64 = fr
+                .iter()
+                .zip(&xl)
+                .map(|(&fi, &xi)| fi * (-b * (xi - x_bar)).exp())
+                .sum();
+            tau.ln() + a_u + ln_c / t.exp() - sum.ln()
+        };
+        let ll = |t: f64, a_u: f64, c: f64| -> f64 {
+            let b = c / delta;
+            log_likelihood(&s.times, &s.censored, &x, t.exp(), a_u - b * x_bar, b)
+        };
+        let th = [
+            l.fit.beta.ln(),
+            l.fit.intercept + l.fit.slope * x_bar,
+            l.fit.slope * delta,
+        ];
+        assert!(
+            rel(psi(th[0], th[1], th[2]).exp(), l.life) < 1e-12,
+            "{:?}",
+            l.law
+        );
+        // Gradient of ln t_F by central differences.
+        let h = 1.0e-6;
+        let mut g = [0.0; 3];
+        for (i, gi) in g.iter_mut().enumerate() {
+            let (mut plus, mut minus) = (th, th);
+            plus[i] += h;
+            minus[i] -= h;
+            *gi = (psi(plus[0], plus[1], plus[2]) - psi(minus[0], minus[1], minus[2])) / (2.0 * h);
+        }
+        // Observed information, the negative Hessian of the log-likelihood.
+        let h2 = 3.0e-4;
+        let mut info = [[0.0; 3]; 3];
+        for i in 0..3 {
+            for j in 0..3 {
+                let at = |si: f64, sj: f64| {
+                    let mut q = th;
+                    q[i] += si * h2;
+                    q[j] += sj * h2;
+                    ll(q[0], q[1], q[2])
+                };
+                info[i][j] = -(at(1.0, 1.0) - at(1.0, -1.0) - at(-1.0, 1.0) + at(-1.0, -1.0))
+                    / (4.0 * h2 * h2);
+            }
+        }
+        let y = solve_spd(&g, |i, j| info[i][j], 0.0).expect("information is positive definite");
+        let var: f64 = g.iter().zip(&y).map(|(a, b)| a * b).sum();
+        let half = (l.interval.upper / l.interval.lower).ln() / (2.0 * Z_95);
+        assert!(
+            rel(half * half, var) < 1.0e-4,
+            "{:?}: {} vs {var}",
+            l.law,
+            half * half
+        );
+        // The slope enters the combined rate: the third gradient component,
+        // in the units of c, is Σ_i ω_i (x_i − x̄) with the rate weights
+        // ω_i ∝ f_i exp(−b (x_i − x̄)) (module documentation), which is not
+        // zero for two levels.
+        let b = l.fit.slope;
+        let w: Vec<f64> = fr
+            .iter()
+            .zip(&xl)
+            .map(|(&fi, &xi)| fi * (-b * (xi - x_bar)).exp())
+            .collect();
+        let sw: f64 = w.iter().sum();
+        let mean_d: f64 = w
+            .iter()
+            .zip(&xl)
+            .map(|(&wi, &xi)| (wi / sw) * (xi - x_bar))
+            .sum();
+        assert!(
+            (g[2] - mean_d / delta).abs() < 1e-7,
+            "{:?}: {} vs {}",
+            l.law,
+            g[2],
+            mean_d / delta
+        );
+        assert!(mean_d.abs() > 0.0);
+    }
+}
+
+#[test]
+fn candidates_agree_inside_the_data_and_refuse_one_number_far_from_it() {
+    let f = 0.01;
+    let s = draw(&cell(Law::OneOverE, 1.5, 100), 1);
+    let data = observations(&s);
+    let inside = [level(2.8, 0.5), level(3.2, 0.5)];
+    let p = project_profile(&data, &profile(&inside, 1.0, 1.0), f).expect("projects");
+    let Statement::Agree {
+        law,
+        life,
+        low,
+        high,
+    } = p.statement
+    else {
+        panic!("laws should agree inside the data")
+    };
+    assert!(low <= life && life <= high && high / low <= SPREAD_FACTOR);
+    // The statement's number is the best law's, a candidate; every
+    // candidate life is inside the range, every life inside its interval.
+    let best = p
+        .laws
+        .iter()
+        .min_by(|a, b| a.delta_aic.total_cmp(&b.delta_aic))
+        .unwrap();
+    assert!(best.candidate);
+    assert_eq!((best.law, best.life.to_bits()), (law, life.to_bits()));
+    for l in &p.laws {
+        assert_eq!(l.candidate, l.delta_aic <= CANDIDATE_DELTA_AIC);
+        if l.candidate {
+            assert!(low <= l.life && l.life <= high, "{:?}", l.law);
+        }
+        assert!(l.interval.lower < l.life && l.life < l.interval.upper);
+    }
+    let text = render_profile_projection(&p, &profile(&inside, 1.0, 1.0), f);
+    assert!(
+        text.starts_with("Use profile: 2.8000 V for 0.5000; 3.2000 V for 0.5000;\n"),
+        "{text}"
+    );
+    assert!(text.contains("Projected life at F = 0.01"), "{text}");
+    assert!(
+        text.contains("| law | ΔAIC | status | effective scale |"),
+        "{text}"
+    );
+    assert!(text.contains("Extrapolation:"), "{text}");
+    assert!(text.contains("none (no period)"), "{text}");
+
+    let far = draw(&cell(Law::PowerLaw, 1.05, 30), 3);
+    let data = observations(&far);
+    let outside = [level(1.0, 0.5), level(1.2, 0.5)];
+    let p = project_profile(&data, &profile(&outside, 1.0, 1.0), f).expect("projects");
+    let Statement::Disagree { lives, ratio } = &p.statement else {
+        panic!("one number printed for diverging laws")
+    };
+    assert!(*ratio > SPREAD_FACTOR);
+    assert_eq!(lives.len(), 4);
+    assert!(p.laws.iter().all(|l| l.candidate));
+    // The ratio is of the profile lives, which are not the lives at any
+    // one voltage of the profile: the harmonic sum sits between them.
+    for l in &p.laws {
+        let single = |v: f64| {
+            project_profile(&data, &profile(&[level(v, 1.0)], 1.0, 1.0), f)
+                .expect("projects")
+                .laws[index(l.law)]
+            .life
+        };
+        let (a, b) = (single(1.0), single(1.2));
+        let (lo, hi) = (a.min(b), a.max(b));
+        assert!(
+            l.life >= lo * (1.0 - 1e-12) && l.life <= hi * (1.0 + 1e-12),
+            "{:?}: {} not in [{lo}, {hi}]",
+            l.law,
+            l.life
+        );
+    }
+    let text = render_profile_projection(&p, &profile(&outside, 1.0, 1.0), f);
+    assert!(
+        text.contains("No single projected life at F = 0.01"),
+        "{text}"
+    );
+    for name in ["E model", "1/E", "power law", "hydrogen release"] {
+        assert!(text.contains(name), "{text}");
+    }
+}
+
+#[test]
+fn period_average_bound_is_the_sum_of_the_positive_excesses() {
+    let s = draw(&cell(Law::PowerLaw, 1.5, 100), 2);
+    let data = observations(&s);
+    let (period, f) = (2.0e-3, 0.01);
+    let levels = [level(3.0, 0.5), level(2.5, 0.25), level(0.0, 0.25)];
+    let p = project_profile(
+        &data,
+        &UseProfile {
+            period: Some(period),
+            ..profile(&levels, 1.0, 1.0)
+        },
+        f,
+    )
+    .expect("projects");
+    for l in &p.laws {
+        // B = P Σ f_i (η_eff / η(V_i) − 1)₊ over the active levels.
+        let eta = |v: f64| (l.fit.intercept + l.fit.slope * covariate(l.law, v)).exp();
+        let b: f64 = [(3.0, 0.5), (2.5, 0.25)]
+            .iter()
+            .map(|&(v, fi)| fi * (l.effective_scale / eta(v) - 1.0).max(0.0))
+            .sum::<f64>()
+            * period;
+        assert!(
+            rel(l.period_average_bound.unwrap(), b / l.life) < 1e-12,
+            "{:?}",
+            l.law
+        );
+        // 3 V is the most stressing level, so its excess is positive and the
+        // bound is positive.
+        assert!(l.period_average_bound.unwrap() > 0.0);
+    }
+    // Without a period there is no bound.
+    let q = project_profile(&data, &profile(&levels, 1.0, 1.0), f).expect("projects");
+    assert!(q.laws.iter().all(|l| l.period_average_bound.is_none()));
+}
+
+#[test]
+fn pulsed_stress_monte_carlo_agrees_at_every_duty_within_tolerance() {
+    let cases = run_cases().expect("the validation runs");
+    assert_eq!(cases.len(), CASES.len());
+    assert!(
+        cases.iter().filter(|c| c.case.duty < 1.0).count() >= 2,
+        "two or more distinct partial duties"
+    );
+    let duties: Vec<f64> = cases.iter().map(|c| c.case.duty).collect();
+    let distinct = duties
+        .iter()
+        .filter(|d| cases.iter().filter(|c| c.case.duty == **d).count() == 1)
+        .count();
+    assert!(distinct >= 2, "distinct duties: {duties:?}");
+    for c in &cases {
+        assert!(c.case.duty > 0.0 && c.case.duty < 1.0, "a partial duty");
+        assert!(c.samples >= 1000);
+        assert_eq!(c.seed, SEED_PULSED + c.index as u64);
+        assert!(
+            c.agrees,
+            "{:?}: deviation {} > tolerance {}",
+            c.case, c.deviation, c.tolerance
+        );
+        assert_eq!(c.agrees, c.deviation <= c.tolerance);
+        // Many periods fit within the life: the period-average error is
+        // small against the statistical tolerance.
+        assert!(c.period_bound <= PERIOD_BOUND_MAX, "{}", c.period_bound);
+        assert!(c.period_bound < 0.1 * c.tolerance);
+        assert!(c.predicted.is_finite() && c.empirical.is_finite());
+        assert!(c.fit_sd > 0.0 && c.empirical_sd > 0.0);
+    }
+    assert_block("pulsed", &render_pulsed(&cases));
+}
+
+#[test]
+fn pulsed_validation_is_bit_identical_on_1_2_and_8_threads() {
+    let out = assert_f64_bits_identical_across_threads(|| {
+        run_cases()
+            .expect("the validation runs")
+            .iter()
+            .flat_map(|c| {
+                [
+                    c.predicted,
+                    c.interval.lower,
+                    c.interval.upper,
+                    c.empirical,
+                    c.fit_sd,
+                    c.empirical_sd,
+                    c.period_bound,
+                    c.deviation,
+                    c.tolerance,
+                ]
+            })
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(out.len(), 9 * CASES.len());
+}

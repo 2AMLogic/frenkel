@@ -61,6 +61,13 @@
 //! `[V_min / BRACKET_FACTOR, V_max · BRACKET_FACTOR]` ([`MaxVoltage`]). A
 //! bracket without a root is a typed [`NoLimit`], never a clamped number, as in
 //! [`crate::rating`].
+//!
+//! # Duty-cycled use
+//!
+//! A use voltage that cycles between levels is [`super::projection_profile`]:
+//! the same fits, factors, interval and rules, with the use scale replaced by
+//! an effective scale. That module holds the general life and interval, and
+//! the one-voltage case here is its one-level case, bit for bit.
 
 use std::fmt::Write as _;
 
@@ -68,6 +75,7 @@ use crate::comparison::{drive, AnchoredLaws, Law};
 use crate::numerics::{bisect, cholesky, forward_substitute, RootError};
 use crate::rng::run_samples;
 use crate::stats::model_selection::{self, Cell, FitError, StressFit};
+use crate::stats::projection_profile::life_under_levels;
 use crate::stats::weibull::{scale_cdf_to_area, weibull_plot, Interval, WeibullError};
 use crate::stats::{in_band, BAND, REQUIRED_FAILURES};
 
@@ -251,13 +259,7 @@ pub struct Projection {
 }
 
 fn validate(data: &Observations<'_>, use_cond: &UseCondition) -> Result<(), ProjectionError> {
-    let n = data.times.len();
-    if data.censored.len() != n || data.voltage.len() != n {
-        return Err(ProjectionError::InvalidInput("lengths differ"));
-    }
-    if data.voltage.iter().any(|v| !(v.is_finite() && *v > 0.0)) {
-        return Err(ProjectionError::InvalidInput("stress voltage not positive"));
-    }
+    validate_common(data)?;
     let pos = |x: f64| x.is_finite() && x > 0.0;
     if !pos(use_cond.voltage) {
         return Err(ProjectionError::InvalidInput("use voltage not positive"));
@@ -273,8 +275,21 @@ fn validate(data: &Observations<'_>, use_cond: &UseCondition) -> Result<(), Proj
     Ok(())
 }
 
+/// The checks on `data` alone: equal lengths and positive, finite stress
+/// voltages.
+pub(super) fn validate_common(data: &Observations<'_>) -> Result<(), ProjectionError> {
+    let n = data.times.len();
+    if data.censored.len() != n || data.voltage.len() != n {
+        return Err(ProjectionError::InvalidInput("lengths differ"));
+    }
+    if data.voltage.iter().any(|v| !(v.is_finite() && *v > 0.0)) {
+        return Err(ProjectionError::InvalidInput("stress voltage not positive"));
+    }
+    Ok(())
+}
+
 /// `ln c` with `c = -ln(1 - F) / ρ`.
-fn ln_c(fraction: f64, area_ratio: f64) -> Result<f64, ProjectionError> {
+pub(super) fn ln_c(fraction: f64, area_ratio: f64) -> Result<f64, ProjectionError> {
     if !(fraction > 0.0 && fraction < 1.0) {
         return Err(ProjectionError::InvalidInput("fraction not in (0, 1)"));
     }
@@ -283,7 +298,7 @@ fn ln_c(fraction: f64, area_ratio: f64) -> Result<f64, ProjectionError> {
 
 /// Observed information `-∂²ℓ/∂θ∂θᵀ` for `θ = (ln β, a_u, b)` at the fit, with
 /// the covariate centred at `x_u` (module documentation).
-fn information(
+pub(super) fn information(
     fit: &StressFit,
     x: &[f64],
     x_u: f64,
@@ -323,7 +338,7 @@ fn information(
 
 /// `gᵀ M⁻¹ g` for a symmetric positive definite 3×3 `M` by Cholesky, or
 /// `None` if a pivot is not positive.
-fn quadratic_form_inverse(m: &[[f64; 3]; 3], g: &[f64; 3]) -> Option<f64> {
+pub(super) fn quadratic_form_inverse(m: &[[f64; 3]; 3], g: &[f64; 3]) -> Option<f64> {
     let l = cholesky(3, |i, j| m[i][j], 0.0).ok()?;
     // Solve L y = g; gᵀ M⁻¹ g = |y|².
     let y = forward_substitute(&l, g);
@@ -336,8 +351,10 @@ fn ln_life(fit: &StressFit, x_u: f64, ln_tau: f64, ln_c: f64) -> f64 {
 }
 
 /// The projected life of one fitted law with its 95 % interval, the delta
-/// method of the module documentation. `x` is the law's covariate of every
-/// observation.
+/// method of the module documentation. It is the one-level case of
+/// [`super::projection_profile`]: the life and interval of
+/// [`super::projection_profile::project_profile`] at a profile of this
+/// voltage alone, bit for bit.
 ///
 /// # Errors
 ///
@@ -362,18 +379,16 @@ pub fn life_with_interval(
         .map(|&v| model_selection::covariate(law, v))
         .collect();
     let x_u = model_selection::covariate(law, use_cond.voltage);
-    let info = information(fit, &x, x_u, data.times, data.censored);
-    let g = [-ln_c / fit.beta, 1.0, 0.0];
-    let var = quadratic_form_inverse(&info, &g).ok_or(ProjectionError::Singular)?;
-    let psi = ln_life(fit, x_u, use_cond.temperature_factor.ln(), ln_c);
-    let half = Z_95 * var.sqrt();
-    Ok((
-        psi.exp(),
-        Interval {
-            lower: (psi - half).exp(),
-            upper: (psi + half).exp(),
-        },
-    ))
+    let (life, _, interval) = life_under_levels(
+        fit,
+        &x,
+        data.times,
+        data.censored,
+        &[(x_u, 1.0)],
+        use_cond.temperature_factor.ln(),
+        ln_c,
+    )?;
+    Ok((life, interval))
 }
 
 fn max_voltage(
@@ -408,7 +423,7 @@ fn max_voltage(
 
 /// The smallest Benard plotting position of any stress level, `None` if no
 /// level has a failure.
-fn lowest_observed_fraction(data: &Observations<'_>) -> Option<f64> {
+pub(super) fn lowest_observed_fraction(data: &Observations<'_>) -> Option<f64> {
     let mut volts: Vec<f64> = data.voltage.to_vec();
     volts.sort_by(f64::total_cmp);
     volts.dedup_by(|a, b| a.to_bits() == b.to_bits());
@@ -432,6 +447,30 @@ fn lowest_observed_fraction(data: &Observations<'_>) -> Option<f64> {
     lowest
 }
 
+/// The four fits of `data`, in [`Law::ALL`] order: the power law's curve and
+/// form are hydrogen release's, so that law reuses the power-law fit.
+pub(super) fn fit_all(data: &Observations<'_>) -> Result<Vec<(Law, StressFit)>, ProjectionError> {
+    let mut fits: Vec<(Law, StressFit)> = Vec::with_capacity(4);
+    for &law in &Law::ALL {
+        let f = if law == Law::HydrogenRelease {
+            // One `η(V)` curve with the power law (model_selection docs).
+            fits.iter()
+                .find(|(l, _)| *l == Law::PowerLaw)
+                .map(|(_, f)| *f)
+                .expect("power law precedes hydrogen release in ALL")
+        } else {
+            let x: Vec<f64> = data
+                .voltage
+                .iter()
+                .map(|&v| model_selection::covariate(law, v))
+                .collect();
+            model_selection::fit(data.times, data.censored, &x)?
+        };
+        fits.push((law, f));
+    }
+    Ok(fits)
+}
+
 /// Projects `data` to `use_cond` under each of the four laws and applies the
 /// candidate and spread rules.
 ///
@@ -453,24 +492,7 @@ pub fn project(
         return Err(ProjectionError::InvalidInput("target life not positive"));
     }
     let ln_c = ln_c(target.fraction, use_cond.area_ratio)?;
-    let mut fits: Vec<(Law, StressFit)> = Vec::with_capacity(4);
-    for &law in &Law::ALL {
-        let f = if law == Law::HydrogenRelease {
-            // One `η(V)` curve with the power law (model_selection docs).
-            fits.iter()
-                .find(|(l, _)| *l == Law::PowerLaw)
-                .map(|(_, f)| *f)
-                .expect("power law precedes hydrogen release in ALL")
-        } else {
-            let x: Vec<f64> = data
-                .voltage
-                .iter()
-                .map(|&v| model_selection::covariate(law, v))
-                .collect();
-            model_selection::fit(data.times, data.censored, &x)?
-        };
-        fits.push((law, f));
-    }
+    let fits = fit_all(data)?;
     let best = fits
         .iter()
         .map(|(_, f)| f.aic())
@@ -493,7 +515,10 @@ pub fn project(
             max_voltage: max_voltage(law, &fit, use_cond, target, ln_c, (v_min, v_max))?,
         });
     }
-    let statement = statement(&laws);
+    let statement = statement(
+        laws.iter()
+            .map(|l| (l.law, l.delta_aic, l.candidate, l.life)),
+    );
     let fraction_at_test_area = scale_cdf_to_area(target.fraction, 1.0 / use_cond.area_ratio)
         .map_err(ProjectionError::Area)?;
     let lowest_observed_fraction =
@@ -512,22 +537,29 @@ pub fn project(
     })
 }
 
-fn statement(laws: &[LawProjection]) -> Statement {
-    let mut cands: Vec<&LawProjection> = laws.iter().filter(|l| l.candidate).collect();
-    cands.sort_by(|a, b| a.delta_aic.total_cmp(&b.delta_aic));
-    let low = cands.iter().map(|l| l.life).fold(f64::INFINITY, f64::min);
-    let high = cands.iter().map(|l| l.life).fold(0.0, f64::max);
+/// The statement under the spread rule from `(law, ΔAIC, candidate, life)` of
+/// every law: candidates agree within [`SPREAD_FACTOR`] or there is no single
+/// number.
+pub(super) fn statement(laws: impl IntoIterator<Item = (Law, f64, bool, f64)>) -> Statement {
+    let mut cands: Vec<(Law, f64, f64)> = laws
+        .into_iter()
+        .filter(|(_, _, candidate, _)| *candidate)
+        .map(|(law, delta_aic, _, life)| (law, delta_aic, life))
+        .collect();
+    cands.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let low = cands.iter().map(|l| l.2).fold(f64::INFINITY, f64::min);
+    let high = cands.iter().map(|l| l.2).fold(0.0, f64::max);
     let ratio = high / low;
     if ratio > SPREAD_FACTOR {
         Statement::Disagree {
-            lives: cands.iter().map(|l| (l.law, l.life)).collect(),
+            lives: cands.iter().map(|l| (l.0, l.2)).collect(),
             ratio,
         }
     } else {
         let best = cands[0];
         Statement::Agree {
-            law: best.law,
-            life: best.life,
+            law: best.0,
+            life: best.2,
             low,
             high,
         }
