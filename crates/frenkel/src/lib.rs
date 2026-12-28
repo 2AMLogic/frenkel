@@ -36,6 +36,7 @@ pub mod parameter;
 pub mod percolation;
 pub mod percolation_landing;
 pub mod population;
+pub mod projection_pulsed_validation;
 pub mod pulsed_validation;
 pub mod radiation;
 pub mod rating;

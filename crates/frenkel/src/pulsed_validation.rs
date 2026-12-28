@@ -16,7 +16,9 @@
 //!
 //! The functions return the observables, not a pass or fail: the tolerance
 //! belongs to the caller ([`Z`] for the statistical check, the constants
-//! named below for the others).
+//! named below for the others). The test lattice and the breakdown-time
+//! helper are shared with [`crate::projection_pulsed_validation`], the M11
+//! check of the duty-cycled projection.
 
 use std::fmt;
 
@@ -126,18 +128,19 @@ impl fmt::Display for PulsedError {
 
 impl std::error::Error for PulsedError {}
 
-fn err(what: &str, e: impl fmt::Debug) -> PulsedError {
+pub(crate) fn err(what: &str, e: impl fmt::Debug) -> PulsedError {
     PulsedError(format!("{what}: {e:?}"))
 }
 
 /// The `6 x 6 x 2` test lattice, `a0` = 1 nm (`assumed`).
-fn lattice() -> Result<Lattice, PulsedError> {
+pub(crate) fn lattice() -> Result<Lattice, PulsedError> {
     crate::testing::lattice_with(1.0e-9, 6, 2).map_err(|e| err("lattice", e))
 }
 
 /// The breakdown times of `samples` samples of `stress` under `law`, with the
-/// closed-form cumulative `gamma`.
-fn breakdown_times(
+/// closed-form cumulative `gamma`. Shared with
+/// [`crate::projection_pulsed_validation`].
+pub(crate) fn breakdown_times(
     stress: &dyn Stress,
     law: &dyn GenerationRate,
     gamma: &(dyn Fn(f64) -> f64 + Sync),
