@@ -7,6 +7,7 @@
 
 pub mod comparison;
 pub mod compliance;
+pub mod compliance_validation;
 pub mod conduction;
 pub mod constants;
 pub mod dbm;

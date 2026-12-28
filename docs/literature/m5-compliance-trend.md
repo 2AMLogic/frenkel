@@ -4,8 +4,10 @@ Status: written for issue #33. Roadmap: `docs/roadmap.md`, milestone M5 (its
 done-when asks that "final resistance against compliance current follow the
 published trends, with every parameter's source stated"). Design:
 `docs/design/m5-thermal.md`, section 2.2 and section 10, open question 1.
-Consumer: the compliance test in `crates/frenkel/tests/m5_published_trends.rs`
-and `frenkel::compliance` (#24).
+Consumer: the compliance test in `crates/frenkel/tests/m5_published_trends.rs`,
+`frenkel::compliance` (#24) and the magnitude comparison against the
+Linder2001 table, `frenkel::compliance_validation` and
+`docs/validation/m5-linder2001.md` (#851).
 
 Citation marks follow `CONTRIBUTING.md`. No value here comes from simulator
 output, and no curve is digitized: the comparison below is in words. The
@@ -456,13 +458,15 @@ no resistance against the limit, in ohms; items 3 and 5 are still requested.
 
 ## Gaps
 
-- **Gate-oxide magnitude for one device only.** Stathis2002 is
-  qualitative. Linder2001 Fig. 6 (p. 94) gives measured `10 %–90 %` `I_BD`
-  ranges at `1.2 V` for `1.7 nm` NFETs at `3.4 V` stress across five limiter
-  currents (`10 µA` to `30 mA`). Linder2000 is [read] (#702) and gives gate
-  leakage at `1.5 V` against the limit for one `17 Å` oxide, in current and
-  without its stress conditions, not a resistance. Design note open
-  question 1 stays open for other thicknesses and pulse widths.
+- **Gate-oxide magnitude for one device only, and the model misses it.**
+  Stathis2002 is qualitative. Linder2001 Fig. 6 (p. 94) gives measured
+  `10 %–90 %` `I_BD` ranges at `1.2 V` for `1.7 nm` NFETs at `3.4 V` stress
+  across five limiter currents (`10 µA` to `30 mA`); the M5 model with an
+  ohmic spot is above every range (#851, `docs/validation/m5-linder2001.md`),
+  by a factor no growth input can remove. Linder2000 is [read] (#702) and
+  gives gate leakage at `1.5 V` against the limit for one `17 Å` oxide, in
+  current and without its stress conditions, not a resistance. Design note
+  open question 1 stays open for other thicknesses and pulse widths.
   Issue #348 repeated the search and could not reach a text; what is needed
   is the requests listed above, filed on #289.
 - **A fuse-blowing study-group report does not close it.**
@@ -548,14 +552,18 @@ exposes them as `ensemble_samples`, `ensemble_seed`, `read_voltage_low` and
   - *Direction of the final resistance against compliance:* holds (lower limit,
     higher resistance), tested in `crates/frenkel/tests/compliance.rs`,
     `m5_published_trends.rs` and `crates/frenkel-cli/tests/circuit.rs`.
-  - *Magnitude for a stated-thickness gate oxide:* **measured for one case,
-    not yet compared.** Linder2001 Fig. 6 gives `I_BD` at `1.2 V` for a `1.7 nm`
-    NFET stressed at `3.4 V` (`16–940 nA`, chord resistance `1.3–75 MΩ`, at the
-    `10 µA` limit; further limits above). A comparison with the model's
-    stopping-point resistance needs the same bias, device and limiter, and no
-    other thickness, polarity or pulse width is covered. The example's 1.4e5
-    ohm at 10 µA is an output of `assumed` inputs and is not compared with any
-    value.
+  - *Magnitude for a stated-thickness gate oxide:* **compared for one case,
+    and the model misses** (#851, `docs/validation/m5-linder2001.md`). With
+    the model unchanged (ohmic spot, an ideal clamp at the PFET's effective
+    limit), the `1.2 V` leakage of a `1.7 nm` NFET spot is above the Linder2001
+    Fig. 6 `10 %–90 %` range at all five limits, by `26x` to `408x` at the
+    four two-sided ones and `4.5e4x` above the `> 1 mA` bound at `30 mA`; the
+    slope against the limit (`1.8` decades per decade) is close to the
+    measured `1.5`, so the miss is an offset of `2.3` to `3.0` decades, and
+    the ensemble has no spread. The miss is structural: an ohmic spot that
+    has not grown since the limiter engaged already leaks `0.48` of the
+    limit, against `0.2 %` to `24 %` measured. No other thickness, polarity
+    or pulse width is covered.
   - *Location of the soft/hard transition:* **not checkable.** Stathis2002
     gives only "about 10 kΩ" for a local hard spot. The model's boundary is the
     caller's `i_fail`, `hard_fraction` and `t_obs`.
