@@ -477,3 +477,115 @@ fn growth_voltage_axis_includes_zero_probabilities_and_hashes_paths() {
     assert_eq!(fs::read(path).unwrap(), expected);
     fs::remove_dir_all(d).unwrap();
 }
+
+/// A `[gap]` sweep (#859): the manifest records the resolved input, the
+/// seed controls of the gap and the report hashes, the table collects the
+/// fitted `eta` and `beta` of each run, and a replay at another thread
+/// count reproduces every recorded hash.
+#[test]
+fn gap_sweep_records_its_seeds_and_replays_on_another_thread_count() {
+    let base = include_str!("../../../examples/gap.toml")
+        .replace("samples = 64", "first_sample = 4\nsamples = 64");
+    let d = setup(
+        "gap",
+        &base,
+        "[[axis]]\nkey = \"gap.voltage\"\nvalues = [4.0, 5.0]\n\
+         [[axis]]\nkey = \"gap.spread\"\nvalues = [0.0, 5.0e-10]\n",
+    );
+    let plan = sweep::plan_from_file(&d.join("sweep.toml")).unwrap();
+    let out = d.join("out");
+    let result = go(&plan, &out, Some(2));
+    assert!(result.failed.is_empty(), "{:?}", result.failed);
+    let m = manifest(&out);
+    assert_eq!(m.runs.len(), 4);
+    for (i, e) in m.runs.iter().enumerate() {
+        let run = &plan.runs[i];
+        assert_eq!(e.input, run.input);
+        assert_eq!(e.input_hash.len(), 64);
+        assert_eq!(e.seeds["gap"]["seed"], 1);
+        assert_eq!(e.seeds["gap"]["samples"], 64);
+        assert_eq!(e.seeds["gap"]["first_sample"], 4);
+        assert!(!e.seeds.contains_key("integrator"));
+        assert!(e.output_hashes.contains_key("summary.json"));
+        assert!(e.output_hashes.contains_key("samples.csv"));
+        // The spread axis reached the input: the run reports the axis value.
+        let spread = run.axes["gap.spread"].as_f64().unwrap();
+        let s: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(out.join("runs").join(&e.id).join("summary.json")).unwrap(),
+        )
+        .unwrap();
+        let reported = s["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["name"] == "gap.spread")
+            .unwrap()["value"]
+            .as_f64()
+            .unwrap();
+        assert_eq!(reported.to_bits(), spread.to_bits());
+        // The resolved input runs alone to the same bytes.
+        let alone = d.join(format!("alone-{}", e.id));
+        write_report(&run_text_threads(&e.input, None).unwrap(), &alone).unwrap();
+        for f in ["summary.json", "samples.csv"] {
+            let want = fs::read(alone.join(f)).unwrap();
+            let got = fs::read(out.join("runs").join(&e.id).join(f)).unwrap();
+            assert_eq!(got, want, "{} {f}", e.id);
+        }
+    }
+    let csv = fs::read_to_string(out.join("results.csv")).unwrap();
+    let header = csv.lines().next().unwrap();
+    assert!(
+        header.starts_with("id,index,gap.voltage,gap.spread,"),
+        "{header}"
+    );
+    for leaf in [
+        "gap.weibull.fit.eta",
+        "gap.weibull.fit.beta",
+        "gap.censored",
+    ] {
+        assert!(header.contains(leaf), "{leaf} missing from {header}");
+    }
+    // Each row's `eta` is the run's own summary leaf.
+    let col = |name: &str| {
+        header
+            .split(',')
+            .position(|h| h == name)
+            .unwrap_or_else(|| panic!("no column {name}"))
+    };
+    for (row, e) in csv.lines().skip(1).zip(&m.runs) {
+        let cells: Vec<&str> = row.split(',').collect();
+        let s: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(out.join("runs").join(&e.id).join("summary.json")).unwrap(),
+        )
+        .unwrap();
+        let eta = cells[col("gap.weibull.fit.eta")].parse::<f64>().unwrap();
+        assert_eq!(
+            eta.to_bits(),
+            s["gap"]["weibull"]["fit"]["eta"]
+                .as_f64()
+                .unwrap()
+                .to_bits()
+        );
+        assert_eq!(cells[col("gap.censored")], "0");
+    }
+
+    // A replay at another thread count reproduces every recorded hash.
+    let r = sweep::replay(
+        &out.join("manifest.json"),
+        &d.join("replay"),
+        Some(1),
+        &mut |_| {},
+    )
+    .unwrap();
+    assert!(r.mismatches.is_empty(), "{:?}", r.mismatches);
+    assert_eq!(r.sweep.computed.len(), 4);
+    let (a, b) = (manifest(&out), manifest(&d.join("replay")));
+    assert_eq!(a.threads, Some(2));
+    assert_eq!(b.threads, Some(1));
+    for (x, y) in a.runs.iter().zip(&b.runs) {
+        assert_eq!(x.id, y.id);
+        assert_eq!(x.output_hashes, y.output_hashes);
+        assert_eq!(x.seeds, y.seeds);
+    }
+    fs::remove_dir_all(d).unwrap();
+}

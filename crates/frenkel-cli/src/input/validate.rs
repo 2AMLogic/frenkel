@@ -14,10 +14,11 @@ use serde::Deserialize;
 use crate::error::CliError;
 
 use super::{
-    CircuitSection, GradingInput, GradingKeys, Input, IntegratorSection, IntegratorTable, LawName,
-    LowTailMethod, LowTailSection, MechanismInput, Number, PopulationSection, ProjectionSection,
-    Quantity, RateLawSection, SegmentInput, StackGeometry, StackMcSection, StackSection,
-    StressMode, StressSection, UncertaintySection, SUPPORTED_VERSIONS,
+    CircuitSection, GapGeometryKind, GapSection, GradingInput, GradingKeys, Input,
+    IntegratorSection, IntegratorTable, LawName, LowTailMethod, LowTailSection, MechanismInput,
+    Number, PopulationSection, ProjectionSection, Quantity, RateLawSection, SegmentInput,
+    StackGeometry, StackMcSection, StackSection, StressMode, StressSection, UncertaintySection,
+    SUPPORTED_VERSIONS,
 };
 
 fn names<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> String {
@@ -71,6 +72,49 @@ fn check_stack_law(section: &str, law: LawName) -> Result<(), CliError> {
         )));
     }
     Ok(())
+}
+
+/// The law of the rate-law table at `section` must run on the drive of a
+/// gap: a constant field and voltage, no current density and no injection.
+fn check_gap_law(section: &str, law: LawName) -> Result<(), CliError> {
+    let why = match law {
+        LawName::PowerLaw => {
+            "the power law is evaluated at one oxide thickness and a gap has one per \
+             spacing class"
+        }
+        LawName::HydrogenRelease => {
+            "it reads the current density, and a gap is driven by a constant voltage alone"
+        }
+        LawName::InjectionEnergy => {
+            "it reads the flux and the energy of [stack_mc.conduction], which a gap has \
+             none of"
+        }
+        LawName::ThermochemicalE | LawName::OneOverE => return Ok(()),
+    };
+    Err(CliError::Invalid(format!(
+        "`{section}.law = \"{}\"` does not apply to [gap]: {why}; use thermochemical_e or \
+         one_over_e",
+        law.name()
+    )))
+}
+
+/// The value of `gap.geometry`, which has no default.
+pub(super) fn parse_gap_geometry(geometry: Option<&str>) -> Result<GapGeometryKind, CliError> {
+    let geometry = geometry.ok_or_else(|| {
+        CliError::Invalid(format!(
+            "`gap.geometry` is required; supported geometries: {}",
+            names(&GapGeometryKind::ALL, GapGeometryKind::name)
+        ))
+    })?;
+    GapGeometryKind::ALL
+        .into_iter()
+        .find(|g| g.name() == geometry)
+        .ok_or_else(|| {
+            CliError::Invalid(format!(
+                "`gap.geometry = \"{geometry}\"` is not supported; supported geometries: {}",
+                names(&GapGeometryKind::ALL, GapGeometryKind::name)
+            ))
+        })
 }
 
 pub(super) fn parse_mode(mode: Option<&str>) -> Result<StressMode, CliError> {
@@ -258,6 +302,9 @@ impl Input {
     }
 
     fn validate(&self) -> Result<(), CliError> {
+        if let Some(g) = &self.gap {
+            self.validate_gap(g)?;
+        }
         if let Some(p) = &self.population {
             self.validate_population(p)?;
         }
@@ -273,6 +320,7 @@ impl Input {
                         .is_some_and(|i| i.table_name() == IntegratorTable::Samples),
                 ),
                 ("[stack_mc]", self.stack_mc.is_some()),
+                ("[gap]", self.gap.is_some()),
                 (
                     "weibull.samples",
                     self.weibull.as_ref().is_some_and(|w| w.samples.is_some()),
@@ -291,13 +339,14 @@ impl Input {
             && self.integrator.is_none()
             && self.stack.is_none()
             && self.stack_mc.is_none()
+            && self.gap.is_none()
             && self.growth.is_none()
             && self.circuit.is_none()
             && self.low_tail.is_none()
         {
             return Err(CliError::Invalid(
                 "nothing to run: give [percolation], [integrator], [stack_mc], [weibull], \
-                 [circuit], [stack], [growth], [low_tail] and/or [projection]"
+                 [circuit], [stack], [growth], [gap], [low_tail] and/or [projection]"
                     .into(),
             ));
         }
@@ -683,11 +732,12 @@ impl Input {
 
 impl Input {
     /// `[integrator]`, `[rate_law]` and `[stress]`: all three or none, and
-    /// the keys of the chosen law and mode.
+    /// the keys of the chosen law and mode. `[stack_mc]` and `[gap]` take
+    /// `[rate_law]` alone and are validated in their own sections.
     fn validate_integrator(&self) -> Result<(), CliError> {
         if let Some(m) = &self.stack_mc {
             self.validate_stack_mc(m)?;
-        } else {
+        } else if self.gap.is_none() {
             let given = [
                 ("[integrator]", self.integrator.is_some()),
                 ("[rate_law]", self.rate_law.is_some()),
@@ -1186,6 +1236,128 @@ impl Input {
             }
         }
         Ok(())
+    }
+}
+
+impl Input {
+    /// `[gap]`: the sections it cannot share a run with, the keys of its
+    /// geometry, its values, and a law the gap drive can run.
+    fn validate_gap(&self, g: &GapSection) -> Result<(), CliError> {
+        let one_table = "samples.csv holds one table, one row per sample";
+        // The table writers first: with `[lattice]` + `[percolation]` beside
+        // a gap, the refusal names the second table, not the lattice.
+        for (name, present, why) in [
+            ("[percolation]", self.percolation.is_some(), one_table),
+            ("[integrator]", self.integrator.is_some(), one_table),
+            ("[stack_mc]", self.stack_mc.is_some(), one_table),
+            ("[growth]", self.growth.is_some(), one_table),
+            (
+                "weibull.samples",
+                self.weibull.as_ref().is_some_and(|w| w.samples.is_some()),
+                one_table,
+            ),
+            (
+                "[lattice]",
+                self.lattice.is_some(),
+                "the gap has its own tiles",
+            ),
+            (
+                "[stress]",
+                self.stress.is_some(),
+                "the gap has its own constant voltage and temperature (gap.voltage, \
+                 gap.temperature)",
+            ),
+            (
+                "[circuit]",
+                self.circuit.is_some(),
+                "the spot grows in the film of [lattice], which a gap has none of",
+            ),
+            (
+                "[initial_defects]",
+                self.initial_defects.is_some(),
+                "every tile of a gap starts without defects",
+            ),
+            (
+                "[radiation]",
+                self.radiation.is_some(),
+                "every tile of a gap starts without defects",
+            ),
+            (
+                "[population]",
+                self.population.is_some(),
+                "the spacing spread (gap.spread) is the gap's own sample-to-sample variation",
+            ),
+        ] {
+            if present {
+                return Err(CliError::Invalid(format!(
+                    "[gap] cannot be combined with {name}: {why}"
+                )));
+            }
+        }
+        let Some(r) = &self.rate_law else {
+            return Err(CliError::Invalid(
+                "[gap] needs [rate_law]: it is missing".into(),
+            ));
+        };
+        let geometry = parse_gap_geometry(g.geometry.as_deref())?;
+        let present = [
+            ("a0", g.a0.is_some()),
+            ("spacing", true),
+            ("spread", g.spread.is_some()),
+            ("length", g.length.is_some()),
+            ("thickness", g.thickness.is_some()),
+            ("area", g.area.is_some()),
+            ("eps_r", g.eps_r.is_some()),
+        ];
+        check_keys(
+            "gap",
+            "geometry",
+            geometry.name(),
+            &present,
+            geometry.keys(),
+            &["a0", "spacing", "spread"],
+        )?;
+        for (key, n) in [
+            ("a0", g.a0),
+            ("spacing", Some(g.spacing)),
+            ("spread", g.spread),
+            ("length", g.length),
+            ("thickness", g.thickness),
+            ("area", g.area),
+            ("eps_r", g.eps_r),
+            ("voltage", Some(g.voltage)),
+            ("temperature", Some(g.temperature)),
+            ("end_time", g.end_time),
+        ] {
+            if let Some(n) = n {
+                check_number(&format!("gap.{key}"), n)?;
+            }
+        }
+        if g.tile_cells == 0 {
+            return Err(CliError::Invalid(
+                "gap.tile_cells must be at least 1".into(),
+            ));
+        }
+        if g.samples == 0 {
+            return Err(CliError::Invalid("gap.samples must be at least 1".into()));
+        }
+        // As `stack_mc.voltage` (#466): the gap has no polarity-dependent
+        // input, so the sign carries no physics and the magnitude is asked
+        // for.
+        if g.voltage.value < 0.0 {
+            return Err(CliError::Invalid(
+                "gap.voltage must not be negative: the gap has no polarity-dependent input, \
+                 so give the magnitude of the voltage"
+                    .into(),
+            ));
+        }
+        if let Some(t) = g.end_time.filter(|t| t.value <= 0.0) {
+            return Err(CliError::Invalid(format!(
+                "gap.end_time must be positive, got {}",
+                t.value
+            )));
+        }
+        check_gap_law("rate_law", parse_law(r.law.as_deref())?)
     }
 }
 
