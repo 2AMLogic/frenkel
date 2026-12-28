@@ -7,6 +7,11 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `rate_law.law` accepts `sqrt_e` (keys `lambda_ref`, `E_ref`, `T_ref`,
+  `Ea0`, `g`, optional `ion_flux`) and `impact_damage` (`lambda_ref`,
+  `E_ref`, `gamma`, `a`) in `[integrator]`, `[stack_mc]` and `[gap]` (#863).
+  The `gap` block of `summary.json` gains `out_of_range`, and `ion_flux` for
+  `sqrt_e`. See [the example](examples/gap_sqrt_e.toml).
 - `frenkel-cli run` and `frenkel.run` accept an optional `[gap]` section
   (#859) for breakdown across a lateral or vertical gap at constant voltage
   (`frenkel::gap`, M8), with either geometry, an optional spacing spread, an

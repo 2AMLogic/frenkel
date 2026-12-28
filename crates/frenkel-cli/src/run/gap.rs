@@ -10,17 +10,25 @@
 //! library's bit for bit. On top of the samples the CLI fits a Weibull law
 //! to the `t_BD` it has (`frenkel::stats::weibull::fit`, right-censoring
 //! included) and reports the fit, or why the sample has none.
+//!
+//! `frenkel::gap` carries no validity flags, so the CLI checks the drive of
+//! every spacing class a tile drew (`Gap::field_of`, `gap.temperature`)
+//! against the law's `validity()` and, where the issue of the law's data is
+//! known, against the range of the paper's data.
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 
 use frenkel::gap::{self, Gap, GapError, GapGeometry, GapSample};
-use frenkel::kinetics::GenerationRate;
+use frenkel::kinetics::impact_damage::{LLOYD2006, TDDB_FIELD_RANGE};
+use frenkel::kinetics::sqrt_e::{chen_2006, CHEN2006};
+use frenkel::kinetics::{Drive, GenerationRate, OutOfRange, Validity};
 use frenkel::stats::weibull;
 use frenkel::validation::SWEEP_A0;
 
 use super::{build_law, reported_user, user_parameter, weibull_summary, SampleOutput};
 use crate::error::CliError;
-use crate::input::{GapGeometryKind, GapSection, Quantity, RateLawSection};
+use crate::input::{GapGeometryKind, GapSection, LawName, Quantity, RateLawSection};
 use crate::output::{Column, GapSummary, GapWeibull, ReportedParameter};
 
 /// Why a gap could not be set up or run, as the CLI reports it: the
@@ -107,6 +115,97 @@ fn time_calibrated(law: &dyn GenerationRate) -> bool {
         .iter()
         .find(|p| p.name == "lambda_ref")
         .is_some_and(|p| !p.parameter.is_assumed())
+}
+
+/// The range of the paper data behind a law, and how to name it. The limits
+/// are the library's opt-in ones; they are not set on the law, since
+/// `with_validity` would replace the law's own limits.
+fn data_range(law: LawName) -> Option<(Validity, String)> {
+    match law {
+        LawName::SqrtE => Some((
+            chen_2006::VALIDITY,
+            format!("{CHEN2006} (Chen et al. 2006, Table 1)"),
+        )),
+        LawName::ImpactDamage => Some((
+            TDDB_FIELD_RANGE,
+            format!("{LLOYD2006} (Lloyd et al. 2006, Fig. 3)"),
+        )),
+        _ => None,
+    }
+}
+
+/// Relative slack on the paper's limits, so that a field `V / (n a0)` equal
+/// to a limit in exact arithmetic is not reported because of rounding.
+const RANGE_REL_TOL: f64 = 1.0e-12;
+
+/// `validity` with its field and temperature limits widened by
+/// [`RANGE_REL_TOL`].
+fn widened(mut validity: Validity) -> Validity {
+    for b in [&mut validity.field, &mut validity.temperature] {
+        b.min = b.min.map(|v| v - v.abs() * RANGE_REL_TOL);
+        b.max = b.max.map(|v| v + v.abs() * RANGE_REL_TOL);
+    }
+    validity
+}
+
+/// The warnings of a gap run (`gap.out_of_range`): every drawn spacing class
+/// against the law's own limits and the paper's. One entry per range,
+/// quantity and side, at the value furthest out.
+fn gap_out_of_range(
+    gap: &Gap<'_>,
+    results: &[GapSample],
+    law: &dyn GenerationRate,
+    name: LawName,
+    temperature: f64,
+) -> Vec<String> {
+    let drawn: BTreeSet<u32> = results
+        .iter()
+        .flat_map(|s| s.spacing_cells.iter().copied())
+        .collect();
+    let data = data_range(name);
+    let mut ranges = vec![(law.validity(), law.validity(), None)];
+    if let Some((range, source)) = &data {
+        ranges.push((widened(*range), *range, Some(source)));
+    }
+    let mut out = Vec::new();
+    for (check, stated, source) in ranges {
+        // The furthest value per quantity and side (`true`: above).
+        let mut worst: Vec<(OutOfRange, bool, u32)> = Vec::new();
+        for &cells in &drawn {
+            let field = gap.field_of(cells).expect("a drawn class has a field");
+            for o in check.check(&Drive::new(temperature).with_field(field)) {
+                let above = o.bounds.max.is_some_and(|max| o.value > max);
+                match worst
+                    .iter_mut()
+                    .find(|(w, a, _)| w.quantity == o.quantity && *a == above)
+                {
+                    Some(w)
+                        if (above && o.value > w.0.value) || (!above && o.value < w.0.value) =>
+                    {
+                        *w = (o, above, cells);
+                    }
+                    Some(_) => {}
+                    None => worst.push((o, above, cells)),
+                }
+            }
+        }
+        for (o, _, cells) in worst {
+            let o = OutOfRange {
+                bounds: stated.bounds(o.quantity),
+                ..o
+            };
+            let at = match o.quantity {
+                frenkel::kinetics::Quantity::Field => format!("spacing of {cells} cells: "),
+                _ => String::new(),
+            };
+            let of = source.map_or_else(
+                || "the law's own validity".to_owned(),
+                |s| format!("the data of {s}"),
+            );
+            out.push(format!("{at}{o} of {of}"));
+        }
+    }
+    out
 }
 
 /// Runs `[gap]`.
@@ -226,6 +325,7 @@ pub(super) fn run_gap(
     let summary = GapSummary {
         geometry: kind.name().to_owned(),
         law: r.law_name().name().to_owned(),
+        ion_flux: (r.law_name() == LawName::SqrtE).then(|| r.ion_flux_name().to_owned()),
         voltage,
         temperature,
         end_time: end_time.is_finite().then_some(end_time),
@@ -240,6 +340,7 @@ pub(super) fn run_gap(
         broken_down,
         censored: samples - broken_down,
         time_calibrated: time_calibrated(law.as_ref()),
+        out_of_range: gap_out_of_range(&gap, &results, law.as_ref(), r.law_name(), temperature),
         weibull: gap_weibull(&results, end_time),
     };
     Ok((summary, reported, columns, None))
