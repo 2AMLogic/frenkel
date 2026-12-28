@@ -56,8 +56,9 @@ declares the uncertainty of the inputs of the extrapolation, which
 `schema_version = 1`: no meaning, unit or default of an existing key changes,
 so no version bump. **One table, one subtable per named input** was chosen
 over per-parameter keys in `[low_tail]` to keep the declarations separate
-from the question asked. The CLI has no input for `projection_uncertainty`
-or `rating_uncertainty`. A run containing both `[uncertainty]` and
+from the question asked. `projection_uncertainty` has its own table,
+[`[projection.uncertainty]`](#projectionuncertainty-871); the CLI has no input
+for `rating_uncertainty`. A run containing both `[uncertainty]` and
 `[projection]` fails even if it also requests an analytic low tail.
 
 The refusal is deliberate (#830). `[uncertainty]` is a run-wide table and
@@ -65,7 +66,8 @@ does not say which result it describes. Its `area-ratio` subtable names a
 quantity that `[projection]` also has (`area_ratio`), and the projection's
 `interval_95` would ignore that declaration. A warning on stderr does not
 travel with `summary.json`, so a saved report could be read as if the
-declared uncertainty were included in the projected life. The cost is that a
+declared uncertainty were included in the projected life (the projection's own
+inputs are declared in `[projection.uncertainty]`). The cost is that a
 meaningful low-tail declaration cannot share a run with `[projection]`: put
 the two questions in separate input files. Allowing the combination later
 is additive.
@@ -107,7 +109,8 @@ sets only the rayon pool size and cannot change results.
 
 ### `[projection]` (M11, #830)
 
-This section can run alone with `schema_version = 1`. All keys are required.
+This section can run alone with `schema_version = 1`. All keys of the table
+below are required.
 Use bare finite numbers and a single time unit throughout. The three
 nonempty arrays must have equal length. Entry `i` in each describes the same
 device. Supply at least two distinct stress voltages and at least one failure
@@ -124,6 +127,33 @@ section. See [the synthetic example](../../examples/projection.toml).
 | `temperature_factor` | positive number | Caller-supplied Weibull scale ratio η(use temperature) / η(stress temperature), shared by all four laws. |
 | `target_fraction` | number in (0, 1) | Cumulative failure fraction at the use area. |
 | `target_life` | positive number, same unit as `times` | Life to meet when finding the maximum use voltage. |
+
+#### `[projection.uncertainty]` (#871)
+
+Optional. It declares the uncertainty of the two inputs the fit interval holds
+exact, which `frenkel::stats::projection_uncertainty` propagates. It is
+additive under `schema_version = 1`. Give `temperature_factor` and/or
+`target_fraction`, each a table with `sigma` and/or `alternatives`:
+
+| Key | Type / unit | Meaning |
+|---|---|---|
+| `sigma` | number >= 0, **absolute**, in the unit of the value (both are dimensionless) | Standard uncertainty. `0` declares the input exact. |
+| `alternatives` | array of `{ value, source }`, not empty | Alternative sourced values, evaluated one at a time. `value` is > 0 and finite for `temperature_factor`, in (0, 1) for `target_fraction`; `source` is a citation key, required and not empty (`CONTRIBUTING.md`, "Data"). |
+
+```toml
+[projection.uncertainty.temperature_factor]
+sigma = 0.05
+
+[projection.uncertainty.target_fraction]
+alternatives = [{ value = 0.01, source = "example-key" }]
+```
+
+A refusal names the key, for example
+`projection.uncertainty.temperature_factor.sigma`. The two inputs are taken as
+independent of each other and of the sampling of the fit. A declaration whose
+interval or alternative result is not a finite positive number, or whose
+finite-difference points leave the domain (a `sigma` of `target_fraction` far
+above the fraction itself), fails the run and writes no report.
 
 ### `[rate_law]`, `[stress]` and `[integrator]` (M2, #216)
 
@@ -922,8 +952,10 @@ When `[projection]` runs, `summary.json` includes `projection`. This section
 contributes no `samples.csv` rows. As for the analytic low tail, the query
 inputs appear directly in this block. It echoes `use_voltage`, `area_ratio`,
 `target_fraction` and `target_life`. The `temperature_factor` object gives
-the caller's `value`, `source = "user"` and `treated_exact = true`. The 95%
-intervals cover fit uncertainty with that factor held fixed. All lives,
+the caller's `value`, `source = "user"` and `treated_exact`, which is `false`
+only when `[projection.uncertainty]` gives the factor a positive `sigma` or at
+least one alternative. `interval_95` covers fit uncertainty with the factor
+held fixed, declared or not. All lives,
 including interval bounds, use the unit of `times`. All voltages are in V.
 
 - `laws` preserves the order of `stats::projection::project`. The `law` IDs
@@ -953,6 +985,28 @@ including interval bounds, use the unit of `times`. All voltages are in V.
   the area-scaled `fraction_at_test_area`, `lowest_observed_fraction`
   (the smallest failure plotting position across levels) and their ratio
   `fraction_over_lowest`.
+
+With `[projection.uncertainty]` the block gains `independence`, and each row
+of `laws` gains the following, equal to `project_with_uncertainty`. Without it
+none of these fields is present.
+
+- `parameter_interval`: 95 % interval from the declared `sigma`s alone.
+  Omitted when no `sigma` is positive.
+- `combined_interval`: sampling and parameters. It is `interval_95` when no
+  `sigma` is positive.
+- `inputs`: one sensitivity row of `ln life` per input, with the fields of
+  `low_tail.uncertainty.inputs`. `dominant_input` names the input with the
+  largest parameter variance (omitted when there is none), `treated_exact`
+  lists the inputs with no positive `sigma` and no alternative, and
+  `first_order_adequate` is `false` when a curvature ratio exceeds 0.2.
+- `alternatives`: for each input with alternatives, `{input, low, high}`, the
+  ends being `{life, value, source}`. A range is not in the intervals. The
+  list is empty when none are declared.
+
+The report uses the library's input names, `temperature factor` and
+`fraction`, not the TOML keys `temperature_factor` and `target_fraction`.
+`life`, `max_voltage` and `statement` (the spread across rate laws, which is
+not parameter uncertainty) do not change with a declaration.
 
 If any projected number is non-finite, including an interval bound, the
 run fails before writing the report.

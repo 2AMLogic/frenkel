@@ -7,6 +7,8 @@ use frenkel::comparison::Law;
 use frenkel::stats::projection::{
     project, MaxVoltage, NoLimit, Observations, Statement, Target, UseCondition,
 };
+use frenkel::stats::projection_uncertainty::{project_with_uncertainty, Declared};
+use frenkel::stats::uncertainty::{Alternative, Scale, INDEPENDENCE};
 use serde_json::{json, Value};
 
 const EXAMPLE: &str = include_str!("../../../examples/projection.toml");
@@ -57,7 +59,13 @@ fn check_projection(text: &str, p: &Value) {
     let factor = &p["temperature_factor"];
     bits(&factor["value"], use_condition.temperature_factor);
     assert_eq!(factor["source"], "user");
-    assert_eq!(factor["treated_exact"], true);
+    let declared = t
+        .get("uncertainty")
+        .and_then(|u| u.get("temperature_factor"));
+    let exact = declared.is_none_or(|d| {
+        d.get("alternatives").is_none() && d.get("sigma").is_none_or(|s| s.as_float() == Some(0.0))
+    });
+    assert_eq!(factor["treated_exact"], exact);
     let laws = p["laws"].as_array().unwrap();
     assert_eq!(laws.len(), Law::ALL.len());
     for (row, l) in laws.iter().zip(expected.laws) {
@@ -309,4 +317,215 @@ fn uncertainty_is_refused_even_with_an_analytic_low_tail() {
     refused(&combined, "uncertainty");
     combined.remove("uncertainty");
     projection(&combined);
+}
+
+/// The library declaration of the `[projection.uncertainty]` of `input`,
+/// compared field by field with the report `p`.
+fn check_uncertainty(input: &toml::Table, p: &Value) {
+    let t = &input["projection"];
+    let number = |key: &str| t[key].as_float().unwrap();
+    let data = Observations {
+        times: &t["times"].clone().try_into::<Vec<f64>>().unwrap(),
+        censored: &t["censored"].clone().try_into::<Vec<bool>>().unwrap(),
+        voltage: &t["voltage"].clone().try_into::<Vec<f64>>().unwrap(),
+    };
+    let declared = |key: &str| {
+        let d = t["uncertainty"].get(key);
+        let sigma = d.and_then(|d| d.get("sigma")).and_then(|v| v.as_float());
+        let alternatives: Vec<Alternative> = d
+            .and_then(|d| d.get("alternatives"))
+            .and_then(|a| a.as_array())
+            .into_iter()
+            .flatten()
+            .map(|a| Alternative {
+                value: a["value"].as_float().unwrap(),
+                citation: a["source"].as_str().unwrap().to_owned().leak(),
+            })
+            .collect();
+        (sigma, alternatives)
+    };
+    let (tau_sigma, tau) = declared("temperature_factor");
+    let (fraction_sigma, fraction) = declared("target_fraction");
+    let expected = project_with_uncertainty(
+        &data,
+        &UseCondition {
+            voltage: number("use_voltage"),
+            area_ratio: number("area_ratio"),
+            temperature_factor: number("temperature_factor"),
+        },
+        &Target {
+            fraction: number("target_fraction"),
+            life: number("target_life"),
+        },
+        &Declared {
+            temperature_factor_sigma: tau_sigma,
+            temperature_factor_alternatives: &tau,
+            fraction_sigma,
+            fraction_alternatives: &fraction,
+        },
+    )
+    .unwrap();
+    assert_eq!(p["independence"], INDEPENDENCE);
+    let rows = p["laws"].as_array().unwrap();
+    assert_eq!(rows.len(), expected.laws.len());
+    for (row, l) in rows.iter().zip(&expected.laws) {
+        bits(&row["interval_95"]["lower"], l.fit_interval.lower);
+        bits(&row["interval_95"]["upper"], l.fit_interval.upper);
+        match l.parameter_interval {
+            Some(i) => {
+                bits(&row["parameter_interval"]["lower"], i.lower);
+                bits(&row["parameter_interval"]["upper"], i.upper);
+            }
+            None => assert!(row.get("parameter_interval").is_none()),
+        }
+        bits(
+            &row["combined_interval"]["lower"],
+            l.combined_interval.lower,
+        );
+        bits(
+            &row["combined_interval"]["upper"],
+            l.combined_interval.upper,
+        );
+        let u = &l.propagation;
+        assert_eq!(
+            row.get("dominant_input").and_then(Value::as_str),
+            u.dominant
+        );
+        assert_eq!(row["treated_exact"], json!(u.treated_exact()));
+        assert_eq!(row["first_order_adequate"], u.first_order_adequate());
+        let inputs = row["inputs"].as_array().unwrap();
+        assert_eq!(inputs.len(), u.inputs.len());
+        for (got, r) in inputs.iter().zip(&u.inputs) {
+            assert_eq!(got["name"], r.name);
+            assert_eq!(got["status"], r.status.label());
+            let scale = match r.scale {
+                Scale::Log => "log",
+                Scale::Linear => "linear",
+            };
+            assert_eq!(got["scale"], scale);
+            bits(&got["sensitivity"], r.sensitivity);
+            bits(&got["variance"], r.variance);
+            bits(&got["curvature_ratio"], r.curvature_ratio);
+        }
+        let ranges = row["alternatives"].as_array().unwrap();
+        assert_eq!(ranges.len(), u.spreads.len());
+        for (got, s) in ranges.iter().zip(&u.spreads) {
+            assert_eq!(got["input"], s.input);
+            for (end, (life, a)) in [("low", s.low), ("high", s.high)] {
+                bits(&got[end]["life"], life);
+                bits(&got[end]["value"], a.value);
+                assert_eq!(got[end]["source"], a.citation);
+            }
+        }
+    }
+}
+
+/// The example with `declaration` as its `[projection.uncertainty]`.
+fn declaring(declaration: &str) -> toml::Table {
+    let mut input: toml::Table = toml::from_str(EXAMPLE).unwrap();
+    input["projection"].as_table_mut().unwrap().insert(
+        "uncertainty".into(),
+        toml::from_str::<toml::Table>(declaration).unwrap().into(),
+    );
+    input
+}
+
+const TAU_ALTERNATIVES: &str = "temperature_factor.alternatives = [\
+    { value = 0.8, source = \"key-a\" }, { value = 1.5, source = \"key-b\" }]\n";
+const FRACTION_ALTERNATIVES: &str =
+    "target_fraction.alternatives = [{ value = 0.01, source = \"key-c\" }]\n";
+
+#[test]
+fn declared_uncertainty_matches_the_library() {
+    for declaration in [
+        "temperature_factor.sigma = 0.2\ntarget_fraction.sigma = 0.01\n".to_owned(),
+        format!("temperature_factor.sigma = 0.2\n{TAU_ALTERNATIVES}{FRACTION_ALTERNATIVES}"),
+        format!("{TAU_ALTERNATIVES}{FRACTION_ALTERNATIVES}"),
+        "temperature_factor.sigma = 0.0\n".to_owned(),
+        "target_fraction.sigma = 0.02\n".to_owned(),
+    ] {
+        let input = declaring(&declaration);
+        check_uncertainty(&input, &projection(&input));
+    }
+}
+
+#[test]
+fn without_a_positive_sigma_the_combined_interval_is_the_fit_interval() {
+    let plain = projection(&toml::from_str(EXAMPLE).unwrap());
+    assert!(plain.get("independence").is_none());
+    assert!(plain["laws"][0].get("combined_interval").is_none());
+    for (declaration, exact) in [
+        (TAU_ALTERNATIVES, false),
+        ("temperature_factor.sigma = 0.0\n", true),
+    ] {
+        let p = projection(&declaring(declaration));
+        assert_eq!(p["temperature_factor"]["treated_exact"], exact);
+        for (row, before) in p["laws"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(plain["laws"].as_array().unwrap())
+        {
+            assert!(row.get("parameter_interval").is_none());
+            for end in ["lower", "upper"] {
+                let fit = before["interval_95"][end].as_f64().unwrap();
+                bits(&row["interval_95"][end], fit);
+                bits(&row["combined_interval"][end], fit);
+            }
+        }
+        assert_eq!(p["statement"], plain["statement"]);
+    }
+}
+
+#[test]
+fn invalid_declarations_name_the_key() {
+    refused(&declaring(""), "projection.uncertainty");
+    for name in ["temperature_factor", "target_fraction"] {
+        let key = format!("projection.uncertainty.{name}");
+        refused(&declaring(&format!("[{name}]\n")), &key);
+        for sigma in ["-0.1", "inf", "nan"] {
+            let text = format!("{name}.sigma = {sigma}\n");
+            refused(&declaring(&text), &format!("{key}.sigma"));
+        }
+        refused(
+            &declaring(&format!("{name}.alternatives = []\n")),
+            &format!("{key}.alternatives"),
+        );
+        for entry in [
+            "{ source = \"k\" }",
+            "{ value = 0.5 }",
+            "{ value = 0.5, source = \" \" }",
+            "{ value = 0.0, source = \"k\" }",
+            "{ value = -1.0, source = \"k\" }",
+            "{ value = inf, source = \"k\" }",
+            "{ value = nan, source = \"k\" }",
+        ] {
+            refused(
+                &declaring(&format!("{name}.alternatives = [{entry}]\n")),
+                &format!("{key}.alternatives[0]"),
+            );
+        }
+    }
+    refused(
+        &declaring("target_fraction.alternatives = [{ value = 1.0, source = \"k\" }]\n"),
+        "projection.uncertainty.target_fraction.alternatives[0].value",
+    );
+}
+
+#[test]
+fn a_declaration_that_overflows_or_leaves_the_domain_writes_no_report() {
+    for (declaration, message) in [
+        // An interval overflows; the variance itself overflows.
+        ("temperature_factor.sigma = 1e3\n", "parameter_interval"),
+        ("temperature_factor.sigma = 1e308\n", "parameter_interval"),
+        // The finite-difference step follows sigma out of (0, 1).
+        ("target_fraction.sigma = 1e300\n", "projection.uncertainty"),
+        ("target_fraction.sigma = 100.0\n", "projection.uncertainty"),
+        (
+            "temperature_factor.alternatives = [{ value = 1e308, source = \"k\" }]\n",
+            "projection.uncertainty",
+        ),
+    ] {
+        refused(&declaring(declaration), message);
+    }
 }

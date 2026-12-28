@@ -165,6 +165,34 @@ fn dict_input_gives_the_same_report_as_text() {
 }
 
 #[test]
+fn projection_uncertainty_reaches_the_binding_bit_for_bit() {
+    let text = example("projection.toml")
+        + "[projection.uncertainty.temperature_factor]\nsigma = 0.2\n\
+           [projection.uncertainty.target_fraction]\n\
+           alternatives = [{ value = 0.01, source = \"key\" }]\n";
+    let want = core::report_to_output(&run_text(&text).unwrap());
+    for n in DEFAULT_THREAD_COUNTS {
+        assert!(same(
+            &core::run(&text, Some(n)).unwrap().summary,
+            &want.summary
+        ));
+    }
+    let field = |v: &Value, key: &str| match v {
+        Value::Map(m) => m.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()),
+        _ => None,
+    };
+    let projection = field(&want.summary, "projection").unwrap();
+    let Some(Value::List(laws)) = field(&projection, "laws") else {
+        panic!("no laws");
+    };
+    for law in &laws {
+        for key in ["parameter_interval", "combined_interval", "alternatives"] {
+            assert!(field(law, key).is_some(), "{key}");
+        }
+    }
+}
+
+#[test]
 fn errors_map_to_cli_messages() {
     let text = example("weibull.toml");
     let e = core::run(&text, Some(0)).unwrap_err();
