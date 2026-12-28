@@ -395,6 +395,17 @@ fn max_voltage(
     let ln_target = target.life.ln();
     let excess =
         |v: f64| ln_life(fit, model_selection::covariate(law, v), ln_tau, ln_c) - ln_target;
+    solve_max_voltage(excess, v_range)
+}
+
+/// The maximum-voltage search shared with
+/// [`super::projection_profile::max_profile_voltage`]: `excess(v)` is
+/// `ln t_F(v) − ln t` at the voltage `v` (volts), monotone in `v`, and
+/// `v_range` the lowest and highest tested voltage.
+pub(super) fn solve_max_voltage(
+    mut excess: impl FnMut(f64) -> f64,
+    v_range: (f64, f64),
+) -> Result<MaxVoltage, ProjectionError> {
     // The covariate is monotone in V, so life is monotone; its direction is
     // that of the covariate times the slope.
     let (lo, hi) = (v_range.0 / BRACKET_FACTOR, v_range.1 * BRACKET_FACTOR);

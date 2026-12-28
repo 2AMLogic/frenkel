@@ -101,15 +101,34 @@
 //!   a profile with recovery is outside this projection.
 //! - A non-separable law (hydrogen release as a physical law) is projected by
 //!   its fitted separable form, as in [`super::projection`].
-//! - A maximum use voltage, which would need a rule for how a profile scales.
+//!
+//! # The maximum voltage scale
+//!
+//! [`max_profile_voltage`] solves for the highest voltages that meet a target
+//! life `t` at `F`. **The profile scales in voltage only**: every level becomes
+//! `s V_i`, `s > 0`, with its fraction `f_i` unchanged. A 0 V level stays an
+//! off state and a zero fraction stays dropped. The result is reported as the
+//! **peak active voltage** `v = s max_active(V_i)` in volts, so
+//! `s = v / max_active(V_i)`, and solves the point estimate
+//!
+//! ```text
+//! t = τ · η_eff(s) · c^(1/β),      1 / η_eff(s) = Σ_active f_i / η(s V_i)
+//! ```
+//!
+//! The bracket for `v`, the bisection tolerance and the typed outcomes
+//! ([`MaxVoltage`], [`crate::stats::projection::NoLimit`]) are those of the
+//! one-voltage solve of [`super::projection`]. The covariate of every law is
+//! monotone in the voltage and all levels move together, so `η_eff(s)` is
+//! monotone in `s`.
 
 use std::fmt::Write as _;
 
 use crate::comparison::Law;
 use crate::stats::model_selection::{self, StressFit};
 use crate::stats::projection::{
-    fit_all, information, lowest_observed_fraction, quadratic_form_inverse, statement,
-    validate_common, Observations, ProjectionError, Statement, CANDIDATE_DELTA_AIC, SPREAD_FACTOR,
+    fit_all, information, lowest_observed_fraction, quadratic_form_inverse, solve_max_voltage,
+    statement, validate_common, MaxVoltage, Observations, ProjectionError, Statement, Target,
+    CANDIDATE_DELTA_AIC, SPREAD_FACTOR,
 };
 use crate::stats::weibull::{scale_cdf_to_area, Interval};
 
@@ -264,6 +283,52 @@ pub(super) struct LevelLife {
     excess_share: f64,
 }
 
+/// The combined damage rate `ḡ = Σ_i f_i g_i = e^reference · total` of active
+/// levels, with `terms[i] = f_i g_i e^(-reference)`.
+struct CombinedRate {
+    reference: f64,
+    total: f64,
+    terms: Vec<f64>,
+}
+
+impl CombinedRate {
+    fn ln_eta_eff(&self) -> f64 {
+        -(self.reference + self.total.ln())
+    }
+}
+
+/// The combined rate of a fitted law over the active `levels` `(x_i, f_i)`.
+fn combined_rate(fit: &StressFit, levels: &[(f64, f64)]) -> CombinedRate {
+    // Scale rates relative to the fastest level, so equal rates give
+    // weights exactly equal to their time fractions. If even the largest
+    // weighted term would be subnormal, lower the reference just enough
+    // to keep that term in the normal range.
+    let mut rates: Vec<f64> = levels
+        .iter()
+        .map(|&(xi, _)| -(fit.intercept + fit.slope * xi))
+        .collect();
+    let max_log_rate = rates.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let max_log_term = rates
+        .iter()
+        .zip(levels)
+        .map(|(&rate, &(_, fraction))| rate + fraction.ln())
+        .fold(f64::NEG_INFINITY, f64::max);
+    let reference = max_log_rate.min(max_log_term - f64::MIN_POSITIVE.ln());
+    for (rate, &(_, fraction)) in rates.iter_mut().zip(levels) {
+        *rate = fraction * (*rate - reference).exp();
+    }
+    CombinedRate {
+        reference,
+        total: rates.iter().sum(),
+        terms: rates,
+    }
+}
+
+/// `ln t_F` from the log effective scale.
+fn ln_life_at_scale(fit: &StressFit, ln_eta_eff: f64, ln_tau: f64, ln_c: f64) -> f64 {
+    ln_tau + ln_eta_eff + ln_c / fit.beta
+}
+
 /// The projected life of a fitted law under the active `levels` `(x_i, f_i)`
 /// (covariate, positive fraction), with its scale, period bound and 95 % interval
 /// by the delta method of the module documentation. The one-voltage projection of
@@ -289,28 +354,12 @@ pub(super) fn life_under_levels(
     let x_ref = x.iter().sum::<f64>() / x.len() as f64;
     let info = information(fit, &x, x_ref, data.times, data.censored);
 
-    // Scale rates relative to the fastest level, so equal rates give
-    // weights exactly equal to their time fractions. If even the largest
-    // weighted term would be subnormal, lower the reference just enough
-    // to keep that term in the normal range.
-    let mut rates: Vec<f64> = levels
-        .iter()
-        .map(|&(xi, _)| -(fit.intercept + fit.slope * xi))
-        .collect();
-    let max_log_rate = rates.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let max_log_term = rates
-        .iter()
-        .zip(levels)
-        .map(|(&rate, &(_, fraction))| rate + fraction.ln())
-        .fold(f64::NEG_INFINITY, f64::max);
-    let reference = max_log_rate.min(max_log_term - f64::MIN_POSITIVE.ln());
-    for (rate, &(_, fraction)) in rates.iter_mut().zip(levels) {
-        *rate = fraction * (*rate - reference).exp();
-    }
-    let total: f64 = rates.iter().sum();
+    let rate = combined_rate(fit, levels);
+    let ln_eta_eff = rate.ln_eta_eff();
+    let CombinedRate { total, terms, .. } = rate;
     let mut mean_offset = 0.0;
     let mut excess_share = 0.0;
-    for (&(xi, fraction), rate) in levels.iter().zip(rates) {
+    for (&(xi, fraction), rate) in levels.iter().zip(terms) {
         let share = rate / total;
         if share > 0.0 {
             mean_offset += share * (xi - x_ref);
@@ -320,8 +369,7 @@ pub(super) fn life_under_levels(
 
     let g = [-ln_c / fit.beta, 1.0, mean_offset];
     let var = quadratic_form_inverse(&info, &g).ok_or(ProjectionError::Singular)?;
-    let ln_eta_eff = -(reference + total.ln());
-    let ln_life = ln_tau + ln_eta_eff + ln_c / fit.beta;
+    let ln_life = ln_life_at_scale(fit, ln_eta_eff, ln_tau, ln_c);
     let half = Z_95 * var.sqrt();
     Ok(LevelLife {
         ln_life,
@@ -438,6 +486,127 @@ pub fn project_profile(
     })
 }
 
+/// The maximum voltage of one law under a scaled profile.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ProfileLawMaxVoltage {
+    /// The law.
+    pub law: Law,
+    /// Its fit (power law and hydrogen release share one).
+    pub fit: StressFit,
+    /// AIC minus the best AIC over the four laws.
+    pub delta_aic: f64,
+    /// Whether the law is within [`CANDIDATE_DELTA_AIC`] of the best.
+    pub candidate: bool,
+    /// [`MaxVoltage::Limit`] holds the **peak active voltage** `s max_active(V_i)`
+    /// in volts of the largest scale `s` whose projected life at `F` is at
+    /// least the target life.
+    pub max_voltage: MaxVoltage,
+}
+
+/// For each of the four laws, in [`Law::ALL`] order, the largest voltage scale
+/// of `profile` that meets `target` under the period-average point estimate
+/// (module documentation), reported as the peak active voltage in volts.
+/// Every law has a result, so that all can be compared with
+/// [`super::projection::project`]; `candidate` marks those the data do not
+/// reject. No single number is chosen across laws. The bracket is in peak
+/// volts, from the lowest tested voltage over
+/// [`super::projection::BRACKET_FACTOR`] to the highest times it.
+///
+/// The absolute voltages of `profile` fix only the ratios between levels. Its
+/// `period` is validated and otherwise unused: the solve does not report or
+/// apply the period-average error bound. Call [`project_profile`] at the scaled
+/// levels for that bound.
+///
+/// # Errors
+///
+/// [`ProjectionError`]: the profile and fraction errors of
+/// [`project_profile`], a target life not positive and finite, a law that
+/// cannot be fitted, or (as [`ProjectionError::Singular`]) fewer than two
+/// stress levels.
+pub fn max_profile_voltage(
+    data: &Observations<'_>,
+    profile: &UseProfile<'_>,
+    target: &Target,
+) -> Result<Vec<ProfileLawMaxVoltage>, ProjectionError> {
+    validate_common(data)?;
+    validate(profile)?;
+    if !(target.life.is_finite() && target.life > 0.0) {
+        return Err(ProjectionError::InvalidInput("target life not positive"));
+    }
+    let ln_c = super::projection::ln_c(target.fraction, profile.area_ratio)?;
+    let ln_tau = profile.temperature_factor.ln();
+    let fits = fit_all(data)?;
+    let best = fits
+        .iter()
+        .map(|(_, f)| f.aic())
+        .fold(f64::INFINITY, f64::min);
+    let v_min = data.voltage.iter().copied().fold(f64::INFINITY, f64::min);
+    let v_max = data.voltage.iter().copied().fold(0.0, f64::max);
+
+    // Each active level as its ratio to the peak: the peak is at ratio 1
+    // exactly, so one level is solved at the trial voltage itself.
+    let active = || profile.levels.iter().filter(|l| is_active(l));
+    let peak = active().map(|l| l.voltage).fold(0.0, f64::max);
+    let ratios: Vec<Level> = active()
+        .map(|l| Level {
+            voltage: l.voltage / peak,
+            fraction: l.fraction,
+        })
+        .collect();
+
+    fits.into_iter()
+        .map(|(law, fit)| {
+            if fit.levels < 2 {
+                return Err(ProjectionError::Singular);
+            }
+            let delta_aic = fit.aic() - best;
+            Ok(ProfileLawMaxVoltage {
+                law,
+                fit,
+                delta_aic,
+                candidate: delta_aic <= CANDIDATE_DELTA_AIC,
+                max_voltage: max_peak_voltage(
+                    law,
+                    &fit,
+                    &ratios,
+                    (ln_tau, ln_c),
+                    target.life,
+                    (v_min, v_max),
+                )?,
+            })
+        })
+        .collect()
+}
+
+/// The largest peak voltage of one fitted law that meets the target `life`.
+/// `ratios` are the active levels with each voltage as its ratio to the peak,
+/// `ln_factors` is `(ln τ, ln c)` and `v_range` the tested voltage range.
+fn max_peak_voltage(
+    law: Law,
+    fit: &StressFit,
+    ratios: &[Level],
+    (ln_tau, ln_c): (f64, f64),
+    life: f64,
+    v_range: (f64, f64),
+) -> Result<MaxVoltage, ProjectionError> {
+    let excess = |v: f64| {
+        let levels: Vec<(f64, f64)> = ratios
+            .iter()
+            .map(|l| (model_selection::covariate(law, v * l.voltage), l.fraction))
+            .collect();
+        let ln_eta_eff = combined_rate(fit, &levels).ln_eta_eff();
+        let ln_life = ln_life_at_scale(fit, ln_eta_eff, ln_tau, ln_c);
+        // Equality is judged on the life as `project_profile` reports it:
+        // `ln(exp(x))` need not return `x` to the last bit.
+        if ln_life.exp() == life {
+            0.0
+        } else {
+            ln_life - life.ln()
+        }
+    };
+    solve_max_voltage(excess, v_range)
+}
+
 /// The plain-text report of a profile projection: the profile, the statement
 /// under the spread rule, the per-law table with the effective scale and the
 /// period-average bound, and the extrapolation statement, which is always
@@ -525,4 +694,50 @@ pub fn render_profile_projection(
         e.lowest_observed_fraction,
     );
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::stats::projection::NoLimit;
+
+    /// A flat and an increasing fit have no maximum. Set here by hand: a fit
+    /// to flat data has a slope that is zero only to the fit's tolerance.
+    #[test]
+    fn a_flat_or_increasing_fit_has_no_maximum() {
+        let ratios = [
+            Level {
+                voltage: 1.0,
+                fraction: 0.3,
+            },
+            Level {
+                voltage: 0.5,
+                fraction: 0.7,
+            },
+        ];
+        for law in Law::ALL {
+            // ln V and V rise with the voltage, t_ox / V falls.
+            let rising =
+                model_selection::covariate(law, 3.0) - model_selection::covariate(law, 2.0);
+            for slope in [0.0, rising.signum()] {
+                let fit = StressFit {
+                    beta: 2.0,
+                    intercept: 1.0,
+                    slope,
+                    log_likelihood: 0.0,
+                    n: 30,
+                    levels: 3,
+                    failures: 30,
+                };
+                for life in [1.0e-300, 1.0, 1.0e300] {
+                    let got = max_peak_voltage(law, &fit, &ratios, (0.0, 0.0), life, (2.0, 3.0));
+                    assert_eq!(
+                        got,
+                        Ok(MaxVoltage::NoLimit(NoLimit::NotDecreasing)),
+                        "{law:?}, slope {slope}"
+                    );
+                }
+            }
+        }
+    }
 }
