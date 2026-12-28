@@ -14,7 +14,7 @@ use serde::Deserialize;
 use crate::error::CliError;
 
 use super::{
-    CircuitSection, GapGeometryKind, GapSection, GradingInput, GradingKeys, Input,
+    CircuitSection, DoseSource, GapGeometryKind, GapSection, GradingInput, GradingKeys, Input,
     IntegratorSection, IntegratorTable, LawName, LowTailMethod, LowTailSection, MechanismInput,
     Number, PopulationSection, ProjectionSection, Quantity, RateLawSection, SegmentInput,
     StackGeometry, StackMcSection, StackSection, StressMode, StressSection, UncertaintySection,
@@ -771,7 +771,24 @@ impl Input {
                         .into(),
                 ));
             }
-            r.to_library()?;
+            // The export is read at run time, where the lattice and the
+            // input's directory are known; check the other keys here.
+            match r.dose_source()? {
+                DoseSource::List(dose_gy) => {
+                    r.to_library(dose_gy)?;
+                }
+                DoseSource::Export { .. } => {
+                    r.to_library(&[])?;
+                    let mode = self.stress.as_ref().map(|s| parse_mode(s.mode.as_deref()));
+                    if matches!(mode, Some(Ok(StressMode::ClosedLoop))) {
+                        return Err(CliError::Invalid(
+                            "[radiation] damage_export does not go with \
+                             stress.mode = \"closed_loop\", which starts without defects"
+                                .into(),
+                        ));
+                    }
+                }
+            }
         }
         if let Some(i) = &self.integrator {
             if i.samples == 0 {

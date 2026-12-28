@@ -7,6 +7,17 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- A damage export as the dose input of a breakdown run (#865, M4).
+  `frenkel::radiation::film_layer_doses` maps a `# damage export v2` map onto
+  the layers of a lattice, given the `x` of the film top: energy and mass are
+  split by depth overlap and summed over all lateral cells. On the command
+  line, `[radiation]` takes `damage_export` with `film_top_m` in place of
+  `dose_gy`, and `summary.json` gains a `damage_export` block with the file's
+  SHA-256, producer metadata and the layer doses. A relative path is resolved
+  against the input file's directory by `frenkel-cli run`; a sweep and input
+  given as text need an absolute one. `RadiationSection::dose_gy` is now an
+  `Option`, and `RadiationSection::to_library` takes the doses.
+
 - Lifetime projection under a duty-cycled use voltage (#858, M11).
   `frenkel::stats::projection_profile` projects the four fitted laws to a
   periodic profile of voltage levels (`Level`, `UseProfile`) under additive

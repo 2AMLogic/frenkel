@@ -201,6 +201,31 @@ cells; a per-cell temperature or field map is refused with this section.
 The density is reported in `summary.json` as `initial_defects.density`, source
 `user`.
 
+`[radiation]` is optional, goes with `[integrator]` (not `[stack_mc]`) and not
+with `[initial_defects]` or `[population]`. It turns an absorbed dose per
+layer into the starting defect population (`frenkel::radiation`):
+
+| Key | Type / unit | Meaning |
+|---|---|---|
+| `[radiation].yield_per_gy` | number, m^-3 Gy^-1 | Required; there is no built-in yield. |
+| `[radiation].anneal_fraction` | number in [0, 1] | Fraction removed; default 0. |
+| `[radiation].kind` | `neutral_trap` (default), `trapped_charge` | As for `[initial_defects]`. |
+| `[radiation].dose_gy` | array of numbers, Gy, one per layer | Layer 0 at the top electrode. |
+| `[radiation].damage_export` | path | A `# damage export v2` file, in place of `dose_gy`. |
+| `[radiation].film_top_m` | number, m | With `damage_export`: absolute `x` of the film top in the export's frame. |
+
+Give exactly one of `dose_gy` and the pair `damage_export`, `film_top_m`. The
+export's increasing `x` is increasing `z` from layer 0; the mapping is
+`frenkel::radiation::film_layer_doses`. Lateral variation is averaged out, and
+splitting a voxel between layers assumes uniform density and energy deposition
+within it. A relative path is resolved against the directory of the input
+file. A sweep run and input given as text (the Python binding) have no such
+directory, because the resolved text alone must reproduce a run: they need an
+absolute path. `damage_export` is refused with
+`stress.mode = "closed_loop"`. `summary.json` records the path, the file's
+SHA-256, its producer, engine, version, seed and input hash, the film top and
+the layer doses in a `damage_export` block.
+
 The keys of each law are the parameter names the library law reports
 (`GenerationRate::parameters`), so a key in the input and a name in
 `parameters` agree:

@@ -1,7 +1,7 @@
 //! Runs the sections of a parsed [`Input`] on the library.
 
 use std::borrow::Cow;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use frenkel::integrator::{self, Path as IntegrationPath, Problem, Stress};
 use frenkel::kinetics::hydrogen_release::HydrogenRelease;
@@ -14,6 +14,7 @@ use frenkel::lattice::Lattice;
 use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation::{self, splitting};
 use frenkel::population::{self, FailureFractions, Population, SampleDraw};
+use frenkel::radiation::{film_layer_doses, read_damage_export};
 use frenkel::stats::low_tail::{self, IntervalBasis};
 use frenkel::stats::low_tail_uncertainty::{self as lt_unc, Declarations};
 use frenkel::stats::streaming_quantile::StreamingQuantile;
@@ -24,18 +25,19 @@ use frenkel::stress::schedule::{
 };
 use frenkel::stress::{ConstantVoltage, PulsedStress, VoltageRamp};
 use frenkel::validation::SWEEP_A0;
+use sha2::{Digest, Sha256};
 
 use crate::error::CliError;
 use crate::input::{
-    Input, IntegratorSection, IntegratorTable, LatticeSection, LawName, LowTailMethod, Number,
-    Quantity, RateLawSection, SegmentInput, StressMode, StressSection,
+    DoseSource, Input, IntegratorSection, IntegratorTable, LatticeSection, LawName, LowTailMethod,
+    Number, Quantity, RateLawSection, SegmentInput, StressMode, StressSection,
 };
 use crate::output::{
-    AlternativeBound, AlternativesSummary, Bounds, Column, IntegratorSummary, LowTailSummary,
-    Origin, PercolationSummary, PopulationSummary, Report, ReportedParameter, SampleTable,
-    ScheduleSummary, SegmentFailureSummary, Summary, TBdQuantilesSummary, TimeQuantile,
-    UncertainInputSummary, UncertaintySummary, WarningSummary, WeibullSummary,
-    T_BD_QUANTILE_LEVELS,
+    AlternativeBound, AlternativesSummary, Bounds, Column, DamageExportSummary, IntegratorSummary,
+    LowTailSummary, Origin, PercolationSummary, PopulationSummary, Report, ReportedParameter,
+    SampleTable, ScheduleSummary, SegmentFailureSummary, Summary, TBdQuantilesSummary,
+    TimeQuantile, UncertainInputSummary, UncertaintySummary, WarningSummary, WeibullSummary,
+    DAMAGE_EXPORT_ASSUMPTIONS, T_BD_QUANTILE_LEVELS,
 };
 
 mod circuit;
@@ -390,6 +392,63 @@ fn t_bd_quantiles_of(sketch: &StreamingQuantile) -> TBdQuantilesSummary {
     }
 }
 
+/// What [`run_integrator`] returns: a [`SampleOutput`] and the record of the
+/// damage export, when the doses came from one.
+type IntegratorOutput = (
+    IntegratorSummary,
+    Vec<ReportedParameter>,
+    Vec<(Cow<'static, str>, Column)>,
+    Option<PopulationOutput>,
+    Option<DamageExportSummary>,
+);
+
+/// Reads the damage export of `[radiation]` and maps it onto the layers of
+/// `lattice`: the doses (Gy, layer 0 first) and their record for the summary.
+fn load_damage_export(
+    path: &str,
+    film_top_m: f64,
+    base_dir: Option<&Path>,
+    lattice: &Lattice,
+) -> Result<(Vec<f64>, DamageExportSummary), CliError> {
+    let resolved = match base_dir {
+        Some(dir) => dir.join(path),
+        None if Path::new(path).is_absolute() => PathBuf::from(path),
+        None => {
+            return Err(CliError::Invalid(format!(
+                "[radiation] damage_export `{path}` is relative and this input has no file \
+                 directory to resolve it against (a sweep or an input given as text): \
+                 give an absolute path"
+            )))
+        }
+    };
+    let name = resolved.display();
+    let bytes =
+        std::fs::read(&resolved).map_err(|e| CliError::Io(format!("damage export {name}: {e}")))?;
+    let refuse = |e: &dyn std::fmt::Display| {
+        CliError::Invalid(format!("[radiation] damage export {name}: {e}"))
+    };
+    let text = std::str::from_utf8(&bytes).map_err(|e| refuse(&e))?;
+    let (dose, provenance) = read_damage_export(text).map_err(|e| refuse(&e))?;
+    let layers = film_layer_doses(&dose, film_top_m, lattice).map_err(|e| refuse(&e))?;
+    let dose_gy: Vec<f64> = layers.iter().map(|l| l.dose_gy).collect();
+    let summary = DamageExportSummary {
+        path: path.to_owned(),
+        sha256: Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect(),
+        producer: provenance.producer,
+        engine: provenance.engine,
+        lindhard_version: provenance.lindhard_version,
+        seed: provenance.seed,
+        input_sha256: provenance.input_sha256,
+        film_top_m,
+        dose_gy: dose_gy.clone(),
+        assumptions: DAMAGE_EXPORT_ASSUMPTIONS.to_owned(),
+    };
+    Ok((dose_gy, summary))
+}
+
 /// Runs `[integrator]`.
 fn run_integrator(
     lattice: Lattice,
@@ -398,7 +457,7 @@ fn run_integrator(
     s: &StressSection,
     i: &IntegratorSection,
     input: &Input,
-) -> Result<SampleOutput<IntegratorSummary>, CliError> {
+) -> Result<IntegratorOutput, CliError> {
     let initial = input.initial_defects.as_ref();
     let radiation = input.radiation.as_ref();
     let t_ox = lattice.thickness().value();
@@ -407,9 +466,18 @@ fn run_integrator(
     reported.extend(stress_reported);
     let mut problem = Problem::new(lattice, rule.to_library(), law.as_ref(), stress.as_ref())
         .map_err(|e| CliError::Run(format!("[integrator]: {e}")))?;
+    let mut export_summary = None;
     let initial_defects = match (initial, radiation) {
         (Some(d), _) => Some(d.to_library()?),
-        (None, Some(r)) => Some(r.to_library()?),
+        (None, Some(r)) => Some(match r.dose_source()? {
+            DoseSource::List(dose_gy) => r.to_library(dose_gy)?,
+            DoseSource::Export { path, film_top_m } => {
+                let (dose_gy, summary) =
+                    load_damage_export(path, film_top_m, input.base_dir.as_deref(), &lattice)?;
+                export_summary = Some(summary);
+                r.to_library(&dose_gy)?
+            }
+        }),
         (None, None) => None,
     };
     if let Some(d) = &initial_defects {
@@ -573,7 +641,7 @@ fn run_integrator(
         schedule: schedule_summary,
         t_bd_quantiles,
     };
-    Ok((summary, reported, columns, population))
+    Ok((summary, reported, columns, population, export_summary))
 }
 
 /// The route-independent part of a [`LowTailSummary`]; the caller fills the
@@ -793,6 +861,7 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
     let mut columns: Vec<(Cow<'static, str>, Column)> = Vec::new();
     let mut n_bd: Vec<f64> = Vec::new();
     let mut integrator_summary = None;
+    let mut damage_export_summary = None;
     let mut stack_summary = None;
     let mut stack_mc_summary = None;
     let mut gap_summary = None;
@@ -831,7 +900,9 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
             closed_loop_summary = Some(summary);
             columns = cols;
         } else {
-            let (summary, reported, cols, pop) = run_integrator(lattice, rule, r, s, i, input)?;
+            let (summary, reported, cols, pop, export) =
+                run_integrator(lattice, rule, r, s, i, input)?;
+            damage_export_summary = export;
             parameters.extend(reported);
             integrator_summary = Some(summary);
             columns = cols;
@@ -1017,6 +1088,7 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
             population,
             circuit: circuit_summary,
             closed_loop: closed_loop_summary,
+            damage_export: damage_export_summary,
         },
         samples: SampleTable { columns },
         grown,
@@ -1041,6 +1113,25 @@ pub fn run_text(text: &str) -> Result<Report, CliError> {
 /// cannot be built or `threads == Some(0)`.
 pub fn run_text_threads(text: &str, threads: Option<usize>) -> Result<Report, CliError> {
     crate::threads::run_on(threads, || run_text(text))
+}
+
+/// Like [`run_text_threads`] for the text of a file in `base_dir`, against
+/// which a relative `radiation.damage_export` is resolved. [`run_text`] and
+/// [`run_text_threads`] have no directory and refuse a relative one.
+///
+/// # Errors
+///
+/// As [`run_text_threads`].
+pub fn run_text_in(
+    text: &str,
+    base_dir: &Path,
+    threads: Option<usize>,
+) -> Result<Report, CliError> {
+    crate::threads::run_on(threads, || {
+        let mut input = Input::parse(text)?;
+        input.base_dir = Some(base_dir.to_owned());
+        execute(&input)
+    })
 }
 
 /// Writes the summary, samples and optional grown cells into `dir`. A run

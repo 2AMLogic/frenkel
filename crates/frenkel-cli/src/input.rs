@@ -792,15 +792,21 @@ impl InitialDefectsSection {
 }
 
 /// `[radiation]`: an absorbed dose per layer turned into the starting defect
-/// population of `[integrator]` (`frenkel::radiation`). There is no built-in
-/// yield: `yield_per_gy` is required and is reported as a user value.
+/// population of `[integrator]` (`frenkel::radiation`). The doses come from
+/// exactly one of `dose_gy` and `damage_export` with `film_top_m`. There is no
+/// built-in yield: `yield_per_gy` is required and is reported as a user value.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RadiationSection {
     /// `neutral_trap` (default) or `trapped_charge`.
     pub kind: Option<String>,
     /// Absorbed dose per lattice layer, Gy, layer 0 at the top electrode.
-    pub dose_gy: Vec<f64>,
+    pub dose_gy: Option<Vec<f64>>,
+    /// Path of a `# damage export v2` file, relative to the input file's
+    /// directory.
+    pub damage_export: Option<String>,
+    /// Absolute `x` coordinate of the film top in the export's frame, m.
+    pub film_top_m: Option<f64>,
     /// Generated traps per cubic metre per gray, m^-3 Gy^-1.
     pub yield_per_gy: Number,
     /// Fraction of the generated population removed by an anneal, in [0, 1].
@@ -808,14 +814,53 @@ pub struct RadiationSection {
     pub anneal_fraction: Option<f64>,
 }
 
+/// Where the doses of `[radiation]` come from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DoseSource<'a> {
+    /// `dose_gy`.
+    List(&'a [f64]),
+    /// `damage_export` with `film_top_m`.
+    Export {
+        /// The path as written.
+        path: &'a str,
+        /// The film top, m.
+        film_top_m: f64,
+    },
+}
+
 impl RadiationSection {
-    /// The library input, or the reason the section is not one.
+    /// The one dose source the section gives.
+    ///
+    /// # Errors
+    ///
+    /// [`CliError::Invalid`] for both sources, neither, an export without its
+    /// film top (or the reverse), or a film top that is not finite.
+    pub fn dose_source(&self) -> Result<DoseSource<'_>, CliError> {
+        let refuse = |reason: &str| Err(CliError::Invalid(format!("[radiation] {reason}")));
+        match (&self.dose_gy, &self.damage_export, self.film_top_m) {
+            (Some(d), None, None) => Ok(DoseSource::List(d)),
+            (None, Some(path), Some(film_top_m)) if film_top_m.is_finite() => {
+                Ok(DoseSource::Export { path, film_top_m })
+            }
+            (None, Some(_), Some(_)) => refuse("film_top_m must be finite"),
+            (None, Some(_), None) => refuse("damage_export needs film_top_m"),
+            (None, None, Some(_)) => refuse("film_top_m needs damage_export"),
+            (None, None, None) => refuse("needs dose_gy, or damage_export with film_top_m"),
+            (Some(_), _, _) => refuse("takes dose_gy, or damage_export with film_top_m, not both"),
+        }
+    }
+
+    /// The library input for the per-layer doses `dose_gy`, or the reason the
+    /// section is not one.
     ///
     /// # Errors
     ///
     /// [`CliError::Invalid`] for an unknown `kind` or a refused dose, yield or
     /// anneal fraction.
-    pub fn to_library(&self) -> Result<frenkel::initial_defects::InitialDefects, CliError> {
+    pub fn to_library(
+        &self,
+        dose_gy: &[f64],
+    ) -> Result<frenkel::initial_defects::InitialDefects, CliError> {
         use frenkel::initial_defects::DefectKind;
         use frenkel::radiation::{initial_defects, LayerDose, Yield, YIELD_UNIT};
         let kind = match self.kind.as_deref() {
@@ -835,8 +880,7 @@ impl RadiationSection {
             self.yield_per_gy.uncertainty,
         ))
         .map_err(|e| CliError::Invalid(format!("radiation.yield_per_gy: {e}")))?;
-        let layers: Vec<LayerDose> = self
-            .dose_gy
+        let layers: Vec<LayerDose> = dose_gy
             .iter()
             .map(|&dose_gy| LayerDose {
                 dose_gy,
@@ -1338,6 +1382,11 @@ pub struct Input {
     pub initial_defects: Option<InitialDefectsSection>,
     /// `[radiation]`, with `[integrator]`; not together with `[initial_defects]`.
     pub radiation: Option<RadiationSection>,
+    /// The directory of the input file, against which a relative
+    /// `radiation.damage_export` is resolved. Not part of the input text: the
+    /// caller that read the file sets it (`crate::run::run_text_in`).
+    #[serde(skip)]
+    pub base_dir: Option<std::path::PathBuf>,
     /// `[stack]`.
     pub stack: Option<StackSection>,
     /// `[stack_mc]`.
