@@ -5,9 +5,11 @@ use std::path::Path;
 
 use frenkel::integrator::{self, Path as IntegrationPath, Problem, Stress};
 use frenkel::kinetics::hydrogen_release::HydrogenRelease;
+use frenkel::kinetics::impact_damage::ImpactDamage;
 use frenkel::kinetics::injection_energy::InjectionEnergy;
 use frenkel::kinetics::one_over_e::OneOverE;
 use frenkel::kinetics::power_law::PowerLaw;
+use frenkel::kinetics::sqrt_e::SqrtE;
 use frenkel::kinetics::thermochemical_e::ThermochemicalE;
 use frenkel::kinetics::{GenerationRate, InvalidParameter, OutOfRange};
 use frenkel::lattice::Lattice;
@@ -27,8 +29,8 @@ use frenkel::validation::SWEEP_A0;
 
 use crate::error::CliError;
 use crate::input::{
-    Input, IntegratorSection, IntegratorTable, LatticeSection, LawName, LowTailMethod, Number,
-    Quantity, RateLawSection, SegmentInput, StressMode, StressSection,
+    parse_ion_flux, Input, IntegratorSection, IntegratorTable, LatticeSection, LawName,
+    LowTailMethod, Number, Quantity, RateLawSection, SegmentInput, StressMode, StressSection,
 };
 use crate::output::{
     AlternativeBound, AlternativesSummary, Bounds, Column, IntegratorSummary, LowTailSummary,
@@ -161,6 +163,25 @@ fn build_law_in(
         }
         LawName::HydrogenRelease => Box::new(HydrogenRelease::new()),
         LawName::InjectionEnergy => Box::new(InjectionEnergy::new()),
+        LawName::SqrtE => {
+            let mut p = Vec::with_capacity(5);
+            for (key, _) in law.keys() {
+                p.push(user(key)?.expect(required));
+            }
+            let flux = parse_ion_flux(section, r.ion_flux.as_deref())?;
+            Box::new(
+                SqrtE::new(p[0], p[1], p[2], p[3], p[4])
+                    .map_err(refused)?
+                    .with_ion_flux(flux),
+            )
+        }
+        LawName::ImpactDamage => {
+            let mut p = Vec::with_capacity(4);
+            for (key, _) in law.keys() {
+                p.push(user(key)?.expect(required));
+            }
+            Box::new(ImpactDamage::new(p[0], p[1], p[2], p[3]).map_err(refused)?)
+        }
     };
     for p in boxed.parameters() {
         if r.get(p.name).is_none() {

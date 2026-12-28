@@ -14,7 +14,7 @@
 schema_version = 1
 
 [rate_law]
-law = "one_over_e"     # thermochemical_e or one_over_e: a gap is driven by a field alone
+law = "one_over_e"     # or thermochemical_e, sqrt_e, impact_damage: field-driven laws
 lambda_ref = 1.0e-3    # 1/s, rate per vacant cell at E_ref
 E_ref = 5.0e8          # V/m
 G = 3.0e9              # V/m, field constant of the 1/E law
