@@ -500,6 +500,7 @@ impl StressMode {
                 ("v_on", true),
                 ("v_off", true),
                 ("horizon", true),
+                ("frequency_term", false),
             ],
             Self::ClosedLoop => &[
                 ("on", true),
@@ -545,6 +546,58 @@ pub struct SegmentInput {
     pub segments: Option<Vec<SegmentInput>>,
 }
 
+/// `[stress.frequency_term]`: the frequency term of pulsed stress,
+/// `frenkel::stress::FrequencyTerm` (McPherson 2023). Its presence turns the
+/// term on; each key defaults to the published value
+/// (`FrequencyTerm::mcpherson_2023`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FrequencyTermSection {
+    /// `ε_r(f0)` (dimensionless, > 0).
+    pub eps_r: Option<Number>,
+    /// Reference frequency `f0` (Hz, > 0).
+    pub f0: Option<Number>,
+    /// Exponent `n` of the permittivity power law (dimensionless, >= 0).
+    pub n: Option<Number>,
+}
+
+impl FrequencyTermSection {
+    /// The keys with their units and values, in the order of
+    /// `FrequencyTerm::parameters`.
+    #[must_use]
+    pub const fn entries(&self) -> [(&'static str, &'static str, Option<Number>); 3] {
+        [
+            ("eps_r", "1", self.eps_r),
+            ("f0", "Hz", self.f0),
+            ("n", "1", self.n),
+        ]
+    }
+
+    /// The library term.
+    ///
+    /// # Errors
+    ///
+    /// [`CliError::Invalid`] naming `stress.frequency_term.<key>` for a value
+    /// or uncertainty that is not finite or is out of range.
+    pub fn to_library(&self) -> Result<frenkel::stress::FrequencyTerm, CliError> {
+        use frenkel::parameter::{Parameter, Source};
+        let mut p = frenkel::stress::FrequencyTerm::mcpherson_2023()
+            .parameters()
+            .map(|(_, p)| p);
+        for (slot, (key, unit, n)) in p.iter_mut().zip(self.entries()) {
+            if let Some(n) = n {
+                let path = format!("stress.frequency_term.{key}");
+                check_number(&path, n)?;
+                *slot = Parameter::try_new(n.value, unit, Source::Assumed, n.uncertainty)
+                    .map_err(|e| CliError::Invalid(format!("{path}: {e}")))?;
+            }
+        }
+        frenkel::stress::FrequencyTerm::new(p[0], p[1], p[2]).map_err(|e| {
+            CliError::Invalid(format!("stress.frequency_term.{}: {}", e.name, e.reason))
+        })
+    }
+}
+
 /// `[stress]`: the stress profile (M2). Which keys apply depends on `mode`
 /// ([`StressMode::keys`]); a key that does not apply is refused.
 #[derive(Debug, Clone, Deserialize)]
@@ -575,6 +628,9 @@ pub struct StressSection {
     /// End of the stress (s), `pulsed`: samples without breakdown by then
     /// are censored at it.
     pub horizon: Option<Number>,
+    /// `[stress.frequency_term]`, `pulsed`, optional: turns on the frequency
+    /// term of the on-state field.
+    pub frequency_term: Option<FrequencyTermSection>,
     /// On-time of a pulse (s, > 0), `closed_loop`.
     pub on: Option<Number>,
     /// Rest at 0 V after each pulse (s, >= 0), `closed_loop`.

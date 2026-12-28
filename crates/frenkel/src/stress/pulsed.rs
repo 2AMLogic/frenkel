@@ -120,6 +120,13 @@ impl FrequencyTerm {
         }
     }
 
+    /// `ε_r(f0)`, `f0` and `n` with their units and sources, in that order,
+    /// named as [`FrequencyTerm::new`] names them.
+    #[must_use]
+    pub const fn parameters(&self) -> [(&'static str, Parameter); 3] {
+        [("eps_r", self.eps_r), ("f0", self.f0), ("n", self.n)]
+    }
+
     /// `f0`, Hz.
     #[must_use]
     pub const fn f0(&self) -> f64 {
