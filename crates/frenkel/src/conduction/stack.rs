@@ -46,7 +46,13 @@
 //!   equal to the contact's own [`QuantumPointContact::zero_bias_conductance`]
 //!   (keeping them consistent is the caller's). How a spot size or a path maps
 //!   to the QPC's `N`, `phi_rel` and `alpha` is not defined by the design note
-//!   (section 5) and is not done here.
+//!   (section 5) and is not done here. The opt-in [`SpotLaw::Coupled`]
+//!   ([`SpotModel::coupled`], #857) changes only that: below the cut-off the
+//!   current is [`QuantumPointContact::coupled_current`] at `g_spot`, the
+//!   same barrier with its mode count set so that the zero-bias conductance
+//!   is the grown `g_spot` (`docs/design/m5-coupled-spot.md`). The ohmic
+//!   branch, the selection and every result with the option absent are
+//!   unchanged.
 //! - **Step at breakdown.** Adding the spot changes the current by
 //!   `I_spot(V) − (current of the removed columns)`, not by exactly `I_spot`:
 //!   the removed columns carried their background and their TAT current.
@@ -117,9 +123,12 @@
 //! Measured on a grid in `tests/conduction_stack.rs`, not assumed:
 //!
 //! - The QPC is strictly increasing and exactly odd (#16), the ohmic branch
-//!   and `G_P V_c` are linear. Direct tunnelling and Poole–Frenkel increase
-//!   with `|V_c|` and vanish at `V_c = 0`. A stack of these alone gives a
-//!   unique root in both drive modes.
+//!   and `G_P V_c` are linear. The coupled contact ([`SpotLaw::Coupled`])
+//!   is too, at every grown conductance: its differential conductance is at
+//!   least `g_spot e^{-u}` (`super::qpc`, "The coupled contact"). Direct
+//!   tunnelling and Poole–Frenkel increase with `|V_c|` and vanish at
+//!   `V_c = 0`. A stack of these alone gives a unique root in both drive
+//!   modes.
 //! - **The trap-assisted tunnelling channel is continuous but not
 //!   guaranteed monotone.** Since #131 it carries the electrode occupation
 //!   factor `f_c − f_a` ([`super::silc`], "Equation"), so it is exactly zero
@@ -496,19 +505,63 @@ impl SeriesCircuit {
     }
 }
 
-/// The spot's conduction laws: #16's contact and branch cut-off.
+/// Which formula the spot's [`SpotBranch::Qpc`] branch uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SpotLaw {
+    /// The fixed contact: [`QuantumPointContact::current`] of the stored
+    /// contact, whatever the spot's conductance, which only selects the
+    /// branch. The default; what every M4 and M5 run used before #857.
+    Fixed,
+    /// The coupled contact of `docs/design/m5-coupled-spot.md` (#857):
+    /// [`QuantumPointContact::coupled_current`], the same barrier with its
+    /// mode count set so that the zero-bias conductance is the spot's
+    /// conductance `G_spot`. An explicit opt-in ([`SpotModel::coupled`]).
+    /// The ohmic branch and the branch selection are unchanged.
+    Coupled,
+}
+
+/// The spot's conduction laws: #16's contact and branch cut-off, and which
+/// contact formula applies below the cut-off ([`SpotLaw`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SpotModel {
     qpc: QuantumPointContact,
     threshold: BranchThreshold,
+    law: SpotLaw,
 }
 
 impl SpotModel {
     /// The QPC used on the [`SpotBranch::Qpc`] branch and the cut-off
-    /// `g_c` of [`BranchThreshold::select`].
+    /// `g_c` of [`BranchThreshold::select`], with the fixed contact
+    /// ([`SpotLaw::Fixed`]): the legacy law, bit-identical to every run
+    /// before #857.
     #[must_use]
     pub const fn new(qpc: QuantumPointContact, threshold: BranchThreshold) -> Self {
-        Self { qpc, threshold }
+        Self {
+            qpc,
+            threshold,
+            law: SpotLaw::Fixed,
+        }
+    }
+
+    /// The same contact and cut-off with the coupled contact
+    /// ([`SpotLaw::Coupled`], #857): below the cut-off the spot's current is
+    /// [`QuantumPointContact::coupled_current`] at the spot's conductance,
+    /// so its zero-bias conductance is the grown `G_spot`; at and above the
+    /// cut-off the spot is ohmic, as before. The contact's own mode count is
+    /// not used. Design note: `docs/design/m5-coupled-spot.md`.
+    #[must_use]
+    pub const fn coupled(qpc: QuantumPointContact, threshold: BranchThreshold) -> Self {
+        Self {
+            qpc,
+            threshold,
+            law: SpotLaw::Coupled,
+        }
+    }
+
+    /// Which contact formula the QPC branch uses.
+    #[must_use]
+    pub const fn law(&self) -> SpotLaw {
+        self.law
     }
 
     /// The contact.
@@ -526,11 +579,12 @@ impl SpotModel {
     /// The spot current at `V_c` for a spot of conductance `g_spot` on
     /// `branch`, in A.
     fn current(&self, branch: SpotBranch, g_spot: f64, v_c: f64) -> Result<f64, QpcError> {
-        match branch {
-            SpotBranch::Qpc => self.qpc.current(v_c),
+        match (branch, self.law) {
+            (SpotBranch::Qpc, SpotLaw::Fixed) => self.qpc.current(v_c),
+            (SpotBranch::Qpc, SpotLaw::Coupled) => self.qpc.coupled_current(g_spot, v_c),
             // `g_spot >= g_c G0 > 0` on this branch, so `1 / g_spot` is finite
             // and positive.
-            SpotBranch::Ohmic => ohmic_current(1.0 / g_spot, v_c),
+            (SpotBranch::Ohmic, _) => ohmic_current(1.0 / g_spot, v_c),
         }
     }
 }
@@ -542,7 +596,9 @@ pub struct Spot<'a> {
     /// Every column it crosses is replaced by the spot.
     pub path: &'a [u32],
     /// The spot's small-signal conductance, in S (supplied by M5). Selects the
-    /// branch, and is the conductance of the ohmic branch.
+    /// branch, and is the conductance of the ohmic branch. With the coupled
+    /// law ([`SpotModel::coupled`]) it is also the zero-bias conductance of
+    /// the QPC branch.
     pub g_spot: f64,
 }
 

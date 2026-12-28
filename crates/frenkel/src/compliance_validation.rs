@@ -78,6 +78,25 @@
 //! [`crate::rng::run_samples`] (a seed per run index, results in index
 //! order) and the reduction is sequential, so a [`LimitResult`] is
 //! bit-identical on any thread count.
+//!
+//! # The coupled spot law (#857)
+//!
+//! [`coupled_runs`] reruns the baseline with the opt-in coupled contact
+//! ([`crate::conduction::stack::SpotLaw::Coupled`],
+//! `docs/design/m5-coupled-spot.md`): below the cut-off the spot's zero-bias
+//! conductance is its grown conductance, with the example's barrier. Each
+//! run changes two inputs of [`Inputs::BASELINE`] and nothing else: `law`
+//! and the cut-off `g_c`, which the baseline sets so low (`1e-4 G0`) that
+//! every spot of this case is ohmic from its first sample. One run raises it
+//! to [`COUPLED_G_C`], above every conductance the case reaches, so that the
+//! coupled branch carries every limit; the other takes the sweep's cut-off
+//! ([`Inputs::COUPLED_1_G0`]), where the lowest limits start on the coupled
+//! branch and cross to ohmic as they grow. The contact, the engagement
+//! conductance, the growth law, the stop, the device, the limits, the read
+//! bias, the seed and the ensemble are the baseline's: no parameter is
+//! fitted to the measured leakage. [`Branches`] records which branch the
+//! median member is on at the first stress sample, at the stop and at the
+//! read, and [`render_coupled`] lays the two laws side by side.
 
 use core::fmt;
 use std::fmt::Write as _;
@@ -87,7 +106,9 @@ use crate::compliance::{
     StopCriterion, DEFAULT_QUANTILES,
 };
 use crate::conduction::qpc::{BranchThreshold, QuantumPointContact, SpotBranch};
-use crate::conduction::stack::{Drive, IvPoint, SeriesCircuit, SpotModel, StackError, StackIv};
+use crate::conduction::stack::{
+    Drive, IvPoint, SeriesCircuit, SpotLaw, SpotModel, StackError, StackIv,
+};
 use crate::conduction::ConductionLayer;
 use crate::constants::{BOLTZMANN, ELEMENTARY_CHARGE};
 use crate::fields::Layer;
@@ -161,6 +182,21 @@ pub const T_WARN: f64 = 1500.0;
 pub const I_RUNAWAY: f64 = 1e-3;
 /// The radius flag's input, m (unused: the circuit reports no radius).
 pub const MAX_RADIUS: f64 = 1e-9;
+/// The high cut-off of the coupled runs of #857, in units of `G0`
+/// ([`Inputs::COUPLED`]). Assumed: the cut-off has no sourced value
+/// (`docs/design/m4-conduction.md` section 3.2), and this one is set above
+/// every conductance the case reaches, so that the coupled branch carries
+/// every limit from the first sample to the read. The ohmic baseline stops at
+/// `37.5 S` at `30 mA`, `4.8e5 G0`.
+pub const COUPLED_G_C: f64 = 1e10;
+/// The cut-off of the coupled runs of #857 that matches the sensitivity
+/// sweep's `g_c = 1 G0` ([`Inputs::COUPLED_1_G0`]), in units of `G0`. The
+/// baseline's lowest limits start below it (the `10 µA` engagement
+/// conductance is `0.05 G0`), so some of them cross it as they grow. Assumed,
+/// as every cut-off is; near the `1.3 G0` of the "roughly ohmic" spot of
+/// about `10 kΩ` that Stathis 2002 (p. 278, \[read\]) describes for hard
+/// breakdown, which makes it a natural place to look for the transition.
+pub const SWEEP_G_C: f64 = 1.0;
 
 /// The lattice of the case: `SIDE x SIDE` columns of two cells of [`A0`].
 ///
@@ -262,6 +298,9 @@ pub struct Inputs {
     pub eps: f64,
     /// Branch cut-off `g_c` of the spot model, in units of `G0`.
     pub g_c: f64,
+    /// Which contact the spot's QPC branch uses: the fixed contact of every
+    /// M5 test, or the opt-in coupled contact (#857).
+    pub law: SpotLaw,
     /// Time step of the growth run, s.
     pub dt: f64,
     /// Stress schedule as (step multiplier, duration in seconds).
@@ -283,8 +322,28 @@ impl Inputs {
         t_obs: 1.0,
         eps: 5e-2,
         g_c: 1e-4,
+        law: SpotLaw::Fixed,
         dt: 5e-4,
         stages: &STAGES,
+    };
+
+    /// The coupled run of #857 with the cut-off raised to [`COUPLED_G_C`],
+    /// above every conductance the case reaches: the coupled branch carries
+    /// every limit. The baseline otherwise.
+    pub const COUPLED: Self = Self {
+        law: SpotLaw::Coupled,
+        g_c: COUPLED_G_C,
+        ..Self::BASELINE
+    };
+
+    /// The coupled run of #857 at the sweep's cut-off ([`SWEEP_G_C`]): the
+    /// three lowest limits start on the coupled branch, the two larger of
+    /// them cross to ohmic as they grow, and the two largest limits are
+    /// ohmic throughout, as at baseline.
+    pub const COUPLED_1_G0: Self = Self {
+        law: SpotLaw::Coupled,
+        g_c: SWEEP_G_C,
+        ..Self::BASELINE
     };
 
     /// `R_th` of the lumped heating, K/W: Palumbo et al. 2014, Eq. (6), the
@@ -360,7 +419,13 @@ pub fn variants() -> Vec<(&'static str, Inputs)> {
                 ..b
             },
         ),
-        ("g_c = 1 G0", Inputs { g_c: 1.0, ..b }),
+        (
+            "g_c = 1 G0",
+            Inputs {
+                g_c: SWEEP_G_C,
+                ..b
+            },
+        ),
         ("dt = 1e-3 s", Inputs { dt: 1e-3, ..b }),
     ]
 }
@@ -395,7 +460,8 @@ impl Setup {
     /// Never: the film's barrier and mass are the `[circuit]` example's and
     /// no current flows through the film (no mechanism), so they enter no
     /// result; the contact is the example's (one mode, `0.1 eV`, `20` per
-    /// eV) and the series element and `G_P` are zero.
+    /// eV) and the series element and `G_P` are zero. With
+    /// [`SpotLaw::Coupled`] the contact's mode count is not read.
     pub fn new(inputs: Inputs, lattice: Lattice) -> Self {
         let assumed = |v: f64, u: &'static str| Parameter::assumed(v, u);
         let film = ConductionLayer::from_ev(
@@ -415,9 +481,14 @@ impl Setup {
         )
         .expect("the example's contact");
         let threshold = BranchThreshold::new(assumed(inputs.g_c, "1")).expect("a positive cut-off");
+        let spot_model = match inputs.law {
+            SpotLaw::Fixed => SpotModel::new(qpc, threshold),
+            SpotLaw::Coupled => SpotModel::coupled(qpc, threshold),
+        };
+        debug_assert_eq!(spot_model.law(), inputs.law);
         let stack = StackIv::new(vec![film], lattice, Vec::new(), inputs.t0, circuit)
             .expect("the example's stack")
-            .with_spot_model(SpotModel::new(qpc, threshold));
+            .with_spot_model(spot_model);
         let r_th = inputs.r_th();
         Self {
             inputs,
@@ -471,6 +542,18 @@ impl Setup {
             },
         )
     }
+
+    /// The conduction branch M4 selects for a spot of conductance `g_bd`:
+    /// [`SpotBranch::Qpc`] below the cut-off, [`SpotBranch::Ohmic`] at and
+    /// above it.
+    fn branch_at(&self, g_bd: f64) -> SpotBranch {
+        self.stack
+            .spot_model()
+            .expect("the case sets a spot model")
+            .threshold()
+            .select(g_bd)
+            .expect("a finite non-negative conductance")
+    }
 }
 
 /// Why a member failed.
@@ -520,6 +603,11 @@ pub struct Member {
     pub read: Option<IvPoint>,
     /// Spot voltage at the first sample, V. Unavailable for a failed run.
     pub v_start: Option<f64>,
+    /// The spot's conduction branch at the first sample, at the engagement
+    /// conductance. `None` for a failed run. Growth only raises the
+    /// conductance, so this differs from the branch at the stop ([`FinalSpot::branch`])
+    /// through one crossing of the cut-off.
+    pub branch_start: Option<SpotBranch>,
     /// The spot temperature at the stop, K (`NaN` without a final spot).
     pub t_spot: f64,
     /// A validity flag is set at the stop.
@@ -536,6 +624,7 @@ impl Member {
         spot: None,
         read: None,
         v_start: None,
+        branch_start: None,
         t_spot: f64::NAN,
         flagged: false,
         flagged_any: false,
@@ -605,6 +694,7 @@ pub fn member(setup: &Setup, path: &[u32], i_lim: f64) -> Member {
 pub fn member_in(setup: &Setup, path: &[u32], i_lim: f64, stages: &[(f64, f64)]) -> Member {
     let c = setup.circuit(path, i_lim);
     let g0 = i_lim / setup.inputs.v_engage;
+    let branch_start = Some(setup.branch_at(g0));
     let traj = match trajectory(setup, |g| c.state(g), g0, stages) {
         Ok(t) => t,
         Err(e) => return Member::FAILED(None, MemberError::Growth(e)),
@@ -626,6 +716,7 @@ pub fn member_in(setup: &Setup, path: &[u32], i_lim: f64, stages: &[(f64, f64)])
             spot: None,
             read: None,
             v_start,
+            branch_start,
             t_spot: f64::NAN,
             flagged: false,
             flagged_any,
@@ -642,6 +733,7 @@ pub fn member_in(setup: &Setup, path: &[u32], i_lim: f64, stages: &[(f64, f64)])
         spot: Some(spot),
         read: Some(read),
         v_start,
+        branch_start,
         t_spot: stop.t_spot,
         flagged: stop.flags.any(),
         flagged_any,
@@ -785,6 +877,45 @@ impl Verdict {
     }
 }
 
+/// The conduction branch of the median member of a limit at three points:
+/// the first stress sample (the engagement conductance `I_lim / V_engage`),
+/// the stop (the grown conductance under the clamp) and the read at
+/// [`V_READ`]. `None` where there is no median member, and at the stop and
+/// the read when that member did not stop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Branches {
+    /// At the first stress sample.
+    pub start: Option<SpotBranch>,
+    /// At the stop, `None` if the member did not stop.
+    pub stop: Option<SpotBranch>,
+    /// At the read, `None` if the member did not stop.
+    pub read: Option<SpotBranch>,
+}
+
+impl Branches {
+    /// The branches of one member.
+    #[must_use]
+    pub fn of(member: &Member) -> Self {
+        Self {
+            start: member.branch_start,
+            stop: member.spot.and_then(|s| s.branch()),
+            read: member.read.and_then(|r| r.branch),
+        }
+    }
+
+    /// True if the member changed branch between the first sample and the
+    /// stop: one crossing of the cut-off, since growth only raises the
+    /// conductance.
+    #[must_use]
+    pub const fn crossed(&self) -> bool {
+        matches!(
+            (self.start, self.stop),
+            (Some(SpotBranch::Qpc), Some(SpotBranch::Ohmic))
+                | (Some(SpotBranch::Ohmic), Some(SpotBranch::Qpc))
+        )
+    }
+}
+
 /// The result of one limit: an ensemble under one clamp.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LimitResult {
@@ -818,6 +949,8 @@ pub struct LimitResult {
     pub median_member: Option<usize>,
     /// Its spot voltage at the first sample, V.
     pub v_start: Option<f64>,
+    /// Its conduction branch at the first sample, at the stop and at the read.
+    pub branches: Branches,
     /// Its stop time, s (`NaN` if none stopped).
     pub t_stop: f64,
     /// Its spot temperature at the stop, K (`NaN` if none stopped).
@@ -883,6 +1016,11 @@ pub fn summarise_members(limit: Limit, members: &[Member]) -> LimitResult {
         .and_then(|s| s.median_member)
         .map(|i| kept[i]);
     let median = median_member.map(|i| &members[i]);
+    let no_branch = Branches {
+        start: None,
+        stop: None,
+        read: None,
+    };
     LimitResult {
         limit,
         runs: members.len(),
@@ -903,6 +1041,7 @@ pub fn summarise_members(limit: Limit, members: &[Member]) -> LimitResult {
         leakage,
         median_member,
         v_start: median.and_then(|m| m.v_start),
+        branches: median.map_or(no_branch, Branches::of),
         t_stop: median.and_then(|m| m.spot).map_or(f64::NAN, |s| s.t_stop),
         t_spot: median.map_or(f64::NAN, |m| m.t_spot),
     }
@@ -944,6 +1083,25 @@ pub fn run_case(inputs: Inputs, samples: u64) -> Vec<LimitResult> {
 #[must_use]
 pub fn baseline() -> Vec<LimitResult> {
     run_case(Inputs::BASELINE, SAMPLES)
+}
+
+/// The coupled runs of the report in its order: every limit on the coupled
+/// branch ([`Inputs::COUPLED`]), then the sweep's cut-off
+/// ([`Inputs::COUPLED_1_G0`]), each with a name for the tables.
+#[must_use]
+pub fn coupled_runs() -> Vec<(&'static str, Inputs, Vec<LimitResult>)> {
+    vec![
+        (
+            "every limit on the coupled branch",
+            Inputs::COUPLED,
+            run_case(Inputs::COUPLED, SAMPLES),
+        ),
+        (
+            "the sweep's cut-off, with crossings",
+            Inputs::COUPLED_1_G0,
+            run_case(Inputs::COUPLED_1_G0, SAMPLES),
+        ),
+    ]
 }
 
 /// One sensitivity variant: the five limits at one member each (the members
@@ -1088,7 +1246,7 @@ pub fn render_limits(results: &[LimitResult]) -> String {
             pct(|q| q.p90),
             r.verdict().cell(),
             if r.t_stop.is_finite() { secs(r.t_stop) } else { "none".to_owned() },
-            if r.t_spot.is_finite() { format!("{:.0} K", r.t_spot) } else { "none".to_owned() },
+            kelvin(r.t_spot),
             r.flagged,
             r.flagged_any,
             r.stopped,
@@ -1169,6 +1327,20 @@ pub fn render_slope(results: &[LimitResult]) -> String {
     s
 }
 
+/// Why a limit has no median, for a table cell.
+fn outcome(r: &LimitResult) -> String {
+    match r.error {
+        Some(e) if r.failed == r.runs => format!("failed: {}", e.short()),
+        Some(e) => format!(
+            "unavailable; {} of {} failed ({})",
+            r.failed,
+            r.runs,
+            e.short()
+        ),
+        None => format!("unavailable; {} unfinished of {}", r.unfinished, r.runs),
+    }
+}
+
 /// The sensitivity table: each variant's median against the baseline.
 #[must_use]
 pub fn render_sensitivity(baseline: &[LimitResult], variants: &[Variant]) -> String {
@@ -1182,16 +1354,7 @@ pub fn render_sensitivity(baseline: &[LimitResult], variants: &[Variant]) -> Str
             .zip(baseline)
             .map(|(r, b)| {
                 let Some(q) = r.leakage else {
-                    return match r.error {
-                        Some(e) if r.failed == r.runs => format!("failed: {}", e.short()),
-                        Some(e) => format!(
-                            "unavailable; {} of {} failed ({})",
-                            r.failed,
-                            r.runs,
-                            e.short()
-                        ),
-                        None => format!("unavailable; {} unfinished of {}", r.unfinished, r.runs),
-                    };
+                    return outcome(r);
                 };
                 let ratio = b
                     .leakage
@@ -1208,12 +1371,10 @@ pub fn render_sensitivity(baseline: &[LimitResult], variants: &[Variant]) -> Str
         .iter()
         .filter(|v| v.inputs.g_c != Inputs::BASELINE.g_c)
     {
-        let starts = v.results.iter().map(|r| {
-            let voltage = r
-                .v_start
-                .map_or_else(|| "unavailable".to_owned(), |x| format!("{x:.5} V"));
-            format!("{}: {voltage}", amps(r.i_lim()))
-        });
+        let starts = v
+            .results
+            .iter()
+            .map(|r| format!("{}: {}", amps(r.i_lim()), volts(r.v_start)));
         let _ = writeln!(
             s,
             "
@@ -1223,4 +1384,116 @@ Initial spot voltages for `{}` at fixed `G_BD0 = I_lim / V_engage` (first sample
         );
     }
     s
+}
+
+/// A branch name for the tables.
+fn branch_name(branch: Option<SpotBranch>) -> &'static str {
+    match branch {
+        Some(SpotBranch::Qpc) => "QPC",
+        Some(SpotBranch::Ohmic) => "ohmic",
+        None => "none",
+    }
+}
+
+fn volts(v: Option<f64>) -> String {
+    v.map_or_else(|| "unavailable".to_owned(), |x| format!("{x:.5} V"))
+}
+
+fn kelvin(t: f64) -> String {
+    if t.is_finite() {
+        format!("{t:.0} K")
+    } else {
+        "none".to_owned()
+    }
+}
+
+/// The two-law comparison of #857: the ohmic baseline against each coupled
+/// run of [`coupled_runs`], limit by limit, with the measured entry. The
+/// verdict on each coupled median is against the P10 to P90 range, or the
+/// strict lower bound at `30 mA`. A limit without a median shows its run
+/// outcomes and the reason. The branch cell is the spot's at the first stress
+/// sample, at the stop and at the read, with "crossed" when it changed branch
+/// between the first sample and the stop; at the baseline every spot is
+/// ohmic throughout.
+#[must_use]
+pub fn render_coupled(
+    baseline: &[LimitResult],
+    runs: &[(&str, Inputs, Vec<LimitResult>)],
+) -> String {
+    let mut s = String::new();
+    for (name, inputs, results) in runs {
+        debug_assert_eq!(inputs.law, SpotLaw::Coupled);
+        let _ = writeln!(
+            s,
+            "**{}** (coupled contact, `g_c` = {} G0).",
+            name,
+            g_c_text(inputs.g_c)
+        );
+        s.push_str("\n| Limit | Measured `I_BD` at 1.2 V, P10 to P90 | Ohmic median | Coupled median | Coupled / ohmic | Verdict on the coupled median | Spot branch: first sample, stop, read | `t_stop` | `T_spot` at the stop | stopped / unfinished / failed |\n");
+        s.push_str("|---|---|---|---|---|---|---|---|---|---|\n");
+        for (b, c) in baseline.iter().zip(results) {
+            debug_assert_eq!(b.limit, c.limit);
+            let ohmic = b.leakage.map_or_else(|| outcome(b), |q| amps(q.p50));
+            let branches = format!(
+                "{} / {} / {}{}",
+                branch_name(c.branches.start),
+                branch_name(c.branches.stop),
+                branch_name(c.branches.read),
+                if c.branches.crossed() {
+                    " (crossed)"
+                } else {
+                    ""
+                }
+            );
+            let Some(q) = c.leakage else {
+                let _ = writeln!(
+                    s,
+                    "| {} | {} | {ohmic} | {} | unavailable | unavailable | {branches} | none | none | {} / {} / {} |",
+                    amps(c.i_lim()),
+                    measured(&c.limit),
+                    outcome(c),
+                    c.stopped,
+                    c.unfinished,
+                    c.failed,
+                );
+                continue;
+            };
+            let ratio = b
+                .leakage
+                .filter(|bq| bq.p50 > 0.0)
+                .map_or_else(String::new, |bq| times(q.p50 / bq.p50));
+            let _ = writeln!(
+                s,
+                "| {} | {} | {ohmic} | {} | {ratio} | {} | {branches} | {} | {} | {} / {} / {} |",
+                amps(c.i_lim()),
+                measured(&c.limit),
+                amps(q.p50),
+                c.verdict().cell(),
+                secs(c.t_stop),
+                kelvin(c.t_spot),
+                c.stopped,
+                c.unfinished,
+                c.failed,
+            );
+        }
+        let starts = results
+            .iter()
+            .map(|r| format!("{}: {}", amps(r.i_lim()), volts(r.v_start)));
+        let _ = writeln!(
+            s,
+            "
+Initial spot voltages at fixed `G_BD0 = I_lim / V_engage` (first sample) in this run: {}.",
+            starts.collect::<Vec<_>>().join(", ")
+        );
+    }
+    s
+}
+
+/// A cut-off in units of `G0` for the tables: `1e10` or `1`.
+fn g_c_text(g_c: f64) -> String {
+    if g_c >= 1e4 {
+        format!("{g_c:e}")
+    } else {
+        format!("{g_c}")
+    }
 }

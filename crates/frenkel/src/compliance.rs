@@ -53,7 +53,13 @@
 //!   branch M4 used at the stop, and [`FinalSpot::is_ohmic`] tells the caller
 //!   whether those forms apply. On the QPC branch the chord resistance is the
 //!   contact's, and [`Spot::g_spot`] only selected the branch (see
-//!   [`crate::conduction::stack`], "Spot").
+//!   [`crate::conduction::stack`], "Spot"). With the opt-in coupled contact
+//!   of #857 ([`crate::conduction::stack::SpotModel::coupled`],
+//!   `docs/design/m5-coupled-spot.md`) the
+//!   QPC branch takes `g_spot` as its zero-bias conductance, so `1 / G_BD`
+//!   is its slope at zero bias, but its chord resistance `V_spot / I_BD` at
+//!   the stop is still below `1 / G_BD` by the contact's shape factor, and
+//!   `is_ohmic` still says which form applies.
 //!
 //! A trajectory may cross the cut-off during growth (QPC at small `G_BD`,
 //! ohmic later). That is allowed: each [`StackCircuit::state`] call is M4's

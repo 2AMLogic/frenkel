@@ -1,6 +1,7 @@
 //! Trend tests for the post-breakdown spot (#16): the quantum point contact
 //! of `docs/design/m4-conduction.md` section 3.1 and the `Qpc`/`Ohmic` branch
-//! choice of section 3.2.
+//! choice of section 3.2; and its opt-in coupling to a grown conductance
+//! (#857, `docs/design/m5-coupled-spot.md`).
 //!
 //! Every reference value is computed here from the closed form or from
 //! `G0 = 2 q^2 / h` with `q` and `h = 2 pi hbar` from `frenkel::constants`,
@@ -354,4 +355,203 @@ fn qpc_ohmic_branch_is_v_over_r() {
         ohmic_current(f64::MIN_POSITIVE, f64::MAX),
         Err(QpcError::NonFiniteResult)
     ));
+}
+
+// ---------------------------------------------------------------------------
+// The coupled contact (#857, `docs/design/m5-coupled-spot.md`)
+// ---------------------------------------------------------------------------
+
+/// Grown conductances in units of `G0`: from a thousandth of a mode to the
+/// `4.8e5 G0` the Linder case reaches at `30 mA` and beyond. Illustrative.
+const GROWN_G0: [f64; 9] = [0.0, 1e-6, 1e-3, 0.1, 0.5, 1.0, 3.0, 1e3, 1e6];
+
+/// The slope at zero contact voltage is the grown conductance: exactly so
+/// from the differential conductance, and within [`ZERO_BIAS_REL_TOL`] as
+/// `I / V` at [`ZERO_BIAS_U`] and as a central difference, over the barrier
+/// arguments of [`ZERO_BIAS_X`].
+#[test]
+fn coupled_slope_at_zero_bias_is_the_grown_conductance() {
+    let g0 = CONDUCTANCE_QUANTUM.value();
+    let h = 1e-5;
+    for &x in &ZERO_BIAS_X {
+        let c = contact(1.0, ALPHA, x);
+        for &grown in &GROWN_G0 {
+            let g = grown * g0;
+            assert_eq!(
+                c.coupled_differential_conductance(g, 0.0).unwrap(),
+                g,
+                "x={x} g={grown}"
+            );
+            let v = volts_for_u(ALPHA, ZERO_BIAS_U);
+            let slope = c.coupled_current(g, v).unwrap() / v;
+            let finite =
+                (c.coupled_current(g, h).unwrap() - c.coupled_current(g, -h).unwrap()) / (2.0 * h);
+            let analytic = c.coupled_differential_conductance(g, h).unwrap();
+            if g == 0.0 {
+                // The lower boundary: no modes, no current, no slope.
+                assert_eq!(
+                    (slope, finite, analytic, c.coupled_modes(g)),
+                    (0.0, 0.0, 0.0, 0.0)
+                );
+                continue;
+            }
+            assert!(
+                (slope / g - 1.0).abs() < ZERO_BIAS_REL_TOL,
+                "x={x} g={grown}: {slope} vs {g}"
+            );
+            assert!(
+                (finite / g - 1.0).abs() < 1e-7,
+                "x={x} g={grown}: {finite} vs {g}"
+            );
+            assert!((finite / analytic - 1.0).abs() < 1e-7, "x={x} g={grown}");
+            // The mode count that gives it.
+            assert!(
+                (c.coupled_modes(g) * g0 * sigma(x) / g - 1.0).abs() < 1e-14,
+                "x={x} g={grown}"
+            );
+        }
+    }
+}
+
+/// Zero current at zero bias, exact odd symmetry and a strictly increasing
+/// current across biases of both signs at fixed conductance, for several
+/// conductances and barriers.
+#[test]
+fn coupled_iv_is_zero_at_zero_odd_and_monotone() {
+    let g0 = CONDUCTANCE_QUANTUM.value();
+    for &x in &[-30.0, -8.0, -2.0, -0.3, 0.0, 0.7, 3.0, 15.0, 40.0] {
+        let c = contact(2.5, ALPHA, x);
+        for &grown in &[0.0, 1e-3, 0.5, 3.0, 1e6] {
+            let g = grown * g0;
+            assert_eq!(c.coupled_current(g, 0.0).unwrap(), 0.0);
+            assert_eq!(c.coupled_current(g, -0.0).unwrap(), 0.0);
+            let mut last = f64::NEG_INFINITY;
+            for k in -500..=500 {
+                let v = f64::from(k) * 0.004;
+                let i = c.coupled_current(g, v).unwrap();
+                if g == 0.0 {
+                    assert_eq!(i, 0.0, "x={x} v={v}: no current without conductance");
+                } else {
+                    assert!(i > last, "x={x} g={grown} v={v}: {i} then {last}");
+                }
+                last = i;
+            }
+            for k in 1..=300 {
+                let v = f64::from(k) * 0.01;
+                let i = c.coupled_current(g, v).unwrap();
+                assert_eq!(c.coupled_current(g, -v).unwrap().to_bits(), (-i).to_bits());
+                assert_eq!(i * v > 0.0, g > 0.0);
+            }
+            // The even differential conductance is the slope of the current.
+            let h = 1e-6;
+            for k in 1..=(if g == 0.0 { 0 } else { 10 }) {
+                let v = f64::from(k) * 0.25;
+                let slope = (c.coupled_current(g, v + h).unwrap()
+                    - c.coupled_current(g, v - h).unwrap())
+                    / (2.0 * h);
+                assert!(
+                    (slope / c.coupled_differential_conductance(g, v).unwrap() - 1.0).abs() < 1e-7
+                );
+                assert_eq!(
+                    c.coupled_differential_conductance(g, v).unwrap(),
+                    c.coupled_differential_conductance(g, -v).unwrap()
+                );
+            }
+        }
+    }
+}
+
+/// The coupled contact is the fixed contact with `N = G_BD / (G0 sigma(x))`
+/// modes, to rounding, so the two laws agree wherever both are defined.
+#[test]
+fn coupled_current_is_the_fixed_contact_at_the_derived_mode_count() {
+    let g0 = CONDUCTANCE_QUANTUM.value();
+    for &x in &ZERO_BIAS_X {
+        let c = contact(1.0, ALPHA, x);
+        for &grown in &[1e-3, 0.5, 3.0, 250.0, 1e6] {
+            let g = grown * g0;
+            let rescaled = contact(c.coupled_modes(g), ALPHA, x);
+            assert!((rescaled.zero_bias_conductance() / g - 1.0).abs() < 1e-14);
+            for &v in &[1e-3, 0.05, 0.2, 1.0, 2.5, -1.3] {
+                let (a, b) = (
+                    c.coupled_current(g, v).unwrap(),
+                    rescaled.current(v).unwrap(),
+                );
+                assert!(
+                    (a / b - 1.0).abs() < 1e-13,
+                    "x={x} g={grown} v={v}: {a} vs {b}"
+                );
+            }
+        }
+    }
+}
+
+/// The boundaries of the design note. `G_BD = 0`: no current. The current is
+/// exactly proportional to `G_BD`. The shape depends on the barrier alone:
+/// a closed barrier gives the `sinh` law, an open one and a barrier top at
+/// `E_F` the ohmic law, all with the slope `G_BD` at zero bias. Where the
+/// fixed contact cannot go, because its mode count would not be finite, the
+/// coupled current is still defined.
+#[test]
+fn coupled_contact_at_the_boundaries_of_the_design() {
+    let g0 = CONDUCTANCE_QUANTUM.value();
+    let g = 3.0 * g0;
+    for &x in &ZERO_BIAS_X {
+        let c = contact(1.0, ALPHA, x);
+        assert_eq!(c.coupled_current(0.0, 2.0).unwrap(), 0.0);
+        assert_eq!(c.coupled_modes(0.0), 0.0);
+        let i = c.coupled_current(g, 0.7).unwrap();
+        assert_eq!(c.coupled_current(4.0 * g, 0.7).unwrap(), 4.0 * i);
+        assert_eq!(c.coupled_current(g / 1024.0, 0.7).unwrap(), i / 1024.0);
+        // Supra-ohmic under a barrier above E_F, sub-ohmic under one below,
+        // ohmic at the top.
+        let chord = i / 0.7 / g;
+        if x < 0.0 {
+            assert!(chord > 1.0 + 1e-12, "x={x}: {chord}");
+        } else if x > 0.0 {
+            assert!(chord < 1.0 - 1e-12, "x={x}: {chord}");
+        } else {
+            assert!((chord - 1.0).abs() < 1e-14, "x={x}: {chord}");
+        }
+    }
+    // Closed barrier: I = G V sinh(u) / u, the sinh limit of the design note
+    // with I0 = G / alpha_V, where sigma(x) has underflowed.
+    let deep = contact(1.0, ALPHA, -1e5);
+    let v = 0.3;
+    let u = ALPHA * v / 2.0;
+    let sinh = g * v * u.sinh() / u;
+    assert!((deep.coupled_current(g, v).unwrap() / sinh - 1.0).abs() < 1e-12);
+    assert!(deep.coupled_modes(g).is_infinite());
+    assert_eq!(deep.coupled_differential_conductance(g, 0.0).unwrap(), g);
+    assert!(
+        (deep.coupled_differential_conductance(g, v).unwrap() / (g * u.cosh()) - 1.0).abs() < 1e-12
+    );
+    // Open barrier: ohmic at the grown conductance, whatever the bias.
+    let open = contact(1.0, ALPHA, 1e5);
+    for &v in &[0.1, 1.0, 2.5, -1.3] {
+        assert_eq!(open.coupled_current(g, v).unwrap(), g * v);
+        assert_eq!(open.coupled_differential_conductance(g, v).unwrap(), g);
+    }
+    assert!((open.coupled_modes(g) * g0 / g - 1.0).abs() < 1e-14);
+    // Invalid inputs are errors, never a value; an overflowing current too.
+    let c = contact(1.0, ALPHA, -2.0);
+    for (g, v) in [(-1.0, 0.1), (f64::NAN, 0.1), (f64::INFINITY, 0.1)] {
+        assert!(
+            matches!(c.coupled_current(g, v), Err(QpcError::InvalidSpotConductance(x)) if x.to_bits() == g.to_bits())
+        );
+        assert!(
+            matches!(c.coupled_differential_conductance(g, v), Err(QpcError::InvalidSpotConductance(x)) if x.to_bits() == g.to_bits())
+        );
+    }
+    assert!(
+        matches!(c.coupled_current(1e-6, f64::NAN), Err(QpcError::InvalidVoltage(v)) if v.is_nan())
+    );
+    assert_eq!(
+        c.coupled_differential_conductance(1e-6, f64::INFINITY),
+        Err(QpcError::InvalidVoltage(f64::INFINITY))
+    );
+    assert_eq!(
+        deep.coupled_current(1e300, 3.0),
+        Err(QpcError::NonFiniteResult)
+    );
 }

@@ -12,6 +12,9 @@
 //! - [`ohmic_current`]: `I = V_c / R_spot`.
 //! - [`BranchThreshold::select`]: which of the two applies, from the spot's
 //!   conductance, `Qpc` if `G_spot < g_c G0` and `Ohmic` otherwise.
+//! - [`QuantumPointContact::coupled_current`] (opt-in, #857): the same
+//!   barrier with its mode count set so that the zero-bias conductance is a
+//!   grown conductance `G_BD`; see "The coupled contact".
 //!
 //! # What this module does not do
 //!
@@ -81,6 +84,51 @@
 //! bit for bit, and `V_c = 0` gives exactly `0.0`. There is no quadrature and
 //! no root finder.
 //!
+//! # The coupled contact (#857)
+//!
+//! M5 grows a spot conductance `G_BD` (Miranda, Jiménez and Suñé 2011, Eq. 1,
+//! as recorded in `docs/design/m5-thermal.md` section 2.1, \[read\] there) and
+//! hands it to the spot as `G_spot`. On the fixed contact above, `G_spot`
+//! only selects the branch; the current is the contact's own. The coupled
+//! contact makes the grown conductance the contact's zero-bias conductance by
+//! setting the mode count, the one parameter of the three that is geometric
+//! (the width of the constriction), and keeping `phi_rel` and `alpha`:
+//!
+//! ```text
+//! N(G_BD) = G_BD / (G0 sigma(x)),     x = -alpha phi_rel
+//! I(V_c; G_BD) = (q N / (pi hbar alpha)) L(x, u) = G_BD V_c · L(x, u) / (2 u sigma(x))
+//! ```
+//!
+//! with `L(x, u) = ln[(1 + e^{x+u}) / (1 + e^{x-u})]` as above. So, for every
+//! finite `G_BD >= 0`:
+//!
+//! - the slope at zero bias is exactly `G_BD`
+//!   ([`QuantumPointContact::coupled_differential_conductance`] at `V_c = 0`,
+//!   `G_BD [sigma(x+u) + sigma(x-u)] / (2 sigma(x))`), as it is on the ohmic
+//!   branch: `G_spot` is the small-signal conductance on both branches;
+//! - `I` is exactly odd, `0.0` at `V_c = 0`, strictly increasing and `I > 0`
+//!   for `V_c > 0` when `G_BD > 0`;
+//! - the shape `F(x, u) = L / (2 u sigma(x))` does not depend on `G_BD`:
+//!   `I = G_BD V_c F`. `F -> 1` as `u -> 0`, `F = sinh(u) / u` for a closed
+//!   barrier (`x -> -inf`, the `sinh` limit above with `I0 = G_BD / alpha_V`)
+//!   and `F = 1` for an open one (`x -> +inf`). Between, a barrier above
+//!   `E_F` (`x < 0`) carries more than the ohmic `G_BD V_c` at finite bias
+//!   for the same zero-bias conductance, by a factor that grows with `u`.
+//!
+//! [`QuantumPointContact::coupled_modes`] is `N(G_BD)`. The derivation, the
+//! alternatives and the trade-offs are in `docs/design/m5-coupled-spot.md`.
+//! The branch cut-off and the ohmic branch are unchanged
+//! ([`super::stack`], "Spot"): the coupled contact applies below `g_c G0`
+//! only, and at the cut-off the zero-bias conductance is continuous while the
+//! finite-bias current steps by `F`. No parameter is added: `phi_rel` and
+//! `alpha` are the contact's, `assumed` as before.
+//!
+//! The ratio `L / sigma(x)` is formed as `(1 + e^{-x}) L` in an arrangement
+//! that keeps the closed-barrier limit: as `x -> -inf` both `L` and
+//! `sigma(x)` underflow on their own, while `e^u (1 + e^{x}) (1 - e^{-2u}) /
+//! (1 + e^{x-u})` does not. The other two pieces of `window` are multiplied by
+//! `1 + e^{-x}`, which is at most 2 there.
+//!
 //! # Sources
 //!
 //! Citation marks as in `CONTRIBUTING.md`, "Citation marks".
@@ -108,7 +156,11 @@
 //! No parameter here has a sourced value: `N`, `phi_rel`, `α` and `g_c` are
 //! caller inputs, `assumed` until a paper is read (provenance rows for the
 //! illustrative values used in tests are in `docs/data-provenance.md`).
-//! [`CONDUCTANCE_QUANTUM`] is computed from CODATA constants.
+//! [`CONDUCTANCE_QUANTUM`] is computed from CODATA constants. The coupled
+//! contact adds the assignment `N = G_BD / (G0 σ(x))`, which is this
+//! repository's decision (`docs/design/m5-coupled-spot.md`), not a quoted
+//! equation; its ingredients are the closed form above and the conductance
+//! Miranda et al. (2011) grow.
 //!
 //! # Determinism
 //!
@@ -138,6 +190,19 @@
 //! let g0 = CONDUCTANCE_QUANTUM.value();
 //! assert_eq!(cut.select(0.5 * g0).unwrap(), SpotBranch::Qpc);
 //! assert_eq!(cut.select(2.0 * g0).unwrap(), SpotBranch::Ohmic);
+//!
+//! // The coupled contact: the same barrier, grown to 3 G0 at zero bias. Its
+//! // mode count exceeds 3 because the barrier top is above E_F.
+//! let g = 3.0 * g0;
+//! assert!(qpc.coupled_modes(g) > 3.0);
+//! assert_eq!(qpc.coupled_current(g, 0.0).unwrap(), 0.0);
+//! let i = qpc.coupled_current(g, 0.2).unwrap();
+//! assert!(i > g * 0.2, "supra-ohmic: the barrier is above E_F");
+//! assert_eq!(qpc.coupled_current(g, -0.2).unwrap(), -i);
+//! for g in [0.0, 0.5 * g0, g, 1e6 * g0] {
+//!     let slope = qpc.coupled_differential_conductance(g, 0.0).unwrap();
+//!     assert_eq!(slope, g);
+//! }
 //! ```
 
 use std::f64::consts::PI;
@@ -336,6 +401,133 @@ impl QuantumPointContact {
             return Err(QpcError::NonFiniteResult);
         }
         Ok(if v_c < 0.0 { -magnitude } else { magnitude })
+    }
+
+    /// The mode count of the coupled contact, `N(G_BD) = G_BD / (G0 σ(x))`:
+    /// the number of modes that give this contact's barrier the zero-bias
+    /// conductance `g_bd` (S), the grown spot conductance (module docs, "The
+    /// coupled contact"). `g_bd = 0` gives `0`. A closed barrier (`x` so
+    /// negative that `σ(x)` underflows) gives `+inf` for `g_bd > 0`: the
+    /// current itself stays finite ([`Self::coupled_current`]), only the
+    /// count does not represent it.
+    #[must_use]
+    pub fn coupled_modes(&self, g_bd: f64) -> f64 {
+        g_bd / (CONDUCTANCE_QUANTUM.value() * logistic(self.x()))
+    }
+
+    /// The current of the coupled contact at `v_c` (V) for a grown
+    /// conductance `g_bd` (S), in A: the barrier of this contact with
+    /// `N = g_bd / (G0 σ(x))` modes, so that `I(V_c; g_bd) = g_bd V_c L(x,
+    /// u) / (2 u σ(x))` (module docs, "The coupled contact"). Its slope at
+    /// `v_c = 0` is exactly `g_bd`; it is exactly odd, `0.0` at `v_c = 0`,
+    /// and strictly increasing for `g_bd > 0`. At finite bias it exceeds
+    /// the ohmic `g_bd v_c` when the barrier top is above `E_F` (`x < 0`),
+    /// equals it at `x = 0` or for an open barrier, and is below it for
+    /// `0 < x`.
+    ///
+    /// # Errors
+    ///
+    /// [`QpcError::InvalidSpotConductance`] for a `g_bd` that is negative or
+    /// not finite, [`QpcError::InvalidVoltage`] for a non-finite `v_c`, and
+    /// [`QpcError::NonFiniteResult`] if the current overflows `f64`.
+    pub fn coupled_current(&self, g_bd: f64, v_c: f64) -> Result<f64, QpcError> {
+        self.check_coupled(g_bd, v_c)?;
+        let magnitude = g_bd * v_c.abs() * self.shape(u_of(self.alpha.value(), v_c));
+        if !magnitude.is_finite() {
+            return Err(QpcError::NonFiniteResult);
+        }
+        Ok(if v_c < 0.0 { -magnitude } else { magnitude })
+    }
+
+    /// The differential conductance `dI / dV_c` of [`Self::coupled_current`]
+    /// at `v_c` (V), in S: `g_bd [σ(x + u) + σ(x − u)] / (2 σ(x))`, which is
+    /// exactly `g_bd` at `v_c = 0` and even in `v_c`. It is at least `g_bd
+    /// e^{-u}`, so the coupled current is strictly increasing for `g_bd > 0`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::coupled_current`].
+    pub fn coupled_differential_conductance(&self, g_bd: f64, v_c: f64) -> Result<f64, QpcError> {
+        self.check_coupled(g_bd, v_c)?;
+        let u = u_of(self.alpha.value(), v_c);
+        let d = if u == 0.0 {
+            return Ok(g_bd);
+        } else {
+            0.5 * (sigma_ratio(self.x(), u) + sigma_ratio(self.x(), -u))
+        };
+        Ok(g_bd * d)
+    }
+
+    /// The checks shared by the coupled current and its derivative.
+    fn check_coupled(&self, g_bd: f64, v_c: f64) -> Result<(), QpcError> {
+        if !(g_bd.is_finite() && g_bd >= 0.0) {
+            return Err(QpcError::InvalidSpotConductance(g_bd));
+        }
+        if !v_c.is_finite() {
+            return Err(QpcError::InvalidVoltage(v_c));
+        }
+        Ok(())
+    }
+
+    /// The shape `F(x, u) = L(x, u) / (2 u σ(x))` of the coupled current,
+    /// `I = g_bd V_c F`, which is `1` at `u = 0`.
+    fn shape(&self, u: f64) -> f64 {
+        if u == 0.0 {
+            1.0
+        } else {
+            window_over_sigma(self.x(), u) / (2.0 * u)
+        }
+    }
+}
+
+/// `u = alpha q |V| / 2`, the half-width of the bias window in units of the
+/// barrier curvature.
+fn u_of(alpha: f64, v_c: f64) -> f64 {
+    alpha * constants::ELEMENTARY_CHARGE.value() * v_c.abs() / 2.0
+}
+
+/// `ln(1 + y) / y` for `y >= 0`, which is `1` at `y = 0` and lies in
+/// `[ln 2, 1]`. Multiplied by a product that contains `y` as a factor, it
+/// replaces `ln_1p(y)` where that product would otherwise under- or
+/// overflow on its own (module docs, "The coupled contact").
+fn ln_1p_over(y: f64) -> f64 {
+    if y == 0.0 {
+        1.0
+    } else {
+        y.ln_1p() / y
+    }
+}
+
+/// `L(x, u) / σ(x)`, the bias window of [`window`] divided by the zero-bias
+/// transmission, for `u >= 0`; `0` at `u = 0`. Formed as `(1 + e^{-x}) L`
+/// piecewise with [`window`], except below the barrier top (`x + u <= 0`),
+/// where `L = ln_1p(y)` with `y = e^{x+u}(1 − e^{-2u}) / (1 + e^{x-u})`: there
+/// `(1 + e^{-x}) y = e^u (1 + e^x)(1 − e^{-2u}) / (1 + e^{x-u})` is formed
+/// first, so that a closed barrier (`x -> -inf`, when `L` and `σ(x)` underflow
+/// separately) keeps the finite limit `e^u (1 − e^{-2u})`.
+fn window_over_sigma(x: f64, u: f64) -> f64 {
+    if u == 0.0 {
+        0.0
+    } else if x + u <= 0.0 {
+        let below = -(-2.0 * u).exp_m1();
+        let scaled = u.exp() * (1.0 + x.exp()) * below / (1.0 + (x - u).exp());
+        let y = (x + u).exp() * below / (1.0 + (x - u).exp());
+        scaled * ln_1p_over(y)
+    } else if x - u >= 0.0 {
+        (1.0 + (-x).exp()) * (2.0 * u - window_below(-x, u))
+    } else {
+        (1.0 + (-x).exp()) * (softplus(x + u) - softplus(x - u))
+    }
+}
+
+/// `σ(x + d) / σ(x) = e^d (1 + e^x) / (1 + e^{x+d})`, in the form that keeps
+/// the limits `x -> -inf` (`e^d`, the closed barrier) and `x -> +inf` (`1`,
+/// the open one).
+fn sigma_ratio(x: f64, d: f64) -> f64 {
+    if x >= 0.0 {
+        (1.0 + (-x).exp()) / (1.0 + (-(x + d)).exp())
+    } else {
+        d.exp() * (1.0 + x.exp()) / (1.0 + (x + d).exp())
     }
 }
 
@@ -550,5 +742,189 @@ mod tests {
             found: "1/eV",
         });
         assert!(e.to_string().contains("alpha"));
+    }
+
+    fn direct_over_sigma(x: f64, u: f64) -> f64 {
+        window(x, u) / logistic(x)
+    }
+
+    #[test]
+    fn window_over_sigma_agrees_with_the_ratio_where_both_are_finite() {
+        for &x in &[-60.0, -30.0, -12.0, -2.0, -0.3, 0.0, 0.7, 3.0, 9.0, 30.0] {
+            for &u in &[1e-12, 1e-6, 0.01, 0.2, 0.5, 1.0, 3.0, 6.0, 9.0] {
+                let (w, d) = (window_over_sigma(x, u), direct_over_sigma(x, u));
+                assert!(
+                    (w - d).abs() <= 1e-13 * d.abs() + 1e-15,
+                    "x={x} u={u}: {w} vs {d}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn window_over_sigma_keeps_the_closed_and_open_limits() {
+        for &u in &[1e-8, 0.1, 1.0, 5.0, 20.0] {
+            let closed = window_over_sigma(f64::NEG_INFINITY, u);
+            assert!(
+                (closed / (2.0 * u.sinh()) - 1.0).abs() < 1e-13,
+                "u={u}: {closed}"
+            );
+            assert_eq!(window_over_sigma(f64::INFINITY, u), 2.0 * u);
+        }
+        // Below the underflow of `sigma(x)` on its own: the ratio is finite.
+        for &x in &[-800.0, -1e300, f64::NEG_INFINITY] {
+            for &u in &[0.5, 2.0] {
+                assert!(
+                    (window_over_sigma(x, u) / (2.0 * u.sinh()) - 1.0).abs() < 1e-12,
+                    "x={x} u={u}"
+                );
+            }
+        }
+        assert_eq!(window_over_sigma(f64::NEG_INFINITY, 0.0), 0.0);
+    }
+
+    #[test]
+    fn sigma_ratio_keeps_the_limits() {
+        for &d in &[-3.0, -0.5, 0.0, 0.5, 3.0] {
+            let x = 1.3;
+            assert!(
+                (sigma_ratio(x, d) - logistic(x + d) / logistic(x)).abs() < 1e-15,
+                "d={d}"
+            );
+            assert!((sigma_ratio(f64::NEG_INFINITY, d) - d.exp()).abs() < 1e-15);
+            assert_eq!(sigma_ratio(f64::INFINITY, d), 1.0);
+            assert!((sigma_ratio(-800.0, d) / d.exp() - 1.0).abs() < 1e-12);
+        }
+    }
+
+    fn contact(alpha_per_ev: f64, x: f64) -> QuantumPointContact {
+        let alpha = alpha_per_ev / constants::ELEMENTARY_CHARGE.value();
+        QuantumPointContact::new(
+            Parameter::assumed(1.0, "1"),
+            Parameter::assumed(-x / alpha, "J"),
+            Parameter::assumed(alpha, "1/J"),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn coupled_current_matches_the_rescaled_fixed_contact() {
+        // N(G) G0 sigma(x) is G to rounding, and the coupled current is the
+        // fixed contact's current at that mode count.
+        for &x in &ZERO_BIAS_X {
+            let c = contact(ZERO_BIAS_ALPHA_PER_EV, x);
+            for &g0s in &[1e-3, 0.5, 3.0, 250.0, 1e6] {
+                let g = g0s * CONDUCTANCE_QUANTUM.value();
+                let n = c.coupled_modes(g);
+                let rescaled =
+                    QuantumPointContact::new(Parameter::assumed(n, "1"), c.phi_rel(), c.alpha())
+                        .unwrap();
+                assert!(
+                    (rescaled.zero_bias_conductance() / g - 1.0).abs() < 1e-14,
+                    "x={x}: {} vs {g}",
+                    rescaled.zero_bias_conductance()
+                );
+                for &v in &[1e-3, 0.05, 0.2, 1.0, 2.5] {
+                    let a = c.coupled_current(g, v).unwrap();
+                    let b = rescaled.current(v).unwrap();
+                    assert!(
+                        (a / b - 1.0).abs() < 1e-13,
+                        "x={x} g={g0s} v={v}: {a} vs {b}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn coupled_contact_has_the_grown_slope_and_its_limits() {
+        let g0 = CONDUCTANCE_QUANTUM.value();
+        for &x in &ZERO_BIAS_X {
+            let c = contact(ZERO_BIAS_ALPHA_PER_EV, x);
+            for &g0s in &[0.0, 1e-3, 1.0, 7.0, 1e6] {
+                let g = g0s * g0;
+                assert_eq!(c.coupled_differential_conductance(g, 0.0).unwrap(), g);
+                assert_eq!(c.coupled_current(g, 0.0).unwrap(), 0.0);
+                let v = ZERO_BIAS_U / (ZERO_BIAS_ALPHA_PER_EV / 2.0);
+                let slope = c.coupled_current(g, v).unwrap() / v;
+                if g > 0.0 {
+                    assert!(
+                        (slope / g - 1.0).abs() < ZERO_BIAS_REL_TOL,
+                        "x={x}: {slope} vs {g}"
+                    );
+                } else {
+                    assert_eq!(slope, 0.0);
+                }
+                let d = c.coupled_differential_conductance(g, 0.3).unwrap();
+                assert_eq!(d, c.coupled_differential_conductance(g, -0.3).unwrap());
+                assert!(d >= g * (-3.0f64).exp(), "x={x}: {d} vs {g}");
+            }
+        }
+        // Closed barrier: the sinh law G V sinh(u) / u with u = alpha q V / 2,
+        // where `sigma(x)` has underflowed and the mode count with it.
+        let deep = contact(1e4, -1e5);
+        let (g, v) = (3.0 * g0, 1e-3);
+        let u = 1e4 * v / 2.0;
+        let expected = g * v * u.sinh() / u;
+        assert!(
+            (deep.coupled_current(g, v).unwrap() / expected - 1.0).abs() < 1e-12,
+            "{} vs {expected}",
+            deep.coupled_current(g, v).unwrap()
+        );
+        assert!(deep.coupled_modes(g).is_infinite());
+        // Open barrier: ohmic at the grown conductance.
+        let open = contact(1e4, 1e5);
+        for &v in &[0.1, 1.0, 2.5] {
+            assert!((open.coupled_current(g, v).unwrap() / (g * v) - 1.0).abs() < 1e-12);
+        }
+        // A barrier top at E_F is exactly ohmic, with two modes per G0.
+        let mid = contact(ZERO_BIAS_ALPHA_PER_EV, 0.0);
+        for &v in &[0.1, 1.0, 2.5] {
+            assert!((mid.coupled_current(g, v).unwrap() / (g * v) - 1.0).abs() < 1e-14);
+        }
+        assert!((mid.coupled_modes(g) * g0 / (2.0 * g) - 1.0).abs() < 1e-15);
+    }
+
+    #[test]
+    fn coupled_contact_is_odd_and_increasing() {
+        for &x in &[-20.0, -2.0, 0.0, 3.0, 40.0] {
+            let c = contact(ZERO_BIAS_ALPHA_PER_EV, x);
+            let g = 50.0 * CONDUCTANCE_QUANTUM.value();
+            assert_eq!(c.coupled_current(g, -0.0).unwrap(), 0.0);
+            let mut last = f64::NEG_INFINITY;
+            for k in -500..=500 {
+                let v = f64::from(k) * 0.004;
+                let i = c.coupled_current(g, v).unwrap();
+                assert!(i > last, "x={x} v={v}: {i} <= {last}");
+                last = i;
+            }
+            for k in 1..=300 {
+                let v = f64::from(k) * 0.01;
+                let i = c.coupled_current(g, v).unwrap();
+                assert_eq!(c.coupled_current(g, -v).unwrap().to_bits(), (-i).to_bits());
+            }
+        }
+    }
+
+    #[test]
+    fn coupled_contact_checks_its_inputs() {
+        let c = contact(ZERO_BIAS_ALPHA_PER_EV, -2.0);
+        assert_eq!(
+            c.coupled_current(-1.0, 0.1),
+            Err(QpcError::InvalidSpotConductance(-1.0))
+        );
+        assert!(matches!(
+            c.coupled_current(f64::NAN, 0.1),
+            Err(QpcError::InvalidSpotConductance(_))
+        ));
+        assert_eq!(
+            c.coupled_differential_conductance(1.0, f64::INFINITY),
+            Err(QpcError::InvalidVoltage(f64::INFINITY))
+        );
+        assert_eq!(
+            c.coupled_current(1e300, 1e300),
+            Err(QpcError::NonFiniteResult)
+        );
+        assert_eq!(c.coupled_current(0.0, 1.0), Ok(0.0));
     }
 }

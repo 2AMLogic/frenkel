@@ -7,6 +7,23 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- An opt-in coupled spot law for the stack I–V (#857,
+  [`docs/design/m5-coupled-spot.md`](docs/design/m5-coupled-spot.md)).
+  `SpotModel::coupled` keeps the contact's barrier and sets its mode count
+  from the spot's grown conductance, so that below the branch cut-off the
+  spot's zero-bias conductance is `g_spot` and its current is
+  `QuantumPointContact::coupled_current`, `G_BD V` times a shape factor of
+  the barrier and the bias. The fixed contact, the ohmic branch, the
+  selection and every result without the option are bit-identical; the law
+  is exactly odd, strictly increasing and without a ceiling on the
+  conductance. The Linder 2001 comparison is rerun with it
+  ([`docs/validation/m5-linder2001.md`](docs/validation/m5-linder2001.md),
+  section 6b): with the example's contact the median leakage is `1.4x` to
+  `3.5x` higher than the ohmic median at every limit, and no run fails at
+  the sweep's cut-off. `frenkel::compliance_validation` gains `coupled_runs`
+  and `render_coupled`, `Branches` on `LimitResult` (the median member's
+  spot branch at the first stress sample, at the stop and at the read) and
+  `branch_start` on `Member`.
 - `frenkel-cli run` and `frenkel.run` accept a standalone `[projection]`
   table of right-censored observations at several stress voltages (#830).
   The summary compares four fits and their 95% life intervals. When the
