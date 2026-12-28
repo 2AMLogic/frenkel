@@ -9,7 +9,7 @@
 //! (B. P. Linder, D. J. Frank, J. H. Stathis and S. A. Cohen, "Transistor-
 //! limited constant voltage stress of gate dielectrics", Symp. VLSI Technology,
 //! Dig. Tech. Papers 2001, 93–94, doi:10.1109/VLSIT.2001.934965, Fig. 6 table,
-//! p. 94, **[read]** in #683; transcribed in
+//! p. 94, **\[read\]** in #683; transcribed in
 //! `docs/literature/m5-compliance-trend.md`).
 //!
 //! # How the model represents the limiter and the read-out
@@ -25,17 +25,17 @@
 //!   so the PFET is in saturation and delivers its drive current:
 //!   [`StackCircuit`] with [`Drive::Current`] at `I_lim`, bounded by the
 //!   stress voltage [`V_STRESS`]. The spot current is `I_lim` at every sample
-//!   and the spot voltage is `I_lim / G_BD`.
-//! - **Start of the run: where the limiter engages.** The run starts at the
+//!   and the ohmic spot voltage is `I_lim / G_BD`.
+//! - **Start of the run: ohmic engagement.** The baseline starts at the
 //!   spot conductance that just passes the limit at the engagement voltage
 //!   ([`Inputs::v_engage`], the note's `2.5 V`), `G_BD0 = I_lim / V_engage`.
-//!   Before that the PFET is in its triode region and the spot grows under
-//!   nearly the full stress voltage; that phase is not modelled (no law for
-//!   the spot's conductance before the clamp). The final state of the clamped
-//!   phase does not depend on where in that phase the growth starts, only on
-//!   whether it starts below the stop point, so this choice fixes the one
-//!   thing the earlier phase would otherwise set: the lowest conductance the
-//!   clamped phase can end at, and with it [`floor`].
+//!   The cut-off variant holds this initial conductance fixed. On the QPC
+//!   branch the contact sets the starting voltage instead, or the target
+//!   current is unreachable within the stress voltage.
+//!   Before ohmic engagement the PFET is in its triode region and the spot grows under
+//!   nearly the full stress voltage. The run omits that phase. For the
+//!   ohmic model the initial conductance sets the leakage [`floor`], reached
+//!   if growth stops at the first sample.
 //! - **Growth and stop** as in every M5 test: the law of Palumbo, Lombardo
 //!   and Eizenberg 2014 (`d ln G_BD / dt = alpha(T_spot, V_spot)`, Eq. (3)),
 //!   the spherical film path of its Eq. (6) for `R_th`
@@ -59,7 +59,7 @@
 //! `t_obs` `1 s`, `eps` `5e-2`. The note does not state the channel length,
 //! the temperature, the stress duration or the node capacitance; how the
 //! setup handles each is written in the report. Rows:
-//! `docs/data-provenance.md`, "Linder et al. 2001 Fig. 6 table" and "M5
+//! `docs/data-provenance.md`, "Linder et al. 2001" and "M5
 //! Linder 2001 comparison inputs (#851)".
 //!
 //! # The ensemble and its spread
@@ -254,8 +254,8 @@ pub struct Inputs {
     pub d_1000: f64,
     /// The factor `f1` of the growth law.
     pub f1: f64,
-    /// Gate voltage at which the limiter engages, V: the run starts at
-    /// `G_BD0 = I_lim / v_engage`.
+    /// Ohmic engagement voltage, V. The run starts at `G_BD0 = I_lim / v_engage`
+    /// even if the QPC branch sets a different operating voltage.
     pub v_engage: f64,
     /// Observation window of the stop criterion, s.
     pub t_obs: f64,
@@ -347,6 +347,8 @@ pub fn variants() -> Vec<(&'static str, Inputs)> {
         ("V_engage = 2.6 V", Inputs { v_engage: 2.6, ..b }),
         ("t_obs = 0.1 s", Inputs { t_obs: 0.1, ..b }),
         ("t_obs = 10 s", Inputs { t_obs: 10.0, ..b }),
+        ("eps = 0.5", Inputs { eps: 0.5, ..b }),
+        ("eps = 0.005", Inputs { eps: 0.005, ..b }),
         ("g_c = 1 G0", Inputs { g_c: 1.0, ..b }),
         ("dt = 1e-3 s", Inputs { dt: 1e-3, ..b }),
     ]
@@ -505,6 +507,8 @@ pub struct Member {
     /// M4's operating point of the final spot at [`V_READ`], `None` without a
     /// final spot.
     pub read: Option<IvPoint>,
+    /// Spot voltage at the first sample, V. Unavailable for a failed run.
+    pub v_start: Option<f64>,
     /// The spot temperature at the stop, K (`NaN` without a final spot).
     pub t_spot: f64,
     /// A validity flag is set at the stop.
@@ -520,6 +524,7 @@ impl Member {
         regime,
         spot: None,
         read: None,
+        v_start: None,
         t_spot: f64::NAN,
         flagged: false,
         flagged_any: false,
@@ -583,12 +588,14 @@ pub fn member_in(setup: &Setup, path: &[u32], i_lim: f64, stages: &[(f64, f64)])
         Ok(s) => s,
         Err(e) => return Member::FAILED(Some(regime), MemberError::Growth(e)),
     };
+    let v_start = traj.samples.first().map(|s| s.v_spot);
     let flagged_any = traj.samples.iter().any(|s| s.flags.any());
     let Some(spot) = spot else {
         return Member {
             regime: Some(regime),
             spot: None,
             read: None,
+            v_start,
             t_spot: f64::NAN,
             flagged: false,
             flagged_any,
@@ -604,6 +611,7 @@ pub fn member_in(setup: &Setup, path: &[u32], i_lim: f64, stages: &[(f64, f64)])
         regime: Some(regime),
         spot: Some(spot),
         read: Some(read),
+        v_start,
         t_spot: stop.t_spot,
         flagged: stop.flags.any(),
         flagged_any,
@@ -683,6 +691,8 @@ pub enum Verdict {
     Below(f64),
     /// A one-sided entry: the median divided by the bound, which it exceeds.
     ExceedsBound(f64),
+    /// The median equals the strict lower bound.
+    EqualBound,
     /// A one-sided entry: the median divided by the bound, below it.
     BelowBound(f64),
 }
@@ -698,17 +708,19 @@ impl Verdict {
             Some(p90) if q.p50 > p90 => Self::Above(q.p50 / p90),
             Some(_) if q.p50 < lim.p10 => Self::Below(lim.p10 / q.p50),
             Some(_) => Self::Inside,
-            None if q.p50 >= lim.p10 => Self::ExceedsBound(q.p50 / lim.p10),
+            None if q.p50 > lim.p10 => Self::ExceedsBound(q.p50 / lim.p10),
+            None if q.p50 == lim.p10 => Self::EqualBound,
             None => Self::BelowBound(q.p50 / lim.p10),
         }
     }
 
-    /// The factor of a miss (`1` inside, `NaN` without a statistic).
+    /// Factor relative to the violated endpoint, or median divided by the
+    /// lower bound for a one-sided entry. Inside gives `1`, unavailable gives `NaN`.
     #[must_use]
     pub fn factor(&self) -> f64 {
         match self {
             Self::Unavailable => f64::NAN,
-            Self::Inside => 1.0,
+            Self::Inside | Self::EqualBound => 1.0,
             Self::Above(x) | Self::Below(x) | Self::ExceedsBound(x) | Self::BelowBound(x) => *x,
         }
     }
@@ -723,6 +735,7 @@ impl Verdict {
             Self::Above(_) => format!("above {x}"),
             Self::Below(_) => format!("below {x}"),
             Self::ExceedsBound(_) => format!("exceeds the bound {x}"),
+            Self::EqualBound => format!("equals the bound {x}"),
             Self::BelowBound(_) => format!("below the bound {x}"),
         }
     }
@@ -736,6 +749,7 @@ impl Verdict {
             Self::Above(x) => format!("above, {} P90", times(*x)),
             Self::Below(x) => format!("below, {} under P10", times(*x)),
             Self::ExceedsBound(x) => format!("exceeds the bound, {}", times(*x)),
+            Self::EqualBound => format!("equals the bound, {}", times(self.factor())),
             Self::BelowBound(x) => format!("below the bound, {}", times(*x)),
         }
     }
@@ -768,8 +782,11 @@ pub struct LimitResult {
     pub summary: Option<EnsembleSummary>,
     /// The leakage quantiles over the stopped members, `None` if none stopped.
     pub leakage: Option<Quantiles>,
-    /// The median member (the lower middle one), `None` if none stopped.
+    /// Index in the original run list of the lower middle member by resistance,
+    /// `None` if none stopped. The nested summary indexes only non-failed runs.
     pub median_member: Option<usize>,
+    /// Its spot voltage at the first sample, V.
+    pub v_start: Option<f64>,
     /// Its stop time, s (`NaN` if none stopped).
     pub t_stop: f64,
     /// Its spot temperature at the stop, K (`NaN` if none stopped).
@@ -790,10 +807,9 @@ impl LimitResult {
     }
 }
 
-/// The lowest leakage the ohmic model can give at `i_lim` with these inputs:
-/// `V_READ I_lim / v_engage`, the spot that has not grown since the limiter
-/// engaged. Growth only lowers the resistance, so a stopped ohmic run is
-/// never below it.
+/// The ohmic read-current floor `V_READ I_lim / v_engage` at the initial
+/// conductance. A run stopping at sample zero reaches this floor up to
+/// rounding. The formula only applies to an ohmic read.
 #[must_use]
 pub fn floor(i_lim: f64, inputs: &Inputs) -> f64 {
     V_READ * i_lim / inputs.v_engage
@@ -836,21 +852,11 @@ pub fn summarise_members(limit: Limit, members: &[Member]) -> LimitResult {
                 .count(),
         }
     });
-    let median_member = summary.as_ref().and_then(|s| s.median_member);
-    let median = median_member
-        .and_then(|i| kept.get(i).copied())
-        .map_or_else(
-            || Member {
-                regime: None,
-                spot: None,
-                read: None,
-                t_spot: f64::NAN,
-                flagged: false,
-                flagged_any: false,
-                error: None,
-            },
-            |i| members[i],
-        );
+    let median_member = summary
+        .as_ref()
+        .and_then(|s| s.median_member)
+        .map(|i| kept[i]);
+    let median = median_member.map(|i| &members[i]);
     LimitResult {
         limit,
         runs: members.len(),
@@ -870,8 +876,9 @@ pub fn summarise_members(limit: Limit, members: &[Member]) -> LimitResult {
         summary,
         leakage,
         median_member,
-        t_stop: median.spot.map_or(f64::NAN, |s| s.t_stop),
-        t_spot: median.t_spot,
+        v_start: median.and_then(|m| m.v_start),
+        t_stop: median.and_then(|m| m.spot).map_or(f64::NAN, |s| s.t_stop),
+        t_spot: median.map_or(f64::NAN, |m| m.t_spot),
     }
 }
 
@@ -1169,6 +1176,24 @@ pub fn render_sensitivity(baseline: &[LimitResult], variants: &[Variant]) -> Str
             })
             .collect();
         let _ = writeln!(s, "| {} | {} |", v.name, cells.join(" | "));
+    }
+    for v in variants
+        .iter()
+        .filter(|v| v.inputs.g_c != Inputs::BASELINE.g_c)
+    {
+        let starts = v.results.iter().map(|r| {
+            let voltage = r
+                .v_start
+                .map_or_else(|| "unavailable".to_owned(), |x| format!("{x:.5} V"));
+            format!("{}: {voltage}", amps(r.i_lim()))
+        });
+        let _ = writeln!(
+            s,
+            "
+Initial spot voltages for `{}` at fixed `G_BD0 = I_lim / V_engage` (first sample): {}.",
+            v.name,
+            starts.collect::<Vec<_>>().join(", ")
+        );
     }
     s
 }

@@ -37,8 +37,9 @@ reference trend has a row in `docs/data-provenance.md`
   (Ielmini2016, section 3, Figs. 8 and 9). Aguirre2019 links that set event to
   the progressive breakdown of gate oxides and models it with the
   Palumbo et al. 2014 growth law that M5 uses.
-- **No general gate-oxide law.** Linder2001 fixes five `10%–90%` post-breakdown
-  current ranges at `1.2 V` for a single `1.7 nm` NFET at `3.4 V` stress, with
+- **No general gate-oxide law.** Linder2001 gives four `10%–90%` post-breakdown
+  current ranges and one lower bound at `1.2 V` for a single `1.7 nm` NFET
+  at `3.4 V` stress, with
   no thickness, voltage, temperature or pulse-width series and no resistance
   formula. Open question 1 of the design note therefore remains **resolved for
   the direction and open for a general gate-oxide magnitude law**.
@@ -461,10 +462,10 @@ no resistance against the limit, in ohms; items 3 and 5 are still requested.
 - **Gate-oxide magnitude for one device only, and the model misses it.**
   Stathis2002 is qualitative. Linder2001 Fig. 6 (p. 94) gives measured
   `10 %–90 %` `I_BD` ranges at `1.2 V` for `1.7 nm` NFETs at `3.4 V` stress
-  across five limiter currents (`10 µA` to `30 mA`); the M5 model with an
-  ohmic spot is above every range (#851, `docs/validation/m5-linder2001.md`),
-  by a factor no growth input can remove. Linder2000 is [read] (#702) and
-  gives gate leakage at `1.5 V` against the limit for one `17 Å` oxide, in
+  at four limits (`10 µA` to `0.95 mA`) and a strict lower bound at
+  `30 mA`. The M5 ohmic median exceeds all four P90 values and satisfies
+  the bound (#851, `docs/validation/m5-linder2001.md`). Linder2000 is [read]
+  (#702) and gives gate leakage at `1.5 V` against the limit for one `17 Å` oxide, in
   current and without its stress conditions, not a resistance. Design note
   open question 1 stays open for other thicknesses and pulse widths.
   Issue #348 repeated the search and could not reach a text; what is needed
@@ -518,7 +519,7 @@ no resistance against the limit, in ohms; items 3 and 5 are still requested.
 | Series resistance `R_s` | Linder2001 ([read]) characterizes PFET limiters by `I_D(V_D = 2.5 V)` (`10 µA` to `30 mA` on `1.7 nm` NFET at `3.4 V`), not a linear `R_s` | `assumed` |
 | Series inductance `L` | Satake2000 Fig. 12 tests one external `L = 105 µH` (`260 Ω`) on `4.2 nm` SiO2 without `C` or `J_g`; no general value | `assumed` |
 | Supply resistance / drive time constant | No (Tomita1999: "the time constant", no value; Satake2000: `τ_disc`, `τ_rup` schematic only) | `assumed` |
-| Compliance current `I_C` | Form `R = V_C / I_C`, `V_C` about 0.5 V, for resistive-switching cells only (Ielmini2016); Linder2001 gives five `10%–90%` `I_BD(1.2 V)` ranges on `1.7 nm` NFET at `3.4 V` only (#348); Linder2000 ([read], #702) gives leakage at `1.5 V` against the limit for one `17 Å` oxide, in current, not resistance | `assumed` for gate oxides |
+| Compliance current `I_C` | Form `R = V_C / I_C`, `V_C` about 0.5 V, for resistive-switching cells only (Ielmini2016); Linder2001 gives four `10%–90%` `I_BD(1.2 V)` ranges and one lower bound on `1.7 nm` NFET at `3.4 V` only (#348); Linder2000 ([read], #702) gives leakage at `1.5 V` against the limit for one `17 Å` oxide, in current, not resistance | `assumed` for gate oxides |
 | Final resistance against stored energy | Direction only (Tomita1999 [read]; Satake2000 [read], `m` unprinted and area-dependent) | "model prediction" |
 
 Outcome: no read source fixes any of the four circuit inputs, and none gives a
@@ -555,15 +556,15 @@ exposes them as `ensemble_samples`, `ensemble_seed`, `read_voltage_low` and
   - *Magnitude for a stated-thickness gate oxide:* **compared for one case,
     and the model misses** (#851, `docs/validation/m5-linder2001.md`). With
     the model unchanged (ohmic spot, an ideal clamp at the PFET's effective
-    limit), the `1.2 V` leakage of a `1.7 nm` NFET spot is above the Linder2001
-    Fig. 6 `10 %–90 %` range at all five limits, by `26x` to `408x` at the
-    four two-sided ones and `4.5e4x` above the `> 1 mA` bound at `30 mA`; the
-    slope against the limit (`1.8` decades per decade) is close to the
-    measured `1.5`, so the miss is an offset of `2.3` to `3.0` decades, and
-    the ensemble has no spread. The miss is structural: an ohmic spot that
-    has not grown since the limiter engaged already leaks `0.48` of the
-    limit, against `0.2 %` to `24 %` measured. No other thickness, polarity
-    or pulse width is covered.
+    limit), the median `1.2 V` leakage of a `1.7 nm` NFET spot exceeds
+    P90 by `26x` to `408x` at the four limits with ranges in Linder2001
+    Fig. 6. At `30 mA` the median of `45.00 A` satisfies the sole measured
+    constraint, `> 1 mA`. Across the four ranges, the simulated slope is
+    `1.81` decades per decade against `1.52` for the measured midpoints.
+    The offset is `2.3` to `3.0` decades and the ensemble has no spread.
+    Even without growth the ohmic spot leaks `0.48` of the limit, above
+    all four P90 values. No other thickness, polarity or pulse width is
+    covered.
   - *Location of the soft/hard transition:* **not checkable.** Stathis2002
     gives only "about 10 kΩ" for a local hard spot. The model's boundary is the
     caller's `i_fail`, `hard_fraction` and `t_obs`.

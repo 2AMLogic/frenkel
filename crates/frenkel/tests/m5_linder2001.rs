@@ -4,9 +4,8 @@
 //!
 //! - The three generated blocks of the report equal the library's output byte
 //!   for byte, and are the same on 1, 2 and 8 threads.
-//! - The baseline verdict is above the measured entry at all five limits,
-//!   and the parameter-free floor (an ohmic spot that has not grown since
-//!   the limiter engaged) is already above every entry.
+//! - The baseline and the ohmic floor exceed P90 at four limits and satisfy
+//!   the strict lower bound at the fifth.
 //! - The stopped ohmic spot sits where its growth rate falls below the stop
 //!   criterion, and the staged run is a uniform fine run to within the coarse
 //!   stage's step.
@@ -18,8 +17,8 @@ use std::sync::OnceLock;
 
 use frenkel::compliance_validation::{
     baseline, floor, lattice, member, member_in, render_limits, render_sensitivity, render_slope,
-    run_limit, sensitivity, slope, Availability, Inputs, Limit, LimitResult, Quantiles, Verdict,
-    LIMITS, SAMPLES, SEED, T_STRESS, V_ENGAGE, V_READ,
+    run_limit, sensitivity, slope, summarise_members, Availability, Inputs, Limit, LimitResult,
+    Quantiles, Setup, Verdict, LIMITS, SAMPLES, SEED, T_STRESS, V_ENGAGE, V_READ,
 };
 use frenkel::conduction::qpc::SpotBranch;
 use frenkel::markdown_table::table_cells;
@@ -59,7 +58,7 @@ fn report_blocks_match_the_library() {
 }
 
 #[test]
-fn every_limit_is_above_the_measured_entry() {
+fn baseline_exceeds_four_upper_endpoints_and_satisfies_the_lower_bound() {
     for r in study() {
         let q = r.leakage.expect("every baseline run stops");
         assert_eq!((r.runs, r.stopped, r.unfinished, r.failed), (8, 8, 0, 0));
@@ -83,11 +82,9 @@ fn every_limit_is_above_the_measured_entry() {
     );
 }
 
-/// The parameter-free statement: an ohmic spot that passes the limit at the
-/// engagement voltage and has not grown since leaks `V_READ I_lim / V_engage`
-/// at the read bias, and that is above every entry of the table.
+/// The ohmic read at the engagement conductance is `V_READ I_lim / V_engage`.
 #[test]
-fn the_engagement_floor_is_above_every_entry() {
+fn the_ohmic_floor_exceeds_each_reported_endpoint() {
     for lim in LIMITS {
         let f = floor(lim.i_lim, &Inputs::BASELINE);
         let nearest = lim.p90.unwrap_or(lim.p10);
@@ -102,7 +99,7 @@ fn the_engagement_floor_is_above_every_entry() {
 #[test]
 fn the_stop_sits_where_the_rate_falls_below_the_criterion() {
     let inputs = Inputs::BASELINE;
-    let setup = frenkel::compliance_validation::Setup::new(inputs, lattice());
+    let setup = Setup::new(inputs, lattice());
     let law = inputs.law();
     let (eps, t_obs) = (inputs.eps, inputs.t_obs);
     let pth = frenkel::percolation::run_sample(
@@ -132,7 +129,7 @@ fn the_stop_sits_where_the_rate_falls_below_the_criterion() {
 /// The staged run is the uniform run to within the coarse stage's step.
 #[test]
 fn the_staged_run_is_a_uniform_fine_run() {
-    let setup = frenkel::compliance_validation::Setup::new(Inputs::BASELINE, lattice());
+    let setup = Setup::new(Inputs::BASELINE, lattice());
     let l = lattice();
     let pth = frenkel::percolation::run_sample(&l, frenkel::lattice::NeighbourRule::Face, SEED, 1);
     for i_lim in [10e-6, 65e-6] {
@@ -151,7 +148,7 @@ fn the_staged_run_is_a_uniform_fine_run() {
 #[test]
 fn the_ensemble_is_degenerate_and_the_same_on_every_thread_count() {
     let lim = LIMITS[4];
-    let setup = frenkel::compliance_validation::Setup::new(Inputs::BASELINE, lattice());
+    let setup = Setup::new(Inputs::BASELINE, lattice());
     let out = assert_f64_bits_identical_across_threads(|| {
         let r = run_limit(&setup, &lattice(), lim, SAMPLES, SEED);
         let q = r.leakage.unwrap();
@@ -164,7 +161,7 @@ fn the_ensemble_is_degenerate_and_the_same_on_every_thread_count() {
 /// One member carries the median: the sensitivity study runs one per limit.
 #[test]
 fn a_single_member_is_the_ensemble_median() {
-    let setup = frenkel::compliance_validation::Setup::new(Inputs::BASELINE, lattice());
+    let setup = Setup::new(Inputs::BASELINE, lattice());
     let lim = LIMITS[1];
     let many = run_limit(&setup, &lattice(), lim, SAMPLES, SEED);
     let one = run_limit(&setup, &lattice(), lim, 1, SEED);
@@ -176,36 +173,71 @@ fn a_single_member_is_the_ensemble_median() {
 }
 
 #[test]
-fn no_variant_enters_a_measured_interval() {
+fn median_member_indexes_the_original_run_list() {
+    let lim = LIMITS[2];
+    let path = frenkel::percolation::run_sample(
+        &lattice(),
+        frenkel::lattice::NeighbourRule::Face,
+        SEED,
+        0,
+    )
+    .path;
+    let contact = Setup::new(
+        Inputs {
+            g_c: 1.0,
+            ..Inputs::BASELINE
+        },
+        lattice(),
+    );
+    let failed = member(&contact, &path, lim.i_lim);
+    let stopped = member(&Setup::new(Inputs::BASELINE, lattice()), &path, lim.i_lim);
+    let result = summarise_members(lim, &[failed, stopped]);
+    assert_eq!((result.failed, result.stopped), (1, 1));
+    assert_eq!(result.median_member, Some(1));
+    assert_eq!(result.t_stop, stopped.spot.unwrap().t_stop);
+    assert_eq!(result.t_spot, stopped.t_spot);
+    assert_eq!(result.v_start, stopped.v_start);
+}
+
+#[test]
+fn sensitivity_respects_the_ohmic_floor_and_the_measured_bounds() {
     let base = study();
     for v in variants() {
-        for (r, b) in v.results.iter().zip(base) {
-            if let Some(q) = r.leakage {
-                assert!(
-                    q.p50 > floor(r.i_lim(), &v.inputs),
-                    "{}: {}",
-                    v.name,
-                    r.i_lim()
-                );
-                let above = match r.verdict() {
-                    Verdict::Above(x) | Verdict::ExceedsBound(x) => x > 1.0,
-                    Verdict::Inside | Verdict::Below(_) | Verdict::BelowBound(_) => false,
-                    Verdict::Unavailable => false,
-                };
-                assert!(above, "{}: {} {:?}", v.name, r.i_lim(), r.verdict());
-                let _ = b;
+        for r in &v.results {
+            let Some(q) = r.leakage else {
+                assert_eq!(r.verdict(), Verdict::Unavailable);
+                continue;
+            };
+            assert!(
+                matches!(r.verdict(), Verdict::Above(x) | Verdict::ExceedsBound(x) if x > 1.0),
+                "{}: {} {:?}",
+                v.name,
+                r.i_lim(),
+                r.verdict()
+            );
+            if q.qpc == 0 {
+                let initial = floor(r.i_lim(), &v.inputs);
+                if r.no_growth == r.stopped {
+                    assert!(
+                        within_ref(q.p50, initial, 1e-12),
+                        "{}: {}",
+                        v.name,
+                        r.i_lim()
+                    );
+                } else {
+                    assert!(q.p50 > initial, "{}: {}", v.name, r.i_lim());
+                }
             }
         }
     }
-    // The criterion reads eps / t_obs only, so a tenfold rate is a tenfold
-    // window, and the two stop at the same spot to within the coarse
-    // stage's step (the crossing falls in different stages).
     let get = |name: &str| {
         variants()
             .iter()
             .find(|v| v.name == name)
             .unwrap_or_else(|| panic!("no variant {name:?}"))
     };
+    // Scaling the rate or the window gives the same continuous stop
+    // condition, but the sampled crossings can fall in different stages.
     for (a, b) in [
         ("D(1000 K) x10", "t_obs = 10 s"),
         ("D(1000 K) /10", "t_obs = 0.1 s"),
@@ -215,11 +247,39 @@ fn no_variant_enters_a_measured_interval() {
             assert!(within_ref(x, y, 2e-4), "{a} against {b}: {x} vs {y}");
         }
     }
+    // Changing eps alone gives the same stopping rule on the same trajectory.
+    for (threshold, window) in [
+        ("eps = 0.5", "t_obs = 0.1 s"),
+        ("eps = 0.005", "t_obs = 10 s"),
+    ] {
+        let variant = get(threshold);
+        assert_eq!(
+            variant.inputs,
+            Inputs {
+                eps: variant.inputs.eps,
+                ..Inputs::BASELINE
+            }
+        );
+        for (x, y) in variant.results.iter().zip(&get(window).results) {
+            assert_eq!(x.leakage, y.leakage);
+            assert_eq!(x.t_stop, y.t_stop);
+        }
+    }
+    let no_growth = &get("kappa x10").results[0];
+    assert_eq!((no_growth.stopped, no_growth.no_growth), (1, 1));
+    assert_eq!(no_growth.t_stop, 0.0);
+
     // The cut-off variant: a QPC read at the lowest limit, a failed run at
     // 130 µA (the example's contact cannot carry the limit), the baseline
     // elsewhere.
     let g = get("g_c = 1 G0");
     assert_eq!(g.results[0].leakage.unwrap().qpc, 1);
+    assert!(within_ref(g.results[0].v_start.unwrap(), 0.45042, 1e-5));
+    assert!(within_ref(g.results[1].v_start.unwrap(), 1.87783, 1e-5));
+    assert_eq!(g.results[2].v_start, None);
+    for r in &g.results[3..] {
+        assert!(within_ref(r.v_start.unwrap(), V_ENGAGE, 1e-12));
+    }
     assert_eq!((g.results[2].failed, g.results[2].stopped), (1, 0));
     assert!(g.results[2].leakage.is_none());
     assert_eq!(g.results[2].summary, None);
@@ -250,12 +310,12 @@ fn the_one_sided_and_two_sided_comparisons() {
     assert_eq!(Verdict::of(q(0.0, 2e-5, 0.0), &two), Verdict::Above(2.0));
     assert_eq!(Verdict::of(q(0.0, 5e-7, 0.0), &two), Verdict::Below(2.0));
     assert_eq!(Verdict::of(None, &two), Verdict::Unavailable);
-    let one = Limit {
-        i_lim: 1e-3,
-        limiter: "",
-        p10: 1e-3,
-        p90: None,
-    };
+    let one = LIMITS[4];
+    let equal = Verdict::of(q(0.0, one.p10, 0.0), &one);
+    assert_eq!(equal, Verdict::EqualBound);
+    assert_eq!(equal.factor(), 1.0);
+    assert_eq!(equal.cell(), "equals the bound, 1.00x");
+    assert_eq!(equal.short(), "equals the bound 1.00x");
     assert_eq!(
         Verdict::of(q(0.0, 45.0, 0.0), &one),
         Verdict::ExceedsBound(45e3)
@@ -270,7 +330,7 @@ fn the_one_sided_and_two_sided_comparisons() {
 
 #[test]
 fn the_read_branch_is_reported_and_the_ohmic_read_is_the_chord() {
-    let setup = frenkel::compliance_validation::Setup::new(Inputs::BASELINE, lattice());
+    let setup = Setup::new(Inputs::BASELINE, lattice());
     let l = lattice();
     let pth = frenkel::percolation::run_sample(&l, frenkel::lattice::NeighbourRule::Face, SEED, 2);
     let m = member(&setup, &pth.path, LIMITS[0].i_lim);
@@ -295,22 +355,37 @@ fn the_provenance_rows_exist() {
             .find(|l| l.starts_with(prefix))
             .unwrap_or_else(|| panic!("no row starting {prefix:?}"))
     };
-    let table = row("| Linder et al. 2001 Fig. 6 table");
-    let cells = table_cells(table);
-    assert_eq!(cells.len(), 7, "{cells:?}");
-    assert!(cells[4].contains("doi:10.1109/VLSIT.2001.934965"));
-    assert!(cells[4].contains("Fig. 6 table"));
+    let datum = |name: &str, unit: &str| {
+        let cells = table_cells(row(&format!("| Linder et al. 2001 {name} |")));
+        assert_eq!(cells.len(), 7, "{cells:?}");
+        assert_eq!(cells[2], unit);
+        assert!(cells[4].contains(frenkel::compliance_validation::LINDER_2001));
+        assert!(cells[4].contains("Fig. 6 table, p. 94"));
+        cells[1].clone()
+    };
+    for (lim, label) in LIMITS
+        .iter()
+        .zip(["10 µA", "65 µA", "130 µA", "0.95 mA", "30 mA"])
+    {
+        let current = |name: &str| datum(&format!("{label} {name}"), "A");
+        assert_eq!(
+            current("effective limit").parse::<f64>().unwrap(),
+            lim.i_lim
+        );
+        let gate = datum(&format!("{label} PFET gate"), "V");
+        assert!(lim.limiter.ends_with(&format!("{gate} V")));
+        if let Some(p90) = lim.p90 {
+            assert_eq!(current("leakage P10").parse::<f64>().unwrap(), lim.p10);
+            assert_eq!(current("leakage P90").parse::<f64>().unwrap(), p90);
+        } else {
+            let bound = current("leakage bound");
+            assert_eq!(
+                bound.strip_prefix("> ").unwrap().parse::<f64>().unwrap(),
+                lim.p10
+            );
+        }
+    }
     let inputs = table_cells(row("| M5 Linder 2001 comparison inputs (#851)"));
     assert!(inputs[4].starts_with("assumed:"), "{inputs:?}");
     assert!(inputs[4].contains("KAPPA_SIO2"), "{inputs:?}");
-    // The measured entries are in the provenance row.
-    for needle in [
-        "1.6e-8 to 9.4e-7",
-        "4.5e-7 to 9.0e-6",
-        "9.5e-7 to 8.0e-6",
-        "8.4e-5 to 2.3e-4",
-        "3.0e-2",
-    ] {
-        assert!(cells[1].contains(needle), "{needle}: {}", cells[1]);
-    }
 }
