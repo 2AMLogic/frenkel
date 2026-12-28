@@ -83,8 +83,8 @@ use core::fmt;
 use std::fmt::Write as _;
 
 use crate::compliance::{
-    final_spot, quantile, read_out, summarise, EnsembleMember, EnsembleSummary, FinalSpot,
-    StackCircuit, StopCriterion,
+    final_spot, quantile, read_out, summarise_outcomes, EnsembleSummary, FinalSpot, StackCircuit,
+    StopCriterion, DEFAULT_QUANTILES,
 };
 use crate::conduction::qpc::{BranchThreshold, QuantumPointContact, SpotBranch};
 use crate::conduction::stack::{Drive, IvPoint, SeriesCircuit, SpotModel, StackError, StackIv};
@@ -510,7 +510,7 @@ impl fmt::Display for MemberError {
 /// The outcome of one member of an ensemble.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Member {
-    /// The regime of the run, `None` if the run failed before it was set.
+    /// The regime, if the run reached the observation window and was classified.
     pub regime: Option<Regime>,
     /// The final spot, `None` if growth had not stopped within the run or the
     /// run failed.
@@ -610,18 +610,19 @@ pub fn member_in(setup: &Setup, path: &[u32], i_lim: f64, stages: &[(f64, f64)])
         Err(e) => return Member::FAILED(None, MemberError::Growth(e)),
     };
     let regime = match classify(&traj, &setup.criteria) {
-        Ok(cl) => cl.regime,
+        Ok(cl) => Some(cl.regime),
+        Err(GrowthError::TrajectoryTooShort) if !traj.samples.is_empty() => None,
         Err(e) => return Member::FAILED(None, MemberError::Classify(e)),
     };
     let spot = match final_spot(&traj, &setup.stop, &c) {
         Ok(s) => s,
-        Err(e) => return Member::FAILED(Some(regime), MemberError::Growth(e)),
+        Err(e) => return Member::FAILED(regime, MemberError::Growth(e)),
     };
     let v_start = traj.samples.first().map(|s| s.v_spot);
     let flagged_any = traj.samples.iter().any(|s| s.flags.any());
     let Some(spot) = spot else {
         return Member {
-            regime: Some(regime),
+            regime,
             spot: None,
             read: None,
             v_start,
@@ -633,11 +634,11 @@ pub fn member_in(setup: &Setup, path: &[u32], i_lim: f64, stages: &[(f64, f64)])
     };
     let read = match read_out(&setup.stack, &[], path, spot.g_bd, &[V_READ]) {
         Ok(v) => v[0],
-        Err(e) => return Member::FAILED(Some(regime), MemberError::Read(e)),
+        Err(e) => return Member::FAILED(regime, MemberError::Read(e)),
     };
     let stop = &traj.samples[spot.index];
     Member {
-        regime: Some(regime),
+        regime,
         spot: Some(spot),
         read: Some(read),
         v_start,
@@ -806,8 +807,9 @@ pub struct LimitResult {
     pub flagged_any: usize,
     /// The first error met, if any.
     pub error: Option<MemberError>,
-    /// [`summarise`] over the members that did not fail: resistance quantiles
-    /// (5, 50, 95 %) and regime fractions; `None` if every member failed.
+    /// Resistance quantiles (5, 50, 95 %) over stopped members and regime
+    /// fractions over all non-failed members, including the unclassified
+    /// fraction. `None` if every member failed.
     pub summary: Option<EnsembleSummary>,
     /// The leakage quantiles over the stopped members, `None` if none stopped.
     pub leakage: Option<Quantiles>,
@@ -853,15 +855,10 @@ pub fn summarise_members(limit: Limit, members: &[Member]) -> LimitResult {
         .filter(|(_, m)| m.error.is_none())
         .map(|(i, _)| i)
         .collect();
-    let ensemble: Vec<EnsembleMember> = kept
-        .iter()
-        .map(|&i| EnsembleMember {
-            regime: members[i].regime.unwrap_or(Regime::Progressive),
-            spot: members[i].spot,
-        })
-        .collect();
-    let summary = (!ensemble.is_empty())
-        .then(|| summarise(&ensemble, &[0.05, 0.5, 0.95]).expect("a non-empty run list"));
+    let summary = (!kept.is_empty()).then(|| {
+        let outcomes = kept.iter().map(|&i| (members[i].regime, members[i].spot));
+        summarise_outcomes(outcomes, &DEFAULT_QUANTILES).expect("a non-empty run list")
+    });
     let stopped: Vec<&Member> = members.iter().filter(|m| m.spot.is_some()).collect();
     let mut currents: Vec<f64> = stopped
         .iter()

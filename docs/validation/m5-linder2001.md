@@ -129,7 +129,9 @@ How the setup handles the four unstated conditions:
   variant ends the same stress trajectory at `4 s`, with `t_obs = 1 s`
   and `eps = 0.05` in both runs. A member that has yet to satisfy the
   stop criterion at the exposure endpoint is unfinished and contributes
-  no final leakage. Section 6 gives the result at each limit.
+  no final leakage. If exposure ends before `t_obs`, the regime is
+  unclassified. Any stop already observed still contributes its leakage
+  and final resistance. Section 6 gives the result at each limit.
 - **Node capacitance.** Not represented. The compliance model is
   quasi-static: the limiter's current drives the growth and there is no
   discharge transient. The stored-energy path (`compliance::discharge`,

@@ -182,6 +182,55 @@ fn a_stop_after_the_stress_endpoint_supplies_no_leakage() {
 }
 
 #[test]
+fn short_exposure_preserves_unfinished_and_stopped_members() {
+    let limit = LIMITS[0];
+    let short_exposure = &[STAGES[0], STAGES[1], (1.0, 0.3)];
+    let run = |kappa| {
+        let setup = Setup::new(
+            Inputs {
+                kappa,
+                stages: short_exposure,
+                ..Inputs::BASELINE
+            },
+            lattice(),
+        );
+        run_limit(&setup, &lattice(), limit, 1, SEED)
+    };
+
+    let unfinished = run(Inputs::BASELINE.kappa);
+    assert_eq!(
+        (unfinished.stopped, unfinished.unfinished, unfinished.failed),
+        (0, 1, 0)
+    );
+    assert_eq!(unfinished.leakage, None);
+
+    let stopped = run(10.0 * Inputs::BASELINE.kappa);
+    assert_eq!(
+        (stopped.stopped, stopped.unfinished, stopped.failed),
+        (1, 0, 0)
+    );
+    assert_eq!(stopped.no_growth, 1);
+    assert_eq!(stopped.t_stop, 0.0);
+    assert_eq!(stopped.median_member, Some(0));
+    assert!(within_ref(stopped.leakage.unwrap().p50, 4.8e-6, 1e-12));
+
+    for result in [unfinished, stopped] {
+        let summary = result.summary.unwrap();
+        assert_eq!((summary.runs, summary.stopped), (1, result.stopped));
+        assert_eq!(summary.fraction_unclassified, 1.0);
+        assert_eq!(
+            (
+                summary.fraction_soft,
+                summary.fraction_progressive,
+                summary.fraction_hard
+            ),
+            (0.0, 0.0, 0.0)
+        );
+        assert_eq!(summary.resistance_quantiles.is_empty(), result.stopped == 0);
+    }
+}
+
+#[test]
 fn current_units_are_preserved_outside_the_prefix_table() {
     assert_eq!(amps(1e-18), "1.00e-18 A");
     assert_eq!(amps(1e-15), "1.00 fA");
