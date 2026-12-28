@@ -402,7 +402,9 @@ Initial spot voltages at fixed `G_BD0 = I_lim / V_engage` (first sample) in this
   the note's Fig. 5 puts near `2.5 V`. Taking `2.5 V`, the conductance of
   the P90 device at the read is `5x` below its conductance in stress
   (`10 µA / 2.5 V` against `940 nA / 1.2 V`) and the P10 device's `300x`
-  below; a higher stress voltage would ask for more.
+  below. A higher stress voltage at the same current means a lower
+  conductance in stress and would ask for less: at `3.4 V` the P90 ratio
+  falls from `5.1x` to `3.75x`.
 - **A deeper barrier cannot supply it under this initialization.** Growth
   leaves the zero-bias conductance at `G_stop >= I_lim / 2.5 V`. For any
   barrier top at or above the Fermi level (`x <= 0`), `F >= 1` on the

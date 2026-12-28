@@ -390,7 +390,7 @@ fn coupled_slope_at_zero_bias_is_the_grown_conductance() {
             if g == 0.0 {
                 // The lower boundary: no modes, no current, no slope.
                 assert_eq!(
-                    (slope, finite, analytic, c.coupled_modes(g)),
+                    (slope, finite, analytic, c.coupled_modes(g).unwrap()),
                     (0.0, 0.0, 0.0, 0.0)
                 );
                 continue;
@@ -406,7 +406,7 @@ fn coupled_slope_at_zero_bias_is_the_grown_conductance() {
             assert!((finite / analytic - 1.0).abs() < 1e-7, "x={x} g={grown}");
             // The mode count that gives it.
             assert!(
-                (c.coupled_modes(g) * g0 * sigma(x) / g - 1.0).abs() < 1e-14,
+                (c.coupled_modes(g).unwrap() * g0 * sigma(x) / g - 1.0).abs() < 1e-14,
                 "x={x} g={grown}"
             );
         }
@@ -470,7 +470,7 @@ fn coupled_current_is_the_fixed_contact_at_the_derived_mode_count() {
         let c = contact(1.0, ALPHA, x);
         for &grown in &[1e-3, 0.5, 3.0, 250.0, 1e6] {
             let g = grown * g0;
-            let rescaled = contact(c.coupled_modes(g), ALPHA, x);
+            let rescaled = contact(c.coupled_modes(g).unwrap(), ALPHA, x);
             assert!((rescaled.zero_bias_conductance() / g - 1.0).abs() < 1e-14);
             for &v in &[1e-3, 0.05, 0.2, 1.0, 2.5, -1.3] {
                 let (a, b) = (
@@ -499,7 +499,7 @@ fn coupled_contact_at_the_boundaries_of_the_design() {
     for &x in &ZERO_BIAS_X {
         let c = contact(1.0, ALPHA, x);
         assert_eq!(c.coupled_current(0.0, 2.0).unwrap(), 0.0);
-        assert_eq!(c.coupled_modes(0.0), 0.0);
+        assert_eq!(c.coupled_modes(0.0).unwrap(), 0.0);
         let i = c.coupled_current(g, 0.7).unwrap();
         assert_eq!(c.coupled_current(4.0 * g, 0.7).unwrap(), 4.0 * i);
         assert_eq!(c.coupled_current(g / 1024.0, 0.7).unwrap(), i / 1024.0);
@@ -521,7 +521,7 @@ fn coupled_contact_at_the_boundaries_of_the_design() {
     let u = ALPHA * v / 2.0;
     let sinh = g * v * u.sinh() / u;
     assert!((deep.coupled_current(g, v).unwrap() / sinh - 1.0).abs() < 1e-12);
-    assert!(deep.coupled_modes(g).is_infinite());
+    assert!(deep.coupled_modes(g).unwrap().is_infinite());
     assert_eq!(deep.coupled_differential_conductance(g, 0.0).unwrap(), g);
     assert!(
         (deep.coupled_differential_conductance(g, v).unwrap() / (g * u.cosh()) - 1.0).abs() < 1e-12
@@ -532,7 +532,7 @@ fn coupled_contact_at_the_boundaries_of_the_design() {
         assert_eq!(open.coupled_current(g, v).unwrap(), g * v);
         assert_eq!(open.coupled_differential_conductance(g, v).unwrap(), g);
     }
-    assert!((open.coupled_modes(g) * g0 / g - 1.0).abs() < 1e-14);
+    assert!((open.coupled_modes(g).unwrap() * g0 / g - 1.0).abs() < 1e-14);
     // Invalid inputs are errors, never a value; an overflowing current too.
     let c = contact(1.0, ALPHA, -2.0);
     for (g, v) in [(-1.0, 0.1), (f64::NAN, 0.1), (f64::INFINITY, 0.1)] {
@@ -612,9 +612,9 @@ fn coupled_contact_beyond_the_overflow_of_the_exponential() {
     // The mode count at `G_BD = 0` is `0`, whatever the barrier.
     for &x in &[-12.0, -800.0, -1e5, 0.0, 1e5] {
         let c = contact(1.0, ALPHA, x);
-        assert_eq!(c.coupled_modes(0.0), 0.0, "x={x}");
+        assert_eq!(c.coupled_modes(0.0).unwrap(), 0.0, "x={x}");
     }
-    assert!(deep.coupled_modes(g).is_infinite());
+    assert!(deep.coupled_modes(g).unwrap().is_infinite());
 }
 
 /// A narrow window at the barrier top: the two terms of the window are each
@@ -659,8 +659,37 @@ fn coupled_contact_overflows_only_where_the_result_does() {
     }
     // The mode count, `g e^{800} / G0` for a barrier this closed.
     let closed = contact(1.0, ALPHA, -800.0);
-    let n = closed.coupled_modes(1e-100);
+    let n = closed.coupled_modes(1e-100).unwrap();
     let truth = (800.0 + (1e-100 / CONDUCTANCE_QUANTUM.value()).ln()).exp();
     assert!((n / truth - 1.0).abs() < 1e-10, "{n} vs {truth}");
-    assert!(closed.coupled_modes(1.0).is_infinite());
+    assert!(closed.coupled_modes(1.0).unwrap().is_infinite());
+}
+
+/// No intermediate product loses the scale of the result. At `x = -740`,
+/// `u = 740` the smallest subnormal `G_BD` carries microamperes: `x + u = 0`,
+/// so `L = ln 2`, `sigma(x + u) = 1/2` and `1 / sigma(x) = e^{740}`. At the
+/// other end `G_BD V` overflows while the current, `G_BD V F`, does not.
+#[test]
+fn coupled_contact_keeps_the_scale_of_the_whole_product() {
+    let c = contact(1.0, 1480.0, -740.0);
+    let g = f64::from_bits(1);
+    let scale = (g.ln() + 740.0).exp();
+    let i = c.coupled_current(g, 1.0).unwrap();
+    assert!((i / (scale * std::f64::consts::LN_2 / 1480.0) - 1.0).abs() < 1e-10);
+    assert!((i / 5.524144e-6 - 1.0).abs() < 1e-6, "{i}");
+    let d = c.coupled_differential_conductance(g, 1.0).unwrap();
+    assert!((d / (scale / 4.0) - 1.0).abs() < 1e-10, "{d}");
+
+    // `x = 5`, `u = 20`.
+    let c = contact(1.0, 20.0, 5.0);
+    let i = c.coupled_current(1e308, 2.0).unwrap();
+    assert!((i / 1.2584224e308 - 1.0).abs() < 1e-7, "{i}");
+    assert_eq!(c.coupled_current(1e308, -2.0).unwrap(), -i);
+
+    for bad in [-1.0, f64::NAN, f64::INFINITY] {
+        assert!(matches!(
+            c.coupled_modes(bad),
+            Err(QpcError::InvalidSpotConductance(_))
+        ));
+    }
 }

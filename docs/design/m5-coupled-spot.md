@@ -172,11 +172,11 @@ and no source read gives it.
 |---|---|---|
 | `G_BD = 0` | `N = 0`, `I = 0` and `dI/dV = 0` at every finite bias, whatever the barrier; the spot carries no current, and a current-driven solve returns `TargetUnreachable` | `conduction_qpc.rs` `coupled_contact_at_the_boundaries_of_the_design`, `coupled_contact_beyond_the_overflow_of_the_exponential`; `conduction_stack.rs` `the_coupled_spot_at_its_boundaries_and_the_cut_off` |
 | `0 < G_BD < inf` | Supported without ceiling; `I` is exactly proportional to `G_BD` (doubling it doubles the current) | same |
-| Barrier above `E_F` (`x < 0`) | Supra-ohmic, `F > 1`; `F` grows like `e^u / u` at large `u`, so a closed barrier at a large bias can overflow: `QpcError::NonFiniteResult`, as for the fixed contact. The differential conductance grows like `e^u` there too. Exponentials are applied after the factors that compensate them, so the current, the differential conductance and `coupled_modes` overflow only where their own value does not fit in `f64` | `conduction_qpc.rs` `coupled_contact_at_the_boundaries_of_the_design`, `coupled_contact_beyond_the_overflow_of_the_exponential`, `coupled_contact_overflows_only_where_the_result_does` |
-| Closed barrier (`x <= −745`, `sigma(x)` underflows; `x = −inf`) | The `sinh` law `I = G_BD V sinh(u) / u`, finite; `coupled_modes` is `+inf` for `G_BD > 0` (`0` at `G_BD = 0`), since no finite count represents it | same |
+| Barrier above `E_F` (`x < 0`) | Supra-ohmic, `F > 1`. While the bias window stays well below the barrier (`u << −x`), `F` grows like `sinh(u) / u`; far above it (`u >> −x`), `F` tends to the constant `1 / (2 sigma(x))`. The current, the differential conductance and `coupled_modes` are formed with the binary exponents apart from the mantissas (`scaled_product`), so they leave the range of `f64` only where their own value does: then the current and the differential conductance return `QpcError::NonFiniteResult` and `coupled_modes` returns `+inf` | `conduction_qpc.rs` `coupled_contact_at_the_boundaries_of_the_design`, `coupled_contact_beyond_the_overflow_of_the_exponential`, `coupled_contact_overflows_only_where_the_result_does`, `coupled_contact_keeps_the_scale_of_the_whole_product`; `conduction_stack.rs` `a_reachable_clamp_is_not_lost_to_underflow` |
+| Closed barrier (`x <= −745`, `sigma(x)` underflows; `x = −inf`) | For `u << −x`, the `sinh` law `I = G_BD V sinh(u) / u`. `coupled_modes` is `0` at `G_BD = 0`; otherwise it is `G_BD e^{−x} / G0` where that fits in `f64` (a small `G_BD`) and `+inf` where it does not (always at `x = −inf`) | same |
 | Barrier top at `E_F` (`x = 0`) | Exactly ohmic, `N = 2 G_BD / G0` | same |
 | Open barrier (`x = +inf`) | Exactly ohmic at `G_BD`, whatever the bias | same |
-| `G_BD` negative or not finite | `QpcError::InvalidSpotConductance`, never a value or a branch | same |
+| `G_BD` negative or not finite | `QpcError::InvalidSpotConductance` from the current, the differential conductance, `coupled_modes` and the branch selection; never a value or a branch | same |
 | Numerical tolerance of the slope | Exactly `G_BD` from the differential conductance at `V = 0`; `I / V` at `u = 1e-6` ([`ZERO_BIAS_U`]) within `1e-9` ([`ZERO_BIAS_REL_TOL`]), the fixed contact's tolerance, over `x` from `−12` to `9` and `G_BD` from `1e-6 G0` to `1e6 G0` | `conduction_qpc.rs` `coupled_slope_at_zero_bias_is_the_grown_conductance` |
 
 The ratio `L / sigma(x)` is computed as `(1 + e^{−x}) L` in an arrangement
@@ -184,10 +184,11 @@ that keeps the closed-barrier limit (`window_over_sigma`, module docs of
 `conduction::qpc`), and agrees with the plain ratio to `1e-13` wherever
 both are finite. The two ratios `sigma(x ± u) / sigma(x)` of the
 differential conductance (`sigma_ratio`) lie, apart from one exponential, in
-`[1/2, 2]`. Both helpers return that exponent separately, and it is applied
-to the whole product, so an intermediate exponential does not overflow ahead
-of a small `G_BD`. In a narrow window straddling the barrier top (`u <= 1`)
-`L` is formed as `ln_1p(sigma(x − u) (e^{2u} − 1))`, without the
+`[1/2, 2]`. Both helpers return that exponent separately, and it is combined
+with every other factor at once, so no intermediate product overflows or
+underflows. Below `u = 1e-9` the shape is `1` to double precision and the
+contact is evaluated as ohmic. In a narrow window straddling the barrier top
+(`u <= 1`) `L` is formed as `ln_1p(sigma(x − u) (e^{2u} − 1))`, without the
 cancellation of two softplus terms.
 
 ## 6. The branch transition

@@ -899,7 +899,7 @@ fn the_coupled_spot_at_its_boundaries_and_the_cut_off() {
         s.at_stack_voltage(&spot_state(&path, -1.0), v).unwrap_err(),
         StackError::Qpc(QpcError::InvalidSpotConductance(-1.0))
     );
-    assert!(qpc().coupled_modes(g) * CONDUCTANCE_QUANTUM.value() > g);
+    assert!(qpc().coupled_modes(g).unwrap() * CONDUCTANCE_QUANTUM.value() > g);
 }
 
 /// A crossing of the cut-off under a current drive needs voltage headroom:
@@ -922,6 +922,29 @@ fn crossing_the_cut_off_needs_voltage_headroom() {
         s.solve(&spot_state(&path, cut), drive),
         Err(StackError::TargetUnreachable { .. })
     ));
+}
+
+/// A clamp that the coupled contact reaches is not refused because a factor
+/// of its current underflows: at `x = -740`, `alpha = 1480/eV`, the smallest
+/// subnormal conductance carries `5.5 uA` at `1 V`.
+#[test]
+fn a_reachable_clamp_is_not_lost_to_underflow() {
+    let lat = lattice(2, 2);
+    let path = column_path(&lat, 1, 1);
+    let contact =
+        QuantumPointContact::new(p(1.0, "1"), p(0.5 * Q, "J"), p(1480.0 / Q, "1/J")).unwrap();
+    let spot = SpotModel::coupled(contact, BranchThreshold::new(p(1.0, "1")).unwrap());
+    let s = stack(single(2), lat, Vec::new(), 0.0, 0.0).with_spot_model(spot);
+    let solution = s
+        .solve(
+            &spot_state(&path, f64::from_bits(1)),
+            Drive::Current {
+                i_target: 1e-6,
+                v_max: 1.0,
+            },
+        )
+        .unwrap();
+    assert!(solution.v_c > 0.9 && solution.v_c < 1.0, "{}", solution.v_c);
 }
 
 /// The coupled spot with defective columns, which the stack evaluates in

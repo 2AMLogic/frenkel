@@ -123,6 +123,9 @@
 //! finite-bias current steps by `F`. No parameter is added: `phi_rel` and
 //! `alpha` are the contact's, `assumed` as before.
 //!
+//! At fixed `x < 0`, `F` grows like `sinh(u) / u` while `u << -x` and tends
+//! to the constant `1 / (2 sigma(x))` for `u >> -x`.
+//!
 //! The ratio `L / sigma(x)` is formed as `(1 + e^{-x}) L` in an arrangement
 //! that keeps the closed-barrier limit: as `x -> -inf` both `L` and
 //! `sigma(x)` underflow on their own, while `e^u (1 + e^{x}) (1 - e^{-2u}) /
@@ -199,7 +202,7 @@
 //! // The coupled contact: the same barrier, grown to 3 G0 at zero bias. Its
 //! // mode count exceeds 3 because the barrier top is above E_F.
 //! let g = 3.0 * g0;
-//! assert!(qpc.coupled_modes(g) > 3.0);
+//! assert!(qpc.coupled_modes(g).unwrap() > 3.0);
 //! assert_eq!(qpc.coupled_current(g, 0.0).unwrap(), 0.0);
 //! let i = qpc.coupled_current(g, 0.2).unwrap();
 //! assert!(i > g * 0.2, "supra-ohmic: the barrier is above E_F");
@@ -411,22 +414,27 @@ impl QuantumPointContact {
     /// The mode count of the coupled contact, `N(G_BD) = G_BD / (G0 σ(x))`:
     /// the number of modes that give this contact's barrier the zero-bias
     /// conductance `g_bd` (S), the grown spot conductance (module docs, "The
-    /// coupled contact"). `g_bd = 0` gives `0`, whatever the barrier. A
-    /// closed barrier (`x` so negative that `σ(x)` underflows) gives `+inf`
-    /// for `g_bd > 0`: the current itself stays finite
-    /// ([`Self::coupled_current`]), only the count does not represent it.
-    #[must_use]
-    pub fn coupled_modes(&self, g_bd: f64) -> f64 {
+    /// coupled contact"). `g_bd = 0` gives `0`, whatever the barrier. The
+    /// count is `+inf` only where it does not fit in `f64`, which a closed
+    /// barrier (`x` very negative) reaches at a small `g_bd`; the current
+    /// ([`Self::coupled_current`]) does not go through the count.
+    ///
+    /// # Errors
+    ///
+    /// [`QpcError::InvalidSpotConductance`] for a `g_bd` that is negative or
+    /// not finite.
+    pub fn coupled_modes(&self, g_bd: f64) -> Result<f64, QpcError> {
+        self.check_coupled(g_bd, 0.0)?;
         let x = self.x();
-        if g_bd == 0.0 {
+        let g0 = CONDUCTANCE_QUANTUM.value();
+        Ok(if g_bd == 0.0 {
             g_bd
         } else if x >= 0.0 {
-            g_bd / (CONDUCTANCE_QUANTUM.value() * logistic(x))
+            g_bd / (g0 * logistic(x))
         } else {
-            // 1 / sigma(x) = e^{-x} (1 + e^x), scaled so that the count
-            // overflows only if it does not fit, not when `e^{-x}` does not.
-            times_exp(g_bd * (1.0 + x.exp()) / CONDUCTANCE_QUANTUM.value(), -x)
-        }
+            // 1 / sigma(x) = e^{-x} (1 + e^x).
+            scaled_product(&[g_bd, 1.0 + x.exp()], g0, -x)
+        })
     }
 
     /// The current of the coupled contact at `v_c` (V) for a grown
@@ -448,14 +456,13 @@ impl QuantumPointContact {
     pub fn coupled_current(&self, g_bd: f64, v_c: f64) -> Result<f64, QpcError> {
         self.check_coupled(g_bd, v_c)?;
         let u = u_of(self.alpha.value(), v_c);
-        let ohmic = g_bd * v_c.abs();
-        // The shape `F = L / (2 u sigma(x))` is `1` at `u = 0`. Its
-        // exponential is applied last, to the whole product.
-        let magnitude = if g_bd == 0.0 || u == 0.0 {
-            ohmic
+        // The shape `F = L / (2 u sigma(x))` is `1 + O(u^2)`. No factor is
+        // multiplied out ahead of the others ([`scaled_product`]).
+        let magnitude = if g_bd == 0.0 || u < OHMIC_U {
+            g_bd * v_c.abs()
         } else {
             let (m, k) = window_over_sigma(self.x(), u);
-            times_exp(ohmic * (m / (2.0 * u)), k)
+            scaled_product(&[g_bd, v_c.abs(), m / (2.0 * u)], 1.0, k)
         };
         if !magnitude.is_finite() {
             return Err(QpcError::NonFiniteResult);
@@ -478,12 +485,12 @@ impl QuantumPointContact {
     pub fn coupled_differential_conductance(&self, g_bd: f64, v_c: f64) -> Result<f64, QpcError> {
         self.check_coupled(g_bd, v_c)?;
         let u = u_of(self.alpha.value(), v_c);
-        if g_bd == 0.0 || u == 0.0 {
+        if g_bd == 0.0 || u < OHMIC_U {
             return Ok(g_bd);
         }
         let half = |d: f64| {
             let (m, k) = sigma_ratio(self.x(), d);
-            times_exp(0.5 * g_bd * m, k)
+            scaled_product(&[0.5, g_bd, m], 1.0, k)
         };
         let d = half(u) + half(-u);
         if d.is_finite() {
@@ -523,18 +530,68 @@ fn ln_1p_over(y: f64) -> f64 {
     }
 }
 
-/// `a e^k` for `a >= 0`, without the intermediate overflow or underflow of
-/// `e^k`: beyond `|k| = 700` the exponential is applied in three equal
-/// factors, so the result leaves the range of `f64` only if the product does.
-fn times_exp(a: f64, k: f64) -> f64 {
-    if a == 0.0 {
-        a
-    } else if k.abs() <= 700.0 {
-        a * k.exp()
+/// Below this `u` the coupled shape `F` and its derivative are `1` to double
+/// precision (`F - 1 = O(u^2)`), so the coupled contact is evaluated as
+/// ohmic there. This also avoids a subnormal `u`. Numerical, not physical.
+const OHMIC_U: f64 = 1e-9;
+
+/// `a = m 2^e` with `m` in `[1, 2)`, for a finite `a > 0`.
+fn split_binary(a: f64) -> (f64, i64) {
+    // A subnormal is first scaled into the normal range.
+    let (a, shift) = if a < f64::MIN_POSITIVE {
+        (a * pow2(54), -54)
     } else {
-        let third = (k / 3.0).exp();
-        a * third * third * third
+        (a, 0)
+    };
+    let bits = a.to_bits();
+    let e = (bits >> 52) as i64 - 1023;
+    let m = f64::from_bits((bits & ((1 << 52) - 1)) | (1023 << 52));
+    (m, e + shift)
+}
+
+/// `2^e` for `-1022 <= e <= 1023`.
+fn pow2(e: i64) -> f64 {
+    f64::from_bits(((1023 + e) as u64) << 52)
+}
+
+/// `(a_1 a_2 ... a_n / divisor) e^k` for factors `a_i >= 0` and `divisor > 0`,
+/// without intermediate overflow or underflow: binary exponents are collected
+/// apart from the mantissas, so the result leaves the range of `f64` only if
+/// the value itself does.
+fn scaled_product(factors: &[f64], divisor: f64, k: f64) -> f64 {
+    if factors.contains(&0.0) {
+        return 0.0;
     }
+    if !(k.is_finite() && divisor.is_finite() && factors.iter().all(|a| a.is_finite())) {
+        return factors.iter().product::<f64>() / divisor * k.exp();
+    }
+    let (mut m, d) = split_binary(divisor);
+    m = 1.0 / m;
+    let mut e = -d;
+    for &a in factors {
+        let (ma, ea) = split_binary(a);
+        m *= ma;
+        e += ea;
+    }
+    // e^k = 2^n e^r. `ln 2` is split so that `n LN2_HI` is exact.
+    const LN2_HI: f64 = f64::from_bits(0x3fe6_2e42_fee0_0000);
+    const LN2_LO: f64 = f64::from_bits(0x3dea_39ef_3579_3c76);
+    // Beyond this `k` no product of a few `f64` factors is in range.
+    let k = k.clamp(-1e5, 1e5);
+    let n = (k / std::f64::consts::LN_2).round();
+    let (m, em) = split_binary(m * ((k - n * LN2_HI) - n * LN2_LO).exp());
+    let mut e = (e + em + n as i64).clamp(-2200, 2200);
+    let mut y = m;
+    while e > 1023 {
+        y *= pow2(1023);
+        e -= 1023;
+    }
+    // Stay normal until the last factor, so that rounding happens once.
+    while e < -1022 {
+        y *= pow2(-969);
+        e += 969;
+    }
+    y * pow2(e)
 }
 
 /// `L(x, u) / σ(x)`, the bias window of [`window`] divided by the zero-bias
@@ -801,12 +858,12 @@ mod tests {
     /// applied.
     fn over_sigma(x: f64, u: f64) -> f64 {
         let (m, k) = window_over_sigma(x, u);
-        times_exp(m, k)
+        scaled_product(&[m], 1.0, k)
     }
 
     fn ratio(x: f64, d: f64) -> f64 {
         let (m, k) = sigma_ratio(x, d);
-        times_exp(m, k)
+        scaled_product(&[m], 1.0, k)
     }
 
     fn direct_over_sigma(x: f64, u: f64) -> f64 {
@@ -907,7 +964,7 @@ mod tests {
             let c = contact(ZERO_BIAS_ALPHA_PER_EV, x);
             for &g0s in &[1e-3, 0.5, 3.0, 250.0, 1e6] {
                 let g = g0s * CONDUCTANCE_QUANTUM.value();
-                let n = c.coupled_modes(g);
+                let n = c.coupled_modes(g).unwrap();
                 let rescaled =
                     QuantumPointContact::new(Parameter::assumed(n, "1"), c.phi_rel(), c.alpha())
                         .unwrap();
@@ -963,7 +1020,7 @@ mod tests {
             "{} vs {expected}",
             deep.coupled_current(g, v).unwrap()
         );
-        assert!(deep.coupled_modes(g).is_infinite());
+        assert!(deep.coupled_modes(g).unwrap().is_infinite());
         // Open barrier: ohmic at the grown conductance.
         let open = contact(1e4, 1e5);
         for &v in &[0.1, 1.0, 2.5] {
@@ -974,7 +1031,7 @@ mod tests {
         for &v in &[0.1, 1.0, 2.5] {
             assert!((mid.coupled_current(g, v).unwrap() / (g * v) - 1.0).abs() < 1e-14);
         }
-        assert!((mid.coupled_modes(g) * g0 / (2.0 * g) - 1.0).abs() < 1e-15);
+        assert!((mid.coupled_modes(g).unwrap() * g0 / (2.0 * g) - 1.0).abs() < 1e-15);
     }
 
     #[test]

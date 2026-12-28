@@ -467,9 +467,10 @@ no resistance against the limit, in ohms; items 3 and 5 are still requested.
   the bound (#851, `docs/validation/m5-linder2001.md`). The opt-in coupled spot
   law of #857 (`docs/design/m5-coupled-spot.md`: below the cut-off the contact's
   mode count follows the grown conductance) raises those medians by `1.4x` to
-  `3.5x` with the example's barrier (section 6b of the same report); what the
-  rows ask of a spot, a barrier deep enough to be in the contact's `sinh`
-  regime at the read, has no [read] source and is not fitted. Linder2000 is [read]
+  `3.5x` with the example's barrier (section 6b of the same report). A deeper
+  barrier does not supply what the rows ask: under this initialization every
+  barrier top at or above the Fermi level reads at least `0.48 I_lim`, above
+  all four measured P90 values. Linder2000 is [read]
   (#702) and gives gate leakage at `1.5 V` against the limit for one `17 Å` oxide, in
   current and without its stress conditions, not a resistance. Design note
   open question 1 stays open for other thicknesses and pulse widths.
