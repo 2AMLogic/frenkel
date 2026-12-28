@@ -200,17 +200,25 @@ coupled contact. So:
 
 - **Zero bias is continuous at the cut-off.** Both branches have the slope
   `G_BD` there.
-- **Finite bias is not.** At a fixed `V_c` the current steps from
-  `G_BD V_c F(x, u)` just below the cut-off to `G_BD V_c` at it, down by the
-  factor `F`: for the example's contact, `3.5` at `1.2 V` and `3.9` at
-  `2.5 V`. At a fixed current (the clamp of a growth run) the spot voltage
-  steps up by about `F`, and with it the spot temperature and the rate, at
+- **Finite bias is not, except at `x = 0`.** At a fixed `V_c` the current
+  goes from `G_BD V_c F(x, u)` just below the cut-off to `G_BD V_c` at it,
+  and the direction of the step depends on the barrier:
+
+  | Barrier | `F` | Current at a fixed `V_c` | Spot voltage at a fixed current |
+  |---|---|---|---|
+  | Top above `E_F` (`x < 0`) | `> 1` | steps down | steps up |
+  | Top at `E_F` (`x = 0`) | `= 1` | continuous | continuous |
+  | Top below `E_F` (`x > 0`) | `< 1` | steps up | steps down |
+
+  For the example's contact (`x < 0`, as in the Linder comparison) `F` is
+  `3.5` at `1.2 V` and `3.9` at `2.5 V`, so at the clamp of a growth run the
+  spot voltage steps up, and with it the spot temperature and the rate, at
   the sample that crosses. This is a property of M4's two formulas
   (`docs/design/m4-conduction.md` section 3.2: a choice between two
   formulas with an `assumed` cut-off), not of the coupling; the fixed
-  contact steps at the cut-off too. It is documented here, tested at one
-  ulp either side of the cut-off on both drive modes
-  (`the_coupled_spot_at_its_boundaries_and_the_cut_off`), and shown in the
+  contact steps at the cut-off too. The `x < 0` case is tested at one ulp
+  either side of the cut-off on both drive modes
+  (`the_coupled_spot_at_its_boundaries_and_the_cut_off`) and shown in the
   Linder case at `g_c = 1 G0`, where the `65 µA` and `130 µA` spots cross to
   ohmic as they grow and stop where the ohmic spots stop
   (`docs/validation/m5-linder2001.md`, section 6b).

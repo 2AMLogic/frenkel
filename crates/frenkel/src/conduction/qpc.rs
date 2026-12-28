@@ -458,11 +458,18 @@ impl QuantumPointContact {
         let u = u_of(self.alpha.value(), v_c);
         // The shape `F = L / (2 u sigma(x))` is `1 + O(u^2)`. No factor is
         // multiplied out ahead of the others ([`scaled_product`]).
-        let magnitude = if g_bd == 0.0 || u < OHMIC_U {
+        let x = self.x();
+        let magnitude = if g_bd == 0.0 || x == 0.0 || u < OHMIC_U {
             g_bd * v_c.abs()
         } else {
-            let (m, k) = window_over_sigma(self.x(), u);
-            scaled_product(&[g_bd, v_c.abs(), m / (2.0 * u)], 1.0, k)
+            let (m, k) = window_over_sigma(x, u);
+            let mut shape = m / (2.0 * u);
+            if x > 0.0 {
+                // `F <= 1` above `x = 0` (there `k = 0`): rounding must not
+                // carry a representable current past `f64::MAX`.
+                shape = shape.min(1.0);
+            }
+            scaled_product(&[g_bd, v_c.abs(), shape], 1.0, k)
         };
         if !magnitude.is_finite() {
             return Err(QpcError::NonFiniteResult);
@@ -485,14 +492,22 @@ impl QuantumPointContact {
     pub fn coupled_differential_conductance(&self, g_bd: f64, v_c: f64) -> Result<f64, QpcError> {
         self.check_coupled(g_bd, v_c)?;
         let u = u_of(self.alpha.value(), v_c);
-        if g_bd == 0.0 || u < OHMIC_U {
+        let x = self.x();
+        if g_bd == 0.0 || x == 0.0 || u < OHMIC_U {
             return Ok(g_bd);
         }
-        let half = |d: f64| {
-            let (m, k) = sigma_ratio(self.x(), d);
-            scaled_product(&[0.5, g_bd, m], 1.0, k)
-        };
-        let d = half(u) + half(-u);
+        // The two ratios are summed at a common exponent and `g_bd` is applied
+        // to the sum: halving it into each term first would round a subnormal
+        // conductance away.
+        let (m_up, k_up) = sigma_ratio(x, u);
+        let (m_down, k_down) = sigma_ratio(x, -u);
+        let k = k_up.max(k_down);
+        let mut sum = m_up * (k_up - k).exp() + m_down * (k_down - k).exp();
+        if x > 0.0 {
+            // The mean ratio is at most 1 above `x = 0` (there `k = 0`).
+            sum = sum.min(2.0);
+        }
+        let d = scaled_product(&[0.5, g_bd, sum], 1.0, k);
         if d.is_finite() {
             Ok(d)
         } else {

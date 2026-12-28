@@ -693,3 +693,29 @@ fn coupled_contact_keeps_the_scale_of_the_whole_product() {
         ));
     }
 }
+
+/// At `x = 0` the coupled contact is exactly ohmic, so `G_BD = f64::MAX` at
+/// `1 V` is representable and must not round past it.
+#[test]
+fn coupled_contact_is_exactly_ohmic_at_the_largest_conductance() {
+    let c = contact(1.0, 0.002, 0.0);
+    for &v in &[1.0, -1.0] {
+        assert_eq!(c.coupled_current(f64::MAX, v), Ok(f64::MAX * v));
+        assert_eq!(
+            c.coupled_differential_conductance(f64::MAX, v),
+            Ok(f64::MAX)
+        );
+    }
+}
+
+/// The two halves of the differential conductance are summed before the
+/// scale of `G_BD` is applied: with both transmission ratios `1`, the
+/// smallest subnormal conductance is its own derivative.
+#[test]
+fn coupled_differential_conductance_keeps_a_subnormal_sum() {
+    let c = contact(1.0, 20.0, 50.0);
+    let g = f64::from_bits(1);
+    for &v in &[0.1, -0.1] {
+        assert_eq!(c.coupled_differential_conductance(g, v), Ok(g));
+    }
+}

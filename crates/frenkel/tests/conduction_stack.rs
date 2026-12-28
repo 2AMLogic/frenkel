@@ -11,6 +11,7 @@
 mod common;
 
 use common::{lattice, layer, p, profile, rel};
+use frenkel::compliance::StackCircuit;
 use frenkel::conduction::fowler_nordheim::{FN_FORMULA, FN_RADIAL_FORMULA};
 use frenkel::conduction::qpc::{
     BranchThreshold, QpcError, QuantumPointContact, SpotBranch, CONDUCTANCE_QUANTUM,
@@ -2799,4 +2800,41 @@ fn coaxial_outputs_are_bit_identical_across_threads() {
     });
     assert_eq!(out.len(), 17);
     assert!(out.iter().all(|x| x.is_finite() && *x != 0.0), "{out:?}");
+}
+
+/// A voltage ceiling at which the coupled current overflows does not hide an
+/// operating point below it: the clamp is solved as with a low ceiling. The
+/// current at the ceiling itself is still an error.
+#[test]
+fn an_overflowing_ceiling_does_not_lose_a_reachable_clamp() {
+    let lat = lattice(2, 2);
+    let path = column_path(&lat, 1, 1);
+    let contact =
+        QuantumPointContact::new(p(1.0, "1"), p(0.5 * Q, "J"), p(1480.0 / Q, "1/J")).unwrap();
+    let spot = SpotModel::coupled(contact, BranchThreshold::new(p(1.0, "1")).unwrap());
+    let s = stack(single(2), lat, Vec::new(), 0.0, 0.0).with_spot_model(spot);
+    let g = 1e-6;
+    for sign in [1.0, -1.0] {
+        let point = |v_max| {
+            let drive = Drive::Current {
+                i_target: sign * 1e-6,
+                v_max,
+            };
+            StackCircuit::new(&s, &[], &path, drive).point(g).unwrap()
+        };
+        let (low, high) = (point(0.1), point(1.0));
+        assert!((low.v_c - sign * 9.864_591_65e-3).abs() < 1e-10, "{low:?}");
+        assert!(rel(high.v_c, low.v_c) < 1e-9, "{high:?} vs {low:?}");
+        assert!(rel(high.i_total, sign * 1e-6) < 1e-9, "{high:?}");
+    }
+    assert_eq!(
+        s.at_stack_voltage(&spot_state(&path, g), 1.0).unwrap_err(),
+        StackError::Qpc(QpcError::NonFiniteResult)
+    );
+    // The same bracket behind a series resistance under a voltage drive.
+    let series = stack(single(2), lat, Vec::new(), 1e6, 0.0).with_spot_model(spot);
+    let solution = series
+        .solve(&spot_state(&path, g), Drive::Voltage(1.0))
+        .unwrap();
+    assert!(rel(solution.v_c + 1e6 * solution.i_total, 1.0) < 1e-9);
 }

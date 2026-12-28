@@ -219,7 +219,7 @@ use crate::fields::{
     Layer,
 };
 use crate::lattice::{Lattice, INTEGER_TOLERANCE};
-use crate::numerics::{bisect_rel, RootError};
+use crate::numerics::{bisect_rel, saturate_inf, RootError};
 use crate::parameter::{unit, Parameter, UnitMismatch};
 
 mod injection;
@@ -1435,6 +1435,11 @@ impl StackIv {
     /// is stored (first one wins), `NaN` is handed to the root finder, and
     /// the stored error is returned instead of the generic
     /// [`RootError::NonFinite`].
+    ///
+    /// An overflowing current is not such an error here: it is larger than
+    /// any target and has the sign of `V_c`, so `f` takes `±f64::MAX` and the
+    /// bracket stays usable when only its far end is out of range. The caller
+    /// evaluates the root itself, where an overflow is still an error.
     fn bisect_point<F>(&self, prep: &Prepared, f: F, lo: f64, hi: f64) -> Result<f64, StackError>
     where
         F: Fn(&IvPoint) -> f64,
@@ -1442,7 +1447,8 @@ impl StackIv {
         let mut stored: Option<StackError> = None;
         let root = bisect_rel(
             |v_c| match self.point(prep, v_c) {
-                Ok(p) => f(&p),
+                Ok(p) => saturate_inf(f(&p)),
+                Err(e) if is_current_overflow(&e) => f64::MAX.copysign(v_c),
                 Err(e) => {
                     stored.get_or_insert(e);
                     f64::NAN
@@ -1509,12 +1515,16 @@ impl StackIv {
                     return self.point(&prep, 0.0);
                 }
                 let bound = v_max.copysign(i_target);
-                let at_bound = self.point(&prep, bound)?;
-                if at_bound.i_total.abs() < i_target.abs() {
-                    return Err(StackError::TargetUnreachable {
-                        i_target,
-                        i_at_bound: at_bound.i_total,
-                    });
+                // A current that overflows at the bound exceeds the target.
+                match self.point(&prep, bound) {
+                    Ok(at_bound) if at_bound.i_total.abs() < i_target.abs() => {
+                        return Err(StackError::TargetUnreachable {
+                            i_target,
+                            i_at_bound: at_bound.i_total,
+                        });
+                    }
+                    Err(e) if !is_current_overflow(&e) => return Err(e),
+                    _ => {}
                 }
                 let v_c = self.bisect_point(&prep, |p| p.i_total - i_target, 0.0, bound)?;
                 let p = self.point(&prep, v_c)?;
@@ -1526,6 +1536,14 @@ impl StackIv {
             }
         }
     }
+}
+
+/// Whether `e` says that a current is too large for `f64`.
+fn is_current_overflow(e: &StackError) -> bool {
+    matches!(
+        e,
+        StackError::NonFiniteCurrent | StackError::Qpc(QpcError::NonFiniteResult)
+    )
 }
 
 #[cfg(test)]
