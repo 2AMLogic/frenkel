@@ -754,6 +754,73 @@ fn a_member_without_a_stop_or_that_failed_reports_no_stop_or_read_branch() {
     assert_eq!(mixed.median_member, Some(1));
 }
 
+/// A limit without a median reports its run outcomes and the reason, in
+/// the cells under the block's header: the outcome stands in for the coupled
+/// median, the ratio and the verdict are unavailable, and the branch cell
+/// is "none" for a member that never selected one. The other rows keep
+/// their medians, and every row has the header's ten cells.
+#[test]
+fn a_coupled_limit_without_a_median_reports_its_outcomes_and_the_reason() {
+    let l = lattice();
+    let path =
+        frenkel::percolation::run_sample(&l, frenkel::lattice::NeighbourRule::Face, SEED, 0).path;
+    // The fixed contact at the sweep's cut-off cannot carry 130 µA
+    // (section 6 of the report).
+    let fixed = Setup::new(
+        Inputs {
+            g_c: 1.0,
+            ..Inputs::BASELINE
+        },
+        l,
+    );
+    let failed = summarise_members(LIMITS[2], &[member(&fixed, &path, LIMITS[2].i_lim)]);
+    assert_eq!(
+        (failed.runs, failed.failed, failed.stopped, failed.leakage),
+        (1, 1, 0, None),
+        "{failed:?}"
+    );
+    let setup = Setup::new(Inputs::COUPLED, l);
+    let mut results: Vec<LimitResult> = LIMITS
+        .iter()
+        .map(|lim| {
+            let m = member(&setup, &path, lim.i_lim);
+            summarise_members(*lim, std::slice::from_ref(&m))
+        })
+        .collect();
+    results[2] = failed;
+    let text = render_coupled(study(), &[("a run", Inputs::COUPLED, results)]);
+    let cells = |prefix: &str| {
+        table_cells(
+            text.lines()
+                .find(|l| l.starts_with(prefix))
+                .unwrap_or_else(|| panic!("no row {prefix} in\n{text}")),
+        )
+    };
+    assert_eq!(cells("| Limit |").len(), 10);
+    let row = cells("| 130.00 µA |");
+    assert_eq!(row.len(), 10, "{row:?}");
+    assert_eq!(row[2], amps(study()[2].leakage.unwrap().p50));
+    assert_eq!(row[3], "failed: target current not reached");
+    assert_eq!(
+        (row[4].as_str(), row[5].as_str()),
+        ("unavailable", "unavailable")
+    );
+    assert_eq!(row[6], "none / none / none");
+    assert_eq!((row[7].as_str(), row[8].as_str()), ("none", "none"));
+    assert_eq!(row[9], "0 / 0 / 1");
+    for prefix in [
+        "| 10.00 µA |",
+        "| 65.00 µA |",
+        "| 950.00 µA |",
+        "| 30.00 mA |",
+    ] {
+        let row = cells(prefix);
+        assert_eq!(row.len(), 10, "{prefix}: {row:?}");
+        assert_ne!(row[3], "unavailable", "{prefix}");
+        assert_ne!(row[4], "unavailable", "{prefix}");
+    }
+}
+
 #[test]
 fn the_provenance_rows_exist() {
     let row = |prefix: &str| {
