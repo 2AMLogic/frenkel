@@ -107,7 +107,10 @@ sets only the rayon pool size and cannot change results.
 
 ### `[projection]` (M11, #830)
 
-This section can run alone with `schema_version = 1`. All keys are required.
+This section can run alone with `schema_version = 1`. The use condition is
+exactly one of `use_voltage` (one constant voltage) and `levels` (a
+duty-cycled profile, #870). All other keys are required, except that `period`
+is optional with `levels` and `target_life` is optional with `levels`.
 Use bare finite numbers and a single time unit throughout. The three
 nonempty arrays must have equal length. Entry `i` in each describes the same
 device. Supply at least two distinct stress voltages and at least one failure
@@ -119,11 +122,23 @@ section. See [the synthetic example](../../examples/projection.toml).
 | `times` | array of positive numbers | Time of failure or end of observation. |
 | `censored` | array of booleans | `true` for right censoring, `false` for an observed failure. |
 | `voltage` | array of positive numbers, V | Stress voltage for each observation. |
-| `use_voltage` | positive number, V | Voltage at which to project life. |
+| `use_voltage` | positive number, V | Constant voltage at which to project life. |
+| `levels` | array of `{ voltage, fraction }` | Periodic use profile. `voltage` is a non-negative number in V (0 is an off state with no damage); `fraction` is the non-negative share of the period at it. Fractions sum to 1 within 1e-9, and at least one level has positive voltage and positive fraction. |
+| `period` | positive number, same unit as `times`, optional | Only with `levels`. Adds the period-average bound. |
 | `area_ratio` | positive number | Use area divided by test area. |
 | `temperature_factor` | positive number | Caller-supplied Weibull scale ratio η(use temperature) / η(stress temperature), shared by all four laws. |
 | `target_fraction` | number in (0, 1) | Cumulative failure fraction at the use area. |
-| `target_life` | positive number, same unit as `times` | Life to meet when finding the maximum use voltage. |
+| `target_life` | positive number, same unit as `times` | Life to meet when finding the maximum use voltage. With `levels` it may be given and must still be positive and finite, but it is unused and not reported: a profile has no maximum voltage. |
+
+A profile replaces `use_voltage = 3.0` with, for example,
+
+```toml
+levels = [{ voltage = 3.0, fraction = 0.25 }, { voltage = 0.0, fraction = 0.75 }]
+period = 0.01
+```
+
+Giving both selectors, neither, `period` with `use_voltage`, or `use_voltage`
+without `target_life` is an invalid-input error.
 
 ### `[rate_law]`, `[stress]` and `[integrator]` (M2, #216)
 
@@ -954,8 +969,39 @@ including interval bounds, use the unit of `times`. All voltages are in V.
   (the smallest failure plotting position across levels) and their ratio
   `fraction_over_lowest`.
 
+#### Duty-cycled profile
+
+With `levels` the block comes from
+`stats::projection_profile::project_profile`: additive damage with **no
+recovery**, so the life is Weibull with the fitted shape and the effective
+scale `1 / η_eff = Σ f_i / η(V_i)`. The fits, factors, interval method and
+statement are those above. The block differs from the scalar one as follows.
+
+- `levels` echoes the supplied `{voltage, fraction}` pairs (V, dimensionless)
+  in input order, including inactive ones. `period` echoes the supplied
+  period in the unit of `times` and is absent if none was given. There is no
+  `use_voltage`, `target_life` or `max_voltage`.
+- Each law adds `effective_scale`, η_eff in the unit of `times`, before the
+  temperature, area and fraction factors.
+- With a `period`, each law also has `period_average_bound`: a bound on the
+  difference between the exact and period-average quantiles, **as a fraction
+  of that law's `life`** (dimensionless). The difference comes from where
+  breakdown falls within a partial cycle. The bound holds under additive
+  damage without recovery only; it says nothing about the error of that
+  assumption or of the fit. A computed zero (a single active level filling
+  the period) is reported as `0.0`. For an on/off wave of duty D it is
+  (1 − D) × `period` / `life`. A value that is not small means the period is
+  not short against the life.
+- `extrapolation` has `highest_over_highest` and `lowest_over_lowest`, the
+  highest and lowest **active** level voltages (positive voltage and
+  fraction) over the highest and lowest tested voltages, in place of
+  `voltage_over_highest` and `voltage_over_lowest`.
+
 If any projected number is non-finite, including an interval bound, the
-run fails before writing the report.
+run fails before writing the report, with an error naming the field. This
+includes `effective_scale`: it can overflow while `life` and the bound are
+finite, and the run is then refused too (there is no overflow
+representation).
 
 ### Numeric representation
 

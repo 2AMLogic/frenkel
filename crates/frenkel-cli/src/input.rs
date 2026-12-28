@@ -190,6 +190,7 @@ pub struct WeibullSection {
 }
 
 /// `[projection]` (M11). Row i of the three arrays is one observation.
+/// The use condition is exactly one of `use_voltage` and `levels`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectionSection {
@@ -199,8 +200,12 @@ pub struct ProjectionSection {
     pub censored: Vec<bool>,
     /// Stress voltage of each observation (V).
     pub voltage: Vec<f64>,
-    /// Voltage at which to project life (V).
-    pub use_voltage: f64,
+    /// Constant voltage at which to project life (V).
+    pub use_voltage: Option<f64>,
+    /// Levels of a periodic use profile.
+    pub levels: Option<Vec<ProfileLevel>>,
+    /// Profile period, in the unit of `times`; only with `levels`.
+    pub period: Option<f64>,
     /// Use area divided by test area.
     pub area_ratio: f64,
     /// Caller-supplied ratio of Weibull scales at use and stress temperatures.
@@ -208,7 +213,18 @@ pub struct ProjectionSection {
     /// Cumulative failure fraction at the use area.
     pub target_fraction: f64,
     /// Life required for the maximum voltage, in the unit of `times`.
-    pub target_life: f64,
+    /// Required with `use_voltage`; unused with `levels`.
+    pub target_life: Option<f64>,
+}
+
+/// One entry of `projection.levels`, as `frenkel::stats::projection_profile::Level`.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileLevel {
+    /// Voltage (V); zero is an off state.
+    pub voltage: f64,
+    /// Fraction of the period spent at `voltage`.
+    pub fraction: f64,
 }
 
 /// The route of `[low_tail]`.

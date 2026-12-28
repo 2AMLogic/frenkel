@@ -7,6 +7,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `[projection]` takes a duty-cycled use profile (#870, M11): `levels` in
+  place of `use_voltage`, with an optional `period`, for `frenkel-cli run` and
+  `frenkel.run`. The summary reports each law's life, interval, effective
+  scale and, with a period, the relative period-average bound. Scalar inputs
+  and their summaries are unchanged. For Rust users of `frenkel-cli`,
+  `Summary::projection` is now a `ProjectionReport` enum, and
+  `ProjectionSection::use_voltage` and `target_life` are `Option`s.
 - A damage export as the dose input of a breakdown run (#865, M4).
   `frenkel::radiation::film_layer_doses` maps a `# damage export v2` map onto
   the layers of a lattice, given the `x` of the film top: energy and mass are

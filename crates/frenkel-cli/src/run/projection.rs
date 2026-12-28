@@ -1,11 +1,17 @@
-//! Run the library projection once and preserve both library orderings.
+//! Run the library projection (scalar or profile) once and preserve both
+//! library orderings.
 
 use frenkel::comparison::Law;
+use frenkel::stats::model_selection::StressFit;
 use frenkel::stats::projection::{
     self, LawProjection, MaxVoltage, NoLimit, Observations, Statement, Target, UseCondition,
 };
+use frenkel::stats::projection_profile::{
+    project_profile, Level, ProfileLawProjection, UseProfile,
+};
+use frenkel::stats::weibull::Interval;
 
-use crate::input::{LawName, ProjectionSection};
+use crate::input::{LawName, ProfileLevel, ProjectionSection};
 use crate::output::{projection as out, Bounds, Origin};
 use crate::CliError;
 
@@ -29,26 +35,69 @@ fn finite(field: &str, value: f64) -> Result<f64, CliError> {
     }
 }
 
+fn fit_summary(fit: StressFit) -> Result<out::StressFit, CliError> {
+    Ok(out::StressFit {
+        beta: finite("fit.beta", fit.beta)?,
+        intercept: finite("fit.intercept", fit.intercept)?,
+        slope: finite("fit.slope", fit.slope)?,
+        log_likelihood: finite("fit.log_likelihood", fit.log_likelihood)?,
+        n: fit.n,
+        failures: fit.failures,
+        levels: fit.levels,
+    })
+}
+
+fn interval_summary(interval: Interval) -> Result<Bounds, CliError> {
+    Ok(Bounds {
+        lower: finite("interval_95.lower", interval.lower)?,
+        upper: finite("interval_95.upper", interval.upper)?,
+    })
+}
+
+fn statement_summary(statement: Statement) -> Result<out::Statement, CliError> {
+    Ok(match statement {
+        Statement::Agree {
+            law,
+            life,
+            low,
+            high,
+        } => out::Statement::Agree {
+            law: law_id(law),
+            life: finite("statement.life", life)?,
+            low: finite("statement.low", low)?,
+            high: finite("statement.high", high)?,
+        },
+        Statement::Disagree { lives, ratio } => out::Statement::Disagree {
+            lives: lives
+                .into_iter()
+                .map(|(law, life)| {
+                    Ok(out::CandidateLife {
+                        law: law_id(law),
+                        life: finite("statement.lives", life)?,
+                    })
+                })
+                .collect::<Result<_, CliError>>()?,
+            ratio: finite("statement.ratio", ratio)?,
+        },
+    })
+}
+
+fn temperature_factor(value: f64) -> out::TemperatureFactor {
+    out::TemperatureFactor {
+        value,
+        source: Origin::User,
+        treated_exact: true,
+    }
+}
+
 fn law_summary(l: LawProjection) -> Result<out::LawSummary, CliError> {
-    let fit = l.fit;
     Ok(out::LawSummary {
         law: law_id(l.law),
-        fit: out::StressFit {
-            beta: finite("fit.beta", fit.beta)?,
-            intercept: finite("fit.intercept", fit.intercept)?,
-            slope: finite("fit.slope", fit.slope)?,
-            log_likelihood: finite("fit.log_likelihood", fit.log_likelihood)?,
-            n: fit.n,
-            failures: fit.failures,
-            levels: fit.levels,
-        },
+        fit: fit_summary(l.fit)?,
         delta_aic: finite("delta_aic", l.delta_aic)?,
         candidate: l.candidate,
         life: finite("life", l.life)?,
-        interval_95: Bounds {
-            lower: finite("interval_95.lower", l.interval.lower)?,
-            upper: finite("interval_95.upper", l.interval.upper)?,
-        },
+        interval_95: interval_summary(l.interval)?,
         life_over_longest: finite("life_over_longest", l.life_over_longest)?,
         max_voltage: match l.max_voltage {
             MaxVoltage::Limit(v) => out::MaxVoltage::Limit(finite("max_voltage.limit", v)?),
@@ -61,65 +110,38 @@ fn law_summary(l: LawProjection) -> Result<out::LawSummary, CliError> {
     })
 }
 
-pub(super) fn run(p: &ProjectionSection) -> Result<out::ProjectionSummary, CliError> {
+fn scalar(
+    p: &ProjectionSection,
+    data: &Observations<'_>,
+    use_voltage: f64,
+    target_life: f64,
+) -> Result<out::ProjectionSummary, CliError> {
     let result = projection::project(
-        &Observations {
-            times: &p.times,
-            censored: &p.censored,
-            voltage: &p.voltage,
-        },
+        data,
         &UseCondition {
-            voltage: p.use_voltage,
+            voltage: use_voltage,
             area_ratio: p.area_ratio,
             temperature_factor: p.temperature_factor,
         },
         &Target {
             fraction: p.target_fraction,
-            life: p.target_life,
+            life: target_life,
         },
     )
     .map_err(|e| CliError::Run(format!("[projection]: {e}")))?;
     let e = result.extrapolation;
     Ok(out::ProjectionSummary {
-        use_voltage: p.use_voltage,
+        use_voltage,
         area_ratio: p.area_ratio,
-        temperature_factor: out::TemperatureFactor {
-            value: p.temperature_factor,
-            source: Origin::User,
-            treated_exact: true,
-        },
+        temperature_factor: temperature_factor(p.temperature_factor),
         target_fraction: p.target_fraction,
-        target_life: p.target_life,
+        target_life,
         laws: result
             .laws
             .into_iter()
             .map(law_summary)
             .collect::<Result<_, _>>()?,
-        statement: match result.statement {
-            Statement::Agree {
-                law,
-                life,
-                low,
-                high,
-            } => out::Statement::Agree {
-                law: law_id(law),
-                life: finite("statement.life", life)?,
-                low: finite("statement.low", low)?,
-                high: finite("statement.high", high)?,
-            },
-            Statement::Disagree { lives, ratio } => out::Statement::Disagree {
-                lives: lives
-                    .into_iter()
-                    .map(|(law, life)| {
-                        Ok(out::CandidateLife {
-                            law: law_id(law),
-                            life: finite("statement.lives", life)?,
-                        })
-                    })
-                    .collect::<Result<_, CliError>>()?,
-                ratio: finite("statement.ratio", ratio)?,
-            },
-        },
+        statement: statement_summary(result.statement)?,
         extrapolation: out::Extrapolation {
             voltage_over_highest: finite("voltage_over_highest", e.voltage_over_highest)?,
             voltage_over_lowest: finite("voltage_over_lowest", e.voltage_over_lowest)?,
@@ -132,4 +154,94 @@ pub(super) fn run(p: &ProjectionSection) -> Result<out::ProjectionSummary, CliEr
             fraction_over_lowest: finite("fraction_over_lowest", e.fraction_over_lowest)?,
         },
     })
+}
+
+fn profile_law_summary(l: ProfileLawProjection) -> Result<out::ProfileLawSummary, CliError> {
+    Ok(out::ProfileLawSummary {
+        law: law_id(l.law),
+        fit: fit_summary(l.fit)?,
+        delta_aic: finite("delta_aic", l.delta_aic)?,
+        candidate: l.candidate,
+        life: finite("life", l.life)?,
+        interval_95: interval_summary(l.interval)?,
+        life_over_longest: finite("life_over_longest", l.life_over_longest)?,
+        // After `life`: the scale can overflow while the life stays finite.
+        effective_scale: finite("effective_scale", l.effective_scale)?,
+        period_average_bound: l
+            .period_average_bound
+            .map(|b| finite("period_average_bound", b))
+            .transpose()?,
+    })
+}
+
+fn profile(
+    p: &ProjectionSection,
+    data: &Observations<'_>,
+    levels: &[ProfileLevel],
+) -> Result<out::ProfileSummary, CliError> {
+    let library: Vec<Level> = levels
+        .iter()
+        .map(|l| Level {
+            voltage: l.voltage,
+            fraction: l.fraction,
+        })
+        .collect();
+    let result = project_profile(
+        data,
+        &UseProfile {
+            levels: &library,
+            period: p.period,
+            temperature_factor: p.temperature_factor,
+            area_ratio: p.area_ratio,
+        },
+        p.target_fraction,
+    )
+    .map_err(|e| CliError::Run(format!("[projection]: {e}")))?;
+    let e = result.extrapolation;
+    Ok(out::ProfileSummary {
+        levels: levels
+            .iter()
+            .map(|l| out::ProfileLevel {
+                voltage: l.voltage,
+                fraction: l.fraction,
+            })
+            .collect(),
+        period: p.period,
+        area_ratio: p.area_ratio,
+        temperature_factor: temperature_factor(p.temperature_factor),
+        target_fraction: p.target_fraction,
+        laws: result
+            .laws
+            .into_iter()
+            .map(profile_law_summary)
+            .collect::<Result<_, _>>()?,
+        statement: statement_summary(result.statement)?,
+        extrapolation: out::ProfileExtrapolation {
+            highest_over_highest: finite("highest_over_highest", e.highest_over_highest)?,
+            lowest_over_lowest: finite("lowest_over_lowest", e.lowest_over_lowest)?,
+            longest_observed: finite("longest_observed", e.longest_observed)?,
+            fraction_at_test_area: finite("fraction_at_test_area", e.fraction_at_test_area)?,
+            lowest_observed_fraction: finite(
+                "lowest_observed_fraction",
+                e.lowest_observed_fraction,
+            )?,
+            fraction_over_lowest: finite("fraction_over_lowest", e.fraction_over_lowest)?,
+        },
+    })
+}
+
+pub(super) fn run(p: &ProjectionSection) -> Result<out::ProjectionReport, CliError> {
+    let data = Observations {
+        times: &p.times,
+        censored: &p.censored,
+        voltage: &p.voltage,
+    };
+    // Input validation refuses every other combination with a named message.
+    match (p.use_voltage, &p.levels, p.target_life) {
+        (Some(v), None, Some(life)) => scalar(p, &data, v, life).map(out::ProjectionReport::Scalar),
+        (None, Some(levels), _) => profile(p, &data, levels).map(out::ProjectionReport::Profile),
+        _ => Err(CliError::Invalid(
+            "[projection] needs exactly one of projection.use_voltage and projection.levels".into(),
+        )),
+    }
 }

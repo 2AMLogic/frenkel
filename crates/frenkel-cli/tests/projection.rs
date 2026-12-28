@@ -7,6 +7,7 @@ use frenkel::comparison::Law;
 use frenkel::stats::projection::{
     project, MaxVoltage, NoLimit, Observations, Statement, Target, UseCondition,
 };
+use frenkel::stats::projection_profile::{project_profile, Level, UseProfile};
 use serde_json::{json, Value};
 
 const EXAMPLE: &str = include_str!("../../../examples/projection.toml");
@@ -309,4 +310,306 @@ fn uncertainty_is_refused_even_with_an_analytic_low_tail() {
     refused(&combined, "uncertainty");
     combined.remove("uncertainty");
     projection(&combined);
+}
+
+// --- duty-cycled profiles (#870) ---
+
+fn example_table() -> toml::Table {
+    toml::from_str(EXAMPLE).unwrap()
+}
+
+/// The example with its scalar use voltage replaced by `levels` of
+/// `(voltage, fraction)`.
+fn profile_input(levels: &[(f64, f64)], period: Option<f64>) -> toml::Table {
+    let mut input = example_table();
+    let t = input["projection"].as_table_mut().unwrap();
+    t.remove("use_voltage");
+    t.remove("target_life");
+    let rows = levels
+        .iter()
+        .map(|&(voltage, fraction)| {
+            toml::Value::Table(toml::Table::from_iter([
+                ("voltage".to_owned(), voltage.into()),
+                ("fraction".to_owned(), fraction.into()),
+            ]))
+        })
+        .collect();
+    t.insert("levels".into(), toml::Value::Array(rows));
+    if let Some(p) = period {
+        t.insert("period".into(), p.into());
+    }
+    input
+}
+
+/// Run the profile and compare its whole block with the library's result.
+fn check_profile(levels: &[(f64, f64)], period: Option<f64>) -> Value {
+    let mut input = profile_input(levels, period);
+    input["projection"]["area_ratio"] = 2.5.into();
+    input["projection"]["temperature_factor"] = 1.2.into();
+    let text = toml::to_string(&input).unwrap();
+    let (bytes, _) = cli(&text, 1, true);
+    assert_eq!(cli(&text, 8, true).0, bytes);
+    let json: Value = serde_json::from_slice(&bytes).unwrap();
+    let p = &json["projection"];
+
+    let t = &input["projection"];
+    let data = Observations {
+        times: &t["times"].clone().try_into::<Vec<f64>>().unwrap(),
+        censored: &t["censored"].clone().try_into::<Vec<bool>>().unwrap(),
+        voltage: &t["voltage"].clone().try_into::<Vec<f64>>().unwrap(),
+    };
+    let library: Vec<Level> = levels
+        .iter()
+        .map(|&(voltage, fraction)| Level { voltage, fraction })
+        .collect();
+    let profile = UseProfile {
+        levels: &library,
+        period,
+        temperature_factor: 1.2,
+        area_ratio: 2.5,
+    };
+    let expected = project_profile(&data, &profile, 0.1).unwrap();
+
+    for key in ["use_voltage", "target_life"] {
+        assert!(p.get(key).is_none(), "{key}");
+    }
+    let rows = p["levels"].as_array().unwrap();
+    assert_eq!(rows.len(), levels.len());
+    for (row, &(voltage, fraction)) in rows.iter().zip(levels) {
+        bits(&row["voltage"], voltage);
+        bits(&row["fraction"], fraction);
+    }
+    match period {
+        Some(period) => bits(&p["period"], period),
+        None => assert!(p.get("period").is_none()),
+    }
+    bits(&p["area_ratio"], 2.5);
+    bits(&p["target_fraction"], 0.1);
+    bits(&p["temperature_factor"]["value"], 1.2);
+    let laws = p["laws"].as_array().unwrap();
+    assert_eq!(laws.len(), Law::ALL.len());
+    for (row, l) in laws.iter().zip(&expected.laws) {
+        assert_eq!(row["law"], law_id(l.law));
+        assert!(row.get("max_voltage").is_none());
+        let fit = &row["fit"];
+        assert_eq!(fit["n"], l.fit.n);
+        assert_eq!(fit["failures"], l.fit.failures);
+        assert_eq!(fit["levels"], l.fit.levels);
+        bits(&fit["beta"], l.fit.beta);
+        bits(&fit["slope"], l.fit.slope);
+        bits(&fit["intercept"], l.fit.intercept);
+        bits(&fit["log_likelihood"], l.fit.log_likelihood);
+        bits(&row["delta_aic"], l.delta_aic);
+        assert_eq!(row["candidate"], l.candidate);
+        bits(&row["effective_scale"], l.effective_scale);
+        bits(&row["life"], l.life);
+        bits(&row["interval_95"]["lower"], l.interval.lower);
+        bits(&row["interval_95"]["upper"], l.interval.upper);
+        bits(&row["life_over_longest"], l.life_over_longest);
+        match l.period_average_bound {
+            Some(b) => bits(&row["period_average_bound"], b),
+            None => assert!(row.get("period_average_bound").is_none()),
+        }
+    }
+    let x = &p["extrapolation"];
+    let e = expected.extrapolation;
+    bits(&x["highest_over_highest"], e.highest_over_highest);
+    bits(&x["lowest_over_lowest"], e.lowest_over_lowest);
+    bits(&x["longest_observed"], e.longest_observed);
+    bits(&x["fraction_at_test_area"], e.fraction_at_test_area);
+    bits(&x["lowest_observed_fraction"], e.lowest_observed_fraction);
+    bits(&x["fraction_over_lowest"], e.fraction_over_lowest);
+    let s = &p["statement"];
+    match expected.statement {
+        Statement::Agree {
+            law,
+            life,
+            low,
+            high,
+        } => {
+            assert_eq!(s["kind"], "agree");
+            assert_eq!(s["law"], law_id(law));
+            bits(&s["life"], life);
+            bits(&s["low"], low);
+            bits(&s["high"], high);
+        }
+        Statement::Disagree { lives, ratio } => {
+            assert_eq!(s["kind"], "disagree");
+            bits(&s["ratio"], ratio);
+            let rows = s["lives"].as_array().unwrap();
+            assert_eq!(rows.len(), lives.len());
+            for (row, (law, life)) in rows.iter().zip(lives) {
+                assert_eq!(row["law"], law_id(law));
+                bits(&row["life"], life);
+            }
+        }
+    }
+    p.clone()
+}
+
+#[test]
+fn multi_level_profiles_match_the_library() {
+    for levels in [
+        &[(3.0, 0.25), (0.0, 0.75)][..],
+        // An inactive 5 V level must not enter the extrapolation ratios.
+        &[(3.2, 0.1), (2.8, 0.6), (5.0, 0.0), (0.0, 0.3)][..],
+        // Far below the data, where the laws disagree.
+        &[(1.0, 0.5), (0.9, 0.5)][..],
+    ] {
+        for period in [None, Some(1e-3)] {
+            check_profile(levels, period);
+        }
+    }
+    let p = check_profile(&[(3.2, 0.5), (2.8, 0.5), (5.0, 0.0)], None);
+    bits(&p["extrapolation"]["highest_over_highest"], 3.2 / 3.1);
+    bits(&p["extrapolation"]["lowest_over_lowest"], 2.8 / 2.9);
+}
+
+fn summary(input: &toml::Table) -> Value {
+    let text = toml::to_string(input).unwrap();
+    let json: Value = serde_json::from_slice(&cli(&text, 1, true).0).unwrap();
+    json["projection"].clone()
+}
+
+#[test]
+fn one_level_is_the_scalar_projection_bit_for_bit() {
+    for voltage in [3.0, 1.0] {
+        let mut input = example_table();
+        input["projection"]["use_voltage"] = voltage.into();
+        let scalar = summary(&input);
+        let profile = summary(&profile_input(&[(voltage, 1.0)], Some(0.5)));
+        for i in 0..Law::ALL.len() {
+            let (a, b) = (&scalar["laws"][i], &profile["laws"][i]);
+            bits(&b["life"], a["life"].as_f64().unwrap());
+            for end in ["lower", "upper"] {
+                bits(
+                    &b["interval_95"][end],
+                    a["interval_95"][end].as_f64().unwrap(),
+                );
+            }
+            // Computed zero: reported, not omitted.
+            bits(&b["period_average_bound"], 0.0);
+        }
+        assert_eq!(scalar["statement"], profile["statement"]);
+    }
+}
+
+#[test]
+fn on_off_duty_scales_life_and_bounds_the_partial_cycle() {
+    let scalar = summary(&example_table());
+    let period = 0.01;
+    for duty in [1e-3, 0.25, 0.6, 0.999] {
+        let p = summary(&profile_input(
+            &[(3.0, duty), (0.0, 1.0 - duty)],
+            Some(period),
+        ));
+        for i in 0..Law::ALL.len() {
+            let life = p["laws"][i]["life"].as_f64().unwrap();
+            let want = scalar["laws"][i]["life"].as_f64().unwrap() / duty;
+            assert!((life / want - 1.0).abs() <= 1e-12, "{life} {want}");
+            let bound = p["laws"][i]["period_average_bound"].as_f64().unwrap();
+            let want = (1.0 - duty) * period / life;
+            assert!((bound / want - 1.0).abs() <= 1e-12, "{bound} {want}");
+        }
+    }
+}
+
+#[test]
+fn target_life_is_validated_but_unused_by_a_profile() {
+    let mut input = profile_input(&[(3.0, 0.25), (0.0, 0.75)], Some(0.01));
+    let without = summary(&input);
+    input["projection"]
+        .as_table_mut()
+        .unwrap()
+        .insert("target_life".into(), 123.0.into());
+    assert_eq!(summary(&input), without);
+    input["projection"]["target_life"] = (-1.0).into();
+    refused(&input, "projection.target_life");
+}
+
+#[test]
+fn invalid_profiles_and_selectors_are_refused() {
+    let good = [(3.0, 0.25), (0.0, 0.75)];
+    let selector = "exactly one of projection.use_voltage and projection.levels";
+
+    let mut both = profile_input(&good, None);
+    both["projection"]
+        .as_table_mut()
+        .unwrap()
+        .insert("use_voltage".into(), 3.0.into());
+    refused(&both, selector);
+    let mut neither = example_table();
+    neither["projection"]
+        .as_table_mut()
+        .unwrap()
+        .remove("use_voltage");
+    refused(&neither, selector);
+    let mut scalar_period = example_table();
+    scalar_period["projection"]
+        .as_table_mut()
+        .unwrap()
+        .insert("period".into(), 1.0.into());
+    refused(&scalar_period, "projection.period needs projection.levels");
+    let mut no_target = example_table();
+    no_target["projection"]
+        .as_table_mut()
+        .unwrap()
+        .remove("target_life");
+    refused(&no_target, "projection.target_life is required");
+
+    refused(
+        &profile_input(&[], None),
+        "projection.levels must not be empty",
+    );
+    for v in [-1.0, f64::INFINITY, f64::NAN] {
+        refused(
+            &profile_input(&[(3.0, 1.0), (v, 0.0)], None),
+            "projection.levels[1].voltage",
+        );
+        refused(
+            &profile_input(&[(3.0, 1.0), (0.0, v)], None),
+            "projection.levels[1].fraction",
+        );
+    }
+    for f in [0.74, 0.76, 0.75 + 1e-8] {
+        refused(&profile_input(&[(3.0, 0.25), (0.0, f)], None), "sum to 1");
+    }
+    summary(&profile_input(&[(3.0, 0.25), (0.0, 0.75 + 1e-10)], None));
+    for levels in [&[(0.0, 1.0)][..], &[(0.0, 1.0), (3.0, 0.0)][..]] {
+        refused(&profile_input(levels, None), "positive voltage");
+    }
+    for p in [0.0, -1.0, f64::INFINITY, f64::NAN] {
+        refused(&profile_input(&good, Some(p)), "projection.period");
+    }
+    let mut unknown = profile_input(&good, None);
+    unknown["projection"]["levels"][0]
+        .as_table_mut()
+        .unwrap()
+        .insert("duty".into(), 1.0.into());
+    refused(&unknown, "duty");
+    // The common checks still apply to a profile.
+    let mut input = profile_input(&good, None);
+    input["projection"]["target_fraction"] = 1.0.into();
+    refused(&input, "projection.target_fraction");
+}
+
+#[test]
+fn profile_overflow_names_the_field() {
+    let levels = [(3.0, 0.25), (0.0, 0.75)];
+    for (factor, field) in [(1.5e307, "interval_95.upper"), (1e308, "life")] {
+        let mut input = profile_input(&levels, None);
+        input["projection"]["temperature_factor"] = factor.into();
+        refused(&input, &format!("non-finite {field}"));
+    }
+    let mut input = profile_input(&levels, Some(1e308));
+    input["projection"]["temperature_factor"] = 1e-10.into();
+    refused(&input, "non-finite period_average_bound");
+    // Long observations far below the tested voltage, with a small factor:
+    // the life is finite but the scale before the factor is not.
+    let mut input = profile_input(&[(1.0, 1.0)], None);
+    for t in input["projection"]["times"].as_array_mut().unwrap() {
+        *t = (t.as_float().unwrap() * 1e300).into();
+    }
+    input["projection"]["temperature_factor"] = 1e-300.into();
+    refused(&input, "non-finite effective_scale");
 }
