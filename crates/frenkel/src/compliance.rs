@@ -164,7 +164,7 @@ use crate::conduction::qpc::SpotBranch;
 use crate::conduction::stack::{
     Drive, IvPoint, SeriesCircuit, Spot, StackError, StackIv, StackState,
 };
-use crate::growth::{CircuitState, GrowthError, Trajectory};
+use crate::growth::{CircuitState, GrowthError, Regime, Trajectory};
 
 mod capacitive;
 
@@ -466,6 +466,8 @@ pub struct EnsembleSummary {
     pub fraction_progressive: f64,
     /// Fraction in [`crate::growth::Regime::Hard`].
     pub fraction_hard: f64,
+    /// Fraction of all members whose exposure was too short to assign a regime.
+    pub fraction_unclassified: f64,
     /// Index of the member whose resistance is the median of the stopped
     /// members (the lower middle one for an even count; ties by index), the
     /// one whose spot a read-out I–V is taken from. `None` if none stopped.
@@ -489,21 +491,38 @@ pub fn summarise(
     members: &[EnsembleMember],
     levels: &[f64],
 ) -> Result<EnsembleSummary, GrowthError> {
-    use crate::growth::Regime;
+    summarise_outcomes(members.iter().map(|m| (Some(m.regime), m.spot)), levels)
+}
 
-    if members.is_empty() {
+/// Reduce regime observations and final spots independently. A run can have
+/// a final resistance even when its exposure ends before the regime window.
+pub(crate) fn summarise_outcomes(
+    members: impl ExactSizeIterator<Item = (Option<Regime>, Option<FinalSpot>)>,
+    levels: &[f64],
+) -> Result<EnsembleSummary, GrowthError> {
+    let n = members.len();
+    if n == 0 {
         return Err(GrowthError::TrajectoryTooShort);
     }
     if levels.iter().any(|p| !(0.0..=1.0).contains(p)) {
         return Err(GrowthError::NotFinite("quantile level"));
     }
-    let n = members.len();
-    let count = |r: Regime| members.iter().filter(|m| m.regime == r).count() as f64 / n as f64;
-    let mut ranked: Vec<(f64, usize)> = members
-        .iter()
-        .enumerate()
-        .filter_map(|(i, m)| m.spot.map(|s| (s.r_spot, i)))
-        .collect();
+    let mut soft = 0usize;
+    let mut progressive = 0usize;
+    let mut hard = 0usize;
+    let mut unclassified = 0usize;
+    let mut ranked = Vec::new();
+    for (i, (regime, spot)) in members.enumerate() {
+        match regime {
+            Some(Regime::StableSoft) => soft += 1,
+            Some(Regime::Progressive) => progressive += 1,
+            Some(Regime::Hard) => hard += 1,
+            None => unclassified += 1,
+        }
+        if let Some(spot) = spot {
+            ranked.push((spot.r_spot, i));
+        }
+    }
     ranked.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     let sorted: Vec<f64> = ranked.iter().map(|r| r.0).collect();
     let resistance_quantiles = levels
@@ -514,9 +533,10 @@ pub fn summarise(
         runs: n,
         stopped: ranked.len(),
         resistance_quantiles,
-        fraction_soft: count(Regime::StableSoft),
-        fraction_progressive: count(Regime::Progressive),
-        fraction_hard: count(Regime::Hard),
+        fraction_soft: soft as f64 / n as f64,
+        fraction_progressive: progressive as f64 / n as f64,
+        fraction_hard: hard as f64 / n as f64,
+        fraction_unclassified: unclassified as f64 / n as f64,
         median_member: ranked.get(ranked.len().saturating_sub(1) / 2).map(|r| r.1),
     })
 }
@@ -547,7 +567,7 @@ pub fn read_out(
 
 #[cfg(test)]
 mod ensemble_tests {
-    use super::{quantile, summarise, EnsembleMember};
+    use super::{quantile, summarise, summarise_outcomes, EnsembleMember};
     use crate::growth::Regime;
 
     #[test]
@@ -573,9 +593,20 @@ mod ensemble_tests {
         assert_eq!(s.stopped, 0);
         assert!(s.resistance_quantiles.is_empty());
         assert!(s.median_member.is_none());
+        assert_eq!(s.fraction_unclassified, 0.0);
         let sum = s.fraction_soft + s.fraction_progressive + s.fraction_hard;
         assert!((sum - 1.0).abs() < 1e-15);
         assert!(summarise(&[], &[0.5]).is_err());
         assert!(summarise(&[m(Regime::Hard)], &[1.5]).is_err());
+    }
+
+    #[test]
+    fn unclassified_members_share_the_regime_fraction_denominator() {
+        let outcomes = [(Some(Regime::Hard), None), (None, None)];
+        let s = summarise_outcomes(outcomes.into_iter(), &[]).unwrap();
+        assert_eq!(s.runs, 2);
+        assert_eq!(s.fraction_hard, 0.5);
+        assert_eq!(s.fraction_unclassified, 0.5);
+        assert_eq!((s.fraction_progressive, s.fraction_soft), (0.0, 0.0));
     }
 }
