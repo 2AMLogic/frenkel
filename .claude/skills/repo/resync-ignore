@@ -1,0 +1,2 @@
+# Keep the checked handoff reader until the pinned release validates local notes.
+.claude/skills/repo/hooks/session-start-handoff.sh
