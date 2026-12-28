@@ -35,3 +35,26 @@ pub use linear::{cholesky, forward_substitute, line_fit, solve_spd, solve_tridia
 pub use ode::{integrate_rk4, rk4_step, OdeError, MAX_STATE_BYTES};
 pub use quadrature::{GaussLegendre, QuadratureError};
 pub use roots::{bisect, bisect_rel, expand_bracket, saturate_inf, RootError};
+
+/// Neumaier's compensated sum.
+#[derive(Debug, Default, Clone, Copy)]
+pub(crate) struct CompensatedSum {
+    sum: f64,
+    compensation: f64,
+}
+
+impl CompensatedSum {
+    pub(crate) fn add(&mut self, x: f64) {
+        let t = self.sum + x;
+        if self.sum.abs() >= x.abs() {
+            self.compensation += (self.sum - t) + x;
+        } else {
+            self.compensation += (x - t) + self.sum;
+        }
+        self.sum = t;
+    }
+
+    pub(crate) fn value(self) -> f64 {
+        self.sum + self.compensation
+    }
+}

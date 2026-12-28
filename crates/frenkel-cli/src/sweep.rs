@@ -2,19 +2,19 @@
 //! runs, with a manifest, resume, replay and a collected table. The contract
 //! is in `docs/design/m6-cli.md`, "Sweep".
 //!
-//! Every run goes through [`run_text_threads`] on its resolved input text,
-//! the path `frenkel-cli run` takes, so a run's outputs do not depend on
-//! whether it was computed alone or inside a sweep.
+//! Every run uses the same runner as `frenkel-cli run`, with its resolved
+//! input and the damage export captured when the grid was planned.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::error::CliError;
-use crate::run::{run_text_threads, write_report};
+use crate::input::Input;
+use crate::run::{execute_with_export, read_export_file, write_report};
+use crate::sha256_hex;
 
 /// `manifest_version` written and accepted.
 pub const MANIFEST_VERSION: u32 = 1;
@@ -29,13 +29,6 @@ const OUTPUT_FILES: [&str; 3] = ["summary.json", "samples.csv", "grown.csv"];
 
 fn io_err(what: &Path, e: &std::io::Error) -> CliError {
     CliError::Io(format!("{}: {e}", what.display()))
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }
 
 /// Process CPU time in seconds (user + system, all threads), read from
@@ -70,10 +63,40 @@ struct AxisSpec {
     values: Vec<toml::Value>,
 }
 
+/// Original UTF-8 export bytes, or the failure to obtain them at planning time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExportSnapshot {
+    /// Complete export, including the producer header.
+    Csv(String),
+    /// Affected grid points replay the same file read failure.
+    ReadError(String),
+}
+
+impl ExportSnapshot {
+    fn fingerprint(&self) -> String {
+        match self {
+            Self::Csv(csv) => sha256_hex(csv.as_bytes()),
+            Self::ReadError(error) => format!("error-{}", sha256_hex(error.as_bytes())),
+        }
+    }
+}
+
+fn export_path(table: &toml::Table) -> Option<&str> {
+    table.get("radiation")?.get("damage_export")?.as_str()
+}
+
+fn input_hash(input: &str, export_fingerprint: Option<&str>) -> String {
+    match export_fingerprint {
+        Some(hash) => sha256_hex(format!("{input}\0{hash}").as_bytes()),
+        None => sha256_hex(input.as_bytes()),
+    }
+}
+
 /// One run of the grid.
 #[derive(Debug, Clone)]
 pub struct PlannedRun {
-    /// First 12 hex digits of the SHA-256 of `input`.
+    /// First 12 hex digits of the input hash.
     pub id: String,
     /// Position in the grid (declared axis order, last axis fastest).
     pub index: usize,
@@ -81,17 +104,21 @@ pub struct PlannedRun {
     pub axes: BTreeMap<String, serde_json::Value>,
     /// The resolved input text.
     pub input: String,
+    /// Hash of the resolved text and its captured export, if present.
+    pub input_hash: String,
 }
 
 /// The expanded grid.
 #[derive(Debug, Clone)]
 pub struct Plan {
-    /// Hash of the base and the axes.
+    /// Hash of the base, axes and referenced exports.
     pub sweep_hash: String,
     /// Axis keys in declared order.
     pub axis_keys: Vec<String>,
     /// The runs in grid order.
     pub runs: Vec<PlannedRun>,
+    /// One snapshot per export path as written in the resolved inputs.
+    damage_exports: BTreeMap<String, ExportSnapshot>,
 }
 
 /// Sets the dotted `key` in `table`, creating missing tables on the way.
@@ -118,7 +145,7 @@ fn to_json(v: &toml::Value) -> serde_json::Value {
 }
 
 /// Expands `base` and `axes` to the Cartesian grid.
-fn expand(base: &toml::Table, axes: &[AxisSpec]) -> Result<Plan, CliError> {
+fn expand(base: &toml::Table, axes: &[AxisSpec], base_dir: &Path) -> Result<Plan, CliError> {
     let mut seen_keys: Vec<&str> = Vec::new();
     for a in axes {
         if a.key.is_empty() || a.key.split('.').any(str::is_empty) {
@@ -148,7 +175,8 @@ fn expand(base: &toml::Table, axes: &[AxisSpec]) -> Result<Plan, CliError> {
             serde_json::Value::Array(vals)
         ));
     }
-    let sweep_hash = sha256_hex(canonical.as_bytes());
+    let mut damage_exports = BTreeMap::new();
+    let mut fingerprints = BTreeMap::new();
 
     let total: usize = axes
         .iter()
@@ -171,7 +199,23 @@ fn expand(base: &toml::Table, axes: &[AxisSpec]) -> Result<Plan, CliError> {
         }
         let input = toml::to_string(&table)
             .map_err(|e| CliError::Invalid(format!("resolved input of run {index}: {e}")))?;
-        let id = sha256_hex(input.as_bytes())[..ID_LEN].to_owned();
+        // Capture each path once, after applying axes and before computing identity.
+        let fingerprint = export_path(&table).map(|path| {
+            fingerprints
+                .entry(path.to_owned())
+                .or_insert_with(|| {
+                    let snapshot = match read_export_file(path, Some(base_dir)) {
+                        Ok(csv) => ExportSnapshot::Csv(csv),
+                        Err(e) => ExportSnapshot::ReadError(e.to_string()),
+                    };
+                    let hash = snapshot.fingerprint();
+                    damage_exports.insert(path.to_owned(), snapshot);
+                    hash
+                })
+                .as_str()
+        });
+        let input_hash = input_hash(&input, fingerprint);
+        let id = input_hash[..ID_LEN].to_owned();
         if let Some(&first) = by_id.get(&id) {
             let keys: Vec<&str> = axes.iter().map(|a| a.key.as_str()).collect();
             return Err(CliError::Invalid(format!(
@@ -186,10 +230,15 @@ fn expand(base: &toml::Table, axes: &[AxisSpec]) -> Result<Plan, CliError> {
             index,
             axes: axis_values,
             input,
+            input_hash,
         });
     }
+    for (path, hash) in fingerprints {
+        canonical.push_str(&format!("\0{path}\0{hash}"));
+    }
     Ok(Plan {
-        sweep_hash,
+        sweep_hash: sha256_hex(canonical.as_bytes()),
+        damage_exports,
         axis_keys: axes.iter().map(|a| a.key.clone()).collect(),
         runs,
     })
@@ -232,7 +281,11 @@ pub fn plan_from_text(text: &str, base_dir: &Path) -> Result<Plan, CliError> {
             e.to_string().trim_end()
         ))
     })?;
-    expand(&base, &spec.axis)
+    expand(
+        &base,
+        &spec.axis,
+        base_path.parent().unwrap_or_else(|| Path::new("")),
+    )
 }
 
 /// The engine that wrote a manifest.
@@ -253,7 +306,7 @@ pub struct RunEntry {
     pub index: usize,
     /// Axis values of the run.
     pub axes: BTreeMap<String, serde_json::Value>,
-    /// SHA-256 of `input`.
+    /// SHA-256 of the resolved input, including its export fingerprint when present.
     pub input_hash: String,
     /// The resolved input text, so a replay needs the manifest alone.
     pub input: String,
@@ -281,7 +334,7 @@ pub struct Manifest {
     pub manifest_version: u32,
     /// The engine.
     pub engine: Engine,
-    /// Hash of the sweep spec and base.
+    /// Hash of the sweep spec, base and referenced exports.
     pub sweep_hash: String,
     /// `--threads` as passed, `null` when not.
     pub threads: Option<usize>,
@@ -289,6 +342,9 @@ pub struct Manifest {
     pub axis_keys: Vec<String>,
     /// The runs finished so far, in grid order.
     pub runs: Vec<RunEntry>,
+    /// Export contents shared by all runs using the same path.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub damage_exports: BTreeMap<String, ExportSnapshot>,
 }
 
 /// What a sweep did.
@@ -337,7 +393,7 @@ fn run_dir(out: &Path, id: &str) -> std::path::PathBuf {
 
 /// Whether the run's recorded outputs are on disk and hash as recorded.
 fn verified(out: &Path, e: &RunEntry, planned: &PlannedRun) -> bool {
-    if e.status != "ok" || e.input_hash != sha256_hex(planned.input.as_bytes()) {
+    if e.status != "ok" || e.input_hash != planned.input_hash || e.input != planned.input {
         return false;
     }
     if !e.output_hashes.contains_key("summary.json") {
@@ -348,7 +404,12 @@ fn verified(out: &Path, e: &RunEntry, planned: &PlannedRun) -> bool {
     })
 }
 
-fn compute(out: &Path, run: &PlannedRun, threads: Option<usize>) -> Result<RunEntry, CliError> {
+fn compute(
+    out: &Path,
+    run: &PlannedRun,
+    threads: Option<usize>,
+    exports: &BTreeMap<String, ExportSnapshot>,
+) -> Result<RunEntry, CliError> {
     let dir = run_dir(out, &run.id);
     std::fs::create_dir_all(&dir).map_err(|e| io_err(&dir, &e))?;
     // A failed rerun must not leave the outputs of an earlier attempt.
@@ -360,14 +421,22 @@ fn compute(out: &Path, run: &PlannedRun, threads: Option<usize>) -> Result<RunEn
     }
     let cpu0 = process_cpu_seconds();
     let t0 = Instant::now();
-    let result = run_text_threads(&run.input, threads);
+    let result = crate::threads::run_on(threads, || {
+        execute_with_export(&Input::parse(&run.input)?, |path| match exports.get(path) {
+            Some(ExportSnapshot::Csv(csv)) => Ok(std::borrow::Cow::Borrowed(csv)),
+            Some(ExportSnapshot::ReadError(error)) => Err(CliError::Io(error.clone())),
+            None => Err(CliError::Invalid(format!(
+                "missing captured damage export `{path}`"
+            ))),
+        })
+    });
     let wall_s = t0.elapsed().as_secs_f64();
     let cpu_s = cpu0.zip(process_cpu_seconds()).map(|(a, b)| b - a);
     let mut entry = RunEntry {
         id: run.id.clone(),
         index: run.index,
         axes: run.axes.clone(),
-        input_hash: sha256_hex(run.input.as_bytes()),
+        input_hash: run.input_hash.clone(),
         input: run.input.clone(),
         seeds: seeds_of(&run.input),
         status: "ok".to_owned(),
@@ -437,7 +506,7 @@ fn csv_cell(v: Option<&serde_json::Value>) -> String {
 }
 
 /// Rewrites `results.csv` and `results.json` from the run directories.
-fn write_results(out: &Path, axis_keys: &[String], entries: &[&RunEntry]) -> Result<(), CliError> {
+fn write_results(out: &Path, axis_keys: &[String], entries: &[RunEntry]) -> Result<(), CliError> {
     let mut fixed: Vec<String> = vec!["id".to_owned(), "index".to_owned()];
     fixed.extend(axis_keys.iter().cloned());
     let mut columns = fixed.clone();
@@ -503,16 +572,14 @@ fn write_results(out: &Path, axis_keys: &[String], entries: &[&RunEntry]) -> Res
 
 fn write_state(
     out: &Path,
-    header: &Manifest,
+    manifest: &mut Manifest,
     current: &[Option<RunEntry>],
 ) -> Result<(), CliError> {
-    let entries: Vec<&RunEntry> = current.iter().flatten().collect();
-    let mut m = header.clone();
-    m.runs = entries.iter().map(|e| (*e).clone()).collect();
-    let mut text = serde_json::to_string_pretty(&m).expect("manifest serialises");
+    manifest.runs = current.iter().flatten().cloned().collect();
+    let mut text = serde_json::to_string_pretty(manifest).expect("manifest serialises");
     text.push('\n');
     write_atomic(&out.join("manifest.json"), &text)?;
-    write_results(out, &header.axis_keys, &entries)
+    write_results(out, &manifest.axis_keys, &manifest.runs)
 }
 
 /// Reads and checks `manifest.json`.
@@ -567,7 +634,7 @@ pub fn execute(
     } else {
         None
     };
-    let header = Manifest {
+    let mut manifest = Manifest {
         manifest_version: MANIFEST_VERSION,
         engine: Engine {
             version: frenkel::version().to_owned(),
@@ -577,6 +644,7 @@ pub fn execute(
         threads,
         axis_keys: plan.axis_keys.clone(),
         runs: Vec::new(),
+        damage_exports: plan.damage_exports.clone(),
     };
     // Entries of an earlier attempt stay in the manifest until their run is
     // reached, so a second interruption does not forget them.
@@ -600,7 +668,7 @@ pub fn execute(
             continue;
         }
         current[i] = None;
-        let entry = compute(out, run, threads)?;
+        let entry = compute(out, run, threads, &plan.damage_exports)?;
         if entry.status == "ok" {
             progress(&format!("{label} ok ({:.3} s)", entry.wall_s));
             outcome.computed.push(run.id.clone());
@@ -611,13 +679,11 @@ pub fn execute(
             outcome.failed.push((run.id.clone(), msg));
         }
         current[i] = Some(entry);
-        write_state(out, &header, &current)?;
+        write_state(out, &mut manifest, &current)?;
     }
     // Also covers a sweep whose every run was skipped.
-    write_state(out, &header, &current)?;
-    let mut m = header;
-    m.runs = current.into_iter().flatten().collect();
-    Ok((m, outcome))
+    write_state(out, &mut manifest, &current)?;
+    Ok((manifest, outcome))
 }
 
 /// Result of [`replay`].
@@ -651,11 +717,29 @@ pub fn replay(
             target.display()
         )));
     }
+    let fingerprints: BTreeMap<_, _> = old
+        .damage_exports
+        .iter()
+        .map(|(path, snapshot)| (path.as_str(), snapshot.fingerprint()))
+        .collect();
     let mut runs = Vec::with_capacity(old.runs.len());
     for e in &old.runs {
-        if sha256_hex(e.input.as_bytes()) != e.input_hash {
+        let table: toml::Table = toml::from_str(&e.input)
+            .map_err(|err| CliError::Invalid(format!("manifest run {}: {err}", e.id)))?;
+        let fingerprint = export_path(&table)
+            .map(|path| {
+                fingerprints.get(path).map(String::as_str).ok_or_else(|| {
+                    CliError::Invalid(format!(
+                        "manifest run {}: missing captured damage export `{path}`",
+                        e.id
+                    ))
+                })
+            })
+            .transpose()?;
+        let hash = input_hash(&e.input, fingerprint);
+        if hash != e.input_hash || hash[..ID_LEN] != e.id {
             return Err(CliError::Invalid(format!(
-                "manifest run {}: the inline input does not match its input_hash",
+                "manifest run {}: the inline input or captured export does not match its input_hash or id",
                 e.id
             )));
         }
@@ -664,10 +748,12 @@ pub fn replay(
             index: e.index,
             axes: e.axes.clone(),
             input: e.input.clone(),
+            input_hash: hash,
         });
     }
     let plan = Plan {
         sweep_hash: old.sweep_hash.clone(),
+        damage_exports: old.damage_exports,
         axis_keys: old.axis_keys.clone(),
         runs,
     };

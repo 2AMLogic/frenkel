@@ -14,8 +14,9 @@ All notable changes to this project are recorded here. The format follows
   line, `[radiation]` takes `damage_export` with `film_top_m` in place of
   `dose_gy`, and `summary.json` gains a `damage_export` block with the file's
   SHA-256, producer metadata and the layer doses. A relative path is resolved
-  against the input file's directory by `frenkel-cli run`; a sweep and input
-  given as text need an absolute one. `RadiationSection::dose_gy` is now an
+  against the base input file's directory in both standalone runs and sweeps.
+  Sweeps capture the export in the manifest for resume and replay. Standalone
+  input given as text needs an absolute path. `RadiationSection::dose_gy` is now an
   `Option`, and `RadiationSection::to_library` takes the doses.
 
 - `rate_law.law` accepts `sqrt_e` (keys `lambda_ref`, `E_ref`, `T_ref`,

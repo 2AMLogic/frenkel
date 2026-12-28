@@ -219,10 +219,10 @@ export's increasing `x` is increasing `z` from layer 0; the mapping is
 `frenkel::radiation::film_layer_doses`. Lateral variation is averaged out, and
 splitting a voxel between layers assumes uniform density and energy deposition
 within it. A relative path is resolved against the directory of the input
-file. A sweep run and input given as text (the Python binding) have no such
-directory, because the resolved text alone must reproduce a run: they need an
-absolute path. `damage_export` is refused with
-`stress.mode = "closed_loop"`. `summary.json` records the path, the file's
+file, including the base input of a sweep. Standalone input given as text
+(the Python binding) needs an absolute path. The sweep manifest stores the
+export, including its producer header, so replay needs only the manifest.
+`damage_export` is refused with `stress.mode = "closed_loop"`. `summary.json` records the path, the file's
 SHA-256, its producer, engine, version, seed and input hash, the film top and
 the layer doses in a `damage_export` block.
 
@@ -1077,12 +1077,15 @@ DIR/manifest.json -o NEW_DIR [--threads N]` replays a finished sweep.
   input format (new optional keys can add them later).
 - **Run id.** The first 12 hex digits of the SHA-256 of the resolved input
   text (the base with the axis values applied, written by `toml`, whose key
-  order is deterministic here). Content-addressed, so it is stable when axes
-  are reordered or values added; the manifest also records the grid `index`.
+  order is deterministic here). For a run using a damage export, append a NUL
+  and the lowercase hex SHA-256 of the exact export bytes before hashing the
+  text. An unreadable export uses `error-` and the hash of its recorded read
+  error. The id is stable when axes are reordered or values added. The manifest
+  also records the grid `index`.
   Two grid points with the same input are refused. Rejected: the grid index
   as the id (it changes when the grid does).
-- **Execution.** Runs go one after another, each through
-  `run_text_threads(resolved_text, threads)`, the path of `run`, so a run is
+- **Execution.** Runs go one after another through the same parser and execution
+  path as `run`, using the export captured at planning time, so a run is
   bit-identical alone or in a sweep and on any thread count. Rejected:
   running grid points concurrently (a second level of parallelism; the
   per-run result does not depend on it).
@@ -1092,12 +1095,16 @@ DIR/manifest.json -o NEW_DIR [--threads N]` replays a finished sweep.
 - **Manifest.** `DIR/manifest.json`, `manifest_version = 1`: `engine`
   (`version`, and `commit` embedded by `build.rs` from `git rev-parse HEAD`,
   else `FRENKEL_COMMIT`, else `unknown`), `sweep_hash` (SHA-256 of the base and
-  the axes), `threads` (as passed, else `null`), `axis_keys`, and per run `id`,
+  the axes, plus each referenced export path and fingerprint), `threads` (as
+  passed, else `null`), `axis_keys`, and per run `id`,
   `index`, `axes`, `input_hash`, the resolved `input` inline, `seeds` (`seed`,
   `first_sample`, `samples` of `percolation`, `integrator`, `stack_mc`, `growth`
   and `gap`),
   `status` (`ok` or `failed`, with `error`), `output_hashes` (SHA-256 of each
-  output file), `wall_s` and `cpu_s`. Timings and `threads` appear only here,
+  output file), `wall_s` and `cpu_s`. When a run references an export, the
+  top-level `damage_exports` object records its CSV text or read error once
+  per path. Changing its contents gives a different sweep hash and run id.
+  Timings and `threads` appear only here,
   never in a run's outputs, so the output hashes do not depend on the thread
   count or the machine. `cpu_s` is the process CPU time (user plus system,
   all threads) around the run, read from `/proc/self/stat`: the crate forbids

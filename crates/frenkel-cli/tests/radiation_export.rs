@@ -36,7 +36,7 @@ fn error(text: &str) -> String {
 fn the_export_run_matches_explicit_doses_and_records_the_file() {
     let from_export = run_text_in(&read("radiation_export.toml"), &examples(), None).unwrap();
     let explicit = run_text(&with_source("dose_gy = [10.0, 10.0, 10.0]\n")).unwrap();
-    // The starting population (the `defects` column) and the breakdown results.
+    // Compare all breakdown outputs, including the final defect counts.
     assert_eq!(from_export.samples_csv(), explicit.samples_csv());
     // And the doses did something.
     let none = run_text(&with_source("dose_gy = [0.0, 0.0, 0.0]\n")).unwrap();

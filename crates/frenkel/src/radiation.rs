@@ -131,6 +131,7 @@ use lindhard::tally::{ExportProvenance, VoxelCell, VoxelReport, VoxelTallyError,
 
 use crate::initial_defects::{DefectKind, InitialDefects};
 use crate::lattice::Lattice;
+use crate::numerics::CompensatedSum;
 use crate::parameter::{Parameter, Source};
 
 /// The unit of a yield: generated traps per cubic metre per gray.
@@ -817,55 +818,57 @@ pub fn film_layer_doses(
     }
     let (origin, spacing) = (dose.grid.origin_m()[0], dose.grid.spacing_m()[0]);
     let voxels = dose.grid.dims()[0] as f64;
-    // Depths in voxel spacings from the grid origin: voxel `i` is
-    // `[i, i + 1]`.
-    let in_voxels = |x: f64| {
-        let u = (x - origin) / spacing;
+    // Subtract the common origin before adding nanometre-scale layer offsets.
+    // In these coordinates voxel `i` spans [i, i + 1].
+    let top_from_origin = film_top_m - origin;
+    let edge_in_voxels = |depth_from_top: f64| {
+        let u = (top_from_origin + depth_from_top) / spacing;
         if (u - u.round()).abs() <= EDGE_TOLERANCE {
             u.round()
         } else {
             u
         }
     };
-    if in_voxels(film_top_m) < 0.0 {
+    if edge_in_voxels(0.0) < 0.0 {
         return Err(LayerDoseError::Uncovered {
             edge: FilmEdge::Top,
             film_m: film_top_m,
             grid_m: origin,
         });
     }
-    if in_voxels(film_bottom_m) > voxels {
+    if edge_in_voxels(thickness) > voxels {
         return Err(LayerDoseError::Uncovered {
             edge: FilmEdge::Bottom,
             film_m: film_bottom_m,
             grid_m: origin + voxels * spacing,
         });
     }
-    let layers = lattice.dims().2;
+    let layers = lattice.layers();
     // Shared edges, so the overlaps of adjacent layers add up to the film's.
     let edges: Vec<f64> = (0..=layers)
-        .map(|k| in_voxels(film_top_m + thickness * (f64::from(k) / f64::from(layers))))
+        .map(|k| edge_in_voxels(thickness * (f64::from(k) / f64::from(layers))))
         .collect();
-    let mut sums = vec![(0.0_f64, 0.0_f64); edges.len() - 1];
+    let mut sums = vec![(CompensatedSum::default(), CompensatedSum::default()); edges.len() - 1];
     for v in &dose.doses {
         let lo = v.index[0] as f64;
         let hi = lo + 1.0;
         // The first layer that ends below the voxel's upper face.
         let first = edges[1..].partition_point(|&end| end <= lo);
-        for (k, sum) in sums.iter_mut().enumerate().skip(first) {
+        for (k, (energy, mass)) in sums.iter_mut().enumerate().skip(first) {
             if edges[k] >= hi {
                 break;
             }
             let fraction = hi.min(edges[k + 1]) - lo.max(edges[k]);
             if fraction > 0.0 {
-                sum.0 += fraction * (v.deposited_ev * J_PER_EV);
-                sum.1 += fraction * v.mass_kg;
+                energy.add(fraction * (v.deposited_ev * J_PER_EV));
+                mass.add(fraction * v.mass_kg);
             }
         }
     }
     sums.into_iter()
         .enumerate()
-        .map(|(layer, (energy_j, mass_kg))| {
+        .map(|(layer, (energy, mass))| {
+            let (energy_j, mass_kg) = (energy.value(), mass.value());
             if mass_kg == 0.0 {
                 return Err(LayerDoseError::EmptyLayer { layer });
             }
@@ -1472,6 +1475,29 @@ i,j,k,x_m,y_m,z_m,implanted,displacements,electronic_ev,lattice_ev,rest_ev,depos
                 other => panic!("{top}: {other:?}"),
             }
         }
+    }
+
+    #[test]
+    fn film_layer_doses_at_a_translated_origin_match_every_aligned_layer() {
+        let mut dose = hand();
+        let reference = film_layer_doses(&dose, dose.grid.origin_m()[0], &film(4)).unwrap();
+        dose.grid =
+            VoxelTallyGrid::new([1.0, 0.0, 0.0], dose.grid.spacing_m(), dose.grid.dims()).unwrap();
+        assert_eq!(film_layer_doses(&dose, 1.0, &film(4)).unwrap(), reference);
+    }
+
+    #[test]
+    fn film_layer_doses_conserve_large_lateral_totals() {
+        let mass = 1.408_000_000_000_000_3e-22;
+        let energy = 10.0 * mass;
+        let rows: Vec<_> = (0..512)
+            .flat_map(|y| (0..512).map(move |z| ([0, y, z], energy, mass)))
+            .collect();
+        let dose = mapped([1, 512, 512], &rows);
+        let lattice = Lattice::from_cells(1, 1, 1, Parameter::assumed(2.0e-9, "m")).unwrap();
+        let layer = film_layer_doses(&dose, 1.0e-8, &lattice).unwrap()[0];
+        close(layer.mass_kg, 262_144.0 * mass);
+        close(layer.energy_j, 262_144.0 * energy);
     }
 
     #[test]

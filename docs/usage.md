@@ -169,6 +169,10 @@ cargo run --release -p frenkel-cli -- sweep examples/sweep.toml -o /tmp/sweep
 # [1/3] 6f2cd316e5f1 skipped (outputs verified)
 ```
 
+For a radiation sweep, export paths are relative to the base input file.
+The manifest captures each export once. Changing the CSV at the same path
+starts a different sweep and requires a new output directory.
+
 And `--from-manifest` **replays** a sweep from the manifest alone — it needs no
 sweep file, because the manifest carries each resolved input — and fails if any
 output hash differs:
