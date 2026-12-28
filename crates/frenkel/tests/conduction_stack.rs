@@ -902,6 +902,28 @@ fn the_coupled_spot_at_its_boundaries_and_the_cut_off() {
     assert!(qpc().coupled_modes(g) * CONDUCTANCE_QUANTUM.value() > g);
 }
 
+/// A crossing of the cut-off under a current drive needs voltage headroom:
+/// at the cut-off the spot is ohmic and carries at most `G_BD v_max`, while
+/// just below it the supra-ohmic coupled contact carries more.
+#[test]
+fn crossing_the_cut_off_needs_voltage_headroom() {
+    let lat = lattice(2, 2);
+    let path = column_path(&lat, 1, 1);
+    let s = coupled_stack(single(2), lat, Vec::new(), 0.0, 0.0);
+    let cut = CONDUCTANCE_QUANTUM.value();
+    let below = f64::from_bits(cut.to_bits() - 1);
+    let drive = Drive::Current {
+        i_target: 2.0 * cut,
+        v_max: 1.0,
+    };
+    let v = s.solve(&spot_state(&path, below), drive).unwrap().v_c;
+    assert!((v - 0.675974).abs() < 1e-6, "{v}");
+    assert!(matches!(
+        s.solve(&spot_state(&path, cut), drive),
+        Err(StackError::TargetUnreachable { .. })
+    ));
+}
+
 /// The coupled spot with defective columns, which the stack evaluates in
 /// parallel: bit-identical on 1, 2 and 8 threads, on both drive modes.
 #[test]

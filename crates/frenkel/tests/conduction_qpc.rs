@@ -616,3 +616,51 @@ fn coupled_contact_beyond_the_overflow_of_the_exponential() {
     }
     assert!(deep.coupled_modes(g).is_infinite());
 }
+
+/// A narrow window at the barrier top: the two terms of the window are each
+/// about `ln 2`, and the current must not be their rounded difference. The
+/// independent slope is `G_BD`, the contact being ohmic to `O(u^2)` here.
+#[test]
+fn coupled_current_keeps_its_slope_in_a_narrow_window_at_the_barrier_top() {
+    let g = 1e-6;
+    for &phi_ev in &[0.0, 5e-20, -5e-20, 1e-12, -1e-12] {
+        let c = contact(1.0, 20.0, -20.0 * phi_ev);
+        for &v in &[1e-18, 1e-15, 1e-12, 1e-9, 1e-6] {
+            for &v in &[v, -v] {
+                let i = c.coupled_current(g, v).unwrap();
+                assert!((i / (g * v) - 1.0).abs() < 1e-9, "{phi_ev} {v}: {i}");
+            }
+        }
+    }
+}
+
+/// `x = -710`, `u = 710`, `G_BD = 1e-300 S`: `e^u` and `1 / sigma(x)` are
+/// beyond `f64`, the current and the slope are not. There `x + u = 0`, so
+/// `L = ln 2` and `sigma(x + u) = 1/2` to within `e^{-700}`, and
+/// `1 / sigma(x) = e^{710}`. With `G_BD = 1e4 S` both do overflow.
+#[test]
+fn coupled_contact_overflows_only_where_the_result_does() {
+    let c = contact(1.0, 1420.0, -710.0);
+    let g: f64 = 1e-300;
+    // `g e^{710}`, in logarithms.
+    let scale = (g.ln() + 710.0).exp();
+    let current = scale * std::f64::consts::LN_2 / 1420.0;
+    let slope = scale / 4.0;
+    for &v in &[1.0, -1.0] {
+        let i = c.coupled_current(g, v).unwrap();
+        assert!((i / (current * v) - 1.0).abs() < 1e-10, "{i}");
+        let d = c.coupled_differential_conductance(g, v).unwrap();
+        assert!((d / slope - 1.0).abs() < 1e-10, "{d}");
+        assert_eq!(c.coupled_current(1e4, v), Err(QpcError::NonFiniteResult));
+        assert_eq!(
+            c.coupled_differential_conductance(1e4, v),
+            Err(QpcError::NonFiniteResult)
+        );
+    }
+    // The mode count, `g e^{800} / G0` for a barrier this closed.
+    let closed = contact(1.0, ALPHA, -800.0);
+    let n = closed.coupled_modes(1e-100);
+    let truth = (800.0 + (1e-100 / CONDUCTANCE_QUANTUM.value()).ln()).exp();
+    assert!((n / truth - 1.0).abs() < 1e-10, "{n} vs {truth}");
+    assert!(closed.coupled_modes(1.0).is_infinite());
+}

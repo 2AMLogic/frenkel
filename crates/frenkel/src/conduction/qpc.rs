@@ -417,10 +417,15 @@ impl QuantumPointContact {
     /// ([`Self::coupled_current`]), only the count does not represent it.
     #[must_use]
     pub fn coupled_modes(&self, g_bd: f64) -> f64 {
+        let x = self.x();
         if g_bd == 0.0 {
             g_bd
+        } else if x >= 0.0 {
+            g_bd / (CONDUCTANCE_QUANTUM.value() * logistic(x))
         } else {
-            g_bd / (CONDUCTANCE_QUANTUM.value() * logistic(self.x()))
+            // 1 / sigma(x) = e^{-x} (1 + e^x), scaled so that the count
+            // overflows only if it does not fit, not when `e^{-x}` does not.
+            times_exp(g_bd * (1.0 + x.exp()) / CONDUCTANCE_QUANTUM.value(), -x)
         }
     }
 
@@ -442,12 +447,16 @@ impl QuantumPointContact {
     /// [`QpcError::NonFiniteResult`] if the current overflows `f64`.
     pub fn coupled_current(&self, g_bd: f64, v_c: f64) -> Result<f64, QpcError> {
         self.check_coupled(g_bd, v_c)?;
-        let shape = if g_bd == 0.0 {
-            1.0
+        let u = u_of(self.alpha.value(), v_c);
+        let ohmic = g_bd * v_c.abs();
+        // The shape `F = L / (2 u sigma(x))` is `1` at `u = 0`. Its
+        // exponential is applied last, to the whole product.
+        let magnitude = if g_bd == 0.0 || u == 0.0 {
+            ohmic
         } else {
-            self.shape(u_of(self.alpha.value(), v_c))
+            let (m, k) = window_over_sigma(self.x(), u);
+            times_exp(ohmic * (m / (2.0 * u)), k)
         };
-        let magnitude = g_bd * v_c.abs() * shape;
         if !magnitude.is_finite() {
             return Err(QpcError::NonFiniteResult);
         }
@@ -472,8 +481,11 @@ impl QuantumPointContact {
         if g_bd == 0.0 || u == 0.0 {
             return Ok(g_bd);
         }
-        let d = 0.5 * (sigma_ratio(self.x(), u) + sigma_ratio(self.x(), -u));
-        let d = g_bd * d;
+        let half = |d: f64| {
+            let (m, k) = sigma_ratio(self.x(), d);
+            times_exp(0.5 * g_bd * m, k)
+        };
+        let d = half(u) + half(-u);
         if d.is_finite() {
             Ok(d)
         } else {
@@ -490,16 +502,6 @@ impl QuantumPointContact {
             return Err(QpcError::InvalidVoltage(v_c));
         }
         Ok(())
-    }
-
-    /// The shape `F(x, u) = L(x, u) / (2 u σ(x))` of the coupled current,
-    /// `I = g_bd V_c F`, which is `1` at `u = 0`.
-    fn shape(&self, u: f64) -> f64 {
-        if u == 0.0 {
-            1.0
-        } else {
-            window_over_sigma(self.x(), u) / (2.0 * u)
-        }
     }
 }
 
@@ -521,42 +523,65 @@ fn ln_1p_over(y: f64) -> f64 {
     }
 }
 
-/// `L(x, u) / σ(x)`, the bias window of [`window`] divided by the zero-bias
-/// transmission, for `u >= 0`; `0` at `u = 0`. Formed as `(1 + e^{-x}) L`
-/// piecewise with [`window`], except below the barrier top (`x + u <= 0`),
-/// where `L = ln_1p(y)` with `y = e^{x+u}(1 − e^{-2u}) / (1 + e^{x-u})`: there
-/// `(1 + e^{-x}) y = e^u (1 + e^x)(1 − e^{-2u}) / (1 + e^{x-u})` is formed
-/// first, so that a closed barrier (`x -> -inf`, when `L` and `σ(x)` underflow
-/// separately) keeps the finite limit `e^u (1 − e^{-2u})`.
-fn window_over_sigma(x: f64, u: f64) -> f64 {
-    if u == 0.0 {
-        0.0
-    } else if x + u <= 0.0 {
-        let below = -(-2.0 * u).exp_m1();
-        let scaled = u.exp() * (1.0 + x.exp()) * below / (1.0 + (x - u).exp());
-        let y = (x + u).exp() * below / (1.0 + (x - u).exp());
-        scaled * ln_1p_over(y)
-    } else if x - u >= 0.0 {
-        (1.0 + (-x).exp()) * (2.0 * u - window_below(-x, u))
+/// `a e^k` for `a >= 0`, without the intermediate overflow or underflow of
+/// `e^k`: beyond `|k| = 700` the exponential is applied in three equal
+/// factors, so the result leaves the range of `f64` only if the product does.
+fn times_exp(a: f64, k: f64) -> f64 {
+    if a == 0.0 {
+        a
+    } else if k.abs() <= 700.0 {
+        a * k.exp()
     } else {
-        (1.0 + (-x).exp()) * (softplus(x + u) - softplus(x - u))
+        let third = (k / 3.0).exp();
+        a * third * third * third
     }
 }
 
-/// `σ(x + d) / σ(x) = (1 + e^{-x}) / (1 + e^{-x-d}) = e^d (1 + e^x) /
-/// (1 + e^{x+d})`, in the form that keeps the limits `x -> -inf` (`e^d`,
-/// the closed barrier) and `x -> +inf` (`1`, the open one). The second
-/// form is used only when `x < 0` and `x + d < 0`, where `e^d` is the
-/// ratio's own size: beyond that its `e^d` and `e^{x+d}` overflow together
-/// into `inf / inf` where the ratio is finite (`x + d` above about `709`,
-/// a barrier above `E_F` at a large bias). The first form has no
-/// exponential above `e^{-x}` there.
-fn sigma_ratio(x: f64, d: f64) -> f64 {
-    if x < 0.0 && x + d < 0.0 {
-        d.exp() * (1.0 + x.exp()) / (1.0 + (x + d).exp())
+/// `L(x, u) / σ(x)`, the bias window of [`window`] divided by the zero-bias
+/// transmission, for `u > 0`, as `(m, k)` with the value `m e^k`, so that the
+/// caller can apply the exponential after the factors that compensate it.
+/// Formed as `(1 + e^{-x}) L` piecewise. Below the barrier top (`x + u <=
+/// 0`), `L = ln_1p(y)` with `y = e^{x+u}(1 − e^{-2u}) / (1 + e^{x-u})`, and
+/// `(1 + e^{-x}) y = e^u (1 + e^x)(1 − e^{-2u}) / (1 + e^{x-u})`, so that a
+/// closed barrier (`x -> -inf`, when `L` and `σ(x)` underflow separately)
+/// keeps the finite limit `e^u (1 − e^{-2u})`. In a narrow window that
+/// straddles the barrier top (`u <= 1`), the two softplus terms of
+/// [`window`] are nearly equal and their difference cancels; there `L =
+/// ln_1p(σ(x − u) (e^{2u} − 1))`, the same ratio with nothing subtracted.
+fn window_over_sigma(x: f64, u: f64) -> (f64, f64) {
+    if x + u <= 0.0 {
+        let below = -(-2.0 * u).exp_m1();
+        let y = (x + u).exp() * below / (1.0 + (x - u).exp());
+        let m = (1.0 + x.exp()) * below / (1.0 + (x - u).exp()) * ln_1p_over(y);
+        (m, u)
+    } else if x - u >= 0.0 {
+        ((1.0 + (-x).exp()) * (2.0 * u - window_below(-x, u)), 0.0)
     } else {
-        (1.0 + (-x).exp()) / (1.0 + (-(x + d)).exp())
+        let l = if u <= 1.0 {
+            (logistic(x - u) * (2.0 * u).exp_m1()).ln_1p()
+        } else {
+            softplus(x + u) - softplus(x - u)
+        };
+        // 1 + e^{-x} = e^{max(-x, 0)} (1 + e^{-|x|}).
+        ((1.0 + (-x.abs()).exp()) * l, (-x).max(0.0))
     }
+}
+
+/// `σ(x + d) / σ(x) = (1 + e^{-x}) / (1 + e^{-x-d})`, as `(m, k)` with the
+/// value `m e^k`. Each of `1 + e^{-z}` is `e^{max(-z, 0)} (1 + e^{-|z|})`,
+/// so `m` lies in `[1/2, 2]` and nothing overflows here. `k` is formed by
+/// cases, which keeps it exact in the limits `x -> -inf` (`k = d`, the
+/// closed barrier) and `x -> +inf` (`k = 0`, the open one).
+fn sigma_ratio(x: f64, d: f64) -> (f64, f64) {
+    let y = x + d;
+    let m = (1.0 + (-x.abs()).exp()) / (1.0 + (-y.abs()).exp());
+    let k = match (x < 0.0, y < 0.0) {
+        (true, true) => d,
+        (true, false) => -x,
+        (false, true) => y,
+        (false, false) => 0.0,
+    };
+    (m, k)
 }
 
 /// `σ(x) = 1 / (1 + e^{−x})`, without overflow for any `x`.
@@ -772,6 +797,18 @@ mod tests {
         assert!(e.to_string().contains("alpha"));
     }
 
+    /// [`window_over_sigma`] and [`sigma_ratio`] with their exponential
+    /// applied.
+    fn over_sigma(x: f64, u: f64) -> f64 {
+        let (m, k) = window_over_sigma(x, u);
+        times_exp(m, k)
+    }
+
+    fn ratio(x: f64, d: f64) -> f64 {
+        let (m, k) = sigma_ratio(x, d);
+        times_exp(m, k)
+    }
+
     fn direct_over_sigma(x: f64, u: f64) -> f64 {
         window(x, u) / logistic(x)
     }
@@ -780,7 +817,7 @@ mod tests {
     fn window_over_sigma_agrees_with_the_ratio_where_both_are_finite() {
         for &x in &[-60.0, -30.0, -12.0, -2.0, -0.3, 0.0, 0.7, 3.0, 9.0, 30.0] {
             for &u in &[1e-12, 1e-6, 0.01, 0.2, 0.5, 1.0, 3.0, 6.0, 9.0] {
-                let (w, d) = (window_over_sigma(x, u), direct_over_sigma(x, u));
+                let (w, d) = (over_sigma(x, u), direct_over_sigma(x, u));
                 assert!(
                     (w - d).abs() <= 1e-13 * d.abs() + 1e-15,
                     "x={x} u={u}: {w} vs {d}"
@@ -792,23 +829,23 @@ mod tests {
     #[test]
     fn window_over_sigma_keeps_the_closed_and_open_limits() {
         for &u in &[1e-8, 0.1, 1.0, 5.0, 20.0] {
-            let closed = window_over_sigma(f64::NEG_INFINITY, u);
+            let closed = over_sigma(f64::NEG_INFINITY, u);
             assert!(
                 (closed / (2.0 * u.sinh()) - 1.0).abs() < 1e-13,
                 "u={u}: {closed}"
             );
-            assert_eq!(window_over_sigma(f64::INFINITY, u), 2.0 * u);
+            assert_eq!(over_sigma(f64::INFINITY, u), 2.0 * u);
         }
         // Below the underflow of `sigma(x)` on its own: the ratio is finite.
         for &x in &[-800.0, -1e300, f64::NEG_INFINITY] {
             for &u in &[0.5, 2.0] {
                 assert!(
-                    (window_over_sigma(x, u) / (2.0 * u.sinh()) - 1.0).abs() < 1e-12,
+                    (over_sigma(x, u) / (2.0 * u.sinh()) - 1.0).abs() < 1e-12,
                     "x={x} u={u}"
                 );
             }
         }
-        assert_eq!(window_over_sigma(f64::NEG_INFINITY, 0.0), 0.0);
+        assert_eq!(over_sigma(f64::NEG_INFINITY, 0.0), 0.0);
     }
 
     #[test]
@@ -816,12 +853,12 @@ mod tests {
         for &d in &[-3.0, -0.5, 0.0, 0.5, 3.0] {
             let x = 1.3;
             assert!(
-                (sigma_ratio(x, d) - logistic(x + d) / logistic(x)).abs() < 1e-15,
+                (ratio(x, d) - logistic(x + d) / logistic(x)).abs() < 1e-15,
                 "d={d}"
             );
-            assert!((sigma_ratio(f64::NEG_INFINITY, d) - d.exp()).abs() < 1e-15);
-            assert_eq!(sigma_ratio(f64::INFINITY, d), 1.0);
-            assert!((sigma_ratio(-800.0, d) / d.exp() - 1.0).abs() < 1e-12);
+            assert!((ratio(f64::NEG_INFINITY, d) - d.exp()).abs() < 1e-15);
+            assert_eq!(ratio(f64::INFINITY, d), 1.0);
+            assert!((ratio(-800.0, d) / d.exp() - 1.0).abs() < 1e-12);
         }
     }
 
@@ -832,7 +869,7 @@ mod tests {
         // `1 / sigma(x)`, finite.
         for &x in &[-20.0, -2.0, -0.3] {
             for &d in &[600.0, 709.0, 712.0, 800.0, 2000.0, 1e300] {
-                let (r, truth) = (sigma_ratio(x, d), logistic(x + d) / logistic(x));
+                let (r, truth) = (ratio(x, d), logistic(x + d) / logistic(x));
                 assert!(r.is_finite(), "x={x} d={d}: {r}");
                 assert!(
                     (r / truth - 1.0).abs() < 1e-15,
@@ -841,15 +878,15 @@ mod tests {
             }
         }
         // An open barrier far below `E_F` on the other side.
-        let r = sigma_ratio(800.0, -900.0);
+        let r = ratio(800.0, -900.0);
         assert!((r / logistic(-100.0) - 1.0).abs() < 1e-15, "{r}");
         // Where the ratio itself overflows (`sigma(x)` underflowed) it is an
         // infinity, never a NaN; below that it is the finite `e^d`.
         for &d in &[800.0, 900.0, 2000.0] {
-            assert_eq!(sigma_ratio(-800.0, d), f64::INFINITY);
-            assert_eq!(sigma_ratio(f64::NEG_INFINITY, d), d.exp());
+            assert_eq!(ratio(-800.0, d), f64::INFINITY);
+            assert_eq!(ratio(f64::NEG_INFINITY, d), d.exp());
         }
-        assert!((sigma_ratio(-800.0, 700.0) / 700.0f64.exp() - 1.0).abs() < 1e-12);
+        assert!((ratio(-800.0, 700.0) / 700.0f64.exp() - 1.0).abs() < 1e-12);
     }
 
     fn contact(alpha_per_ev: f64, x: f64) -> QuantumPointContact {

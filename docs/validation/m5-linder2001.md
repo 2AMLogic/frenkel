@@ -402,13 +402,17 @@ Initial spot voltages at fixed `G_BD0 = I_lim / V_engage` (first sample) in this
   the note's Fig. 5 puts near `2.5 V`. Taking `2.5 V`, the conductance of
   the P90 device at the read is `5x` below its conductance in stress
   (`10 µA / 2.5 V` against `940 nA / 1.2 V`) and the P10 device's `300x`
-  below; a higher stress voltage would ask for more. That is a strongly
-  supra-ohmic spot, in the `sinh` regime of the contact, `x` well below
-  `-u` at the read. The example's barrier, `x = -2`, is too shallow: its
-  conductance at `2.5 V` is only `2.3x` that at `1.2 V`, against `2.08` for
-  an ohmic spot. A deeper barrier would lower the coupled read current, and
-  choosing one to meet a row would be a fit to the leakage, which this
-  comparison excludes.
+  below; a higher stress voltage would ask for more.
+- **A deeper barrier cannot supply it under this initialization.** Growth
+  leaves the zero-bias conductance at `G_stop >= I_lim / 2.5 V`. For any
+  barrier top at or above the Fermi level (`x <= 0`), `F >= 1` on the
+  coupled branch, and the ohmic branch has `F = 1`, so `I_read >= 1.2 V x
+  G_stop >= 0.48 I_lim`. At the four two-sided limits that is `4.8`,
+  `31.2`, `62.4` and `456 µA`, above the measured P90 values of `0.94`,
+  `9`, `8` and `230 µA`. No such barrier reproduces any of the four ranges.
+  The example's, `x = −2`, is mildly nonlinear: its current at `2.5 V` is
+  `2.3x` that at `1.2 V` (`2.08` for an ohmic spot), a conductance ratio of
+  about `1.10`.
 
 ## 7. What this establishes, and what it does not
 

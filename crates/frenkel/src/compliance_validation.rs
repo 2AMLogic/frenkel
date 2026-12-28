@@ -694,7 +694,6 @@ pub fn member(setup: &Setup, path: &[u32], i_lim: f64) -> Member {
 pub fn member_in(setup: &Setup, path: &[u32], i_lim: f64, stages: &[(f64, f64)]) -> Member {
     let c = setup.circuit(path, i_lim);
     let g0 = i_lim / setup.inputs.v_engage;
-    let branch_start = Some(setup.branch_at(g0));
     let traj = match trajectory(setup, |g| c.state(g), g0, stages) {
         Ok(t) => t,
         Err(e) => return Member::FAILED(None, MemberError::Growth(e)),
@@ -709,6 +708,10 @@ pub fn member_in(setup: &Setup, path: &[u32], i_lim: f64, stages: &[(f64, f64)])
         Err(e) => return Member::FAILED(regime, MemberError::Growth(e)),
     };
     let v_start = traj.samples.first().map(|s| s.v_spot);
+    // From the sample the growth run validated and solved, not from `g0`: its
+    // `exp(ln g0)` may lie on the other side of the cut-off, and an invalid
+    // `g0` must reach the growth run's error instead of the selector.
+    let branch_start = traj.samples.first().map(|s| setup.branch_at(s.g_bd));
     let flagged_any = traj.samples.iter().any(|s| s.flags.any());
     let Some(spot) = spot else {
         return Member {

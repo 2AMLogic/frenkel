@@ -22,10 +22,10 @@ use std::sync::OnceLock;
 use frenkel::compliance_validation::{
     amps, baseline, coupled_runs, floor, lattice, member, member_in, render_coupled, render_limits,
     render_sensitivity, render_slope, run_case, run_limit, sensitivity, slope, summarise_members,
-    Availability, Branches, Inputs, Limit, LimitResult, Quantiles, Setup, Verdict, COUPLED_G_C,
-    LIMITS, SAMPLES, SEED, STAGES, SWEEP_G_C, T_STRESS, V_ENGAGE, V_READ,
+    Availability, Branches, Inputs, Limit, LimitResult, MemberError, Quantiles, Setup, Verdict,
+    COUPLED_G_C, LIMITS, SAMPLES, SEED, STAGES, SWEEP_G_C, T_STRESS, V_ENGAGE, V_READ,
 };
-use frenkel::conduction::qpc::SpotBranch;
+use frenkel::conduction::qpc::{SpotBranch, CONDUCTANCE_QUANTUM};
 use frenkel::conduction::stack::SpotLaw;
 use frenkel::markdown_table::table_cells;
 use frenkel::testing::{
@@ -870,4 +870,48 @@ fn the_provenance_rows_exist() {
         "{coupled:?}"
     );
     assert!(coupled[4].contains("m5-coupled-spot.md"), "{coupled:?}");
+}
+
+/// The starting branch is that of the first sample the growth run solved.
+/// With the cut-off at the engagement conductance, `exp(ln g0)` falls below
+/// it although `g0` does not.
+#[test]
+fn the_starting_branch_is_that_of_the_first_sample() {
+    let l = lattice();
+    let path =
+        frenkel::percolation::run_sample(&l, frenkel::lattice::NeighbourRule::Face, SEED, 0).path;
+    let i_lim = LIMITS[3].i_lim;
+    let g_c = (i_lim / Inputs::COUPLED.v_engage) / CONDUCTANCE_QUANTUM.value();
+    let setup = Setup::new(
+        Inputs {
+            g_c,
+            ..Inputs::COUPLED
+        },
+        l,
+    );
+    let m = member(&setup, &path, i_lim);
+    assert_eq!(m.branch_start, QPC);
+    assert!(m.v_start.unwrap() < 1.0, "{:?}", m.v_start);
+}
+
+/// An invalid limit is a failed member with the growth run's error, not a
+/// panic, with the coupled law absent or present.
+#[test]
+fn an_invalid_limit_is_a_growth_error() {
+    for inputs in [Inputs::BASELINE, Inputs::COUPLED] {
+        let l = lattice();
+        let path =
+            frenkel::percolation::run_sample(&l, frenkel::lattice::NeighbourRule::Face, SEED, 0)
+                .path;
+        let setup = Setup::new(inputs, l);
+        for i_lim in [-1e-6, f64::NAN] {
+            let m = member(&setup, &path, i_lim);
+            assert!(
+                matches!(m.error, Some(MemberError::Growth(_))),
+                "{i_lim}: {:?}",
+                m.error
+            );
+            assert_eq!(m.branch_start, None);
+        }
+    }
 }

@@ -172,7 +172,7 @@ and no source read gives it.
 |---|---|---|
 | `G_BD = 0` | `N = 0`, `I = 0` and `dI/dV = 0` at every finite bias, whatever the barrier; the spot carries no current, and a current-driven solve returns `TargetUnreachable` | `conduction_qpc.rs` `coupled_contact_at_the_boundaries_of_the_design`, `coupled_contact_beyond_the_overflow_of_the_exponential`; `conduction_stack.rs` `the_coupled_spot_at_its_boundaries_and_the_cut_off` |
 | `0 < G_BD < inf` | Supported without ceiling; `I` is exactly proportional to `G_BD` (doubling it doubles the current) | same |
-| Barrier above `E_F` (`x < 0`) | Supra-ohmic, `F > 1`; `F` grows like `e^u / u` at large `u`, so a closed barrier at a large bias can overflow: `QpcError::NonFiniteResult`, as for the fixed contact. The differential conductance, which grows like `e^u` there, overflows with it and is an error too; where the ratio `sigma(x + u) / sigma(x)` is finite it is computed without overflow, above the overflow of `e^u` itself (`u > 709`) | `conduction_qpc.rs` `coupled_contact_at_the_boundaries_of_the_design`, `coupled_contact_beyond_the_overflow_of_the_exponential` |
+| Barrier above `E_F` (`x < 0`) | Supra-ohmic, `F > 1`; `F` grows like `e^u / u` at large `u`, so a closed barrier at a large bias can overflow: `QpcError::NonFiniteResult`, as for the fixed contact. The differential conductance grows like `e^u` there too. Exponentials are applied after the factors that compensate them, so the current, the differential conductance and `coupled_modes` overflow only where their own value does not fit in `f64` | `conduction_qpc.rs` `coupled_contact_at_the_boundaries_of_the_design`, `coupled_contact_beyond_the_overflow_of_the_exponential`, `coupled_contact_overflows_only_where_the_result_does` |
 | Closed barrier (`x <= −745`, `sigma(x)` underflows; `x = −inf`) | The `sinh` law `I = G_BD V sinh(u) / u`, finite; `coupled_modes` is `+inf` for `G_BD > 0` (`0` at `G_BD = 0`), since no finite count represents it | same |
 | Barrier top at `E_F` (`x = 0`) | Exactly ohmic, `N = 2 G_BD / G0` | same |
 | Open barrier (`x = +inf`) | Exactly ohmic at `G_BD`, whatever the bias | same |
@@ -183,10 +183,12 @@ The ratio `L / sigma(x)` is computed as `(1 + e^{−x}) L` in an arrangement
 that keeps the closed-barrier limit (`window_over_sigma`, module docs of
 `conduction::qpc`), and agrees with the plain ratio to `1e-13` wherever
 both are finite. The two ratios `sigma(x ± u) / sigma(x)` of the
-differential conductance (`sigma_ratio`) are formed the same way, each in
-whichever of its two forms no exponential overflows before the ratio itself
-does, so neither their sum nor the conductance is a `NaN` at a finite
-ratio.
+differential conductance (`sigma_ratio`) lie, apart from one exponential, in
+`[1/2, 2]`. Both helpers return that exponent separately, and it is applied
+to the whole product, so an intermediate exponential does not overflow ahead
+of a small `G_BD`. In a narrow window straddling the barrier top (`u <= 1`)
+`L` is formed as `ln_1p(sigma(x − u) (e^{2u} − 1))`, without the
+cancellation of two softplus terms.
 
 ## 6. The branch transition
 
@@ -211,10 +213,19 @@ coupled contact. So:
   Linder case at `g_c = 1 G0`, where the `65 µA` and `130 µA` spots cross to
   ohmic as they grow and stop where the ohmic spots stop
   (`docs/validation/m5-linder2001.md`, section 6b).
-- **A crossing cannot fail.** Growth raises `G_BD`, so a spot leaves the
-  coupled branch at most once, and the coupled contact itself carries any
-  current (its conductance grows with `G_BD` by construction), so a run on
-  it never meets the fixed contact's `TargetUnreachable`.
+- **A crossing needs voltage headroom.** Growth raises `G_BD`, so a spot
+  leaves the coupled branch at most once. A current drive is solved only up
+  to its ceiling `v_max`: for an isolated spot the target `I` is reachable
+  on the coupled branch if `I <= G_BD v_max F(x, u(v_max))`, and on the
+  ohmic branch if `I <= G_BD v_max`. With `F > 1` a target between the two
+  at the cut-off is met just below it and is `TargetUnreachable` at it: with
+  the example's barrier, `g_c = 1 G0`, `v_max = 1 V` and `I = 2 G0 x 1 V`,
+  the solve gives `0.675974 V` one representable conductance below the
+  cut-off and fails at it, where the most the spot carries is `77.481 uA`
+  against `154.962 uA` (`crossing_the_cut_off_needs_voltage_headroom`).
+  The coupled contact does not run out of modes, as the fixed contact does,
+  but it too can miss a target at a small `G_BD`. The Linder runs have the
+  headroom for their crossings.
 - **Where the cut-off sits** is still `assumed`. Near `1 G0` lies the
   conductance of Stathis 2002's roughly ohmic hard spot (`10 kΩ`, `1.3 G0`),
   which makes `1 G0` a natural place to look for the transition; the Linder
@@ -257,9 +268,11 @@ from simulator output.
 | Zero at zero, odd, strictly increasing, even differential conductance | `conduction_qpc.rs` `coupled_iv_is_zero_at_zero_odd_and_monotone` |
 | Equals the fixed contact at `N(G_BD)` | `conduction_qpc.rs` `coupled_current_is_the_fixed_contact_at_the_derived_mode_count` |
 | Boundaries: zero, proportionality, closed, open, `x = 0`, errors | `conduction_qpc.rs` `coupled_contact_at_the_boundaries_of_the_design`; unit tests of `window_over_sigma` and `sigma_ratio` |
-| Above the overflow of `e^u` (`u > 709`): the differential conductance is the slope of the current where that is finite, an error where the ratio overflows; `G_BD = 0` gives `0` everywhere | `conduction_qpc.rs` `coupled_contact_beyond_the_overflow_of_the_exponential`; unit test `sigma_ratio_stays_finite_beyond_the_overflow_of_the_exponential` |
+| Above the overflow of `e^u` (`u > 709`): the differential conductance is the slope of the current where that is finite, an error where the result overflows; `G_BD = 0` gives `0` everywhere | `conduction_qpc.rs` `coupled_contact_beyond_the_overflow_of_the_exponential`; unit test `sigma_ratio_stays_finite_beyond_the_overflow_of_the_exponential` |
 | The opt-in changes only the QPC branch; fixed and ohmic paths give their former bits | `conduction_stack.rs` `the_coupled_law_changes_only_the_qpc_branch`; `m5_linder2001.rs` `the_coupled_law_is_bit_identical_to_the_baseline_below_its_cut_off` |
 | Through the stack solve on both drive modes, with a series element and background columns | `conduction_stack.rs` `the_coupled_spot_has_its_grown_conductance_through_the_stack_solve` |
+| The voltage headroom a crossing needs | `conduction_stack.rs` `crossing_the_cut_off_needs_voltage_headroom` |
+| The starting branch is the first sample's; an invalid limit is a growth error | `m5_linder2001.rs` `the_starting_branch_is_that_of_the_first_sample`, `an_invalid_limit_is_a_growth_error` |
 | The step at the cut-off on both drive modes | `conduction_stack.rs` `the_coupled_spot_at_its_boundaries_and_the_cut_off` |
 | Bit-identical on 1, 2 and 8 threads | `conduction_stack.rs` `coupled_outputs_are_bit_identical_across_threads`; `m5_linder2001.rs` `the_coupled_runs_are_the_same_on_every_thread_count` |
 | Through the growth solve and the read-out, with the crossings at `1 G0` | `m5_linder2001.rs` `the_coupled_runs_carry_every_limit_and_cross_at_the_sweeps_cut_off`, `the_coupled_spot_carries_the_clamp_at_the_stop_and_the_grown_conductance_at_the_read` |
@@ -277,10 +290,12 @@ from simulator output.
   ideal clamp the spot voltage is small and the coupled spot is nearly
   ohmic, while at the `1.2 V` read it carries `3.5x` its zero-bias
   current. The measured rows need a spot far less conductive at `1.2 V`
-  than at its stress voltage, that is a deeper barrier (`x` well below
-  `−u` at the read) than the example's `0.1 eV`. Such a barrier could be
-  chosen to reproduce a row, and that would be a fit to the leakage, which
-  #851 and this issue exclude.
+  than at its stress voltage. A deeper barrier than the example's `0.1 eV`
+  cannot supply that under this initialization: growth leaves the zero-bias
+  conductance at `G_BD >= I_lim / 2.5 V`, and for any barrier top at or
+  above `E_F` (`x <= 0`) `F >= 1`, so the read is at least `0.48 I_lim`,
+  above all four two-sided measured P90 values
+  (`docs/validation/m5-linder2001.md`, section 6b).
 - **Not established by any source read.** The barrier of a gate-oxide
   breakdown spot (`phi_rel`, `alpha`), a criterion for the cut-off, and
   whether a wide spot keeps the logistic shape. Lombardo et al. (2005)
