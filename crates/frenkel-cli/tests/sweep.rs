@@ -589,3 +589,19 @@ fn gap_sweep_records_its_seeds_and_replays_on_another_thread_count() {
     }
     fs::remove_dir_all(d).unwrap();
 }
+
+/// A `[gap]` sweep over `gap.voltage` with the square-root-E law (#863).
+#[test]
+fn gap_voltage_sweeps_with_the_square_root_law() {
+    let d = setup(
+        "gap_sqrt_e",
+        include_str!("../../../examples/gap_sqrt_e.toml"),
+        "[[axis]]\nkey = \"gap.voltage\"\nvalues = [3.5, 4.5]\n",
+    );
+    let plan = sweep::plan_from_file(&d.join("sweep.toml")).unwrap();
+    let out = d.join("out");
+    let result = go(&plan, &out, Some(2));
+    assert!(result.failed.is_empty(), "{:?}", result.failed);
+    assert_eq!(manifest(&out).runs.len(), 2);
+    fs::remove_dir_all(d).unwrap();
+}

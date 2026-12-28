@@ -16,9 +16,10 @@ mod validate;
 
 pub use growth::{GrowthChannel, GrowthConductor, GrowthSection};
 
+pub(crate) use validate::parse_ion_flux;
 use validate::{
-    check_number, parse_gap_geometry, parse_geometry, parse_law, parse_mode, parse_table,
-    quantile_capacity,
+    check_number, ion_flux_name, parse_gap_geometry, parse_geometry, parse_law, parse_mode,
+    parse_table, quantile_capacity,
 };
 
 /// The schema versions this build reads.
@@ -335,16 +336,23 @@ pub enum LawName {
     /// 2004): the polarity-dependent law, fed by the conduction solve of
     /// `[stack_mc.conduction]`.
     InjectionEnergy,
+    /// `frenkel::kinetics::sqrt_e::SqrtE` (Chen et al. 2006; Suzumura et
+    /// al. 2006).
+    SqrtE,
+    /// `frenkel::kinetics::impact_damage::ImpactDamage` (Lloyd et al. 2006).
+    ImpactDamage,
 }
 
 impl LawName {
     /// Every law, in the order the error message lists them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::PowerLaw,
         Self::ThermochemicalE,
         Self::OneOverE,
         Self::HydrogenRelease,
         Self::InjectionEnergy,
+        Self::SqrtE,
+        Self::ImpactDamage,
     ];
 
     /// The name used in the input.
@@ -356,12 +364,16 @@ impl LawName {
             Self::OneOverE => "one_over_e",
             Self::HydrogenRelease => "hydrogen_release",
             Self::InjectionEnergy => "injection_energy",
+            Self::SqrtE => "sqrt_e",
+            Self::ImpactDamage => "impact_damage",
         }
     }
 
-    /// The `[rate_law]` keys this law takes, with `true` for a required one.
+    /// The numeric `[rate_law]` keys this law takes, with `true` for a required one.
     /// Every key is the parameter's name in the library law
     /// (`GenerationRate::parameters`), so the input and the report agree.
+    /// The keys are in the order of the library constructor's arguments.
+    /// `ion_flux` of `sqrt_e` is a name, not a number, and is not listed.
     #[must_use]
     pub const fn keys(self) -> &'static [(&'static str, bool)] {
         match self {
@@ -376,6 +388,19 @@ impl LawName {
             ],
             Self::OneOverE => &[("lambda_ref", true), ("E_ref", true), ("G", true)],
             Self::HydrogenRelease | Self::InjectionEnergy => &[],
+            Self::SqrtE => &[
+                ("lambda_ref", true),
+                ("E_ref", true),
+                ("T_ref", true),
+                ("Ea0", true),
+                ("g", true),
+            ],
+            Self::ImpactDamage => &[
+                ("lambda_ref", true),
+                ("E_ref", true),
+                ("gamma", true),
+                ("a", true),
+            ],
         }
     }
 }
@@ -385,8 +410,8 @@ impl LawName {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RateLawSection {
-    /// `power_law`, `thermochemical_e`, `one_over_e`, `hydrogen_release` or
-    /// `injection_energy`.
+    /// `power_law`, `thermochemical_e`, `one_over_e`, `hydrogen_release`,
+    /// `injection_energy`, `sqrt_e` or `impact_damage`.
     pub law: Option<String>,
     /// Rate per vacant cell at the reference condition (1/s).
     pub lambda_ref: Option<Number>,
@@ -410,12 +435,26 @@ pub struct RateLawSection {
     /// Activation energy of the power law at `t_ox,ref` (J).
     #[serde(rename = "E_a_ref")]
     pub e_a_ref: Option<Number>,
+    /// Zero-field activation energy of the square-root-E law (J).
+    #[serde(rename = "Ea0")]
+    pub ea0: Option<Number>,
+    /// Coefficient of `sqrt(E)` in the activation energy of the
+    /// square-root-E law (J (m/V)^(1/2)). Not the `G` of the 1/E law.
+    #[serde(rename = "g")]
+    pub g_sqrt: Option<Number>,
+    /// Coefficient of `sqrt(E)` of the impact-damage law ((m/V)^(1/2)).
+    pub gamma: Option<Number>,
+    /// Coefficient of `1/E` of the impact-damage law (V/m).
+    pub a: Option<Number>,
+    /// Ion-flux form of the square-root-E law: `schottky` (default) or
+    /// `poole_frenkel`. Refused with any other law.
+    pub ion_flux: Option<String>,
 }
 
 impl RateLawSection {
     /// Every numeric key with its unit and value, in a fixed order.
     #[must_use]
-    pub const fn entries(&self) -> [(&'static str, &'static str, Option<Number>); 8] {
+    pub const fn entries(&self) -> [(&'static str, &'static str, Option<Number>); 12] {
         [
             ("lambda_ref", "1/s", self.lambda_ref),
             ("E_ref", "V/m", self.e_ref),
@@ -425,6 +464,10 @@ impl RateLawSection {
             ("L", "1", self.l),
             ("G", "V/m", self.g),
             ("E_a_ref", "J", self.e_a_ref),
+            ("Ea0", "J", self.ea0),
+            ("g", "J (m/V)^(1/2)", self.g_sqrt),
+            ("gamma", "(m/V)^(1/2)", self.gamma),
+            ("a", "V/m", self.a),
         ]
     }
 
@@ -435,6 +478,17 @@ impl RateLawSection {
             .into_iter()
             .find(|(k, _, _)| *k == key)
             .and_then(|(_, unit, n)| n.map(|n| (unit, n)))
+    }
+
+    /// The ion-flux form of the square-root-E law, `schottky` when the key
+    /// is absent.
+    ///
+    /// # Panics
+    ///
+    /// If called on a section that did not pass validation.
+    #[must_use]
+    pub fn ion_flux_name(&self) -> &'static str {
+        ion_flux_name(parse_ion_flux("rate_law", self.ion_flux.as_deref()).expect("validated"))
     }
 
     /// The law, once [`Input::parse`] has validated the section.

@@ -575,14 +575,15 @@ pub struct GapWeibull {
 
 /// Summary of a `[gap]` run (`frenkel::gap`).
 ///
-/// The block has no `out_of_range`: `frenkel::gap::GapSample` carries no
-/// per-sample validity flags, and the CLI reports what the library returns.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct GapSummary {
     /// `lateral` or `vertical`.
     pub geometry: String,
     /// The input name of the law (`rate_law.law`).
     pub law: String,
+    /// The ion-flux form (`schottky` or `poole_frenkel`); `sqrt_e` only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ion_flux: Option<String>,
     /// Voltage across the gap (V).
     pub voltage: f64,
     /// Temperature (K).
@@ -616,6 +617,11 @@ pub struct GapSummary {
     /// then uncalibrated and only ratios between conditions mean anything
     /// (`frenkel::integrator::SampleResult::time_calibrated`).
     pub time_calibrated: bool,
+    /// The drives of the spacing classes the run drew that are outside the
+    /// law's own `validity()` or, for `sqrt_e` and `impact_damage`, outside
+    /// the range of the cited paper data. For each limit and side, the value
+    /// furthest out. Empty when every drive is inside.
+    pub out_of_range: Vec<String>,
     /// The Weibull fit of `t_BD`, or why there is none.
     pub weibull: GapWeibull,
 }

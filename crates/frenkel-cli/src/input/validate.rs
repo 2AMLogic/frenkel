@@ -9,6 +9,7 @@
 //! stay in [`super::Input`] and beside it; only `parse` is public, and
 //! nothing else here is a path of the crate.
 
+use frenkel::kinetics::sqrt_e::IonFlux;
 use serde::Deserialize;
 
 use crate::error::CliError;
@@ -53,6 +54,13 @@ fn parse_law_in(section: &str, law: Option<&str>) -> Result<LawName, CliError> {
 fn check_rate_law_section(section: &str, r: &RateLawSection, law: LawName) -> Result<(), CliError> {
     let present: Vec<(&str, bool)> = r.entries().iter().map(|e| (e.0, e.2.is_some())).collect();
     check_keys(section, "law", law.name(), &present, law.keys(), &[])?;
+    if r.ion_flux.is_some() && law != LawName::SqrtE {
+        return Err(CliError::Invalid(format!(
+            "`{section}.ion_flux` does not apply when `{section}.law = \"{}\"`",
+            law.name()
+        )));
+    }
+    parse_ion_flux(section, r.ion_flux.as_deref())?;
     for (key, _, n) in r.entries() {
         if let Some(n) = n {
             check_number(&format!("{section}.{key}"), n)?;
@@ -61,17 +69,47 @@ fn check_rate_law_section(section: &str, r: &RateLawSection, law: LawName) -> Re
     Ok(())
 }
 
+/// The value of `{section}.ion_flux`, Schottky when the key is absent.
+pub(crate) fn parse_ion_flux(section: &str, flux: Option<&str>) -> Result<IonFlux, CliError> {
+    let flux = flux.unwrap_or("schottky");
+    let all = [IonFlux::Schottky, IonFlux::PooleFrenkel];
+    all.into_iter()
+        .find(|&f| ion_flux_name(f) == flux)
+        .ok_or_else(|| {
+            CliError::Invalid(format!(
+                "`{section}.ion_flux = \"{flux}\"` is not supported; supported forms: {}",
+                names(&all, ion_flux_name)
+            ))
+        })
+}
+
+/// The name of an ion-flux form in the input and the summary.
+pub(super) fn ion_flux_name(flux: IonFlux) -> &'static str {
+    match flux {
+        IonFlux::Schottky => "schottky",
+        IonFlux::PooleFrenkel => "poole_frenkel",
+    }
+}
+
 /// The law of the rate-law table at `section` must not be evaluated at one
 /// oxide thickness: `[stack_mc]` has several.
 fn check_stack_law(section: &str, law: LawName) -> Result<(), CliError> {
-    if law == LawName::PowerLaw {
-        return Err(CliError::Invalid(format!(
+    match law {
+        LawName::PowerLaw => Err(CliError::Invalid(format!(
             "`{section}.law = \"{}\"` does not apply to [stack_mc]: the power law is evaluated \
-             at one oxide thickness and a stack has several; use thermochemical_e or one_over_e",
+             at one oxide thickness and a stack has several; use thermochemical_e, one_over_e, \
+             sqrt_e or impact_damage",
             law.name()
-        )));
+        ))),
+        // The last two need [stack_mc.conduction], checked elsewhere (the
+        // library refuses hydrogen release without a current density).
+        LawName::ThermochemicalE
+        | LawName::OneOverE
+        | LawName::SqrtE
+        | LawName::ImpactDamage
+        | LawName::HydrogenRelease
+        | LawName::InjectionEnergy => Ok(()),
     }
-    Ok(())
 }
 
 /// The law of the rate-law table at `section` must run on the drive of a
@@ -89,11 +127,13 @@ fn check_gap_law(section: &str, law: LawName) -> Result<(), CliError> {
             "it reads the flux and the energy of [stack_mc.conduction], which a gap has \
              none of"
         }
-        LawName::ThermochemicalE | LawName::OneOverE => return Ok(()),
+        LawName::ThermochemicalE | LawName::OneOverE | LawName::SqrtE | LawName::ImpactDamage => {
+            return Ok(())
+        }
     };
     Err(CliError::Invalid(format!(
-        "`{section}.law = \"{}\"` does not apply to [gap]: {why}; use thermochemical_e or \
-         one_over_e",
+        "`{section}.law = \"{}\"` does not apply to [gap]: {why}; use thermochemical_e, \
+         one_over_e, sqrt_e or impact_damage",
         law.name()
     )))
 }
