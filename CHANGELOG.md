@@ -7,6 +7,18 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- A damage export as the dose input of a breakdown run (#865, M4).
+  `frenkel::radiation::film_layer_doses` maps a `# damage export v2` map onto
+  the layers of a lattice, given the `x` of the film top: energy and mass are
+  split by depth overlap and summed over all lateral cells. On the command
+  line, `[radiation]` takes `damage_export` with `film_top_m` in place of
+  `dose_gy`, and `summary.json` gains a `damage_export` block with the file's
+  SHA-256, producer metadata and the layer doses. A relative path is resolved
+  against the base input file's directory in both standalone runs and sweeps.
+  Sweeps capture the export in the manifest for resume and replay. Standalone
+  input given as text needs an absolute path. `RadiationSection::dose_gy` is now an
+  `Option`, and `RadiationSection::to_library` takes the doses.
+
 - `rate_law.law` accepts `sqrt_e` (keys `lambda_ref`, `E_ref`, `T_ref`,
   `Ea0`, `g`, optional `ion_flux`) and `impact_damage` (`lambda_ref`,
   `E_ref`, `gamma`, `a`) in `[integrator]`, `[stack_mc]` and `[gap]` (#863).

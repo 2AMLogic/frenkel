@@ -169,6 +169,10 @@ cargo run --release -p frenkel-cli -- sweep examples/sweep.toml -o /tmp/sweep
 # [1/3] 6f2cd316e5f1 skipped (outputs verified)
 ```
 
+For a radiation sweep, export paths are relative to the base input file.
+The manifest captures each export once. Changing the CSV at the same path
+starts a different sweep and requires a new output directory.
+
 And `--from-manifest` **replays** a sweep from the manifest alone — it needs no
 sweep file, because the manifest carries each resolved input — and fails if any
 output hash differs:
@@ -221,6 +225,8 @@ The `summary.json` sections column names the top-level blocks in each report.
 | [`examples/percolation.toml`](../examples/percolation.toml) | M1 | Cell percolation on an 8×8×4 lattice, then a Weibull fit of the critical defect density `N_BD` of those samples. | `percolation`, `weibull` |
 | [`examples/weibull.toml`](../examples/weibull.toml) | M1 | A maximum-likelihood Weibull fit of breakdown data you supply, with censored values marked. No simulation: the fit alone. | `weibull` |
 | [`examples/integrator.toml`](../examples/integrator.toml) | M2 | Time to breakdown under constant-voltage stress, by the power-law voltage acceleration of Wu et al. (2002). `time_calibrated = false`. | `integrator` |
+| [`examples/radiation_export.toml`](../examples/radiation_export.toml) | M2/M4 | The run of `integrator.toml` started from the radiation-generated defects of a damage export (`[radiation] damage_export` and `film_top_m`). `damage_export` in `summary.json` records the file's SHA-256, its producer and the dose of each layer. | `integrator`, `damage_export` |
+| [`examples/radiation_export.csv`](../examples/radiation_export.csv) | M4 | Not a `run` input: the hand-written `# damage export v2` file that `radiation_export.toml` reads, a uniform 10 Gy. | — |
 | [`examples/stack.toml`](../examples/stack.toml) | M3 | The field in each layer of a planar two-layer stack, solved in 1-D from continuity of the normal displacement field. One solve, no samples. | `stack` |
 | [`examples/stack_coaxial.toml`](../examples/stack_coaxial.toml) | M3 | The same two layers as concentric shells around an inner electrode (`geometry = "coaxial_cylindrical"`, `r_inner` in metres): the field falls as `1 / r` through each shell and the capacitance is per unit axial length. One solve, no samples. | `stack` |
 | [`examples/circuit.toml`](../examples/circuit.toml) | M5/M6 | A breakdown spot grown through a current limit (compliance), reported at the stop of its growth. The lower the limit, the higher the final spot resistance. | `circuit` |
@@ -257,7 +263,7 @@ These synthetic times illustrate extrapolation and carry no calibration.
 
 Every `run` input in this table is also exercised by the test suite
 (including `crates/frenkel-cli/tests/examples.rs`, `growth.rs`,
-`population.rs` and `projection.rs`), and
+`population.rs`, `projection.rs` and `radiation_export.rs`), and
 `crates/frenkel-cli/tests/usage_guide.rs` fails if a file is added to
 `examples/` without a row here, or if a row here names a file that does not
 exist.

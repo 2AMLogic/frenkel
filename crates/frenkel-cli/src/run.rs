@@ -1,8 +1,9 @@
 //! Runs the sections of a parsed [`Input`] on the library.
 
 use std::borrow::Cow;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use frenkel::initial_defects::InitialDefects;
 use frenkel::integrator::{self, Path as IntegrationPath, Problem, Stress};
 use frenkel::kinetics::hydrogen_release::HydrogenRelease;
 use frenkel::kinetics::impact_damage::ImpactDamage;
@@ -16,6 +17,7 @@ use frenkel::lattice::Lattice;
 use frenkel::parameter::{Parameter, Source};
 use frenkel::percolation::{self, splitting};
 use frenkel::population::{self, FailureFractions, Population, SampleDraw};
+use frenkel::radiation::{film_layer_doses, read_damage_export};
 use frenkel::stats::low_tail::{self, IntervalBasis};
 use frenkel::stats::low_tail_uncertainty::{self as lt_unc, Declarations};
 use frenkel::stats::streaming_quantile::StreamingQuantile;
@@ -29,15 +31,15 @@ use frenkel::validation::SWEEP_A0;
 
 use crate::error::CliError;
 use crate::input::{
-    parse_ion_flux, Input, IntegratorSection, IntegratorTable, LatticeSection, LawName,
+    parse_ion_flux, DoseSource, Input, IntegratorSection, IntegratorTable, LatticeSection, LawName,
     LowTailMethod, Number, Quantity, RateLawSection, SegmentInput, StressMode, StressSection,
 };
 use crate::output::{
-    AlternativeBound, AlternativesSummary, Bounds, Column, IntegratorSummary, LowTailSummary,
-    Origin, PercolationSummary, PopulationSummary, Report, ReportedParameter, SampleTable,
-    ScheduleSummary, SegmentFailureSummary, Summary, TBdQuantilesSummary, TimeQuantile,
-    UncertainInputSummary, UncertaintySummary, WarningSummary, WeibullSummary,
-    T_BD_QUANTILE_LEVELS,
+    AlternativeBound, AlternativesSummary, Bounds, Column, DamageExportSummary, IntegratorSummary,
+    LowTailSummary, Origin, PercolationSummary, PopulationSummary, Report, ReportedParameter,
+    SampleTable, ScheduleSummary, SegmentFailureSummary, Summary, TBdQuantilesSummary,
+    TimeQuantile, UncertainInputSummary, UncertaintySummary, WarningSummary, WeibullSummary,
+    DAMAGE_EXPORT_ASSUMPTIONS, T_BD_QUANTILE_LEVELS,
 };
 
 mod circuit;
@@ -411,6 +413,70 @@ fn t_bd_quantiles_of(sketch: &StreamingQuantile) -> TBdQuantilesSummary {
     }
 }
 
+/// Read the original UTF-8 bytes, resolving the path against its input file.
+pub(crate) fn read_export_file(path: &str, base_dir: Option<&Path>) -> Result<String, CliError> {
+    let resolved = match base_dir {
+        Some(dir) => dir.join(path),
+        None if Path::new(path).is_absolute() => PathBuf::from(path),
+        None => {
+            return Err(CliError::Invalid(format!(
+                "[radiation] damage_export `{path}` is relative and this input has no file \
+                 directory to resolve it against: \
+                 give an absolute path"
+            )))
+        }
+    };
+    std::fs::read_to_string(&resolved)
+        .map_err(|e| CliError::Io(format!("damage export {}: {e}", resolved.display())))
+}
+
+/// Map the same bytes that identify the source in the report.
+fn map_export(
+    text: &str,
+    path: &str,
+    film_top_m: f64,
+    lattice: &Lattice,
+) -> Result<DamageExportSummary, CliError> {
+    let refuse = |e: &dyn std::fmt::Display| {
+        CliError::Invalid(format!("[radiation] damage export {path}: {e}"))
+    };
+    let (dose, provenance) = read_damage_export(text).map_err(|e| refuse(&e))?;
+    let layers = film_layer_doses(&dose, film_top_m, lattice).map_err(|e| refuse(&e))?;
+    Ok(DamageExportSummary {
+        path: path.to_owned(),
+        sha256: crate::sha256_hex(text.as_bytes()),
+        producer: provenance.producer,
+        engine: provenance.engine,
+        lindhard_version: provenance.lindhard_version,
+        seed: provenance.seed,
+        input_sha256: provenance.input_sha256,
+        film_top_m,
+        dose_gy: layers.iter().map(|l| l.dose_gy).collect(),
+        assumptions: DAMAGE_EXPORT_ASSUMPTIONS.to_owned(),
+    })
+}
+
+/// Construct the exact population passed to the integrator and its optional export record.
+fn starting_defects<'a>(
+    input: &Input,
+    lattice: &Lattice,
+    read_export: impl FnOnce(&str) -> Result<Cow<'a, str>, CliError>,
+) -> Result<(Option<InitialDefects>, Option<DamageExportSummary>), CliError> {
+    if let Some(d) = &input.initial_defects {
+        return Ok((Some(d.to_library()?), None));
+    }
+    let Some(r) = &input.radiation else {
+        return Ok((None, None));
+    };
+    match r.dose_source()? {
+        DoseSource::List(doses) => Ok((Some(r.to_library(doses)?), None)),
+        DoseSource::Export { path, film_top_m } => {
+            let export = map_export(&read_export(path)?, path, film_top_m, lattice)?;
+            Ok((Some(r.to_library(&export.dose_gy)?), Some(export)))
+        }
+    }
+}
+
 /// Runs `[integrator]`.
 fn run_integrator(
     lattice: Lattice,
@@ -419,6 +485,7 @@ fn run_integrator(
     s: &StressSection,
     i: &IntegratorSection,
     input: &Input,
+    initial_defects: Option<&InitialDefects>,
 ) -> Result<SampleOutput<IntegratorSummary>, CliError> {
     let initial = input.initial_defects.as_ref();
     let radiation = input.radiation.as_ref();
@@ -428,12 +495,7 @@ fn run_integrator(
     reported.extend(stress_reported);
     let mut problem = Problem::new(lattice, rule.to_library(), law.as_ref(), stress.as_ref())
         .map_err(|e| CliError::Run(format!("[integrator]: {e}")))?;
-    let initial_defects = match (initial, radiation) {
-        (Some(d), _) => Some(d.to_library()?),
-        (None, Some(r)) => Some(r.to_library()?),
-        (None, None) => None,
-    };
-    if let Some(d) = &initial_defects {
+    if let Some(d) = initial_defects {
         problem = problem
             .with_initial_defects(d)
             .map_err(|e| CliError::Run(format!("[initial_defects]: {e}")))?;
@@ -796,6 +858,16 @@ fn weibull_summary(fit: &WeibullFit, quantity: Quantity, data_source: &str) -> W
 /// [`CliError::Run`] if the library refuses the lattice, the run or the fit;
 /// [`CliError::Invalid`] if a user value is not a valid parameter.
 pub fn execute(input: &Input) -> Result<Report, CliError> {
+    execute_with_export(input, |path| {
+        read_export_file(path, input.base_dir.as_deref()).map(Cow::Owned)
+    })
+}
+
+/// The sweep driver supplies the export captured with its resolved input.
+pub(crate) fn execute_with_export<'a>(
+    input: &Input,
+    read_export: impl FnOnce(&str) -> Result<Cow<'a, str>, CliError>,
+) -> Result<Report, CliError> {
     if input.uncertainty.is_some()
         && !input
             .low_tail
@@ -814,6 +886,7 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
     let mut columns: Vec<(Cow<'static, str>, Column)> = Vec::new();
     let mut n_bd: Vec<f64> = Vec::new();
     let mut integrator_summary = None;
+    let mut damage_export_summary = None;
     let mut stack_summary = None;
     let mut stack_mc_summary = None;
     let mut gap_summary = None;
@@ -852,7 +925,10 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
             closed_loop_summary = Some(summary);
             columns = cols;
         } else {
-            let (summary, reported, cols, pop) = run_integrator(lattice, rule, r, s, i, input)?;
+            let (defects, export) = starting_defects(input, &lattice, read_export)?;
+            let (summary, reported, cols, pop) =
+                run_integrator(lattice, rule, r, s, i, input, defects.as_ref())?;
+            damage_export_summary = export;
             parameters.extend(reported);
             integrator_summary = Some(summary);
             columns = cols;
@@ -1038,6 +1114,7 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
             population,
             circuit: circuit_summary,
             closed_loop: closed_loop_summary,
+            damage_export: damage_export_summary,
         },
         samples: SampleTable { columns },
         grown,
@@ -1064,6 +1141,25 @@ pub fn run_text_threads(text: &str, threads: Option<usize>) -> Result<Report, Cl
     crate::threads::run_on(threads, || run_text(text))
 }
 
+/// Like [`run_text_threads`] for the text of a file in `base_dir`, against
+/// which a relative `radiation.damage_export` is resolved. [`run_text`] and
+/// [`run_text_threads`] have no directory and refuse a relative one.
+///
+/// # Errors
+///
+/// As [`run_text_threads`].
+pub fn run_text_in(
+    text: &str,
+    base_dir: &Path,
+    threads: Option<usize>,
+) -> Result<Report, CliError> {
+    crate::threads::run_on(threads, || {
+        let mut input = Input::parse(text)?;
+        input.base_dir = Some(base_dir.to_owned());
+        execute(&input)
+    })
+}
+
 /// Writes the summary, samples and optional grown cells into `dir`. A run
 /// with no per-sample rows (`[stack]` alone) writes no `samples.csv`.
 ///
@@ -1084,4 +1180,42 @@ pub fn write_report(report: &Report, dir: &Path) -> Result<(), CliError> {
         std::fs::write(&grown, table.to_csv()).map_err(|e| io(&grown, e))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uniform_export_seeds_the_same_cells_as_explicit_doses() {
+        let input = Input::parse(include_str!("../../../examples/radiation_export.toml")).unwrap();
+        let (lattice, _) = build_lattice(input.lattice.as_ref().unwrap()).unwrap();
+        let (mapped, _) = starting_defects(&input, &lattice, |_| {
+            Ok(Cow::Borrowed(include_str!(
+                "../../../examples/radiation_export.csv"
+            )))
+        })
+        .unwrap();
+        let mut explicit = input.clone();
+        let radiation = explicit.radiation.as_mut().unwrap();
+        radiation.damage_export = None;
+        radiation.film_top_m = None;
+        radiation.dose_gy = Some(vec![10.0; lattice.dims().2 as usize]);
+        let (listed, _) = starting_defects(&explicit, &lattice, |_| unreachable!()).unwrap();
+
+        let (mapped, listed) = (mapped.unwrap(), listed.unwrap());
+        let run = input.integrator.unwrap();
+        let first = run.first_sample.unwrap_or(0);
+        let mut total = 0;
+        for sample in (first..).take(usize::try_from(run.samples).unwrap()) {
+            let cells = mapped.resolve(&lattice, run.seed, sample).unwrap();
+            assert_eq!(
+                cells,
+                listed.resolve(&lattice, run.seed, sample).unwrap(),
+                "sample {sample}"
+            );
+            total += cells.len();
+        }
+        assert!(total > 0);
+    }
 }

@@ -201,6 +201,31 @@ cells; a per-cell temperature or field map is refused with this section.
 The density is reported in `summary.json` as `initial_defects.density`, source
 `user`.
 
+`[radiation]` is optional, goes with `[integrator]` (not `[stack_mc]`) and not
+with `[initial_defects]` or `[population]`. It turns an absorbed dose per
+layer into the starting defect population (`frenkel::radiation`):
+
+| Key | Type / unit | Meaning |
+|---|---|---|
+| `[radiation].yield_per_gy` | number, m^-3 Gy^-1 | Required; there is no built-in yield. |
+| `[radiation].anneal_fraction` | number in [0, 1] | Fraction removed; default 0. |
+| `[radiation].kind` | `neutral_trap` (default), `trapped_charge` | As for `[initial_defects]`. |
+| `[radiation].dose_gy` | array of numbers, Gy, one per layer | Layer 0 at the top electrode. |
+| `[radiation].damage_export` | path | A `# damage export v2` file, in place of `dose_gy`. |
+| `[radiation].film_top_m` | number, m | With `damage_export`: absolute `x` of the film top in the export's frame. |
+
+Give exactly one of `dose_gy` and the pair `damage_export`, `film_top_m`. The
+export's increasing `x` is increasing `z` from layer 0; the mapping is
+`frenkel::radiation::film_layer_doses`. Lateral variation is averaged out, and
+splitting a voxel between layers assumes uniform density and energy deposition
+within it. A relative path is resolved against the directory of the input
+file, including the base input of a sweep. Standalone input given as text
+(the Python binding) needs an absolute path. The sweep manifest stores the
+export, including its producer header, so replay needs only the manifest.
+`damage_export` is refused with `stress.mode = "closed_loop"`. `summary.json` records the path, the file's
+SHA-256, its producer, engine, version, seed and input hash, the film top and
+the layer doses in a `damage_export` block.
+
 The keys of each law are the parameter names the library law reports
 (`GenerationRate::parameters`), so a key in the input and a name in
 `parameters` agree:
@@ -1052,12 +1077,15 @@ DIR/manifest.json -o NEW_DIR [--threads N]` replays a finished sweep.
   input format (new optional keys can add them later).
 - **Run id.** The first 12 hex digits of the SHA-256 of the resolved input
   text (the base with the axis values applied, written by `toml`, whose key
-  order is deterministic here). Content-addressed, so it is stable when axes
-  are reordered or values added; the manifest also records the grid `index`.
+  order is deterministic here). For a run using a damage export, append a NUL
+  and the lowercase hex SHA-256 of the exact export bytes before hashing the
+  text. An unreadable export uses `error-` and the hash of its recorded read
+  error. The id is stable when axes are reordered or values added. The manifest
+  also records the grid `index`.
   Two grid points with the same input are refused. Rejected: the grid index
   as the id (it changes when the grid does).
-- **Execution.** Runs go one after another, each through
-  `run_text_threads(resolved_text, threads)`, the path of `run`, so a run is
+- **Execution.** Runs go one after another through the same parser and execution
+  path as `run`, using the export captured at planning time, so a run is
   bit-identical alone or in a sweep and on any thread count. Rejected:
   running grid points concurrently (a second level of parallelism; the
   per-run result does not depend on it).
@@ -1067,12 +1095,16 @@ DIR/manifest.json -o NEW_DIR [--threads N]` replays a finished sweep.
 - **Manifest.** `DIR/manifest.json`, `manifest_version = 1`: `engine`
   (`version`, and `commit` embedded by `build.rs` from `git rev-parse HEAD`,
   else `FRENKEL_COMMIT`, else `unknown`), `sweep_hash` (SHA-256 of the base and
-  the axes), `threads` (as passed, else `null`), `axis_keys`, and per run `id`,
+  the axes, plus each referenced export path and fingerprint), `threads` (as
+  passed, else `null`), `axis_keys`, and per run `id`,
   `index`, `axes`, `input_hash`, the resolved `input` inline, `seeds` (`seed`,
   `first_sample`, `samples` of `percolation`, `integrator`, `stack_mc`, `growth`
   and `gap`),
   `status` (`ok` or `failed`, with `error`), `output_hashes` (SHA-256 of each
-  output file), `wall_s` and `cpu_s`. Timings and `threads` appear only here,
+  output file), `wall_s` and `cpu_s`. When a run references an export, the
+  top-level `damage_exports` object records its CSV text or read error once
+  per path. Changing its contents gives a different sweep hash and run id.
+  Timings and `threads` appear only here,
   never in a run's outputs, so the output hashes do not depend on the thread
   count or the machine. `cpu_s` is the process CPU time (user plus system,
   all threads) around the run, read from `/proc/self/stat`: the crate forbids
