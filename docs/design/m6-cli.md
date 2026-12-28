@@ -344,7 +344,7 @@ term, so an empty table takes all three published values:
 | Key | Type / unit | Default |
 |---|---|---|
 | `eps_r` | number, 1, > 0 | 4 (Table I) |
-| `f0` | number, Hz, > 0 | 1e3 (read from Fig. 19) |
+| `f0` | number, Hz, 0 < `f0` ≤ 1e9 | 1e3 (read from Fig. 19) |
 | `n` | number, 1, >= 0 | 0.01 (calibrated to the data of Arabi et al. 2022) |
 
 ```toml

@@ -609,13 +609,31 @@ pub struct SegmentInput {
 pub struct FrequencyTermSection {
     /// `ε_r(f0)` (dimensionless, > 0).
     pub eps_r: Option<Number>,
-    /// Reference frequency `f0` (Hz, > 0).
+    /// Reference frequency `f0` (Hz, 0 < `f0` ≤ 1e9).
     pub f0: Option<Number>,
     /// Exponent `n` of the permittivity power law (dimensionless, >= 0).
     pub n: Option<Number>,
 }
 
 impl FrequencyTermSection {
+    /// A derived struct also accepts positional sequences. Only named TOML
+    /// table entries can override the published parameters.
+    fn from_table<'de, D: de::Deserializer<'de>>(d: D) -> Result<Option<Self>, D::Error> {
+        struct TermTable;
+        impl<'de> Visitor<'de> for TermTable {
+            type Value = FrequencyTermSection;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a table for stress.frequency_term")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                FrequencyTermSection::deserialize(de::value::MapAccessDeserializer::new(map))
+            }
+        }
+        d.deserialize_map(TermTable).map(Some)
+    }
+
     /// The keys with their units and values, in the order of
     /// `FrequencyTerm::parameters`.
     #[must_use]
@@ -684,6 +702,7 @@ pub struct StressSection {
     pub horizon: Option<Number>,
     /// `[stress.frequency_term]`, `pulsed`, optional: turns on the frequency
     /// term of the on-state field.
+    #[serde(default, deserialize_with = "FrequencyTermSection::from_table")]
     pub frequency_term: Option<FrequencyTermSection>,
     /// On-time of a pulse (s, > 0), `closed_loop`.
     pub on: Option<Number>,

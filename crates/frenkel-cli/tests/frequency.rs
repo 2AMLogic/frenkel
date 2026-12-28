@@ -171,6 +171,39 @@ fn summary_records_the_effective_values_and_the_applied_scale() {
 }
 
 #[test]
+fn reference_frequency_has_an_inclusive_one_ghz_limit() {
+    let run = |term| run_text(&input(2.0, 1.0e-9, 2.0e-8, 2, term));
+    run("frequency_term = { f0 = 1000000000.0 }").unwrap();
+    let err = run("frequency_term = { f0 = 1000000000.5 }")
+        .unwrap_err()
+        .to_string();
+    assert!(err.starts_with("stress.frequency_term.f0:"), "{err}");
+}
+
+#[test]
+fn frequency_term_requires_a_table() {
+    let parse = |term| frenkel_cli::input::Input::parse(&input(2.0, 1.0e-5, 0.01, 2, term));
+    for term in [
+        DEFAULT_TERM,
+        "frequency_term = {}",
+        "frequency_term = { f0 = 2000.0 }",
+    ] {
+        parse(term).unwrap();
+    }
+    for term in [
+        "frequency_term = [4.0, 1000.0, 0.01, 99.0]",
+        "frequency_term = [4.0, 1000.0, 0.01]",
+        "frequency_term = []",
+    ] {
+        let err = parse(term).unwrap_err().to_string();
+        assert!(
+            err.contains("stress.frequency_term") && err.contains("table"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
 fn refusals_name_the_input_key() {
     let err = |text: String| run_text(&text).unwrap_err().to_string();
     let with = |l, period, term: &str| input(l, period, 20.0 * period, 2, term);
