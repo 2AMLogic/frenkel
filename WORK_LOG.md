@@ -8,6 +8,11 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ## Entries
 
+### 2026-12-28
+
+- **PR #854**: M5: compare the compliance model with the measured leakage of Linder et al. 2001
+- **Issue #851** (closed): Compare the current-limited breakdown model with the measured leakage of Linder et al. 2001
+
 ### 2026-12-26
 
 - **PR #848**: refactor: drop the concluded variants study subcommand from m10_percolation_sweep
