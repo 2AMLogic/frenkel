@@ -276,7 +276,8 @@ pub struct WeibullSummary {
     pub quantity: String,
     /// Unit of `quantity` (and of `eta`).
     pub unit: String,
-    /// `user` for the user's data, `percolation` for the run's `N_BD`.
+    /// `user` for the user's data, `percolation` for the run's `N_BD`,
+    /// `gap` for the `t_BD` of a `[gap]` run.
     pub data_source: String,
     /// Samples, failures and censored included.
     pub n: usize,
@@ -556,6 +557,69 @@ pub struct ClosedLoopSummary {
     pub mean_delivered_energy: f64,
 }
 
+/// The Weibull fit of the `t_BD` of a `[gap]` run (`gap.weibull`): the fit
+/// when the sample supports one, else the reason it does not. The samples
+/// and the censoring are in the parent block either way.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GapWeibull {
+    /// Whether the sample gave a fit.
+    pub available: bool,
+    /// Why not, when `available` is false (the library's reason).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The maximum-likelihood fit of `t_BD` (s), right-censoring included:
+    /// `eta` is the characteristic life `t_63` and `beta` the slope.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fit: Option<WeibullSummary>,
+}
+
+/// Summary of a `[gap]` run (`frenkel::gap`).
+///
+/// The block has no `out_of_range`: `frenkel::gap::GapSample` carries no
+/// per-sample validity flags, and the CLI reports what the library returns.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct GapSummary {
+    /// `lateral` or `vertical`.
+    pub geometry: String,
+    /// The input name of the law (`rate_law.law`).
+    pub law: String,
+    /// Voltage across the gap (V).
+    pub voltage: f64,
+    /// Temperature (K).
+    pub temperature: f64,
+    /// End of the stress (s), at which a sample without breakdown is
+    /// censored; absent for no end (`t_BD = inf` then).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub end_time: Option<f64>,
+    /// Tiles `n` the facing area is cut into.
+    pub tiles: u32,
+    /// Tile side `T`, in cells (`gap.tile_cells`).
+    pub tile_cells: u32,
+    /// Mean spacing, in cells.
+    pub mean_spacing_cells: u32,
+    /// Largest spacing class a tile can draw, in cells (the mean when the
+    /// spread is zero).
+    pub max_spacing_cells: u32,
+    /// Seed.
+    pub seed: u64,
+    /// Index of the first sample.
+    pub first_sample: u32,
+    /// Number of samples.
+    pub samples: u64,
+    /// Neighbour rule of every tile (`face`, `face_edge`, `face_edge_corner`).
+    pub neighbour_rule: String,
+    /// Samples that broke down before the end of the stress.
+    pub broken_down: u64,
+    /// Samples that did not: censored at `end_time`, or at `inf` without one.
+    pub censored: u64,
+    /// False when the law's `lambda_ref` is `assumed`: absolute `t_BD` is
+    /// then uncalibrated and only ratios between conditions mean anything
+    /// (`frenkel::integrator::SampleResult::time_calibrated`).
+    pub time_calibrated: bool,
+    /// The Weibull fit of `t_BD`, or why there is none.
+    pub weibull: GapWeibull,
+}
+
 /// Failure by segment for a `schedule` stress
 /// (`frenkel::stress::schedule::failure_by_segment`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -666,6 +730,9 @@ pub struct Summary {
     /// Present when `[stack_mc]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stack_mc: Option<StackMcSummary>,
+    /// Present when `[gap]` ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gap: Option<GapSummary>,
     /// Present when `[growth]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub growth: Option<GrowthSummary>,

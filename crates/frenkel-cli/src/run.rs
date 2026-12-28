@@ -39,11 +39,13 @@ use crate::output::{
 };
 
 mod circuit;
+mod gap;
 mod growth;
 mod projection;
 mod stack;
 
 use circuit::{run_circuit, run_loop};
+use gap::run_gap;
 use stack::{run_stack, run_stack_mc};
 
 /// A user number as a library parameter. The library `Source` has no user
@@ -793,6 +795,7 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
     let mut integrator_summary = None;
     let mut stack_summary = None;
     let mut stack_mc_summary = None;
+    let mut gap_summary = None;
     let mut population = None;
     let mut circuit_summary = None;
     let mut closed_loop_summary = None;
@@ -956,6 +959,14 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
         population = pop;
     }
 
+    if let (Some(r), Some(g)) = (&input.rate_law, &input.gap) {
+        let (summary, reported, cols, pop) = run_gap(r, g)?;
+        parameters.extend(reported);
+        gap_summary = Some(summary);
+        columns = cols;
+        population = pop;
+    }
+
     if let Some(p) = &input.population {
         // Even an explicitly supplied spread is an assumed model parameter.
         for (key, number) in p.entries() {
@@ -1001,6 +1012,7 @@ pub fn execute(input: &Input) -> Result<Report, CliError> {
             low_tail: low_tail_summary_out,
             stack: stack_summary,
             stack_mc: stack_mc_summary,
+            gap: gap_summary,
             growth,
             population,
             circuit: circuit_summary,

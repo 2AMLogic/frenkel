@@ -10,7 +10,8 @@ sections are `[lattice]` + `[percolation]` and `[weibull]` (#211); the M2
 sections `[rate_law]` + `[stress]` + `[integrator]` and the M3 section
 `[stack]` were added by #216 as new optional sections of
 `schema_version = 1`; #241 adds `stress.mode = "pulsed"` and the section
-`[stack_mc]` the same way. Each decision below has one choice and a `Rejected:`
+`[stack_mc]` the same way, and #859 the section `[gap]` (M8 gap
+geometries). Each decision below has one choice and a `Rejected:`
 line.
 
 ## Input contract (`schema_version = 1`)
@@ -101,7 +102,7 @@ combined with `[percolation]` (one `[lattice]` serves both). Example:
 both). For the same reason `[percolation]` and `[integrator]` cannot be
 combined. `[lattice]` also goes with `[circuit]`. A run needs at least one of
 `[percolation]`, `[integrator]`, `[weibull]`, `[circuit]`, `[stack]`, `[stack_mc]`,
-`[low_tail]` and `[projection]`. The command-line option `--threads N`
+`[gap]`, `[low_tail]` and `[projection]`. The command-line option `--threads N`
 sets only the rayon pool size and cannot change results.
 
 ### `[projection]` (M11, #830)
@@ -481,6 +482,91 @@ the run. See [the runnable example](../../examples/population.toml).
 To vary the spread itself across runs, use the sweep axis
 `population.thickness_spread`.
 
+### `[gap]` (M8, #859)
+
+The optional `[gap]` section runs the gap Monte Carlo of `frenkel::gap`
+(#373, `docs/design/m8-gaps.md`): breakdown across a **lateral gap** between
+neighbouring lines or a **vertical gap** between levels. The facing area is
+cut into `n` identical square tiles of `tile_cells x tile_cells` columns,
+each a lattice whose thickness is the local spacing; every tile runs the
+integrator under its own field at one constant voltage and temperature, and
+the gap breaks down when its first tile does. It adds no physics: the
+field, the rate law, the integrator and the random streams are the
+library's, and the samples are `frenkel::gap::run` bit for bit.
+
+| Key in `[gap]` | Type / unit | Meaning |
+|---|---|---|
+| `geometry` | `lateral` or `vertical`; required, no default | Which gap. Selects the two keys that give the facing area (below). |
+| `a0` | number, m, optional | Cell edge. Default `frenkel::validation::SWEEP_A0`, 1 nm, `assumed`; reported as `gap.a0`. |
+| `spacing` | number, m, required | Mean spacing `s` of the gap: `s / a0` must be a whole number of cells, at least one. |
+| `spread` | number, m, >= 0, default 0 | Standard deviation `sigma` of the spacing (the roughness amplitude). Each tile draws its spacing from a Gaussian of mean `spacing`, rounded to whole cells and clamped to `1 ..= (spacing + 6 sigma) / a0` cells. `0` (or absent) is the uniform gap. Must not exceed `spacing`. |
+| `tile_cells` | integer, >= 1, required | Tile side `T` in cells: each tile is a `T x T` lattice of columns. |
+| `length`, `thickness` | numbers, m; `lateral`, both required | Length `L` along the lines and line thickness `h`; the facing area is `L h`. |
+| `area`, `eps_r` | number m^2 and dimensionless; `vertical`, both required | Overlap area `A` (the facing area) and the relative permittivity of the dielectric. |
+| `voltage` | number, V, required, not negative | Constant voltage across the gap. |
+| `temperature` | number, K, required | Temperature of every tile. |
+| `end_time` | number, s, positive, optional | Censoring time, as `[stack_mc].end_time`. Absent: no end. |
+| `seed`, `samples`, `first_sample` | as `[integrator]` | Seeded sample controls. |
+| `neighbour_rule` | as `[lattice]`, default `face` | One rule for every tile. |
+
+A key of the other geometry is refused, and so is a missing one, naming the
+key and the geometry (`` `gap.area` does not apply when `gap.geometry =
+"lateral"` ``). The facing area must be a whole number of tiles of side
+`tile_cells * a0`, at least one; a refusal names the keys that give the area
+and the tile size together (`` `gap.length` and `gap.thickness`: ... tiles of
+side `gap.tile_cells` x `gap.a0` ``; `` `gap.area` `` for a vertical gap), and
+a spacing that is not a whole number of cells names `gap.spacing` and
+`gap.a0`. A spread above the mean names `gap.spread` and `gap.spacing`. The
+lateral field is the uniform `V / s`; the vertical field is the 1-D solution
+of one layer of `eps_r` through `fields::solve_stack_uncharged`, which is
+`V / s` up to a rounding.
+
+**Supported rate laws.** `[gap]` needs `[rate_law]`, and the gap drive sets
+a constant field and voltage and nothing else, so `thermochemical_e` and
+`one_over_e` run. `power_law` is refused as with `[stack_mc]` (it is
+evaluated at one oxide thickness and a gap has one per spacing class),
+`hydrogen_release` (it reads a current density) and `injection_energy` (it
+reads the flux and energy of `[stack_mc.conduction]`) are refused too; each
+refusal names `rate_law.law` and the two laws that run.
+
+**Combinations.** The gap has its own tiles and its own stress, so it takes
+no `[lattice]` and no `[stress]`. It cannot be combined with `[percolation]`,
+`[integrator]`, `[stack_mc]`, `[growth]` or `weibull.samples` (`samples.csv`
+holds one table, one row per sample), nor with `[circuit]`, `[initial_defects]`,
+`[radiation]` or `[population]`, which the gap model cannot apply (every
+tile starts without defects, and the spacing spread is the gap's own
+sample-to-sample variation). Each refusal names `[gap]` and the section.
+It may run beside `[stack]` and `[projection]`, which write no per-sample
+table. Where several conflicting sections are given, the one that would
+write a second table is named first.
+
+Decision: `gap.spread` is reported with `source = "assumed"` even when the
+user states it, like the six parameters of `[population]`. The Gaussian
+spacing distribution is an assumption of the model (`docs/design/m8-gaps.md`,
+section 3: no read paper fixes the form or the amplitude), so the report
+must not present the user's number as a measurement. Rejected: reporting it
+`user` (the report would then carry no mark that the distribution is
+assumed). The other geometry keys are `user`.
+
+Decision: a `[gap]` block with its own `weibull` sub-block, not the
+top-level `weibull` block, which means "the `[weibull]` section ran". The
+fit is of the `t_BD` the run produced (`data_source = "gap"`) and is always
+attempted, so a sweep over `gap.spacing` or `gap.voltage` gets
+`gap.weibull.fit.eta` and `gap.weibull.fit.beta` as columns. Rejected: a
+`[weibull]` section beside `[gap]` to get the fit (it would be a second
+sample table).
+
+**Sweep and replay.** Every key of `[gap]` is a sweep axis (`gap.voltage`,
+`gap.spacing`, `gap.spread`, `gap.seed`, ...), the run goes through the
+same `run_text_threads` path as every other section, and the manifest
+records the resolved input, `seeds.gap` (`seed`, `first_sample`,
+`samples`) and the report hashes like any other run. `sweep
+--from-manifest` replays it and reproduces every recorded hash at another
+thread count (`crates/frenkel-cli/tests/sweep.rs`). Example:
+[`examples/gap.toml`](../../examples/gap.toml), a lateral gap of three
+tiles with a spread; `tests/gap.rs` also runs the vertical geometry of the
+same facing area.
+
 ### `[stack]` (M3, #216)
 
 | Key | Type / unit | Meaning |
@@ -679,6 +765,13 @@ Columns a section does not produce are absent, not blank.
   the edge field multiplier. In a stack, each layer rounds separately and
   the CSV gives layer 0's area ratio. For the integrator, `N_BD` uses the
   realised lattice volume. The last column is a boolean.
+- `[gap]`: `sample,tile,t_BD,censored`. `tile` is the 0-based index of the
+  tile that broke down first (`GapSample::tile`, the lowest index on a
+  tie) and is empty for a censored sample, the way `layer` is for
+  `[stack_mc]`. `t_BD` and `censored` follow the integrator encoding: a
+  sample with no breakdown is censored at `end_time`, or at `inf` when
+  there is none. There is no `Q_BD` and no defect count: the gap drive
+  sets no current density, and `frenkel::gap::GapSample` carries neither.
 - `[stack]` has no per-sample rows. A run with no per-sample rows writes no
   `samples.csv`.
 
@@ -700,6 +793,32 @@ library (next section), so it is reported `false` too: a value the user
 typed is not a calibration the library can vouch for. `out_of_range` lists
 each quantity the library found outside the law's validated range in any
 sample, once, as the library's message.
+
+`summary.json` has a `gap` block when `[gap]` ran: `geometry` (`lateral` or
+`vertical`), `law`, `voltage`, `temperature`, `end_time` (absent for no
+end), `tiles` (`n`), `tile_cells` (`T`), `mean_spacing_cells`,
+`max_spacing_cells` (the largest spacing class a tile can draw: the mean
+when the spread is zero), `seed`, `first_sample`, `samples`,
+`neighbour_rule`, `broken_down`, `censored` (the samples that did not break
+down), `time_calibrated` (as the `integrator` block) and `weibull`. The
+block has no `out_of_range`: `GapSample` carries no validity flags, and the
+CLI reports what the library returns. Every other number in it is finite.
+
+`gap.weibull` is the maximum-likelihood Weibull fit of the run's `t_BD`
+(`frenkel::stats::weibull::fit`, right-censoring included, so a sample
+censored at `end_time` enters as a censored observation). When the sample
+supports a fit it is `{ "available": true, "fit": { ... } }`, where `fit`
+has the keys of the top-level `weibull` block with `data_source = "gap"`:
+`eta` is the characteristic life `t_63` (the 63.2 % point) and `beta` the
+slope, in seconds and dimensionless. When it does not, it is
+`{ "available": false, "reason": "..." }` and the samples and the censoring
+stay in the parent block. A fit is unavailable when every sample is
+censored, fewer than two samples were run, the likelihood has no finite
+maximum, or a sample never broke down under a stress with no `end_time`:
+such a row has `t_BD = inf` and no finite censoring time, so the reason
+names `gap.end_time` as the key that gives it one. The fit is the same
+`fit` the `[weibull]` section computes, bit for bit, on the observations
+in `samples.csv`.
 
 With `[population]`, the six `population.*` entries in `parameters` have
 `source = "assumed"` even when supplied explicitly. The `population` block
@@ -824,8 +943,8 @@ layer carries its own `Origin` enum with the extra `user` value. A
 `Source::Citation(&'static str)` shape is a library-wide invariant, and a
 runtime string cannot be a `&'static str` without leaking. Inside the library
 a user number is a `Parameter` marked `Assumed`. The report says `user`
-except for the six distribution parameters of `[population]`, which keep
-their `assumed` source.
+except for the six distribution parameters of `[population]` and the spacing
+spread `gap.spread`, which keep their `assumed` source.
 Rejected: a `Source::User` variant now (it changes a type used by every model
 and by the provenance-table test). File it separately if wanted.
 
@@ -885,6 +1004,10 @@ identical on 1, 2 and 8 threads (`frenkel::testing::on_threads`, and
 `assert_identical_across_threads` for the integrator) and equal to the
 library's `N_BD`, `t_BD` and `Q_BD` bit for bit. The Weibull fit draws no random numbers; its
 `beta` and `eta` are checked equal to `stats::weibull::fit` by `f64::to_bits`.
+A `[gap]` run is checked the same way against `frenkel::gap::run`, for both
+geometries with and without a spread and with a finite end time
+(`crates/frenkel-cli/tests/gap.rs`), and `gap.weibull` against
+`stats::weibull::fit` of the same observations.
 
 ## Sweep (#364)
 
@@ -919,7 +1042,8 @@ DIR/manifest.json -o NEW_DIR [--threads N]` replays a finished sweep.
   else `FRENKEL_COMMIT`, else `unknown`), `sweep_hash` (SHA-256 of the base and
   the axes), `threads` (as passed, else `null`), `axis_keys`, and per run `id`,
   `index`, `axes`, `input_hash`, the resolved `input` inline, `seeds` (`seed`,
-  `first_sample`, `samples` of `percolation`, `integrator`, `stack_mc` and `growth`),
+  `first_sample`, `samples` of `percolation`, `integrator`, `stack_mc`, `growth`
+  and `gap`),
   `status` (`ok` or `failed`, with `error`), `output_hashes` (SHA-256 of each
   output file), `wall_s` and `cpu_s`. Timings and `threads` appear only here,
   never in a run's outputs, so the output hashes do not depend on the thread

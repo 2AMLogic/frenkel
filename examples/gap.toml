@@ -1,0 +1,33 @@
+# M8: breakdown across a lateral gap between neighbouring lines
+# (frenkel::gap): the facing area is cut into square tiles, each a lattice
+# whose thickness is the local spacing, and the gap breaks down when its
+# first tile does. samples.csv says which tile that was. A nonzero `spread`
+# draws each tile's spacing from a Gaussian of that standard deviation,
+# rounded to whole cells; that distribution is `assumed` (no read paper
+# fixes it), and summary.json reports gap.spread with source "assumed".
+# summary.json also fits a Weibull law to the t_BD: `gap.weibull` gives the
+# characteristic life t_63 (`eta`) and the slope (`beta`), or says why the
+# sample has no fit. The geometry, the law's constants and the voltage are
+# illustrative, not a dataset; the law's lambda_ref is a value we typed, so
+# absolute t_BD is uncalibrated and only ratios between conditions mean
+# anything (`gap.time_calibrated = false`).
+schema_version = 1
+
+[rate_law]
+law = "one_over_e"     # thermochemical_e or one_over_e: a gap is driven by a field alone
+lambda_ref = 1.0e-3    # 1/s, rate per vacant cell at E_ref
+E_ref = 5.0e8          # V/m
+G = 3.0e9              # V/m, field constant of the 1/E law
+
+[gap]
+geometry = "lateral"   # lateral (length and thickness) or vertical (area and eps_r)
+spacing = 4.0e-9       # m, mean gap spacing: 4 cells of the 1 nm default a0
+spread = 5.0e-10       # m, standard deviation of the spacing; 0 or absent is uniform
+tile_cells = 4         # each tile is a 4 x 4 lattice of columns
+length = 1.2e-8        # m, along the lines: 3 tiles
+thickness = 4.0e-9     # m, line thickness: 1 tile across
+voltage = 5.0          # V, constant
+temperature = 300.0    # K
+# end_time = 1.0e6     # s, censoring time; absent means no end
+seed = 1
+samples = 64

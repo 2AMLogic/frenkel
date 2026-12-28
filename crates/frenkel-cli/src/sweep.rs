@@ -258,7 +258,8 @@ pub struct RunEntry {
     /// The resolved input text, so a replay needs the manifest alone.
     pub input: String,
     /// `seed`, `first_sample` and `samples` of each of `percolation`,
-    /// `integrator`, `stack_mc` and `growth` the input has (`null` when absent).
+    /// `integrator`, `stack_mc`, `growth` and `gap` the input has (`null`
+    /// when absent).
     pub seeds: BTreeMap<String, BTreeMap<String, serde_json::Value>>,
     /// `ok` or `failed`.
     pub status: String,
@@ -306,7 +307,7 @@ fn seeds_of(input: &str) -> BTreeMap<String, BTreeMap<String, serde_json::Value>
     let Ok(table) = toml::from_str::<toml::Table>(input) else {
         return out;
     };
-    for section in ["percolation", "integrator", "stack_mc", "growth"] {
+    for section in ["percolation", "integrator", "stack_mc", "growth", "gap"] {
         if let Some(t) = table.get(section).and_then(toml::Value::as_table) {
             let m = ["seed", "first_sample", "samples"]
                 .iter()
