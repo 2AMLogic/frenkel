@@ -702,7 +702,10 @@ spacing distribution (`assumed`; no read paper fixes it). Doubling the length of
 a one-cell gap halves `eta` exactly; for thicker gaps `S_n = S_1^n` holds within
 statistical error. A spacing spread of 1 cell on a 4-cell mean cuts `t_63` to
 0.42 of the uniform value and the slope from 3.5 to 0.9 under the test law.
-Design and derivation: [`docs/design/m8-gaps.md`](design/m8-gaps.md).
+Design and derivation: [`docs/design/m8-gaps.md`](design/m8-gaps.md). The
+CLI runs it as the optional `[gap]` section of `schema_version = 1`, with a
+Weibull fit of the run's `t_BD` in the report (#859,
+[`docs/design/m6-cli.md`](design/m6-cli.md)).
 
 **Status (issue #240): clause (c) shown, qualitatively.** Lowering the
 relative permittivity of a one-cell layer in the interlayer's place, through

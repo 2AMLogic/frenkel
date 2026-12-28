@@ -7,6 +7,16 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `frenkel-cli run` and `frenkel.run` accept an optional `[gap]` section
+  (#859) for breakdown across a lateral or vertical gap at constant voltage
+  (`frenkel::gap`, M8), with either geometry, an optional spacing spread, an
+  optional end time and seeded sample controls. `samples.csv` holds
+  `sample,tile,t_BD,censored`, bit for bit with `frenkel::gap::run` on any
+  thread count. `summary.json` gains a `gap` block whose `weibull` sub-block
+  reports the characteristic life `t_63` (`eta`) and slope (`beta`) of the
+  `t_BD`, or says why the sample has no fit. The spacing spread is reported
+  `assumed`. Sweeps record the gap's seed controls and replay from the
+  manifest. See [the example](examples/gap.toml).
 - `frenkel-cli run` and `frenkel.run` accept a standalone `[projection]`
   table of right-censored observations at several stress voltages (#830).
   The summary compares four fits and their 95% life intervals. When the

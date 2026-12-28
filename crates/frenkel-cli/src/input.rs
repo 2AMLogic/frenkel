@@ -17,7 +17,8 @@ mod validate;
 pub use growth::{GrowthChannel, GrowthConductor, GrowthSection};
 
 use validate::{
-    check_number, parse_geometry, parse_law, parse_mode, parse_table, quantile_capacity,
+    check_number, parse_gap_geometry, parse_geometry, parse_law, parse_mode, parse_table,
+    quantile_capacity,
 };
 
 /// The schema versions this build reads.
@@ -1084,6 +1085,111 @@ impl StackMcSection {
     }
 }
 
+/// The geometry of a `[gap]` (`gap.geometry`), as named in the input.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GapGeometryKind {
+    /// `lateral`: between neighbouring lines, uniform field `V / s`.
+    Lateral,
+    /// `vertical`: between levels, the 1-D field of the dielectric.
+    Vertical,
+}
+
+impl GapGeometryKind {
+    /// Every geometry, in the order the error message lists them.
+    pub const ALL: [Self; 2] = [Self::Lateral, Self::Vertical];
+
+    /// The name used in the input and the summary.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Lateral => "lateral",
+            Self::Vertical => "vertical",
+        }
+    }
+
+    /// The `[gap]` keys this geometry takes besides the common ones, with
+    /// `true` for a required one.
+    #[must_use]
+    pub const fn keys(self) -> &'static [(&'static str, bool)] {
+        match self {
+            Self::Lateral => &[("length", true), ("thickness", true)],
+            Self::Vertical => &[("area", true), ("eps_r", true)],
+        }
+    }
+
+    /// The keys that give the facing area of the gap, in input order.
+    #[must_use]
+    pub const fn area_keys(self) -> &'static [&'static str] {
+        match self {
+            Self::Lateral => &["gap.length", "gap.thickness"],
+            Self::Vertical => &["gap.area"],
+        }
+    }
+}
+
+/// `[gap]`: breakdown across a gap between conductors (`frenkel::gap`, M8,
+/// `docs/design/m8-gaps.md`). The facing area is cut into square tiles, each
+/// a lattice whose thickness is the local spacing, and the gap breaks down
+/// when its first tile does. One constant voltage and temperature, with an
+/// optional end time. The gap has its own tiles and its own stress, so it
+/// takes no `[lattice]` and no `[stress]`; it needs `[rate_law]` with a law
+/// the gap drive can run (`thermochemical_e`, `one_over_e`).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GapSection {
+    /// `lateral` or `vertical`. Required.
+    pub geometry: Option<String>,
+    /// Cell edge `a0` (m). Optional: the default is
+    /// `frenkel::validation::SWEEP_A0`, which is `assumed`.
+    pub a0: Option<Number>,
+    /// Mean spacing `s` of the gap (m): a whole number of cells.
+    pub spacing: Number,
+    /// Standard deviation `sigma` of the spacing (m), the roughness
+    /// amplitude: each tile draws its spacing from a Gaussian of mean
+    /// `spacing`, rounded to whole cells. Default 0 (uniform). The form is
+    /// `assumed` and reported as such. Not above `spacing`.
+    pub spread: Option<Number>,
+    /// Tile side `T` in cells, at least 1: each tile is a `T x T` lattice of
+    /// columns.
+    pub tile_cells: u32,
+    /// Lateral: length `L` along the lines (m). `length * thickness` is the
+    /// facing area.
+    pub length: Option<Number>,
+    /// Lateral: line thickness `h` (m).
+    pub thickness: Option<Number>,
+    /// Vertical: overlap area `A` (m^2), the facing area.
+    pub area: Option<Number>,
+    /// Vertical: relative permittivity of the dielectric (dimensionless).
+    pub eps_r: Option<Number>,
+    /// Constant voltage `V` across the gap (V), not negative.
+    pub voltage: Number,
+    /// Temperature (K).
+    pub temperature: Number,
+    /// End of the stress (s), positive. Absent: no end, and a sample that
+    /// never breaks down is `t_BD = inf`, `censored = true`.
+    pub end_time: Option<Number>,
+    /// Random seed (a TOML integer, so at most `2^63 - 1`).
+    pub seed: u64,
+    /// Number of samples, at least one.
+    pub samples: u64,
+    /// Index of the first sample. Default 0.
+    pub first_sample: Option<u32>,
+    /// Which cells touch, in every tile. Default `face`.
+    pub neighbour_rule: Option<NeighbourRule>,
+}
+
+impl GapSection {
+    /// The geometry, once [`Input::parse`] has validated the section.
+    ///
+    /// # Panics
+    ///
+    /// If called on a section that did not pass validation.
+    #[must_use]
+    pub fn geometry_name(&self) -> GapGeometryKind {
+        parse_gap_geometry(self.geometry.as_deref()).expect("validated by Input::parse")
+    }
+}
+
 /// `[circuit]`: the stress delivered through a source resistance or a current
 /// limit, and the spot that grows under it (M5, `frenkel::compliance`).
 ///
@@ -1236,6 +1342,8 @@ pub struct Input {
     pub stack: Option<StackSection>,
     /// `[stack_mc]`.
     pub stack_mc: Option<StackMcSection>,
+    /// `[gap]`: breakdown across a lateral or vertical gap.
+    pub gap: Option<GapSection>,
     /// `[growth]`.
     pub growth: Option<GrowthSection>,
     /// `[circuit]`.
