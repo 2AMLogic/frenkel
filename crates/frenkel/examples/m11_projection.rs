@@ -5,13 +5,18 @@
 //! cargo run --release --example m11_projection -- table   # one block
 //! ```
 //!
-//! Blocks: `summary` and `table`. Each is printed between the marker comments
-//! the report embeds it in, and `crates/frenkel/tests/projection.rs` fails if
-//! an embedded block differs from the library's output by one byte. The output
-//! is the same on any thread count. Every input is a constant of
-//! `frenkel::stats::projection` or `frenkel::stats::model_selection`,
-//! `assumed` (`docs/data-provenance.md`, row "`model_selection` inputs").
+//! Blocks: `summary` and `table` (the coverage study), and `pulsed` (the
+//! duty-cycled projection against `PulsedStress` Monte Carlo, #858). Each is
+//! printed between the marker comments the report embeds it in, and
+//! `crates/frenkel/tests/projection.rs` and `projection_profile.rs` fail if an
+//! embedded block differs from the library's output by one byte. The output is
+//! the same on any thread count. Every input is a constant of
+//! `frenkel::stats::projection`, `frenkel::stats::model_selection` or
+//! `frenkel::projection_pulsed_validation`, `assumed`
+//! (`docs/data-provenance.md`, rows "`model_selection` inputs" and
+//! "duty-cycled projection test inputs (#858)").
 
+use frenkel::projection_pulsed_validation::{render_pulsed, run_cases};
 use frenkel::stats::projection::{render_summary, render_table, run_study, REPLICATES};
 use frenkel::testing::render_block;
 
@@ -22,11 +27,17 @@ fn block(name: &str, body: &str) {
 fn main() {
     let only = std::env::args().nth(1);
     let want = |name: &str| only.as_deref().is_none_or(|o| o == name);
-    let results = run_study(REPLICATES);
-    if want("summary") {
-        block("summary", &render_summary(&results));
+    if want("summary") || want("table") {
+        let results = run_study(REPLICATES);
+        if want("summary") {
+            block("summary", &render_summary(&results));
+        }
+        if want("table") {
+            block("table", &render_table(&results));
+        }
     }
-    if want("table") {
-        block("table", &render_table(&results));
+    if want("pulsed") {
+        let cases = run_cases().expect("the pulsed validation runs");
+        block("pulsed", &render_pulsed(&cases));
     }
 }

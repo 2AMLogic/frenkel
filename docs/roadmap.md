@@ -990,7 +990,29 @@ target life, and the same under each law the data cannot reject, refusing a
 single number when the candidates differ by more than a factor of 2
 ([`reports/m11-projection.md`](reports/m11-projection.md)). On synthetic data
 the interval covers the true life in 95 ± 2 % of 1000 replicates on every cell
-with at least 30 failures. The duty-cycled profile (#341) is a follow-up.
+with at least 30 failures.
+
+**Status (issue #858): duty-cycled use profile in.** `stats::projection_profile`
+projects the same fits to a periodic profile of voltage levels under additive
+damage with no recovery, with the period-average approximation: the life is
+Weibull with the fitted shape and the effective scale
+`1 / η_eff = Σ_i f_i / η(V_i)`, the same fraction, area and temperature
+factors, the delta-method interval through the joint fit uncertainty of the
+combined rate, and the same candidate and spread rules. One level is the
+one-voltage projection bit for bit; an on level at duty `D` with an off state
+at 0 V gives `t_F(on) / D`. Against `PulsedStress` Monte Carlo of the power
+law on the test lattice (stress data simulated at three voltages, four cases
+of duty 0.2, 0.5 and 0.8 and one with both levels active, period 1 ms,
+`F` = 0.1, 20 000 samples per case), the empirical life agrees with the
+projected one at every case within 3.5 standard deviations of sampling and
+fitting plus the period-average bound (deviations 0.04 to 0.09 in `ln` life
+against 0.14; [`reports/m11-projection.md`](reports/m11-projection.md),
+section 5). The limits are stated there (section 6): the absolute time error
+from a partial cycle is at most `P Σ_i f_i (η_eff / η(V_i) − 1)₊`,
+reported per law when the profile carries its period; recovery between pulses
+makes the damage history-dependent and is neither modelled nor detected; the
+frequency term of #235, a maximum use voltage for a profile and a coverage
+study of the interval under a profile are not built.
 
 **Status (issue #403): parameter-uncertainty primitive in.** `stats::uncertainty` propagates
 declared input uncertainties to a derived output (first order, log space, independent inputs) and
