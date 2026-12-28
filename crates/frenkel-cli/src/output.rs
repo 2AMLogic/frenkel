@@ -751,6 +751,40 @@ pub struct Summary {
     /// Present for `stress.mode = "closed_loop"` (#414).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub closed_loop: Option<ClosedLoopSummary>,
+    /// Present for `[radiation]` with `damage_export`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub damage_export: Option<DamageExportSummary>,
+}
+
+/// What the dose mapping of a damage export assumes, as written to
+/// `summary.json`.
+pub const DAMAGE_EXPORT_ASSUMPTIONS: &str =
+    "lateral variation is averaged out; splitting a voxel between layers assumes uniform \
+     density and energy deposition within the voxel";
+
+/// The damage export a run took its doses from.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DamageExportSummary {
+    /// `radiation.damage_export` as written.
+    pub path: String,
+    /// SHA-256 (lower-case hex) of the file's bytes.
+    pub sha256: String,
+    /// The program that wrote the export.
+    pub producer: String,
+    /// The producer's engine.
+    pub engine: String,
+    /// The producer's version.
+    pub lindhard_version: String,
+    /// The producer's seed.
+    pub seed: u64,
+    /// The producer's input hash.
+    pub input_sha256: String,
+    /// `radiation.film_top_m`, m.
+    pub film_top_m: f64,
+    /// The mapped dose of each lattice layer, Gy, layer 0 first.
+    pub dose_gy: Vec<f64>,
+    /// [`DAMAGE_EXPORT_ASSUMPTIONS`].
+    pub assumptions: String,
 }
 
 /// One column of `samples.csv` or `grown.csv`.

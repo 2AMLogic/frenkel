@@ -124,6 +124,7 @@ use std::io::{self, Write};
 
 use crate::lattice::{Lattice, LatticeError, NeighbourRule};
 pub use crate::numerics::linear::{line_fit, LineFit};
+use crate::numerics::CompensatedSum;
 use crate::parameter::{Parameter, Source};
 use crate::percolation::{self, DefectOrder, PercolationError};
 use crate::stats::weibull::{self, Interval, Weibull, WeibullFit};
@@ -200,29 +201,6 @@ impl From<LatticeError> for ValidationError {
 impl From<PercolationError> for ValidationError {
     fn from(e: PercolationError) -> Self {
         Self::Percolation(e)
-    }
-}
-
-/// Neumaier's compensated sum.
-#[derive(Debug, Default, Clone, Copy)]
-struct CompensatedSum {
-    sum: f64,
-    compensation: f64,
-}
-
-impl CompensatedSum {
-    fn add(&mut self, x: f64) {
-        let t = self.sum + x;
-        if self.sum.abs() >= x.abs() {
-            self.compensation += (self.sum - t) + x;
-        } else {
-            self.compensation += (x - t) + self.sum;
-        }
-        self.sum = t;
-    }
-
-    fn value(self) -> f64 {
-        self.sum + self.compensation
     }
 }
 

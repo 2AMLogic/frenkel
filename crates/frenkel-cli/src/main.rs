@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use frenkel_cli::output::projection::Statement;
-use frenkel_cli::run::{run_text_threads, write_report};
+use frenkel_cli::run::{run_text_in, write_report};
 use frenkel_cli::sweep;
 use frenkel_cli::validate::{validate_threads, write_validation, Format};
 use frenkel_cli::CliError;
@@ -148,7 +148,9 @@ fn run(args: &[String]) -> Result<(), CliError> {
             let input = a.input.as_ref().expect("checked by parse_args");
             let text = std::fs::read_to_string(input)
                 .map_err(|e| CliError::Io(format!("{}: {e}", input.display())))?;
-            let report = run_text_threads(&text, a.threads)?;
+            // A relative path in the input is relative to the input file.
+            let base_dir = input.parent().unwrap_or(std::path::Path::new(""));
+            let report = run_text_in(&text, base_dir, a.threads)?;
             write_report(&report, &a.out)?;
             if let Some(Statement::Disagree { .. }) =
                 report.summary.projection.as_ref().map(|p| &p.statement)
