@@ -16,8 +16,9 @@ case is given (section 7 says why). Lifetime calibration is out of scope.
 `1.2 V` exceeds P90 by `26x`, `81x`, `320x` and `408x`. At `30 mA` the
 median of `45.00 A` satisfies the strict lower bound of `1 mA`.** The fifth
 entry gives no upper endpoint for assessing overprediction. For the four
-two-sided limits, even an ohmic spot that stops at engagement leaks
-`0.48 I_lim`, or `2.0x` to `7.8x` P90. The ensemble has no spread
+two-sided limits, an ohmic spot initialized at the assumed clamp current
+and engagement voltage already leaks `0.48 I_lim`, or `2.0x` to `7.8x` P90.
+The ensemble has no spread
 (`P10 = P90`), whereas the measured ranges span `0.4` to `1.8` decades.
 The simulated slope of `1.81` decades per decade compares with `1.52` for
 the measured midpoints. The median exceeds those midpoints by `2.3` to
@@ -49,18 +50,19 @@ strict lower bound and is compared one-sided.
 
 ## 2. How the model represents the limiter and the read-out
 
-- **Limiter: an ideal current clamp at the effective limit.** The limit is
-  the PFET current at a `2.5 V` drain bias, and the note says the drain sits
-  near `2.5 V` after breakdown, so the PFET is in saturation and delivers its
-  drive current whatever the spot does. The model is `Drive::Current` at
-  `I_lim` through `compliance::StackCircuit`, bounded at the stress voltage
-  `3.4 V`: the spot carries `I_lim` at every sample and the ohmic voltage is
-  `I_lim / G_BD`. A linear series resistor was not used: a resistor that
-  passes `I_lim` at `2.5 V` would pass `3.8 I_lim` into a hard spot.
+- **Limiter.** The Fig. 6 effective limit is the PFET drive current at a
+  drain potential of `2.5 V`. With the source at `3.4 V`, the source-to-drain
+  drop at that point is `0.9 V`. This single operating point does not
+  establish saturation over the trajectory for either gate bias. The model
+  assumes an ideal clamp at the tabulated current as the spot grows.
+  `Drive::Current` in `compliance::StackCircuit` solves for the voltage that
+  carries `I_lim`, up to `3.4 V`. For an ohmic spot that voltage is
+  `I_lim / G_BD`. A linear series resistor sized to pass `I_lim` at the
+  same operating point would pass about `3.8 I_lim` into a short circuit.
 - **Ohmic engagement.** The run starts at `G_BD0 = I_lim / V_engage`,
-  which gives `2.5 V` on the baseline ohmic branch. The run omits the
-  earlier triode phase when the spot grows under nearly the full stress
-  voltage. In the cut-off sweep the initial conductance stays fixed.
+  which gives `2.5 V` on the baseline ohmic branch. The earlier transient
+  and the PFET operating region during it are outside the simulation.
+  In the cut-off sweep the initial conductance stays fixed.
   On the QPC branch the contact determines the voltage needed to carry
   `I_lim`. Section 6 gives the first simulated voltage at each limit and
   identifies the unreachable target.
@@ -86,9 +88,9 @@ strict lower bound and is compared one-sided.
   further.
 - **Ohmic read-current floor.** With an ohmic read, the initial conductance
   gives `I_floor = 1.2 V x I_lim / V_engage`, or `0.48 I_lim` at baseline.
-  A stop at sample zero reaches this value within rounding. Any growth
-  raises the ohmic read current. A QPC read depends on the contact and
-  falls outside this argument.
+  The floor applies to this initialization of the ohmic model. A stop at
+  sample zero reaches it within rounding, and growth raises the ohmic read
+  current. On the QPC branch the contact sets the read current.
 
 ## 3. Inputs absent from the note
 
@@ -111,7 +113,7 @@ of `docs/data-provenance.md`.
 | Film (`eps_r`, barrier, mass) | `3.9`, `3 eV`, `0.5 m0` | the example's; no conduction mechanism, so no current and no effect | — |
 | Regime and validity limits | `I_fail` `1 mA` (the table's own hard boundary), `hard_fraction` `0.1`, `T_warn` `1500 K`, `I_runaway` `1 mA` | labels and flags only; no effect on the leakage | — |
 | Lattice | `16 x 16` columns of `2` cells of `0.85 nm`, Face rule | two cells are the oxide; the patch supplies percolation paths and nothing else | — |
-| Run | `100 s`, seed `851`, `8` members per limit | outlasts every stop (the longest baseline stop is at `6.3 s`); the ensemble size is the CLI example's | — |
+| Run | `100 s`, seed `851`, `8` members per limit | outlasts every stop (the longest baseline stop is at `6.3 s`); the ensemble size is the CLI example's | exposure shortened to `4 s` |
 
 How the setup handles the four unstated conditions:
 
@@ -123,11 +125,11 @@ How the setup handles the four unstated conditions:
 - **Temperature.** Ambient `300 K`; varied to `413 K`. The temperature that
   matters is the spot's, `300 K` plus the Joule heating of the limiter's
   current through `R_th`.
-- **Stress duration.** The model's final state is where the growth rate
-  falls below `eps / t_obs`; a stress shorter than the time to get there
-  would leave the spot between the engagement and the stop. Every run
-  lasts `100 s`, runs still growing at the end are counted as unfinished
-  (none occur), and `t_obs` is varied from `0.1` to `10 s`.
+- **Stress duration.** The baseline exposure is `100 s`. The duration
+  variant ends the same stress trajectory at `4 s`, with `t_obs = 1 s`
+  and `eps = 0.05` in both runs. A member that has yet to satisfy the
+  stop criterion at the exposure endpoint is unfinished and contributes
+  no final leakage. Section 6 gives the result at each limit.
 - **Node capacitance.** Not represented. The compliance model is
   quasi-static: the limiter's current drives the growth and there is no
   discharge transient. The stored-energy path (`compliance::discharge`,
@@ -194,7 +196,7 @@ median satisfies the bound.
 | `0.95 mA` | `84–230 µA` | `93.80 mA` | above, `408x` P90 | `456 µA` | `2.0x` |
 | `30 mA` | `> 1 mA` | `45.00 A` | exceeds the bound, `4.5e4x` | `14.4 mA` | `14x` above the bound |
 
-The last two columns use the baseline ohmic engagement conductance.
+The last two columns use the model’s assumed ohmic engagement conductance.
 At the four two-sided limits the measured P10 to P90 ranges, as fractions
 of the limit, are `0.0016` to `0.094`, `0.007` to `0.14`, `0.007` to
 `0.06` and `0.09` to `0.24`. At `30 mA` the only constraint is a fraction
@@ -227,7 +229,7 @@ the offset is `2.3` to `3.0` decades at every two-sided limit. A steeper-
 than-unity slope is the heating feedback: a larger limit heats the spot more,
 so it grows further before the rate falls below the criterion.
 
-**Sensitivity.** Each of the 19 variants changes one input with the others at
+**Sensitivity.** Each of the 20 variants changes one input with the others at
 the baseline, and the five limits are run again (one member each, which the
 degenerate ensemble makes exact). Each cell is the median leakage, its ratio
 to the baseline median, and the verdict.
@@ -252,6 +254,7 @@ to the baseline median, and the verdict.
 | t_obs = 10 s | 40.10 µA; 1.63x of baseline; above 42.7x | 1.14 mA; 1.56x of baseline; above 126x | 3.96 mA; 1.55x of baseline; above 495x | 144.77 mA; 1.54x of baseline; above 629x | 74.61 A; 1.66x of baseline; exceeds the bound 74607x |
 | eps = 0.5 | 15.89 µA; 0.64x of baseline; above 16.9x | 472.23 µA; 0.65x of baseline; above 52.5x | 1.65 mA; 0.65x of baseline; above 207x | 58.77 mA; 0.63x of baseline; above 256x | 23.00 A; 0.51x of baseline; exceeds the bound 23002x |
 | eps = 0.005 | 40.10 µA; 1.63x of baseline; above 42.7x | 1.14 mA; 1.56x of baseline; above 126x | 3.96 mA; 1.55x of baseline; above 495x | 144.77 mA; 1.54x of baseline; above 629x | 74.61 A; 1.66x of baseline; exceeds the bound 74607x |
+| stress duration = 4 s | 24.67 µA; 1.00x of baseline; above 26.2x | 727.71 µA; 1.00x of baseline; above 80.9x | 2.56 mA; 1.00x of baseline; above 320x | unavailable; 1 unfinished of 1 | unavailable; 1 unfinished of 1 |
 | g_c = 1 G0 | 38.74 µA; 1.57x of baseline; above 41.2x | 727.73 µA; 1.00x of baseline; above 80.9x | failed: target current not reached | 93.80 mA; 1.00x of baseline; above 408x | 45.00 A; 1.00x of baseline; exceeds the bound 45002x |
 | dt = 1e-3 s | 24.68 µA; 1.00x of baseline; above 26.3x | 727.89 µA; 1.00x of baseline; above 80.9x | 2.56 mA; 1.00x of baseline; above 320x | 93.80 mA; 1.00x of baseline; above 408x | 45.00 A; 1.00x of baseline; exceeds the bound 45002x |
 
@@ -259,9 +262,12 @@ Initial spot voltages for `g_c = 1 G0` at fixed `G_BD0 = I_lim / V_engage` (firs
 <!-- m5-linder-sensitivity:end -->
 
 - **Four measured ranges.** Every available median exceeds P90, by at least
-  `5.1x` (`kappa x10`, `10 µA`, a stop at sample zero). At `30 mA` every
-  variant satisfies the lower bound. The cut-off sweep has one failed run
-  at `130 µA`.
+  `5.1x` (`kappa x10`, `10 µA`, a stop at sample zero). At `30 mA`
+  every available median satisfies the lower bound. The cut-off sweep has
+  one failed run at `130 µA`.
+- **Stress duration.** At `4 s` the `10`, `65` and `130 µA` runs have
+  reached the same stops as at `100 s`. The `0.95` and `30 mA` runs are
+  unfinished, so their stopped-spot leakage is unavailable.
 - **What moves the leakage most:** the film conductivity (`x10` lowers it
   `5x` to `7x`, `/10` raises it `5x` to `6x`), then the ambient temperature
   and the heat fraction; `E_a`, the rate scale and `f1` move it by up to
@@ -295,17 +301,18 @@ Initial spot voltages for `g_c = 1 G0` at fixed `G_BD0 = I_lim / V_engage` (firs
   the right direction (a lower limit leaves a higher resistance) and a slope
   within `0.3` decades per decade of the midpoint fit. The direction check
   in `crates/frenkel/tests/m5_published_trends.rs` holds for this case.
-- **The cause is structural, not a parameter.** The spot is ohmic and the
-  limiter passes at least the limit current at no more than the stress
-  voltage, so its leakage at `1.2 V` is at least `0.35` of the limit; the
-  four measured ranges span `0.2 %` to `24 %` of their limits. Closing the
-  gap needs a spot whose current depends on the bias more steeply than
-  ohmically (a QPC or a tunnelling contact) *and* whose conductance grows: the model has the former
-  as a fixed contact (`conduction::qpc`) and the latter as a growth law, and
-  no law that couples them. That is a design decision for M5, not a fit.
-- **No fitted case.** None is reported: the floor is above every interval, so
-  no value of any input in section 3 can bring the ohmic model into one, and
-  fitting the contact to each limit would be five parameters for five points.
+- **What sets the simulated floor.** Initializing an ohmic spot to carry
+  `I_lim` at `2.5 V` fixes its initial read current at `0.48 I_lim`.
+  Even choosing the full `3.4 V` as the engagement voltage would give
+  `0.35 I_lim`, still above all four measured P90 values. Tuning the growth
+  parameters cannot lower that initial current. The discrepancy alone
+  cannot distinguish the ideal-clamp and engagement assumptions from the
+  spot’s ohmic read law. A PFET load line would allow its current to vary
+  as the spot voltage changes. A bias-dependent spot conductance would
+  also change the relation between stress and read current.
+- **Fit.** The comparison is unfitted. The assumed ohmic engagement already
+  puts the leakage above all four intervals, and fitting a separate contact
+  to each limit would introduce five parameters for five points.
 - **Not established.** Any other thickness, polarity, limiter type or pulse
   width (the note covers one); the measured spread (the model has none here);
   the dependence on temperature and duration (unstated in the note; the
@@ -324,6 +331,7 @@ cargo test -p frenkel --test m5_linder2001                  # the blocks and the
 
 The tests cover the four P90 comparisons, equality at the strict lower
 bound, the ohmic floor at sample zero, and the QPC starting voltages.
-They check the stop criterion, the staged run against a uniform one,
-the ensemble on 1, 2 and 8 threads, the original median index after a
-failure, the sensitivity results and the provenance rows.
+They check the stop criterion at a fractional final step, the independent
+exposure sweep and current units beyond the prefix table. They also check
+the staged run against a uniform one, the ensemble on 1, 2 and 8 threads,
+the original median index after a failure, and the provenance rows.

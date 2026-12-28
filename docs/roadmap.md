@@ -431,10 +431,10 @@ At `30 mA` the median of `45.00 A` satisfies the strict lower bound of
 `1 mA`. The table gives no upper endpoint there. Over the four ranges the
 simulated slope is `1.81` decades per decade against `1.52` for the
 measured midpoints. The offset is `2.3` to `3.0` decades and the ensemble
-has no spread (`P10 = P90`). Even at zero growth the ohmic spot leaks
-`0.48` of the limit, above all four P90 values. No single sensitivity
-variant brings a median into a measured range. Scope: one device, one
-stress voltage, one read bias; other thicknesses, polarities and pulse widths
+has no spread (`P10 = P90`). The assumed ohmic engagement conductance gives a
+zero-growth read current of `0.48` of the limit, above all four P90
+values. No single sensitivity variant brings a median into a measured range.
+Scope: one device, one stress voltage, one read bias; other thicknesses, polarities and pulse widths
 have no source. Still open: a spot law that couples a non-linear contact to
 the grown conductance (a design decision, not a fit), a source of spread,
 growth rate against compliance current (no test), and most inputs are

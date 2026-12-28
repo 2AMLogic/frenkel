@@ -562,9 +562,9 @@ exposes them as `ensemble_samples`, `ensemble_seed`, `read_voltage_low` and
     constraint, `> 1 mA`. Across the four ranges, the simulated slope is
     `1.81` decades per decade against `1.52` for the measured midpoints.
     The offset is `2.3` to `3.0` decades and the ensemble has no spread.
-    Even without growth the ohmic spot leaks `0.48` of the limit, above
-    all four P90 values. No other thickness, polarity or pulse width is
-    covered.
+    At the model’s assumed ohmic engagement conductance the read current
+    is already `0.48` of the limit, above all four P90 values. The comparison
+    covers one thickness, polarity and stress condition.
   - *Location of the soft/hard transition:* **not checkable.** Stathis2002
     gives only "about 10 kΩ" for a local hard spot. The model's boundary is the
     caller's `i_fail`, `hard_fraction` and `t_obs`.

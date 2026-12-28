@@ -16,9 +16,10 @@
 use std::sync::OnceLock;
 
 use frenkel::compliance_validation::{
-    baseline, floor, lattice, member, member_in, render_limits, render_sensitivity, render_slope,
-    run_limit, sensitivity, slope, summarise_members, Availability, Inputs, Limit, LimitResult,
-    Quantiles, Setup, Verdict, LIMITS, SAMPLES, SEED, T_STRESS, V_ENGAGE, V_READ,
+    amps, baseline, floor, lattice, member, member_in, render_limits, render_sensitivity,
+    render_slope, run_limit, sensitivity, slope, summarise_members, Availability, Inputs, Limit,
+    LimitResult, Quantiles, Setup, Verdict, LIMITS, SAMPLES, SEED, STAGES, T_STRESS, V_ENGAGE,
+    V_READ,
 };
 use frenkel::conduction::qpc::SpotBranch;
 use frenkel::markdown_table::table_cells;
@@ -143,6 +144,50 @@ fn the_staged_run_is_a_uniform_fine_run() {
             "{i_lim}: {staged} vs {fine}"
         );
     }
+}
+
+#[test]
+fn a_stop_after_the_stress_endpoint_supplies_no_leakage() {
+    let setup = Setup::new(Inputs::BASELINE, lattice());
+    let path = frenkel::percolation::run_sample(
+        &lattice(),
+        frenkel::lattice::NeighbourRule::Face,
+        SEED,
+        0,
+    )
+    .path;
+    let limit = LIMITS[3];
+    let run_until = |last_duration| {
+        let stages = [STAGES[0], STAGES[1], STAGES[2], (10.0, last_duration)];
+        member_in(&setup, &path, limit.i_lim, &stages)
+    };
+    let short = summarise_members(limit, &[run_until(2.0776)]);
+    assert_eq!((short.stopped, short.unfinished, short.failed), (0, 1, 0));
+    assert_eq!(short.leakage, None);
+    // A stage shorter than one nominal step still samples its endpoint.
+    // Here the last 6 ms carry the spot across the stopping threshold.
+    let stages = [
+        STAGES[0],
+        STAGES[1],
+        STAGES[2],
+        (10.0, 2.075),
+        (50.0, 0.006),
+    ];
+    let partial = member_in(&setup, &path, limit.i_lim, &stages);
+    assert_eq!(partial.spot.unwrap().t_stop, 2.0 + 2.075 + 0.006);
+    assert!(partial.read.is_some());
+    let at_stop = run_until(2.08);
+    assert_eq!(at_stop.spot.unwrap().t_stop, 4.08);
+    assert!(at_stop.read.is_some());
+}
+
+#[test]
+fn current_units_are_preserved_outside_the_prefix_table() {
+    assert_eq!(amps(1e-18), "1.00e-18 A");
+    assert_eq!(amps(1e-15), "1.00 fA");
+    assert_eq!(amps(1e12), "1.00 TA");
+    assert_eq!(amps(1e15), "1.00e15 A");
+    assert_eq!(amps(-1e-18), "-1.00e-18 A");
 }
 
 #[test]
@@ -287,6 +332,34 @@ fn sensitivity_respects_the_ohmic_floor_and_the_measured_bounds() {
         g.results[4].leakage.unwrap().p50.to_bits(),
         base[4].leakage.unwrap().p50.to_bits()
     );
+}
+
+#[test]
+fn shortening_only_the_exposure_preserves_early_stops() {
+    let short = variants()
+        .iter()
+        .find(|v| v.name == "stress duration = 4 s")
+        .unwrap();
+    assert_eq!(short.inputs.stages.iter().map(|s| s.1).sum::<f64>(), 4.0);
+    assert_eq!(
+        short.inputs,
+        Inputs {
+            stages: short.inputs.stages,
+            ..Inputs::BASELINE
+        }
+    );
+    for (i, (r, baseline)) in short.results.iter().zip(study()).enumerate() {
+        assert_eq!(r.limit, baseline.limit);
+        if i < 3 {
+            assert_eq!((r.stopped, r.unfinished, r.failed), (1, 0, 0));
+            assert_eq!(r.t_stop, baseline.t_stop);
+            assert_eq!(r.leakage.unwrap().p50, baseline.leakage.unwrap().p50);
+        } else {
+            assert!(baseline.t_stop > 4.0);
+            assert_eq!((r.stopped, r.unfinished, r.failed), (0, 1, 0));
+            assert_eq!(r.leakage, None);
+        }
+    }
 }
 
 #[test]

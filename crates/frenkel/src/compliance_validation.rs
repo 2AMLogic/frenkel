@@ -19,23 +19,22 @@
 //! example does (`examples/circuit.toml`), with the note's device in place of
 //! the example's.
 //!
-//! - **Limiter: an ideal current clamp at the effective limit.** After
-//!   breakdown the NFET gate drops to about `2.5 V` (the note: `0.8` to `1 V`,
-//!   average `0.9 V`), which is the drain bias at which the limit is defined,
-//!   so the PFET is in saturation and delivers its drive current:
-//!   [`StackCircuit`] with [`Drive::Current`] at `I_lim`, bounded by the
-//!   stress voltage [`V_STRESS`]. The spot current is `I_lim` at every sample
-//!   and the ohmic spot voltage is `I_lim / G_BD`.
+//! - **Limiter.** The table gives PFET drive current at a drain potential of
+//!   `2.5 V` (a `0.9 V` source-to-drain drop). That operating point alone
+//!   does not establish saturation throughout growth at either gate bias.
+//!   We assume an ideal current clamp at the tabulated `I_lim`, using
+//!   [`StackCircuit`] with [`Drive::Current`] bounded by [`V_STRESS`].
+//!   When the target is reachable the spot carries `I_lim` and an ohmic
+//!   spot has voltage `I_lim / G_BD`.
 //! - **Start of the run: ohmic engagement.** The baseline starts at the
 //!   spot conductance that just passes the limit at the engagement voltage
 //!   ([`Inputs::v_engage`], the note's `2.5 V`), `G_BD0 = I_lim / V_engage`.
 //!   The cut-off variant holds this initial conductance fixed. On the QPC
 //!   branch the contact sets the starting voltage instead, or the target
 //!   current is unreachable within the stress voltage.
-//!   Before ohmic engagement the PFET is in its triode region and the spot grows under
-//!   nearly the full stress voltage. The run omits that phase. For the
-//!   ohmic model the initial conductance sets the leakage [`floor`], reached
-//!   if growth stops at the first sample.
+//!   The run omits the transient before engagement. The assumed starting
+//!   conductance sets the model’s ohmic read-current [`floor`], reached if
+//!   growth stops at the first sample.
 //! - **Growth and stop** as in every M5 test: the law of Palumbo, Lombardo
 //!   and Eizenberg 2014 (`d ln G_BD / dt = alpha(T_spot, V_spot)`, Eq. (3)),
 //!   the spherical film path of its Eq. (6) for `R_th`
@@ -120,7 +119,7 @@ pub const V_READ: f64 = 1.2;
 /// at `2.5 V` against the tabulated `30 mA` limit, A.
 pub const LARGE_PFET_PLOTTED: [f64; 2] = [3e-3, 5e-3];
 
-/// Simulated stress per run, s. Assumed: the note gives no duration; the run
+/// Baseline stress exposure, s. Assumed: the note gives no duration; the run
 /// must outlast the stop at every limit, and the longest baseline stop is at
 /// a few seconds.
 pub const T_STRESS: f64 = 100.0;
@@ -265,6 +264,8 @@ pub struct Inputs {
     pub g_c: f64,
     /// Time step of the growth run, s.
     pub dt: f64,
+    /// Stress schedule as (step multiplier, duration in seconds).
+    pub stages: &'static [(f64, f64)],
 }
 
 impl Inputs {
@@ -283,6 +284,7 @@ impl Inputs {
         eps: 5e-2,
         g_c: 1e-4,
         dt: 5e-4,
+        stages: &STAGES,
     };
 
     /// `R_th` of the lumped heating, K/W: Palumbo et al. 2014, Eq. (6), the
@@ -318,6 +320,8 @@ impl Inputs {
 /// note's `0.8` to `1 V` drop.
 #[must_use]
 pub fn variants() -> Vec<(&'static str, Inputs)> {
+    // End the fourth baseline stage after 2 s, for 4 s of total exposure.
+    const SHORT_EXPOSURE: &[(f64, f64)] = &[STAGES[0], STAGES[1], STAGES[2], (STAGES[3].0, 2.0)];
     let b = Inputs::BASELINE;
     vec![
         ("T0 = 413 K", Inputs { t0: 413.15, ..b }),
@@ -349,6 +353,13 @@ pub fn variants() -> Vec<(&'static str, Inputs)> {
         ("t_obs = 10 s", Inputs { t_obs: 10.0, ..b }),
         ("eps = 0.5", Inputs { eps: 0.5, ..b }),
         ("eps = 0.005", Inputs { eps: 0.005, ..b }),
+        (
+            "stress duration = 4 s",
+            Inputs {
+                stages: SHORT_EXPOSURE,
+                ..b
+            },
+        ),
         ("g_c = 1 G0", Inputs { g_c: 1.0, ..b }),
         ("dt = 1e-3 s", Inputs { dt: 1e-3, ..b }),
     ]
@@ -534,10 +545,11 @@ impl Member {
 
 /// The growth run of one spot: `law.simulate` through the circuit `c` from
 /// `g0`, in the `stages` `(step multiplier, duration)` over the input `dt`,
-/// stitched into one trajectory on a continuous time axis.
+/// stitched into one trajectory on a continuous time axis. Each stage ends
+/// with a shorter step if its duration is off the nominal grid.
 fn trajectory<C>(
     setup: &Setup,
-    c: C,
+    mut c: C,
     g0: f64,
     stages: &[(f64, f64)],
 ) -> Result<Trajectory, GrowthError>
@@ -545,34 +557,51 @@ where
     C: FnMut(f64) -> Result<crate::growth::CircuitState, GrowthError>,
 {
     let mut samples = Vec::new();
-    let (mut g, mut t0, mut c) = (g0, 0.0, c);
+    let (mut g, mut t0) = (g0, 0.0);
+    let mut simulate = |initial, dt, steps| {
+        setup
+            .law
+            .simulate(&setup.heating, &mut c, initial, dt, steps, &setup.limits)
+    };
     for &(mult, duration) in stages {
+        crate::thermal::non_negative("stage duration", duration)?;
         let dt = mult * setup.inputs.dt;
-        let steps = (duration / dt).round() as usize;
-        let traj =
-            setup
-                .law
-                .simulate(&setup.heating, &mut c, g, dt, steps.max(1), &setup.limits)?;
-        for (k, s) in traj.samples.iter().enumerate() {
-            if k == 0 && !samples.is_empty() {
-                continue;
-            }
-            samples.push(Sample { t: t0 + s.t, ..*s });
+        let mut steps = (duration / dt).round() as usize;
+        // Count only full steps that fit, comparing the actual grid time so
+        // division roundoff at an integer cannot put a sample past the end.
+        if steps as f64 * dt > duration {
+            steps -= 1;
         }
-        g = traj.samples.last().map_or(g, |s| s.g_bd);
-        t0 += steps.max(1) as f64 * dt;
+        let stage = simulate(g, dt, steps)?;
+        g = stage.samples[steps].g_bd;
+        // Consecutive stages share a boundary sample.
+        let skip_start = usize::from(!samples.is_empty());
+        samples.extend(
+            stage
+                .samples
+                .into_iter()
+                .skip(skip_start)
+                .map(|s| Sample { t: t0 + s.t, ..s }),
+        );
+        t0 += duration;
+        let remainder = duration - steps as f64 * dt;
+        if remainder > 0.0 {
+            let end = simulate(g, remainder, 1)?.samples[1];
+            g = end.g_bd;
+            samples.push(Sample { t: t0, ..end });
+        }
     }
     Ok(Trajectory { samples })
 }
 
 /// One member: the spot grown on `path` under the clamp `i_lim`, from the
-/// engagement conductance, and read at [`V_READ`]; the run is stepped in
-/// [`STAGES`].
+/// engagement conductance, and read at [`V_READ`] if it stops within the
+/// exposure specified by [`Inputs::stages`].
 pub fn member(setup: &Setup, path: &[u32], i_lim: f64) -> Member {
-    member_in(setup, path, i_lim, &STAGES)
+    member_in(setup, path, i_lim, setup.inputs.stages)
 }
 
-/// [`member`] with the run stepped in `stages` instead of [`STAGES`].
+/// [`member`] with an explicit stress schedule overriding [`Inputs::stages`].
 pub fn member_in(setup: &Setup, path: &[u32], i_lim: f64, stages: &[(f64, f64)]) -> Member {
     let c = setup.circuit(path, i_lim);
     let g0 = i_lim / setup.inputs.v_engage;
@@ -986,23 +1015,23 @@ pub fn offsets(results: &[LimitResult]) -> Vec<(Limit, f64)> {
 // Rendering (the report's generated blocks)
 // ---------------------------------------------------------------------------
 
-/// A current in A with an SI prefix and three significant digits.
+/// A current in A, with an SI prefix when available.
 #[must_use]
 pub fn amps(a: f64) -> String {
     scaled(a, "A")
 }
 
-/// A time in s with an SI prefix and three significant digits.
+/// A time in s, with an SI prefix when available.
 #[must_use]
 pub fn secs(t: f64) -> String {
     scaled(t, "s")
 }
 
 fn scaled(x: f64, unit: &str) -> String {
-    if !(x.is_finite() && x > 0.0) {
+    if !x.is_finite() || x == 0.0 {
         return format!("{x:.1} {unit}");
     }
-    let e = (x.log10().floor() as i32).div_euclid(3) * 3;
+    let e = (x.abs().log10().floor() as i32).div_euclid(3) * 3;
     let prefix = match e {
         12 => "T",
         9 => "G",
@@ -1013,7 +1042,8 @@ fn scaled(x: f64, unit: &str) -> String {
         -6 => "µ",
         -9 => "n",
         -12 => "p",
-        _ => "f",
+        -15 => "f",
+        _ => return format!("{x:.2e} {unit}"),
     };
     format!("{:.2} {prefix}{unit}", x / 10f64.powi(e))
 }
