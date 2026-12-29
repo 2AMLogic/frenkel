@@ -291,4 +291,10 @@ module's unit test; all pass):
 - Two active levels with area ratio 4 and temperature factor 2: the target is
   computed from the weighted rate sum at a chosen peak of 3.2 V, and each law
   recovers that peak within `2e-12 V`.
-- All three `NoLimit` variants and equality at both bracket ends.
+- At both bracket ends, each law distinguishes the reported lifetime from
+  the next smaller and next larger representable targets. At the lower end
+  a profile scaled by one recovers the endpoint exactly.
+- At `F = 1e-320` and area ratio `1e4`, the area-adjusted hazard rounds to
+  zero in `f64`. Applying the area adjustment in log space recovers the
+  independently targeted 3 V peak for each law within `2e-12 V`.
+- Flat and increasing fits return `NotDecreasing`.

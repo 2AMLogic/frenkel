@@ -73,7 +73,7 @@
 use std::fmt::Write as _;
 
 use crate::comparison::{drive, AnchoredLaws, Law};
-use crate::numerics::{bisect, cholesky, forward_substitute, RootError};
+use crate::numerics::{bisect, cholesky, forward_substitute, saturate_inf, RootError};
 use crate::rng::run_samples;
 use crate::stats::model_selection::{self, Cell, FitError, StressFit};
 use crate::stats::projection_profile::life_under_levels;
@@ -294,7 +294,8 @@ pub(super) fn ln_c(fraction: f64, area_ratio: f64) -> Result<f64, ProjectionErro
     if !(fraction > 0.0 && fraction < 1.0) {
         return Err(ProjectionError::InvalidInput("fraction not in (0, 1)"));
     }
-    Ok((-(-fraction).ln_1p() / area_ratio).ln())
+    let cumulative_hazard = -(-fraction).ln_1p();
+    Ok(cumulative_hazard.ln() - area_ratio.ln())
 }
 
 /// Observed information `-∂²ℓ/∂θ∂θᵀ` for `θ = (ln β, a_ref, b)` at the fit,
@@ -346,9 +347,9 @@ pub(super) fn quadratic_form_inverse(m: &[[f64; 3]; 3], g: &[f64; 3]) -> Option<
     Some(y.iter().map(|v| v * v).sum())
 }
 
-/// The point estimate `ln t_F` of a law at the use covariate `x_u`.
-fn ln_life(fit: &StressFit, x_u: f64, ln_tau: f64, ln_c: f64) -> f64 {
-    ln_tau + fit.intercept + fit.slope * x_u + ln_c / fit.beta
+/// The point estimate `ln t_F` at the log effective scale.
+pub(super) fn ln_life_at_scale(fit: &StressFit, ln_eta: f64, ln_tau: f64, ln_c: f64) -> f64 {
+    ln_tau + ln_eta + ln_c / fit.beta
 }
 
 /// The projected life of one fitted law with its 95 % interval, the delta
@@ -392,33 +393,36 @@ fn max_voltage(
     v_range: (f64, f64),
 ) -> Result<MaxVoltage, ProjectionError> {
     let ln_tau = use_cond.temperature_factor.ln();
-    let ln_target = target.life.ln();
-    let excess =
-        |v: f64| ln_life(fit, model_selection::covariate(law, v), ln_tau, ln_c) - ln_target;
-    solve_max_voltage(excess, v_range)
+    let ln_life = |v| {
+        let ln_eta = fit.intercept + fit.slope * model_selection::covariate(law, v);
+        ln_life_at_scale(fit, ln_eta, ln_tau, ln_c)
+    };
+    solve_max_voltage(ln_life, target.life, v_range)
 }
 
 /// The maximum-voltage search shared with
-/// [`super::projection_profile::max_profile_voltage`]: `excess(v)` is
-/// `ln t_F(v) − ln t` at the voltage `v` (volts), monotone in `v`, and
+/// [`super::projection_profile::max_profile_voltage`]: `ln_life(v)` is
+/// the projected log lifetime at voltage `v` (volts), monotone in `v`, and
 /// `v_range` the lowest and highest tested voltage.
 pub(super) fn solve_max_voltage(
-    mut excess: impl FnMut(f64) -> f64,
+    ln_life: impl Fn(f64) -> f64,
+    target_life: f64,
     v_range: (f64, f64),
 ) -> Result<MaxVoltage, ProjectionError> {
-    // The covariate is monotone in V, so life is monotone; its direction is
-    // that of the covariate times the slope.
+    // Check the direction in log space, even if the reported lives overflow.
     let (lo, hi) = (v_range.0 / BRACKET_FACTOR, v_range.1 * BRACKET_FACTOR);
-    let (e_lo, e_hi) = (excess(lo), excess(hi));
-    if e_lo.partial_cmp(&e_hi) != Some(std::cmp::Ordering::Greater) {
+    let (ln_lo, ln_hi) = (ln_life(lo), ln_life(hi));
+    if ln_lo.partial_cmp(&ln_hi) != Some(std::cmp::Ordering::Greater) {
         return Ok(MaxVoltage::NoLimit(NoLimit::NotDecreasing));
     }
-    if e_lo < 0.0 {
+    // Compare in reported life units: distinct f64 targets can have the same log.
+    if ln_lo.exp() < target_life {
         return Ok(MaxVoltage::NoLimit(NoLimit::BracketBottom));
     }
-    if e_hi >= 0.0 {
+    if ln_hi.exp() >= target_life {
         return Ok(MaxVoltage::NoLimit(NoLimit::BracketTop));
     }
+    let excess = |v| saturate_inf(ln_life(v).exp() - target_life);
     bisect(excess, lo, hi, VOLTAGE_TOL, MAX_ITER)
         .map(MaxVoltage::Limit)
         .map_err(ProjectionError::Root)
@@ -844,4 +848,24 @@ pub fn render_summary(results: &[CoverageResult]) -> String {
         "Smaller cells (reported, not required): {small_pass} of {small} inside the band.",
     );
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn max_voltage_with_unrepresentable_endpoint_lives() {
+        // At the 0.25 V and 8 V endpoints these lives can round to infinity or zero.
+        let solve = |offset| solve_max_voltage(|v| 1000.0 * (1.0 - v) + offset, 1.0, (1.0, 2.0));
+        assert_eq!(solve(8000.0), Ok(MaxVoltage::NoLimit(NoLimit::BracketTop)));
+        assert_eq!(
+            solve(-2000.0),
+            Ok(MaxVoltage::NoLimit(NoLimit::BracketBottom))
+        );
+        let MaxVoltage::Limit(v) = solve(0.0).expect("bracketed") else {
+            panic!("expected an interior root");
+        };
+        assert!((v - 1.0).abs() <= VOLTAGE_TOL, "{v}");
+    }
 }

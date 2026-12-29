@@ -126,9 +126,9 @@ use std::fmt::Write as _;
 use crate::comparison::Law;
 use crate::stats::model_selection::{self, StressFit};
 use crate::stats::projection::{
-    fit_all, information, lowest_observed_fraction, quadratic_form_inverse, solve_max_voltage,
-    statement, validate_common, MaxVoltage, Observations, ProjectionError, Statement, Target,
-    CANDIDATE_DELTA_AIC, SPREAD_FACTOR,
+    fit_all, information, ln_life_at_scale, lowest_observed_fraction, quadratic_form_inverse,
+    solve_max_voltage, statement, validate_common, MaxVoltage, Observations, ProjectionError,
+    Statement, Target, CANDIDATE_DELTA_AIC, SPREAD_FACTOR,
 };
 use crate::stats::weibull::{scale_cdf_to_area, Interval};
 
@@ -324,11 +324,6 @@ fn combined_rate(fit: &StressFit, levels: &[(f64, f64)]) -> CombinedRate {
     }
 }
 
-/// `ln t_F` from the log effective scale.
-fn ln_life_at_scale(fit: &StressFit, ln_eta_eff: f64, ln_tau: f64, ln_c: f64) -> f64 {
-    ln_tau + ln_eta_eff + ln_c / fit.beta
-}
-
 /// The projected life of a fitted law under the active `levels` `(x_i, f_i)`
 /// (covariate, positive fraction), with its scale, period bound and 95 % interval
 /// by the delta method of the module documentation. The one-voltage projection of
@@ -382,12 +377,19 @@ pub(super) fn life_under_levels(
     })
 }
 
-/// The active `(covariate, fraction)` levels of `law`, in the profile's order.
-fn active_levels(law: Law, levels: &[Level]) -> Vec<(f64, f64)> {
+/// Active `(covariate, fraction)` pairs at the requested voltages, in profile order.
+fn active_levels(
+    law: Law,
+    levels: &[Level],
+    scaled_voltage: impl Fn(f64) -> f64,
+) -> Vec<(f64, f64)> {
     levels
         .iter()
         .filter(|l| is_active(l))
-        .map(|l| (model_selection::covariate(law, l.voltage), l.fraction))
+        .map(|l| {
+            let x = model_selection::covariate(law, scaled_voltage(l.voltage));
+            (x, l.fraction)
+        })
         .collect()
 }
 
@@ -455,7 +457,7 @@ pub fn project_profile(
             *law,
             fit,
             data,
-            &active_levels(*law, profile.levels),
+            &active_levels(*law, profile.levels, |v| v),
             profile.temperature_factor.ln(),
             ln_c,
         )?;
@@ -543,17 +545,6 @@ pub fn max_profile_voltage(
     let v_min = data.voltage.iter().copied().fold(f64::INFINITY, f64::min);
     let v_max = data.voltage.iter().copied().fold(0.0, f64::max);
 
-    // Each active level as its ratio to the peak: the peak is at ratio 1
-    // exactly, so one level is solved at the trial voltage itself.
-    let active = || profile.levels.iter().filter(|l| is_active(l));
-    let peak = active().map(|l| l.voltage).fold(0.0, f64::max);
-    let ratios: Vec<Level> = active()
-        .map(|l| Level {
-            voltage: l.voltage / peak,
-            fraction: l.fraction,
-        })
-        .collect();
-
     fits.into_iter()
         .map(|(law, fit)| {
             if fit.levels < 2 {
@@ -568,7 +559,7 @@ pub fn max_profile_voltage(
                 max_voltage: max_peak_voltage(
                     law,
                     &fit,
-                    &ratios,
+                    profile.levels,
                     (ln_tau, ln_c),
                     target.life,
                     (v_min, v_max),
@@ -579,32 +570,38 @@ pub fn max_profile_voltage(
 }
 
 /// The largest peak voltage of one fitted law that meets the target `life`.
-/// `ratios` are the active levels with each voltage as its ratio to the peak,
-/// `ln_factors` is `(ln τ, ln c)` and `v_range` the tested voltage range.
+/// `levels` are the original profile, the log factors are `(ln τ, ln c)` and
+/// `v_range` is the tested voltage range.
 fn max_peak_voltage(
     law: Law,
     fit: &StressFit,
-    ratios: &[Level],
+    levels: &[Level],
     (ln_tau, ln_c): (f64, f64),
     life: f64,
     v_range: (f64, f64),
 ) -> Result<MaxVoltage, ProjectionError> {
-    let excess = |v: f64| {
-        let levels: Vec<(f64, f64)> = ratios
-            .iter()
-            .map(|l| (model_selection::covariate(law, v * l.voltage), l.fraction))
-            .collect();
-        let ln_eta_eff = combined_rate(fit, &levels).ln_eta_eff();
-        let ln_life = ln_life_at_scale(fit, ln_eta_eff, ln_tau, ln_c);
-        // Equality is judged on the life as `project_profile` reports it:
-        // `ln(exp(x))` need not return `x` to the last bit.
-        if ln_life.exp() == life {
-            0.0
-        } else {
-            ln_life - life.ln()
-        }
+    let peak = levels
+        .iter()
+        .filter(|l| is_active(l))
+        .map(|l| l.voltage)
+        .fold(0.0, f64::max);
+    let ln_life = |v: f64| {
+        let scale = v / peak;
+        let covariates = active_levels(law, levels, |original| {
+            if original == peak {
+                v
+            } else if scale.is_normal() {
+                // At scale one this preserves every original level exactly.
+                scale * original
+            } else {
+                // The scale can overflow or underflow even for finite trial voltages.
+                v * (original / peak)
+            }
+        });
+        let ln_eta_eff = combined_rate(fit, &covariates).ln_eta_eff();
+        ln_life_at_scale(fit, ln_eta_eff, ln_tau, ln_c)
     };
-    solve_max_voltage(excess, v_range)
+    solve_max_voltage(ln_life, life, v_range)
 }
 
 /// The plain-text report of a profile projection: the profile, the statement
@@ -705,7 +702,7 @@ mod tests {
     /// to flat data has a slope that is zero only to the fit's tolerance.
     #[test]
     fn a_flat_or_increasing_fit_has_no_maximum() {
-        let ratios = [
+        let levels = [
             Level {
                 voltage: 1.0,
                 fraction: 0.3,
@@ -730,7 +727,7 @@ mod tests {
                     failures: 30,
                 };
                 for life in [1.0e-300, 1.0, 1.0e300] {
-                    let got = max_peak_voltage(law, &fit, &ratios, (0.0, 0.0), life, (2.0, 3.0));
+                    let got = max_peak_voltage(law, &fit, &levels, (0.0, 0.0), life, (2.0, 3.0));
                     assert_eq!(
                         got,
                         Ok(MaxVoltage::NoLimit(NoLimit::NotDecreasing)),
