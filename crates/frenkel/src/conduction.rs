@@ -633,7 +633,8 @@ mod wkb;
 pub mod stack;
 
 pub use stack::{
-    Drive, EnergyLoss, IvPoint, SeriesCircuit, Spot, SpotModel, StackError, StackIv, StackState,
+    Drive, EnergyLoss, IvPoint, SeriesCircuit, Spot, SpotLaw, SpotModel, StackError, StackIv,
+    StackState,
 };
 
 #[cfg(test)]
