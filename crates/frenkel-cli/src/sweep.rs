@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::CliError;
 use crate::input::Input;
-use crate::run::{execute_with_export, read_export_file, write_report};
+use crate::run::structure::read_structure_file;
+use crate::run::{execute_with_files, read_export_file, write_report};
 use crate::sha256_hex;
 
 /// `manifest_version` written and accepted.
@@ -82,15 +83,46 @@ impl ExportSnapshot {
     }
 }
 
+/// Original text of a structure file, or the failure to obtain it at
+/// planning time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StructureSnapshot {
+    /// The complete file.
+    Json(String),
+    /// Affected grid points replay the same file read failure.
+    ReadError(String),
+}
+
+impl StructureSnapshot {
+    fn fingerprint(&self) -> String {
+        match self {
+            Self::Json(text) => sha256_hex(text.as_bytes()),
+            Self::ReadError(error) => format!("error-{}", sha256_hex(error.as_bytes())),
+        }
+    }
+}
+
+/// The structure files an input refers to, `[stack]` first.
+fn structure_paths(table: &toml::Table) -> impl Iterator<Item = &str> {
+    ["stack", "stack_mc"]
+        .into_iter()
+        .filter_map(|section| table.get(section)?.get("structure")?.as_str())
+}
+
 fn export_path(table: &toml::Table) -> Option<&str> {
     table.get("radiation")?.get("damage_export")?.as_str()
 }
 
-fn input_hash(input: &str, export_fingerprint: Option<&str>) -> String {
-    match export_fingerprint {
-        Some(hash) => sha256_hex(format!("{input}\0{hash}").as_bytes()),
-        None => sha256_hex(input.as_bytes()),
+/// The hash of the resolved text and of every file it refers to (the damage
+/// export, then the structure files).
+fn input_hash<'a>(input: &str, fingerprints: impl IntoIterator<Item = &'a str>) -> String {
+    let mut all = input.to_owned();
+    for hash in fingerprints {
+        all.push('\0');
+        all.push_str(hash);
     }
+    sha256_hex(all.as_bytes())
 }
 
 /// One run of the grid.
@@ -104,7 +136,7 @@ pub struct PlannedRun {
     pub axes: BTreeMap<String, serde_json::Value>,
     /// The resolved input text.
     pub input: String,
-    /// Hash of the resolved text and its captured export, if present.
+    /// Hash of the resolved text and its captured files, if any.
     pub input_hash: String,
 }
 
@@ -119,6 +151,8 @@ pub struct Plan {
     pub runs: Vec<PlannedRun>,
     /// One snapshot per export path as written in the resolved inputs.
     damage_exports: BTreeMap<String, ExportSnapshot>,
+    /// One snapshot per structure-file path as written.
+    structure_files: BTreeMap<String, StructureSnapshot>,
 }
 
 /// Sets the dotted `key` in `table`, creating missing tables on the way.
@@ -177,6 +211,8 @@ fn expand(base: &toml::Table, axes: &[AxisSpec], base_dir: &Path) -> Result<Plan
     }
     let mut damage_exports = BTreeMap::new();
     let mut fingerprints = BTreeMap::new();
+    let mut structure_files = BTreeMap::new();
+    let mut structure_hashes: BTreeMap<String, String> = BTreeMap::new();
 
     let total: usize = axes
         .iter()
@@ -214,7 +250,19 @@ fn expand(base: &toml::Table, axes: &[AxisSpec], base_dir: &Path) -> Result<Plan
                 })
                 .as_str()
         });
-        let input_hash = input_hash(&input, fingerprint);
+        for path in structure_paths(&table) {
+            structure_hashes.entry(path.to_owned()).or_insert_with(|| {
+                let snapshot = match read_structure_file(path, Some(base_dir)) {
+                    Ok(text) => StructureSnapshot::Json(text),
+                    Err(e) => StructureSnapshot::ReadError(e.to_string()),
+                };
+                let hash = snapshot.fingerprint();
+                structure_files.insert(path.to_owned(), snapshot);
+                hash
+            });
+        }
+        let structures = structure_paths(&table).map(|p| structure_hashes[p].as_str());
+        let input_hash = input_hash(&input, fingerprint.into_iter().chain(structures));
         let id = input_hash[..ID_LEN].to_owned();
         if let Some(&first) = by_id.get(&id) {
             let keys: Vec<&str> = axes.iter().map(|a| a.key.as_str()).collect();
@@ -236,9 +284,13 @@ fn expand(base: &toml::Table, axes: &[AxisSpec], base_dir: &Path) -> Result<Plan
     for (path, hash) in fingerprints {
         canonical.push_str(&format!("\0{path}\0{hash}"));
     }
+    for (path, hash) in structure_hashes {
+        canonical.push_str(&format!("\0{path}\0{hash}"));
+    }
     Ok(Plan {
         sweep_hash: sha256_hex(canonical.as_bytes()),
         damage_exports,
+        structure_files,
         axis_keys: axes.iter().map(|a| a.key.clone()).collect(),
         runs,
     })
@@ -345,6 +397,9 @@ pub struct Manifest {
     /// Export contents shared by all runs using the same path.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub damage_exports: BTreeMap<String, ExportSnapshot>,
+    /// Structure-file contents shared by all runs using the same path.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub structure_files: BTreeMap<String, StructureSnapshot>,
 }
 
 /// What a sweep did.
@@ -409,6 +464,7 @@ fn compute(
     run: &PlannedRun,
     threads: Option<usize>,
     exports: &BTreeMap<String, ExportSnapshot>,
+    structures: &BTreeMap<String, StructureSnapshot>,
 ) -> Result<RunEntry, CliError> {
     let dir = run_dir(out, &run.id);
     std::fs::create_dir_all(&dir).map_err(|e| io_err(&dir, &e))?;
@@ -422,13 +478,23 @@ fn compute(
     let cpu0 = process_cpu_seconds();
     let t0 = Instant::now();
     let result = crate::threads::run_on(threads, || {
-        execute_with_export(&Input::parse(&run.input)?, |path| match exports.get(path) {
-            Some(ExportSnapshot::Csv(csv)) => Ok(std::borrow::Cow::Borrowed(csv)),
-            Some(ExportSnapshot::ReadError(error)) => Err(CliError::Io(error.clone())),
-            None => Err(CliError::Invalid(format!(
-                "missing captured damage export `{path}`"
-            ))),
-        })
+        execute_with_files(
+            &Input::parse(&run.input)?,
+            |path| match exports.get(path) {
+                Some(ExportSnapshot::Csv(csv)) => Ok(std::borrow::Cow::Borrowed(csv)),
+                Some(ExportSnapshot::ReadError(error)) => Err(CliError::Io(error.clone())),
+                None => Err(CliError::Invalid(format!(
+                    "missing captured damage export `{path}`"
+                ))),
+            },
+            |path| match structures.get(path) {
+                Some(StructureSnapshot::Json(text)) => Ok(std::borrow::Cow::Borrowed(text)),
+                Some(StructureSnapshot::ReadError(error)) => Err(CliError::Io(error.clone())),
+                None => Err(CliError::Invalid(format!(
+                    "missing captured structure file `{path}`"
+                ))),
+            },
+        )
     });
     let wall_s = t0.elapsed().as_secs_f64();
     let cpu_s = cpu0.zip(process_cpu_seconds()).map(|(a, b)| b - a);
@@ -645,6 +711,7 @@ pub fn execute(
         axis_keys: plan.axis_keys.clone(),
         runs: Vec::new(),
         damage_exports: plan.damage_exports.clone(),
+        structure_files: plan.structure_files.clone(),
     };
     // Entries of an earlier attempt stay in the manifest until their run is
     // reached, so a second interruption does not forget them.
@@ -668,7 +735,13 @@ pub fn execute(
             continue;
         }
         current[i] = None;
-        let entry = compute(out, run, threads, &plan.damage_exports)?;
+        let entry = compute(
+            out,
+            run,
+            threads,
+            &plan.damage_exports,
+            &plan.structure_files,
+        )?;
         if entry.status == "ok" {
             progress(&format!("{label} ok ({:.3} s)", entry.wall_s));
             outcome.computed.push(run.id.clone());
@@ -722,6 +795,11 @@ pub fn replay(
         .iter()
         .map(|(path, snapshot)| (path.as_str(), snapshot.fingerprint()))
         .collect();
+    let structures: BTreeMap<_, _> = old
+        .structure_files
+        .iter()
+        .map(|(path, snapshot)| (path.as_str(), snapshot.fingerprint()))
+        .collect();
     let mut runs = Vec::with_capacity(old.runs.len());
     for e in &old.runs {
         let table: toml::Table = toml::from_str(&e.input)
@@ -736,10 +814,20 @@ pub fn replay(
                 })
             })
             .transpose()?;
-        let hash = input_hash(&e.input, fingerprint);
+        let structure_hashes = structure_paths(&table)
+            .map(|path| {
+                structures.get(path).map(String::as_str).ok_or_else(|| {
+                    CliError::Invalid(format!(
+                        "manifest run {}: missing captured structure file `{path}`",
+                        e.id
+                    ))
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let hash = input_hash(&e.input, fingerprint.into_iter().chain(structure_hashes));
         if hash != e.input_hash || hash[..ID_LEN] != e.id {
             return Err(CliError::Invalid(format!(
-                "manifest run {}: the inline input or captured export does not match its input_hash or id",
+                "manifest run {}: the inline input or captured files do not match its input_hash or id",
                 e.id
             )));
         }
@@ -754,6 +842,7 @@ pub fn replay(
     let plan = Plan {
         sweep_hash: old.sweep_hash.clone(),
         damage_exports: old.damage_exports,
+        structure_files: old.structure_files,
         axis_keys: old.axis_keys.clone(),
         runs,
     };

@@ -123,6 +123,37 @@ row. The full output contract, column by column, is
 key, its unit and its meaning — is the table in the same file under "Input
 contract".
 
+### Layers from a structure file
+
+`[stack]` and `[stack_mc]` can read their layers from a JSON structure file in
+place of `layers`:
+
+```json
+{
+  "format_version": 1, "length_unit_m": 1e-9, "entry_face": "top",
+  "lattice_constant": 0.5, "lateral_extent": 4,
+  "layers": [
+    {"name": "il", "thickness": 1, "eps_r": [3.9, 0]},
+    {"name": "hk", "thickness": 2, "material": {"key": "HfO2", "phase": "unspecified"}}
+  ]
+}
+```
+
+```toml
+schema_version = 1
+
+[stack]
+voltage = 1.0             # V, on the electrode at the file's top layer
+structure = "stack.json"  # relative to this input file
+```
+
+The file lists layers bottom to top; the run orders them from the `voltage`
+electrode, which is the **top** of the file. `[stack_mc]` also needs
+`lattice_constant` and `lateral_extent`, and takes per-layer settings by name
+in `[stack_mc.layer_settings.<name>]`. The full rules, including when a layer
+needs an inline `eps_r`, are in [`design/m6-cli.md`](design/m6-cli.md),
+"Structure files".
+
 ### Pulse frequency
 
 A pulsed stress has no frequency dependence unless you ask for it. To turn on

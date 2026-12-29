@@ -47,6 +47,7 @@ pub mod stack;
 pub mod stack_validation;
 pub mod stats;
 pub mod stress;
+pub mod structure;
 pub mod testing;
 pub mod thermal;
 pub mod trend_validation;

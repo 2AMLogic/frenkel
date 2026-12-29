@@ -455,6 +455,8 @@ dependencies = [
  "lindhard",
  "proptest",
  "rayon",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -18,6 +18,10 @@ branches.workspace = true
 geode-core = { workspace = true, optional = true }
 lindhard.workspace = true
 rayon = { workspace = true, optional = true }
+# The structure-file reader (`frenkel::structure`). float_roundtrip: the
+# reader's whole-cell rule is defined on correctly rounded binary64 numbers.
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
 
 [dev-dependencies]
 proptest = "1"

@@ -210,6 +210,16 @@ pub(super) fn parse_geometry(
 /// The inner radius `r_inner` of a section of geometry `geometry`: checked
 /// to be finite, refused for a planar section and required for a coaxial
 /// cylindrical one. The messages name `{section}.r_inner`.
+/// `section.layers` and `section.structure` are two sources of one thing.
+fn check_one_source(section: &str, structure: bool, no_layers: bool) -> Result<(), CliError> {
+    if structure && !no_layers {
+        return Err(CliError::Invalid(format!(
+            "give `{section}.layers` or `{section}.structure`, not both"
+        )));
+    }
+    Ok(())
+}
+
 fn check_r_inner(
     section: &str,
     r_inner: Option<Number>,
@@ -341,7 +351,7 @@ impl Input {
         Ok(input)
     }
 
-    fn validate(&self) -> Result<(), CliError> {
+    pub(crate) fn validate(&self) -> Result<(), CliError> {
         if let Some(g) = &self.gap {
             self.validate_gap(g)?;
         }
@@ -601,6 +611,7 @@ impl Input {
 
     fn validate_stack(s: &StackSection) -> Result<(), CliError> {
         check_number("stack.voltage", s.voltage)?;
+        check_one_source("stack", s.structure.is_some(), s.layers.is_empty())?;
         for (i, l) in s.layers.iter().enumerate() {
             check_number(&format!("stack.layers[{i}].thickness"), l.thickness)?;
             check_number(&format!("stack.layers[{i}].eps_r"), l.eps_r)?;
@@ -1143,7 +1154,15 @@ impl Input {
                 "stack_mc.samples must be at least 1".into(),
             ));
         }
-        if m.layers.is_empty() {
+        check_one_source("stack_mc", m.structure.is_some(), m.layers.is_empty())?;
+        if m.layer_settings.is_some() && m.structure.is_none() {
+            return Err(CliError::Invalid(
+                "stack_mc.layer_settings goes with stack_mc.structure: give the keys in \
+                 `stack_mc.layers`"
+                    .into(),
+            ));
+        }
+        if m.layers.is_empty() && m.structure.is_none() {
             return Err(CliError::Invalid(
                 "`stack_mc.layers` needs at least one layer".into(),
             ));

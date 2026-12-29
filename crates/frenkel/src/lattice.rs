@@ -202,7 +202,7 @@ const MAX_CELLS: u64 = u32::MAX as u64 - 1;
 
 /// Cell count `ratio`, checked to be a positive integer within tolerance and
 /// at most `u32::MAX`.
-fn cell_count(quantity: Quantity, ratio: f64) -> Result<u32, LatticeError> {
+pub(crate) fn cell_count(quantity: Quantity, ratio: f64) -> Result<u32, LatticeError> {
     if !ratio.is_finite() || ratio > f64::from(u32::MAX) {
         return Err(LatticeError::TooManyCells);
     }
