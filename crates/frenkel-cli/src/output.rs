@@ -758,6 +758,60 @@ pub struct Summary {
     /// Present for `[radiation]` with `damage_export`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub damage_export: Option<DamageExportSummary>,
+    /// One entry per section that loaded its layers from a structure file.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub structure_files: Vec<StructureFileSummary>,
+}
+
+/// The structure file a section took its layers from.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StructureFileSummary {
+    /// `stack` or `stack_mc`.
+    pub section: &'static str,
+    /// `structure` as written.
+    pub path: String,
+    /// SHA-256 (lower-case hex) of the file's bytes.
+    pub sha256: String,
+    /// The file's `entry_face` (recorded; no run reads it).
+    pub entry_face: &'static str,
+    /// The layers from the electrode at `voltage` to the grounded one, the
+    /// order of `{section}.layers[i]` in `parameters`.
+    pub layers: Vec<StructureLayerSummary>,
+}
+
+/// One layer of a structure file, as resolved.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StructureLayerSummary {
+    /// The layer's `name`.
+    pub name: String,
+    /// Thickness (m) used by the run.
+    pub thickness: f64,
+    /// Cells `[nx, ny, nz]`, when the file defines a lattice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cells: Option<[u32; 3]>,
+    /// Relative permittivity used by the run.
+    pub eps_r: f64,
+    /// Where `eps_r` came from.
+    pub permittivity: PermittivityProvenance,
+}
+
+/// Where a structure layer's permittivity came from.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "source", rename_all = "snake_case")]
+pub enum PermittivityProvenance {
+    /// The layer's own `eps_r`.
+    Inline,
+    /// The one permittivity of a material set of `frenkel::materials`.
+    Library {
+        /// The set.
+        set: &'static str,
+        /// Citation key.
+        reference: &'static str,
+        /// How the source obtained the value.
+        kind: String,
+        /// Where it was read, with the stated conditions.
+        conditions: &'static str,
+    },
 }
 
 /// What the dose mapping of a damage export assumes, as written to

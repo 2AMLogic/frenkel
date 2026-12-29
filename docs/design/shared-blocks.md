@@ -1557,6 +1557,16 @@ an assumed test input (`docs/data-provenance.md:330`). On the proposal's
 statement the example's three `material` records each hold one value and
 resolve under the rule above, and `HfO2`/`cubic` is refused.
 
+### 13.5 The reader (issue #878)
+
+The reader is `frenkel::structure`. It follows 13.1 to 13.4, and decides what
+they left to it: a file without a lattice serves the `[stack]` field solve and
+is refused by `[stack_mc]`; an open bottom layer is refused; the file's top
+layer is at the electrode at the applied voltage; only the phase
+`unspecified` maps to a `materials` set; and run settings are given by layer
+name in the input. The rules and the input keys are in
+[`m6-cli.md`](m6-cli.md), "Structure files".
+
 ## What this note does not decide
 
 - It does not move the `geode-fem` pin, and it does not re-decide "Option C
@@ -1579,8 +1589,8 @@ resolve under the rule above, and `HfO2`/`cubic` is refused.
   Section 13 reads the structure file's proposal, and no file in that
   format, and writes no schema for it.
 - It writes no reader of the structure file. Section 13 answers four
-  questions on the proposal; the reader its answers describe, and what it
-  does with a file that lacks `lattice_constant` or `lateral_extent`, with
-  an open layer's `material`, and with the file's bottom-to-top order and
-  `entry_face` against its own two electrodes, is its own issue.
+  questions on the proposal; the reader its answers describe was its own
+  issue, since done (#878, section 13.5). Reading an open layer's `material`
+  as the semiconductor electrode behind the stack is not decided here or
+  there.
 - It does not change the citation-mark definitions in `CONTRIBUTING.md`.

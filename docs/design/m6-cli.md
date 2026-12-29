@@ -507,6 +507,8 @@ under that constant field, and a sample's `t_BD` is the earliest layer's.
 | `[stack_mc].layers` | array of `{ a0, area, thickness, eps_r, rate_law }` | Each builds one `StackLayer` with its own `Lattice`. `a0` is optional (default `SWEEP_A0`, `assumed`); `area` m^2, `thickness` m, `eps_r` dimensionless. `rate_law` is optional: a table with the keys of `[rate_law]` (not `power_law`) for this layer's own law; without it the layer uses `[rate_law]` (#438). |
 | `[stack_mc].geometry` | `"planar"` (default) or `"coaxial_cylindrical"`, optional | The coordinate geometry of `[stack]` (#752), through `Stack::with_geometry` (#754). Coaxial, the layers are concentric shells and every cell layer of a layer is a sub-slab of its shell under its local radial field, potential drop and volume (`docs/design/m8-stacks.md`, section 14); `[stack_mc.conduction]` runs in the same geometry. |
 | `[stack_mc].r_inner` | number, m, finite and positive | Required for `geometry = "coaxial_cylindrical"`, refused for planar, checked as `[stack].r_inner`. Reported as `stack_mc.r_inner`. |
+| `[stack_mc].structure` | path, in place of `layers` | A structure file (#878; "Structure files" below). |
+| `[stack_mc.layer_settings.<name>]` | `{ rate_law, barrier_offset, mass_ratio, grading }`, with `structure` only | The keys of a layer that the file does not carry, by the layer's `name`. |
 
 `[stack_mc]` needs `[rate_law]` and takes its lattices from its own
 `layers`, so it has no `[lattice]` and no `[stress]`. With `geometry =
@@ -758,11 +760,85 @@ same facing area.
 | `[stack].voltage` | number, V | Applied on the electrode before the first layer; the last electrode is at 0 V. |
 | `[stack].layers` | array of `{ thickness, eps_r }`, m and dimensionless | Layers in order from the electrode at `voltage`. |
 | `[stack].sheet_charge` | array of numbers, C/m^2, optional | One per interface (one fewer than the layers), or absent for none. |
+| `[stack].structure` | path, in place of `layers` | A structure file (#878; "Structure files" below). |
 
 The stack is solved by `frenkel::fields::solve_stack`. It is independent of
 the other sections and may run alone or beside them. It is not yet the field
 of `[integrator]`: the integrator's uniform field is `V / t_ox` of
 `[stress]`. Joining the two is a later schema addition.
+
+### Structure files (#878)
+
+`[stack]` and `[stack_mc]` take their layers from a structure file, the JSON
+layer stack of `frenkel::structure` (`format_version` 1;
+`docs/design/shared-blocks.md`, section 13), with `structure = "path"` in
+place of a non-empty `layers` array. Each section requires exactly one of
+these keys. A relative path resolves against the input file's directory, so
+input given as text needs an absolute path. The `structure` key is additive
+under `schema_version = 1`. Rust callers can enable the `structure` Cargo
+feature to use the reader directly.
+
+| File field | Rule |
+|---|---|
+| `format_version` | the integer 1. An unknown version is refused first, then any unknown field |
+| `length_unit_m` | finite, above 0: metres per coordinate unit, for every length |
+| `entry_face` | `top` or `bottom`, required; recorded in `summary.json` and read by no run |
+| `lateral_extent`, `lattice_constant` | finite, above 0, optional: the side of a square cross-section and the cubic cell edge |
+| `layers` | at least one, listed bottom to top |
+| `doping` | optional array, not read |
+| `layers[].name` | `[A-Za-z0-9_.-]+`, unique, not `outer_boundary` |
+| `layers[].material` | `{ "key", "phase" }`; a layer has `material`, `eps_r` or both |
+| `layers[].thickness` | finite, above 0; the format lets the bottom layer omit it |
+| `layers[].eps_r` | `[re, im]`; `re > 0` and `im = 0`; wins over `material` |
+
+A repeated key and a `null` value are refused. With `lattice_constant`, every
+thickness (and `lateral_extent`, if given) is a whole number of cells: the
+ratio is taken in coordinate units and accepted when `n >= 1` and
+`abs(r - n) <= 1e-6 n` (section 13.1). With both keys each layer's lattice is
+built from the integer counts, so the run's thickness is `nz a0` and its area
+`nx ny a0^2`, with `a0 = lattice_constant * length_unit_m`. A file run is bit
+for bit the inline run with exactly those binary64 values.
+
+The five choices the format leaves to this reader
+(`docs/design/shared-blocks.md`, section 13.5):
+
+1. **No `lattice_constant` or `lateral_extent`.** `[stack]` runs, with each
+   thickness `thickness * length_unit_m`; `[stack_mc]` is refused. No cell
+   size or area is taken from the run.
+2. **An open bottom layer** is refused, naming the layer.
+3. **Electrodes.** The file's **top** layer is at the electrode at `voltage`
+   and its bottom layer at the grounded one, so `layers[0]` of the run is the
+   file's last layer. `entry_face` does not change this. `sheet_charge` and
+   the indices `{section}.layers[i]` count from the `voltage` electrode; with
+   `geometry = "coaxial_cylindrical"` the top layer is the inner shell. To
+   put the bias on the bottom electrode, use a negative `voltage` where the
+   section accepts one.
+4. **Materials.** `frenkel::materials` records no phase, so only the phase
+   `unspecified` is mapped, for the keys `HfO2`, `Al2O3`, `SiN`, `SiO2` and
+   `SiCOH`. The set must hold exactly one permittivity, which today only
+   `HfO2` does; the others, and every other `(key, phase)`, need an inline
+   `eps_r`.
+5. **Run settings.** `[rate_law]` is the law of every layer, and
+   `[stack_mc.layer_settings.<name>]` gives one layer its own `rate_law`,
+   `barrier_offset`, `mass_ratio` and `grading`, checked as the same keys of
+   an inline layer. A name the file does not have is refused.
+   `grading.eps_r`, as for an inline layer, replaces the layer's permittivity
+   in the conduction solve.
+
+A run reads each structure path once, matching paths as written in the input.
+When both sections give the same path, they use the same file contents.
+
+`summary.json` gains `structure_files`, one entry per loading section:
+`section`, `path`, `sha256`, `entry_face` and `layers` (`name`, `thickness`,
+`cells`, `eps_r`, `permittivity`). `permittivity.source` is `inline` or
+`library`, the latter with `set`, `reference`, `kind` and `conditions`; the
+parameter `{section}.layers[i].eps_r` then has `source = "citation"`. A sweep
+captures the file in its manifest and hashes it into the run id, as for
+`radiation.damage_export`.
+
+Rejected: taking a missing cell size from the run (two sources for one
+lattice); a key choosing the electrode end (no input needs it beside the sign
+of `voltage`); mapping a phase onto a set that records none.
 
 ### `[circuit]` (M5, #350)
 
@@ -1276,11 +1352,13 @@ DIR/manifest.json -o NEW_DIR [--threads N]` replays a finished sweep.
 
 - **Sweep file.** `schema_version = 1`, `base = "input.toml"` (relative to the
   sweep file) and axes as `[[axis]] key = "stress.voltage"; values = [...]`.
-  `key` is a dotted path into the base input; the value replaces the one
-  there, or creates it if absent. A path that crosses a non-table is refused,
-  naming the key. The grid is the Cartesian product in declared axis order,
-  last axis fastest; a seed is just an axis (`percolation.seed`). With no
-  axis the grid is the base alone. Rejected: zip or derived axes and a second
+  `key` is a TOML dotted path into the base input, including quoted components
+  such as `key = 'stack_mc.layer_settings."high.k".rate_law.lambda_ref'`.
+  The value replaces the one there, or creates it if absent. A path that
+  crosses a non-table is refused, naming the key. The grid is the Cartesian
+  product in declared axis order, last axis fastest; a seed is just an axis
+  (`percolation.seed`). With no axis the grid is the base alone. Rejected:
+  zip or derived axes and a second
   input format (new optional keys can add them later).
 - **Run id.** The first 12 hex digits of the SHA-256 of the resolved input
   text (the base with the axis values applied, written by `toml`, whose key

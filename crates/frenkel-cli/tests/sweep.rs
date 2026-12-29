@@ -106,6 +106,35 @@ fn bad_axes_are_refused_naming_the_key() {
 }
 
 #[test]
+fn axis_paths_reject_malformed_and_duplicate_quoted_components() {
+    let d = tmp("quoted-axis");
+    fs::write(d.join("base.toml"), BASE).unwrap();
+    for key in [
+        "percolation..seed",
+        "percolation.\"\"",
+        "percolation.\"seed",
+    ] {
+        let spec = format!(
+            "schema_version = 1\nbase = 'base.toml'\n[[axis]]\nkey = '{key}'\nvalues = [1]"
+        );
+        let error = sweep::plan_from_text(&spec, &d).unwrap_err().to_string();
+        assert!(error.contains(key), "{error}");
+    }
+    let spec = r#"
+        schema_version = 1
+        base = "base.toml"
+        [[axis]]
+        key = "percolation.seed"
+        values = [1, 2]
+        [[axis]]
+        key = 'percolation."seed"'
+        values = [3, 4]
+    "#;
+    let error = sweep::plan_from_text(spec, &d).unwrap_err().to_string();
+    assert!(error.contains("declared twice"), "{error}");
+}
+
+#[test]
 fn axis_on_an_absent_key_creates_it() {
     let d = setup(
         "absent",

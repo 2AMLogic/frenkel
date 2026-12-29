@@ -2,6 +2,7 @@
 //!
 //! This crate is the library half of the workspace. Physics lands here from
 //! milestone M1 onward; see `docs/roadmap.md`.
+//! Enable the `structure` Cargo feature to read shared dielectric structure files.
 
 #![forbid(unsafe_code)]
 
@@ -47,6 +48,8 @@ pub mod stack;
 pub mod stack_validation;
 pub mod stats;
 pub mod stress;
+#[cfg(feature = "structure")]
+pub mod structure;
 pub mod testing;
 pub mod thermal;
 pub mod trend_validation;

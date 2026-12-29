@@ -12,6 +12,20 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- A reader of the shared dielectric structure file, `format_version` 1 (#878,
+  M8, M6). With the `structure` Cargo feature, `frenkel::structure::read` returns
+  the layers from the applied-voltage electrode (the file's top) to ground,
+  with their lattices and permittivity provenance. On the command line `[stack]` and
+  `[stack_mc]` take `structure = "file.json"` in place of `layers`, with
+  `[stack_mc.layer_settings.<name>]` for the run settings; `summary.json`
+  gains `structure_files`, and sweeps hash and capture the file and support
+  quoted axis paths for layer names containing periods.
+  `StackSection` and `StackMcSection` gain the public field `structure`
+  (the latter also `layer_settings`). Their `layers` fields
+  are now optional to distinguish an omitted key from an empty array.
+  `Summary` and the sweep `Manifest` gain `structure_files`.
+  `LatticeError::Unrepresentable` reports a derived area or thickness
+  outside the finite positive range.
 - An opt-in coupled spot law for the stack I–V (#857,
   [`docs/design/m5-coupled-spot.md`](docs/design/m5-coupled-spot.md)).
   `SpotModel::coupled` keeps the contact's barrier and sets its mode count
