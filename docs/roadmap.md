@@ -182,7 +182,7 @@ tracker wins.
 
 ## Status at a glance
 
-Audited against main on 2026-11-08, after the first M6–M11 slices; the M6, M7 and M10 rows were corrected on 2026-11-14 (Python sweep binding landed, #196 run and reported, #317 ruled, clause (d) named), and the M10 row again on 2026-12-05 (clause (d) holds, #551; #317 closed by the operator's ruling), and the M1 row on 2026-12-15 (the Suñé 2001 comparison is run, #768), and the M3 row on 2026-12-24 (the `geode-fem` pin of #816 carries factorization reuse, so trapped-charge feedback no longer waits on the solver), and the M5 row on 2026-12-28 (the Linder 2001 comparison shows four overpredictions, #851). "Partly" means the code is in place
+Audited against main on 2026-11-08, after the first M6–M11 slices; the M6, M7 and M10 rows were corrected on 2026-11-14 (Python sweep binding landed, #196 run and reported, #317 ruled, clause (d) named), and the M10 row again on 2026-12-05 (clause (d) holds, #551; #317 closed by the operator's ruling), and the M1 row on 2026-12-15 (the Suñé 2001 comparison is run, #768), and the M3 row on 2026-12-24 (the `geode-fem` pin of #816 carries factorization reuse, so trapped-charge feedback no longer waits on the solver), and the M5 row on 2026-12-28 (the Linder 2001 comparison shows four overpredictions, #851; the coupled spot law of #857, same day, raises those medians). "Partly" means the code is in place
 and a named clause of the done-when is still open; the status line under
 each milestone says which.
 
@@ -193,7 +193,7 @@ each milestone says which.
 | M2 Kinetics and TDDB | partly | 1/E law has a sourced field coefficient for `Q_BD` only (Chen 1986, [read]) and no `t_BD` `G`: Chen, Holland and Hu 1985 ([read], #702) gives one slope, for a 7.9 nm oxide, with no prefactor, Fowler–Nordheim `B` or temperature term; `λ_ref` is assumed for every law (calibration is M11); the √E and impact-damage laws are in, reproduce their papers (#372, [read]) and are in the [comparison report](reports/m2-model-comparison.md#4-inter-conductor-comparison-laws-sources-and-anchor) (#769), where the impact-damage row rests on the figure-fit constants of a simulation illustration and the 0.5 MV/cm use point is an extrapolation for both |
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (out of scope, #285; its solver side, factorization reuse, is in the `geode-fem` pin since #816) |
 | M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
-| M5 Electro-thermal damage | partly | Trends hold in direction; the magnitude is compared for one device and one stress condition (Linder 2001, `1.7 nm` NFET at `3.4 V`, readout `1.2 V`) and misses at four limits. The ohmic median exceeds P90 by `26x` to `408x` with no spread. At `30 mA` the median satisfies the sole constraint, `> 1 mA` ([`validation/m5-linder2001.md`](validation/m5-linder2001.md), #851); Linder 2000 and Lombardo 2005 ([read], #702) give no resistance against the current limit; no source for other thicknesses, polarities or pulse widths |
+| M5 Electro-thermal damage | partly | Trends hold in direction; the magnitude is compared for one device and one stress condition (Linder 2001, `1.7 nm` NFET at `3.4 V`, readout `1.2 V`) and misses at four limits. The ohmic median exceeds P90 by `26x` to `408x` with no spread; the opt-in coupled spot law (#857) raises it further. At `30 mA` the median satisfies the sole constraint, `> 1 mA` ([`validation/m5-linder2001.md`](validation/m5-linder2001.md), #851, #857); Linder 2000 and Lombardo 2005 ([read], #702) give no resistance against the current limit; no source for other thicknesses, polarities or pulse widths |
 | M6 Interfaces and release | partly | CLI v1 in (#211, #216), with the M8/M9 sections (#241); sweep driver with manifests, resume and replay (#364); Python bindings in (#281, sweep #370; `frenkel.validate` in #552; wheels not yet); the validation report carries the M8–M11 rows; the user guide is in ([`usage.md`](usage.md), #554); release workflow in (#318) |
 | M7 DBM growth | partly | Fractal dimension **discriminated and the criterion fails**: `D_inf = 1.740 ± 0.008` at 1300 runs excludes 1.712 and supports 1.752 (#196, report section 3.3); both lie within the `1.75 ± 0.02` that Niemeyer, Pietronero and Wiesmann 1984 simulate at `η = 1` ([read], #702); the equal-size excess is unexplained; continued stress of a broken spot across stress segments is one state with no reset at the boundary ([`design/m7-continued-stress.md`](design/m7-continued-stress.md), #345) |
 | M8 Stacks and materials | **done** | Clauses (a) (#212), (b) (#283) and (c) (#240, qualitative) hold |
@@ -440,8 +440,14 @@ has no spread (`P10 = P90`). The assumed ohmic engagement conductance gives a
 zero-growth read current of `0.48` of the limit, above all four P90
 values. No single sensitivity variant brings a median into a measured range.
 Scope: one device, one stress voltage, one read bias; other thicknesses, polarities and pulse widths
-have no source. Still open: a spot law that couples a non-linear contact to
-the grown conductance (a design decision, not a fit), a source of spread,
+have no source. The spot law that couples a non-linear contact to the grown
+conductance is an opt-in since #857 ([`design/m5-coupled-spot.md`](design/m5-coupled-spot.md):
+below the cut-off the contact's mode count follows the grown conductance, so
+its zero-bias conductance is `G_BD`); rerun with it, with the example's
+`0.1 eV` barrier, the median is `1.4x` to `3.5x` higher, because an ideal
+clamp leaves the spot nearly ohmic where it stops and the contact is
+supra-ohmic at the read (section 6b of the same report). Still open: a
+sourced barrier for the spot, a source of spread,
 growth rate against compliance current (no test), and most inputs are
 `assumed`. Linder 2000
 ([read], #702) adds only a leakage-against-limit trend for one `17 Å` oxide

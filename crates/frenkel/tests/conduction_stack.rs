@@ -10,15 +10,17 @@
 
 mod common;
 
-use common::{lattice, layer, p, profile, rel};
+use common::{lattice, layer, p, profile, rel, rel_to};
+use frenkel::compliance::{read_out, StackCircuit};
 use frenkel::conduction::fowler_nordheim::{FN_FORMULA, FN_RADIAL_FORMULA};
 use frenkel::conduction::qpc::{
     BranchThreshold, QpcError, QuantumPointContact, SpotBranch, CONDUCTANCE_QUANTUM,
+    ZERO_BIAS_ALPHA_PER_EV, ZERO_BIAS_REL_TOL, ZERO_BIAS_U,
 };
 use frenkel::conduction::semiconductor::{Doping, SemiconductorElectrode, DENSITY_UNIT};
 use frenkel::conduction::stack::{
     cell_column_defect, Drive, EnergyLoss, IvPoint, SemiconductorSide, SeriesCircuit, Spot,
-    SpotModel, StackError, StackIv, StackState,
+    SpotLaw, SpotModel, StackError, StackIv, StackState, RESIDUAL_TOLERANCE,
 };
 use frenkel::conduction::{
     ColumnDefect, Conduction, ConductionError, ConductionLayer, DirectTunnelling, DtQuadrature,
@@ -131,6 +133,42 @@ fn qpc() -> QuantumPointContact {
 
 fn spot_model(g_c: f64) -> SpotModel {
     SpotModel::new(qpc(), BranchThreshold::new(p(g_c, "1")).unwrap())
+}
+
+/// The same model with the opt-in coupled contact (#857).
+fn coupled_model(g_c: f64) -> SpotModel {
+    SpotModel::coupled(qpc(), BranchThreshold::new(p(g_c, "1")).unwrap())
+}
+
+/// A barrier with x = -740 and u = 740 at 1 V.
+fn steep_coupled_model() -> SpotModel {
+    let contact =
+        QuantumPointContact::new(p(1.0, "1"), p(0.5 * Q, "J"), p(1480.0 / Q, "1/J")).unwrap();
+    SpotModel::coupled(contact, BranchThreshold::new(p(1.0, "1")).unwrap())
+}
+
+fn coupled_stack(
+    layers: Vec<ConductionLayer>,
+    lat: Lattice,
+    mechanisms: Vec<Box<dyn Conduction>>,
+    r: f64,
+    g: f64,
+) -> StackIv {
+    StackIv::new(layers, lat, mechanisms, T, circuit(r, g))
+        .unwrap()
+        .with_spot_model(coupled_model(1.0))
+}
+
+/// The bias at which `u = alpha q V / 2` is `u` for the test contact.
+fn volts_for_u(u: f64) -> f64 {
+    2.0 * u / ZERO_BIAS_ALPHA_PER_EV
+}
+
+fn spot_state<'a>(path: &'a [u32], g: f64) -> StackState<'a> {
+    StackState {
+        defects: &[],
+        spot: Some(Spot { path, g_spot: g }),
+    }
 }
 
 fn circuit(r: f64, g: f64) -> SeriesCircuit {
@@ -619,6 +657,358 @@ fn spot_branch_follows_the_selector() {
             assert_eq!(pt.i_total, pt.i_spot);
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// The coupled spot law (#857, `docs/design/m5-coupled-spot.md`)
+// ---------------------------------------------------------------------------
+
+/// The opt-in is explicit and changes one thing: below the cut-off the spot
+/// is the coupled contact at `g_spot`. The fixed law, the ohmic branch and
+/// the selection give the bits they gave before.
+#[test]
+fn the_coupled_law_changes_only_the_qpc_branch() {
+    let lat = lattice(2, 2);
+    let path = column_path(&lat, 1, 1);
+    let layers = single(2);
+    let fixed = stack(layers, lat, Vec::new(), 0.0, 0.0);
+    let coupled = coupled_stack(single(2), lat, Vec::new(), 0.0, 0.0);
+    assert_eq!(fixed.spot_model().unwrap().law(), SpotLaw::Fixed);
+    assert_eq!(coupled.spot_model().unwrap().law(), SpotLaw::Coupled);
+    let model = coupled.spot_model().unwrap();
+    assert_eq!(
+        (model.qpc(), model.threshold()),
+        (qpc(), spot_model(1.0).threshold())
+    );
+    let legacy = SpotModel::new(qpc(), model.threshold());
+    assert_eq!(
+        (legacy.law(), legacy.qpc(), legacy.threshold()),
+        (SpotLaw::Fixed, qpc(), model.threshold())
+    );
+
+    let cut = BranchThreshold::new(p(1.0, "1")).unwrap().conductance();
+    let below = f64::from_bits(cut.to_bits() - 1);
+    // The ohmic branch: the same bits under both laws.
+    for g in [cut, below + 1.0, 3.0 * cut] {
+        assert_eq!(
+            fixed.spot_model().unwrap().threshold().select(g),
+            Ok(SpotBranch::Ohmic)
+        );
+        for v in [0.4, -1.1, 2.0] {
+            let a = volt(&fixed, &spot_state(&path, g), v);
+            let b = volt(&coupled, &spot_state(&path, g), v);
+            assert_eq!(a.branch, Some(SpotBranch::Ohmic));
+            assert_eq!(b.branch, Some(SpotBranch::Ohmic));
+            assert_eq!(a.i_spot.to_bits(), b.i_spot.to_bits(), "g={g} v={v}");
+            assert!(rel(a.i_spot, g * v) <= 1e-12);
+        }
+    }
+    // The fixed law on the QPC branch: the contact's own current, as before.
+    for g in [below, 0.1 * cut, 0.0] {
+        for v in [0.4, -1.1, 2.0] {
+            let a = volt(&fixed, &spot_state(&path, g), v);
+            assert_eq!(a.branch, Some(SpotBranch::Qpc));
+            assert_eq!(a.i_spot, qpc().current(v).unwrap());
+        }
+    }
+    // The coupled law on the QPC branch: the coupled contact at `g_spot`.
+    for g in [below, 0.1 * cut, 1e-4 * cut] {
+        for v in [0.4, -1.1, 2.0] {
+            let b = volt(&coupled, &spot_state(&path, g), v);
+            assert_eq!(b.branch, Some(SpotBranch::Qpc));
+            assert_eq!(b.i_spot, qpc().coupled_current(g, v).unwrap());
+            assert!(
+                rel(b.i_spot, g * v) > 1e-3,
+                "not the ohmic current at finite bias"
+            );
+        }
+    }
+}
+
+/// Through the stack solve, on both drive modes and with a series element:
+/// below the cut-off the slope of the spot current at zero bias is `g_spot`
+/// within [`ZERO_BIAS_REL_TOL`], the current is zero at zero bias and odd,
+/// and the total current increases strictly through both signs of bias at a
+/// fixed conductance, with the background columns around the spot.
+#[test]
+fn the_coupled_spot_has_its_grown_conductance_through_the_stack_solve() {
+    let b = breakdown(5);
+    let cut = CONDUCTANCE_QUANTUM.value(); // g_c = 1 of `coupled_stack`
+    let conductances = [
+        1e-3 * cut,
+        0.1 * cut,
+        0.5 * cut,
+        f64::from_bits(cut.to_bits() - 1),
+    ];
+    for (r, g_p) in [(0.0, 0.0), (2.0e4, 1e-12)] {
+        let s = coupled_stack(single(3), b.lat, all_single(), r, g_p);
+        let path = &b.path;
+        for g in conductances {
+            let zero = volt(&s, &spot_state(path, g), 0.0);
+            assert_eq!((zero.i_spot, zero.branch), (0.0, Some(SpotBranch::Qpc)));
+            // The slope at zero bias through the voltage drive. With a series
+            // element the spot sees `v_c < v`, so the slope is read against
+            // `v_c`, which is the coupled contact's own.
+            let v = volts_for_u(ZERO_BIAS_U);
+            let near_zero = volt(&s, &spot_state(path, g), v);
+            let slope = near_zero.i_spot / near_zero.v_c;
+            assert!(
+                (slope / g - 1.0).abs() < ZERO_BIAS_REL_TOL,
+                "g={g}: {slope}"
+            );
+            assert_eq!(
+                near_zero.i_spot.to_bits(),
+                qpc().coupled_current(g, near_zero.v_c).unwrap().to_bits()
+            );
+            if r == 0.0 {
+                assert_eq!(near_zero.v_c, v);
+            } else {
+                assert!(near_zero.v_c < v && near_zero.v_c > 0.0);
+            }
+            // ... and through the current drive: the spot carries the target,
+            // and the voltage it sits at is the coupled contact's.
+            let i_target = 0.5 * qpc().coupled_current(g, 1.0).unwrap();
+            let pt = s
+                .solve(
+                    &spot_state(path, g),
+                    Drive::Current {
+                        i_target,
+                        v_max: 3.0,
+                    },
+                )
+                .unwrap();
+            assert!(
+                rel(pt.i_total, i_target) <= 1e-9,
+                "g={g}: {} vs {i_target}",
+                pt.i_total
+            );
+            // The spot's share of the target is the coupled law at its `v_c`.
+            let expected = qpc().coupled_current(g, pt.v_c).unwrap();
+            assert!(rel(expected, pt.i_spot) <= 1e-12);
+            assert!(pt.i_spot <= i_target && pt.i_spot > 0.0);
+            let tiny = i_target / g;
+            assert!(
+                pt.v_c > 0.0 && pt.v_c <= tiny,
+                "g={g}: {} vs {tiny}",
+                pt.v_c
+            );
+            // Strictly increasing and odd across both signs.
+            let mut last = f64::NEG_INFINITY;
+            for k in -40..=40 {
+                let v = f64::from(k) * 0.1;
+                let p = volt(&s, &spot_state(path, g), v);
+                assert!(p.i_total > last, "g={g} v={v}: {} then {last}", p.i_total);
+                assert!(p.i_spot * v > 0.0 || v == 0.0);
+                last = p.i_total;
+            }
+            for k in 1..=40 {
+                let v = f64::from(k) * 0.1;
+                let (up, down) = (
+                    volt(&s, &spot_state(path, g), v),
+                    volt(&s, &spot_state(path, g), -v),
+                );
+                // The spot's own law is exactly odd at its `v_c`.
+                assert_eq!(
+                    up.i_spot.to_bits(),
+                    qpc().coupled_current(g, up.v_c).unwrap().to_bits()
+                );
+                assert_eq!(
+                    down.i_spot.to_bits(),
+                    qpc().coupled_current(g, down.v_c).unwrap().to_bits()
+                );
+                assert_eq!(
+                    down.i_spot.to_bits(),
+                    (-up.i_spot).to_bits(),
+                    "g={g} v={v} r={r}"
+                );
+                assert_eq!(down.v_c.to_bits(), (-up.v_c).to_bits(), "g={g} v={v} r={r}");
+                if r > 0.0 {
+                    assert!(up.v_c < v && up.v_c > 0.0);
+                }
+            }
+        }
+    }
+}
+
+/// The boundaries of the design note: at `g_spot = 0` the coupled spot
+/// carries no current and a current target is unreachable; the current
+/// scales exactly with `g_spot` (doubling it doubles the current); at the
+/// cut-off the zero-bias conductance is continuous while the finite-bias
+/// current steps by the shape factor, which exceeds one for the test
+/// contact (barrier above `E_F`).
+#[test]
+fn the_coupled_spot_at_its_boundaries_and_the_cut_off() {
+    let lat = lattice(2, 2);
+    let path = column_path(&lat, 1, 1);
+    let s = coupled_stack(single(2), lat, Vec::new(), 0.0, 0.0);
+    let cut = CONDUCTANCE_QUANTUM.value();
+    let below = f64::from_bits(cut.to_bits() - 1);
+    let v = 0.7;
+    // Zero conductance: no current, and nothing to carry a target.
+    let zero = volt(&s, &spot_state(&path, 0.0), v);
+    assert_eq!(
+        (zero.i_spot, zero.i_total, zero.branch),
+        (0.0, 0.0, Some(SpotBranch::Qpc))
+    );
+    assert!(matches!(
+        s.solve(
+            &spot_state(&path, 0.0),
+            Drive::Current {
+                i_target: 1e-12,
+                v_max: 3.0
+            }
+        ),
+        Err(StackError::TargetUnreachable { .. })
+    ));
+    // Exactly proportional to the grown conductance.
+    let g = 0.3 * cut;
+    let i = volt(&s, &spot_state(&path, g), v).i_spot;
+    assert_eq!(2.0 * i, volt(&s, &spot_state(&path, 2.0 * g), v).i_spot);
+    assert_eq!(i / 8.0, volt(&s, &spot_state(&path, g / 8.0), v).i_spot);
+    // At the cut-off: continuous at zero bias, a step at finite bias.
+    let tiny = volts_for_u(1e-6);
+    let slope = |g| volt(&s, &spot_state(&path, g), tiny).i_spot / tiny;
+    assert!(rel(slope(below), slope(cut)) < 1e-9);
+    let (q, o) = (
+        volt(&s, &spot_state(&path, below), v).i_spot,
+        volt(&s, &spot_state(&path, cut), v).i_spot,
+    );
+    assert!(
+        q > o,
+        "the step up to ohmic at the cut-off is a step down: {q} vs {o}"
+    );
+    let shape = qpc().coupled_current(below, v).unwrap() / (below * v);
+    assert!(rel(q / o, shape) < 1e-12 && shape > 1.0);
+    // Under a clamp the step shows as a jump of the spot voltage.
+    let i_target = 0.5 * o;
+    let v_below = s
+        .solve(
+            &spot_state(&path, below),
+            Drive::Current {
+                i_target,
+                v_max: 3.0,
+            },
+        )
+        .unwrap()
+        .v_c;
+    let v_cut = s
+        .solve(
+            &spot_state(&path, cut),
+            Drive::Current {
+                i_target,
+                v_max: 3.0,
+            },
+        )
+        .unwrap()
+        .v_c;
+    assert!(v_below < v_cut, "{v_below} vs {v_cut}");
+    // An invalid conductance is an error, never a branch.
+    assert_eq!(
+        s.at_stack_voltage(&spot_state(&path, -1.0), v).unwrap_err(),
+        StackError::Qpc(QpcError::InvalidSpotConductance(-1.0))
+    );
+    assert!(qpc().coupled_modes(g).unwrap() * CONDUCTANCE_QUANTUM.value() > g);
+}
+
+#[test]
+fn a_subnormal_cut_off_still_carries_ohmic_current() {
+    let lat = lattice(2, 2);
+    let path = column_path(&lat, 1, 1);
+    let model = coupled_model(1e-305);
+    let cut = model.threshold().conductance();
+    assert!(cut.is_subnormal() && (1.0 / cut).is_infinite());
+    let below = f64::from_bits(cut.to_bits() - 1);
+    let s = stack(single(2), lat, Vec::new(), 0.0, 0.0).with_spot_model(model);
+    for v in [1.0, -1.0] {
+        let qpc = s.at_stack_voltage(&spot_state(&path, below), v).unwrap();
+        assert_eq!(qpc.branch, Some(SpotBranch::Qpc));
+        assert!(qpc.i_spot.abs() > cut);
+        let ohmic = s.at_stack_voltage(&spot_state(&path, cut), v).unwrap();
+        assert_eq!(ohmic.branch, Some(SpotBranch::Ohmic));
+        assert_eq!(ohmic.i_spot, cut * v);
+        assert_eq!(ohmic.i_total, ohmic.i_spot);
+    }
+}
+
+/// A crossing of the cut-off under a current drive needs voltage headroom:
+/// at the cut-off the spot is ohmic and carries at most `G_BD v_max`, while
+/// just below it the supra-ohmic coupled contact carries more.
+#[test]
+fn crossing_the_cut_off_needs_voltage_headroom() {
+    let lat = lattice(2, 2);
+    let path = column_path(&lat, 1, 1);
+    let s = coupled_stack(single(2), lat, Vec::new(), 0.0, 0.0);
+    let cut = CONDUCTANCE_QUANTUM.value();
+    let below = f64::from_bits(cut.to_bits() - 1);
+    let drive = Drive::Current {
+        i_target: 2.0 * cut,
+        v_max: 1.0,
+    };
+    let v = s.solve(&spot_state(&path, below), drive).unwrap().v_c;
+    assert!((v - 0.675974).abs() < 1e-6, "{v}");
+    assert!(matches!(
+        s.solve(&spot_state(&path, cut), drive),
+        Err(StackError::TargetUnreachable { .. })
+    ));
+}
+
+/// A clamp that the coupled contact reaches is not refused because a factor
+/// of its current underflows: at `x = -740`, `alpha = 1480/eV`, the smallest
+/// subnormal conductance carries `5.5 uA` at `1 V`.
+#[test]
+fn a_reachable_clamp_is_not_lost_to_underflow() {
+    let lat = lattice(2, 2);
+    let path = column_path(&lat, 1, 1);
+    let s = stack(single(2), lat, Vec::new(), 0.0, 0.0).with_spot_model(steep_coupled_model());
+    let solution = s
+        .solve(
+            &spot_state(&path, f64::from_bits(1)),
+            Drive::Current {
+                i_target: 1e-6,
+                v_max: 1.0,
+            },
+        )
+        .unwrap();
+    assert!(solution.v_c > 0.9 && solution.v_c < 1.0, "{}", solution.v_c);
+}
+
+/// The coupled spot with defective columns, which the stack evaluates in
+/// parallel: bit-identical on 1, 2 and 8 threads, on both drive modes.
+#[test]
+fn coupled_outputs_are_bit_identical_across_threads() {
+    let b = breakdown(5);
+    let s = coupled_stack(single(3), b.lat, all_single(), 2.0e4, 1e-12);
+    let cut = CONDUCTANCE_QUANTUM.value();
+    let g = 0.2 * cut;
+    let i_target = 0.5 * qpc().coupled_current(g, 1.0).unwrap();
+    let out = assert_f64_bits_identical_across_threads(|| {
+        let pre = none(&b.order);
+        let post = StackState {
+            defects: &b.order,
+            spot: Some(Spot {
+                path: &b.path,
+                g_spot: g,
+            }),
+        };
+        [
+            volt(&s, &pre, 1.5).i_total,
+            volt(&s, &post, 1.5).i_total,
+            volt(&s, &post, 1.5).i_spot,
+            volt(&s, &post, -1.5).i_total,
+            s.solve(
+                &post,
+                Drive::Current {
+                    i_target,
+                    v_max: 3.0,
+                },
+            )
+            .unwrap()
+            .v_c,
+            s.read_resistance(&post, 0.5).unwrap(),
+        ]
+        .to_vec()
+    });
+    assert!(out[2] > 0.0 && out[4] > 0.0);
 }
 
 #[test]
@@ -2434,4 +2824,166 @@ fn coaxial_outputs_are_bit_identical_across_threads() {
     });
     assert_eq!(out.len(), 17);
     assert!(out.iter().all(|x| x.is_finite() && *x != 0.0), "{out:?}");
+}
+
+/// A voltage ceiling at which the coupled current overflows does not hide an
+/// operating point below it: the clamp is solved as with a low ceiling. The
+/// current at the ceiling itself is still an error.
+#[test]
+fn an_overflowing_ceiling_does_not_lose_a_reachable_clamp() {
+    let lat = lattice(2, 2);
+    let path = column_path(&lat, 1, 1);
+    let spot = steep_coupled_model();
+    let s = stack(single(2), lat, Vec::new(), 0.0, 0.0).with_spot_model(spot);
+    let g = 1e-6;
+    for sign in [1.0, -1.0] {
+        let point = |v_max| {
+            let drive = Drive::Current {
+                i_target: sign * 1e-6,
+                v_max,
+            };
+            StackCircuit::new(&s, &[], &path, drive).point(g).unwrap()
+        };
+        let (low, high) = (point(0.1), point(1.0));
+        assert!((low.v_c - sign * 9.864_591_65e-3).abs() < 1e-10, "{low:?}");
+        assert!(rel(high.v_c, low.v_c) < 1e-9, "{high:?} vs {low:?}");
+        assert!(rel(high.i_total, sign * 1e-6) < 1e-9, "{high:?}");
+    }
+    assert_eq!(
+        s.at_stack_voltage(&spot_state(&path, g), 1.0).unwrap_err(),
+        StackError::Qpc(QpcError::NonFiniteResult)
+    );
+    // The same bracket behind a series resistance under a voltage drive.
+    let series = stack(single(2), lat, Vec::new(), 1e6, 0.0).with_spot_model(spot);
+    let solution = series
+        .solve(&spot_state(&path, g), Drive::Voltage(1.0))
+        .unwrap();
+    assert!(rel(solution.v_c + 1e6 * solution.i_total, 1.0) < 1e-9);
+}
+
+/// A small positive residual in |I_tot| can overflow the series drop even
+/// though the drop at the imposed current fits in f64.
+#[test]
+fn clamp_voltage_uses_the_imposed_current_at_the_limit_of_f64() {
+    let lat = lattice(2, 2);
+    let path = column_path(&lat, 1, 1);
+    let state = spot_state(&path, 1e-6);
+    let r_s = 8.988_465_674_311_57e307;
+    let s = stack(single(2), lat, Vec::new(), r_s, 0.0).with_spot_model(steep_coupled_model());
+    let overflow =
+        stack(single(2), lat, Vec::new(), 1e308, 0.0).with_spot_model(steep_coupled_model());
+    for i_target in [2.0, -2.0] {
+        let drive = Drive::Current {
+            i_target,
+            v_max: 1.0,
+        };
+        let point = s.solve(&state, drive).unwrap();
+        assert!(rel(point.i_total, i_target) < 1e-9);
+        assert_eq!(point.i_total, point.i_spot);
+        assert_eq!(point.v_terminal, point.v_c + r_s * i_target);
+        assert!(point.v_terminal.is_finite());
+        assert_eq!(
+            overflow.solve(&state, drive),
+            Err(StackError::InvalidVoltage(f64::INFINITY.copysign(i_target)))
+        );
+    }
+}
+
+#[test]
+fn clamp_at_the_current_overflow_boundary_is_reachable_with_a_wider_ceiling() {
+    let lat = lattice(2, 2);
+    let path = column_path(&lat, 1, 1);
+    let state = spot_state(&path, 1.607_811_778_388_101e-10);
+    let stack = stack(single(2), lat, Vec::new(), 0.0, 0.0).with_spot_model(steep_coupled_model());
+    for v_c in [-1.0, 1.0] {
+        let target = stack.at_stack_voltage(&state, v_c).unwrap().i_total;
+        assert!(target.abs() > 0.99 * f64::MAX);
+        for v_max in [1.0, 1.4, 2.0, 3.4] {
+            let p = stack
+                .solve(
+                    &state,
+                    Drive::Current {
+                        i_target: target,
+                        v_max,
+                    },
+                )
+                .unwrap();
+            assert!(rel_to(p.v_c, v_c) <= RESIDUAL_TOLERANCE);
+            assert!(rel_to(p.i_total, target) <= RESIDUAL_TOLERANCE);
+            assert_eq!(p, stack.at_stack_voltage(&state, p.v_c).unwrap());
+        }
+    }
+}
+
+#[test]
+fn read_out_at_the_terminal_voltage_overflow_boundary_recovers_a_finite_point() {
+    let lat = lattice(2, 2);
+    let path = column_path(&lat, 1, 1);
+    let g = 1e-6;
+    let state = spot_state(&path, g);
+    let stack = coupled_stack(single(2), lat, Vec::new(), 1.0, 0.0);
+    for sign in [-1.0, 1.0] {
+        let expected = stack
+            .at_stack_voltage(&state, sign * 1.797_685_594_419_665_7e308)
+            .unwrap();
+        assert_eq!(expected.v_terminal, sign * f64::MAX);
+        let points = read_out(&stack, &[], &path, g, &[expected.v_terminal]).unwrap();
+        let p = points[0];
+        assert_eq!(p.v_terminal, expected.v_terminal);
+        assert!(rel_to(p.i_total, expected.i_total) <= RESIDUAL_TOLERANCE);
+        let terminal = p.v_c + p.i_total; // R_s = 1 ohm
+        assert!(rel_to(terminal, expected.v_terminal) <= RESIDUAL_TOLERANCE);
+    }
+}
+
+#[test]
+fn a_voltage_drive_that_requires_an_overflowing_current_still_fails() {
+    let lat = lattice(2, 2);
+    // At the largest finite current the terminal voltage is only about MAX / 2.
+    let stack = stack(single(2), lat, Vec::new(), f64::MIN_POSITIVE, 2.0);
+    for v in [-f64::MAX, f64::MAX] {
+        assert_eq!(
+            stack.solve(&none(&[]), Drive::Voltage(v)),
+            Err(StackError::NonFiniteCurrent)
+        );
+    }
+}
+
+#[test]
+fn direct_stack_bias_distinguishes_current_from_an_overflowing_series_drop() {
+    let lat = lattice(2, 2);
+    let path = column_path(&lat, 1, 1);
+    let state = spot_state(&path, 1e-12);
+    let stack =
+        stack(single(2), lat, Vec::new(), 355.0, 0.0).with_spot_model(steep_coupled_model());
+    for v_c in [-1.0, 1.0] {
+        let p = stack.at_stack_voltage(&state, v_c).unwrap();
+        assert_eq!(p.v_terminal, f64::INFINITY.copysign(v_c));
+        assert!(p.i_total.is_finite());
+        assert_eq!(
+            stack.read_resistance(&state, v_c).unwrap(),
+            (v_c / p.i_total).abs()
+        );
+    }
+}
+
+#[test]
+fn clamp_at_the_terminal_voltage_limit_respects_the_imposed_series_drop() {
+    let stack = stack(single(2), lattice(2, 2), Vec::new(), 1.0, 1.0);
+    let state = none(&[]);
+    // With a 1 S shunt and 1 ohm in series, V_terminal = 2 * I_target.
+    let largest = f64::MAX / 2.0;
+    for sign in [-1.0, 1.0] {
+        let drive = |i| Drive::Current {
+            i_target: sign * i,
+            v_max: 0.65 * f64::MAX,
+        };
+        let p = stack.solve(&state, drive(largest)).unwrap();
+        assert!(rel_to(p.i_total, sign * largest) <= RESIDUAL_TOLERANCE);
+        assert!(rel_to(p.v_terminal, sign * f64::MAX) <= RESIDUAL_TOLERANCE);
+        assert_eq!(
+            stack.solve(&state, drive(largest.next_up())),
+            Err(StackError::InvalidVoltage(sign * f64::INFINITY))
+        );
+    }
 }
