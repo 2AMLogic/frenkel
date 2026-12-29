@@ -165,6 +165,7 @@ impl ReadStack {
     /// The stack on `lattice`. The film carries no conduction mechanism of
     /// its own, as in `[circuit]`: current flows through the spot.
     fn build(&self, lattice: Lattice) -> Result<StackIv, CliError> {
+        let modes = self.spot_law.qpc_constructor_modes(self.qpc_modes)?;
         let assumed = |v: f64, u: &'static str| Parameter::assumed(v, u);
         let invalid = |what: &str, e: &dyn std::fmt::Display| {
             CliError::Invalid(format!("[circuit] {what}: {e}"))
@@ -180,8 +181,7 @@ impl ReadStack {
         let circuit = SeriesCircuit::new(assumed(self.series_resistance, "ohm"), assumed(0.0, "S"))
             .map_err(|e| invalid("series_resistance", &e))?;
         let qpc = QuantumPointContact::new(
-            // The coupled contact derives its mode count and ignores this argument.
-            assumed(self.qpc_modes.unwrap_or(1.0), "1"),
+            assumed(modes, "1"),
             assumed(self.qpc_phi, "J"),
             assumed(self.qpc_alpha, "1/J"),
         )

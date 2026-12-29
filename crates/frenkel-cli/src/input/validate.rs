@@ -1368,10 +1368,9 @@ impl Input {
     /// `[circuit]`: the keys, and the signs and ranges the library would
     /// refuse with a less specific message.
     fn validate_circuit(c: &CircuitSection) -> Result<(), CliError> {
-        if c.spot_law == Some(CircuitSpotLaw::Coupled) && c.qpc_modes.is_some() {
-            return Err(CliError::Invalid(
-                "omit `circuit.qpc_modes` when `circuit.spot_law` is \"coupled\": the spot conductance sets the mode count".into(),
-            ));
+        let spot_law = c.spot_law.unwrap_or_default();
+        if c.is_active() || spot_law == CircuitSpotLaw::Coupled {
+            spot_law.qpc_constructor_modes(c.qpc_modes.map(|n| n.value))?;
         }
         for (key, _, required, n) in c.entries() {
             if let Some(n) = n {

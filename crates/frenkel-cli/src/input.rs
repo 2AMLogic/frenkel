@@ -1545,6 +1545,27 @@ pub enum CircuitSpotLaw {
     Coupled,
 }
 
+impl CircuitSpotLaw {
+    /// Resolve the mode count argument to the QPC constructor.
+    pub(crate) fn qpc_constructor_modes(self, modes: Option<f64>) -> Result<f64, CliError> {
+        match (self, modes) {
+            (Self::Fixed, Some(modes)) => Ok(modes),
+            (Self::Fixed, None) => Err(CliError::Invalid(
+                "`circuit.qpc_modes` is required when `circuit.series_resistance` or \
+                 `circuit.compliance_current` is given"
+                    .into(),
+            )),
+            // The coupled contact derives its mode count and ignores this argument.
+            (Self::Coupled, None) => Ok(1.0),
+            (Self::Coupled, Some(_)) => Err(CliError::Invalid(
+                "omit `circuit.qpc_modes` when `circuit.spot_law` is \"coupled\": \
+                 the spot conductance sets the mode count"
+                    .into(),
+            )),
+        }
+    }
+}
+
 // TOML also accepts a table as an externally tagged enum. The schema
 // specifies a string, so deserialize the variant from that string alone.
 fn deserialize_spot_law<'de, D: de::Deserializer<'de>>(

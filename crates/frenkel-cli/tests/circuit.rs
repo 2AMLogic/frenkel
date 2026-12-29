@@ -4,7 +4,8 @@
 use std::path::Path;
 
 use frenkel::testing::{assert_identical_across_threads, DEFAULT_THREAD_COUNTS};
-use frenkel_cli::run::run_text;
+use frenkel_cli::input::{CircuitSpotLaw, Input, Number};
+use frenkel_cli::run::{execute, run_text};
 use frenkel_cli::CliError;
 
 fn example() -> String {
@@ -86,7 +87,7 @@ fn circuit_is_identical_on_1_2_and_8_threads() {
 fn an_ideal_source_leaves_the_output_unchanged() {
     let text = example()
         .lines()
-        .filter(|l| !l.starts_with("compliance_current"))
+        .filter(|l| !l.starts_with("compliance_current") && !l.starts_with("qpc_modes"))
         .collect::<Vec<_>>()
         .join("\n");
     let json = summary(&text);
@@ -135,6 +136,46 @@ fn spot_law_and_mode_count_must_agree() {
     }
     let text = format!("{}\nspot_law = \"coupled\"\n", example());
     assert!(invalid(&text).contains("circuit.qpc_modes"));
+}
+
+#[test]
+fn execute_rejects_inconsistent_spot_law_and_mode_count() {
+    let modes = Number {
+        value: 7.0,
+        uncertainty: None,
+    };
+    for text in [
+        include_str!("../../../examples/circuit_coupled.toml"),
+        include_str!("../../../examples/closed_loop.toml"),
+    ] {
+        let parsed = Input::parse(text).unwrap();
+        for (law, modes, expected) in [
+            (None, None, "`circuit.qpc_modes` is required"),
+            (
+                Some(CircuitSpotLaw::Fixed),
+                None,
+                "`circuit.qpc_modes` is required",
+            ),
+            (
+                Some(CircuitSpotLaw::Coupled),
+                Some(modes),
+                "omit `circuit.qpc_modes`",
+            ),
+        ] {
+            let mut input = parsed.clone();
+            let circuit = input.circuit.as_mut().unwrap();
+            circuit.spot_law = law;
+            circuit.qpc_modes = modes;
+
+            let Err(error) = execute(&input) else {
+                panic!("expected {expected} for {law:?}");
+            };
+            assert!(
+                matches!(&error, CliError::Invalid(message) if message.contains(expected)),
+                "{error}"
+            );
+        }
+    }
 }
 
 #[test]
