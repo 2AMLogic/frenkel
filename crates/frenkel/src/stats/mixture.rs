@@ -96,6 +96,8 @@ const EM_TOL: f64 = 1e-10;
 const EM_TOL_PROFILE: f64 = 1e-8;
 /// Tolerance of the `ln β` root inside an M-step.
 const TOL_M: f64 = 1e-10;
+/// Absolute tolerance on `ln x` in [`ScaledModes::quantile`].
+const TOL_QUANTILE: f64 = 1e-12;
 /// Absolute tolerance on a bound in its search variable.
 const TOL_BOUND: f64 = 1e-5;
 const MAX_ITER: usize = 200;
@@ -195,6 +197,10 @@ pub struct BimodalFit {
     /// `0`/`+∞`): Wilks' theorem is then not established and the intervals
     /// must not be read as 95 % intervals.
     pub bounds_regular: bool,
+    /// `true` when the data bound a side of some `β` or `η` but the bound is
+    /// outside the floating-point range, so its interval holds `0` or `+∞`
+    /// there although that side is not unbounded.
+    pub bounds_out_of_range: bool,
     /// Maximised log-likelihood (density form, as `WeibullFit`).
     pub log_likelihood: f64,
     /// AIC of this fit, `10 - 2 ln L`.
@@ -253,6 +259,98 @@ impl ScaledModes {
         mixture_cdf(self.p, &self.intrinsic, &self.extrinsic, x)
     }
 
+    /// Inverse of [`ScaledModes::cdf`]: the value `x` with `cdf(x) = level`.
+    ///
+    /// The mixture CDF is a weighted mean of the two mode CDFs, so the root
+    /// lies between the two modes' quantiles at `level`; it is bisected there
+    /// on `ln x`, to a relative tolerance of `1e-12`. The residual is the
+    /// one of log tail sums `ln P - ln N`, where `cdf(x) - level = P - N`, not
+    /// `cdf(x) - level` itself, which
+    /// rounds to zero over a range of `x` between well separated modes.
+    ///
+    /// # Errors
+    ///
+    /// [`MixtureError::InvalidArgument`] unless `level` is in `(0, 1)` and the
+    /// two mode quantiles are positive and finite.
+    pub fn quantile(&self, level: f64) -> Result<f64, MixtureError> {
+        if !(level > 0.0 && level < 1.0) {
+            return Err(MixtureError::InvalidArgument(
+                "quantile level must be in (0, 1)",
+            ));
+        }
+        let (a, b) = (
+            self.intrinsic.quantile(level),
+            self.extrinsic.quantile(level),
+        );
+        let (lo, hi) = (a.min(b), a.max(b));
+        if !(lo > 0.0 && hi.is_finite()) {
+            return Err(MixtureError::InvalidArgument(
+                "mode quantile is outside the floating-point range",
+            ));
+        }
+        let g = |t: f64| self.quantile_residual(t, level);
+        let (t_lo, t_hi) = (lo.ln(), hi.ln());
+        // Rounding can leave no sign change when an end is itself the root
+        // (equal modes, or a weight of 0 or 1).
+        if g(t_lo) >= 0.0 {
+            return Ok(lo);
+        }
+        if g(t_hi) <= 0.0 {
+            return Ok(hi);
+        }
+        bisect(g, t_lo, t_hi, TOL_QUANTILE, MAX_ITER)
+            .map(f64::exp)
+            .map_err(|_| MixtureError::InvalidArgument("quantile root search failed"))
+    }
+
+    /// `ln P - ln N` at `ln x = t`, where `cdf(x) - level = P - N` with `P`,
+    /// `N` non-negative: increasing in `t`, with the sign of
+    /// `cdf(x) - level`, saturated to the finite range.
+    ///
+    /// Each mode enters by the smaller of its two tails, `π F` or
+    /// `π - π S`, and the constants left over are collected with `level`
+    /// first. So a small tail is never added to a number near one, and at
+    /// `p' = level = 1/2` the root is `F_i(x) = S_e(x)` itself. The terms are
+    /// summed as logarithms, so tails below the floating-point range still
+    /// count.
+    fn quantile_residual(&self, t: f64, level: f64) -> f64 {
+        // `ln` of the smaller tail of a mode, and whether it is the survival.
+        let tail = |w: &Weibull| {
+            let ln_hazard = w.beta * (t - w.eta.ln());
+            let hazard = ln_hazard.exp();
+            if hazard > core::f64::consts::LN_2 {
+                (-hazard, true)
+            } else if hazard < 1e-20 {
+                // `F` is the hazard to rounding.
+                (ln_hazard, false)
+            } else {
+                ((-(-hazard).exp_m1()).ln(), false)
+            }
+        };
+        let p = self.p;
+        let (ln_i, upper_i) = tail(&self.intrinsic);
+        let (ln_e, upper_e) = tail(&self.extrinsic);
+        let constant = match (upper_i, upper_e) {
+            (false, false) => -level,
+            (false, true) => p - level,
+            (true, false) => {
+                // `1 - p = s + err` exactly.
+                let s = 1.0 - p;
+                let err = (1.0 - s) - p;
+                (s - level) + err
+            }
+            (true, true) => 1.0 - level,
+        };
+        // `[P, N]`, each as a logarithm.
+        let mut sides = [f64::NEG_INFINITY; 2];
+        sides[usize::from(constant < 0.0)] = constant.abs().ln();
+        for (ln_term, upper) in [((-p).ln_1p() + ln_i, upper_i), (p.ln() + ln_e, upper_e)] {
+            let side = &mut sides[usize::from(upper)];
+            *side = ln_add(*side, ln_term);
+        }
+        (sides[0] - sides[1]).clamp(f64::MIN, f64::MAX)
+    }
+
     /// Scales again by `r2`; equals scaling once by `r1 r2`.
     ///
     /// # Errors
@@ -266,6 +364,16 @@ impl ScaledModes {
             self.area_ratio * r2,
             r2,
         )
+    }
+}
+
+/// `ln(e^a + e^b)`.
+fn ln_add(a: f64, b: f64) -> f64 {
+    let m = a.max(b);
+    if m == f64::NEG_INFINITY {
+        m
+    } else {
+        m + ((a - m).exp() + (b - m).exp()).ln()
     }
 }
 
@@ -632,6 +740,22 @@ pub fn fit_bimodal(samples: &[f64], censored: &[bool]) -> Result<BimodalFit, Mix
 
     let logit = |p: f64| (p / (1.0 - p)).ln();
     let expit = |s: f64| 1.0 / (1.0 + (-s).exp());
+    // Set by a `β` or `η` side that is bounded but not representable; `p` is
+    // not concerned, its ends `0` and `1` are its limits.
+    let mut out_of_range = false;
+    let mut positive = |t0: f64, f: &mut dyn FnMut(f64) -> f64| {
+        search_bounds(
+            t0,
+            0.1,
+            f,
+            |t| {
+                let bound = t.exp();
+                out_of_range |= !(bound > 0.0 && bound.is_finite());
+                bound
+            },
+            (0.0, f64::INFINITY),
+        )
+    };
     let p_bounds = search_bounds(
         logit(q.p),
         0.5,
@@ -639,34 +763,18 @@ pub fn fit_bimodal(samples: &[f64], censored: &[bool]) -> Result<BimodalFit, Mix
         expit,
         (0.0, 1.0),
     );
-    let beta_i = search_bounds(
-        q.mode[0].0.ln(),
-        0.1,
-        |t| profile(Fixed::Beta(0, t.exp())) - threshold,
-        f64::exp,
-        (0.0, f64::INFINITY),
-    );
-    let eta_i = search_bounds(
-        q.mode[0].1,
-        0.1,
-        |t| profile(Fixed::LnEta(0, t)) - threshold,
-        f64::exp,
-        (0.0, f64::INFINITY),
-    );
-    let beta_e = search_bounds(
-        q.mode[1].0.ln(),
-        0.1,
-        |t| profile(Fixed::Beta(1, t.exp())) - threshold,
-        f64::exp,
-        (0.0, f64::INFINITY),
-    );
-    let eta_e = search_bounds(
-        q.mode[1].1,
-        0.1,
-        |t| profile(Fixed::LnEta(1, t)) - threshold,
-        f64::exp,
-        (0.0, f64::INFINITY),
-    );
+    let beta_i = positive(q.mode[0].0.ln(), &mut |t| {
+        profile(Fixed::Beta(0, t.exp())) - threshold
+    });
+    let eta_i = positive(q.mode[0].1, &mut |t| {
+        profile(Fixed::LnEta(0, t)) - threshold
+    });
+    let beta_e = positive(q.mode[1].0.ln(), &mut |t| {
+        profile(Fixed::Beta(1, t.exp())) - threshold
+    });
+    let eta_e = positive(q.mode[1].1, &mut |t| {
+        profile(Fixed::LnEta(1, t)) - threshold
+    });
     let regular = p_bounds.lower > 0.0
         && p_bounds.upper < 1.0
         && [beta_i, eta_i, beta_e, eta_e]
@@ -689,6 +797,7 @@ pub fn fit_bimodal(samples: &[f64], censored: &[bool]) -> Result<BimodalFit, Mix
         beta_e_bounds: beta_e,
         eta_e_bounds: eta_e,
         bounds_regular: regular,
+        bounds_out_of_range: out_of_range,
         log_likelihood: ll,
         aic: mixture_aic,
         single_aic,
@@ -701,14 +810,14 @@ pub fn fit_bimodal(samples: &[f64], censored: &[bool]) -> Result<BimodalFit, Mix
 /// profile log-likelihood minus threshold (positive at `t0`). `map` takes the
 /// search variable to the parameter; a side with no sign change within
 /// [`MAX_SPAN`] is reported as `limits` (`(0, +∞)` or `(0, 1)`).
-fn search_bounds<F, M>(t0: f64, step: f64, mut f: F, map: M, limits: (f64, f64)) -> Interval
+fn search_bounds<F, M>(t0: f64, step: f64, mut f: F, mut map: M, limits: (f64, f64)) -> Interval
 where
     F: FnMut(f64) -> f64,
-    M: Fn(f64) -> f64,
+    M: FnMut(f64) -> f64,
 {
     let mut side = |dir: f64, limit: f64| -> f64 {
         match expand_bracket(&mut f, t0, true, dir, step, MAX_SPAN) {
-            Some((a, b)) => bisect(&mut f, a, b, TOL_BOUND, MAX_ITER).map_or(limit, &map),
+            Some((a, b)) => bisect(&mut f, a, b, TOL_BOUND, MAX_ITER).map_or(limit, &mut map),
             None => limit,
         }
     };
@@ -791,6 +900,56 @@ mod tests {
             Err(MixtureError::NotBimodal(n)) => assert!(n.single.beta > 0.0),
             other => panic!("expected NotBimodal, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn scaled_quantile_inverts_the_scaled_cdf() {
+        let e = Weibull::new(1.5, 1.0).unwrap();
+        let i = Weibull::new(4.0, 10.0).unwrap();
+        for p in [0.0, 0.25, 1.0] {
+            for r in [1e-3, 1.0, 1e3] {
+                let s = scale_parts(p, &i, &e, r, r).unwrap();
+                for u in [1e-6, 0.01, 0.25, 0.632, 0.99] {
+                    let x = s.quantile(u).unwrap();
+                    assert!((s.cdf(x) - u).abs() < 1e-9 * u.max(1e-3), "{p} {r} {u}");
+                }
+            }
+        }
+        // Weight zero: the intrinsic mode's own quantile.
+        let s = scale_parts(0.0, &i, &e, 1.0, 1.0).unwrap();
+        assert!((s.quantile(0.5).unwrap() / i.quantile(0.5) - 1.0).abs() < 1e-9);
+        for bad in [0.0, 1.0, -0.1, f64::NAN] {
+            assert!(s.quantile(bad).is_err());
+        }
+    }
+
+    #[test]
+    fn quantile_between_separated_modes_keeps_both_tails() {
+        // Two equal clusters a factor 1000 apart: between them the CDF
+        // rounds to 0.5. The reference is the fitted modes evaluated in
+        // 80-digit arithmetic.
+        let w = Weibull::new(8.0, 1.0).unwrap();
+        let low: Vec<f64> = (0..32)
+            .map(|k| w.quantile((f64::from(k) + 0.5) / 32.0))
+            .collect();
+        let x: Vec<f64> = low
+            .iter()
+            .copied()
+            .chain(low.iter().map(|v| 1000.0 * v))
+            .collect();
+        let fit = fit_bimodal(&x, &[]).unwrap();
+        let s = scale_modes_to_area(&fit, 1.0).unwrap();
+        let q = s.quantile(0.5).unwrap();
+        assert!((q / 1.623_072_457 - 1.0).abs() < 1e-8, "{q}");
+
+        // Both tails far below the floating-point range: at equal weights
+        // `F_i = S_e`, here `x^100 = 100 ln(1e6 / x)`.
+        let e = Weibull::new(100.0, 1.0).unwrap();
+        let i = Weibull::new(100.0, 1e6).unwrap();
+        let s = scale_parts(0.5, &i, &e, 1.0, 1.0).unwrap();
+        let want = (0..50).fold(1.0_f64, |x, _| (100.0 * (1e6 / x).ln()).powf(0.01));
+        let q = s.quantile(0.5).unwrap();
+        assert!((q / want - 1.0).abs() < 1e-11, "{q} {want}");
     }
 
     #[test]

@@ -249,6 +249,7 @@ fn every_other_section_is_refused() {
     for (name, section) in [
         ("[percolation]", "[percolation]\nseed = 1\nsamples = 2"),
         ("[weibull]", "[weibull]\nsamples = [1.0, 2.0]"),
+        ("[mixture]", "[mixture]\nsamples = [1.0, 2.0]"),
         (
             "[projection]",
             "[projection]\ntimes = [1.0]\ncensored = [false]\nvoltage = [1.0]\n\

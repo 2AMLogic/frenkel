@@ -227,6 +227,7 @@ impl Input {
             recovery: _,
             percolation,
             weibull,
+            mixture,
             projection,
             low_tail,
             uncertainty,
@@ -247,6 +248,7 @@ impl Input {
         for (name, present) in [
             ("[percolation]", percolation.is_some()),
             ("[weibull]", weibull.is_some()),
+            ("[mixture]", mixture.is_some()),
             ("[projection]", projection.is_some()),
             ("[low_tail]", low_tail.is_some()),
             ("[uncertainty]", uncertainty.is_some()),
