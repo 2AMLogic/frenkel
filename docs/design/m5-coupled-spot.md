@@ -175,7 +175,7 @@ and no source read gives it.
 | Barrier above `E_F` (`x < 0`) | Supra-ohmic, `F > 1`. While the bias window stays well below the barrier (`u << −x`), `F` grows like `sinh(u) / u`; far above it (`u >> −x`), `F` tends to the constant `1 / (2 sigma(x))`. The current, the differential conductance and `coupled_modes` are formed with the binary exponents apart from the mantissas (`scaled_product`), so they leave the range of `f64` only where their own value does: then the current and the differential conductance return `QpcError::NonFiniteResult` and `coupled_modes` returns `+inf` | `conduction_qpc.rs` `coupled_contact_at_the_boundaries_of_the_design`, `coupled_contact_beyond_the_overflow_of_the_exponential`, `coupled_contact_overflows_only_where_the_result_does`, `coupled_contact_keeps_the_scale_of_the_whole_product`; `conduction_stack.rs` `a_reachable_clamp_is_not_lost_to_underflow` |
 | Closed barrier (`x <= −745`, `sigma(x)` underflows; `x = −inf`) | For `u << −x`, the `sinh` law `I = G_BD V sinh(u) / u`. `coupled_modes` is `0` at `G_BD = 0`; otherwise it is `G_BD e^{−x} / G0` where that fits in `f64` (a small `G_BD`) and `+inf` where it does not (always at `x = −inf`) | same |
 | Barrier top at `E_F` (`x = 0`) | Exactly ohmic, `N = 2 G_BD / G0` | same |
-| Open barrier (`x = +inf`) | Exactly ohmic at `G_BD`, whatever the bias | same |
+| Open barrier (`x → +inf` at fixed `u`) | Ohmic at `G_BD`. When both `x` and `u` overflow for finite inputs, the fraction of the bias window above the barrier still determines the current | same |
 | `G_BD` negative or not finite | `QpcError::InvalidSpotConductance` from the current, the differential conductance, `coupled_modes` and the branch selection; never a value or a branch | same |
 | Numerical tolerance of the slope | Exactly `G_BD` from the differential conductance at `V = 0`; `I / V` at `u = 1e-6` ([`ZERO_BIAS_U`]) within `1e-9` ([`ZERO_BIAS_REL_TOL`]), the fixed contact's tolerance, over `x` from `−12` to `9` and `G_BD` from `1e-6 G0` to `1e6 G0` | `conduction_qpc.rs` `coupled_slope_at_zero_bias_is_the_grown_conductance` |
 
@@ -190,6 +190,16 @@ underflows. Below `u = 1e-9` the shape is `1` to double precision and the
 contact is evaluated as ohmic. In a narrow window straddling the barrier top
 (`u <= 1`) `L` is formed as `ln_1p(sigma(x − u) (e^{2u} − 1))`, without the
 cancellation of two softplus terms.
+
+If the full dimensionless width `2u` exceeds the range of `f64`, the current
+uses the fraction of the energy window `[−q|V|/2, q|V|/2]` above the
+barrier. The correction from the logistic transmission is at most
+`ln(2)/(2u)` in this fraction. For a barrier at or above the upper edge,
+the current itself overflows for every positive representable `G_BD` at
+these widths. The regression `coupled_contact_keeps_a_finite_current_across_extreme_bias_windows`
+checks the large-bias limit for both signs of `x`, and
+`an_extreme_window_retains_the_fraction_above_the_barrier` checks barriers
+at the edges and inside the window.
 
 ## 6. The branch transition
 

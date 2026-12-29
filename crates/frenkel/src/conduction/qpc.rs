@@ -129,13 +129,12 @@
 //! The ratio `L / sigma(x)` is formed as `(1 + e^{-x}) L` in an arrangement
 //! that keeps the closed-barrier limit: as `x -> -inf` both `L` and
 //! `sigma(x)` underflow on their own, while `e^u (1 + e^{x}) (1 - e^{-2u}) /
-//! (1 + e^{x-u})` does not. The other two pieces of `window` are multiplied by
-//! `1 + e^{-x}`, which is at most 2 there. The ratios `sigma(x ± u) /
-//! sigma(x)` of the differential conductance are formed the same way, each
-//! in whichever of its two forms no exponential overflows before the ratio
-//! itself does, so the differential conductance is never a `NaN` where the
-//! ratio is finite, and returns `QpcError::NonFiniteResult` where the ratio
-//! itself overflows (`sigma(x)` underflowed at a large `u`).
+//! (1 + e^{x-u})` does not. The exponential scale is applied along with
+//! `G_BD`. When `2u` overflows, the mean transmission is evaluated from
+//! the fraction of the energy window above the barrier. The differential
+//! conductance uses the mean of the two endpoint transmissions, normalized
+//! by `sigma(x)`. For `x < 0` it keeps the exponential scale of the
+//! transmission ratios until the final product with `G_BD`.
 //!
 //! # Sources
 //!
@@ -461,6 +460,20 @@ impl QuantumPointContact {
         let x = self.x();
         let magnitude = if g_bd == 0.0 || x == 0.0 || u < OHMIC_U {
             g_bd * v_c.abs()
+        } else if u > f64::MAX / 2.0 {
+            // The full width 2u cannot be represented. Work in joules, where
+            // the fraction of the window above the barrier is bounded. The
+            // softplus correction to that fraction is at most ln(2)/(2u).
+            let half_energy = (0.5 * constants::ELEMENTARY_CHARGE.value()) * v_c.abs();
+            let barrier = self.phi_rel.value();
+            if barrier >= half_energy {
+                // x <= -u: L/sigma(x) grows at least as fast as sinh(u).
+                // Even the smallest positive g_bd overflows at this width.
+                return Err(QpcError::NonFiniteResult);
+            }
+            let fraction = 0.5 * ((half_energy - barrier.max(-half_energy)) / half_energy);
+            let m = fraction * (1.0 + (-x.abs()).exp());
+            scaled_product(&[g_bd, v_c.abs(), m], 1.0, (-x).max(0.0))
         } else {
             let (m, k) = window_over_sigma(x, u);
             let mut shape = m / (2.0 * u);
@@ -496,17 +509,22 @@ impl QuantumPointContact {
         if g_bd == 0.0 || x == 0.0 || u < OHMIC_U {
             return Ok(g_bd);
         }
+        if x > 0.0 {
+            // sigma(x) >= 1/2, so the endpoint mean can be normalized
+            // directly. Subtract energies before scaling the lower endpoint:
+            // x and u can both overflow while their difference has a sign.
+            let lower_energy = (-0.5 * constants::ELEMENTARY_CHARGE.value())
+                .mul_add(v_c.abs(), -self.phi_rel.value());
+            let mean = 0.5 * (logistic(x + u) + logistic(self.alpha.value() * lower_energy));
+            return Ok(g_bd * (mean / logistic(x)).min(1.0));
+        }
         // The two ratios are summed at a common exponent and `g_bd` is applied
         // to the sum: halving it into each term first would round a subnormal
         // conductance away.
         let (m_up, k_up) = sigma_ratio(x, u);
         let (m_down, k_down) = sigma_ratio(x, -u);
         let k = k_up.max(k_down);
-        let mut sum = m_up * (k_up - k).exp() + m_down * (k_down - k).exp();
-        if x > 0.0 {
-            // The mean ratio is at most 1 above `x = 0` (there `k = 0`).
-            sum = sum.min(2.0);
-        }
+        let sum = m_up * (k_up - k).exp() + m_down * (k_down - k).exp();
         let d = scaled_product(&[0.5, g_bd, sum], 1.0, k);
         if d.is_finite() {
             Ok(d)
@@ -530,7 +548,10 @@ impl QuantumPointContact {
 /// `u = alpha q |V| / 2`, the half-width of the bias window in units of the
 /// barrier curvature.
 fn u_of(alpha: f64, v_c: f64) -> f64 {
-    alpha * constants::ELEMENTARY_CHARGE.value() * v_c.abs() / 2.0
+    let v = v_c.abs();
+    // Apply q/2 to the larger factor first, so only the final product can
+    // overflow and a small factor retains its scale.
+    (alpha.max(v) * (0.5 * constants::ELEMENTARY_CHARGE.value())) * alpha.min(v)
 }
 
 /// `ln(1 + y) / y` for `y >= 0`, which is `1` at `y = 0` and lies in

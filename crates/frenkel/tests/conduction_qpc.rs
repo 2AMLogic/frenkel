@@ -694,6 +694,61 @@ fn coupled_contact_keeps_the_scale_of_the_whole_product() {
     }
 }
 
+#[test]
+fn coupled_contact_keeps_a_finite_current_across_extreme_bias_windows() {
+    let g = 1e-309;
+    for x in [-2.0, 2.0] {
+        let c = contact(1.0, ALPHA, x);
+        // At these voltages L/u rounds to one. First only 2u overflows,
+        // then u itself overflows. The current still fits in both cases.
+        for v in [1e307, 1e308] {
+            let expected = (g * v) / (2.0 * sigma(x));
+            let i = c.coupled_current(g, v).unwrap();
+            assert!((i / expected - 1.0).abs() < 1e-14, "x={x} v={v}: {i}");
+            assert_eq!(c.coupled_current(g, -v), Ok(-i));
+            let slope = c.coupled_differential_conductance(g, v).unwrap();
+            assert!((slope / (g / (2.0 * sigma(x))) - 1.0).abs() < 1e-14);
+            assert_eq!(c.coupled_current(100.0, v), Err(QpcError::NonFiniteResult));
+        }
+    }
+}
+
+#[test]
+fn an_extreme_window_retains_the_fraction_above_the_barrier() {
+    // A power of two makes qV/2 exact at the lower-edge case.
+    let v = 2.0_f64.powi(1023);
+    let g = 1e-308;
+    let half_energy = (q() / 2.0) * v;
+    // Curvature cancels from x/u. A barrier half a window below the Fermi
+    // level transmits three quarters of the window. A full window below
+    // transmits the whole window, even when both x and u overflow.
+    for (depth, fraction, edge_mean) in [(0.5, 0.75, 0.5), (1.0, 1.0, 0.75), (2.0, 1.0, 1.0)] {
+        let c = QuantumPointContact::new(
+            Parameter::assumed(1.0, "1"),
+            Parameter::assumed(-depth * half_energy, "J"),
+            Parameter::assumed(ALPHA / q(), "1/J"),
+        )
+        .unwrap();
+        let i = c.coupled_current(g, v).unwrap();
+        assert!((i / (g * v * fraction) - 1.0).abs() < 1e-14);
+        assert_eq!(c.coupled_differential_conductance(g, v), Ok(edge_mean * g));
+    }
+
+    // With the barrier at the upper edge the scaled current overflows even
+    // for the smallest positive conductance.
+    let closed = QuantumPointContact::new(
+        Parameter::assumed(1.0, "1"),
+        Parameter::assumed(half_energy, "J"),
+        Parameter::assumed(ALPHA / q(), "1/J"),
+    )
+    .unwrap();
+    assert_eq!(
+        closed.coupled_current(f64::from_bits(1), v),
+        Err(QpcError::NonFiniteResult)
+    );
+    assert_eq!(closed.coupled_current(0.0, v), Ok(0.0));
+}
+
 /// At `x = 0` the coupled contact is exactly ohmic, so `G_BD = f64::MAX` at
 /// `1 V` is representable and must not round past it.
 #[test]
