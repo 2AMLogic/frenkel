@@ -12,6 +12,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- A `[recovery]` section of `frenkel-cli run` and `frenkel.run` (#887, M9,
+  [`docs/design/m6-cli.md`](docs/design/m6-cli.md)): the two-state recovery
+  model of `frenkel::recovery` under a pulsed or bipolar field, with lifetime
+  quantiles and their ratio to the duty identity (the same model, recovery
+  on, at the constant on field, divided by the duty). `Input` and `Summary`
+  gain the public field `recovery`. Outputs of inputs without the section
+  are unchanged.
 - A `[network]` section of `frenkel-cli run` and `frenkel.run` (#883, M4/M6,
   [`docs/design/m6-cli.md`](docs/design/m6-cli.md)): the shunt-loaded supply
   line of `frenkel::network`, solved alone or driving a constant-voltage

@@ -1,0 +1,26 @@
+# Pulsed stress with recovery of the metastable state between pulses (M9,
+# docs/design/m9-recovery.md), by the two-state model of McPherson, AIP
+# Advances 13, 055217 (2023). The model's constants are the paper's; every
+# number below is illustrative, and the capture rate is assumed: the paper
+# gives none.
+#
+# The report compares the lifetime with the duty identity: the same model,
+# recovery on, at the constant on field, divided by the duty (0.8 here). The
+# ratio is 0.8114: in this model recovery shortens life relative to that
+# reference.
+schema_version = 1
+
+[lattice]
+area = 3.6e-17       # m^2
+thickness = 3.0e-9   # m
+
+[recovery]
+capture_rate = 1.0e8    # 1/s, assumed
+on_field = 1.0e9        # V/m (10 MV/cm), signed
+off_field = 0.0         # V/m, signed
+on_time = 2.0e-11       # s
+off_time = 5.0e-12      # s
+temperature = 398.15    # K
+reversed_field = "literal"   # or "magnitude"; matters only for a negative field
+seed = 1
+samples = 100

@@ -382,6 +382,11 @@ impl Input {
     }
 
     pub(crate) fn validate(&self) -> Result<(), CliError> {
+        // First: [recovery] takes no other section, and says so before any
+        // other section's own rules.
+        if let Some(r) = &self.recovery {
+            self.validate_recovery(r)?;
+        }
         // Report incompatible [network] combinations before validating the
         // individual sections.
         if let Some(n) = &self.network {
@@ -431,11 +436,12 @@ impl Input {
             && self.low_tail.is_none()
             && self.rating.is_none()
             && self.network.is_none()
+            && self.recovery.is_none()
         {
             return Err(CliError::Invalid(
                 "nothing to run: give [percolation], [integrator], [stack_mc], [weibull], \
-                 [circuit], [stack], [growth], [gap], [low_tail], [projection], [rating] and/or \
-                 [network]"
+                 [circuit], [stack], [growth], [gap], [low_tail], [projection], [rating], \
+                 [network] and/or [recovery]"
                     .into(),
             ));
         }
@@ -449,14 +455,15 @@ impl Input {
         let uses_lattice = self.percolation.is_some()
             || self.integrator.is_some()
             || self.circuit.is_some()
+            || self.recovery.is_some()
             || self
                 .low_tail
                 .as_ref()
                 .is_some_and(|l| l.method() == LowTailMethod::MultilevelSplitting);
         if uses_lattice != self.lattice.is_some() {
             return Err(CliError::Invalid(
-                "[lattice] and [percolation] (or [integrator] or [circuit]) go together: \
-                 give both or neither"
+                "[lattice] and [percolation] (or [integrator], [circuit] or [recovery]) go \
+                 together: give both or neither"
                     .into(),
             ));
         }

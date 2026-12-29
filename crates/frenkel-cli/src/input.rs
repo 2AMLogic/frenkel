@@ -14,12 +14,14 @@ use crate::error::CliError;
 
 mod growth;
 mod network;
+pub(crate) mod recovery;
 mod validate;
 
 pub use growth::{GrowthChannel, GrowthConductor, GrowthSection};
 pub use network::{
     CapacityInput, NetworkSection, ShuntInput, ShuntLaw, DEFAULT_N_LIMIT, MAX_N_LIMIT,
 };
+pub use recovery::RecoverySection;
 
 pub(crate) use validate::parse_ion_flux;
 use validate::{
@@ -1646,4 +1648,6 @@ pub struct Input {
     pub circuit: Option<CircuitSection>,
     /// `[network]`: the supply line, alone or driving `[integrator]`.
     pub network: Option<NetworkSection>,
+    /// `[recovery]`: pulsed stress with recovery, on `[lattice]` alone.
+    pub recovery: Option<RecoverySection>,
 }

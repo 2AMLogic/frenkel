@@ -18,6 +18,7 @@ use serde::Serialize;
 
 pub mod projection;
 pub mod rating;
+pub mod recovery;
 mod stack;
 
 pub use stack::{
@@ -764,6 +765,9 @@ pub struct Summary {
     /// Present when `[network]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub network: Option<NetworkSummary>,
+    /// Present when `[recovery]` ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<recovery::RecoverySummary>,
 }
 
 /// Summary of a `[network]` run (`frenkel::network`).
