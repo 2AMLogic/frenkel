@@ -7,7 +7,7 @@ use frenkel_cli::output::Column;
 use frenkel_cli::run::{run_text, run_text_threads};
 use frenkel_py::core::{self, Value};
 
-const EXAMPLES: [&str; 9] = [
+const EXAMPLES: &[&str] = &[
     "growth.toml",
     "circuit_coupled.toml",
     "percolation.toml",
@@ -16,6 +16,7 @@ const EXAMPLES: [&str; 9] = [
     "pulsed.toml",
     "stack.toml",
     "projection.toml",
+    "projection_profile.toml",
     "rating.toml",
 ];
 
@@ -41,7 +42,7 @@ fn same(a: &Value, b: &Value) -> bool {
 
 #[test]
 fn binding_output_is_bit_identical_to_cli_on_1_2_and_8_threads() {
-    for name in EXAMPLES {
+    for &name in EXAMPLES {
         let text = example(name);
         let cli = run_text(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
         let want = core::report_to_output(&cli);
@@ -107,7 +108,7 @@ fn growth_text_missing_contacts_and_saved_cells() {
 fn optional_cells_are_null_and_infinity_is_kept() {
     let mut seen_null = false;
     let mut seen_inf = false;
-    for name in EXAMPLES {
+    for &name in EXAMPLES {
         let out = core::run(&example(name), None).unwrap();
         for (_, cells) in &out.samples {
             for c in cells {
@@ -596,6 +597,55 @@ fn profile_dict_and_text_match_the_cli() {
             }
         }
     }
+}
+
+/// The voltage-scale solve (#890): limits and typed reasons through
+/// `frenkel.run` are the CLI report's.
+#[test]
+fn profile_voltage_limits_match_the_cli() {
+    let levels =
+        "levels = [{ voltage = 3.1, fraction = 0.25 }, { voltage = 2.9, fraction = 0.75 }]";
+    let line = "target_life = 0.1 ";
+    for (life, key, value) in [
+        ("0.4", "limit", None),
+        ("1e-30", "no_limit", Some("bracket_top")),
+        ("1e30", "no_limit", Some("bracket_bottom")),
+    ] {
+        let text = profile_text(levels);
+        assert!(text.contains(line));
+        let text = text.replace(line, &format!("target_life = {life} "));
+        let want = core::report_to_output(&run_text(&text).unwrap());
+        for input in [text.clone(), through_dict(&text)] {
+            let got = core::run(&input, None).unwrap();
+            assert!(same(&got.summary, &want.summary), "{input}");
+            let block = field(&got.summary, "projection");
+            field(block, "target_life");
+            let Value::List(laws) = field(block, "laws") else {
+                panic!("laws is not a list");
+            };
+            assert_eq!(laws.len(), 4);
+            for row in laws {
+                let max = field(row, "max_voltage");
+                match value {
+                    None => {
+                        assert!(matches!(field(max, key), Value::Float(v) if *v > 0.0));
+                        assert!(matches!(field(max, "scale"), Value::Float(v) if *v > 0.0));
+                    }
+                    Some(reason) => assert_eq!(field(max, key), &Value::Str(reason.into())),
+                }
+            }
+        }
+    }
+}
+
+fn field<'a>(v: &'a Value, key: &str) -> &'a Value {
+    let Value::Map(m) = v else {
+        panic!("not a map at {key}");
+    };
+    &m.iter()
+        .find(|(k, _)| k == key)
+        .unwrap_or_else(|| panic!("no {key}"))
+        .1
 }
 
 #[test]

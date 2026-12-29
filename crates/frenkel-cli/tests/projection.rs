@@ -7,7 +7,7 @@ use frenkel::comparison::Law;
 use frenkel::stats::projection::{
     project, MaxVoltage, NoLimit, Observations, Statement, Target, UseCondition, Z_95,
 };
-use frenkel::stats::projection_profile::{project_profile, Level, UseProfile};
+use frenkel::stats::projection_profile::{max_profile_voltage, project_profile, Level, UseProfile};
 use frenkel::stats::projection_uncertainty::{project_with_uncertainty, Declared};
 use frenkel::stats::uncertainty::{Alternative, Scale, INDEPENDENCE};
 use serde_json::{json, Value};
@@ -891,17 +891,143 @@ fn on_off_duty_scales_life_and_bounds_the_partial_cycle() {
     }
 }
 
-#[test]
-fn target_life_is_validated_but_unused_by_a_profile() {
-    let mut input = profile_input(&[(3.0, 0.25), (0.0, 0.75)], Some(0.01));
-    let without = summary(&input);
+/// Run the profile with a target and compare the solve fields with the
+/// library's, and the rest of the block with the run without a target.
+/// Returns the four `max_voltage` objects.
+fn check_solve(data: &toml::Table, levels: &[(f64, f64)], target_life: f64) -> Vec<Value> {
+    let mut input = profile_input(levels, Some(1e-3));
+    let t = input["projection"].as_table_mut().unwrap();
+    for key in ["times", "censored", "voltage"] {
+        t.insert(key.into(), data["projection"][key].clone());
+    }
+    t.insert("area_ratio".into(), 2.5.into());
+    t.insert("temperature_factor".into(), 1.2.into());
+    let mut without = summary(&input);
     input["projection"]
         .as_table_mut()
         .unwrap()
-        .insert("target_life".into(), 123.0.into());
-    assert_eq!(summary(&input), without);
-    input["projection"]["target_life"] = (-1.0).into();
+        .insert("target_life".into(), target_life.into());
+    let text = toml::to_string(&input).unwrap();
+    let (bytes, _) = cli(&text, 1, true);
+    for threads in [2, 8] {
+        assert_eq!(cli(&text, threads, true).0, bytes, "{threads}");
+    }
+    let json: Value = serde_json::from_slice(&bytes).unwrap();
+    let mut p = json["projection"].clone();
+
+    let t = &input["projection"];
+    let observations = Observations {
+        times: &t["times"].clone().try_into::<Vec<f64>>().unwrap(),
+        censored: &t["censored"].clone().try_into::<Vec<bool>>().unwrap(),
+        voltage: &t["voltage"].clone().try_into::<Vec<f64>>().unwrap(),
+    };
+    let library: Vec<Level> = levels
+        .iter()
+        .map(|&(voltage, fraction)| Level { voltage, fraction })
+        .collect();
+    let expected = max_profile_voltage(
+        &observations,
+        &UseProfile {
+            levels: &library,
+            period: Some(1e-3),
+            temperature_factor: 1.2,
+            area_ratio: 2.5,
+        },
+        &Target {
+            fraction: 0.1,
+            life: target_life,
+        },
+    )
+    .unwrap();
+    let peak = levels
+        .iter()
+        .filter(|(v, f)| *v > 0.0 && *f > 0.0)
+        .map(|l| l.0)
+        .fold(0.0, f64::max);
+
+    bits(&p["target_life"], target_life);
+    p.as_object_mut().unwrap().remove("target_life").unwrap();
+    let mut solved = Vec::new();
+    for (row, l) in p["laws"].as_array_mut().unwrap().iter_mut().zip(&expected) {
+        assert_eq!(row["law"], law_id(l.law));
+        assert_eq!(row["candidate"], l.candidate);
+        let got = row.as_object_mut().unwrap().remove("max_voltage").unwrap();
+        match l.max_voltage {
+            MaxVoltage::Limit(v) => {
+                assert_eq!(got.as_object().unwrap().len(), 2, "{got}");
+                bits(&got["limit"], v);
+                bits(&got["scale"], v / peak);
+                assert!(v / peak > 0.0);
+            }
+            MaxVoltage::NoLimit(reason) => {
+                let id = match reason {
+                    NoLimit::BracketTop => "bracket_top",
+                    NoLimit::BracketBottom => "bracket_bottom",
+                    NoLimit::NotDecreasing => "not_decreasing",
+                };
+                assert_eq!(got, serde_json::json!({ "no_limit": id }));
+            }
+        }
+        solved.push(got);
+    }
+    assert_eq!(solved.len(), Law::ALL.len());
+    // Nothing else moves, and without a target there are no solve fields.
+    assert!(without.get("target_life").is_none());
+    for row in without["laws"].as_array_mut().unwrap() {
+        assert!(row.get("max_voltage").is_none());
+    }
+    assert_eq!(p, without);
+    solved
+}
+
+#[test]
+fn a_profile_target_gives_the_library_voltage_limits() {
+    // The 5 V row has no duty, so the multiplier is over 3.2 V.
+    let levels = [(3.2, 0.1), (2.8, 0.6), (5.0, 0.0), (0.0, 0.3)];
+    let data = example_table();
+    for solved in check_solve(&data, &levels, 1.0) {
+        assert!(solved.get("limit").is_some(), "{solved}");
+    }
+    for (life, reason) in [(1e-30, "bracket_top"), (1e30, "bracket_bottom")] {
+        for solved in check_solve(&data, &levels, life) {
+            assert_eq!(solved["no_limit"], reason);
+        }
+    }
+    // Times that grow with voltage.
+    let mut rising = example_table();
+    rising["projection"]["voltage"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    for solved in check_solve(&rising, &levels, 1.0) {
+        assert_eq!(solved["no_limit"], "not_decreasing");
+    }
+    let mut input = profile_input(&levels, None);
+    input["projection"]
+        .as_table_mut()
+        .unwrap()
+        .insert("target_life".into(), (-1.0).into());
     refused(&input, "projection.target_life");
+}
+
+#[test]
+fn one_level_has_the_scalar_voltage_limit() {
+    for life in [0.1, 1e-30, 1e30] {
+        let solved = check_solve(&example_table(), &[(3.0, 1.0)], life);
+        // `check_solve` uses these factors.
+        let mut input = example_table();
+        input["projection"]["target_life"] = life.into();
+        input["projection"]["area_ratio"] = 2.5.into();
+        input["projection"]["temperature_factor"] = 1.2.into();
+        let matched = summary(&input);
+        for (row, got) in matched["laws"].as_array().unwrap().iter().zip(&solved) {
+            let want = &row["max_voltage"];
+            match want["limit"].as_f64() {
+                Some(v) => assert!((got["limit"].as_f64().unwrap() - v).abs() <= 2e-12),
+                None => assert_eq!(got["no_limit"], want["no_limit"]),
+            }
+        }
+    }
 }
 
 #[test]
@@ -989,6 +1115,87 @@ fn profile_overflow_names_the_field() {
     }
     input["projection"]["temperature_factor"] = 1e-300.into();
     refused(&input, "non-finite effective_scale");
+}
+
+/// A profile input with these uncensored observations and unit factors.
+fn far_from_data(times: &[f64], voltage: &[f64], levels: &[(f64, f64)]) -> toml::Table {
+    let mut input = profile_input(levels, None);
+    let t = input["projection"].as_table_mut().unwrap();
+    t.insert("times".into(), times.to_vec().into());
+    t.insert("voltage".into(), voltage.to_vec().into());
+    t.insert("censored".into(), vec![false; times.len()].into());
+    input
+}
+
+#[test]
+fn tiny_voltage_scales_respect_the_solved_peak() {
+    fn one_over_e(report: &Value) -> &Value {
+        report["laws"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["law"] == "one_over_e")
+            .unwrap()
+    }
+    let profile = |peak, low| {
+        far_from_data(
+            &[4.0, 1.0, 3.8],
+            &[1e-100, 1e-80, 1e-60],
+            &[(peak, 0.5), (low, 0.5)],
+        )
+    };
+    // Set the target to the forward life at the lower bracket endpoint.
+    let limit = 2.5e-101;
+    let life = one_over_e(&summary(&profile(limit, 0.0)))["life"]
+        .as_f64()
+        .unwrap();
+    let with_target = |peak| {
+        let mut input = profile(peak, 1e-60);
+        // The forward report succeeds even when the solve cannot report a scale.
+        summary(&input);
+        input["projection"]
+            .as_table_mut()
+            .unwrap()
+            .insert("target_life".into(), life.into());
+        input
+    };
+    refused(&with_target(1e240), "max_voltage.scale rounds to zero");
+    let smallest = 0.0_f64.next_up();
+    let exact_peak = limit / smallest;
+    for peak in [8e222, 3e222, exact_peak.next_up().next_up()] {
+        refused(
+            &with_target(peak),
+            "max_voltage.scale rounds the peak above the solved limit",
+        );
+    }
+
+    // The smallest positive multiplier is usable when it reproduces the limit.
+    let solved = summary(&with_target(exact_peak));
+    let max = &one_over_e(&solved)["max_voltage"];
+    bits(&max["scale"], smallest);
+    bits(&max["limit"], limit);
+    let scale = max["scale"].as_f64().unwrap();
+    let applied = summary(&profile(exact_peak * scale, 1e-60 * scale));
+    bits(&one_over_e(&applied)["life"], life);
+
+    // One floating-point step above this limit is within relative roundoff.
+    let nearby = summary(&with_target(exact_peak.next_up()));
+    bits(&one_over_e(&nearby)["max_voltage"]["scale"], smallest);
+}
+
+#[test]
+fn overflowing_voltage_scale_names_the_field() {
+    let mut input = far_from_data(
+        &[1.0, 1.1, 8.0, 8.8, 0.5, 0.55],
+        &[1e-155, 1e-155, 1e-70, 1e-70, 100.0, 100.0],
+        &[(1e-308, 1.0)],
+    );
+    summary(&input);
+    input["projection"]
+        .as_table_mut()
+        .unwrap()
+        .insert("target_life".into(), 0.2.into());
+    refused(&input, "non-finite max_voltage.scale");
 }
 
 #[test]

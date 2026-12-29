@@ -1,0 +1,27 @@
+# M11. The synthetic data of projection.toml under a duty-cycled use profile:
+# 3.0 V for a quarter of each period, off for the rest. With a target life the
+# report also gives how far the profile's voltages can be scaled together.
+schema_version = 1
+
+[projection]
+times = [
+    4.0, 6.4, 8.0, 9.6, 12.0, 16.0,
+    2.0, 3.2, 4.0, 4.8,  6.0,  8.0,
+    1.0, 1.6, 2.0, 2.4,  3.0,  4.0,
+]
+censored = [
+    false, false, false, false, false, true,
+    false, false, false, false, false, true,
+    false, false, false, false, false, true,
+]
+voltage = [
+    2.9, 2.9, 2.9, 2.9, 2.9, 2.9,
+    3.0, 3.0, 3.0, 3.0, 3.0, 3.0,
+    3.1, 3.1, 3.1, 3.1, 3.1, 3.1,
+]
+levels = [{ voltage = 3.0, fraction = 0.25 }, { voltage = 0.0, fraction = 0.75 }]
+period = 0.01            # hours, for the bound on the forward life
+area_ratio = 1.0         # use area / test area
+temperature_factor = 1.0 # same temperature, treated as exact
+target_fraction = 0.1    # cumulative failure fraction at the use area
+target_life = 0.4        # hours, for the maximum voltage scale
