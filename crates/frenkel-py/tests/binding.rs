@@ -243,6 +243,21 @@ fn network_reaches_the_binding_bit_for_bit() {
 }
 
 #[test]
+fn recovery_reaches_the_binding_bit_for_bit() {
+    let text = example("recovery.toml");
+    let want = core::report_to_output(&run_text(&text).unwrap());
+    for n in DEFAULT_THREAD_COUNTS {
+        let got = core::run(&text, Some(n)).unwrap();
+        assert!(same(&got.summary, &want.summary));
+        assert_eq!(got.samples.len(), want.samples.len());
+        for ((a, x), (b, y)) in got.samples.iter().zip(&want.samples) {
+            assert_eq!(a, b);
+            assert!(x.iter().zip(y).all(|(x, y)| same(x, y)), "{a}");
+        }
+    }
+}
+
+#[test]
 fn errors_map_to_cli_messages() {
     let text = example("weibull.toml");
     let e = core::run(&text, Some(0)).unwrap_err();

@@ -50,12 +50,14 @@ mod mixture;
 mod network;
 mod projection;
 mod rating;
+mod recovery;
 mod stack;
 pub(crate) mod structure;
 
 use circuit::{run_circuit, run_loop};
 use gap::run_gap;
 use network::run_network;
+use recovery::run_recovery;
 use stack::{run_stack, run_stack_mc};
 
 /// A user number as a library parameter. The library `Source` has no user
@@ -1191,6 +1193,14 @@ pub(crate) fn execute_with_files<'a, 'b>(
         (None, None)
     };
 
+    let mut recovery_summary = None;
+    if let (Some((lattice, rule)), Some(r)) = (lattice, &input.recovery) {
+        let (summary, reported, cols) = run_recovery(r, lattice, rule)?;
+        parameters.extend(reported);
+        recovery_summary = Some(summary);
+        columns = cols;
+    }
+
     let rating = input
         .rating
         .as_ref()
@@ -1220,6 +1230,7 @@ pub(crate) fn execute_with_files<'a, 'b>(
             damage_export: damage_export_summary,
             structure_files: loaded.summaries,
             network: network_summary,
+            recovery: recovery_summary,
         },
         samples: SampleTable { columns },
         grown,
