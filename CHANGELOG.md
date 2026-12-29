@@ -5,6 +5,11 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The period-average bound of a duty-cycled projection (#870, M11) no longer
+  cancels to zero when one level holds nearly the whole period.
+
 ### Added
 
 - `[projection]` takes a duty-cycled use profile (#870, M11): `levels` in

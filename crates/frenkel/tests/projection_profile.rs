@@ -988,3 +988,43 @@ fn max_voltage_refuses_bad_arguments() {
     }
     assert!(refused(&off, 0.01, 1.0).contains("no level adds damage"));
 }
+
+/// A level holding nearly the whole period has a damage share that rounds to
+/// its time fraction; the bound must not cancel to zero with it (issue #870).
+/// The quantile falls within the first level, held at 2.95 V, so the exact
+/// profile life is the constant-voltage life there.
+#[test]
+fn period_bound_survives_a_dominant_level_whose_share_rounds_to_its_fraction() {
+    let s = draw(&cell(Law::OneOverE, 1.5, 100), 1);
+    let data = observations(&s);
+    let rare = level(2.95, f64::EPSILON / 2.0);
+    let main = level(3.0, 1.0 - f64::EPSILON / 2.0);
+    let first =
+        project_profile(&data, &profile(&[level(2.95, 1.0)], 1.0, 1.0), 0.01).expect("projects");
+    // The first level outlasts the slowest law's life at 2.95 V.
+    let period = 100.0 * first.laws.iter().map(|l| l.life).fold(0.0, f64::max) / rare.fraction;
+    for levels in [[rare, main], [main, rare]] {
+        let p = project_profile(
+            &data,
+            &UseProfile {
+                period: Some(period),
+                ..profile(&levels, 1.0, 1.0)
+            },
+            0.01,
+        )
+        .expect("projects");
+        for (l, constant) in p.laws.iter().zip(&first.laws) {
+            let exact = constant.life;
+            assert!(exact < period * rare.fraction, "{:?}", l.law);
+            let bound = l.period_average_bound.unwrap();
+            let error = (exact - l.life).abs() / l.life;
+            assert!(error > 0.1, "{:?}: {error}", l.law);
+            assert!(bound >= error, "{:?}: {bound} < {error}", l.law);
+            // B = P f (1 - f) (g_main - g_rare) / g_eff.
+            let g = |v: f64| (-(l.fit.intercept + l.fit.slope * covariate(l.law, v))).exp();
+            let b = period * rare.fraction * main.fraction * (g(3.0) - g(2.95))
+                / (rare.fraction * g(2.95) + main.fraction * g(3.0));
+            assert!(rel(bound * l.life, b) < 1e-12, "{:?}", l.law);
+        }
+    }
+}
