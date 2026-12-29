@@ -6,8 +6,8 @@
 //!
 //! The CSV's one non-finite value is `t_BD = inf` on a `censored = true` row:
 //! a sample that never breaks down under an open-ended stress. Every number
-//! in the JSON is finite; it has no per-sample `t_BD`, and its only `null`
-//! is an absent `uncertainty`.
+//! in the JSON is finite; it has no per-sample `t_BD`, and its only `null`s
+//! are an absent `uncertainty` and an unbounded upper bound in `mixture`.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -16,6 +16,7 @@ use std::fmt::Write as _;
 use frenkel::parameter::{Parameter, Source};
 use serde::Serialize;
 
+pub mod mixture;
 pub mod projection;
 pub mod rating;
 mod stack;
@@ -725,6 +726,9 @@ pub struct Summary {
     /// Present when `[weibull]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weibull: Option<WeibullSummary>,
+    /// Present when `[mixture]` ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mixture: Option<mixture::MixtureSummary>,
     /// Present when `[projection]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub projection: Option<projection::ProjectionReport>,
