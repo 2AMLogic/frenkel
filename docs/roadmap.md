@@ -308,6 +308,9 @@ extrapolation.
 laws reproduce their papers' behaviour, and the comparison is in
 [`reports/m2-model-comparison.md`](reports/m2-model-comparison.md) with
 use-condition ratios in [`reports/m2-rating.md`](reports/m2-rating.md).
+The voltage rating and its declared parameter uncertainty run from
+`frenkel-cli` and the Python bindings as `[rating]` (#877), at the anchor's
+2.67 nm and 413.15 K only.
 Open: the 1/E law has a sourced field coefficient for hole generation
 and `Q_BD` (H = 78 MV/cm over 7.4 to 14.2 MV/cm, Chen, Holland and Hu 1986,
 [read]), but no `t_BD` constant `G`: the 1985 paper is [read] (#702) and
@@ -1026,8 +1029,8 @@ Python exposure of this solve are not built.
 **Status (issue #403): parameter-uncertainty primitive in.** `stats::uncertainty` propagates
 declared input uncertainties to a derived output (first order, log space, independent inputs) and
 reports parameter apart from sampling variance ([`design/m11-parameter-uncertainty.md`](design/m11-parameter-uncertainty.md)).
-It is wired into the low tail (#406) and, as `[projection.uncertainty]` of `frenkel-cli`, into
-projection (#871). Wiring into rating is open.
+Low-tail (#406), projection (#871, `[projection.uncertainty]`) and rating (#877,
+`[rating.uncertainty]`) are wired into the command line.
 
 A two-mode (intrinsic plus extrinsic) Weibull mixture fit with profile bounds and
 per-mode area scaling is in (#367, `stats::mixture`, `docs/weibull-statistics.md`

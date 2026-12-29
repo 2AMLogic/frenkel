@@ -47,6 +47,7 @@ mod circuit;
 mod gap;
 mod growth;
 mod projection;
+mod rating;
 mod stack;
 
 use circuit::{run_circuit, run_loop};
@@ -229,11 +230,12 @@ type UserNumber<'a> = dyn FnMut(&str, Number, &'static str) -> Result<f64, CliEr
 /// group) written `repeat` times is expanded in place. `path` names the
 /// array in messages.
 fn flatten_segments(
+    root: &str,
     path: &str,
     entries: &[SegmentInput],
     user: &mut UserNumber<'_>,
 ) -> Result<Vec<Segment>, CliError> {
-    let invalid = |e| CliError::Invalid(format!("stress.segments: {e}"));
+    let invalid = |e| CliError::Invalid(format!("{root}: {e}"));
     let mut out = Vec::new();
     for (i, seg) in entries.iter().enumerate() {
         let here = format!("{path}[{i}]");
@@ -247,7 +249,7 @@ fn flatten_segments(
             None => 1,
         };
         let body = if let Some(group) = &seg.segments {
-            flatten_segments(&key("segments"), group, user)?
+            flatten_segments(root, &key("segments"), group, user)?
         } else {
             let duration = match seg.duration {
                 Some(n) => user(&key("duration"), n, "s")?,
@@ -350,7 +352,7 @@ fn build_stress(s: &StressSection, t_ox: f64) -> Result<BuiltStress, CliError> {
         }
         StressMode::Schedule => {
             let entries = s.segments.as_deref().expect(given);
-            let built = flatten_segments("stress.segments", entries, &mut user)?;
+            let built = flatten_segments("stress.segments", "stress.segments", entries, &mut user)?;
             let schedule_error = |e| CliError::Invalid(format!("stress.segments: {e}"));
             let schedule = Schedule::new(built).map_err(schedule_error)?;
             let stress =
@@ -1137,6 +1139,12 @@ pub(crate) fn execute_with_export<'a>(
         (None, None)
     };
 
+    let rating = input
+        .rating
+        .as_ref()
+        .map(|r| rating::run(r, &mut parameters))
+        .transpose()?;
+
     let population = population.map(|p| p.append_to(&mut columns));
     Ok(Report {
         summary: Summary {
@@ -1147,6 +1155,7 @@ pub(crate) fn execute_with_export<'a>(
             integrator: integrator_summary,
             weibull: weibull_summary_out,
             projection: input.projection.as_ref().map(projection::run).transpose()?,
+            rating,
             low_tail: low_tail_summary_out,
             stack: stack_summary,
             stack_mc: stack_mc_summary,

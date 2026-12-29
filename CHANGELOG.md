@@ -7,6 +7,14 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- The voltage rating on the command line and in Python (#877, M11): a
+  `[rating]` section (`schema_version = 1`) with a reference failure point, a
+  target area and fraction and a finite budget, and `[rating.uncertainty]` for
+  the reference fraction and the power-law exponent. `summary.json` gains a
+  `rating` block with each anchored law's maximum peak bias, or why there is
+  none. `frenkel_cli::input::Input` and `frenkel_cli::output::Summary` gain a
+  `rating` field.
+
 - The maximum voltage scale of a use profile for a target life (#872, M11).
   `frenkel::stats::projection_profile::max_profile_voltage` scales every level
   voltage by one factor at fixed duty fractions and returns, for each of the
