@@ -102,7 +102,7 @@ combined with `[percolation]` (one `[lattice]` serves both). Example:
 both). For the same reason `[percolation]` and `[integrator]` cannot be
 combined. `[lattice]` also goes with `[circuit]`. A run needs at least one of
 `[percolation]`, `[integrator]`, `[weibull]`, `[circuit]`, `[stack]`, `[stack_mc]`,
-`[gap]`, `[low_tail]` and `[projection]`. The command-line option `--threads N`
+`[gap]`, `[low_tail]`, `[projection]` and `[rating]`. The command-line option `--threads N`
 sets only the rayon pool size and cannot change results.
 
 ### `[projection]` (M11, #830)
@@ -139,6 +139,70 @@ period = 0.01
 
 Giving both selectors, neither, `period` with `use_voltage`, or `use_voltage`
 without `target_life` is an invalid-input error.
+
+### `[rating]` and `[rating.uncertainty]` (M2/M11, #877)
+
+The voltage rating of `frenkel::rating::rate`: the maximum peak bias at which
+a budget fails at most `fraction` of parts of `area`, for each of the four
+anchored laws. It can run alone with `schema_version = 1`. See
+[`m2-kinetics.md`](m2-kinetics.md), section 7, for the method and
+[the synthetic example](../../examples/rating.toml).
+
+The oxide is fixed at the anchor the laws are built at, `t_ox` = 2.67 nm and
+`T` = 413.15 K (`frenkel::comparison::OXIDE_THICKNESS` and `TEMPERATURE`).
+They are not keys, so they cannot be set off the anchor; the summary reports
+them.
+
+| Key | Type / unit | Meaning |
+|---|---|---|
+| `rating.beta` | positive number | Weibull slope, the same for reference and target. |
+| `rating.area` | positive number, m^2 | Area of the rated parts. |
+| `rating.fraction` | number in (0, 1) | Allowed failure fraction at the end of the budget. |
+| `rating.segments` | array | The budget, below. |
+| `rating.reference.voltage` | positive number, V | Constant bias of the reference point. |
+| `rating.reference.time` | positive number, s | Its duration. |
+| `rating.reference.area` | positive number, m^2 | Area of the reference parts. |
+| `rating.reference.fraction` | number in (0, 1) | Fraction of them failed by `time`. |
+| `rating.reference.source` | string, optional | Where the point comes from. Without it the reference is reported as `assumed`. |
+
+The reference is one statement: a constant `voltage` held for `time` on
+`area` fails a fraction `fraction`. It fixes, for every law, the damage at
+which a given fraction fails (the laws' own `lambda_ref` cancels), and the
+laws are anchored at its voltage, where `d ln lambda / d ln V` = 44. The
+rating is absolute only as far as that point is a measurement. A `source` is
+copied into the report and does not change any number.
+
+**Budget form.** `segments` takes the entries of `stress.segments` (`start`,
+`end` or `rate`, `duration`, and `repeat` on a segment or a group). It is a
+bias *shape*: the rating scales every voltage by one factor and keeps the
+durations. One held segment, several segments and a linear ramp are all
+allowed. Every segment needs a finite `duration`, the peak bias must not be
+zero, and `temperature` and uncertainties on the numbers are refused. There is
+no pulsed or frequency-term form.
+
+`[rating.uncertainty]` has two optional keys, `reference_fraction` and
+`exponent` (the power-law `n`), each `{ sigma, alternatives = [{ value,
+source }] }` with at least one of the two. `sigma` is an absolute standard
+uncertainty, `>= 0`. An `exponent` declaration of any form needs a budget of
+**one held segment** (`frenkel::rating_uncertainty` derives the closed form
+for that case only); the other three laws list `exponent n` as `unused`.
+
+The output's `parameter_interval` is the 95 % interval of the rated bias from
+the sigmas, first order in `ln V`. The `alternatives` are something else: the
+rated bias recomputed with each sourced value, reported as the lowest and
+highest with their values and sources. They are a range, carry no probability
+and are not part of the interval. A zero or absent sigma gives no interval.
+
+`[uncertainty]` (which belongs to `[low_tail]`) is refused with `[rating]`.
+
+**Output.** `summary.json` gains a `rating` block: the anchor values, the
+request, the `reference` with its `source` (`assumed` or `citation`), and
+`laws` in `Law::ALL` order. Each has `law`, `limit` (`{"found": {scale,
+peak_bias, field}}`, or `{"no_limit": "bracket_top" | "bracket_bottom" |
+"field_limit"}`), `out_of_range` and `bounds_read`. With
+`[rating.uncertainty]` each law also has `propagation` and
+`parameter_interval` (both `null` for no limit) and `unused`. A failed or
+non-finite calculation is an error and writes no `summary.json`.
 
 ### `[rate_law]`, `[stress]` and `[integrator]` (M2, #216)
 

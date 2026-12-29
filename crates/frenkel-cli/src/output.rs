@@ -17,6 +17,7 @@ use frenkel::parameter::{Parameter, Source};
 use serde::Serialize;
 
 pub mod projection;
+pub mod rating;
 mod stack;
 
 pub use stack::{
@@ -727,6 +728,9 @@ pub struct Summary {
     /// Present when `[projection]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub projection: Option<projection::ProjectionReport>,
+    /// Present when `[rating]` ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rating: Option<rating::RatingSummary>,
     /// Present when `[low_tail]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub low_tail: Option<LowTailSummary>,

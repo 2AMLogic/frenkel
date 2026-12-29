@@ -7,7 +7,7 @@ use frenkel_cli::output::Column;
 use frenkel_cli::run::{run_text, run_text_threads};
 use frenkel_py::core::{self, Value};
 
-const EXAMPLES: [&str; 7] = [
+const EXAMPLES: [&str; 8] = [
     "growth.toml",
     "percolation.toml",
     "weibull.toml",
@@ -15,6 +15,7 @@ const EXAMPLES: [&str; 7] = [
     "pulsed.toml",
     "stack.toml",
     "projection.toml",
+    "rating.toml",
 ];
 
 fn example(name: &str) -> String {
@@ -529,4 +530,74 @@ fn profile_errors_reach_the_binding() {
             assert_eq!(e.to_string(), want);
         }
     }
+}
+
+/// A dict input (#877): the value tree the Python layer builds from a dict,
+/// with uncertainty, gives the CLI's summary for the same TOML.
+#[test]
+fn rating_dict_input_with_uncertainty_matches_the_cli() {
+    let map = |entries: &[(&str, Value)]| {
+        Value::Map(
+            entries
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), v.clone()))
+                .collect(),
+        )
+    };
+    let f = Value::Float;
+    let text = |s: &str| Value::Str(s.to_owned());
+    let dict = map(&[
+        ("schema_version", Value::Int(1)),
+        (
+            "rating",
+            map(&[
+                ("beta", f(1.5)),
+                ("area", f(1.0e-12)),
+                ("fraction", f(1.0e-4)),
+                (
+                    "segments",
+                    Value::List(vec![map(&[
+                        ("duration", f(315_576_000.0)),
+                        ("start", f(1.0)),
+                    ])]),
+                ),
+                (
+                    "reference",
+                    map(&[
+                        ("voltage", f(3.5)),
+                        ("time", f(1000.0)),
+                        ("area", f(1.0e-12)),
+                        ("fraction", f(0.5)),
+                    ]),
+                ),
+                (
+                    "uncertainty",
+                    map(&[
+                        ("reference_fraction", map(&[("sigma", f(0.05))])),
+                        (
+                            "exponent",
+                            map(&[
+                                ("sigma", f(1.0)),
+                                (
+                                    "alternatives",
+                                    Value::List(vec![map(&[
+                                        ("value", f(40.0)),
+                                        ("source", text("a caller's source")),
+                                    ])]),
+                                ),
+                            ]),
+                        ),
+                    ]),
+                ),
+            ]),
+        ),
+    ]);
+    let toml = core::value_to_toml(&dict).unwrap();
+    let got = core::run(&toml, None).unwrap();
+    let written = example("rating.toml").replace(
+        "exponent = { sigma = 1.0 }",
+        "exponent = { sigma = 1.0, alternatives = [{ value = 40.0, source = \"a caller's source\" }] }",
+    );
+    let want = core::report_to_output(&run_text(&written).unwrap());
+    assert!(same(&got.summary, &want.summary));
 }
