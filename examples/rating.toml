@@ -1,0 +1,25 @@
+# M2/M11: the voltage rating of the four anchored laws, with declared
+# uncertainty. The reference point is synthetic (no source, so it is reported
+# as assumed): 3.5 V held for 1000 s on 1e-12 m^2 fails half the parts.
+# The rating is the largest held bias that fails at most 1e-4 of parts of the
+# same area in ten years (315576000 s).
+# The oxide is fixed at the anchor, 2.67 nm and 413.15 K.
+schema_version = 1
+
+[rating]
+beta = 1.5        # Weibull slope, dimensionless
+area = 1.0e-12    # m^2
+fraction = 1.0e-4
+# The budget is a bias shape: every voltage is scaled together.
+segments = [{ duration = 315576000.0, start = 1.0 }]
+
+[rating.reference]
+voltage = 3.5     # V
+time = 1000.0     # s
+area = 1.0e-12    # m^2
+fraction = 0.5
+
+[rating.uncertainty]
+# Absolute standard uncertainties; both values are illustrative.
+reference_fraction = { sigma = 0.05 }
+exponent = { sigma = 1.0 }

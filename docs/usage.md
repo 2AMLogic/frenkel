@@ -111,7 +111,8 @@ It writes:
 - **`samples.csv`** — a header and one row per sample. For this input the
   columns are `sample,defects,N_BD`. An input whose sections produce no
   per-sample rows writes no `samples.csv` at all; of the examples below,
-  `circuit.toml`, `low_tail_splitting.toml`, `projection.toml`, `stack.toml`
+  `circuit.toml`, `low_tail_splitting.toml`, `projection.toml`,
+  `rating.toml`, `stack.toml`
   and `stack_coaxial.toml` write only `summary.json`.
 - **`grown.csv`** is optional. In `examples/growth.toml`, `save_paths = 3`
   records each cell added to the first three paths in growth order.
@@ -153,6 +154,22 @@ electrode, which is the **top** of the file. `[stack_mc]` also needs
 in `[stack_mc.layer_settings.<name>]`. The full rules, including when a layer
 needs an inline `eps_r`, are in [`design/m6-cli.md`](design/m6-cli.md),
 "Structure files".
+
+### Voltage rating
+
+A `[rating]` section answers: what is the largest bias this budget may carry
+on this area at this failure fraction, under each of four rate laws? It takes
+a reference failure point and a budget, and optionally the uncertainty of the
+reference fraction and of the power-law exponent:
+
+```sh
+cargo run --release -p frenkel-cli -- run examples/rating.toml -o /tmp/rating
+```
+
+The oxide is fixed at 2.67 nm and 413.15 K. The keys, the budget form, the
+held-segment restriction on an exponent uncertainty, and the difference
+between the parameter interval and the sourced alternatives are in
+[`design/m6-cli.md`](design/m6-cli.md), "`[rating]`".
 
 ### Pulse frequency
 
@@ -291,6 +308,7 @@ The `summary.json` sections column names the top-level blocks in each report.
 | [`examples/stack_coaxial.toml`](../examples/stack_coaxial.toml) | M3 | The same two layers as concentric shells around an inner electrode (`geometry = "coaxial_cylindrical"`, `r_inner` in metres): the field falls as `1 / r` through each shell and the capacitance is per unit axial length. One solve, no samples. | `stack` |
 | [`examples/circuit.toml`](../examples/circuit.toml) | M5/M6 | A breakdown spot grown through a current limit (compliance), reported at the stop of its growth. The lower the limit, the higher the final spot resistance. | `circuit` |
 | [`examples/growth.toml`](../examples/growth.toml) | M7 | Paths grow from a needle towards two electrodes. Compare `growth.touched.left.probability` and `growth.touched.right.probability` and trace the first three paths in `grown.csv`. | `growth` |
+| [`examples/rating.toml`](../examples/rating.toml) | M2/M11 | The maximum held bias for a ten-year budget under each of four laws, with the interval from a declared reference-fraction and exponent uncertainty. A synthetic reference, reported as `assumed`. | `rating` |
 | [`examples/pulsed.toml`](../examples/pulsed.toml) | M8 | Time to breakdown under a unipolar pulsed stress: `v_on` for `duty × period` of each period, `v_off` for the rest, until `horizon`. `time_calibrated = false`. | `integrator` |
 | [`examples/population.toml`](../examples/population.toml) | M6/M8 | Failure fractions at four times for intrinsic and extrinsic samples under constant voltage. The CSV gives each sample's thickness ratio, realised area ratio, edge field factor and extrinsic flag. | `integrator`, `population` |
 | [`examples/stack_mc.toml`](../examples/stack_mc.toml) | M8 | Breakdown of a two-layer stack at constant voltage: each layer runs its own Monte Carlo under its own field, and the stack breaks down when its first layer does. `samples.csv` says which layer that was. | `stack_mc` |
