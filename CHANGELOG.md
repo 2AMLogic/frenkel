@@ -14,6 +14,12 @@ All notable changes to this project are recorded here. The format follows
   and their summaries are unchanged. For Rust users of `frenkel-cli`,
   `Summary::projection` is now a `ProjectionReport` enum, and
   `ProjectionSection::use_voltage` and `target_life` are `Option`s.
+- The maximum voltage scale of a use profile for a target life (#872, M11).
+  `frenkel::stats::projection_profile::max_profile_voltage` scales every level
+  voltage by one factor at fixed duty fractions and returns, for each of the
+  four laws, the highest peak voltage (V) as a `MaxVoltage`
+  (`ProfileLawMaxVoltage`), over the bracket of the one-voltage solve. Library
+  only.
 - A damage export as the dose input of a breakdown run (#865, M4).
   `frenkel::radiation::film_layer_doses` maps a `# damage export v2` map onto
   the layers of a lattice, given the `x` of the film top: energy and mass are
@@ -50,8 +56,7 @@ All notable changes to this project are recorded here. The format follows
   every case agrees within 3.5 standard deviations of sampling and fitting
   plus the period-average bound; the block is in
   `docs/reports/m11-projection.md`, section 5, with the limits of period
-  averaging in section 6. Not built: a maximum use voltage for a profile,
-  the CLI `[projection]` table for profiles, and recovery.
+  averaging and the assumption of no recovery in section 6.
 - `frenkel-cli run` and `frenkel.run` accept an optional `[gap]` section
   (#859) for breakdown across a lateral or vertical gap at constant voltage
   (`frenkel::gap`, M8), with either geometry, an optional spacing spread, an

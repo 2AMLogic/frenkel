@@ -128,7 +128,7 @@ section. See [the synthetic example](../../examples/projection.toml).
 | `area_ratio` | positive number | Use area divided by test area. |
 | `temperature_factor` | positive number | Caller-supplied Weibull scale ratio η(use temperature) / η(stress temperature), shared by all four laws. |
 | `target_fraction` | number in (0, 1) | Cumulative failure fraction at the use area. |
-| `target_life` | positive number, same unit as `times` | Life to meet when finding the maximum use voltage. With `levels` it may be given and must still be positive and finite, but it is unused and not reported: a profile has no maximum voltage. |
+| `target_life` | positive number, same unit as `times` | Life to meet when finding the maximum use voltage. The CLI uses and reports this target only with `use_voltage`. With `levels` it is optional and must be positive and finite if supplied. |
 
 A profile replaces `use_voltage = 3.0` with, for example,
 
