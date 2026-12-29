@@ -298,3 +298,41 @@ module's unit test; all pass):
   zero in `f64`. Applying the area adjustment in log space recovers the
   independently targeted 3 V peak for each law within `2e-12 V`.
 - Flat and increasing fits return `NotDecreasing`.
+
+## 8. Coverage of the interval under a profile
+
+Issue #888. The cells and the pass rule below were written and committed
+before the study was first run.
+
+**Samples.** The 27 cells of section 3: E model, 1/E and power law; stress
+range (V max / V min) 1.05, 1.2 and 1.5; 10, 30 and 100 observations at each of
+three stress levels; Type I censoring with an expected censored fraction of 0.2
+at every level; `β` = 2. The samples are the same draws as in section 3, 1000
+replicates per cell. As there, only the generating law's form is fitted.
+
+**Use conditions.** Each cell is projected under two profiles, at `F` = 0.01,
+use area ratio 1 and temperature factor 1 (54 cells in all).
+
+| profile | levels (voltage: fraction of the period) |
+|---|---|
+| A | 2.0 V: 0.1; 1.9 V: 0.9 |
+| B | 2.2 V: 0.01; 2.0 V: 0.19; 1.9 V: 0.5; 0 V: 0.3 |
+
+The levels were chosen from the true damage rates alone. An on/off wave with a
+0 V off state only shifts `ln t_F` by a constant and would repeat section 3,
+so both profiles have active levels of unequal rate. In profile A the two
+levels both carry a substantial share of the damage under every generating
+law. Profile B does so under the E model and the power law; under 1/E its
+2.2 V level dominates.
+
+**True life.** `t_F = η_eff (−ln(1−F))^(1/β)` with
+`1 / η_eff = Σ f_i / η(V_i)` over the active levels, from the generating law's
+known parameters, not from a fit.
+
+**Pass rule.** A cell with at least 30 mean failures is required and passes if
+its coverage lies in 0.95 ± 0.02 (roadmap M11 (a)). A cell with fewer is
+reported and not judged. A required cell outside the band is reported as a
+failure; the seed, the cells and the band do not change after the results. The
+two profiles share their samples, so their cells are not independent. With a
+standard error near 0.007 per cell, a cell near the edge of the band can fall
+on either side of it by sampling alone.
