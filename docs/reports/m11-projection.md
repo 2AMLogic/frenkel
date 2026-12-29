@@ -246,6 +246,55 @@ where every case agrees, and would grow at a smaller fraction.
   voltage inside the stress data, `F = 0.1`, and a period that gives tens to
   hundreds of periods per life. Coverage of the interval under a profile is
   not studied beyond the one-level case of section 3, which is bit-identical.
-- **Not built.** A maximum use voltage for a profile (it needs a rule for how
-  a profile scales), and declared parameter uncertainty of `τ` and `F`
+- **Not built.** Declared parameter uncertainty of `τ` and `F`
   (`projection_uncertainty`) beside a profile.
+
+## 7. Maximum voltage scale of a profile
+
+`stats::projection_profile::max_profile_voltage` (issue #872) takes a profile
+and a `Target { fraction, life }` and returns a typed `MaxVoltage` for each of
+the four fitted laws, with its ΔAIC and candidate flag. It keeps the additive
+damage, no recovery, period-average model of section 5.
+
+**Scaling rule.** Every level voltage becomes `V_i(s) = s V_i`, `s > 0`, and
+every fraction is kept. A 0 V off state adds no damage and a zero-fraction
+level is ignored, also when the peak is identified. Only the ratios between the
+input voltages matter. The solve is of the point estimate
+
+```text
+t_F(s) = τ η_eff(s) [-ln(1 − F) / ρ]^(1/β),   1 / η_eff(s) = Σ_active f_i / η(s V_i)
+```
+
+**Result and units.** `MaxVoltage::Limit(v)` is the **peak active voltage**
+`v = s max_active(V_i)` in volts, so `s = v / max_active(V_i)`. The target life
+is in the unit of the observed times.
+
+**Bracket and outcomes.** `v` runs from the lowest tested voltage divided by 4
+to the highest multiplied by 4 (`BRACKET_FACTOR`), with the absolute bisection
+tolerance `1e-12 V` of the one-voltage solve, whose search it shares.
+`NotDecreasing`: the life does not fall across the bracket (flat or increasing
+fit). `BracketBottom`: the life misses the target at the lower end.
+`BracketTop`: the life meets the target at the upper end, equality included.
+Equality at the lower end returns that end.
+
+The solve gives no interval and no period-average error bound. A period in the
+profile is validated and not used; `project_profile` at the scaled levels gives
+the bound of section 6.
+
+**Verification** (deterministic fixtures, `tests/projection_profile.rs` and the
+module's unit test; all pass):
+
+- One level at duty 1 agrees with `stats::projection::project` for the four
+  laws within `2e-12 V`, with the same `NoLimit` variants.
+- An on/off wave of duty 0.25 with a 0 V off state agrees, within `2e-12 V`,
+  with the one-voltage solve for a target life of `0.25 t`.
+- Two active levels with area ratio 4 and temperature factor 2: the target is
+  computed from the weighted rate sum at a chosen peak of 3.2 V, and each law
+  recovers that peak within `2e-12 V`.
+- At both bracket ends, each law distinguishes the reported lifetime from
+  the next smaller and next larger representable targets. At the lower end
+  a profile scaled by one recovers the endpoint exactly.
+- At `F = 1e-320` and area ratio `1e4`, the area-adjusted hazard rounds to
+  zero in `f64`. Applying the area adjustment in log space recovers the
+  independently targeted 3 V peak for each law within `2e-12 V`.
+- Flat and increasing fits return `NotDecreasing`.

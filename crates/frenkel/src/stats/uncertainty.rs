@@ -17,8 +17,8 @@
 //! ```
 //!
 //! The derivative is a deterministic central difference (a four-point
-//! Richardson stencil), so the result does not depend on thread count; no
-//! parallelism is used. The variance is split into **sampling** (supplied by
+//! Richardson stencil), or analytic where the caller knows it in closed form,
+//! so the result does not depend on thread count; no parallelism is used. The variance is split into **sampling** (supplied by
 //! the caller), **parameter** (this module) and **combined** (their sum, the
 //! two being independent), with the input of the largest parameter share
 //! named.
@@ -121,6 +121,8 @@ pub enum UncertaintyError {
     /// The function returned a value that is not finite and positive, so
     /// `ln y` is undefined. The value is the offending output.
     NonPositiveOutput(f64),
+    /// The sensitivity to an input is too large to represent.
+    NonFiniteSensitivity(&'static str),
 }
 
 impl fmt::Display for UncertaintyError {
@@ -141,6 +143,7 @@ impl fmt::Display for UncertaintyError {
             Self::InvalidSamplingVariance => {
                 f.write_str("sampling variance must be finite and non-negative")
             }
+            Self::NonFiniteSensitivity(n) => write!(f, "{n}: sensitivity is not finite"),
             Self::NonPositiveOutput(y) => {
                 write!(
                     f,
@@ -160,7 +163,9 @@ pub struct Input<'a> {
     parameter: Parameter,
     sigma: Option<f64>,
     scale: Scale,
-    exact_sensitivity: Option<f64>,
+    /// Analytic `(sensitivity on the input's scale, ∂²ln y/∂x² / ∂ln y/∂x)`,
+    /// the second against `x` itself and used for a [`Scale::Linear`] input.
+    analytic: Option<(f64, f64)>,
     alternatives: Vec<Alternative<'a>>,
 }
 
@@ -172,7 +177,7 @@ impl<'a> Input<'a> {
             sigma: parameter.uncertainty(),
             parameter,
             scale: Scale::Linear,
-            exact_sensitivity: None,
+            analytic: None,
             alternatives: Vec::new(),
         }
     }
@@ -197,7 +202,20 @@ impl<'a> Input<'a> {
     #[must_use]
     pub(crate) fn power_law(mut self, s: f64) -> Self {
         self.scale = Scale::Log;
-        self.exact_sensitivity = Some(s);
+        self.analytic = Some((s, 0.0));
+        self
+    }
+
+    /// A linear-scale input with known derivatives of `ln y`: `slope` is
+    /// `∂ln y/∂x` and `relative_curvature` is `(∂²ln y/∂x²) / slope`. No
+    /// finite difference is taken, so the accuracy does not depend on how
+    /// close the value is to the edge of the function's domain. A declared
+    /// `σ` must still leave `ln y` defined a few thousandths of `σ` to either
+    /// side.
+    #[must_use]
+    pub(crate) fn derivatives(mut self, slope: f64, relative_curvature: f64) -> Self {
+        self.scale = Scale::Linear;
+        self.analytic = Some((slope, relative_curvature));
         self
     }
 
@@ -421,42 +439,65 @@ where
     for (k, input) in inputs.iter().enumerate() {
         let x = x0[k];
         let sigma = input.sigma.unwrap_or(0.0);
-        let (slope, curv) = match input.exact_sensitivity {
-            Some(s) => (s, 0.0),
+        // For g = ln y against ln x, d ln y/dx = g'/x and d²ln y/dx² =
+        // (g'' - g')/x². Use the relative sigma directly so neither x² nor
+        // (g'/x)² has to be representable.
+        let scaled_sigma = match input.scale {
+            Scale::Linear => sigma,
+            Scale::Log => sigma / x,
+        };
+        // `relative_curvature` is `(d²ln y/dx²)/(dln y/dx)`, times `x` for a
+        // log input, so that it times `scaled_sigma` is the curvature ratio.
+        let at = |t: f64| -> Result<f64, UncertaintyError> {
+            let mut xs = x0.clone();
+            xs[k] = match input.scale {
+                Scale::Log => x * t.exp(),
+                Scale::Linear => x + t,
+            };
+            ln_f(&xs)
+        };
+        let (slope, relative_curvature) = match input.analytic {
+            Some((slope, linear)) => {
+                if !slope.is_finite() {
+                    return Err(UncertaintyError::NonFiniteSensitivity(input.name));
+                }
+                match input.scale {
+                    Scale::Linear => {
+                        if sigma > 0.0 {
+                            at(2.0 * STEP * sigma)?;
+                            at(-2.0 * STEP * sigma)?;
+                        }
+                        (slope, linear)
+                    }
+                    // `ln y` linear in `ln x`: g'' = 0.
+                    Scale::Log => (slope, -1.0),
+                }
+            }
             None => {
                 // Step in the sensitivity variable: ln x for Log, x for Linear.
                 let h = match input.scale {
                     Scale::Log => STEP,
                     Scale::Linear => STEP * x.abs().max(sigma).max(f64::MIN_POSITIVE.sqrt()),
                 };
-                let at = |t: f64| -> Result<f64, UncertaintyError> {
-                    let mut xs = x0.clone();
-                    xs[k] = match input.scale {
-                        Scale::Log => x * t.exp(),
-                        Scale::Linear => x + t,
-                    };
-                    ln_f(&xs)
-                };
                 let (p1, m1, p2, m2) = (at(h)?, at(-h)?, at(2.0 * h)?, at(-2.0 * h)?);
                 // Four-point central difference, error O(h^4); and the three-point
                 // second difference.
                 let slope = (8.0 * (p1 - m1) - (p2 - m2)) / (12.0 * h);
                 let curv = (p1 - 2.0 * l0 + m1) / (h * h);
-                (slope, curv)
+                let curvature_term = match input.scale {
+                    Scale::Linear => curv,
+                    Scale::Log => curv - slope,
+                };
+                (slope, curvature_term / slope)
             }
         };
-        // For g = ln y against ln x, d ln y/dx = g'/x and d²ln y/dx² =
-        // (g'' - g')/x². Use the relative sigma directly so neither x² nor
-        // (g'/x)² has to be representable.
-        let (scaled_sigma, curvature_term) = match input.scale {
-            Scale::Linear => (sigma, curv),
-            Scale::Log => (sigma / x, curv - slope),
-        };
-        let variance = (slope * scaled_sigma).powi(2);
-        let ratio = if sigma > 0.0 && slope != 0.0 {
-            (curvature_term / slope).abs() * scaled_sigma
+        let (variance, ratio) = if sigma > 0.0 && slope != 0.0 {
+            (
+                (slope * scaled_sigma).powi(2),
+                relative_curvature.abs() * scaled_sigma,
+            )
         } else {
-            0.0
+            (0.0, 0.0)
         };
         parameter_variance += variance;
         if variance > 0.0 && dominant.is_none_or(|(_, v)| variance > v) {

@@ -17,6 +17,10 @@
 //!   written here;
 //! - the candidate and spread rules hold under a profile (agreement and
 //!   refusal of one number), and the report names the profile;
+//! - the maximum peak voltage of a scaled profile (issue #872): one level and
+//!   an on/off wave against `stats::projection::project`, two active levels
+//!   against independent arithmetic, the three no-limit cases and the bracket
+//!   ends, and refused arguments;
 //! - the `PulsedStress` Monte Carlo of `projection_pulsed_validation` agrees
 //!   with the projection at every duty within its prespecified tolerance, the
 //!   report block equals the library's output byte for byte, and the run is
@@ -36,11 +40,12 @@ use frenkel::projection_pulsed_validation::{
 };
 use frenkel::stats::model_selection::{cells, covariate, draw, log_likelihood, Cell, Sample};
 use frenkel::stats::projection::{
-    project, Observations, Projection, ProjectionError, Statement, Target, UseCondition,
-    CANDIDATE_DELTA_AIC, SPREAD_FACTOR, Z_95,
+    project, MaxVoltage, NoLimit, Observations, Projection, ProjectionError, Statement, Target,
+    UseCondition, BRACKET_FACTOR, CANDIDATE_DELTA_AIC, SPREAD_FACTOR, Z_95,
 };
 use frenkel::stats::projection_profile::{
-    project_profile, render_profile_projection, Level, UseProfile, FRACTION_SUM_TOL,
+    max_profile_voltage, project_profile, render_profile_projection, Level, UseProfile,
+    FRACTION_SUM_TOL,
 };
 use frenkel::testing::{assert_embedded_block, assert_f64_bits_identical_across_threads};
 
@@ -742,4 +747,244 @@ fn pulsed_validation_is_bit_identical_on_1_2_and_8_threads() {
             .collect::<Vec<_>>()
     });
     assert_eq!(out.len(), 9 * CASES.len());
+}
+
+/// Agreement in volts of a solved peak with its reference, from the bisection
+/// tolerance of `1e-12 V` on each side.
+const PEAK_TOL: f64 = 2.0e-12;
+
+fn limit(m: MaxVoltage) -> f64 {
+    match m {
+        MaxVoltage::Limit(v) => v,
+        MaxVoltage::NoLimit(why) => panic!("no limit: {why:?}"),
+    }
+}
+
+fn assert_same_max(a: MaxVoltage, b: MaxVoltage, law: Law) {
+    match (a, b) {
+        (MaxVoltage::Limit(a), MaxVoltage::Limit(b)) => {
+            assert!((a - b).abs() <= PEAK_TOL, "{law:?}: {a} vs {b}");
+        }
+        _ => assert_eq!(a, b, "{law:?}"),
+    }
+}
+
+#[test]
+fn max_voltage_of_one_level_and_an_on_off_wave_matches_dc() {
+    let s = draw(&cell(Law::PowerLaw, 1.5, 100), 2);
+    let data = observations(&s);
+    let u = UseCondition {
+        voltage: 2.0,
+        temperature_factor: 3.0,
+        area_ratio: 4.0,
+    };
+    // In-bracket, above the bracket's lives and below them.
+    let mut finite = 0;
+    for life in [1.0e3, 1.0e-300, 1.0e300] {
+        let target = Target { life, ..TARGET };
+        for duty in [1.0, 0.25] {
+            // The level voltage sets no scale of the answer.
+            for v in [0.7, 2.0] {
+                let levels = [level(v, duty), level(0.0, 1.0 - duty), level(50.0, 0.0)];
+                let p = profile(&levels, u.temperature_factor, u.area_ratio);
+                let got = max_profile_voltage(&data, &p, &target).expect("solves");
+                let dc_target = Target {
+                    life: duty * life,
+                    ..target
+                };
+                let dc = project(&data, &u, &dc_target).expect("projects");
+                assert_eq!(got.len(), 4);
+                for (g, d) in got.iter().zip(&dc.laws) {
+                    assert_eq!((g.law, g.fit, g.candidate), (d.law, d.fit, d.candidate));
+                    assert_eq!(g.delta_aic.to_bits(), d.delta_aic.to_bits());
+                    assert_same_max(g.max_voltage, d.max_voltage, g.law);
+                    finite += usize::from(matches!(g.max_voltage, MaxVoltage::Limit(_)));
+                }
+            }
+        }
+    }
+    // Every law, both duties and both level voltages have an in-bracket case.
+    assert_eq!(finite, 16);
+}
+
+#[test]
+fn max_voltage_recovers_the_peak_of_two_active_levels() {
+    let s = draw(&cell(Law::OneOverE, 1.5, 100), 1);
+    let data = observations(&s);
+    let (tau, rho, f, peak) = (2.0, 4.0, 0.05_f64, 3.2);
+    let c = -(-f).ln_1p() / rho;
+    // Peak 5 V as given, listed second; the other level at 0.8 of it.
+    let levels = [level(4.0, 0.3), level(5.0, 0.2), level(0.0, 0.5)];
+    let p = profile(&levels, tau, rho);
+    // The same ratios at subnormal voltages require a scale larger than f64::MAX.
+    let tiny = levels.map(|l| level(l.voltage * f64::from_bits(1), l.fraction));
+    let fits = project_profile(&data, &p, f).expect("projects");
+    for l in &fits.laws {
+        let eta = |v: f64| (l.fit.intercept + l.fit.slope * covariate(l.law, v)).exp();
+        let inverse = 0.3 / eta(0.8 * peak) + 0.2 / eta(peak);
+        let target = Target {
+            fraction: f,
+            life: tau * c.powf(1.0 / l.fit.beta) / inverse,
+        };
+        for input in [&p, &profile(&tiny, tau, rho)] {
+            let got = max_profile_voltage(&data, input, &target).expect("solves")[index(l.law)];
+            let v = limit(got.max_voltage);
+            assert!((v - peak).abs() <= PEAK_TOL, "{:?}: {v}", l.law);
+        }
+    }
+}
+
+#[test]
+fn max_voltage_recovers_a_root_when_the_area_adjusted_hazard_underflows() {
+    let s = draw(&cell(Law::PowerLaw, 1.5, 100), 2);
+    let data = observations(&s);
+    let levels = [level(3.0, 1.0)];
+    let fraction = 1.0e-320;
+    let area_ratio = 1.0e4_f64;
+    let at_test_area = project_profile(&data, &profile(&levels, 1.0, 1.0), fraction)
+        .expect("projects at test area");
+    let p = profile(&levels, 1.0, area_ratio);
+    let at_use_area = project_profile(&data, &p, fraction).expect("projects at use area");
+    for law in &at_test_area.laws {
+        // Apply the area factor to the lifetime, where it is representable.
+        let life = law.life / area_ratio.powf(1.0 / law.fit.beta);
+        let i = index(law.law);
+        let projected = at_use_area.laws[i].life;
+        assert!(
+            rel(projected, life) < 1.0e-12,
+            "{:?}: projected {projected}, expected {life}",
+            law.law
+        );
+        let max = max_profile_voltage(&data, &p, &Target { fraction, life }).expect("solves");
+        assert_same_max(max[i].max_voltage, MaxVoltage::Limit(3.0), law.law);
+    }
+}
+
+#[test]
+fn max_voltage_at_unit_scale_preserves_each_level() {
+    let s = draw(&cell(Law::PowerLaw, 1.5, 100), 2);
+    let data = observations(&s);
+    let lo = s.voltage.iter().copied().fold(f64::INFINITY, f64::min) / BRACKET_FACTOR;
+    // Dividing 0.376 V by this peak and multiplying back changes it by one ULP.
+    let levels = [level(lo, 0.125), level(0.376, 0.875)];
+    let p = profile(&levels, 1.0, 1.0);
+    let lives = project_profile(&data, &p, TARGET.fraction).expect("projects");
+    for l in lives.laws {
+        let target = Target {
+            life: l.life,
+            ..TARGET
+        };
+        let got = max_profile_voltage(&data, &p, &target).expect("solves");
+        assert_eq!(
+            got[index(l.law)].max_voltage,
+            MaxVoltage::Limit(lo),
+            "{:?}",
+            l.law
+        );
+    }
+}
+
+#[test]
+fn max_voltage_bracket_ends_are_typed() {
+    let s = draw(&cell(Law::PowerLaw, 1.5, 100), 2);
+    let data = observations(&s);
+    let v_min = s.voltage.iter().copied().fold(f64::INFINITY, f64::min);
+    let v_max = s.voltage.iter().copied().fold(0.0, f64::max);
+    let (lo, hi) = (v_min / BRACKET_FACTOR, v_max * BRACKET_FACTOR);
+    let solve = |levels: &[Level], life: f64| {
+        let target = Target { life, ..TARGET };
+        max_profile_voltage(&data, &profile(levels, 1.0, 1.0), &target).expect("solves")
+    };
+    let two = |peak: f64| [level(peak, 0.4), level(0.5 * peak, 0.6)];
+    for (end, at_end) in [
+        (lo, MaxVoltage::Limit(lo)),
+        (hi, MaxVoltage::NoLimit(NoLimit::BracketTop)),
+    ] {
+        let levels = two(end);
+        let lives =
+            project_profile(&data, &profile(&levels, 1.0, 1.0), TARGET.fraction).expect("projects");
+        for l in &lives.laws {
+            let solve_at = |life| solve(&levels, life)[index(l.law)].max_voltage;
+            assert_eq!(solve_at(l.life), at_end, "{:?}", l.law);
+            let below = solve_at(l.life.next_down());
+            let above = solve_at(l.life.next_up());
+            let interior = if end == lo {
+                assert_eq!(
+                    above,
+                    MaxVoltage::NoLimit(NoLimit::BracketBottom),
+                    "{:?}",
+                    l.law
+                );
+                limit(below)
+            } else {
+                assert_eq!(
+                    below,
+                    MaxVoltage::NoLimit(NoLimit::BracketTop),
+                    "{:?}",
+                    l.law
+                );
+                limit(above)
+            };
+            assert!(lo < interior && interior < hi, "{:?}: {interior}", l.law);
+            assert!(
+                (interior - end).abs() <= PEAK_TOL,
+                "{:?}: {interior}",
+                l.law
+            );
+        }
+    }
+    for (life, why) in [
+        (1.0e-300, NoLimit::BracketTop),
+        (1.0e300, NoLimit::BracketBottom),
+    ] {
+        for l in solve(&two(2.0), life) {
+            assert_eq!(l.max_voltage, MaxVoltage::NoLimit(why), "{:?}", l.law);
+        }
+    }
+}
+
+#[test]
+fn max_voltage_of_lives_rising_with_voltage_is_typed() {
+    let mut times = Vec::new();
+    let mut voltage = Vec::new();
+    for (v, k) in [(2.0, 1.0), (2.5, 10.0), (3.0, 100.0)] {
+        for t in [0.5, 0.8, 1.0, 1.2, 1.5] {
+            times.push(k * t);
+            voltage.push(v);
+        }
+    }
+    let censored = vec![false; times.len()];
+    let data = Observations {
+        times: &times,
+        censored: &censored,
+        voltage: &voltage,
+    };
+    let levels = [level(2.0, 0.5), level(3.0, 0.5)];
+    let got = max_profile_voltage(&data, &profile(&levels, 1.0, 1.0), &TARGET).expect("solves");
+    for l in got {
+        let not_decreasing = MaxVoltage::NoLimit(NoLimit::NotDecreasing);
+        assert_eq!(l.max_voltage, not_decreasing, "{:?}", l.law);
+    }
+}
+
+#[test]
+fn max_voltage_refuses_bad_arguments() {
+    let s = draw(&cell(Law::PowerLaw, 1.5, 10), 0);
+    let data = observations(&s);
+    let one = [level(2.0, 1.0)];
+    let off = [level(0.0, 1.0)];
+    let refused = |levels: &[Level], fraction: f64, life: f64| {
+        let target = Target { fraction, life };
+        match max_profile_voltage(&data, &profile(levels, 1.0, 1.0), &target) {
+            Err(ProjectionError::InvalidInput(m)) => m,
+            other => panic!("{other:?}"),
+        }
+    };
+    for life in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert_eq!(refused(&one, 0.01, life), "target life not positive");
+    }
+    for fraction in [0.0, 1.0, f64::NAN] {
+        assert_eq!(refused(&one, fraction, 1.0), "fraction not in (0, 1)");
+    }
+    assert!(refused(&off, 0.01, 1.0).contains("no level adds damage"));
 }

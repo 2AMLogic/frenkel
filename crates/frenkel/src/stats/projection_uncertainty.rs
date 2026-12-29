@@ -19,8 +19,10 @@
 //! (the module documentation of [`super::projection`] derives it). `ln t_F` is
 //! linear in `ln τ` (sensitivity exactly 1), so a standard uncertainty `σ_τ`
 //! on `τ` gives a standard deviation `σ_τ / τ` of `ln t_F`. The sensitivity to
-//! `F` is `∂ln t_F/∂F = 1 / (β (1 - F) ln(1/(1 - F)))` (**derived**), checked
-//! against central finite differences in the tests.
+//! `F` is `∂ln t_F/∂F = 1 / (β (1 - F) L)` with `L = ln(1/(1 - F))`
+//! (**derived**), and the second derivative is that times
+//! `(L - 1) / ((1 - F) L)`. Both are used in closed form: a finite difference
+//! loses accuracy as `F` approaches 1.
 //!
 //! # Three intervals, and what is not merged
 //!
@@ -44,7 +46,8 @@ use crate::comparison::Law;
 use crate::parameter::Parameter;
 use crate::stats::model_selection;
 use crate::stats::projection::{
-    ln_c, project, Observations, Projection, ProjectionError, Statement, Target, UseCondition, Z_95,
+    ln_c, ln_life_at_scale, project, Observations, Projection, ProjectionError, Statement, Target,
+    UseCondition, Z_95,
 };
 use crate::stats::projection_profile::life_under_levels;
 use crate::stats::uncertainty::{
@@ -168,21 +171,29 @@ pub fn project_with_uncertainty<'a>(
         tau = tau.with_standard_uncertainty(s);
     }
     tau = tau.with_alternatives(declared.temperature_factor_alternatives);
+    // `L = -ln(1 - F)` and `1 - F`, for the derivatives of `ln t_F` in `F`.
+    let (hazard, survival) = (-(-target.fraction).ln_1p(), 1.0 - target.fraction);
     let mut fraction = Input::new(FRACTION, Parameter::assumed(target.fraction, "1"));
     if let Some(s) = declared.fraction_sigma {
         fraction = fraction.with_standard_uncertainty(s);
     }
     fraction = fraction.with_alternatives(declared.fraction_alternatives);
-    let inputs = [tau, fraction];
 
     let mut laws = Vec::with_capacity(projection.laws.len());
     for lp in &projection.laws {
         let x_u = model_selection::covariate(lp.law, use_cond.voltage);
         let a_u = lp.fit.intercept + lp.fit.slope * x_u;
         let (beta, rho) = (lp.fit.beta, use_cond.area_ratio);
+        let slope = 1.0 / (beta * survival * hazard);
+        let relative_curvature = (hazard - 1.0) / (survival * hazard);
+        let inputs = [
+            tau.clone(),
+            fraction.clone().derivatives(slope, relative_curvature),
+        ];
+        // `ln c` is taken as `ln(-ln(1 - F)) - ln ρ`, so `c` itself may
+        // underflow. NaN outside the domain is refused by the propagation.
         let ln_life = |x: &[f64]| -> f64 {
-            let c = -(-x[1]).ln_1p() / rho;
-            x[0].ln() + a_u + c.ln() / beta
+            ln_c(x[1], rho).map_or(f64::NAN, |l| ln_life_at_scale(&lp.fit, a_u, x[0].ln(), l))
         };
         // The fit's own `ln t_F` and its standard error.
         let estimate = life_under_levels(

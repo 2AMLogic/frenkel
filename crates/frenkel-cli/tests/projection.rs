@@ -640,3 +640,50 @@ fn only_the_final_bounds_have_to_be_representable() {
         }
     }
 }
+
+#[test]
+fn the_fraction_sensitivity_is_accurate_next_to_one() {
+    // At the second value a step relative to F leaves (0, 1) behind.
+    for fraction in [0.998_f64, 0.998_003_992_015_967_9] {
+        let mut input =
+            declaring("temperature_factor.sigma = 0.0003\ntarget_fraction.sigma = 1e-5\n");
+        input["projection"]["target_fraction"] = fraction.into();
+        for row in projection(&input)["laws"].as_array().unwrap() {
+            let beta = row["fit"]["beta"].as_f64().unwrap();
+            let expected = 1.0 / (beta * (1.0 - fraction) * -(-fraction).ln_1p());
+            let got = &row["inputs"][1];
+            assert_eq!(got["name"], "fraction");
+            let sensitivity = got["sensitivity"].as_f64().unwrap();
+            assert!((sensitivity / expected - 1.0).abs() < 1e-12, "{got}");
+            let variance = got["variance"].as_f64().unwrap();
+            assert!((variance / (expected * 1e-5).powi(2) - 1.0).abs() < 1e-12);
+            let dominant = if variance > row["inputs"][0]["variance"].as_f64().unwrap() {
+                "fraction"
+            } else {
+                "temperature factor"
+            };
+            assert_eq!(row["dominant_input"], dominant);
+        }
+    }
+}
+
+#[test]
+fn an_alternative_fraction_whose_hazard_per_area_underflows_has_a_life() {
+    let declaration = "target_fraction.alternatives = [{ value = 1e-320, source = \"k\" }]\n";
+    let unit = projection(&declaring(declaration));
+    let mut input = declaring(declaration);
+    input["projection"]["area_ratio"] = 1e4.into();
+    let large = projection(&input);
+    for (row, at_unit) in large["laws"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(unit["laws"].as_array().unwrap())
+    {
+        let beta = row["fit"]["beta"].as_f64().unwrap();
+        let life = row["alternatives"][0]["low"]["life"].as_f64().unwrap();
+        let reference = at_unit["alternatives"][0]["low"]["life"].as_f64().unwrap();
+        let expected = reference * 1e4_f64.powf(-1.0 / beta);
+        assert!((life / expected - 1.0).abs() < 1e-9, "{row}");
+    }
+}

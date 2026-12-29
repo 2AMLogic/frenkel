@@ -1011,8 +1011,17 @@ section 5). The limits are stated there (section 6): the absolute time error
 from a partial cycle is at most `P Σ_i f_i (η_eff / η(V_i) − 1)₊`,
 reported per law when the profile carries its period; recovery between pulses
 makes the damage history-dependent and is neither modelled nor detected; the
-frequency term of #235, a maximum use voltage for a profile and a coverage
-study of the interval under a profile are not built.
+frequency term of #235 and a coverage study of the interval under a profile are
+not built.
+
+**Status (issue #872): maximum voltage scale of a profile in.**
+`stats::projection_profile::max_profile_voltage` scales every level voltage by
+one factor at fixed duty fractions and returns, for each of the four laws, the
+highest peak voltage (V) whose period-average life at `F` meets a target, or a
+typed reason why there is none, over the bracket of the one-voltage solve. It
+agrees with that solve within `2e-12 V` for one level and for an on/off wave
+([`reports/m11-projection.md`](reports/m11-projection.md), section 7). CLI and
+Python exposure of this solve are not built.
 
 **Status (issue #403): parameter-uncertainty primitive in.** `stats::uncertainty` propagates
 declared input uncertainties to a derived output (first order, log space, independent inputs) and
