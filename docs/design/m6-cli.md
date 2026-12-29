@@ -1050,7 +1050,8 @@ Energies in J, times in s, currents in A, temperatures in K.
 - `energy`: `initial` (stored energy at the start, counted once), `supplied`
   (in-segment supplies, signed), `reset_work` (stored energy added by the
   voltage resets, signed: `C (V_after^2 - V_before^2) / 2` of the capacitor
-  voltages, zero without a reset), `delivered` (to the spot node, `G_P` included),
+  voltages, zero without a reset; the cumulative value is a compensated sum,
+  so resets that cancel do not round away a smaller one), `delivered` (to the spot node, `G_P` included),
   `series_loss`, `charge_loss`, `final_capacitor`, `final_inductor`, and
   `residual = initial + supplied + reset_work - delivered - series_loss -
   charge_loss - final_capacitor - final_inductor`. It equals the sum of the
@@ -1070,6 +1071,11 @@ index, s, V, A, A, S, V, K, 1/s, boolean. `segment` is 0-based. `i_loop` and
 `i_path` are signed and differ only by the leakage `G_P v_spot`. A boundary
 appears twice: the last sample of one segment and the first of the next
 (at `pause_s` later).
+
+`t` is the library's absolute `f64` clock. A step smaller than the spacing of
+representable times there (after a long pause, say) leaves `t` unchanged: the
+rows, and the segment's `end_time - start_time`, then show zero duration while
+the circuit state still changes.
 
 #### Provenance
 

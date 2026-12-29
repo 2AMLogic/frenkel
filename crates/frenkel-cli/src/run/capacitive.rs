@@ -253,6 +253,21 @@ fn peak_temperature(t: &Trajectory) -> f64 {
     t.samples.iter().map(|x| x.t_spot).fold(0.0, f64::max)
 }
 
+/// Neumaier's compensated sum (Z. Angew. Math. Mech. 54, 39, 1974), in the
+/// order given: large resets that cancel do not round away a small one.
+fn compensated_sum(values: &[f64]) -> f64 {
+    let (sum, lost) = values.iter().fold((0.0_f64, 0.0_f64), |(sum, lost), &x| {
+        let t = sum + x;
+        let e = if sum.abs() >= x.abs() {
+            (sum - t) + x
+        } else {
+            (x - t) + sum
+        };
+        (t, lost + e)
+    });
+    sum + lost
+}
+
 /// The joined history and the cumulative account.
 fn summarise(
     s: &CapacitiveSection,
@@ -269,7 +284,7 @@ fn summarise(
     let stopped = stop_index(&history, stop)
         .map_err(|e| CliError::Run(format!("[capacitive] stop: {e}")))?
         .map(|k| history.samples[k]);
-    // Sequential sums in segment order.
+    // Sums in segment order; the signed reset work is compensated.
     let sum = |f: fn(&CoupledDischarge) -> f64| segments.iter().map(f).sum::<f64>();
     let max = |f: fn(&CoupledDischarge) -> f64| segments.iter().map(f).fold(0.0, f64::max);
     let first = &segments[0];
@@ -277,7 +292,7 @@ fn summarise(
     let mut energy = CapacitiveEnergy {
         initial: first.initial_energy,
         supplied: sum(|d| d.supplied_energy),
-        reset_work: reset_work.iter().sum(),
+        reset_work: compensated_sum(reset_work),
         delivered: sum(|d| d.delivered_energy),
         series_loss: sum(|d| d.series_dissipation),
         charge_loss: sum(|d| d.charge_dissipation),

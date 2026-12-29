@@ -573,3 +573,27 @@ fn unrepresentable_results_are_refused() {
     let m = failure(&huge);
     assert!(m.contains("capacitive.energy."), "{m}");
 }
+
+#[test]
+fn cancelling_resets_do_not_hide_a_small_withdrawal() {
+    // Withdraw the small first charge, then add and remove 2 V.
+    let mut text = RC
+        .toml()
+        .replace("v0_v = 2e0", "v0_v = 1e-8")
+        .replace("l_series_h = 0e0", "l_series_h = 1e-2")
+        .replace("dt_s = 3e-4", "dt_s = 1e-18")
+        .replace("steps = 600", "steps = 1");
+    for v in [0.0, 2.0, 0.0] {
+        text += &format!("[[capacitive.pulses]]\nv0_v = {v:e}\nsteps = 1\n");
+    }
+    let report = run_text(&text).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&report.summary_json()).unwrap();
+    let c = &json["capacitive"];
+    let num = |v: &serde_json::Value| v.as_f64().unwrap();
+    let work = |k: usize| num(&c["segments"][k]["reset_work"]);
+    assert!(work(1) < 0.0 && work(2) > 1e-6);
+    assert_eq!(work(2), -work(3));
+    assert_eq!(num(&c["energy"]["reset_work"]), work(1));
+    let scale = num(&c["energy"]["initial"]);
+    assert!(num(&c["energy"]["residual"]).abs() <= 1e-12 * scale);
+}
