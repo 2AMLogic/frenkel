@@ -18,6 +18,7 @@
 
 use std::borrow::Cow;
 
+use super::structure::LoadedLayer;
 use frenkel::conduction::stack::{GroupInjection, SeriesCircuit, StackIv, StackState};
 use frenkel::conduction::{
     Conduction, ConductionLayer, DirectTunnelling, DtQuadrature, DtWindow, ElectrodeOffsets,
@@ -26,6 +27,7 @@ use frenkel::conduction::{
 use frenkel::fields::{self, Geometry, GeometrySolution, Layer};
 use frenkel::kinetics::{GenerationRate, OutOfRange, YieldBranch};
 use frenkel::lattice::Lattice;
+use frenkel::materials::Reported;
 use frenkel::parameter::{Parameter, Source};
 use frenkel::stack::{self, Stack, StackError, StackLayer, StackPopulation, StackPopulationError};
 use frenkel::validation::SWEEP_A0;
@@ -63,26 +65,45 @@ fn section_geometry(
     })
 }
 
+/// A layer's permittivity: the user's, or the material catalog's with its
+/// citation when a structure file named a material.
+fn reported_eps(
+    reported: &mut Vec<ReportedParameter>,
+    key: &str,
+    n: Number,
+    library: Option<&Reported>,
+) -> Result<Parameter, CliError> {
+    match library {
+        Some(entry) => {
+            reported.push(ReportedParameter::library(key, &entry.parameter));
+            Ok(entry.parameter)
+        }
+        None => reported_user(reported, key, n, "1"),
+    }
+}
+
 /// Solves `[stack]`: its summary and its parameters.
 pub(super) fn run_stack(
     s: &StackSection,
+    library: &[Option<&'static Reported>],
 ) -> Result<(StackSummary, Vec<ReportedParameter>), CliError> {
     let mut reported = Vec::new();
     let voltage = reported_user(&mut reported, "stack.voltage", s.voltage, "V")?.value();
     let geometry = section_geometry("stack", s.geometry_name(), s.r_inner, &mut reported)?;
-    let mut layers = Vec::with_capacity(s.layers.len());
-    for (i, l) in s.layers.iter().enumerate() {
+    let inputs = s.layers.as_deref().unwrap_or_default();
+    let mut layers = Vec::with_capacity(inputs.len());
+    for (i, l) in inputs.iter().enumerate() {
         let t = reported_user(
             &mut reported,
             &format!("stack.layers[{i}].thickness"),
             l.thickness,
             "m",
         )?;
-        let e = reported_user(
+        let e = reported_eps(
             &mut reported,
             &format!("stack.layers[{i}].eps_r"),
             l.eps_r,
-            "1",
+            library.get(i).copied().flatten(),
         )?;
         layers.push(Layer::new(t.value(), e.value()));
     }
@@ -237,7 +258,7 @@ fn solve_stack_conduction(
 
     let mut conduction_layers = Vec::new();
     let mut groups = Vec::with_capacity(layers.len());
-    for (i, (l, stack_layer)) in m.layers.iter().zip(layers).enumerate() {
+    for (i, (l, stack_layer)) in m.layers.iter().flatten().zip(layers).enumerate() {
         let key = |k: &str| format!("stack_mc.layers[{i}].{k}");
         let thickness = stack_layer.lattice.thickness().value();
         let mut quantity = |name: &str,
@@ -443,6 +464,7 @@ pub(super) fn run_stack_mc(
     r: &RateLawSection,
     m: &StackMcSection,
     population: Option<&PopulationSection>,
+    loaded: &[LoadedLayer],
 ) -> Result<SampleOutput<StackMcSummary>, CliError> {
     let mut reported = Vec::new();
     // The power law needs one thickness and `Input::parse` refused it, so
@@ -458,11 +480,12 @@ pub(super) fn run_stack_mc(
     };
     let section = m.geometry_name();
     let geometry = section_geometry("stack_mc", section, m.r_inner, &mut reported)?;
-    let mut layers = Vec::with_capacity(m.layers.len());
+    let inputs = m.layers.as_deref().unwrap_or_default();
+    let mut layers = Vec::with_capacity(inputs.len());
     // A layer's own law, if it has one; the others use the top-level `law`.
-    let mut own_laws: Vec<Option<Box<dyn GenerationRate>>> = Vec::with_capacity(m.layers.len());
-    let mut law_names = Vec::with_capacity(m.layers.len());
-    for (i, l) in m.layers.iter().enumerate() {
+    let mut own_laws: Vec<Option<Box<dyn GenerationRate>>> = Vec::with_capacity(inputs.len());
+    let mut law_names = Vec::with_capacity(inputs.len());
+    for (i, l) in inputs.iter().enumerate() {
         let key = |k: &str| format!("stack_mc.layers[{i}].{k}");
         if let Some(own) = &l.rate_law {
             let (built, own_reported) =
@@ -483,9 +506,19 @@ pub(super) fn run_stack_mc(
         };
         let area = reported_user(&mut reported, &key("area"), l.area, "m^2")?;
         let thickness = reported_user(&mut reported, &key("thickness"), l.thickness, "m")?;
-        let eps_r = reported_user(&mut reported, &key("eps_r"), l.eps_r, "1")?;
-        let lattice = Lattice::from_parameters(a0, area, thickness)
-            .map_err(|e| CliError::Run(format!("[stack_mc].layers[{i}]: {e}")))?;
+        let from_file = loaded.get(i);
+        let eps_r = reported_eps(
+            &mut reported,
+            &key("eps_r"),
+            l.eps_r,
+            from_file.and_then(|f| f.library),
+        )?;
+        // A structure file's lattice is its integer counts: not re-derived.
+        let lattice = match from_file {
+            Some(f) => f.lattice,
+            None => Lattice::from_parameters(a0, area, thickness)
+                .map_err(|e| CliError::Run(format!("[stack_mc].layers[{i}]: {e}")))?,
+        };
         layers.push(StackLayer {
             lattice,
             eps_r: eps_r.value(),

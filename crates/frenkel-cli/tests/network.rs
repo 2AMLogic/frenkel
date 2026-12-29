@@ -294,6 +294,24 @@ fn refused(text: &str, needle: &str) {
 }
 
 #[test]
+fn a_network_rejects_stack_sections_before_validating_their_layers() {
+    let ladder = ladder_text(0.0);
+    for (section, keys) in [
+        ("stack", "voltage = 1.0\n"),
+        (
+            "stack_mc",
+            "voltage = 1.0\ntemperature = 300.0\nseed = 1\nsamples = 1\n",
+        ),
+    ] {
+        let text = format!("{ladder}[{section}]\n{keys}");
+        refused(
+            &text,
+            &format!("[network] cannot be combined with [{section}]"),
+        );
+    }
+}
+
+#[test]
 fn bad_inputs_name_the_key_or_section() {
     let l = ladder_text(0.0);
     let swap = |from: &str, to: &str| {

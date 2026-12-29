@@ -19,8 +19,9 @@ use super::{
     CircuitSection, DoseSource, FrequencyTermSection, GapGeometryKind, GapSection, GradingInput,
     GradingKeys, Input, IntegratorSection, IntegratorTable, LawName, LowTailMethod, LowTailSection,
     MechanismInput, Number, PopulationSection, ProfileLevel, ProjectionSection, Quantity,
-    RateLawSection, RatingSection, SegmentInput, StackGeometry, StackMcSection, StackSection,
-    StressMode, StressSection, UncertaintySection, ValueUncertainty, SUPPORTED_VERSIONS,
+    RateLawSection, RatingSection, SegmentInput, StackGeometry, StackMcLayerInput, StackMcSection,
+    StackSection, StressMode, StressSection, UncertaintySection, ValueUncertainty,
+    SUPPORTED_VERSIONS,
 };
 
 fn names<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> String {
@@ -208,6 +209,26 @@ pub(super) fn parse_geometry(
         })
 }
 
+/// Validate the two layer-source keys before resolving any files.
+fn check_layer_source<T>(
+    section: &str,
+    has_structure: bool,
+    layers: Option<&[T]>,
+) -> Result<(), CliError> {
+    match (has_structure, layers) {
+        (true, Some(_)) => Err(CliError::Invalid(format!(
+            "give `{section}.layers` or `{section}.structure`, not both"
+        ))),
+        (false, None) => Err(CliError::Invalid(format!(
+            "give `{section}.layers` or `{section}.structure`"
+        ))),
+        (false, Some([])) => Err(CliError::Invalid(format!(
+            "[{section}] requires a non-empty `{section}.layers` array"
+        ))),
+        _ => Ok(()),
+    }
+}
+
 /// The inner radius `r_inner` of a section of geometry `geometry`: checked
 /// to be finite, refused for a planar section and required for a coaxial
 /// cylindrical one. The messages name `{section}.r_inner`.
@@ -342,12 +363,31 @@ impl Input {
         Ok(input)
     }
 
-    fn validate(&self) -> Result<(), CliError> {
-        // First, so that a section a network cannot share a run with is
-        // named as such.
+    /// Checks the source choice on the input before loading any structure files.
+    pub(crate) fn validate_layer_sources(&self) -> Result<(), CliError> {
+        if let Some(s) = &self.stack {
+            check_layer_source("stack", s.structure.is_some(), s.layers.as_deref())?;
+        }
+        if let Some(m) = &self.stack_mc {
+            check_layer_source("stack_mc", m.structure.is_some(), m.layers.as_deref())?;
+            if m.layer_settings.is_some() && m.structure.is_none() {
+                return Err(CliError::Invalid(
+                    "stack_mc.layer_settings goes with stack_mc.structure: give the keys in \
+                     `stack_mc.layers`"
+                        .into(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), CliError> {
+        // Report incompatible [network] combinations before validating the
+        // individual sections.
         if let Some(n) = &self.network {
             self.validate_network(n)?;
         }
+        self.validate_layer_sources()?;
         if let Some(g) = &self.gap {
             self.validate_gap(g)?;
         }
@@ -777,7 +817,8 @@ impl Input {
 
     fn validate_stack(s: &StackSection) -> Result<(), CliError> {
         check_number("stack.voltage", s.voltage)?;
-        for (i, l) in s.layers.iter().enumerate() {
+        let layers = s.layers.as_deref().unwrap_or_default();
+        for (i, l) in layers.iter().enumerate() {
             check_number(&format!("stack.layers[{i}].thickness"), l.thickness)?;
             check_number(&format!("stack.layers[{i}].eps_r"), l.eps_r)?;
         }
@@ -1290,11 +1331,7 @@ impl Input {
                 "stack_mc.samples must be at least 1".into(),
             ));
         }
-        if m.layers.is_empty() {
-            return Err(CliError::Invalid(
-                "`stack_mc.layers` needs at least one layer".into(),
-            ));
-        }
+        let layers = m.layers.as_deref().unwrap_or_default();
         check_number("stack_mc.voltage", m.voltage)?;
         // The layer fields are the signed solution of the stack, and the
         // field-driven laws read them as magnitudes. A stack with no electrode
@@ -1319,7 +1356,7 @@ impl Input {
                 ));
             }
         }
-        for (i, l) in m.layers.iter().enumerate() {
+        for (i, l) in layers.iter().enumerate() {
             if let Some(own) = &l.rate_law {
                 let section = format!("stack_mc.layers[{i}].rate_law");
                 let law = parse_law_in(&section, own.law.as_deref())?;
@@ -1351,14 +1388,18 @@ impl Input {
                     .into(),
             ));
         }
-        self.validate_stack_conduction(m)
+        self.validate_stack_conduction(m, layers)
     }
 
     /// The conduction keys of `[stack_mc]`, and the laws that need them.
-    fn validate_stack_conduction(&self, m: &StackMcSection) -> Result<(), CliError> {
+    fn validate_stack_conduction(
+        &self,
+        m: &StackMcSection,
+        layers: &[StackMcLayerInput],
+    ) -> Result<(), CliError> {
         let top = parse_law(self.rate_law.as_ref().and_then(|r| r.law.as_deref()))?;
         let law_of = |i: usize| -> Result<LawName, CliError> {
-            match &m.layers[i].rate_law {
+            match &layers[i].rate_law {
                 Some(own) => parse_law_in(
                     &format!("stack_mc.layers[{i}].rate_law"),
                     own.law.as_deref(),
@@ -1367,7 +1408,7 @@ impl Input {
             }
         };
         let Some(c) = &m.conduction else {
-            for (i, l) in m.layers.iter().enumerate() {
+            for (i, l) in layers.iter().enumerate() {
                 for (key, given) in [
                     ("barrier_offset", l.barrier_offset.is_some()),
                     ("mass_ratio", l.mass_ratio.is_some()),
@@ -1418,7 +1459,7 @@ impl Input {
                 ));
             }
         }
-        for (i, l) in m.layers.iter().enumerate() {
+        for (i, l) in layers.iter().enumerate() {
             let here = format!("stack_mc.layers[{i}]");
             for (key, n) in [
                 ("barrier_offset", l.barrier_offset),

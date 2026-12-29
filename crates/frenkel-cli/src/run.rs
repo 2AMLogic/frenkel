@@ -50,6 +50,7 @@ mod network;
 mod projection;
 mod rating;
 mod stack;
+pub(crate) mod structure;
 
 use circuit::{run_circuit, run_loop};
 use gap::run_gap;
@@ -470,19 +471,29 @@ fn t_bd_quantiles_of(sketch: &StreamingQuantile) -> TBdQuantilesSummary {
 
 /// Read the original UTF-8 bytes, resolving the path against its input file.
 pub(crate) fn read_export_file(path: &str, base_dir: Option<&Path>) -> Result<String, CliError> {
+    read_referenced_file("[radiation] damage_export", "damage export", path, base_dir)
+}
+
+/// [`read_export_file`] for the file of the input key `key`.
+pub(crate) fn read_referenced_file(
+    key: &str,
+    what: &str,
+    path: &str,
+    base_dir: Option<&Path>,
+) -> Result<String, CliError> {
     let resolved = match base_dir {
         Some(dir) => dir.join(path),
         None if Path::new(path).is_absolute() => PathBuf::from(path),
         None => {
             return Err(CliError::Invalid(format!(
-                "[radiation] damage_export `{path}` is relative and this input has no file \
+                "{key} `{path}` is relative and this input has no file \
                  directory to resolve it against: \
                  give an absolute path"
             )))
         }
     };
     std::fs::read_to_string(&resolved)
-        .map_err(|e| CliError::Io(format!("damage export {}: {e}", resolved.display())))
+        .map_err(|e| CliError::Io(format!("{what} {}: {e}", resolved.display())))
 }
 
 /// Map the same bytes that identify the source in the report.
@@ -911,16 +922,23 @@ fn weibull_summary(fit: &WeibullFit, quantity: Quantity, data_source: &str) -> W
 /// [`CliError::Run`] if the library refuses the lattice, the run or the fit;
 /// [`CliError::Invalid`] if a user value is not a valid parameter.
 pub fn execute(input: &Input) -> Result<Report, CliError> {
-    execute_with_export(input, |path| {
-        read_export_file(path, input.base_dir.as_deref()).map(Cow::Owned)
-    })
+    execute_with_files(
+        input,
+        |path| read_export_file(path, input.base_dir.as_deref()).map(Cow::Owned),
+        |path| structure::read_structure_file(path, input.base_dir.as_deref()).map(Cow::Owned),
+    )
 }
 
-/// The sweep driver supplies the export captured with its resolved input.
-pub(crate) fn execute_with_export<'a>(
+/// The sweep driver supplies the files captured with its resolved input.
+pub(crate) fn execute_with_files<'a, 'b>(
     input: &Input,
     read_export: impl FnOnce(&str) -> Result<Cow<'a, str>, CliError>,
+    read_structure: impl Fn(&str) -> Result<Cow<'b, str>, CliError>,
 ) -> Result<Report, CliError> {
+    // Layers from structure files are filled in first, so everything below
+    // sees the input the files stand for.
+    let loaded = structure::load(input, read_structure)?;
+    let input = loaded.input.as_ref().map_or(input, |i| i);
     if input.uncertainty.is_some()
         && !input
             .low_tail
@@ -1114,7 +1132,8 @@ pub(crate) fn execute_with_export<'a>(
     }
 
     if let (Some(r), Some(m)) = (&input.rate_law, &input.stack_mc) {
-        let (summary, reported, cols, pop) = run_stack_mc(r, m, input.population.as_ref())?;
+        let (summary, reported, cols, pop) =
+            run_stack_mc(r, m, input.population.as_ref(), &loaded.stack_mc)?;
         parameters.extend(reported);
         stack_mc_summary = Some(summary);
         columns = cols;
@@ -1148,7 +1167,7 @@ pub(crate) fn execute_with_export<'a>(
     }
 
     if let Some(st) = &input.stack {
-        let (summary, reported) = run_stack(st)?;
+        let (summary, reported) = run_stack(st, &loaded.stack_library)?;
         parameters.extend(reported);
         stack_summary = Some(summary);
     }
@@ -1187,6 +1206,7 @@ pub(crate) fn execute_with_export<'a>(
             circuit: circuit_summary,
             closed_loop: closed_loop_summary,
             damage_export: damage_export_summary,
+            structure_files: loaded.summaries,
             network: network_summary,
         },
         samples: SampleTable { columns },
