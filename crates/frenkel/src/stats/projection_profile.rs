@@ -277,6 +277,9 @@ fn validate(profile: &UseProfile<'_>) -> Result<(), ProjectionError> {
 /// The projected log-life and its interval, with the effective scale.
 pub(super) struct LevelLife {
     pub(super) ln_life: f64,
+    /// Standard error of `ln_life`, kept because the interval bounds may not
+    /// be representable.
+    pub(super) sd_ln: f64,
     pub(super) interval: Interval,
     effective_scale: f64,
 }
@@ -405,9 +408,11 @@ pub(super) fn life_under_levels(
     let g = [-ln_c / fit.beta, 1.0, mean_offset];
     let var = quadratic_form_inverse(&info, &g).ok_or(ProjectionError::Singular)?;
     let ln_life = ln_life_at_scale(fit, ln_eta_eff, ln_tau, ln_c);
-    let half = Z_95 * var.sqrt();
+    let sd_ln = var.sqrt();
+    let half = Z_95 * sd_ln;
     Ok(LevelLife {
         ln_life,
+        sd_ln,
         interval: Interval {
             lower: (ln_life - half).exp(),
             upper: (ln_life + half).exp(),

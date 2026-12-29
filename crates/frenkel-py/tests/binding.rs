@@ -166,6 +166,43 @@ fn dict_input_gives_the_same_report_as_text() {
 }
 
 #[test]
+fn projection_uncertainty_reaches_the_binding_bit_for_bit() {
+    let text = example("projection.toml")
+        + "[projection.uncertainty.temperature_factor]\nsigma = 0.2\n\
+           [projection.uncertainty.target_fraction]\n\
+           alternatives = [{ value = 0.01, source = \"key\" }]\n";
+    let want = core::report_to_output(&run_text(&text).unwrap());
+    for n in DEFAULT_THREAD_COUNTS {
+        assert!(same(
+            &core::run(&text, Some(n)).unwrap().summary,
+            &want.summary
+        ));
+    }
+    let field = |v: &Value, key: &str| match v {
+        Value::Map(m) => m.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()),
+        _ => None,
+    };
+    let projection = field(&want.summary, "projection").unwrap();
+    let Some(Value::List(laws)) = field(&projection, "laws") else {
+        panic!("no laws");
+    };
+    for law in &laws {
+        for key in ["parameter_interval", "combined_interval"] {
+            assert!(field(law, key).is_some(), "{key}");
+        }
+        let Some(Value::List(alternatives)) = field(law, "alternatives") else {
+            panic!("no alternatives");
+        };
+        assert_eq!(alternatives.len(), 1);
+        for end in ["low", "high"] {
+            let bound = field(&alternatives[0], end).unwrap();
+            let source = field(&bound, "source").unwrap();
+            assert!(matches!(source, Value::Str(key) if key == "key"));
+        }
+    }
+}
+
+#[test]
 fn errors_map_to_cli_messages() {
     let text = example("weibull.toml");
     let e = core::run(&text, Some(0)).unwrap_err();
@@ -520,6 +557,11 @@ fn profile_errors_reach_the_binding() {
         (
             "use_voltage = 3.0\nlevels = [{ voltage = 3.0, fraction = 1.0 }]",
             "exactly one of",
+        ),
+        (
+            "levels = [{ voltage = 3.0, fraction = 1.0 }]\n\
+             uncertainty.temperature_factor.sigma = 0.2",
+            "projection.uncertainty needs projection.use_voltage",
         ),
     ] {
         let text = profile_text(selector);

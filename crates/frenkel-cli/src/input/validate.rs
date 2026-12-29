@@ -19,8 +19,8 @@ use super::{
     CircuitSection, DoseSource, FrequencyTermSection, GapGeometryKind, GapSection, GradingInput,
     GradingKeys, Input, IntegratorSection, IntegratorTable, LawName, LowTailMethod, LowTailSection,
     MechanismInput, Number, PopulationSection, ProfileLevel, ProjectionSection, Quantity,
-    RateLawSection, RatingSection, SegmentInput, SlopeUncertainty, StackGeometry, StackMcSection,
-    StackSection, StressMode, StressSection, UncertaintySection, SUPPORTED_VERSIONS,
+    RateLawSection, RatingSection, SegmentInput, StackGeometry, StackMcSection, StackSection,
+    StressMode, StressSection, UncertaintySection, ValueUncertainty, SUPPORTED_VERSIONS,
 };
 
 fn names<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> String {
@@ -487,7 +487,9 @@ impl Input {
         if let Some(p) = &self.projection {
             if self.uncertainty.is_some() {
                 return Err(CliError::Invalid(
-                    "[uncertainty] cannot be combined with [projection], which reports fit uncertainty only".into(),
+                    "[uncertainty] cannot be combined with [projection]; declare the projection's \
+                     inputs in [projection.uncertainty]"
+                        .into(),
                 ));
             }
             Self::validate_projection(p)?;
@@ -557,7 +559,18 @@ impl Input {
                     ));
                 }
             }
-            (None, Some(levels)) => Self::validate_levels(levels)?,
+            (None, Some(levels)) => {
+                // The propagation takes one use voltage; a profile would
+                // silently drop the declaration.
+                if p.uncertainty.is_some() {
+                    return Err(CliError::Invalid(
+                        "projection.uncertainty needs projection.use_voltage: it is not \
+                         supported with projection.levels"
+                            .into(),
+                    ));
+                }
+                Self::validate_levels(levels)?;
+            }
             _ => {
                 return Err(CliError::Invalid(
                     "[projection] needs exactly one of projection.use_voltage and \
@@ -583,6 +596,29 @@ impl Input {
             return Err(CliError::Invalid(
                 "projection.target_fraction must be in (0, 1)".into(),
             ));
+        }
+        if let Some(u) = &p.uncertainty {
+            if u.temperature_factor.is_none() && u.target_fraction.is_none() {
+                return Err(CliError::Invalid(
+                    "projection.uncertainty needs temperature_factor and/or target_fraction".into(),
+                ));
+            }
+            if let Some(s) = &u.temperature_factor {
+                validate_value_uncertainty(
+                    "projection.uncertainty.temperature_factor",
+                    s,
+                    |v| v.is_finite() && v > 0.0,
+                    "positive and finite",
+                )?;
+            }
+            if let Some(s) = &u.target_fraction {
+                validate_value_uncertainty(
+                    "projection.uncertainty.target_fraction",
+                    s,
+                    |v| v > 0.0 && v < 1.0,
+                    "in (0, 1)",
+                )?;
+            }
         }
         Ok(())
     }
@@ -775,46 +811,12 @@ impl Input {
             }
         }
         if let Some(s) = &u.extension_slope {
-            if s.sigma.is_none() && s.alternatives.is_none() {
-                return Err(CliError::Invalid(
-                    "uncertainty.extension-slope needs sigma and/or alternatives".into(),
-                ));
-            }
-            if let Some(v) = s.sigma.filter(|v| !v.is_finite() || *v < 0.0) {
-                return Err(CliError::Invalid(format!(
-                    "uncertainty.extension-slope.sigma must be finite and >= 0, got {v}"
-                )));
-            }
-            if let Some(alts) = &s.alternatives {
-                if alts.is_empty() {
-                    return Err(CliError::Invalid(
-                        "uncertainty.extension-slope.alternatives is empty: give at least one \
-                         { value, source }"
-                            .into(),
-                    ));
-                }
-                for (i, a) in alts.iter().enumerate() {
-                    match a.value {
-                        Some(v) if v.is_finite() && v > 0.0 => {}
-                        Some(v) => {
-                            return Err(CliError::Invalid(format!(
-                                "uncertainty.extension-slope.alternatives[{i}].value must be \
-                                 positive and finite, got {v}"
-                            )))
-                        }
-                        None => {
-                            return Err(CliError::Invalid(format!(
-                                "uncertainty.extension-slope.alternatives[{i}] needs value"
-                            )))
-                        }
-                    }
-                    if a.source.as_deref().is_none_or(|t| t.trim().is_empty()) {
-                        return Err(CliError::Invalid(format!(
-                            "uncertainty.extension-slope.alternatives[{i}] needs a non-empty source"
-                        )));
-                    }
-                }
-            }
+            validate_value_uncertainty(
+                "uncertainty.extension-slope",
+                s,
+                |v| v.is_finite() && v > 0.0,
+                "positive and finite",
+            )?;
         }
         Ok(())
     }
@@ -1587,6 +1589,44 @@ impl Input {
     }
 }
 
+/// A `{ sigma, alternatives }` table at `path`; `in_domain` is the domain of
+/// an alternative value, described by `domain`.
+fn validate_value_uncertainty(
+    path: &str,
+    s: &ValueUncertainty,
+    in_domain: fn(f64) -> bool,
+    domain: &str,
+) -> Result<(), CliError> {
+    let invalid = |m: String| Err(CliError::Invalid(format!("{path}{m}")));
+    if s.sigma.is_none() && s.alternatives.is_none() {
+        return invalid(" needs sigma and/or alternatives".into());
+    }
+    if let Some(v) = s.sigma.filter(|v| !v.is_finite() || *v < 0.0) {
+        return invalid(format!(".sigma must be finite and >= 0, got {v}"));
+    }
+    let Some(alts) = &s.alternatives else {
+        return Ok(());
+    };
+    if alts.is_empty() {
+        return invalid(".alternatives is empty: give at least one { value, source }".into());
+    }
+    for (i, a) in alts.iter().enumerate() {
+        match a.value {
+            Some(v) if in_domain(v) => {}
+            Some(v) => {
+                return invalid(format!(
+                    ".alternatives[{i}].value must be {domain}, got {v}"
+                ))
+            }
+            None => return invalid(format!(".alternatives[{i}] needs value")),
+        }
+        if a.source.as_deref().is_none_or(|t| t.trim().is_empty()) {
+            return invalid(format!(".alternatives[{i}] needs a non-empty source"));
+        }
+    }
+    Ok(())
+}
+
 /// The keys of one `[stack_mc.conduction].mechanisms` entry at `path`.
 fn validate_mechanism(path: &str, m: &MechanismInput) -> Result<(), CliError> {
     let (needed, allowed): (&[&str], &[&str]) = match m.kind.as_str() {
@@ -1797,7 +1837,7 @@ fn check_rating_segments(path: &str, entries: &[SegmentInput]) -> Result<(), Cli
 /// says whether an alternative value is allowed, and names the range.
 fn check_declaration(
     path: &str,
-    d: &SlopeUncertainty,
+    d: &ValueUncertainty,
     domain: fn(f64) -> (bool, &'static str),
 ) -> Result<(), CliError> {
     let invalid = |m: String| Err(CliError::Invalid(m));

@@ -21,7 +21,7 @@ use frenkel::radiation::{film_layer_doses, read_damage_export};
 use frenkel::stats::low_tail::{self, IntervalBasis};
 use frenkel::stats::low_tail_uncertainty::{self as lt_unc, Declarations};
 use frenkel::stats::streaming_quantile::StreamingQuantile;
-use frenkel::stats::uncertainty::{Alternative, Scale};
+use frenkel::stats::uncertainty::{Alternative, InputReport, Scale};
 use frenkel::stats::weibull::{self, WeibullFit};
 use frenkel::stress::schedule::{
     failure_by_segment, repeat, Schedule, ScheduledStress, Segment, Terminal,
@@ -33,7 +33,7 @@ use crate::error::CliError;
 use crate::input::{
     parse_ion_flux, DoseSource, FrequencyTermSection, Input, IntegratorSection, IntegratorTable,
     LatticeSection, LawName, LowTailMethod, Number, Quantity, RateLawSection, SegmentInput,
-    StressMode, StressSection,
+    StressMode, StressSection, ValueUncertainty,
 };
 use crate::output::{
     AlternativeBound, AlternativesSummary, Bounds, Column, DamageExportSummary, IntegratorSummary,
@@ -733,29 +733,27 @@ fn low_tail_summary(lt: &low_tail::LowTail) -> LowTailSummary {
     }
 }
 
-/// The library declarations of `[uncertainty]`. A citation key must be
-/// `'static` in the library; the CLI runs once and exits, so the few keys of
-/// one input file are leaked.
-fn declarations(u: &crate::input::UncertaintySection) -> Declarations {
+/// The library form of validated alternatives, borrowing their source text.
+fn alternatives(u: Option<&ValueUncertainty>) -> Vec<Alternative<'_>> {
+    u.and_then(|u| u.alternatives.as_deref())
+        .unwrap_or_default()
+        .iter()
+        .map(|a| Alternative {
+            value: a.value.expect("validated: alternative has a value"),
+            citation: a
+                .source
+                .as_deref()
+                .expect("validated: alternative has a source"),
+        })
+        .collect()
+}
+
+/// The library declarations of `[uncertainty]`.
+fn declarations(u: &crate::input::UncertaintySection) -> Declarations<'_> {
     let slope = u.extension_slope.as_ref();
     Declarations {
         slope_sigma: slope.and_then(|s| s.sigma),
-        slope_alternatives: slope
-            .and_then(|s| s.alternatives.as_ref())
-            .map(|alts| {
-                alts.iter()
-                    .map(|a| Alternative {
-                        value: a.value.expect("validated: alternative has a value"),
-                        citation: Box::leak(
-                            a.source
-                                .clone()
-                                .expect("validated: alternative has a source")
-                                .into_boxed_str(),
-                        ),
-                    })
-                    .collect()
-            })
-            .unwrap_or_default(),
+        slope_alternatives: alternatives(slope),
         area_ratio_relative: u.area_ratio.as_ref().and_then(|r| r.relative_sigma),
         time_relative: u.time.as_ref().and_then(|r| r.relative_sigma),
         anchor_quantile: u.anchor_quantile,
@@ -809,8 +807,24 @@ fn assumed_exact_summary() -> UncertaintySummary {
     }
 }
 
-fn uncertainty_summary(u: &lt_unc::LowTailUncertainty) -> UncertaintySummary {
-    let bound = |(p, a): (f64, Alternative)| AlternativeBound {
+/// One sensitivity row of a propagation.
+fn input_row(r: &InputReport) -> UncertainInputSummary {
+    UncertainInputSummary {
+        name: r.name.to_owned(),
+        status: r.status.label().to_owned(),
+        scale: match r.scale {
+            Scale::Log => "log",
+            Scale::Linear => "linear",
+        }
+        .to_owned(),
+        sensitivity: r.sensitivity,
+        variance: r.variance,
+        curvature_ratio: r.curvature_ratio,
+    }
+}
+
+fn uncertainty_summary(u: &lt_unc::LowTailUncertainty<'_>) -> UncertaintySummary {
+    let bound = |(p, a): (f64, Alternative<'_>)| AlternativeBound {
         probability: p,
         value: a.value,
         source: a.citation.to_owned(),
@@ -828,23 +842,7 @@ fn uncertainty_summary(u: &lt_unc::LowTailUncertainty) -> UncertaintySummary {
             low: bound(r.low),
             high: bound(r.high),
         }),
-        inputs: u
-            .propagation
-            .inputs
-            .iter()
-            .map(|r| UncertainInputSummary {
-                name: r.name.to_owned(),
-                status: r.status.label().to_owned(),
-                scale: match r.scale {
-                    Scale::Log => "log",
-                    Scale::Linear => "linear",
-                }
-                .to_owned(),
-                sensitivity: r.sensitivity,
-                variance: r.variance,
-                curvature_ratio: r.curvature_ratio,
-            })
-            .collect(),
+        inputs: u.propagation.inputs.iter().map(input_row).collect(),
         first_order_adequate: Some(u.propagation.first_order_adequate()),
     }
 }
