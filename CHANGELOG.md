@@ -19,6 +19,10 @@ All notable changes to this project are recorded here. The format follows
   `target_life` was previously accepted and ignored. `ProfileSummary` gains
   the public field `target_life` and `ProfileLawSummary` the field
   `max_voltage`.
+- `[circuit]` accepts `spot_law = "coupled"` in `frenkel-cli run` and
+  `frenkel.run` (#889). The spot conductance sets the contact mode count
+  for growth, ensemble read-out and closed-loop stress. The default is `"fixed"`.
+
 - A `[recovery]` section of `frenkel-cli run` and `frenkel.run` (#887, M9,
   [`docs/design/m6-cli.md`](docs/design/m6-cli.md)): the two-state recovery
   model of `frenkel::recovery` under a pulsed or bipolar field, with lifetime

@@ -7,8 +7,9 @@ use frenkel_cli::output::Column;
 use frenkel_cli::run::{run_text, run_text_threads};
 use frenkel_py::core::{self, Value};
 
-const EXAMPLES: [&str; 9] = [
+const EXAMPLES: &[&str] = &[
     "growth.toml",
+    "circuit_coupled.toml",
     "percolation.toml",
     "weibull.toml",
     "integrator.toml",
@@ -41,7 +42,7 @@ fn same(a: &Value, b: &Value) -> bool {
 
 #[test]
 fn binding_output_is_bit_identical_to_cli_on_1_2_and_8_threads() {
-    for name in EXAMPLES {
+    for &name in EXAMPLES {
         let text = example(name);
         let cli = run_text(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
         let want = core::report_to_output(&cli);
@@ -107,7 +108,7 @@ fn growth_text_missing_contacts_and_saved_cells() {
 fn optional_cells_are_null_and_infinity_is_kept() {
     let mut seen_null = false;
     let mut seen_inf = false;
-    for name in EXAMPLES {
+    for &name in EXAMPLES {
         let out = core::run(&example(name), None).unwrap();
         for (_, cells) in &out.samples {
             for c in cells {

@@ -3,7 +3,10 @@
 
 use std::path::Path;
 
-use frenkel::conduction::stack::{GroupInjection, SeriesCircuit, StackIv, StackState};
+use frenkel::conduction::qpc::{BranchThreshold, QuantumPointContact, SpotBranch};
+use frenkel::conduction::stack::{
+    Drive, GroupInjection, SeriesCircuit, Spot, SpotModel, StackIv, StackState,
+};
 use frenkel::conduction::{Conduction, ConductionLayer, DirectTunnelling};
 use frenkel::fields::{self, Geometry, Layer};
 use frenkel::integrator::{self, Problem};
@@ -2101,6 +2104,157 @@ fn schedule_refusals_are_clear() {
     }
 }
 
+/// The one-column coupled example and its fixed-contact counterpart, each
+/// paired with the corresponding library stack.
+fn spot_law_cases() -> [(&'static str, String, StackIv); 2] {
+    let coupled = example("circuit_coupled.toml");
+    let fixed = coupled.replace(
+        "spot_law = \"coupled\"",
+        "spot_law = \"fixed\"\nqpc_modes = 1.0",
+    );
+    let p = Parameter::assumed;
+    let qpc = QuantumPointContact::new(
+        p(1.0, "1"),
+        p(1.602176634e-20, "J"),
+        p(1.2483018148921526e20, "1/J"),
+    )
+    .unwrap();
+    let cutoff = BranchThreshold::new(p(1.0, "1")).unwrap();
+    [
+        ("coupled", coupled, SpotModel::coupled(qpc, cutoff)),
+        ("fixed", fixed, SpotModel::new(qpc, cutoff)),
+    ]
+    .map(|(name, text, model)| {
+        let lattice =
+            Lattice::from_parameters(p(1e-9, "m"), p(1e-18, "m^2"), p(2e-9, "m")).unwrap();
+        let film = ConductionLayer::from_ev(
+            Layer::new(2e-9, 3.9),
+            3.0,
+            Source::Assumed,
+            0.5,
+            Source::Assumed,
+        )
+        .unwrap();
+        let series = SeriesCircuit::new(p(1e3, "ohm"), p(0.0, "S")).unwrap();
+        let stack = StackIv::new(vec![film], lattice, vec![], 300.0, series)
+            .unwrap()
+            .with_spot_model(model);
+        (name, text, stack)
+    })
+}
+
+#[test]
+fn circuit_spot_laws_match_library_growth_and_ensemble_read_out() {
+    use frenkel::compliance::{final_spot, read_out, StackCircuit, StopCriterion};
+    use frenkel::growth::{GrowthLaw, SpotHeating, ValidityLimits};
+
+    let conductances = spot_law_cases().map(|(name, text, stack)| {
+        let json = summary(&text);
+        let c = &json["circuit"];
+        assert_eq!(c["spot_law"], name);
+        let params = json["parameters"].as_array().unwrap();
+        assert_eq!(
+            params.iter().any(|p| p["name"] == "circuit.qpc_modes"),
+            name == "fixed"
+        );
+
+        // Every ensemble member percolates on this same two-cell column.
+        let path = [0, 1];
+        let drive = Drive::Current {
+            i_target: 1e-5,
+            v_max: 4.0,
+        };
+        let sc = StackCircuit::new(&stack, &[], &path, drive);
+        let p = Parameter::assumed;
+        let growth = GrowthLaw::new(
+            p(3.310465701425233e-15, "m^2/s"),
+            p(8.01088317e-20, "J"),
+            p(1.0, "1"),
+            2e-9,
+        )
+        .unwrap();
+        let heating = SpotHeating::new(300.0, 2e7, p(0.5, "1")).unwrap();
+        let limits = ValidityLimits::new(1500.0, 1e-3, 1e-9).unwrap();
+        let traj = growth
+            .simulate(&heating, |g| sc.state(g), 1e-6, 0.05, 200, &limits)
+            .unwrap();
+        let spot = final_spot(&traj, &StopCriterion::new(1.0, 0.05).unwrap(), &sc)
+            .unwrap()
+            .unwrap();
+        assert_eq!(spot.branch(), Some(SpotBranch::Qpc));
+        assert_eq!(c["branch"], "qpc");
+        assert_eq!(c["final_spot_conductance"], spot.g_bd);
+        assert_eq!(c["final_spot_resistance"], spot.r_spot);
+        let ensemble = &c["ensemble"];
+        assert_eq!(ensemble["stopped"], 2);
+        assert_eq!(ensemble["quantiles"][1]["resistance"], spot.r_spot);
+        let points = read_out(&stack, &[], &path, spot.g_bd, &[0.1, 2.0]).unwrap();
+        for (key, point) in ["low", "high"].into_iter().zip(points) {
+            assert_eq!(ensemble["read_out"][key]["branch"], "qpc");
+            assert_eq!(ensemble["read_out"][key]["total_current"], point.i_total);
+        }
+        spot.g_bd
+    });
+    assert_ne!(conductances[0], conductances[1]);
+}
+
+#[test]
+fn closed_loop_spot_laws_match_library_read_current_and_energy() {
+    // One pulse. The film conducts only from breakdown to the pulse end.
+    const PULSE: &str = r#"
+[rate_law]
+law = "power_law"
+
+[stress]
+mode = "closed_loop"
+temperature = 413.15
+on = 1.0
+off = 0.0
+v_first = 4.0
+v_max = 4.0
+v_read = 1.0
+threshold = 5e-7
+cap = 1
+
+[integrator]
+seed = 9
+samples = 1
+"#;
+    let readings = spot_law_cases().map(|(name, text, stack)| {
+        let report = run_text(&(text + PULSE)).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&report.summary_json()).unwrap();
+        let summary = &json["closed_loop"];
+        assert_eq!(summary["spot_law"], name);
+        assert_eq!(summary["law"], "power_law");
+        assert_eq!(summary["detected"], 1);
+        let state = StackState {
+            defects: &[0, 1],
+            spot: Some(Spot {
+                path: &[0, 1],
+                g_spot: 1e-6,
+            }),
+        };
+        let read = stack.at_stack_voltage(&state, 1.0).unwrap();
+        assert_eq!(read.branch, Some(SpotBranch::Qpc));
+        let resistance = 1.0 / read.i_total;
+        assert_eq!(summary["resistance_quantiles"][1]["resistance"], resistance);
+        let csv = report.samples_csv();
+        let t_bd: f64 = column(&csv, "t_BD")[0].parse().unwrap();
+        let pulse = stack.solve(&state, Drive::Voltage(4.0)).unwrap();
+        let energy = 4.0 * pulse.i_total * (1.0 - t_bd);
+        assert!(energy > 0.0);
+        assert_eq!(summary["mean_delivered_energy"], energy);
+        assert_eq!(bits(&column(&csv, "delivered_energy")), [energy.to_bits()]);
+        assert_eq!(
+            bits(&column(&csv, "read_resistance")),
+            [resistance.to_bits()]
+        );
+        (resistance, energy)
+    });
+    assert_ne!(readings[0].0, readings[1].0);
+    assert_ne!(readings[0].1, readings[1].1);
+}
+
 // ---- stress.mode = "closed_loop" (#414) --------------------------------
 
 /// `closed_loop.toml` with `key = value` replaced in the first table that
@@ -2137,6 +2291,7 @@ fn loop_adding(line: &str) -> String {
 fn closed_loop_example_reports_every_summary_field() {
     let j = summary(&example("closed_loop.toml"));
     let c = &j["closed_loop"];
+    assert!(c.get("spot_law").is_none());
     assert_eq!(c["samples"], 24);
     assert_eq!(c["cap"], 12);
     assert_eq!(c["interval"], "wilson_95");
@@ -2182,6 +2337,19 @@ fn closed_loop_example_reports_every_summary_field() {
             "{key}"
         );
     }
+}
+
+#[test]
+fn explicit_fixed_matches_the_legacy_closed_loop_report() {
+    let input = example("closed_loop.toml");
+    let legacy = run_text(&input).unwrap();
+    let mut fixed =
+        run_text(&input.replace("[circuit]\n", "[circuit]\nspot_law = \"fixed\"\n")).unwrap();
+    // Only the two explicit selections are additional fields.
+    fixed.summary.circuit.as_mut().unwrap().spot_law = None;
+    fixed.summary.closed_loop.as_mut().unwrap().spot_law = None;
+    assert_eq!(fixed.summary_json(), legacy.summary_json());
+    assert_eq!(fixed.samples_csv(), legacy.samples_csv());
 }
 
 #[test]

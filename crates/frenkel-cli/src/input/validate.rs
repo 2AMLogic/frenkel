@@ -16,12 +16,12 @@ use serde::Deserialize;
 use crate::error::CliError;
 
 use super::{
-    CircuitSection, DoseSource, FrequencyTermSection, GapGeometryKind, GapSection, GradingInput,
-    GradingKeys, Input, IntegratorSection, IntegratorTable, LawName, LowTailMethod, LowTailSection,
-    MechanismInput, MixtureScalingSection, MixtureSection, Number, PopulationSection, ProfileLevel,
-    ProjectionSection, Quantity, RateLawSection, RatingSection, SegmentInput, StackGeometry,
-    StackMcLayerInput, StackMcSection, StackSection, StressMode, StressSection, UncertaintySection,
-    ValueUncertainty, SUPPORTED_VERSIONS,
+    CircuitSection, CircuitSpotLaw, DoseSource, FrequencyTermSection, GapGeometryKind, GapSection,
+    GradingInput, GradingKeys, Input, IntegratorSection, IntegratorTable, LawName, LowTailMethod,
+    LowTailSection, MechanismInput, MixtureScalingSection, MixtureSection, Number,
+    PopulationSection, ProfileLevel, ProjectionSection, Quantity, RateLawSection, RatingSection,
+    SegmentInput, StackGeometry, StackMcLayerInput, StackMcSection, StackSection, StressMode,
+    StressSection, UncertaintySection, ValueUncertainty, SUPPORTED_VERSIONS,
 };
 
 fn names<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> String {
@@ -1368,6 +1368,10 @@ impl Input {
     /// `[circuit]`: the keys, and the signs and ranges the library would
     /// refuse with a less specific message.
     fn validate_circuit(c: &CircuitSection) -> Result<(), CliError> {
+        let spot_law = c.spot_law.unwrap_or_default();
+        if c.is_active() || spot_law == CircuitSpotLaw::Coupled {
+            spot_law.qpc_constructor_modes(c.qpc_modes.map(|n| n.value))?;
+        }
         for (key, _, required, n) in c.entries() {
             if let Some(n) = n {
                 check_number(&format!("circuit.{key}"), n)?;

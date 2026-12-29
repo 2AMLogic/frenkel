@@ -1,0 +1,43 @@
+# A current-limited spot in a single column. The cut-off is 1 G0
+# (about 7.75e-5 S), so growth and both reads use the QPC branch.
+# To compare the same barrier at a fixed mode count, set spot_law to
+# "fixed" and add qpc_modes = 1.0. All values are illustrative.
+schema_version = 1
+
+[lattice]
+a0 = 1.0e-9           # m
+area = 1.0e-18        # m^2
+thickness = 2.0e-9    # m
+
+[circuit]
+spot_law = "coupled"
+compliance_current = 1.0e-5   # A
+series_resistance = 1.0e3     # ohm
+voltage = 4.0                 # V, compliance ceiling across the film
+temperature = 300.0           # K
+eps_r = 3.9
+barrier_offset = 3.0          # eV
+mass_ratio = 0.5
+qpc_phi = 1.602176634e-20     # J
+qpc_alpha = 1.2483018148921526e20   # 1/J
+branch_cutoff = 1.0           # units of G0
+g_initial = 1.0e-6            # S
+D0 = 3.310465701425233e-15    # m^2/s
+E_a = 8.01088317e-20          # J
+f1 = 1.0
+r_th = 2.0e7                  # K/W
+f2 = 0.5
+dt = 0.05                     # s
+steps = 200
+t_obs = 1.0                   # s
+stop_eps = 0.05
+i_fail = 1.0e-5               # A
+hard_fraction = 0.1
+t_warn = 1500.0               # K
+i_runaway = 1.0e-3            # A
+max_radius = 1.0e-9           # m
+
+ensemble_samples = 2
+ensemble_seed = 7
+read_voltage_low = 0.1        # V
+read_voltage_high = 2.0       # V
