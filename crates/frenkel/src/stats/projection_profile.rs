@@ -1,6 +1,7 @@
 //! Lifetime projection under a **duty-cycled use voltage**: a periodic
 //! profile of voltage levels with additive damage and no recovery (milestone
-//! M11, issue #858), and the text of sections 5 and 6 of
+//! M11, issue #858), and the text of sections 5, 6 and 8 (the coverage study,
+//! issue #888) of
 //! `docs/reports/m11-projection.md`.
 //!
 //! [`super::projection`] projects to one use voltage held for the whole life.
