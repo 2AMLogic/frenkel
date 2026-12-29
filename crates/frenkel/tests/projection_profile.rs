@@ -1101,3 +1101,36 @@ fn a_profile_study_cell_is_identical_on_1_2_and_8_threads() {
     });
     assert_eq!(out.len(), 2 * 3);
 }
+
+#[test]
+fn a_true_life_below_an_overflowing_scale_is_scored() {
+    let levels = [level(0.175, 1.0)];
+    // η = exp(44 (3 / 0.175 - 1)) exceeds f64; the life at F does not.
+    let ln_want = 44.0 * (3.0 / 0.175 - 1.0) + (-(0.99_f64).ln()).ln() / 2.0;
+    let truth = true_profile_life(Law::OneOverE, &levels);
+    assert!(truth.is_finite(), "{truth}");
+    assert!(rel(truth, ln_want.exp()) < 1e-10, "{truth}");
+
+    let got = run_profile_cell(&cell(Law::OneOverE, 1.2, 30), &levels, REPLICATES).unwrap();
+    assert_eq!((got.errors, got.covered), (0, 952));
+
+    // A life beyond f64 cannot be scored.
+    let lower = [level(0.17, 1.0)];
+    assert!(true_profile_life(Law::OneOverE, &lower).is_infinite());
+    assert!(matches!(
+        run_profile_cell(&cell(Law::OneOverE, 1.2, 30), &lower, 1),
+        Err(ProjectionError::InvalidInput(_))
+    ));
+}
+
+#[test]
+fn the_summary_describes_only_the_profiles_of_its_rows() {
+    let results = run_profile_study(1);
+    for (rows, shown, absent) in [
+        (&results[..1], "Profile A:", "Profile B:"),
+        (&results[27..28], "Profile B:", "Profile A:"),
+    ] {
+        let s = render_profile_summary(rows);
+        assert!(s.contains(shown) && !s.contains(absent), "{s}");
+    }
+}

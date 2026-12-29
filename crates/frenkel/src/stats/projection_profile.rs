@@ -130,7 +130,7 @@ use crate::stats::projection::{
     fit_all, information, ln_life_at_scale, lowest_observed_fraction, quadratic_form_inverse,
     solve_max_voltage, statement, study_cells, tally_cell, validate_common, CoverageResult,
     MaxVoltage, Observations, ProjectionError, Statement, Target, CANDIDATE_DELTA_AIC,
-    SPREAD_FACTOR, STUDY_FRACTION,
+    SPREAD_FACTOR, STUDY_FRACTION, STUDY_USE_VOLTAGE,
 };
 use crate::stats::weibull::{scale_cdf_to_area, Interval};
 use crate::stats::{BAND, REQUIRED_FAILURES};
@@ -807,6 +807,10 @@ pub const STUDY_PROFILES: [StudyProfile; 2] = [
 /// `1 / η_eff = Σ_i f_i / η(V_i)` over the active levels and
 /// `η(V) = λ(V_s)/λ(V)` as in [`model_selection::scales`]. From the known
 /// parameters, not from a fit.
+///
+/// `η_eff` can overflow while the life, a fraction of it, is representable;
+/// the product is then formed from logarithms. A life beyond `f64` is returned
+/// as infinity.
 #[must_use]
 pub fn true_profile_life(law: Law, levels: &[Level]) -> f64 {
     let laws = AnchoredLaws::new(model_selection::ANCHOR_VOLTAGE);
@@ -816,8 +820,30 @@ pub fn true_profile_life(law: Law, levels: &[Level]) -> f64 {
         .filter(|l| is_active(l))
         .map(|l| l.fraction * rate.rate(&drive(l.voltage)))
         .sum();
-    let eta = rate.rate(&drive(model_selection::ANCHOR_VOLTAGE)) / combined;
-    eta * (-(-STUDY_FRACTION).ln_1p()).powf(1.0 / model_selection::BETA)
+    let at_anchor = rate.rate(&drive(model_selection::ANCHOR_VOLTAGE));
+    let eta = at_anchor / combined;
+    let factor = (-(-STUDY_FRACTION).ln_1p()).powf(1.0 / model_selection::BETA);
+    if combined.is_normal() && eta.is_finite() {
+        return eta * factor;
+    }
+    // Each generating law has `ln η = a + b x` with `η = 1` at the anchor.
+    // `b` is read from the rates at the study use voltage, where they are
+    // representable, and the levels are then combined as fitted ones are.
+    let x = |v: f64| model_selection::covariate(law, v);
+    let x_anchor = x(model_selection::ANCHOR_VOLTAGE);
+    let slope =
+        (at_anchor / rate.rate(&drive(STUDY_USE_VOLTAGE))).ln() / (x(STUDY_USE_VOLTAGE) - x_anchor);
+    let generating = StressFit {
+        beta: model_selection::BETA,
+        intercept: -slope * x_anchor,
+        slope,
+        log_likelihood: 0.0,
+        n: 0,
+        levels: 0,
+        failures: 0,
+    };
+    let active = active_levels(law, levels, |v| v);
+    (combined_rate(&generating, &active).ln_eta_eff() + factor.ln()).exp()
 }
 
 /// One cell of the coverage study under the profile `levels`, at
@@ -829,7 +855,8 @@ pub fn true_profile_life(law: Law, levels: &[Level]) -> f64 {
 /// # Errors
 ///
 /// [`ProjectionError::InvalidInput`] for a profile that
-/// [`project_profile`] would refuse.
+/// [`project_profile`] would refuse, or whose true life is not a positive
+/// finite `f64` (no interval can be scored against it).
 pub fn run_profile_cell(
     cell: &Cell,
     levels: &[Level],
@@ -844,6 +871,9 @@ pub fn run_profile_cell(
     let ln_c = super::projection::ln_c(STUDY_FRACTION, 1.0)?;
     let active = active_levels(cell.law, levels, |v| v);
     let truth = true_profile_life(cell.law, levels);
+    if !(truth.is_finite() && truth > 0.0) {
+        return Err(ProjectionError::InvalidInput("true life not representable"));
+    }
     Ok(tally_cell(cell, replicates, truth, |fit, data| {
         life_under_levels(cell.law, fit, data, &active, 0.0, ln_c)
             .ok()
@@ -903,7 +933,8 @@ pub fn render_profile_table(results: &[(StudyProfile, CoverageResult)]) -> Strin
     s
 }
 
-/// The summary lines of the profile study (Markdown): the profiles, the pass
+/// The summary lines of the profile study (Markdown): the profiles of
+/// `results` in order of first appearance, the pass
 /// count and every required cell outside the band.
 #[must_use]
 pub fn render_profile_summary(results: &[(StudyProfile, CoverageResult)]) -> String {
@@ -915,7 +946,13 @@ pub fn render_profile_summary(results: &[(StudyProfile, CoverageResult)]) -> Str
         results.len(),
         model_selection::SEED,
     );
-    for p in &STUDY_PROFILES {
+    let mut profiles: Vec<StudyProfile> = Vec::new();
+    for (p, _) in results {
+        if !profiles.contains(p) {
+            profiles.push(*p);
+        }
+    }
+    for p in &profiles {
         let _ = write!(s, "Profile {}:", p.name);
         for l in p.levels {
             let _ = write!(s, " {} V for {};", l.voltage, l.fraction);
