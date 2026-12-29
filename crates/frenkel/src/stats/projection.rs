@@ -729,8 +729,14 @@ pub fn true_life(law: Law) -> f64 {
     eta * (-(-STUDY_FRACTION).ln_1p()).powf(1.0 / model_selection::BETA)
 }
 
-/// One replicate: `Some(covered)`, or `None` on any failure.
-fn replicate(cell: &Cell, truth: f64, r: u32) -> Option<(bool, usize)> {
+/// One replicate: `Some(covered)`, or `None` on any failure. `interval` is the
+/// projection interval of the fit of the generating law's form.
+fn replicate(
+    cell: &Cell,
+    truth: f64,
+    r: u32,
+    interval: &impl Fn(&StressFit, &Observations<'_>) -> Option<Interval>,
+) -> Option<(bool, usize)> {
     let sample = model_selection::draw(cell, r);
     let x: Vec<f64> = sample
         .voltage
@@ -743,14 +749,7 @@ fn replicate(cell: &Cell, truth: f64, r: u32) -> Option<(bool, usize)> {
         censored: &sample.censored,
         voltage: &sample.voltage,
     };
-    let use_cond = UseCondition {
-        voltage: STUDY_USE_VOLTAGE,
-        temperature_factor: 1.0,
-        area_ratio: 1.0,
-    };
-    let (_, interval) =
-        life_with_interval(cell.law, &fit, &data, &use_cond, STUDY_FRACTION).ok()?;
-    Some((interval.contains(truth), fit.failures))
+    Some((interval(&fit, &data)?.contains(truth), fit.failures))
 }
 
 /// Runs one cell: the interval is that of the generating law's own form, so
@@ -761,9 +760,31 @@ fn replicate(cell: &Cell, truth: f64, r: u32) -> Option<(bool, usize)> {
 /// Never in practice: `replicates` is a `u32`.
 #[must_use]
 pub fn run_cell(cell: &Cell, replicates: u32) -> CoverageResult {
-    let truth = true_life(cell.law);
-    let out = run_samples(0, u64::from(replicates), |r| replicate(cell, truth, r))
-        .expect("replicate index within u32");
+    let use_cond = UseCondition {
+        voltage: STUDY_USE_VOLTAGE,
+        temperature_factor: 1.0,
+        area_ratio: 1.0,
+    };
+    tally_cell(cell, replicates, true_life(cell.law), |fit, data| {
+        life_with_interval(cell.law, fit, data, &use_cond, STUDY_FRACTION)
+            .ok()
+            .map(|(_, interval)| interval)
+    })
+}
+
+/// The tallies of `replicates` samples of `cell` against the true life
+/// `truth`, shared with the profile study of
+/// [`super::projection_profile::run_profile_cell`].
+pub(super) fn tally_cell(
+    cell: &Cell,
+    replicates: u32,
+    truth: f64,
+    interval: impl Fn(&StressFit, &Observations<'_>) -> Option<Interval> + Sync,
+) -> CoverageResult {
+    let out = run_samples(0, u64::from(replicates), |r| {
+        replicate(cell, truth, r, &interval)
+    })
+    .expect("replicate index within u32");
     let mut res = CoverageResult {
         cell: *cell,
         replicates,
@@ -783,15 +804,19 @@ pub fn run_cell(cell: &Cell, replicates: u32) -> CoverageResult {
     res
 }
 
-/// Runs every cell of [`model_selection::cells`] that is not hydrogen release
-/// (which has the power law's curve and form, so its cells repeat it).
+/// The cells of the coverage studies: every cell of
+/// [`model_selection::cells`] that is not hydrogen release (which has the
+/// power law's curve and form, so its cells repeat it).
+pub(super) fn study_cells() -> impl Iterator<Item = Cell> {
+    model_selection::cells()
+        .into_iter()
+        .filter(|c| c.law != Law::HydrogenRelease)
+}
+
+/// Runs every cell of the coverage study.
 #[must_use]
 pub fn run_study(replicates: u32) -> Vec<CoverageResult> {
-    model_selection::cells()
-        .iter()
-        .filter(|c| c.law != Law::HydrogenRelease)
-        .map(|c| run_cell(c, replicates))
-        .collect()
+    study_cells().map(|c| run_cell(&c, replicates)).collect()
 }
 
 /// The coverage table (Markdown).

@@ -1022,8 +1022,10 @@ section 5). The limits are stated there (section 6): the absolute time error
 from a partial cycle is at most `P Σ_i f_i (η_eff / η(V_i) − 1)₊`,
 reported per law when the profile carries its period; recovery between pulses
 makes the damage history-dependent and is neither modelled nor detected; the
-frequency term of #235 and a coverage study of the interval under a profile are
-not built.
+frequency term of #235 is not built. The coverage of the interval under a
+profile was measured on synthetic data (#888, section 8 of the report): 35 of
+36 cells with at least 30 failures lie in 95 ± 2 %; one, under the E model at
+stress range 1.2 with 30 observations per level, covers 0.929 and fails.
 
 **Status (issue #872): maximum voltage scale of a profile in.**
 `stats::projection_profile::max_profile_voltage` scales every level voltage by

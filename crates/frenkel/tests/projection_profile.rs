@@ -25,9 +25,14 @@
 //!   with the projection at every duty within its prespecified tolerance, the
 //!   report block equals the library's output byte for byte, and the run is
 //!   bit-identical on 1, 2 and 8 threads.
+//! - the coverage study of the interval under a profile (issue #888): the
+//!   report blocks equal the library's output byte for byte, the required
+//!   cells outside the band are exactly the recorded ones, a one-level profile
+//!   reproduces the one-voltage cells, and a cell is identical on 1, 2 and 8
+//!   threads.
 //!
 //! Regenerate a stale block with
-//! `cargo run --release --example m11_projection -- pulsed`.
+//! `cargo run --release --example m11_projection -- <block>`.
 //!
 //! Tolerances: 1e-12 relative against independent arithmetic in `f64`
 //! (summation order differs); 1e-4 relative for the numerical Hessian of the
@@ -40,12 +45,14 @@ use frenkel::projection_pulsed_validation::{
 };
 use frenkel::stats::model_selection::{cells, covariate, draw, log_likelihood, Cell, Sample};
 use frenkel::stats::projection::{
-    project, MaxVoltage, NoLimit, Observations, Projection, ProjectionError, Statement, Target,
-    UseCondition, BRACKET_FACTOR, CANDIDATE_DELTA_AIC, SPREAD_FACTOR, Z_95,
+    project, run_study, true_life, MaxVoltage, NoLimit, Observations, Projection, ProjectionError,
+    Statement, Target, UseCondition, BRACKET_FACTOR, CANDIDATE_DELTA_AIC, REPLICATES,
+    SPREAD_FACTOR, STUDY_USE_VOLTAGE, Z_95,
 };
 use frenkel::stats::projection_profile::{
-    max_profile_voltage, project_profile, render_profile_projection, Level, UseProfile,
-    FRACTION_SUM_TOL,
+    max_profile_voltage, project_profile, render_profile_projection, render_profile_summary,
+    render_profile_table, run_profile_cell, run_profile_study, true_profile_life, Level,
+    UseProfile, FRACTION_SUM_TOL, STUDY_PROFILES,
 };
 use frenkel::testing::{assert_embedded_block, assert_f64_bits_identical_across_threads};
 
@@ -1026,5 +1033,104 @@ fn period_bound_survives_a_dominant_level_whose_share_rounds_to_its_fraction() {
                 / (rare.fraction * g(2.95) + main.fraction * g(3.0));
             assert!(rel(bound * l.life, b) < 1e-12, "{:?}", l.law);
         }
+    }
+}
+
+#[test]
+fn profile_coverage_blocks_match_the_library_and_record_every_failed_cell() {
+    let results = run_profile_study(REPLICATES);
+    assert_eq!(results.len(), 2 * 27);
+    assert_block("profile-summary", &render_profile_summary(&results));
+    assert_block("profile-table", &render_profile_table(&results));
+    // The pass rule, fixed before the run. One required cell fails it; it is
+    // recorded here and in the report, not tuned away.
+    let outside: Vec<_> = results
+        .iter()
+        .filter(|(_, r)| r.required() && !r.in_band())
+        .map(|(p, r)| (p.name, r.cell.law, r.cell.ratio, r.cell.n, r.covered))
+        .collect();
+    assert_eq!(outside, [("A", Law::ThermochemicalE, 1.2, 30, 929)]);
+}
+
+#[test]
+fn a_one_level_profile_reproduces_the_one_voltage_study() {
+    let levels = [level(STUDY_USE_VOLTAGE, 1.0)];
+    let dc = run_study(REPLICATES);
+    assert_eq!(dc.len(), 27);
+    for want in dc {
+        let got = run_profile_cell(&want.cell, &levels, REPLICATES).expect("valid profile");
+        // Covered, fit-error and failure counts.
+        assert_eq!(got, want);
+        assert_eq!(
+            true_profile_life(want.cell.law, &levels).to_bits(),
+            true_life(want.cell.law).to_bits()
+        );
+    }
+}
+
+#[test]
+fn the_true_profile_life_is_the_harmonic_sum_of_the_scales() {
+    for law in Law::ALL {
+        // η(V) t_F-factor of each active level from the one-level case.
+        let life = |v| true_profile_life(law, &[level(v, 1.0)]);
+        for p in STUDY_PROFILES {
+            let rate: f64 = p
+                .levels
+                .iter()
+                .filter(|l| l.voltage > 0.0)
+                .map(|l| l.fraction / life(l.voltage))
+                .sum();
+            assert!(rel(true_profile_life(law, p.levels), 1.0 / rate) < 1e-12);
+            let active = p.levels.iter().filter(|l| l.voltage > 0.0).count();
+            assert!(active >= 2);
+        }
+    }
+}
+
+#[test]
+fn a_profile_study_cell_is_identical_on_1_2_and_8_threads() {
+    let c = cell(Law::PowerLaw, 1.2, 30);
+    let out = assert_f64_bits_identical_across_threads(|| {
+        STUDY_PROFILES
+            .iter()
+            .flat_map(|p| {
+                let r = run_profile_cell(&c, p.levels, 48).expect("valid profile");
+                [f64::from(r.covered), f64::from(r.errors), r.failures as f64]
+            })
+            .collect()
+    });
+    assert_eq!(out.len(), 2 * 3);
+}
+
+#[test]
+fn a_true_life_below_an_overflowing_scale_is_scored() {
+    let levels = [level(0.175, 1.0)];
+    // η = exp(44 (3 / 0.175 - 1)) exceeds f64; the life at F does not.
+    let ln_want = 44.0 * (3.0 / 0.175 - 1.0) + (-(0.99_f64).ln()).ln() / 2.0;
+    let truth = true_profile_life(Law::OneOverE, &levels);
+    assert!(truth.is_finite(), "{truth}");
+    assert!(rel(truth, ln_want.exp()) < 1e-10, "{truth}");
+
+    let got = run_profile_cell(&cell(Law::OneOverE, 1.2, 30), &levels, REPLICATES).unwrap();
+    assert_eq!((got.errors, got.covered), (0, 952));
+
+    // A life beyond f64 cannot be scored.
+    let lower = [level(0.17, 1.0)];
+    assert!(true_profile_life(Law::OneOverE, &lower).is_infinite());
+    assert!(matches!(
+        run_profile_cell(&cell(Law::OneOverE, 1.2, 30), &lower, 1),
+        Err(ProjectionError::InvalidInput(_))
+    ));
+}
+
+#[test]
+fn the_summary_describes_only_the_profiles_of_its_rows() {
+    let results = run_profile_study(1);
+    for (rows, shown, absent) in [
+        (&results[..1], "Profile A:", "Profile B:"),
+        (&results[27..28], "Profile B:", "Profile A:"),
+    ] {
+        let s = render_profile_summary(rows);
+        assert!(s.contains(shown) && !s.contains(absent), "{s}");
     }
 }
