@@ -406,8 +406,10 @@ External network of the stress (#346): `frenkel::network` solves a driven
 line with leaking and broken-down shunts and returns the voltage delivered to
 the sample, and the largest number of shunts for a target delivered fraction
 (`crates/frenkel/tests/network_closed_form.rs`,
-`crates/frenkel/examples/m4_network_breakdown_time.rs`). The `[circuit]` CLI
-section is not part of it (M6).
+`crates/frenkel/examples/m4_network_breakdown_time.rs`). The CLI and Python
+entry points expose it as `[network]` (#883,
+[`design/m6-cli.md`](design/m6-cli.md)); it is separate from the `[circuit]`
+section.
 
 ## M5 — Electro-thermal damage
 

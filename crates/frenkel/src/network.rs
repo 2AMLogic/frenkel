@@ -514,6 +514,25 @@ impl<'a> Ladder<'a> {
         })
     }
 
+    /// The current into each node's shunt at the node voltages of
+    /// `solution`, in A, node 0 first. The sample's parallel leakage is not
+    /// included: it is `g_parallel * solution.delivered`.
+    ///
+    /// # Errors
+    ///
+    /// [`NetworkError::Invalid`] if `solution` has another number of nodes,
+    /// [`NetworkError::NonFinite`] or an error of a shunt law.
+    pub fn shunt_currents(&self, solution: &Solution) -> Result<Vec<f64>, NetworkError> {
+        if solution.voltages.len() != self.shunts.len() {
+            return Err(NetworkError::Invalid("solution of another ladder"));
+        }
+        self.shunts
+            .iter()
+            .zip(&solution.voltages)
+            .map(|(s, &v)| s.current(v))
+            .collect()
+    }
+
     /// The delivered fraction `V_sample / V_src` at `v_src` (V, `> 0`).
     ///
     /// # Errors
@@ -555,7 +574,13 @@ pub struct UniformLine<'a> {
 }
 
 impl UniformLine<'_> {
-    fn ladder(&self, n: usize) -> Result<Ladder<'_>, NetworkError> {
+    /// The ladder of this line with `n` spots: `n + 1` nodes, the sample at
+    /// node 0 ([`SamplePosition::Near`]) or `n` ([`SamplePosition::Far`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`Ladder::new`].
+    pub fn ladder(&self, n: usize) -> Result<Ladder<'_>, NetworkError> {
         let mut shunts = vec![self.spot; n + 1];
         let at = match self.position {
             SamplePosition::Near => 0,
