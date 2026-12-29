@@ -318,6 +318,59 @@ pub struct UncertaintySection {
     pub time: Option<RelativeUncertainty>,
 }
 
+/// `[rating]` (M2/M11, #877): the voltage rating of the four anchored laws,
+/// `frenkel::rating::rate`, at the anchored oxide thickness and temperature
+/// (`frenkel::comparison::OXIDE_THICKNESS` and `TEMPERATURE`), which are not
+/// inputs.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RatingSection {
+    /// Weibull slope `beta`, the same for reference and target.
+    pub beta: f64,
+    /// Area of the rated parts (m^2).
+    pub area: f64,
+    /// Allowed failure fraction at the end of the budget, in (0, 1).
+    pub fraction: f64,
+    /// `[rating.reference]`: the anchor.
+    pub reference: RatingReference,
+    /// The stress budget as a bias shape, in the entry form of
+    /// `stress.segments` with a finite `duration` everywhere and no
+    /// `temperature`.
+    pub segments: Vec<SegmentInput>,
+    /// `[rating.uncertainty]`, optional.
+    pub uncertainty: Option<RatingUncertaintySection>,
+}
+
+/// `[rating.reference]`: a constant `voltage` held for `time` on `area`
+/// fails a fraction `fraction`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RatingReference {
+    /// Constant bias (V).
+    pub voltage: f64,
+    /// Duration (s).
+    pub time: f64,
+    /// Area (m^2).
+    pub area: f64,
+    /// Fraction failed, in (0, 1).
+    pub fraction: f64,
+    /// Where the point comes from. Absent: reported as `assumed`.
+    pub source: Option<String>,
+}
+
+/// `[rating.uncertainty]`: declared uncertainty of the reference fraction
+/// and of the power-law exponent (`frenkel::rating_uncertainty`). `sigma` is
+/// absolute.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RatingUncertaintySection {
+    /// Uncertainty of `rating.reference.fraction`.
+    pub reference_fraction: Option<SlopeUncertainty>,
+    /// Uncertainty of the power-law exponent `n`; needs a budget of one held
+    /// segment.
+    pub exponent: Option<SlopeUncertainty>,
+}
+
 /// A rate law of `frenkel::kinetics` (M2), as named by `rate_law.law`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LawName {
@@ -1499,6 +1552,8 @@ pub struct Input {
     pub low_tail: Option<LowTailSection>,
     /// `[uncertainty]`: declared uncertainty of the `[low_tail]` inputs.
     pub uncertainty: Option<UncertaintySection>,
+    /// `[rating]`: voltage rating of the anchored laws.
+    pub rating: Option<RatingSection>,
     /// `[rate_law]`.
     pub rate_law: Option<RateLawSection>,
     /// `[stress]`.
