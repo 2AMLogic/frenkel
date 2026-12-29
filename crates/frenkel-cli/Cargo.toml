@@ -9,7 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-frenkel = { path = "../frenkel" }
+frenkel = { path = "../frenkel", features = ["structure"] }
 rayon.workspace = true
 serde.workspace = true
 # float_roundtrip: the sweep table reads summary.json back and must keep

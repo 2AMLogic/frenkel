@@ -152,6 +152,65 @@ fn numeric_fields_require_json_number_tokens() {
 }
 
 #[test]
+fn numeric_fields_round_to_the_nearest_binary64_value() {
+    // Just above the midpoint between 1 and the next binary64 number.
+    let text = r#"{
+        "format_version": 1, "length_unit_m": 1, "entry_face": "top",
+        "layers": [{"name":"oxide","thickness":2,
+                    "eps_r":[1.00000000000000011102230246251565404236316680908203126, 0]}]
+    }"#;
+    let eps_r = read(text).unwrap().layers[0].field_layer.eps_r;
+    assert_eq!(eps_r.to_bits(), 1.0_f64.to_bits() + 1);
+}
+
+#[test]
+fn out_of_range_numbers_keep_their_field_context() {
+    let text = r#"{
+        "format_version": 1, "length_unit_m": 1, "entry_face": "top",
+        "layers": [{"name":"high-k","thickness":2,"eps_r":[4, 0]}]
+    }"#;
+    assert!(matches!(
+        read(&text.replace(r#""length_unit_m": 1"#, r#""length_unit_m": 1e400"#)),
+        Err(StructureError::Invalid {
+            layer: None,
+            field: "length_unit_m",
+            ..
+        })
+    ));
+    for (from, to, field) in [
+        (r#""thickness":2"#, r#""thickness":1e400"#, "thickness"),
+        ("[4, 0]", "[1e400, 0]", "eps_r"),
+        ("[4, 0]", "[4, 1e400]", "eps_r"),
+    ] {
+        let error = read(&text.replace(from, to)).unwrap_err();
+        assert!(
+            matches!(error, StructureError::Invalid { layer: Some(ref layer), field: key, .. }
+                if layer.name.as_deref() == Some("high-k") && key == field),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn numbers_in_unknown_versions_and_ignored_doping_are_not_converted() {
+    for version in ["2", "1e400"] {
+        let text = format!(r#"{{"format_version":{version},"new_field":1e400}}"#);
+        assert_eq!(
+            read(&text).unwrap_err(),
+            StructureError::Version(version.to_owned())
+        );
+    }
+    let text = base()
+        .to_string()
+        .replacen('{', r#"{"doping":[{"anything":1e400}],"#, 1);
+    assert!(read(&text).is_ok());
+    assert!(matches!(
+        read(&text.replace("1e400", "1e")),
+        Err(StructureError::Json(_))
+    ));
+}
+
+#[test]
 fn ignored_content_still_checks_duplicate_keys_and_nesting_depth() {
     let with_doping = |region: &str| {
         base()

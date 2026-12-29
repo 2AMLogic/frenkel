@@ -37,11 +37,10 @@
 //! assert_eq!(s.layers[0].field_layer.eps_r, 25.0);
 //! ```
 
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
 
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::value::RawValue;
-use serde_json::{Map, Value};
 
 use crate::fields::Layer;
 use crate::lattice::{cell_count, Lattice, LatticeError, Quantity};
@@ -313,29 +312,72 @@ pub fn material_set(key: &str, phase: &str) -> Option<MaterialSet> {
     .find(|s| s.name == key)
 }
 
-/// Parse scalar tokens with serde_json's number semantics. Visit actual JSON
-/// containers ourselves so repeated keys are caught even inside ignored fields.
-/// With `arbitrary_precision`, a number also looks like a map to `deserialize_any`.
-fn strict_value(text: &str, depth: usize) -> serde_json::Result<Value> {
-    let mut d = serde_json::Deserializer::from_str(text);
-    let object = match text.trim_start().as_bytes().first() {
-        Some(b'{') => true,
-        Some(b'[') => false,
-        _ => return serde_json::from_str(text),
-    };
-    // Borrowing child tokens starts a fresh deserializer at each level.
-    // Keep serde_json's default nesting bound across those calls.
-    if depth >= 127 {
-        return Err(de::Error::custom("recursion limit exceeded"));
+type JsonObject<'a> = BTreeMap<String, Json<'a>>;
+
+struct Json<'a> {
+    raw: &'a str,
+    contents: JsonContents<'a>,
+}
+
+enum JsonContents<'a> {
+    Object(JsonObject<'a>),
+    Array(Vec<Json<'a>>),
+    String(String),
+    Scalar,
+}
+
+impl<'a> Json<'a> {
+    /// RawValue checks JSON syntax without converting numbers. Visit containers
+    /// ourselves to catch repeated keys, including inside ignored fields.
+    fn parse(raw: &'a RawValue, depth: usize) -> serde_json::Result<Self> {
+        let raw = raw.get();
+        let contents = match raw.as_bytes()[0] {
+            token @ (b'{' | b'[') => {
+                // Each child starts a fresh deserializer. Preserve serde_json's
+                // nesting bound across those calls.
+                if depth >= 127 {
+                    return Err(de::Error::custom("recursion limit exceeded"));
+                }
+                let mut d = serde_json::Deserializer::from_str(raw);
+                let children = Children { depth: depth + 1 };
+                if token == b'{' {
+                    d.deserialize_map(children)?
+                } else {
+                    d.deserialize_seq(children)?
+                }
+            }
+            b'"' => JsonContents::String(serde_json::from_str(raw)?),
+            _ => JsonContents::Scalar,
+        };
+        Ok(Self { raw, contents })
     }
-    let children = Children { depth: depth + 1 };
-    let value = if object {
-        d.deserialize_map(children)?
-    } else {
-        d.deserialize_seq(children)?
-    };
-    d.end()?;
-    Ok(value)
+
+    fn as_object(&self) -> Option<&JsonObject<'a>> {
+        match &self.contents {
+            JsonContents::Object(map) => Some(map),
+            _ => None,
+        }
+    }
+
+    fn as_array(&self) -> Option<&[Self]> {
+        match &self.contents {
+            JsonContents::Array(items) => Some(items),
+            _ => None,
+        }
+    }
+
+    fn as_str(&self) -> Option<&str> {
+        match &self.contents {
+            JsonContents::String(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    fn as_f64(&self) -> Option<f64> {
+        // Parse the original decimal directly for correct binary64 rounding,
+        // independent of the serde_json features selected by other consumers.
+        self.raw.parse::<f64>().ok().filter(|n| n.is_finite())
+    }
 }
 
 struct Children {
@@ -343,37 +385,37 @@ struct Children {
 }
 
 impl<'de> Visitor<'de> for Children {
-    type Value = Value;
+    type Value = JsonContents<'de>;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("a JSON object or array")
     }
 
-    fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<Value, A::Error> {
+    fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<Self::Value, A::Error> {
         let mut out = Vec::new();
         while let Some(raw) = a.next_element::<&RawValue>()? {
-            out.push(strict_value(raw.get(), self.depth).map_err(de::Error::custom)?);
+            out.push(Json::parse(raw, self.depth).map_err(de::Error::custom)?);
         }
-        Ok(Value::Array(out))
+        Ok(JsonContents::Array(out))
     }
 
-    fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<Value, A::Error> {
-        let mut out = Map::new();
+    fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<Self::Value, A::Error> {
+        let mut out = BTreeMap::new();
         while let Some(key) = a.next_key::<String>()? {
             if out.contains_key(&key) {
                 return Err(de::Error::custom(format!("repeated key `{key}`")));
             }
             let raw: &RawValue = a.next_value()?;
-            let value = strict_value(raw.get(), self.depth).map_err(de::Error::custom)?;
+            let value = Json::parse(raw, self.depth).map_err(de::Error::custom)?;
             out.insert(key, value);
         }
-        Ok(Value::Object(out))
+        Ok(JsonContents::Object(out))
     }
 }
 
 /// One object of the file, with the layer it belongs to for messages.
 struct Object<'a> {
-    map: &'a Map<String, Value>,
+    map: &'a JsonObject<'a>,
     layer: Option<&'a LayerRef>,
 }
 
@@ -396,7 +438,7 @@ impl<'a> Object<'a> {
         }
     }
 
-    fn required(&self, field: &'static str) -> Result<&'a Value, StructureError> {
+    fn required(&self, field: &'static str) -> Result<&'a Json<'a>, StructureError> {
         self.map.get(field).ok_or_else(|| StructureError::Missing {
             layer: self.layer.cloned(),
             field,
@@ -409,7 +451,7 @@ impl<'a> Object<'a> {
             .get(field)
             .map(|v| {
                 v.as_f64()
-                    .filter(|x| x.is_finite() && *x > 0.0)
+                    .filter(|x| *x > 0.0)
                     .ok_or_else(|| self.invalid(field, "must be a finite number above zero"))
             })
             .transpose()
@@ -458,18 +500,17 @@ fn permittivity(
         })
         .transpose()?;
     if let Some(v) = object.map.get("eps_r") {
-        let parts: Option<Vec<f64>> = v
-            .as_array()
-            .filter(|a| a.len() == 2)
-            .and_then(|a| a.iter().map(Value::as_f64).collect());
-        let Some([re, im]) = parts.as_deref().and_then(|p| <[f64; 2]>::try_from(p).ok()) else {
-            return Err(object.invalid("eps_r", "must be `[re, im]`, two numbers"));
+        let invalid_pair = || object.invalid("eps_r", "must be `[re, im]`, two finite numbers");
+        let Some([re, im]) = v.as_array() else {
+            return Err(invalid_pair());
         };
+        let re = re.as_f64().ok_or_else(invalid_pair)?;
+        let im = im.as_f64().ok_or_else(invalid_pair)?;
         if im != 0.0 {
             return Err(StructureError::Lossy(layer.clone()));
         }
-        if !(re.is_finite() && re > 0.0) {
-            return Err(object.invalid("eps_r", "must have a finite real part above zero"));
+        if re <= 0.0 {
+            return Err(object.invalid("eps_r", "must have a real part above zero"));
         }
         return Ok((re, Permittivity::Inline));
     }
@@ -499,10 +540,10 @@ fn permittivity(
 }
 
 /// A layer's name for messages, and its object.
-type NamedLayer<'a> = (LayerRef, &'a Map<String, Value>);
+type NamedLayer<'a> = (LayerRef, &'a JsonObject<'a>);
 
 /// The names of the layers, checked and unique.
-fn layer_refs(layers: &[Value]) -> Result<Vec<NamedLayer<'_>>, StructureError> {
+fn layer_refs<'a>(layers: &'a [Json<'a>]) -> Result<Vec<NamedLayer<'a>>, StructureError> {
     let mut out: Vec<NamedLayer<'_>> = Vec::with_capacity(layers.len());
     for (index, v) in layers.iter().enumerate() {
         let mut at = LayerRef { index, name: None };
@@ -538,10 +579,12 @@ fn layer_refs(layers: &[Value]) -> Result<Vec<NamedLayer<'_>>, StructureError> {
 ///
 /// # Errors
 ///
-/// See [`StructureError`]. An unknown version is reported before anything
-/// else, so a later format is not refused for its new keys.
+/// See [`StructureError`]. After checking JSON syntax and duplicate keys,
+/// the reader checks the version before validating any other fields.
 pub fn read(text: &str) -> Result<Structure, StructureError> {
-    let value = strict_value(text, 0).map_err(|e| StructureError::Json(e.to_string()))?;
+    let value = serde_json::from_str(text)
+        .and_then(|raw| Json::parse(raw, 0))
+        .map_err(|e| StructureError::Json(e.to_string()))?;
     let Some(map) = value.as_object() else {
         return Err(StructureError::Json(
             "the top level is not an object".into(),
@@ -549,9 +592,9 @@ pub fn read(text: &str) -> Result<Structure, StructureError> {
     };
     let top = Object { map, layer: None };
     let version = map.get("format_version");
-    if version.and_then(Value::as_u64) != Some(FORMAT_VERSION) {
+    if version.and_then(|v| v.raw.parse().ok()) != Some(FORMAT_VERSION) {
         return Err(StructureError::Version(
-            version.map_or_else(|| "none".to_owned(), Value::to_string),
+            version.map_or("none", |v| v.raw).to_owned(),
         ));
     }
     top.known(&TOP_FIELDS)?;
@@ -562,7 +605,7 @@ pub fn read(text: &str) -> Result<Structure, StructureError> {
         "bottom" => EntryFace::Bottom,
         _ => return Err(top.invalid("entry_face", "must be `top` or `bottom`")),
     };
-    if map.get("doping").is_some_and(|d| !d.is_array()) {
+    if map.get("doping").is_some_and(|d| d.as_array().is_none()) {
         return Err(top.invalid("doping", "must be an array"));
     }
     let lateral = top.positive("lateral_extent")?;

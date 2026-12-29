@@ -209,23 +209,22 @@ pub(super) fn parse_geometry(
 }
 
 /// Validate the two layer-source keys before resolving any files.
-fn inline_layers<'a, T>(
+fn check_layer_source<T>(
     section: &str,
-    structure: Option<&str>,
-    layers: Option<&'a [T]>,
-) -> Result<&'a [T], CliError> {
-    match (structure, layers) {
-        (Some(_), Some(_)) => Err(CliError::Invalid(format!(
+    has_structure: bool,
+    layers: Option<&[T]>,
+) -> Result<(), CliError> {
+    match (has_structure, layers) {
+        (true, Some(_)) => Err(CliError::Invalid(format!(
             "give `{section}.layers` or `{section}.structure`, not both"
         ))),
-        (None, None) => Err(CliError::Invalid(format!(
+        (false, None) => Err(CliError::Invalid(format!(
             "give `{section}.layers` or `{section}.structure`"
         ))),
-        (None, Some([])) => Err(CliError::Invalid(format!(
+        (false, Some([])) => Err(CliError::Invalid(format!(
             "[{section}] requires a non-empty `{section}.layers` array"
         ))),
-        (None, Some(layers)) => Ok(layers),
-        (Some(_), None) => Ok(&[]),
+        _ => Ok(()),
     }
 }
 
@@ -363,7 +362,19 @@ impl Input {
         Ok(input)
     }
 
+    /// Checks the source choice on the input before loading any structure files.
+    pub(crate) fn validate_layer_sources(&self) -> Result<(), CliError> {
+        if let Some(s) = &self.stack {
+            check_layer_source("stack", s.structure.is_some(), s.layers.as_deref())?;
+        }
+        if let Some(m) = &self.stack_mc {
+            check_layer_source("stack_mc", m.structure.is_some(), m.layers.as_deref())?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn validate(&self) -> Result<(), CliError> {
+        self.validate_layer_sources()?;
         if let Some(g) = &self.gap {
             self.validate_gap(g)?;
         }
@@ -702,7 +713,7 @@ impl Input {
 
     fn validate_stack(s: &StackSection) -> Result<(), CliError> {
         check_number("stack.voltage", s.voltage)?;
-        let layers = inline_layers("stack", s.structure.as_deref(), s.layers.as_deref())?;
+        let layers = s.layers.as_deref().unwrap_or_default();
         for (i, l) in layers.iter().enumerate() {
             check_number(&format!("stack.layers[{i}].thickness"), l.thickness)?;
             check_number(&format!("stack.layers[{i}].eps_r"), l.eps_r)?;
@@ -1245,7 +1256,7 @@ impl Input {
                 "stack_mc.samples must be at least 1".into(),
             ));
         }
-        let layers = inline_layers("stack_mc", m.structure.as_deref(), m.layers.as_deref())?;
+        let layers = m.layers.as_deref().unwrap_or_default();
         if m.layer_settings.is_some() && m.structure.is_none() {
             return Err(CliError::Invalid(
                 "stack_mc.layer_settings goes with stack_mc.structure: give the keys in \

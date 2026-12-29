@@ -12,17 +12,16 @@ publish.workspace = true
 default = ["fieldmap", "parallel"]
 fieldmap = ["dep:geode-core", "parallel"]
 parallel = ["dep:rayon"]
+structure = ["dep:serde", "dep:serde_json"]
 
 [dependencies]
 branches.workspace = true
 geode-core = { workspace = true, optional = true }
 lindhard.workspace = true
 rayon = { workspace = true, optional = true }
-# The structure-file reader (`frenkel::structure`). float_roundtrip: the
-# reader's whole-cell rule is defined on correctly rounded binary64 numbers.
-# raw_value lets the reader distinguish JSON objects from number tokens.
-serde.workspace = true
-serde_json = { workspace = true, features = ["float_roundtrip", "raw_value"] }
+# The structure-file reader uses raw JSON tokens to defer numeric conversion.
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true, features = ["raw_value"] }
 
 [dev-dependencies]
 proptest = "1"
@@ -70,3 +69,7 @@ required-features = ["fieldmap"]
 [[test]]
 name = "multi_electrode_stack"
 required-features = ["fieldmap"]
+
+[[test]]
+name = "structure"
+required-features = ["structure"]

@@ -133,6 +133,7 @@ pub(super) fn load<'a>(
     input: &Input,
     mut read: impl FnMut(&str) -> Result<Cow<'a, str>, CliError>,
 ) -> Result<Loaded, CliError> {
+    input.validate_layer_sources()?;
     let stack = input.stack.as_ref().and_then(|s| s.structure.as_deref());
     let stack_mc = input.stack_mc.as_ref().and_then(|m| m.structure.as_deref());
     let mut loaded = Loaded::default();

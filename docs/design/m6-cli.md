@@ -723,7 +723,8 @@ layer stack of `frenkel::structure` (`format_version` 1;
 place of a non-empty `layers` array. Each section requires exactly one of
 these keys. A relative path resolves against the input file's directory, so
 input given as text needs an absolute path. The `structure` key is additive
-under `schema_version = 1`.
+under `schema_version = 1`. Rust callers can enable the `structure` Cargo
+feature to use the reader directly.
 
 | File field | Rule |
 |---|---|

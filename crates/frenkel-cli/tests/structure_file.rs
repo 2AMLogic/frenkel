@@ -3,8 +3,9 @@
 
 use std::path::PathBuf;
 
+use frenkel_cli::error::CliError;
 use frenkel_cli::input::Input;
-use frenkel_cli::run::{run_text, run_text_in, write_report};
+use frenkel_cli::run::{execute, run_text, run_text_in, write_report};
 use frenkel_cli::sweep;
 
 const A0: f64 = 0.5 * 1e-9;
@@ -167,6 +168,25 @@ fn each_section_requires_exactly_one_layer_source_at_parse_time() {
                 .to_string();
             assert!(e.contains(&expected), "{section}: {e}");
         }
+    }
+}
+
+#[test]
+fn execute_checks_layer_sources_before_opening_files() {
+    let field = "schema_version = 1\n[stack]\nvoltage = 1.0\n\
+                 layers = [{ thickness = 1e-9, eps_r = 4 }]";
+    let mut stack = Input::parse(field).unwrap();
+    stack.stack.as_mut().unwrap().structure = Some("unresolved.json".to_owned());
+    let mut stack_mc = Input::parse(&inline()).unwrap();
+    stack_mc.stack_mc.as_mut().unwrap().structure = Some("unresolved.json".to_owned());
+
+    for (section, input) in [("stack", stack), ("stack_mc", stack_mc)] {
+        let error = execute(&input).expect_err("conflicting layer sources");
+        assert!(
+            matches!(&error, CliError::Invalid(message)
+                if message.contains(&format!("`{section}.layers` or `{section}.structure`, not both"))),
+            "{error}"
+        );
     }
 }
 
