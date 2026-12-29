@@ -292,6 +292,23 @@ count changes no byte of the report. The design of the registry is
 [`design/m6-cli.md`](design/m6-cli.md), "`validate`"; the data provenance rows
 are [`data-provenance.md`](data-provenance.md).
 
+### Recovery between pulses
+
+`[recovery]` runs the two-state recovery model of McPherson, *AIP Advances*
+13, 055217 (2023), on `[lattice]`, under a pulsed or bipolar oxide field
+([`examples/recovery.toml`](../examples/recovery.toml)). Read two things
+before using its numbers:
+
+- **The capture rate (`recovery.capture_rate`) has no measured source.** You
+  must supply it, and it is reported as `assumed`.
+- **The comparison is with the duty identity**, the same model with recovery
+  *on* at the constant on field, divided by the duty. It is not a run with
+  recovery switched off. In this model recovery shortens life **relative to
+  the duty identity** (ratio 0.8114 in the example).
+
+The keys, outputs and refusals are in
+[`design/m6-cli.md`](design/m6-cli.md), "`[recovery]`".
+
 ## The examples
 
 The inputs under [`examples/`](../examples) use `run` except for the
@@ -305,6 +322,7 @@ The `summary.json` sections column names the top-level blocks in each report.
 |---|---|---|---|
 | [`examples/percolation.toml`](../examples/percolation.toml) | M1 | Cell percolation on an 8×8×4 lattice, then a Weibull fit of the critical defect density `N_BD` of those samples. | `percolation`, `weibull` |
 | [`examples/weibull.toml`](../examples/weibull.toml) | M1 | A maximum-likelihood Weibull fit of breakdown data you supply, with censored values marked. No simulation: the fit alone. | `weibull` |
+| [`examples/mixture.toml`](../examples/mixture.toml) | M11 | A two-mode (intrinsic plus extrinsic) Weibull mixture fit of censored breakdown data you supply, with 95 % bounds and the modes scaled to a ten times larger area (the extrinsic-weight rule is `assumed`). A sample that does not support two modes reports `not_bimodal` and the one-Weibull fit. | `mixture` |
 | [`examples/integrator.toml`](../examples/integrator.toml) | M2 | Time to breakdown under constant-voltage stress, by the power-law voltage acceleration of Wu et al. (2002). `time_calibrated = false`. | `integrator` |
 | [`examples/radiation_export.toml`](../examples/radiation_export.toml) | M2/M4 | The run of `integrator.toml` started from the radiation-generated defects of a damage export (`[radiation] damage_export` and `film_top_m`). `damage_export` in `summary.json` records the file's SHA-256, its producer and the dose of each layer. | `integrator`, `damage_export` |
 | [`examples/radiation_export.csv`](../examples/radiation_export.csv) | M4 | Not a `run` input: the hand-written `# damage export v2` file that `radiation_export.toml` reads, a uniform 10 Gy. | — |
@@ -321,6 +339,7 @@ The `summary.json` sections column names the top-level blocks in each report.
 | [`examples/gap.toml`](../examples/gap.toml) | M8 | Breakdown across a lateral gap between neighbouring lines at constant voltage, with the spacing of each tile drawn from an `assumed` Gaussian. `samples.csv` says which tile broke down first, and `gap.weibull` fits the characteristic life `t_63` (`eta`) and slope (`beta`) of the `t_BD`, or says why the sample has no fit. `gap.time_calibrated = false`. | `gap` |
 | [`examples/gap_sqrt_e.toml`](../examples/gap_sqrt_e.toml) | M8 | The same lateral gap under the square-root-E law (`rate_law.law = "sqrt_e"`; `impact_damage` is the other field-driven choice). `gap.out_of_range` lists drives outside the range of the cited paper data. `gap.time_calibrated = false`. | `gap` |
 | [`examples/stack_mc_polarity.toml`](../examples/stack_mc_polarity.toml) | M8 + M6 | The polarity-dependent breakdown of an asymmetric stack, through the conduction solve: one call gives the current density, each layer's field and the carrier energy, and the injection-energy law turns them into a rate. Flip the sign of `voltage` to swap cathode and anode. | `stack_mc` |
+| [`examples/recovery.toml`](../examples/recovery.toml) | M9 | Lifetime under a pulsed field with recovery between pulses, and its ratio to the duty identity (the same model, recovery on, at the constant on field, divided by the duty): 0.8114. The capture rate is `assumed`. | `recovery` |
 | [`examples/schedule.toml`](../examples/schedule.toml) | M9 | A piecewise-constant stress schedule — a train of high-voltage pulses, then a long dwell at a lower voltage — with the failure fraction reported at the end of every segment. | `integrator` |
 | [`examples/schedule_reversed.toml`](../examples/schedule_reversed.toml) | M9 | The same two stresses as `schedule.toml` in the other order, so the two together show whether the order matters for the law in use. | `integrator` |
 | [`examples/closed_loop.toml`](../examples/closed_loop.toml) | M9 | Closed-loop pulsed stress: pulse, read the current at a low bias, stop or step the voltage, repeat. Reports pulses to detection, the undetected fraction with its 95 % Wilson interval, and the energy delivered. | `circuit`, `closed_loop` |

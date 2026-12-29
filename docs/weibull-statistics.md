@@ -265,6 +265,9 @@ chance that a sample of `r` times the area carries at least one is `1-(1-p)^r`
 (the argument of section 5 applied to the defect count). It is not traced to a
 paper. Tests: identity at `r = 1`; each mode equals `scaled_to_area`; the
 curve equals the rebuilt mixture to `1e-12`; `r1` then `r2` equals `r1 r2`.
+`ScaledModes::quantile` inverts the rebuilt curve by bisection on `ln x`
+between the two scaled modes' quantiles, which bracket it. The CLI surface is
+the `[mixture]` section (`docs/design/m6-cli.md`).
 
 **Coverage (measured).** True `β_i = 4`, `β_e = 1.5`, `η_e = 1`; 200 replicates
 per cell from keyed streams; Type I censoring where marked. Coverage counts a

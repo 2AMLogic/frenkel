@@ -33,6 +33,7 @@ or `{ value = ..., uncertainty = ... }` where the key supports uncertainty.
 | `[weibull].samples` | array of positive numbers | Your data, in the unit of `quantity`. |
 | `[weibull].censored` | array of booleans, same length | `true`: stopped before breakdown. Default none. |
 | `[weibull].quantity` | `t_BD` (s, default), `Q_BD` (C/m^2), `N_BD` (m^-3) | What `samples` are. |
+| `[mixture]` | table, optional | Two-mode Weibull mixture fit (#882); keys below. |
 | `[low_tail].method` | `weibull-analytic` (default), `multilevel-splitting` | The route (#352, #353). |
 | `[low_tail].time` | number, s, > 0 | `weibull-analytic`, required: time at which the failure probability is wanted. |
 | `[low_tail].area_ratio` | number, > 0, default 1 | `A2/A1`, the device area over the area of the fitted samples (weakest-link scaling). |
@@ -103,9 +104,77 @@ combined with `[percolation]` (one `[lattice]` serves both). Example:
 `[integrator]` (the CSV has one table, one row per sample, so it cannot hold
 both). For the same reason `[percolation]` and `[integrator]` cannot be
 combined. `[lattice]` also goes with `[circuit]`. A run needs at least one of
-`[percolation]`, `[integrator]`, `[weibull]`, `[circuit]`, `[stack]`, `[stack_mc]`,
+`[percolation]`, `[integrator]`, `[weibull]`, `[mixture]`, `[circuit]`, `[stack]`, `[stack_mc]`,
 `[gap]`, `[low_tail]`, `[projection]` and `[rating]`. The command-line option `--threads N`
 sets only the rayon pool size and cannot change results.
+
+### `[mixture]` (M11, #882)
+
+The two-mode (intrinsic plus extrinsic) censored Weibull mixture of
+`frenkel::stats::mixture`; method in `docs/weibull-statistics.md`, section 8.
+
+| Key | Type / unit | Meaning |
+|---|---|---|
+| `[mixture].samples` | array of positive numbers, optional | Your data, in the unit of `quantity`. Without it the run's `[integrator]` `t_BD` is fitted. |
+| `[mixture].censored` | array of booleans, same length | As `[weibull].censored`; with `samples` only. |
+| `[mixture].quantity` | `t_BD` (s, default), `Q_BD` (C/m^2), `N_BD` (m^-3) | What `samples` are. Without `samples`: `t_BD` only. |
+| `[mixture.area_scaling].area_ratio` | number > 0 | `A2/A1`. Give this, or the next two. |
+| `[mixture.area_scaling].source_area` | number, m^2, > 0 | Area `A1` of the parts the data are from. |
+| `[mixture.area_scaling].target_area` | number, m^2, > 0 | Area `A2` to scale to. |
+| `[mixture.area_scaling].values` | array of positive numbers, optional | In the unit of `quantity`: report the failure fraction at `A2`. |
+| `[mixture.area_scaling].quantiles` | array of numbers in (0, 1), optional | Failure fractions: report the value at `A2`. |
+
+No area is defaulted, from `[lattice].area` or otherwise.
+
+- **With `samples`**, `samples.csv` is `sample,<quantity>,censored`. It is
+  refused beside anything else that writes that file: `[percolation]`,
+  `[integrator]`, `[stack_mc]`, `[gap]`, `[growth]` and `[weibull].samples`.
+  To fit the same data both ways, run it twice.
+- **Without `samples`**, `[integrator]` is needed (with or without
+  `[population]`), with `table = "samples"` and a stress other than
+  `closed_loop`. The fit is of the `t_BD` and `censored` columns written. A
+  sample that never breaks down under a stress with no end has `t_BD = inf`,
+  which is not a censoring time: the run fails and says so. `[percolation]`,
+  `[stack_mc]` and `[gap]` output is not fitted by `[mixture]`.
+- Fewer than 8 failures (`mixture::MIN_FAILURES`) fails the run.
+
+`summary.mixture`, absent without `[mixture]`:
+
+| Key | Meaning |
+|---|---|
+| `quantity`, `unit` | What was fitted; `unit` is that of every `eta` and value. |
+| `data_source` | `user` or `integrator`. |
+| `n`, `failures` | Observations (censored included) and failures. |
+| `verdict` | `bimodal` or `not_bimodal`. Both are successful runs. |
+| `single_aic`, `mixture_aic` | AIC of one Weibull and of the mixture. `mixture_aic` is absent when no admissible mixture exists. |
+| `reason` | `not_bimodal` only: `no_admissible_fit` or `selection_prefers_single`. |
+| `single` | `not_bimodal` only: the one-Weibull fit, `beta`, `beta_bounds_95`, `eta`, `eta_bounds_95`, `log_likelihood`. |
+| `p`, `p_bounds_95` | `bimodal` only: the extrinsic fraction. |
+| `intrinsic`, `extrinsic` | `bimodal` only: `beta`, `beta_bounds_95`, `eta`, `eta_bounds_95`. The extrinsic mode has the smaller `eta`. |
+| `log_likelihood` | `bimodal` only: of the mixture. |
+| `bounds_regular` | `bimodal` only. `false` when any bound is unbounded (`p` at 0 or 1, `beta` or `eta` at 0 or `+inf`): the intervals must then not be read as 95 % intervals. |
+| `area_scaling` | When requested: `area_ratio`, `available`, and `scaled` or `reason`. |
+
+Every bounds object is `{lower, upper}`. **`upper` is `null` when that side
+is unbounded (`+inf`)**; it is never omitted, and in Python it is `None`. An
+unbounded lower side is `0`. A fitted value, or a bound the data do set, that
+is outside the floating-point range fails the run instead.
+
+`area_scaling.scaled` has `p`, `weight_rule`, `weight_rule_source`,
+`intrinsic` and `extrinsic` (`beta`, `eta`), and, when asked for, `at_values`
+(`value`, `probability`) and `at_quantiles` (`p`, `value`). They are point
+values; no interval is propagated. Each mode follows the weakest-link rule.
+The extrinsic weight follows `p_scaled = 1 - (1 - p)^area_ratio`, which is
+**`assumed`** and not traced to a paper (`weight_rule_source`). A quantile is
+the inversion of the rebuilt mixture CDF (`ScaledModes::quantile`).
+
+With a `not_bimodal` verdict a requested scaling reports `area_ratio`,
+`available = false` and a `reason`. The one-Weibull fit is not scaled in its
+place.
+
+Rejected: a `[weibull]` key that switches to the mixture (it would change the
+meaning of the `weibull` block), and the string `"inf"` for an unbounded side
+(a key that is sometimes a string).
 
 ### `[projection]` (M11, #830)
 
@@ -970,6 +1039,55 @@ and keeps a stated `uncertainty`. The uncertainty is recorded only, not
 propagated. A solved ladder adds `network.delivered_voltage` with source
 `formula` and a `reference` that says it is computed.
 
+### `[recovery]` (M9, #887)
+
+`frenkel::recovery` ([design](m9-recovery.md)): the two-state defect model of
+McPherson 2023 (doi:10.1063/5.0150268) on `[lattice]`, under a square-wave
+oxide **field**. The CLI computes nothing of the model.
+
+| Key | Type / unit | Meaning |
+|---|---|---|
+| `[recovery].capture_rate` | number, 1/s, > 0, required | Capture rate `c` of the metastable state. **It has no measured source**: the paper gives none. There is no default, and it is reported as `assumed`. |
+| `[recovery].on_field`, `.off_field` | number, V/m, signed, required | Oxide field while on and while off. A negative value is a reversed field. |
+| `[recovery].on_time`, `.off_time` | number, s, > 0 and >= 0 | The wave, as times. |
+| `[recovery].period`, `.duty` | number, s, > 0; in (0, 1] | The wave, as period and duty. Give one pair, not both. |
+| `[recovery].temperature` | number, K, > 0, required | Temperature. |
+| `[recovery].reversed_field` | `literal` (default) or `magnitude` | How the rate equations are read at `E < 0`. Both are assumed (design note, section 5). |
+| `[recovery].seed`, `.samples` | integers, required | As `[percolation]`. |
+| `[recovery].first_sample` | integer, default 0 | Index of the first sample. |
+
+**The reference is the duty identity, not "recovery off".** Each sample is
+run twice with the same seed: under the wave, and under the **same model with
+recovery on** at the constant on field (duty 1, same period). The second time
+divided by the duty `D` is the duty-identity lifetime. In this model recovery
+**shortens life relative to the duty identity**: the metastable state built
+up in the on time is still captured while it decays in the off time
+(design note, sections 4 and 5). This says nothing about a run with recovery
+switched off (`k_BA = 0`), which is a different model that the CLI does not
+offer.
+
+**Output.** `summary.recovery` has `seed`, `first_sample`, `samples`,
+`neighbour_rule`, `cells`, `period`, `duty`, `reversed_field` with
+`reversed_field_source` (`assumed`), `reference` (the definition above, as
+text), `percolated`, `never_percolated`, `duty_identity_never_percolated`
+and `quantiles`: for each level `p` of the `t_bd_quantiles` levels, `t_bd`,
+`duty_identity_t_bd` and `ratio_to_duty_identity` (type 7). A sample that
+never percolates counts as an infinite time, and a key whose quantile falls
+on one is absent. `samples.csv` has `sample`, `defects`, `t_BD` (`inf` for a
+sample that never percolates), `duty_identity_t_BD` (divided by `D`; empty if
+it never percolates) and `censored`. `summary.parameters` lists the numeric
+inputs, the capture rate as `assumed` and the others as `user`, and the
+paper's constants `recovery.nu0`, `dH0_1`, `p0_1`, `dH0_2`, `p0_2` and
+`eps_r` with their citation. A stated `uncertainty` is recorded, not
+propagated.
+
+**Refusals.** `[lattice]` is required and no other section may be given,
+`[stress]` (with `stress.frequency_term`), `[circuit]` and `[network]`
+included. Unknown keys, out-of-range values, a rate that overflows and a
+stress without time-scale separation (`CycleError::NoSeparation`) are errors
+that name the key. Recovery of trapped charge or of a permanent site and the
+frequency term are outside the model. See `examples/recovery.toml`.
+
 ### `[growth]` (M7, #828)
 
 The optional `[growth]` section runs a dielectric breakdown model (DBM)
@@ -1327,8 +1445,9 @@ never breaks down shows there only as the gap between `broken_down` and
 checked finite on reading, and the stack solution of finite, valid layers is
 finite. JSON has no infinity (serde_json would write a non-finite `f64` as
 `null`), so this is part of the contract: a `null` in `summary.json` is only
-ever an absent `uncertainty`, never a non-finite number. A test pins it
-on the never-breaks-down runs above.
+ever an absent `uncertainty`, or the `upper` of an unbounded interval in
+`mixture` (`+inf`, see `[mixture]`), never any other non-finite number. A
+test pins it on the never-breaks-down runs above.
 
 Floats are written shortest-round-trip (serde_json in the JSON, `{:e}` in the
 CSV), never fixed-precision, so a correctly rounding reader gets the same

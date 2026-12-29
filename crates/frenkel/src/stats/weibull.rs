@@ -239,6 +239,13 @@ pub fn scale_cdf_to_area(f_a1: f64, area_ratio: f64) -> Result<f64, WeibullError
         return Err(WeibullError::InvalidArgument("F must lie in [0, 1]"));
     }
     check_area_ratio(area_ratio)?;
+    // The identity, exactly: the round trip through the logarithm can move
+    // `F` by one rounding step, which a flat CDF turns into a large quantile
+    // shift.
+    #[allow(clippy::float_cmp)]
+    if area_ratio == 1.0 {
+        return Ok(f_a1);
+    }
     Ok(-(area_ratio * (-f_a1).ln_1p()).exp_m1())
 }
 
@@ -271,6 +278,10 @@ pub struct WeibullFit {
     pub beta_bounds: Interval,
     /// 95 % profile-likelihood bounds on `η`.
     pub eta_bounds: Interval,
+    /// `true` when the data bound a side of `η` but the bound is outside the
+    /// floating-point range, so [`WeibullFit::eta_bounds`] holds `0` or `+∞`
+    /// there although that side is not unbounded.
+    pub eta_bounds_out_of_range: bool,
     /// Log-likelihood at the maximum (density form, including the
     /// `-Σ ln x` of the failures).
     pub log_likelihood: f64,
@@ -494,12 +505,21 @@ pub fn fit(samples: &[f64], censored: &[bool]) -> Result<WeibullFit, WeibullErro
     // η bounds: profile over β at each fixed ln η.
     let mut fe = |s: f64| profile_loglik_eta(&data, s, t_hat) - threshold;
     let step = 0.25 / beta_hat;
+    let mut out_of_range = false;
     let eta_lower = match expand_bracket(&mut fe, ln_eta_hat, true, -1.0, step, MAX_SPAN) {
-        Some((a, b)) => bisect(&mut fe, a, b, TOL_BOUND, MAX_ITER)?.exp(),
+        Some((a, b)) => {
+            let bound = bisect(&mut fe, a, b, TOL_BOUND, MAX_ITER)?.exp();
+            out_of_range |= !(bound > 0.0 && bound.is_finite());
+            bound
+        }
         None => 0.0,
     };
     let eta_upper = match expand_bracket(&mut fe, ln_eta_hat, true, 1.0, step, MAX_SPAN) {
-        Some((a, b)) => bisect(&mut fe, a, b, TOL_BOUND, MAX_ITER)?.exp(),
+        Some((a, b)) => {
+            let bound = bisect(&mut fe, a, b, TOL_BOUND, MAX_ITER)?.exp();
+            out_of_range |= !(bound > 0.0 && bound.is_finite());
+            bound
+        }
         None => f64::INFINITY,
     };
 
@@ -514,6 +534,7 @@ pub fn fit(samples: &[f64], censored: &[bool]) -> Result<WeibullFit, WeibullErro
             lower: eta_lower,
             upper: eta_upper,
         },
+        eta_bounds_out_of_range: out_of_range,
         log_likelihood: ll_max,
         n: samples.len(),
         failures: data.r as usize,

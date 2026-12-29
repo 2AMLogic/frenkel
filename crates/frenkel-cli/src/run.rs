@@ -46,15 +46,18 @@ use crate::output::{
 mod circuit;
 mod gap;
 mod growth;
+mod mixture;
 mod network;
 mod projection;
 mod rating;
+mod recovery;
 mod stack;
 pub(crate) mod structure;
 
 use circuit::{run_circuit, run_loop};
 use gap::run_gap;
 use network::run_network;
+use recovery::run_recovery;
 use stack::{run_stack, run_stack_mc};
 
 /// A user number as a library parameter. The library `Source` has no user
@@ -1131,6 +1134,16 @@ pub(crate) fn execute_with_files<'a, 'b>(
         }
     }
 
+    let mixture_summary_out = match &input.mixture {
+        // The `[integrator]` columns are in `columns` by now.
+        Some(m) => {
+            let (summary, table) = mixture::run(m, &columns)?;
+            columns.extend(table);
+            Some(summary)
+        }
+        None => None,
+    };
+
     if let (Some(r), Some(m)) = (&input.rate_law, &input.stack_mc) {
         let (summary, reported, cols, pop) =
             run_stack_mc(r, m, input.population.as_ref(), &loaded.stack_mc)?;
@@ -1180,6 +1193,14 @@ pub(crate) fn execute_with_files<'a, 'b>(
         (None, None)
     };
 
+    let mut recovery_summary = None;
+    if let (Some((lattice, rule)), Some(r)) = (lattice, &input.recovery) {
+        let (summary, reported, cols) = run_recovery(r, lattice, rule)?;
+        parameters.extend(reported);
+        recovery_summary = Some(summary);
+        columns = cols;
+    }
+
     let rating = input
         .rating
         .as_ref()
@@ -1195,6 +1216,7 @@ pub(crate) fn execute_with_files<'a, 'b>(
             percolation: percolation_summary,
             integrator: integrator_summary,
             weibull: weibull_summary_out,
+            mixture: mixture_summary_out,
             projection: input.projection.as_ref().map(projection::run).transpose()?,
             rating,
             low_tail: low_tail_summary_out,
@@ -1208,6 +1230,7 @@ pub(crate) fn execute_with_files<'a, 'b>(
             damage_export: damage_export_summary,
             structure_files: loaded.summaries,
             network: network_summary,
+            recovery: recovery_summary,
         },
         samples: SampleTable { columns },
         grown,

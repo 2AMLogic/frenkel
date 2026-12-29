@@ -16,6 +16,13 @@ All notable changes to this project are recorded here. The format follows
   `frenkel.run` (#889). The spot conductance sets the contact mode count
   for growth, ensemble read-out and closed-loop stress. The default is `"fixed"`.
 
+- A `[recovery]` section of `frenkel-cli run` and `frenkel.run` (#887, M9,
+  [`docs/design/m6-cli.md`](docs/design/m6-cli.md)): the two-state recovery
+  model of `frenkel::recovery` under a pulsed or bipolar field, with lifetime
+  quantiles and their ratio to the duty identity (the same model, recovery
+  on, at the constant on field, divided by the duty). `Input` and `Summary`
+  gain the public field `recovery`. Outputs of inputs without the section
+  are unchanged.
 - A coverage study of the projection interval under a duty-cycled use profile
   (#888, M11; `docs/reports/m11-projection.md`, section 8). 35 of 36 cells with
   at least 30 mean failures lie in 95 ± 2 %; one covers 0.929 and fails.

@@ -14,12 +14,14 @@ use crate::error::CliError;
 
 mod growth;
 mod network;
+pub(crate) mod recovery;
 mod validate;
 
 pub use growth::{GrowthChannel, GrowthConductor, GrowthSection};
 pub use network::{
     CapacityInput, NetworkSection, ShuntInput, ShuntLaw, DEFAULT_N_LIMIT, MAX_N_LIMIT,
 };
+pub use recovery::RecoverySection;
 
 pub(crate) use validate::parse_ion_flux;
 use validate::{
@@ -192,6 +194,59 @@ pub struct WeibullSection {
     pub censored: Option<Vec<bool>>,
     /// What `samples` are. Default `t_BD`.
     pub quantity: Option<Quantity>,
+}
+
+/// `[mixture]` (M11, #882): a two-mode censored Weibull mixture fit,
+/// `frenkel::stats::mixture::fit_bimodal`.
+///
+/// With `samples` the fit is of the user's data; without it, of the `t_BD`
+/// and `censored` columns of `[integrator]`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MixtureSection {
+    /// Observed values, in the unit of `quantity`.
+    pub samples: Option<Vec<f64>>,
+    /// `true` for a sample stopped before breakdown. Default: none censored.
+    pub censored: Option<Vec<bool>>,
+    /// What `samples` are. Default `t_BD`, the only value without `samples`.
+    pub quantity: Option<Quantity>,
+    /// `[mixture.area_scaling]`, optional.
+    pub area_scaling: Option<MixtureScalingSection>,
+}
+
+/// `[mixture.area_scaling]`: per-mode area scaling,
+/// `frenkel::stats::mixture::scale_modes_to_area`. Exactly one of
+/// `area_ratio` and the pair `source_area`, `target_area`. No area is
+/// defaulted from `[lattice]`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MixtureScalingSection {
+    /// `A2/A1`: target area over the area of the fitted samples.
+    pub area_ratio: Option<f64>,
+    /// Area `A1` of the fitted samples (m^2).
+    pub source_area: Option<f64>,
+    /// Area `A2` to scale to (m^2).
+    pub target_area: Option<f64>,
+    /// Values (in the unit of `quantity`) at which to report the failure
+    /// fraction at `A2`.
+    pub values: Option<Vec<f64>>,
+    /// Failure fractions in `(0, 1)` at which to report the value at `A2`.
+    pub quantiles: Option<Vec<f64>>,
+}
+
+impl MixtureScalingSection {
+    /// The ratio `A2/A1`, once [`Input::parse`] has validated the section.
+    ///
+    /// # Panics
+    ///
+    /// If called on a section that did not pass validation.
+    #[must_use]
+    pub fn ratio(&self) -> f64 {
+        self.area_ratio.unwrap_or_else(|| {
+            let given = "validated by Input::parse";
+            self.target_area.expect(given) / self.source_area.expect(given)
+        })
+    }
 }
 
 /// `[projection]` (M11). Row i of the three arrays is one observation.
@@ -1637,6 +1692,8 @@ pub struct Input {
     pub percolation: Option<PercolationSection>,
     /// `[weibull]`.
     pub weibull: Option<WeibullSection>,
+    /// `[mixture]`: two-mode Weibull mixture fit (M11, #882).
+    pub mixture: Option<MixtureSection>,
     /// `[projection]`.
     pub projection: Option<ProjectionSection>,
     /// `[low_tail]`.
@@ -1674,4 +1731,6 @@ pub struct Input {
     pub circuit: Option<CircuitSection>,
     /// `[network]`: the supply line, alone or driving `[integrator]`.
     pub network: Option<NetworkSection>,
+    /// `[recovery]`: pulsed stress with recovery, on `[lattice]` alone.
+    pub recovery: Option<RecoverySection>,
 }

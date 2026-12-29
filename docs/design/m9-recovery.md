@@ -102,6 +102,9 @@ is still captured at rate `c` while it decays in the off phase, an extra
 - At 10 MV/cm Eq. (11) gives `k_BA` ~ 9e17/s, above `ν0`: the printed form is
   used far outside the field of Eq. (21) (E = 0). Not clipped.
 
+The command line runs this model through `[recovery]` (#887;
+[`m6-cli.md`](m6-cli.md), "`[recovery]`").
+
 ## 6. Interface choice
 
 `PulsedStress` refuses a negative off voltage and #235 edits it. Bipolar is a

@@ -244,6 +244,21 @@ fn network_reaches_the_binding_bit_for_bit() {
 }
 
 #[test]
+fn recovery_reaches_the_binding_bit_for_bit() {
+    let text = example("recovery.toml");
+    let want = core::report_to_output(&run_text(&text).unwrap());
+    for n in DEFAULT_THREAD_COUNTS {
+        let got = core::run(&text, Some(n)).unwrap();
+        assert!(same(&got.summary, &want.summary));
+        assert_eq!(got.samples.len(), want.samples.len());
+        for ((a, x), (b, y)) in got.samples.iter().zip(&want.samples) {
+            assert_eq!(a, b);
+            assert!(x.iter().zip(y).all(|(x, y)| same(x, y)), "{a}");
+        }
+    }
+}
+
+#[test]
 fn errors_map_to_cli_messages() {
     let text = example("weibull.toml");
     let e = core::run(&text, Some(0)).unwrap_err();
@@ -683,4 +698,32 @@ fn rating_dict_input_with_uncertainty_matches_the_cli() {
     );
     let want = core::report_to_output(&run_text(&written).unwrap());
     assert!(same(&got.summary, &want.summary));
+}
+
+/// `[mixture]` (#882): a bimodal and a unimodal sample through the binding,
+/// equal to the CLI's summary.
+#[test]
+fn mixture_bimodal_and_unimodal_round_trip() {
+    let unimodal: Vec<f64> = (0..40)
+        .map(|k| 5.0 * (-(1.0 - (f64::from(k) + 0.5) / 40.0).ln()).powf(1.0 / 3.0))
+        .collect();
+    let unimodal = format!("schema_version = 1\n[mixture]\nsamples = {unimodal:?}\n");
+    for (text, verdict) in [
+        (example("mixture.toml"), "bimodal"),
+        (unimodal, "not_bimodal"),
+    ] {
+        let want = core::report_to_output(&run_text(&text).unwrap());
+        for t in [text.clone(), through_dict(&text)] {
+            let got = core::run(&t, Some(2)).unwrap();
+            assert!(same(&got.summary, &want.summary), "{verdict}");
+            let Value::Map(summary) = got.summary else {
+                panic!("summary is a table");
+            };
+            let Some((_, Value::Map(m))) = summary.iter().find(|(k, _)| k == "mixture") else {
+                panic!("no mixture block");
+            };
+            let got = m.iter().find(|(k, _)| k == "verdict").map(|(_, v)| v);
+            assert_eq!(got, Some(&Value::Str(verdict.to_owned())));
+        }
+    }
 }

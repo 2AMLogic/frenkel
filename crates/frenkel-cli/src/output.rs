@@ -6,8 +6,8 @@
 //!
 //! The CSV's one non-finite value is `t_BD = inf` on a `censored = true` row:
 //! a sample that never breaks down under an open-ended stress. Every number
-//! in the JSON is finite; it has no per-sample `t_BD`, and its only `null`
-//! is an absent `uncertainty`.
+//! in the JSON is finite; it has no per-sample `t_BD`, and its only `null`s
+//! are an absent `uncertainty` and an unbounded upper bound in `mixture`.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -18,8 +18,10 @@ use serde::Serialize;
 
 use crate::input::CircuitSpotLaw;
 
+pub mod mixture;
 pub mod projection;
 pub mod rating;
+pub mod recovery;
 mod stack;
 
 pub use stack::{
@@ -733,6 +735,9 @@ pub struct Summary {
     /// Present when `[weibull]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weibull: Option<WeibullSummary>,
+    /// Present when `[mixture]` ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mixture: Option<mixture::MixtureSummary>,
     /// Present when `[projection]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub projection: Option<projection::ProjectionReport>,
@@ -772,6 +777,9 @@ pub struct Summary {
     /// Present when `[network]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub network: Option<NetworkSummary>,
+    /// Present when `[recovery]` ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<recovery::RecoverySummary>,
 }
 
 /// Summary of a `[network]` run (`frenkel::network`).
