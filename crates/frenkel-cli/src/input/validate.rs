@@ -382,6 +382,10 @@ impl Input {
     }
 
     pub(crate) fn validate(&self) -> Result<(), CliError> {
+        // `[capacitive]` takes no other section, and has no other rules to meet.
+        if let Some(c) = &self.capacitive {
+            return self.validate_capacitive(c);
+        }
         // First: [recovery] takes no other section, and says so before any
         // other section's own rules.
         if let Some(r) = &self.recovery {
@@ -442,7 +446,7 @@ impl Input {
             return Err(CliError::Invalid(
                 "nothing to run: give [percolation], [integrator], [stack_mc], [weibull], \
                  [circuit], [stack], [growth], [gap], [low_tail], [mixture], [projection], \
-                 [rating], [network] and/or [recovery]"
+                 [rating], [network], [recovery] or [capacitive]"
                     .into(),
             ));
         }

@@ -969,6 +969,137 @@ With `ensemble_samples` and `ensemble_seed`, the `ensemble` block includes
 resistance quantiles. Supply `read_voltage_low` and `read_voltage_high` to
 read the median member at those terminal voltages.
 
+### `[capacitive]` (M5/M6, #898)
+
+A charged capacitance `C`, with series `R` and `L`, discharging through a
+spot that grows while it is the loop's load. The CLI computes no physics of
+its own: each segment is one call of `frenkel::compliance::discharge_with`
+(`discharge_spot_with` when `g_parallel_s` or a barrier is given) or of the
+`continue_*` form. Model, assumptions and sources:
+[`m5-thermal.md`](m5-thermal.md) section 4,
+[`m4-post-breakdown-barrier.md`](m4-post-breakdown-barrier.md) section 8 and
+[`m7-continued-stress.md`](m7-continued-stress.md). The section runs alone
+(it cannot be combined with any other, `[lattice]` included: the film
+thickness is `t_ox_m`). It adds a section and no `schema_version` meaning
+change.
+
+Keys without "default" or "optional" are required. A number may carry an
+`uncertainty`, which is reported and not propagated.
+
+| Key of `[capacitive]` | Unit | Meaning |
+|---|---|---|
+| `c_f` | F, > 0 | Capacitance `C`. |
+| `v0_v` | V, > 0 | Initial capacitor voltage `V0`. |
+| `r_series_ohm` | ohm, >= 0 | Series resistance `R`. |
+| `l_series_h` | H, >= 0, default 0 | Series inductance `L`. |
+| `g_initial_s` | S, > 0 | Initial spot conductance. |
+| `g_parallel_s` | S, >= 0, default 0 | Linear leakage `G_P` across the spot. |
+| `t_ox_m`, `d0_m2_s`, `e_a_j`, `f1` | m, m^2/s, J, 1 | `GrowthLaw`. |
+| `temperature_k`, `r_th_k_w`, `f2` | K, K/W, 1 in (0, 1] | `SpotHeating`; `temperature_k` is the ambient `T0`. |
+| `t_obs_s`, `stop_eps` | s, 1, > 0 | `StopCriterion`: stopped when `alpha t_obs < stop_eps`. |
+| `t_warn_k`, `i_runaway_a`, `max_radius_m` | K, A, m, > 0 | `ValidityLimits`. The transient reports no spot radius, so `max_radius_m` sets no flag. |
+| `dt_s` | s, > 0 | RK4 time step. It must resolve the loop's fastest time scale (`discharge_with` docs); a large `energy_residual` shows that it does not. |
+| `steps` | integer, >= 1 | Steps of the first segment. |
+| `recharge` | table, optional | Supply during the first segment: `v_supply_v` (V), `r_charge_ohm` (ohm, > 0). |
+| `barrier` | table, optional | Surviving barrier: `points` (`[V, A]` pairs, strictly increasing, with `[0, 0]`), `provenance` (a source, or `assumed: <reason>`), `rel_uncertainty` (1). A voltage outside the table is an error, never extrapolated. |
+| `pulses` | array of tables, optional | The later segments, in order. |
+
+| Key of `[[capacitive.pulses]]` | Unit | Meaning |
+|---|---|---|
+| `pause_s` | s, >= 0, default 0 | Time with the source disconnected before the segment. |
+| `v0_v` | V, optional | Voltage the source is recharged to at the boundary. Absent: carried over. |
+| `steps` | integer, >= 1 | Steps of the segment. |
+| `dt_s` | s, > 0, default `capacitive.dt_s` | Time step of the segment. |
+| `recharge` | table, optional | Supply during this segment only. |
+
+#### Segments
+
+There are two different ways to recharge. `recharge` is a **supply in the
+circuit while a segment is being stressed** (`Recharge`); it is not inherited
+by later segments. `pulses[i].v0_v` is an **instantaneous reset between
+segments** (`CoupledState::recharged`), and `pause_s` alone is
+`CoupledState::after_pause`. Across either, the spot conductance and the
+inductor current are kept; `C`, `R`, `L`, the barrier and `G_P` are the same
+in every segment. Time is absolute from the start of the first segment.
+
+#### `summary.json`, block `capacitive`
+
+Energies in J, times in s, currents in A, temperatures in K.
+
+- `label` (`model prediction`) and `validation` (`analytic regression only`),
+  the two fields of `CoupledReport`; `barrier_provenance` with a barrier. No
+  magnitude is calibrated to data.
+- `segments[]`: `start_time`, `end_time`, `steps`, `reset_work`,
+  `initial_energy`, `supplied`, `delivered`, `series_loss`, `charge_loss`,
+  `remaining`, `inductor`, `energy_residual`, `peak_current`,
+  `peak_path_current`, `peak_temperature`.
+- `final_state`: `time`, `conductance` (S), `resistance` (ohm),
+  `capacitor_voltage` (V), `inductor_current`.
+- `peak_current` (`|i_loop|`), `peak_path_current`, `peak_temperature`,
+  `continuity_residual` (relative): maxima over every segment.
+- `stopped`, and when true `t_stop` and `final_spot_resistance` (`1 / G_BD`,
+  ohm): `compliance::stop_index` on the joined history, the first sample with
+  `alpha t_obs < stop_eps`. `alpha` is zero when the spot voltage is zero, so
+  **with `l_series_h > 0` the current, and `alpha`, are zero at the first
+  sample and the criterion holds at `t = 0`**. This is the library's
+  criterion, unchanged; read the trajectory for such a run.
+- `governing_limit`: `tau_c`, `tau_growth`, `ratio`, `governing`
+  (`stored_energy` or `current_limit`), from `R`, `C` and `alpha` at the first
+  sample. Absent when `R` or that `alpha` is zero (so always with
+  `l_series_h > 0`).
+- `energy`: `initial` (stored energy at the start, counted once), `supplied`
+  (in-segment supplies, signed), `reset_work` (stored energy added by the
+  voltage resets, signed), `delivered` (to the spot node, `G_P` included),
+  `series_loss`, `charge_loss`, `final_capacitor`, `final_inductor`, and
+  `residual = initial + supplied + reset_work - delivered - series_loss -
+  charge_loss - final_capacitor - final_inductor`. It equals the sum of the
+  segments' `energy_residual` to rounding.
+- `out_of_range`: a validity flag was set at some sample.
+
+#### `samples.csv`
+
+One row per time sample (not per Monte Carlo sample):
+`segment,t,v_cap,i_loop,i_path,g_bd,v_spot,t_spot,alpha,out_of_range`, in
+index, s, V, A, A, S, V, K, 1/s, boolean. `segment` is 0-based. `i_loop` and
+`i_path` are signed and differ only by the leakage `G_P v_spot`. A boundary
+appears twice: the last sample of one segment and the first of the next
+(at `pause_s` later).
+
+#### Provenance
+
+Every input number, barrier points included, is in `parameters` under its key
+path with `source = "user"`; a defaulted `l_series_h` or `g_parallel_s` is
+zero and not listed. Example:
+
+```toml
+schema_version = 1
+
+[capacitive]
+c_f = 1.0e-5
+v0_v = 2.0
+r_series_ohm = 1.0e5
+g_initial_s = 1.0e-6
+t_ox_m = 2.0e-9
+d0_m2_s = 1.1e-15
+e_a_j = 8.01088317e-20
+f1 = 1.0
+temperature_k = 300.0
+r_th_k_w = 2.0e8
+f2 = 0.5
+t_obs_s = 1.0
+stop_eps = 5.0e-2
+t_warn_k = 1500.0
+i_runaway_a = 1.0e-3
+max_radius_m = 1.0e-9
+dt_s = 1.0e-2
+steps = 3000
+
+[[capacitive.pulses]]
+pause_s = 1.0
+v0_v = 2.0
+steps = 3000
+```
+
 ### `[network]` (M4/M6, #883)
 
 `frenkel::network`: a sample on a supply line that also carries other

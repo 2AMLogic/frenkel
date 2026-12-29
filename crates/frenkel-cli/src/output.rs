@@ -18,12 +18,16 @@ use serde::Serialize;
 
 use crate::input::CircuitSpotLaw;
 
+mod capacitive;
 pub mod mixture;
 pub mod projection;
 pub mod rating;
 pub mod recovery;
 mod stack;
 
+pub use capacitive::{
+    CapacitiveEnergy, CapacitiveLimit, CapacitiveSegment, CapacitiveState, CapacitiveSummary,
+};
 pub use stack::{
     InterfaceField, ShellBoundaryField, StackConductionSummary, StackLayerConduction,
     StackMcSummary, StackMechanismWindow, StackSummary, WindowProvenance,
@@ -762,6 +766,9 @@ pub struct Summary {
     /// Present for a film or stack run with `[population]`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub population: Option<PopulationSummary>,
+    /// Present when `[capacitive]` ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capacitive: Option<CapacitiveSummary>,
     /// Present when `[circuit]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub circuit: Option<CircuitSummary>,

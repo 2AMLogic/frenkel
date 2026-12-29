@@ -12,11 +12,13 @@ use serde::Deserialize;
 
 use crate::error::CliError;
 
+mod capacitive;
 mod growth;
 mod network;
 pub(crate) mod recovery;
 mod validate;
 
+pub use capacitive::{BarrierSection, CapacitiveSection, PulseSection, RechargeSection};
 pub use growth::{GrowthChannel, GrowthConductor, GrowthSection};
 pub use network::{
     CapacityInput, NetworkSection, ShuntInput, ShuntLaw, DEFAULT_N_LIMIT, MAX_N_LIMIT,
@@ -1750,6 +1752,8 @@ pub struct Input {
     pub growth: Option<GrowthSection>,
     /// `[circuit]`.
     pub circuit: Option<CircuitSection>,
+    /// `[capacitive]`: discharge through a growing spot; runs alone.
+    pub capacitive: Option<CapacitiveSection>,
     /// `[network]`: the supply line, alone or driving `[integrator]`.
     pub network: Option<NetworkSection>,
     /// `[recovery]`: pulsed stress with recovery, on `[lattice]` alone.
