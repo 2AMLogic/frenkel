@@ -86,12 +86,29 @@ pub fn bisect<F: FnMut(f64) -> f64>(
 ///
 /// See [`bisect`].
 pub fn bisect_rel<F: FnMut(f64) -> f64>(
+    f: F,
+    a: f64,
+    b: f64,
+    atol: f64,
+    rtol: f64,
+    max_iter: usize,
+) -> Result<f64, RootError> {
+    bisect_rel_with_residual(f, a, b, atol, rtol, max_iter, None)
+}
+
+/// With a residual tolerance, prefer the usual midpoint of the converged
+/// bracket if it satisfies `|f(x)| <= residual_tol`, then either endpoint. If
+/// none qualify, refine within the same iteration budget. At adjacent floats
+/// or the iteration limit, return the width-converged estimate so the caller
+/// can report its model-specific residual or overflow error.
+pub(crate) fn bisect_rel_with_residual<F: FnMut(f64) -> f64>(
     mut f: F,
     a: f64,
     b: f64,
     atol: f64,
     rtol: f64,
     max_iter: usize,
+    residual_tol: Option<f64>,
 ) -> Result<f64, RootError> {
     if !(atol.is_finite() && atol > 0.0 && rtol.is_finite() && rtol >= 0.0) {
         return Err(RootError::InvalidTolerance);
@@ -107,7 +124,7 @@ pub fn bisect_rel<F: FnMut(f64) -> f64>(
     if f_lo == 0.0 {
         return Ok(lo);
     }
-    let f_hi = f(hi);
+    let mut f_hi = f(hi);
     if !f_hi.is_finite() {
         return Err(RootError::NonFinite);
     }
@@ -117,10 +134,15 @@ pub fn bisect_rel<F: FnMut(f64) -> f64>(
     if (f_lo < 0.0) == (f_hi < 0.0) {
         return Err(RootError::NotBracketed);
     }
-    for _ in 0..max_iter {
-        let mid = lo + 0.5 * (hi - lo);
-        if 0.5 * (hi - lo) <= atol.max(rtol * mid.abs()) {
+    for step in 0..=max_iter {
+        let half_width = 0.5 * (hi - lo);
+        let mid = lo + half_width;
+        let narrow = half_width <= atol.max(rtol * mid.abs());
+        if narrow && residual_tol.is_none() {
             return Ok(mid);
+        }
+        if !narrow && step == max_iter {
+            break;
         }
         let f_mid = f(mid);
         if !f_mid.is_finite() {
@@ -129,19 +151,25 @@ pub fn bisect_rel<F: FnMut(f64) -> f64>(
         if f_mid == 0.0 {
             return Ok(mid);
         }
+        if let Some(tol) = residual_tol.filter(|_| narrow) {
+            for (point, value) in [(mid, f_mid), (lo, f_lo), (hi, f_hi)] {
+                if value.abs() <= tol {
+                    return Ok(point);
+                }
+            }
+            if mid == lo || mid == hi || step == max_iter {
+                return Ok(mid);
+            }
+        }
         if (f_mid < 0.0) == (f_lo < 0.0) {
             lo = mid;
             f_lo = f_mid;
         } else {
             hi = mid;
+            f_hi = f_mid;
         }
     }
-    let mid = lo + 0.5 * (hi - lo);
-    if 0.5 * (hi - lo) <= atol.max(rtol * mid.abs()) {
-        Ok(mid)
-    } else {
-        Err(RootError::NoConvergence)
-    }
+    Err(RootError::NoConvergence)
 }
 
 /// Maps `±∞` to `±f64::MAX` so an overflowed but correctly signed value can
@@ -334,6 +362,16 @@ mod tests {
         assert!(((abs - root) / root).abs() > 1e-6, "abs={abs:e}");
         let rel = bisect_rel(|x| x - root, 0.0, 3.0, 1e-30, 1e-15, 200).unwrap();
         assert!(((rel - root) / root).abs() <= 4e-15, "rel={rel:e}");
+    }
+
+    #[test]
+    fn a_width_converged_bracket_can_need_further_residual_refinement() {
+        // Neither endpoint nor the first midpoint meets the drive tolerance.
+        // Beyond the root the model would overflow.
+        let f = |x| if x > 0.3 { f64::MAX } else { x - 0.3 };
+        let tol = 1e-8;
+        let x = bisect_rel_with_residual(f, 0.0, 1.0, 0.5, 0.0, 60, Some(tol)).unwrap();
+        assert!(x <= 0.3 && f(x).abs() <= tol);
     }
 
     #[test]

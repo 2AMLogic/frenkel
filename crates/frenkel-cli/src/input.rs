@@ -4,6 +4,7 @@
 //! (`docs/design/m6-cli.md`). Unknown keys are rejected, so a typo never
 //! silently changes a run.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::de::{self, MapAccess, Visitor};
@@ -1205,7 +1206,11 @@ pub struct StackSection {
     pub voltage: Number,
     /// Layers (or concentric shells from inner to outer), from the electrode
     /// at `voltage` to the grounded electrode at 0 V.
-    pub layers: Vec<LayerInput>,
+    /// Present only for inline input.
+    pub layers: Option<Vec<LayerInput>>,
+    /// Path of a structure file (`frenkel::structure`), relative to the input
+    /// file's directory, giving the layers in place of `layers`.
+    pub structure: Option<String>,
     /// Sheet charge density at each interface (C/m^2): none, or one fewer
     /// than the layers. Default none. Nonzero sheet charge is refused for
     /// `geometry = "coaxial_cylindrical"`.
@@ -1254,6 +1259,21 @@ pub struct StackMcLayerInput {
     /// given.
     pub mass_ratio: Option<Number>,
     /// Grading of the conduction quantities across the layer.
+    pub grading: Option<GradingInput>,
+}
+
+/// `[stack_mc.layer_settings.<name>]`: the keys of a `[stack_mc]` layer that a
+/// structure file does not carry, as [`StackMcLayerInput`] takes them.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StackMcLayerSettings {
+    /// The layer's own rate law.
+    pub rate_law: Option<RateLawSection>,
+    /// Barrier offset (eV).
+    pub barrier_offset: Option<Number>,
+    /// Tunnelling mass (ratio to the free-electron mass).
+    pub mass_ratio: Option<Number>,
+    /// Grading of the conduction quantities.
     pub grading: Option<GradingInput>,
 }
 
@@ -1369,7 +1389,14 @@ pub struct StackMcSection {
     /// Which cells touch, in every layer. Default `face`.
     pub neighbour_rule: Option<NeighbourRule>,
     /// Layers, from the electrode at `voltage` to the electrode at 0 V.
-    pub layers: Vec<StackMcLayerInput>,
+    /// Present only for inline input.
+    pub layers: Option<Vec<StackMcLayerInput>>,
+    /// Path of a structure file (`frenkel::structure`), relative to the input
+    /// file's directory, giving the layers in place of `layers`.
+    pub structure: Option<String>,
+    /// With `structure`: the run settings the file does not carry, by layer
+    /// name.
+    pub layer_settings: Option<BTreeMap<String, StackMcLayerSettings>>,
     /// The conduction solve. Absent: the fields are those of the uncharged
     /// stack and the laws get no flux or energy.
     pub conduction: Option<StackConductionInput>,
@@ -1654,7 +1681,7 @@ pub struct Input {
     /// `[radiation]`, with `[integrator]`; not together with `[initial_defects]`.
     pub radiation: Option<RadiationSection>,
     /// The directory of the input file, against which a relative
-    /// `radiation.damage_export` is resolved. Not part of the input text: the
+    /// `radiation.damage_export` or `structure` path is resolved. Not part of the input text: the
     /// caller that read the file sets it (`crate::run::run_text_in`).
     #[serde(skip)]
     pub base_dir: Option<std::path::PathBuf>,

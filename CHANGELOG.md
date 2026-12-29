@@ -12,6 +12,37 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- A reader of the shared dielectric structure file, `format_version` 1 (#878,
+  M8, M6). With the `structure` Cargo feature, `frenkel::structure::read` returns
+  the layers from the applied-voltage electrode (the file's top) to ground,
+  with their lattices and permittivity provenance. On the command line `[stack]` and
+  `[stack_mc]` take `structure = "file.json"` in place of `layers`, with
+  `[stack_mc.layer_settings.<name>]` for the run settings; `summary.json`
+  gains `structure_files`, and sweeps hash and capture the file and support
+  quoted axis paths for layer names containing periods.
+  `StackSection` and `StackMcSection` gain the public field `structure`
+  (the latter also `layer_settings`). Their `layers` fields
+  are now optional to distinguish an omitted key from an empty array.
+  `Summary` and the sweep `Manifest` gain `structure_files`.
+  `LatticeError::Unrepresentable` reports a derived area or thickness
+  outside the finite positive range.
+- An opt-in coupled spot law for the stack I–V (#857,
+  [`docs/design/m5-coupled-spot.md`](docs/design/m5-coupled-spot.md)).
+  `SpotModel::coupled` keeps the contact's barrier and sets its mode count
+  from the spot's grown conductance, so that below the branch cut-off the
+  spot's zero-bias conductance is `g_spot` and its current is
+  `QuantumPointContact::coupled_current`, `G_BD V` times a shape factor of
+  the barrier and the bias. The fixed contact, the ohmic branch, the
+  selection and every result without the option are bit-identical; the law
+  is exactly odd, strictly increasing and without a ceiling on the
+  conductance. The Linder 2001 comparison is rerun with it
+  ([`docs/validation/m5-linder2001.md`](docs/validation/m5-linder2001.md),
+  section 6b): with the example's contact the median leakage is `1.4x` to
+  `3.5x` higher than the ohmic median at every limit, and no run fails at
+  the sweep's cut-off. `frenkel::compliance_validation` gains `coupled_runs`
+  and `render_coupled`, `Branches` on `LimitResult` (the median member's
+  spot branch at the first stress sample, at the stop and at the read) and
+  `branch_start` on `Member`.
 - `[projection]` takes a duty-cycled use profile (#870, M11): `levels` in
   place of `use_voltage`, with an optional `period`, for `frenkel-cli run` and
   `frenkel.run`. The summary reports each law's life, interval, effective

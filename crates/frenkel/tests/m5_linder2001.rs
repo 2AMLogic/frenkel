@@ -2,7 +2,7 @@
 //! 2001 (`docs/validation/m5-linder2001.md`, issue #851;
 //! `frenkel::compliance_validation`).
 //!
-//! - The three generated blocks of the report equal the library's output byte
+//! - The four generated blocks of the report equal the library's output byte
 //!   for byte, and are the same on 1, 2 and 8 threads.
 //! - The baseline and the ohmic floor exceed P90 at four limits and satisfy
 //!   the strict lower bound at the fifth.
@@ -11,17 +11,22 @@
 //!   stage's step.
 //! - The one-sided comparison, the degenerate ensemble and the single-member
 //!   reduction the sensitivity study relies on.
+//! - The opt-in coupled spot law (#857, `docs/design/m5-coupled-spot.md`):
+//!   its block, that it leaves the ohmic baseline bit-identical when no spot
+//!   reaches the QPC branch, which limits it carries and where they cross
+//!   the cut-off, and its bit identity on 1, 2 and 8 threads.
 //! - The provenance rows exist.
 
 use std::sync::OnceLock;
 
 use frenkel::compliance_validation::{
-    amps, baseline, floor, lattice, member, member_in, render_limits, render_sensitivity,
-    render_slope, run_limit, sensitivity, slope, summarise_members, Availability, Inputs, Limit,
-    LimitResult, Quantiles, Setup, Verdict, LIMITS, SAMPLES, SEED, STAGES, T_STRESS, V_ENGAGE,
-    V_READ,
+    amps, baseline, coupled_runs, floor, lattice, member, member_in, render_coupled, render_limits,
+    render_sensitivity, render_slope, run_case, run_limit, sensitivity, slope, summarise_members,
+    Availability, Branches, Inputs, Limit, LimitResult, MemberError, Quantiles, Setup, Verdict,
+    COUPLED_G_C, LIMITS, SAMPLES, SEED, STAGES, SWEEP_G_C, T_STRESS, V_ENGAGE, V_READ,
 };
-use frenkel::conduction::qpc::SpotBranch;
+use frenkel::conduction::qpc::{SpotBranch, CONDUCTANCE_QUANTUM};
+use frenkel::conduction::stack::SpotLaw;
 use frenkel::markdown_table::table_cells;
 use frenkel::testing::{
     assert_embedded_block, assert_f64_bits_identical_across_threads, within_ref,
@@ -51,11 +56,20 @@ fn variants() -> &'static Vec<frenkel::compliance_validation::Variant> {
     VARIANTS.get_or_init(|| sensitivity(study()))
 }
 
+type CoupledRun = (&'static str, Inputs, Vec<LimitResult>);
+
+/// The two coupled runs of #857, computed once.
+fn coupled() -> &'static [CoupledRun] {
+    static COUPLED: OnceLock<Vec<CoupledRun>> = OnceLock::new();
+    COUPLED.get_or_init(coupled_runs)
+}
+
 #[test]
 fn report_blocks_match_the_library() {
     assert_block("limits", &render_limits(study()));
     assert_block("slope", &render_slope(study()));
     assert_block("sensitivity", &render_sensitivity(study(), variants()));
+    assert_block("coupled", &render_coupled(study(), coupled()));
 }
 
 #[test]
@@ -469,6 +483,344 @@ fn the_read_branch_is_reported_and_the_ohmic_read_is_the_chord() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// The coupled spot law (#857)
+// ---------------------------------------------------------------------------
+
+fn branches(
+    start: Option<SpotBranch>,
+    stop: Option<SpotBranch>,
+    read: Option<SpotBranch>,
+) -> Branches {
+    Branches { start, stop, read }
+}
+
+const QPC: Option<SpotBranch> = Some(SpotBranch::Qpc);
+const OHMIC: Option<SpotBranch> = Some(SpotBranch::Ohmic);
+
+/// The opt-in law changes nothing when no spot reaches the QPC branch: with
+/// the baseline cut-off every spot is ohmic from its first sample, so the
+/// coupled model reproduces the baseline bit for bit.
+#[test]
+fn the_coupled_law_is_bit_identical_to_the_baseline_below_its_cut_off() {
+    let inputs = Inputs {
+        law: SpotLaw::Coupled,
+        ..Inputs::BASELINE
+    };
+    assert_eq!(
+        (inputs.law, inputs.g_c),
+        (SpotLaw::Coupled, Inputs::BASELINE.g_c)
+    );
+    for (r, b) in run_case(inputs, 1).iter().zip(study()) {
+        assert_eq!(
+            r.leakage.unwrap().p50.to_bits(),
+            b.leakage.unwrap().p50.to_bits(),
+            "{}",
+            r.i_lim()
+        );
+        assert_eq!(r.t_stop.to_bits(), b.t_stop.to_bits(), "{}", r.i_lim());
+        assert_eq!(r.branches, branches(OHMIC, OHMIC, OHMIC), "{}", r.i_lim());
+        assert!(!r.branches.crossed());
+    }
+}
+
+/// The coupled runs change `law` and `g_c` and nothing else; the median
+/// member's path through the branches is the one the block reports.
+#[test]
+fn the_coupled_runs_carry_every_limit_and_cross_at_the_sweeps_cut_off() {
+    let [every, sweep] = coupled() else {
+        panic!("two coupled runs");
+    };
+    let base = study();
+    for (name, inputs, results) in [every, sweep] {
+        assert_eq!(inputs.law, SpotLaw::Coupled, "{name}");
+        assert_eq!(
+            Inputs {
+                law: Inputs::BASELINE.law,
+                g_c: Inputs::BASELINE.g_c,
+                ..*inputs
+            },
+            Inputs::BASELINE,
+            "{name}: only `law` and `g_c` differ from the baseline"
+        );
+        for (r, b) in results.iter().zip(base) {
+            assert_eq!(r.limit, b.limit);
+            assert_eq!(
+                (r.runs, r.stopped, r.unfinished, r.failed),
+                (8, 8, 0, 0),
+                "{name}: {}",
+                r.i_lim()
+            );
+            assert_eq!(r.no_growth, 0, "{name}: {}", r.i_lim());
+            assert_eq!(
+                r.leakage.unwrap().qpc,
+                if r.branches.read == QPC { 8 } else { 0 }
+            );
+        }
+    }
+    assert_eq!(
+        (every.0, every.1.g_c),
+        ("every limit on the coupled branch", COUPLED_G_C)
+    );
+    assert_eq!(
+        (sweep.0, sweep.1.g_c),
+        ("the sweep's cut-off, with crossings", SWEEP_G_C)
+    );
+    assert_eq!(SWEEP_G_C, 1.0);
+
+    // Every limit on the coupled branch from the first sample to the read.
+    for (r, b) in every.2.iter().zip(base) {
+        assert_eq!(r.branches, branches(QPC, QPC, QPC), "{}", r.i_lim());
+        assert!(!r.branches.crossed());
+        let (c, o) = (r.leakage.unwrap().p50, b.leakage.unwrap().p50);
+        assert!(
+            c > o,
+            "{}: the coupled median {c} against the ohmic {o}",
+            r.i_lim()
+        );
+        match b.verdict() {
+            Verdict::Above(x) => assert!(
+                matches!(r.verdict(), Verdict::Above(y) if y > x),
+                "{}",
+                r.i_lim()
+            ),
+            Verdict::ExceedsBound(x) => {
+                assert!(matches!(r.verdict(), Verdict::ExceedsBound(y) if y > x))
+            }
+            v => panic!("unexpected ohmic verdict {v:?}"),
+        }
+    }
+
+    // The sweep's cut-off: the three lowest limits start on the coupled
+    // branch. The first never reaches the cut-off; the next two cross to
+    // ohmic and stop where the ohmic run stops; the two largest start ohmic.
+    let expected = [
+        branches(QPC, QPC, QPC),
+        branches(QPC, OHMIC, OHMIC),
+        branches(QPC, OHMIC, OHMIC),
+        branches(OHMIC, OHMIC, OHMIC),
+        branches(OHMIC, OHMIC, OHMIC),
+    ];
+    for (i, (r, e)) in sweep.2.iter().zip(expected).enumerate() {
+        assert_eq!(r.branches, e, "{}", r.i_lim());
+        assert_eq!(r.branches.crossed(), (1..=2).contains(&i), "{}", r.i_lim());
+    }
+    assert_eq!(sweep.2[0].v_start, every.2[0].v_start);
+    assert_eq!(
+        sweep.2[0].leakage.unwrap().p50.to_bits(),
+        every.2[0].leakage.unwrap().p50.to_bits(),
+        "10 µA does not reach 1 G0: the same run as with every limit coupled"
+    );
+    for i in [1, 2] {
+        let (crossed, ohmic) = (
+            sweep.2[i].leakage.unwrap().p50,
+            base[i].leakage.unwrap().p50,
+        );
+        assert!(
+            within_ref(crossed, ohmic, 2e-4),
+            "{}: {crossed} vs {ohmic}",
+            sweep.2[i].i_lim()
+        );
+        assert!(sweep.2[i].branches.stop == OHMIC && sweep.2[i].leakage.unwrap().qpc == 0);
+    }
+    for i in [3, 4] {
+        assert_eq!(
+            sweep.2[i].leakage.unwrap().p50.to_bits(),
+            base[i].leakage.unwrap().p50.to_bits(),
+            "{}: ohmic throughout, the baseline",
+            sweep.2[i].i_lim()
+        );
+        assert_eq!(sweep.2[i].t_stop, base[i].t_stop);
+    }
+    assert!(within_ref(sweep.2[3].v_start.unwrap(), V_ENGAGE, 1e-12));
+    assert!(within_ref(sweep.2[4].v_start.unwrap(), V_ENGAGE, 1e-12));
+}
+
+/// Through the stress solve and the read: the coupled spot carries the clamp
+/// at the stop on the QPC branch, and at the read it carries the coupled
+/// current of its grown conductance, more than an ohmic spot of the same
+/// zero-bias conductance because the example's barrier is above `E_F`.
+#[test]
+fn the_coupled_spot_carries_the_clamp_at_the_stop_and_the_grown_conductance_at_the_read() {
+    let ev = frenkel::constants::ELEMENTARY_CHARGE.value();
+    let qpc = frenkel::conduction::qpc::QuantumPointContact::new(
+        frenkel::parameter::Parameter::assumed(1.0, "1"),
+        frenkel::parameter::Parameter::assumed(0.1 * ev, "J"),
+        frenkel::parameter::Parameter::assumed(20.0 / ev, "1/J"),
+    )
+    .unwrap();
+    for inputs in [Inputs::COUPLED, Inputs::COUPLED_1_G0] {
+        let setup = Setup::new(inputs, lattice());
+        assert_eq!(setup.inputs().law, SpotLaw::Coupled);
+        let l = lattice();
+        let pth =
+            frenkel::percolation::run_sample(&l, frenkel::lattice::NeighbourRule::Face, SEED, 2);
+        for (i, lim) in LIMITS.iter().enumerate() {
+            let m = member(&setup, &pth.path, lim.i_lim);
+            let (spot, read) = (m.spot.expect("stops"), m.read.unwrap());
+            let every_limit = inputs.g_c == COUPLED_G_C;
+            assert_eq!(
+                m.branch_start,
+                if every_limit || i < 3 { QPC } else { OHMIC },
+                "{}",
+                lim.i_lim
+            );
+            assert_eq!(spot.point.branch, read.branch, "{}", lim.i_lim);
+            assert!(
+                within_ref(spot.point.i_spot, lim.i_lim, 1e-9),
+                "the clamp at the stop"
+            );
+            if every_limit || i == 0 {
+                assert_eq!(m.branch_start, QPC);
+                assert_eq!(read.branch, QPC);
+                assert_eq!(read.v_c, V_READ);
+                assert_eq!(read.i_columns, 0.0);
+                assert_eq!(
+                    read.i_spot.to_bits(),
+                    qpc.coupled_current(spot.g_bd, V_READ).unwrap().to_bits()
+                );
+                assert!(read.i_spot > spot.g_bd * V_READ, "supra-ohmic at the read");
+                assert!(
+                    spot.r_spot < 1.0 / spot.g_bd,
+                    "the chord resistance is below 1 / G_BD"
+                );
+                assert!(spot.r_spot > 0.0);
+            } else {
+                assert_eq!(read.branch, OHMIC);
+                assert_eq!(read.i_spot, V_READ * spot.g_bd);
+            }
+            if m.branch_start == QPC {
+                assert!(m.v_start.unwrap() < V_ENGAGE);
+            } else {
+                assert!(within_ref(m.v_start.unwrap(), V_ENGAGE, 1e-12));
+            }
+        }
+    }
+}
+
+#[test]
+fn the_coupled_runs_are_the_same_on_every_thread_count() {
+    for inputs in [Inputs::COUPLED, Inputs::COUPLED_1_G0] {
+        let out = assert_f64_bits_identical_across_threads(|| {
+            run_case(inputs, 1)
+                .iter()
+                .flat_map(|r| {
+                    let q = r.leakage.unwrap();
+                    [q.p10, q.p50, q.p90, r.t_stop, r.t_spot, r.v_start.unwrap()]
+                })
+                .collect::<Vec<f64>>()
+        });
+        assert_eq!(out.len(), 30);
+    }
+}
+
+#[test]
+fn a_member_without_a_stop_or_that_failed_reports_no_stop_or_read_branch() {
+    let setup = Setup::new(Inputs::COUPLED, lattice());
+    let l = lattice();
+    let path =
+        frenkel::percolation::run_sample(&l, frenkel::lattice::NeighbourRule::Face, SEED, 0).path;
+    let unfinished = member_in(
+        &setup,
+        &path,
+        LIMITS[3].i_lim,
+        &[STAGES[0], STAGES[1], (1.0, 0.3)],
+    );
+    assert_eq!(unfinished.spot, None);
+    assert_eq!(unfinished.branch_start, QPC);
+    assert_eq!(Branches::of(&unfinished), branches(QPC, None, None));
+    assert!(!Branches::of(&unfinished).crossed());
+    let result = summarise_members(LIMITS[3], &[unfinished]);
+    assert_eq!(
+        result.branches,
+        branches(None, None, None),
+        "no median member"
+    );
+    assert_eq!(result.median_member, None);
+    assert_eq!(result.leakage, None);
+    // A failed member supplies no branch at all, and is not the median.
+    let fixed = Setup::new(
+        Inputs {
+            g_c: 1.0,
+            ..Inputs::BASELINE
+        },
+        l,
+    );
+    let failed = member(&fixed, &path, LIMITS[2].i_lim);
+    assert!(failed.error.is_some() && failed.branch_start.is_none());
+    let stopped = member(&setup, &path, LIMITS[2].i_lim);
+    let mixed = summarise_members(LIMITS[2], &[failed, stopped]);
+    assert_eq!(mixed.branches, branches(QPC, QPC, QPC));
+    assert_eq!(mixed.median_member, Some(1));
+}
+
+/// A limit without a median reports its run outcomes and the reason, in
+/// the cells under the block's header: the outcome stands in for the coupled
+/// median, the ratio and the verdict are unavailable, and the branch cell
+/// is "none" for a member that never selected one. The other rows keep
+/// their medians, and every row has the header's ten cells.
+#[test]
+fn a_coupled_limit_without_a_median_reports_its_outcomes_and_the_reason() {
+    let l = lattice();
+    let path =
+        frenkel::percolation::run_sample(&l, frenkel::lattice::NeighbourRule::Face, SEED, 0).path;
+    // The fixed contact at the sweep's cut-off cannot carry 130 µA
+    // (section 6 of the report).
+    let fixed = Setup::new(
+        Inputs {
+            g_c: 1.0,
+            ..Inputs::BASELINE
+        },
+        l,
+    );
+    let failed = summarise_members(LIMITS[2], &[member(&fixed, &path, LIMITS[2].i_lim)]);
+    assert_eq!(
+        (failed.runs, failed.failed, failed.stopped, failed.leakage),
+        (1, 1, 0, None),
+        "{failed:?}"
+    );
+    let setup = Setup::new(Inputs::COUPLED, l);
+    let mut results: Vec<LimitResult> = LIMITS
+        .iter()
+        .map(|lim| {
+            let m = member(&setup, &path, lim.i_lim);
+            summarise_members(*lim, std::slice::from_ref(&m))
+        })
+        .collect();
+    results[2] = failed;
+    let text = render_coupled(study(), &[("a run", Inputs::COUPLED, results)]);
+    let cells = |prefix: &str| {
+        table_cells(
+            text.lines()
+                .find(|l| l.starts_with(prefix))
+                .unwrap_or_else(|| panic!("no row {prefix} in\n{text}")),
+        )
+    };
+    assert_eq!(cells("| Limit |").len(), 10);
+    let row = cells("| 130.00 µA |");
+    assert_eq!(row.len(), 10, "{row:?}");
+    assert_eq!(row[2], amps(study()[2].leakage.unwrap().p50));
+    assert_eq!(row[3], "failed: target current not reached");
+    assert_eq!(
+        (row[4].as_str(), row[5].as_str()),
+        ("unavailable", "unavailable")
+    );
+    assert_eq!(row[6], "none / none / none");
+    assert_eq!((row[7].as_str(), row[8].as_str()), ("none", "none"));
+    assert_eq!(row[9], "0 / 0 / 1");
+    for prefix in [
+        "| 10.00 µA |",
+        "| 65.00 µA |",
+        "| 950.00 µA |",
+        "| 30.00 mA |",
+    ] {
+        let row = cells(prefix);
+        assert_eq!(row.len(), 10, "{prefix}: {row:?}");
+        assert_ne!(row[3], "unavailable", "{prefix}");
+        assert_ne!(row[4], "unavailable", "{prefix}");
+    }
+}
+
 #[test]
 fn the_provenance_rows_exist() {
     let row = |prefix: &str| {
@@ -510,4 +862,56 @@ fn the_provenance_rows_exist() {
     let inputs = table_cells(row("| M5 Linder 2001 comparison inputs (#851)"));
     assert!(inputs[4].starts_with("assumed:"), "{inputs:?}");
     assert!(inputs[4].contains("KAPPA_SIO2"), "{inputs:?}");
+    let coupled = table_cells(row("| M5 Linder 2001 coupled-spot inputs (#857)"));
+    assert_eq!(coupled.len(), 7, "{coupled:?}");
+    assert!(coupled[4].starts_with("assumed:"), "{coupled:?}");
+    assert!(
+        coupled[0].contains("COUPLED_G_C") && coupled[0].contains("SWEEP_G_C"),
+        "{coupled:?}"
+    );
+    assert!(coupled[4].contains("m5-coupled-spot.md"), "{coupled:?}");
+}
+
+/// The starting branch is that of the first sample the growth run solved.
+/// With the cut-off at the engagement conductance, `exp(ln g0)` falls below
+/// it although `g0` does not.
+#[test]
+fn the_starting_branch_is_that_of_the_first_sample() {
+    let l = lattice();
+    let path =
+        frenkel::percolation::run_sample(&l, frenkel::lattice::NeighbourRule::Face, SEED, 0).path;
+    let i_lim = LIMITS[3].i_lim;
+    let g_c = (i_lim / Inputs::COUPLED.v_engage) / CONDUCTANCE_QUANTUM.value();
+    let setup = Setup::new(
+        Inputs {
+            g_c,
+            ..Inputs::COUPLED
+        },
+        l,
+    );
+    let m = member(&setup, &path, i_lim);
+    assert_eq!(m.branch_start, QPC);
+    assert!(m.v_start.unwrap() < 1.0, "{:?}", m.v_start);
+}
+
+/// An invalid limit is a failed member with the growth run's error, not a
+/// panic, with the coupled law absent or present.
+#[test]
+fn an_invalid_limit_is_a_growth_error() {
+    for inputs in [Inputs::BASELINE, Inputs::COUPLED] {
+        let l = lattice();
+        let path =
+            frenkel::percolation::run_sample(&l, frenkel::lattice::NeighbourRule::Face, SEED, 0)
+                .path;
+        let setup = Setup::new(inputs, l);
+        for i_lim in [-1e-6, f64::NAN] {
+            let m = member(&setup, &path, i_lim);
+            assert!(
+                matches!(m.error, Some(MemberError::Growth(_))),
+                "{i_lim}: {:?}",
+                m.error
+            );
+            assert_eq!(m.branch_start, None);
+        }
+    }
 }

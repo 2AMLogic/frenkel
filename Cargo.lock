@@ -455,6 +455,8 @@ dependencies = [
  "lindhard",
  "proptest",
  "rayon",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -467,6 +469,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "toml",
+ "toml_edit",
 ]
 
 [[package]]

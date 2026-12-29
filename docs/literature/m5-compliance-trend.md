@@ -464,7 +464,13 @@ no resistance against the limit, in ohms; items 3 and 5 are still requested.
   `10 %–90 %` `I_BD` ranges at `1.2 V` for `1.7 nm` NFETs at `3.4 V` stress
   at four limits (`10 µA` to `0.95 mA`) and a strict lower bound at
   `30 mA`. The M5 ohmic median exceeds all four P90 values and satisfies
-  the bound (#851, `docs/validation/m5-linder2001.md`). Linder2000 is [read]
+  the bound (#851, `docs/validation/m5-linder2001.md`). The opt-in coupled spot
+  law of #857 (`docs/design/m5-coupled-spot.md`: below the cut-off the contact's
+  mode count follows the grown conductance) raises those medians by `1.4x` to
+  `3.5x` with the example's barrier (section 6b of the same report). A deeper
+  barrier does not supply what the rows ask: under this initialization every
+  barrier top at or above the Fermi level reads at least `0.48 I_lim`, above
+  all four measured P90 values. Linder2000 is [read]
   (#702) and gives gate leakage at `1.5 V` against the limit for one `17 Å` oxide, in
   current and without its stress conditions, not a resistance. Design note
   open question 1 stays open for other thicknesses and pulse widths.
