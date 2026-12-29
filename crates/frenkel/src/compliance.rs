@@ -51,15 +51,14 @@
 //!   (series resistor) and `V_spot / I_c` (current clamp), are derived for an
 //!   **ohmic** spot (note section 4, "Ownership"). [`FinalSpot`] carries the
 //!   branch M4 used at the stop, and [`FinalSpot::is_ohmic`] tells the caller
-//!   whether those forms apply. On the QPC branch the chord resistance is the
-//!   contact's, and [`Spot::g_spot`] only selected the branch (see
-//!   [`crate::conduction::stack`], "Spot"). With the opt-in coupled contact
-//!   of #857 ([`crate::conduction::stack::SpotModel::coupled`],
-//!   `docs/design/m5-coupled-spot.md`) the
-//!   QPC branch takes `g_spot` as its zero-bias conductance, so `1 / G_BD`
-//!   is its slope at zero bias, but its chord resistance `V_spot / I_BD` at
-//!   the stop is still below `1 / G_BD` by the contact's shape factor, and
-//!   `is_ohmic` still says which form applies.
+//!   whether those forms apply. On the fixed QPC branch the chord resistance
+//!   is the contact's, and [`Spot::g_spot`] only selects the branch. The
+//!   [coupled contact](crate::conduction::stack::SpotModel::coupled) has
+//!   zero-bias I–V slope `G_BD` in siemens. At finite bias the contact's
+//!   shape factor `F` gives a chord resistance of `1 / (G_BD F)` in ohms.
+//!   For `G_BD > 0` and `x = −alpha phi_rel`, this lies below `1 / G_BD`
+//!   for `x < 0`, equals it at `x = 0`, and lies above it for `x > 0`
+//!   (see `docs/design/m5-coupled-spot.md`).
 //!
 //! A trajectory may cross the cut-off during growth (QPC at small `G_BD`,
 //! ohmic later). That is allowed: each [`StackCircuit::state`] call is M4's

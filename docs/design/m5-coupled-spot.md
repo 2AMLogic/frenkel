@@ -285,10 +285,13 @@ contact's closed form with its mode count substituted; it reuses `window`,
 `window_below` and `softplus` of `conduction::qpc` and adds two private
 ratios. The series solve, `compliance::StackCircuit` and
 `compliance::read_out` exercise the law through the same `SpotModel`.
-For a current drive the stack checks that `V_c + R_s I_target` fits in
-`f64` after bisection. An overflowing trial current can still bracket a
-root. If the small residual in `I_tot` would overflow the series drop at
-the root, the stack uses the imposed current for the terminal voltage.
+An overflowing trial current or terminal voltage can still bracket a
+finite root. When the midpoint of a narrow bracket misses the drive's
+residual tolerance, the solver checks the endpoints and refines within
+that bracket if needed. For a current drive, the usable voltage range
+ends where `V_c + R_s I_target` would overflow. If the residual in
+`I_tot` would overflow the series drop at a reachable root, the stack
+uses the imposed current for the terminal voltage.
 Neither sibling engine exports a Landauer integrator or a
 scalar root finder (`CONTRIBUTING.md`, Tier A table), so there was nothing
 to take.

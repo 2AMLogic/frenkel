@@ -113,10 +113,11 @@
 //! absolute floor of [`SOLVE_ABSOLUTE_FLOOR`], and at most
 //! [`SOLVE_MAX_ITER`] halvings. A root far below the bracket width (a
 //! conducting spot driven at a small current) is thus located to its own
-//! relative accuracy. The point found is then checked: a relative
-//! residual above [`RESIDUAL_TOLERANCE`] is [`StackError::NoRoot`]. The root
-//! is unique when `I_tot` is continuous and non-decreasing in `V_c`; see the
-//! next section for which channels are.
+//! relative accuracy. If the midpoint overflows or misses the drive tolerance,
+//! the solver tries the endpoints of the final bracket and refines within it
+//! for a representable point. A relative residual above [`RESIDUAL_TOLERANCE`]
+//! is [`StackError::NoRoot`]. The root is unique when `I_tot` is continuous
+//! and non-decreasing in `V_c` (see the next section).
 //!
 //! # Continuity and monotonicity of the channels
 //!
@@ -219,7 +220,8 @@ use crate::fields::{
     Layer,
 };
 use crate::lattice::{Lattice, INTEGER_TOLERANCE};
-use crate::numerics::{bisect_rel, saturate_inf, RootError};
+use crate::numerics::roots::bisect_rel_with_residual;
+use crate::numerics::{saturate_inf, RootError};
 use crate::parameter::{unit, Parameter, UnitMismatch};
 
 mod injection;
@@ -1402,6 +1404,9 @@ impl StackIv {
 
     /// The operating point at a given stack voltage `V_c` (no solve):
     /// `i_total = I_tot(V_c)` and `v_terminal = V_c + R_s i_total`.
+    /// The current depends only on the imposed stack voltage. A finite
+    /// current is returned even if the required terminal voltage overflows,
+    /// in which case `v_terminal` is the signed infinity of the series drop.
     ///
     /// # Errors
     ///
@@ -1439,39 +1444,52 @@ impl StackIv {
         Ok(v_read.abs() / i.abs())
     }
 
-    /// Bisection on `f` built from [`Self::point`]. A model error inside `f`
-    /// is stored (first one wins), `NaN` is handed to the root finder, and
-    /// the stored error is returned instead of the generic
-    /// [`RootError::NonFinite`].
-    ///
-    /// An overflowing current is not such an error here: it is larger than
-    /// any target and has the sign of `V_c`, so `f` takes `±f64::MAX` and the
-    /// bracket stays usable when only its far end is out of range. The caller
-    /// evaluates the root itself, where an overflow is still an error.
-    fn bisect_point<F>(&self, prep: &Prepared, f: F, lo: f64, hi: f64) -> Result<f64, StackError>
-    where
-        F: Fn(&IvPoint) -> f64,
-    {
-        let mut stored: Option<StackError> = None;
-        let root = bisect_rel(
+    /// Solve for the drive quantity and verify its residual at the returned
+    /// point. An overflow has the sign of the stack voltage and can bracket
+    /// a finite target. Other model errors propagate out of the root finder.
+    fn bisect_point(
+        &self,
+        prep: &Prepared,
+        bound: f64,
+        target: f64,
+        quantity: impl Fn(&IvPoint) -> f64,
+    ) -> Result<IvPoint, StackError> {
+        let residual = |p: &IvPoint| (quantity(p) - target) / target.abs();
+        let mut error = None;
+        let mut last_point = None;
+        let root = bisect_rel_with_residual(
             |v_c| match self.point(prep, v_c) {
-                Ok(p) => saturate_inf(f(&p)),
+                Ok(p) => {
+                    last_point = Some(p);
+                    saturate_inf(residual(&p))
+                }
                 Err(e) if is_current_overflow(&e) => f64::MAX.copysign(v_c),
                 Err(e) => {
-                    stored.get_or_insert(e);
+                    error = Some(e);
                     f64::NAN
                 }
             },
-            lo,
-            hi,
+            0.0,
+            bound,
             SOLVE_ABSOLUTE_FLOOR,
             SOLVE_RELATIVE_TOLERANCE,
             SOLVE_MAX_ITER,
+            Some(RESIDUAL_TOLERANCE),
         );
-        if let Some(e) = stored {
+        if let Some(e) = error {
             return Err(e);
         }
-        root.map_err(StackError::Root)
+        let v_c = root.map_err(StackError::Root)?;
+        let point = match last_point {
+            Some(p) if p.v_c == v_c => p,
+            _ => self.point(prep, v_c)?,
+        };
+        let residual = residual(&point).abs();
+        if residual <= RESIDUAL_TOLERANCE {
+            Ok(point)
+        } else {
+            Err(StackError::NoRoot { v_c, residual })
+        }
     }
 
     /// The operating point of `state` under `drive` (module docs, "Drive
@@ -1499,17 +1517,11 @@ impl StackIv {
                     return Err(StackError::InvalidVoltage(v));
                 }
                 let prep = self.prepare(state)?;
-                let r_s = self.circuit.r_series.value();
-                let v_c = if r_s == 0.0 || v == 0.0 {
-                    v
+                let mut p = if self.circuit.r_series.value() == 0.0 || v == 0.0 {
+                    self.point(&prep, v)?
                 } else {
-                    self.bisect_point(&prep, |p| p.v_c + r_s * p.i_total - v, 0.0, v)?
+                    self.bisect_point(&prep, v, v, |p| p.v_terminal)?
                 };
-                let mut p = self.point(&prep, v_c)?;
-                let residual = (p.v_terminal - v).abs() / v.abs();
-                if v != 0.0 && residual > RESIDUAL_TOLERANCE {
-                    return Err(StackError::NoRoot { v_c, residual });
-                }
                 p.v_terminal = v;
                 Ok(p)
             }
@@ -1524,38 +1536,60 @@ impl StackIv {
                 if i_target == 0.0 {
                     return self.point(&prep, 0.0);
                 }
-                let bound = v_max.copysign(i_target);
-                // A current that overflows at the bound exceeds the target.
-                match self.point(&prep, bound) {
-                    Ok(at_bound) if at_bound.i_total.abs() < i_target.abs() => {
-                        return Err(StackError::TargetUnreachable {
-                            i_target,
-                            i_at_bound: at_bound.i_total,
-                        });
+                let current_at = |v_c| match self.point(&prep, v_c) {
+                    Ok(p) => Ok(p.i_total),
+                    Err(e) if is_current_overflow(&e) => Ok(f64::INFINITY.copysign(v_c)),
+                    Err(e) => Err(e),
+                };
+                let mut bound = v_max.copysign(i_target);
+                let i_at_bound = current_at(bound)?;
+                if i_at_bound.abs() < i_target.abs() {
+                    return Err(StackError::TargetUnreachable {
+                        i_target,
+                        i_at_bound,
+                    });
+                }
+
+                let series_drop = self.circuit.r_series.value() * i_target;
+                if !series_drop.is_finite() {
+                    return Err(StackError::InvalidVoltage(series_drop));
+                }
+                let terminal_at_bound = bound + series_drop;
+                if !terminal_at_bound.is_finite() {
+                    bound = voltage_headroom(v_max, series_drop.abs()).copysign(i_target);
+                    if current_at(bound)?.abs() < i_target.abs() {
+                        return Err(StackError::InvalidVoltage(terminal_at_bound));
                     }
-                    Err(e) if !is_current_overflow(&e) => return Err(e),
-                    _ => {}
                 }
-                let v_c = self.bisect_point(&prep, |p| p.i_total - i_target, 0.0, bound)?;
-                let mut p = self.point(&prep, v_c)?;
-                let residual = (p.i_total - i_target).abs() / i_target.abs();
-                if residual > RESIDUAL_TOLERANCE {
-                    return Err(StackError::NoRoot { v_c, residual });
-                }
-                // The residual can put the computed series drop on either
-                // side of overflow. Check the imposed current and keep the
-                // original rounding of finite solutions.
-                let imposed_voltage = v_c + self.circuit.r_series.value() * i_target;
-                if !imposed_voltage.is_finite() {
-                    return Err(StackError::InvalidVoltage(imposed_voltage));
-                }
+                let mut p = self.bisect_point(&prep, bound, i_target, |p| p.i_total)?;
+                // The imposed drop fits everywhere in the bracket. Use it if
+                // the current residual carries the computed drop past overflow.
                 if !p.v_terminal.is_finite() {
-                    p.v_terminal = imposed_voltage;
+                    p.v_terminal = p.v_c + series_drop;
                 }
                 Ok(p)
             }
         }
     }
+}
+
+/// Largest nonnegative stack voltage for which adding the finite series
+/// drop still rounds to a finite terminal voltage. Called only if the sum
+/// at `v_max` overflows. Nonnegative floats are ordered by their bit patterns,
+/// so at most 63 additions locate the last usable float, even when the drop
+/// itself is MAX and small stack voltages round away.
+fn voltage_headroom(v_max: f64, series_drop: f64) -> f64 {
+    let mut finite = 0_u64;
+    let mut overflow = v_max.to_bits();
+    while overflow - finite > 1 {
+        let mid = finite.midpoint(overflow);
+        if (f64::from_bits(mid) + series_drop).is_finite() {
+            finite = mid;
+        } else {
+            overflow = mid;
+        }
+    }
+    f64::from_bits(finite)
 }
 
 /// Whether `e` says that a current is too large for `f64`.

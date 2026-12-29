@@ -10,8 +10,8 @@
 
 mod common;
 
-use common::{lattice, layer, p, profile, rel};
-use frenkel::compliance::StackCircuit;
+use common::{lattice, layer, p, profile, rel, rel_to};
+use frenkel::compliance::{read_out, StackCircuit};
 use frenkel::conduction::fowler_nordheim::{FN_FORMULA, FN_RADIAL_FORMULA};
 use frenkel::conduction::qpc::{
     BranchThreshold, QpcError, QuantumPointContact, SpotBranch, CONDUCTANCE_QUANTUM,
@@ -20,7 +20,7 @@ use frenkel::conduction::qpc::{
 use frenkel::conduction::semiconductor::{Doping, SemiconductorElectrode, DENSITY_UNIT};
 use frenkel::conduction::stack::{
     cell_column_defect, Drive, EnergyLoss, IvPoint, SemiconductorSide, SeriesCircuit, Spot,
-    SpotLaw, SpotModel, StackError, StackIv, StackState,
+    SpotLaw, SpotModel, StackError, StackIv, StackState, RESIDUAL_TOLERANCE,
 };
 use frenkel::conduction::{
     ColumnDefect, Conduction, ConductionError, ConductionLayer, DirectTunnelling, DtQuadrature,
@@ -2885,6 +2885,105 @@ fn clamp_voltage_uses_the_imposed_current_at_the_limit_of_f64() {
         assert_eq!(
             overflow.solve(&state, drive),
             Err(StackError::InvalidVoltage(f64::INFINITY.copysign(i_target)))
+        );
+    }
+}
+
+#[test]
+fn clamp_at_the_current_overflow_boundary_is_reachable_with_a_wider_ceiling() {
+    let lat = lattice(2, 2);
+    let path = column_path(&lat, 1, 1);
+    let state = spot_state(&path, 1.607_811_778_388_101e-10);
+    let stack = stack(single(2), lat, Vec::new(), 0.0, 0.0).with_spot_model(steep_coupled_model());
+    for v_c in [-1.0, 1.0] {
+        let target = stack.at_stack_voltage(&state, v_c).unwrap().i_total;
+        assert!(target.abs() > 0.99 * f64::MAX);
+        for v_max in [1.0, 1.4, 2.0, 3.4] {
+            let p = stack
+                .solve(
+                    &state,
+                    Drive::Current {
+                        i_target: target,
+                        v_max,
+                    },
+                )
+                .unwrap();
+            assert!(rel_to(p.v_c, v_c) <= RESIDUAL_TOLERANCE);
+            assert!(rel_to(p.i_total, target) <= RESIDUAL_TOLERANCE);
+            assert_eq!(p, stack.at_stack_voltage(&state, p.v_c).unwrap());
+        }
+    }
+}
+
+#[test]
+fn read_out_at_the_terminal_voltage_overflow_boundary_recovers_a_finite_point() {
+    let lat = lattice(2, 2);
+    let path = column_path(&lat, 1, 1);
+    let g = 1e-6;
+    let state = spot_state(&path, g);
+    let stack = coupled_stack(single(2), lat, Vec::new(), 1.0, 0.0);
+    for sign in [-1.0, 1.0] {
+        let expected = stack
+            .at_stack_voltage(&state, sign * 1.797_685_594_419_665_7e308)
+            .unwrap();
+        assert_eq!(expected.v_terminal, sign * f64::MAX);
+        let points = read_out(&stack, &[], &path, g, &[expected.v_terminal]).unwrap();
+        let p = points[0];
+        assert_eq!(p.v_terminal, expected.v_terminal);
+        assert!(rel_to(p.i_total, expected.i_total) <= RESIDUAL_TOLERANCE);
+        let terminal = p.v_c + p.i_total; // R_s = 1 ohm
+        assert!(rel_to(terminal, expected.v_terminal) <= RESIDUAL_TOLERANCE);
+    }
+}
+
+#[test]
+fn a_voltage_drive_that_requires_an_overflowing_current_still_fails() {
+    let lat = lattice(2, 2);
+    // At the largest finite current the terminal voltage is only about MAX / 2.
+    let stack = stack(single(2), lat, Vec::new(), f64::MIN_POSITIVE, 2.0);
+    for v in [-f64::MAX, f64::MAX] {
+        assert_eq!(
+            stack.solve(&none(&[]), Drive::Voltage(v)),
+            Err(StackError::NonFiniteCurrent)
+        );
+    }
+}
+
+#[test]
+fn direct_stack_bias_distinguishes_current_from_an_overflowing_series_drop() {
+    let lat = lattice(2, 2);
+    let path = column_path(&lat, 1, 1);
+    let state = spot_state(&path, 1e-12);
+    let stack =
+        stack(single(2), lat, Vec::new(), 355.0, 0.0).with_spot_model(steep_coupled_model());
+    for v_c in [-1.0, 1.0] {
+        let p = stack.at_stack_voltage(&state, v_c).unwrap();
+        assert_eq!(p.v_terminal, f64::INFINITY.copysign(v_c));
+        assert!(p.i_total.is_finite());
+        assert_eq!(
+            stack.read_resistance(&state, v_c).unwrap(),
+            (v_c / p.i_total).abs()
+        );
+    }
+}
+
+#[test]
+fn clamp_at_the_terminal_voltage_limit_respects_the_imposed_series_drop() {
+    let stack = stack(single(2), lattice(2, 2), Vec::new(), 1.0, 1.0);
+    let state = none(&[]);
+    // With a 1 S shunt and 1 ohm in series, V_terminal = 2 * I_target.
+    let largest = f64::MAX / 2.0;
+    for sign in [-1.0, 1.0] {
+        let drive = |i| Drive::Current {
+            i_target: sign * i,
+            v_max: 0.65 * f64::MAX,
+        };
+        let p = stack.solve(&state, drive(largest)).unwrap();
+        assert!(rel_to(p.i_total, sign * largest) <= RESIDUAL_TOLERANCE);
+        assert!(rel_to(p.v_terminal, sign * f64::MAX) <= RESIDUAL_TOLERANCE);
+        assert_eq!(
+            stack.solve(&state, drive(largest.next_up())),
+            Err(StackError::InvalidVoltage(sign * f64::INFINITY))
         );
     }
 }
