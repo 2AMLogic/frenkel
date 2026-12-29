@@ -6,7 +6,7 @@
 //! layer keeps the file's lattice, built from its integer counts.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{btree_map::Entry, BTreeMap};
 use std::path::Path;
 
 use frenkel::lattice::Lattice;
@@ -58,11 +58,11 @@ fn number(value: f64) -> Number {
     }
 }
 
-fn summary(section: &'static str, path: &str, text: &str, s: &Structure) -> StructureFileSummary {
+fn summary(section: &'static str, path: &str, sha256: &str, s: &Structure) -> StructureFileSummary {
     StructureFileSummary {
         section,
         path: path.to_owned(),
-        sha256: crate::sha256_hex(text.as_bytes()),
+        sha256: sha256.to_owned(),
         entry_face: s.entry_face.name(),
         layers: s
             .layers
@@ -131,7 +131,7 @@ fn stack_mc_layers(
 /// Loads the structure files of `input`, reading each through `read`.
 pub(super) fn load<'a>(
     input: &Input,
-    read: impl Fn(&str) -> Result<Cow<'a, str>, CliError>,
+    mut read: impl FnMut(&str) -> Result<Cow<'a, str>, CliError>,
 ) -> Result<Loaded, CliError> {
     let stack = input.stack.as_ref().and_then(|s| s.structure.as_deref());
     let stack_mc = input.stack_mc.as_ref().and_then(|m| m.structure.as_deref());
@@ -140,38 +140,102 @@ pub(super) fn load<'a>(
         return Ok(loaded);
     }
     let mut resolved = input.clone();
-    let parse = |section: &'static str, path: &str| -> Result<_, CliError> {
-        let text = read(path)?;
-        let s = structure::read(&text).map_err(|e| refused(section, path, &e))?;
-        let summary = summary(section, path, &text, &s);
-        Ok((s, summary))
-    };
+    let mut files = BTreeMap::new();
+    for (section, path) in [("stack", stack), ("stack_mc", stack_mc)] {
+        let Some(path) = path else { continue };
+        if let Entry::Vacant(entry) = files.entry(path) {
+            let text = read(path)?;
+            let structure = structure::read(&text).map_err(|e| refused(section, path, &e))?;
+            entry.insert((structure, crate::sha256_hex(text.as_bytes())));
+        }
+    }
     if let (Some(path), Some(section)) = (stack, resolved.stack.as_mut()) {
-        let (s, summary) = parse("stack", path)?;
+        let (s, hash) = &files[path];
         section.structure = None;
-        section.layers = s
-            .layers
-            .iter()
-            .map(|l| LayerInput {
-                thickness: number(l.field_layer.thickness),
-                eps_r: number(l.field_layer.eps_r),
-            })
-            .collect();
+        section.layers = Some(
+            s.layers
+                .iter()
+                .map(|l| LayerInput {
+                    thickness: number(l.field_layer.thickness),
+                    eps_r: number(l.field_layer.eps_r),
+                })
+                .collect(),
+        );
         loaded.stack_library = s
             .layers
             .iter()
             .map(|l| library_of(l.permittivity))
             .collect();
-        loaded.summaries.push(summary);
+        loaded.summaries.push(summary("stack", path, hash, s));
     }
     if let (Some(path), Some(section)) = (stack_mc, resolved.stack_mc.as_mut()) {
-        let (s, summary) = parse("stack_mc", path)?;
-        section.layers = stack_mc_layers(section, path, &s, &mut loaded.stack_mc)?;
+        let (s, hash) = &files[path];
+        section.layers = Some(stack_mc_layers(section, path, s, &mut loaded.stack_mc)?);
         section.structure = None;
         section.layer_settings = None;
-        loaded.summaries.push(summary);
+        loaded.summaries.push(summary("stack_mc", path, hash, s));
     }
     resolved.validate()?;
     loaded.input = Some(resolved);
     Ok(loaded)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_path_is_read_once_with_provenance_for_both_sections() {
+        let json = r#"{
+            "format_version": 1, "length_unit_m": 1e-9, "entry_face": "top",
+            "lattice_constant": 1, "lateral_extent": 1,
+            "layers": [{"name": "il", "thickness": 1, "eps_r": [4, 0]}]
+        }"#;
+        let other = json.replace("[4, 0]", "[8, 0]");
+        for mc_path in ["field.json", "mc.json"] {
+            let input = Input::parse(&format!(
+                r#"
+                schema_version = 1
+                [stack]
+                voltage = 1
+                structure = "field.json"
+                [rate_law]
+                law = "one_over_e"
+                lambda_ref = 1e-3
+                E_ref = 5e8
+                G = 3e9
+                [stack_mc]
+                voltage = 1
+                temperature = 300
+                seed = 1
+                samples = 1
+                structure = "{mc_path}"
+            "#
+            ))
+            .unwrap();
+            let mut reads = Vec::new();
+            let loaded = load(&input, |path| {
+                reads.push(path.to_owned());
+                Ok(Cow::Borrowed(if path == "mc.json" { &other } else { json }))
+            })
+            .unwrap();
+            let expected = if mc_path == "field.json" {
+                vec!["field.json"]
+            } else {
+                vec!["field.json", "mc.json"]
+            };
+            assert_eq!(reads, expected);
+            let [field, mc] = loaded.summaries.as_slice() else {
+                panic!("expected both sections")
+            };
+            assert_eq!(
+                (field.section, field.path.as_str()),
+                ("stack", "field.json")
+            );
+            assert_eq!((mc.section, mc.path.as_str()), ("stack_mc", mc_path));
+            assert_eq!(field.sha256, crate::sha256_hex(json.as_bytes()));
+            let mc_text = if mc_path == "mc.json" { &other } else { json };
+            assert_eq!(mc.sha256, crate::sha256_hex(mc_text.as_bytes()));
+        }
+    }
 }

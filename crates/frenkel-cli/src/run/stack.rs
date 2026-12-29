@@ -90,8 +90,9 @@ pub(super) fn run_stack(
     let mut reported = Vec::new();
     let voltage = reported_user(&mut reported, "stack.voltage", s.voltage, "V")?.value();
     let geometry = section_geometry("stack", s.geometry_name(), s.r_inner, &mut reported)?;
-    let mut layers = Vec::with_capacity(s.layers.len());
-    for (i, l) in s.layers.iter().enumerate() {
+    let inputs = s.layers.as_deref().unwrap_or_default();
+    let mut layers = Vec::with_capacity(inputs.len());
+    for (i, l) in inputs.iter().enumerate() {
         let t = reported_user(
             &mut reported,
             &format!("stack.layers[{i}].thickness"),
@@ -257,7 +258,7 @@ fn solve_stack_conduction(
 
     let mut conduction_layers = Vec::new();
     let mut groups = Vec::with_capacity(layers.len());
-    for (i, (l, stack_layer)) in m.layers.iter().zip(layers).enumerate() {
+    for (i, (l, stack_layer)) in m.layers.iter().flatten().zip(layers).enumerate() {
         let key = |k: &str| format!("stack_mc.layers[{i}].{k}");
         let thickness = stack_layer.lattice.thickness().value();
         let mut quantity = |name: &str,
@@ -479,11 +480,12 @@ pub(super) fn run_stack_mc(
     };
     let section = m.geometry_name();
     let geometry = section_geometry("stack_mc", section, m.r_inner, &mut reported)?;
-    let mut layers = Vec::with_capacity(m.layers.len());
+    let inputs = m.layers.as_deref().unwrap_or_default();
+    let mut layers = Vec::with_capacity(inputs.len());
     // A layer's own law, if it has one; the others use the top-level `law`.
-    let mut own_laws: Vec<Option<Box<dyn GenerationRate>>> = Vec::with_capacity(m.layers.len());
-    let mut law_names = Vec::with_capacity(m.layers.len());
-    for (i, l) in m.layers.iter().enumerate() {
+    let mut own_laws: Vec<Option<Box<dyn GenerationRate>>> = Vec::with_capacity(inputs.len());
+    let mut law_names = Vec::with_capacity(inputs.len());
+    for (i, l) in inputs.iter().enumerate() {
         let key = |k: &str| format!("stack_mc.layers[{i}].{k}");
         if let Some(own) = &l.rate_law {
             let (built, own_reported) =

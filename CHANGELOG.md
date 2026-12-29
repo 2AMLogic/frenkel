@@ -15,8 +15,11 @@ All notable changes to this project are recorded here. The format follows
   `[stack_mc.layer_settings.<name>]` for the run settings; `summary.json`
   gains `structure_files`, and sweeps hash and capture the file. `frenkel` now
   depends on `serde_json`. `StackSection` and `StackMcSection` gain the public
-  field `structure` (the latter also `layer_settings`), and `Summary` and the
-  sweep `Manifest` gain `structure_files`.
+  field `structure` (the latter also `layer_settings`). Their `layers` fields
+  are now optional to distinguish an omitted key from an empty array.
+  `Summary` and the sweep `Manifest` gain `structure_files`.
+  `LatticeError::Unrepresentable` reports a derived area or thickness
+  outside the finite positive range.
 - The maximum voltage scale of a use profile for a target life (#872, M11).
   `frenkel::stats::projection_profile::max_profile_voltage` scales every level
   voltage by one factor at fixed duty fractions and returns, for each of the

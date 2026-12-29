@@ -2,7 +2,7 @@
 //! `docs/design/shared-blocks.md`, section 13).
 
 use frenkel::fields::solve_stack_uncharged;
-use frenkel::lattice::LatticeError;
+use frenkel::lattice::{LatticeError, Quantity};
 use frenkel::structure::{read, EntryFace, Permittivity, StructureError};
 use serde_json::{json, Value};
 
@@ -108,6 +108,64 @@ fn refuses_lengths_that_are_not_whole_cells() {
     );
     let e = refuse(|v| v["lateral_extent"] = json!(1e9));
     assert!(matches!(e, StructureError::Lattice { .. }), "{e}");
+}
+
+#[test]
+fn unrepresentable_lattices_name_the_layer() {
+    for (side, depth, unit, expected) in [
+        (1 << 24, 1 << 16, 1.0, LatticeError::TooManyCells),
+        (1, 1, 1e200, LatticeError::Unrepresentable(Quantity::Area)),
+        (1, 1, 1e-200, LatticeError::Unrepresentable(Quantity::Area)),
+    ] {
+        let e = refuse(|v| {
+            v["lattice_constant"] = json!(1);
+            v["lateral_extent"] = json!(side);
+            v["length_unit_m"] = json!(unit);
+            v["layers"][0]["thickness"] = json!(depth);
+        });
+        assert!(
+            matches!(e, StructureError::Lattice { layer: Some(ref l), error }
+            if l.name.as_deref() == Some("il") && error == expected),
+            "{e}"
+        );
+    }
+}
+
+#[test]
+fn numeric_fields_require_json_number_tokens() {
+    let text = r#"{
+        "format_version": 1, "length_unit_m": 2.5e-9, "entry_face": "top",
+        "layers": [{"name":"oxide","thickness":2,"eps_r":[3.75, 0]}]
+    }"#;
+    let layer = read(text).unwrap().layers[0].field_layer;
+    assert_eq!((layer.thickness, layer.eps_r), (5e-9, 3.75));
+    // A literal object must stay an object under feature unification, even
+    // when its key matches serde_json's representation of a precise number.
+    let object = text.replace("2.5e-9", r#"{"$serde_json::private::Number":"2.5e-9"}"#);
+    assert!(matches!(
+        read(&object),
+        Err(StructureError::Invalid {
+            field: "length_unit_m",
+            ..
+        })
+    ));
+}
+
+#[test]
+fn ignored_content_still_checks_duplicate_keys_and_nesting_depth() {
+    let with_doping = |region: &str| {
+        base()
+            .to_string()
+            .replacen('{', &format!(r#"{{"doping":[{region}],"#), 1)
+    };
+    let duplicate = with_doping(r#"{"profile":{"a":1,"\u0061":2}}"#);
+    assert!(
+        matches!(read(&duplicate), Err(StructureError::Json(e)) if e.contains("repeated key `a`"))
+    );
+    let nested = format!("{}0{}", "[".repeat(128), "]".repeat(128));
+    assert!(
+        matches!(read(&with_doping(&nested)), Err(StructureError::Json(e)) if e.contains("recursion limit"))
+    );
 }
 
 #[test]

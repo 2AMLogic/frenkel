@@ -39,7 +39,8 @@
 
 use std::fmt;
 
-use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
 use crate::fields::Layer;
@@ -312,54 +313,61 @@ pub fn material_set(key: &str, phase: &str) -> Option<MaterialSet> {
     .find(|s| s.name == key)
 }
 
-/// A JSON value whose objects have no repeated key (`serde_json::Value`
-/// alone keeps the last one in silence).
-struct Strict(Value);
+/// Parse scalar tokens with serde_json's number semantics. Visit actual JSON
+/// containers ourselves so repeated keys are caught even inside ignored fields.
+/// With `arbitrary_precision`, a number also looks like a map to `deserialize_any`.
+fn strict_value(text: &str, depth: usize) -> serde_json::Result<Value> {
+    let mut d = serde_json::Deserializer::from_str(text);
+    let object = match text.trim_start().as_bytes().first() {
+        Some(b'{') => true,
+        Some(b'[') => false,
+        _ => return serde_json::from_str(text),
+    };
+    // Borrowing child tokens starts a fresh deserializer at each level.
+    // Keep serde_json's default nesting bound across those calls.
+    if depth >= 127 {
+        return Err(de::Error::custom("recursion limit exceeded"));
+    }
+    let children = Children { depth: depth + 1 };
+    let value = if object {
+        d.deserialize_map(children)?
+    } else {
+        d.deserialize_seq(children)?
+    };
+    d.end()?;
+    Ok(value)
+}
 
-impl<'de> Deserialize<'de> for Strict {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = Strict;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a JSON value")
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<Strict, E> {
-                Ok(Strict(Value::Null))
-            }
-            fn visit_bool<E: de::Error>(self, v: bool) -> Result<Strict, E> {
-                Ok(Strict(v.into()))
-            }
-            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Strict, E> {
-                Ok(Strict(v.into()))
-            }
-            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Strict, E> {
-                Ok(Strict(v.into()))
-            }
-            fn visit_f64<E: de::Error>(self, v: f64) -> Result<Strict, E> {
-                Ok(Strict(v.into()))
-            }
-            fn visit_str<E: de::Error>(self, v: &str) -> Result<Strict, E> {
-                Ok(Strict(v.into()))
-            }
-            fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<Strict, A::Error> {
-                let mut out = Vec::new();
-                while let Some(Strict(v)) = a.next_element()? {
-                    out.push(v);
-                }
-                Ok(Strict(Value::Array(out)))
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<Strict, A::Error> {
-                let mut out = Map::new();
-                while let Some((k, Strict(v))) = a.next_entry::<String, Strict>()? {
-                    if out.insert(k.clone(), v).is_some() {
-                        return Err(de::Error::custom(format!("repeated key `{k}`")));
-                    }
-                }
-                Ok(Strict(Value::Object(out)))
-            }
+struct Children {
+    depth: usize,
+}
+
+impl<'de> Visitor<'de> for Children {
+    type Value = Value;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a JSON object or array")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut a: A) -> Result<Value, A::Error> {
+        let mut out = Vec::new();
+        while let Some(raw) = a.next_element::<&RawValue>()? {
+            out.push(strict_value(raw.get(), self.depth).map_err(de::Error::custom)?);
         }
-        d.deserialize_any(V)
+        Ok(Value::Array(out))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<Value, A::Error> {
+        let mut out = Map::new();
+        while let Some(key) = a.next_key::<String>()? {
+            if out.contains_key(&key) {
+                return Err(de::Error::custom(format!("repeated key `{key}`")));
+            }
+            let raw: &RawValue = a.next_value()?;
+            let value = strict_value(raw.get(), self.depth).map_err(de::Error::custom)?;
+            out.insert(key, value);
+        }
+        Ok(Value::Object(out))
     }
 }
 
@@ -533,8 +541,7 @@ fn layer_refs(layers: &[Value]) -> Result<Vec<NamedLayer<'_>>, StructureError> {
 /// See [`StructureError`]. An unknown version is reported before anything
 /// else, so a later format is not refused for its new keys.
 pub fn read(text: &str) -> Result<Structure, StructureError> {
-    let Strict(value) =
-        serde_json::from_str(text).map_err(|e| StructureError::Json(e.to_string()))?;
+    let value = strict_value(text, 0).map_err(|e| StructureError::Json(e.to_string()))?;
     let Some(map) = value.as_object() else {
         return Err(StructureError::Json(
             "the top level is not an object".into(),
@@ -615,9 +622,6 @@ pub fn read(text: &str) -> Result<Structure, StructureError> {
             Some(l) => l.lattice.thickness().value(),
             None => metres(&object, "thickness", thickness, unit)?,
         };
-        if !(t.is_finite() && t > 0.0) {
-            return Err(object.invalid("thickness", "is not a finite positive length in metres"));
-        }
         out.push(StructureLayer {
             name: at.name.unwrap_or_default(),
             field_layer: Layer::new(t, eps_r),

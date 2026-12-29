@@ -656,9 +656,10 @@ of `[integrator]`: the integrator's uniform field is `V / t_ox` of
 `[stack]` and `[stack_mc]` take their layers from a structure file, the JSON
 layer stack of `frenkel::structure` (`format_version` 1;
 `docs/design/shared-blocks.md`, section 13), with `structure = "path"` in
-place of `layers`; giving both is refused. A relative path is resolved against
-the input file's directory, so input given as text needs an absolute one. The
-`structure` key is additive under `schema_version = 1`.
+place of a non-empty `layers` array. Each section requires exactly one of
+these keys. A relative path resolves against the input file's directory, so
+input given as text needs an absolute path. The `structure` key is additive
+under `schema_version = 1`.
 
 | File field | Rule |
 |---|---|
@@ -706,6 +707,9 @@ The five choices the format leaves to this reader
    an inline layer. A name the file does not have is refused.
    `grading.eps_r`, as for an inline layer, replaces the layer's permittivity
    in the conduction solve.
+
+A run reads each structure path once, matching paths as written in the input.
+When both sections give the same path, they use the same file contents.
 
 `summary.json` gains `structure_files`, one entry per loading section:
 `section`, `path`, `sha256`, `entry_face` and `layers` (`name`, `thickness`,

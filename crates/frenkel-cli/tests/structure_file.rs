@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use frenkel_cli::input::Input;
 use frenkel_cli::run::{run_text, run_text_in, write_report};
 use frenkel_cli::sweep;
 
@@ -142,6 +143,31 @@ fn a_stack_solve_runs_from_the_top_of_the_file() {
         2.0 * 1e-9
     );
     assert_eq!(report.summary.structure_files[0].layers[0].cells, None);
+}
+
+#[test]
+fn each_section_requires_exactly_one_layer_source_at_parse_time() {
+    for (section, head) in [
+        ("stack", "schema_version = 1\n[stack]\nvoltage = 1.0\n"),
+        ("stack_mc", HEAD),
+    ] {
+        for (keys, expected) in [
+            (
+                "",
+                format!("give `{section}.layers` or `{section}.structure`"),
+            ),
+            (
+                "layers = []",
+                format!("`{section}.layers` needs at least one layer"),
+            ),
+            ("structure = 's.json'\nlayers = []", "not both".to_owned()),
+        ] {
+            let e = Input::parse(&format!("{head}{keys}"))
+                .unwrap_err()
+                .to_string();
+            assert!(e.contains(&expected), "{section}: {e}");
+        }
+    }
 }
 
 #[test]

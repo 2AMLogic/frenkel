@@ -61,6 +61,8 @@ jobs:
           shared-key: test
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --workspace
+      - name: Structure reader with downstream JSON number features
+        run: cargo test -p frenkel --no-default-features --features serde_json/arbitrary_precision --test structure
 
   msrv:
     runs-on: ubuntu-latest

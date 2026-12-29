@@ -18,8 +18,8 @@ use super::{
     CircuitSection, DoseSource, FrequencyTermSection, GapGeometryKind, GapSection, GradingInput,
     GradingKeys, Input, IntegratorSection, IntegratorTable, LawName, LowTailMethod, LowTailSection,
     MechanismInput, Number, PopulationSection, ProjectionSection, Quantity, RateLawSection,
-    SegmentInput, StackGeometry, StackMcSection, StackSection, StressMode, StressSection,
-    UncertaintySection, SUPPORTED_VERSIONS,
+    SegmentInput, StackGeometry, StackMcLayerInput, StackMcSection, StackSection, StressMode,
+    StressSection, UncertaintySection, SUPPORTED_VERSIONS,
 };
 
 fn names<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> String {
@@ -207,19 +207,30 @@ pub(super) fn parse_geometry(
         })
 }
 
+/// Validate the two layer-source keys before resolving any files.
+fn inline_layers<'a, T>(
+    section: &str,
+    structure: Option<&str>,
+    layers: Option<&'a [T]>,
+) -> Result<&'a [T], CliError> {
+    match (structure, layers) {
+        (Some(_), Some(_)) => Err(CliError::Invalid(format!(
+            "give `{section}.layers` or `{section}.structure`, not both"
+        ))),
+        (None, None) => Err(CliError::Invalid(format!(
+            "give `{section}.layers` or `{section}.structure`"
+        ))),
+        (None, Some([])) => Err(CliError::Invalid(format!(
+            "`{section}.layers` needs at least one layer"
+        ))),
+        (None, Some(layers)) => Ok(layers),
+        (Some(_), None) => Ok(&[]),
+    }
+}
+
 /// The inner radius `r_inner` of a section of geometry `geometry`: checked
 /// to be finite, refused for a planar section and required for a coaxial
 /// cylindrical one. The messages name `{section}.r_inner`.
-/// `section.layers` and `section.structure` are two sources of one thing.
-fn check_one_source(section: &str, structure: bool, no_layers: bool) -> Result<(), CliError> {
-    if structure && !no_layers {
-        return Err(CliError::Invalid(format!(
-            "give `{section}.layers` or `{section}.structure`, not both"
-        )));
-    }
-    Ok(())
-}
-
 fn check_r_inner(
     section: &str,
     r_inner: Option<Number>,
@@ -611,8 +622,8 @@ impl Input {
 
     fn validate_stack(s: &StackSection) -> Result<(), CliError> {
         check_number("stack.voltage", s.voltage)?;
-        check_one_source("stack", s.structure.is_some(), s.layers.is_empty())?;
-        for (i, l) in s.layers.iter().enumerate() {
+        let layers = inline_layers("stack", s.structure.as_deref(), s.layers.as_deref())?;
+        for (i, l) in layers.iter().enumerate() {
             check_number(&format!("stack.layers[{i}].thickness"), l.thickness)?;
             check_number(&format!("stack.layers[{i}].eps_r"), l.eps_r)?;
         }
@@ -1154,17 +1165,12 @@ impl Input {
                 "stack_mc.samples must be at least 1".into(),
             ));
         }
-        check_one_source("stack_mc", m.structure.is_some(), m.layers.is_empty())?;
+        let layers = inline_layers("stack_mc", m.structure.as_deref(), m.layers.as_deref())?;
         if m.layer_settings.is_some() && m.structure.is_none() {
             return Err(CliError::Invalid(
                 "stack_mc.layer_settings goes with stack_mc.structure: give the keys in \
                  `stack_mc.layers`"
                     .into(),
-            ));
-        }
-        if m.layers.is_empty() && m.structure.is_none() {
-            return Err(CliError::Invalid(
-                "`stack_mc.layers` needs at least one layer".into(),
             ));
         }
         check_number("stack_mc.voltage", m.voltage)?;
@@ -1191,7 +1197,7 @@ impl Input {
                 ));
             }
         }
-        for (i, l) in m.layers.iter().enumerate() {
+        for (i, l) in layers.iter().enumerate() {
             if let Some(own) = &l.rate_law {
                 let section = format!("stack_mc.layers[{i}].rate_law");
                 let law = parse_law_in(&section, own.law.as_deref())?;
@@ -1223,14 +1229,18 @@ impl Input {
                     .into(),
             ));
         }
-        self.validate_stack_conduction(m)
+        self.validate_stack_conduction(m, layers)
     }
 
     /// The conduction keys of `[stack_mc]`, and the laws that need them.
-    fn validate_stack_conduction(&self, m: &StackMcSection) -> Result<(), CliError> {
+    fn validate_stack_conduction(
+        &self,
+        m: &StackMcSection,
+        layers: &[StackMcLayerInput],
+    ) -> Result<(), CliError> {
         let top = parse_law(self.rate_law.as_ref().and_then(|r| r.law.as_deref()))?;
         let law_of = |i: usize| -> Result<LawName, CliError> {
-            match &m.layers[i].rate_law {
+            match &layers[i].rate_law {
                 Some(own) => parse_law_in(
                     &format!("stack_mc.layers[{i}].rate_law"),
                     own.law.as_deref(),
@@ -1239,7 +1249,7 @@ impl Input {
             }
         };
         let Some(c) = &m.conduction else {
-            for (i, l) in m.layers.iter().enumerate() {
+            for (i, l) in layers.iter().enumerate() {
                 for (key, given) in [
                     ("barrier_offset", l.barrier_offset.is_some()),
                     ("mass_ratio", l.mass_ratio.is_some()),
@@ -1290,7 +1300,7 @@ impl Input {
                 ));
             }
         }
-        for (i, l) in m.layers.iter().enumerate() {
+        for (i, l) in layers.iter().enumerate() {
             let here = format!("stack_mc.layers[{i}]");
             for (key, n) in [
                 ("barrier_offset", l.barrier_offset),

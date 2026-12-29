@@ -1068,8 +1068,8 @@ pub struct StackSection {
     pub voltage: Number,
     /// Layers (or concentric shells from inner to outer), from the electrode
     /// at `voltage` to the grounded electrode at 0 V.
-    #[serde(default)]
-    pub layers: Vec<LayerInput>,
+    /// Present only for inline input.
+    pub layers: Option<Vec<LayerInput>>,
     /// Path of a structure file (`frenkel::structure`), relative to the input
     /// file's directory, giving the layers in place of `layers`.
     pub structure: Option<String>,
@@ -1251,8 +1251,8 @@ pub struct StackMcSection {
     /// Which cells touch, in every layer. Default `face`.
     pub neighbour_rule: Option<NeighbourRule>,
     /// Layers, from the electrode at `voltage` to the electrode at 0 V.
-    #[serde(default)]
-    pub layers: Vec<StackMcLayerInput>,
+    /// Present only for inline input.
+    pub layers: Option<Vec<StackMcLayerInput>>,
     /// Path of a structure file (`frenkel::structure`), relative to the input
     /// file's directory, giving the layers in place of `layers`.
     pub structure: Option<String>,

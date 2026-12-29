@@ -146,6 +146,8 @@ impl fmt::Display for Quantity {
 pub enum LatticeError {
     /// The quantity is zero or negative.
     NonPositive(Quantity),
+    /// The derived area or thickness cannot be represented as a finite positive number.
+    Unrepresentable(Quantity),
     /// The cell count along the quantity (`sqrt(A)/a0` or `t_ox/a0`) is
     /// below one cell.
     BelowOneCell {
@@ -171,6 +173,7 @@ impl fmt::Display for LatticeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NonPositive(q) => write!(f, "{q} must be positive"),
+            Self::Unrepresentable(q) => write!(f, "{q} is outside the finite positive range"),
             Self::BelowOneCell { quantity, ratio } => {
                 write!(f, "{quantity} spans {ratio} cells, fewer than one")
             }
@@ -198,7 +201,14 @@ pub struct Lattice {
 
 /// Largest admitted cell count, `u32::MAX - 1`. Detector node ids are
 /// `defects + 2` (two electrode nodes), so this keeps every id within `u32`.
-const MAX_CELLS: u64 = u32::MAX as u64 - 1;
+const MAX_CELLS: u32 = u32::MAX - 1;
+
+fn check_cell_total(nx: u32, ny: u32, nz: u32) -> Result<(), LatticeError> {
+    match nx.checked_mul(ny).and_then(|xy| xy.checked_mul(nz)) {
+        Some(total) if total <= MAX_CELLS => Ok(()),
+        _ => Err(LatticeError::TooManyCells),
+    }
+}
 
 /// Cell count `ratio`, checked to be a positive integer within tolerance and
 /// at most `u32::MAX`.
@@ -256,10 +266,7 @@ impl Lattice {
         let a = a0.value();
         let lateral = cell_count(Quantity::Area, area.value().sqrt() / a)?;
         let layers = cell_count(Quantity::Thickness, thickness.value() / a)?;
-        let total = u64::from(lateral) * u64::from(lateral) * u64::from(layers);
-        if total > MAX_CELLS {
-            return Err(LatticeError::TooManyCells);
-        }
+        check_cell_total(lateral, lateral, layers)?;
         Ok(Self {
             nx: lateral,
             ny: lateral,
@@ -286,7 +293,9 @@ impl Lattice {
     /// # Errors
     ///
     /// [`LatticeError::NonPositive`] for `a0 <= 0`,
-    /// [`LatticeError::BelowOneCell`] for a zero count and
+    /// [`LatticeError::BelowOneCell`] for a zero count,
+    /// [`LatticeError::Unrepresentable`] for a derived area or thickness
+    /// outside the finite positive range, and
     /// [`LatticeError::TooManyCells`] above `u32::MAX - 1` cells.
     pub fn from_cells(nx: u32, ny: u32, nz: u32, a0: Parameter) -> Result<Self, LatticeError> {
         if a0.value() <= 0.0 {
@@ -304,19 +313,22 @@ impl Lattice {
                 });
             }
         }
-        if u64::from(nx) * u64::from(ny) * u64::from(nz) > MAX_CELLS {
-            return Err(LatticeError::TooManyCells);
-        }
+        check_cell_total(nx, ny, nz)?;
         let a = a0.value();
-        let area = Parameter::assumed(f64::from(nx) * f64::from(ny) * a * a, "m^2");
-        let thickness = Parameter::assumed(f64::from(nz) * a, "m");
+        let area = f64::from(nx) * f64::from(ny) * a * a;
+        let thickness = f64::from(nz) * a;
+        for (value, quantity) in [(area, Quantity::Area), (thickness, Quantity::Thickness)] {
+            if !value.is_finite() || value <= 0.0 {
+                return Err(LatticeError::Unrepresentable(quantity));
+            }
+        }
         Ok(Self {
             nx,
             ny,
             nz,
             a0,
-            area,
-            thickness,
+            area: Parameter::assumed(area, "m^2"),
+            thickness: Parameter::assumed(thickness, "m"),
         })
     }
 
@@ -563,6 +575,21 @@ mod tests {
         assert!(LatticeError::TooManyCells
             .to_string()
             .contains(&(u32::MAX - 1).to_string()));
+    }
+
+    #[test]
+    fn both_constructors_refuse_a_product_that_would_wrap_to_zero_in_u64() {
+        // 2^24 * 2^24 * 2^16 = 2^64. Each dimension fits in u32.
+        let side = 1 << 24;
+        let depth = 1 << 16;
+        assert_eq!(
+            Lattice::from_cells(side, side, depth, m(1.0)),
+            Err(LatticeError::TooManyCells)
+        );
+        assert_eq!(
+            Lattice::from_parameters(m(1.0), m2(f64::from(side).powi(2)), m(f64::from(depth))),
+            Err(LatticeError::TooManyCells)
+        );
     }
 
     #[test]
