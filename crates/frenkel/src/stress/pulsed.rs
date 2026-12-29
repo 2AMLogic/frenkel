@@ -71,25 +71,31 @@ impl FrequencyTerm {
     /// The top of the fitted range, Hz (McPherson 2023 Fig. 19, 1 GHz).
     pub const MAX_FREQUENCY: f64 = 1.0e9;
 
-    /// A term from `ε_r(f0)` (unit `"1"`, `> 0`), `f0` (unit `"Hz"`, `> 0`)
-    /// and `n` (unit `"1"`, `≥ 0`).
+    /// A term from `ε_r(f0)` (unit `"1"`, `> 0`), `f0` (unit `"Hz"`,
+    /// `0 < f0 ≤ 1 GHz`) and `n` (unit `"1"`, `≥ 0`).
     ///
     /// # Errors
     ///
     /// [`InvalidParameter`] naming the first parameter with a wrong unit
     /// label or an out-of-range value.
     pub fn new(eps_r: Parameter, f0: Parameter, n: Parameter) -> Result<Self, InvalidParameter> {
-        for (name, unit, p, ok) in [
-            ("eps_r", "1", eps_r, eps_r.value() > 0.0),
-            ("f0", "Hz", f0, f0.value() > 0.0),
-            ("n", "1", n, n.value() >= 0.0),
+        for (name, unit, p, ok, reason) in [
+            ("eps_r", "1", eps_r, eps_r.value() > 0.0, "out of range"),
+            (
+                "f0",
+                "Hz",
+                f0,
+                f0.value() > 0.0 && f0.value() <= Self::MAX_FREQUENCY,
+                "must be in (0, 1 GHz]",
+            ),
+            ("n", "1", n, n.value() >= 0.0, "out of range"),
         ] {
             require(
                 p.unit() == unit,
                 name,
                 "unit label differs from the expected",
             )?;
-            require(ok, name, "out of range")?;
+            require(ok, name, reason)?;
         }
         Ok(Self { eps_r, f0, n })
     }
@@ -118,6 +124,13 @@ impl FrequencyTerm {
                 None,
             ),
         }
+    }
+
+    /// `ε_r(f0)`, `f0` and `n` with their units and sources, in that order,
+    /// named as [`FrequencyTerm::new`] names them.
+    #[must_use]
+    pub const fn parameters(&self) -> [(&'static str, Parameter); 3] {
+        [("eps_r", self.eps_r), ("f0", self.f0), ("n", self.n)]
     }
 
     /// `f0`, Hz.
