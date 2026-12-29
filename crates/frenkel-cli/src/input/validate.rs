@@ -10,6 +10,7 @@
 //! nothing else here is a path of the crate.
 
 use frenkel::kinetics::sqrt_e::IonFlux;
+use frenkel::stats::model_selection::FitError;
 use frenkel::stats::projection_profile::FRACTION_SUM_TOL;
 use serde::Deserialize;
 
@@ -18,10 +19,10 @@ use crate::error::CliError;
 use super::{
     CircuitSection, CircuitSpotLaw, DoseSource, FrequencyTermSection, GapGeometryKind, GapSection,
     GradingInput, GradingKeys, Input, IntegratorSection, IntegratorTable, LawName, LowTailMethod,
-    LowTailSection, MechanismInput, MixtureScalingSection, MixtureSection, ModelSelectionSection,
-    Number, PopulationSection, ProfileLevel, ProjectionSection, Quantity, RateLawSection,
-    RatingSection, SegmentInput, StackGeometry, StackMcLayerInput, StackMcSection, StackSection,
-    StressMode, StressSection, UncertaintySection, ValueUncertainty, SUPPORTED_VERSIONS,
+    LowTailSection, MechanismInput, MixtureScalingSection, MixtureSection, Number,
+    PopulationSection, ProfileLevel, ProjectionSection, Quantity, RateLawSection, RatingSection,
+    SegmentInput, StackGeometry, StackMcLayerInput, StackMcSection, StackSection, StressMode,
+    StressSection, UncertaintySection, ValueUncertainty, SUPPORTED_VERSIONS,
 };
 
 fn names<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> String {
@@ -554,7 +555,13 @@ impl Input {
             Self::validate_projection(p)?;
         }
         if let Some(m) = &self.model_selection {
-            Self::validate_model_selection(m)?;
+            Self::validate_stress_observations(
+                "model_selection",
+                &m.times,
+                &m.censored,
+                &m.voltage,
+            )?;
+            m.selected_laws()?;
         }
         if let Some(r) = &self.rating {
             if self.uncertainty.is_some() {
@@ -693,70 +700,51 @@ impl Input {
         Ok(())
     }
 
-    fn validate_model_selection(m: &ModelSelectionSection) -> Result<(), CliError> {
-        let n = m.times.len();
-        if n == 0 || m.censored.len() != n || m.voltage.len() != n {
+    fn validate_stress_observations(
+        section: &str,
+        times: &[f64],
+        censored: &[bool],
+        voltage: &[f64],
+    ) -> Result<(), CliError> {
+        let n = times.len();
+        if n == 0 || censored.len() != n || voltage.len() != n {
             return Err(CliError::Invalid(format!(
-                "model_selection.times ({n}), model_selection.censored ({}) and \
-                 model_selection.voltage ({}) must be nonempty and have equal lengths",
-                m.censored.len(),
-                m.voltage.len()
-            )));
-        }
-        for (key, values) in [("times", &m.times), ("voltage", &m.voltage)] {
-            if let Some(i) = values.iter().position(|v| !v.is_finite() || *v <= 0.0) {
-                return Err(CliError::Invalid(format!(
-                    "model_selection.{key}[{i}] must be positive and finite"
-                )));
-            }
-        }
-        // With one voltage every law has the same likelihood: nothing to select.
-        if m.voltage
-            .iter()
-            .all(|v| v.to_bits() == m.voltage[0].to_bits())
-        {
-            return Err(CliError::Invalid(
-                "model_selection.voltage needs at least two distinct stress voltages".into(),
-            ));
-        }
-        m.selected_laws().map(|_| ())
-    }
-
-    fn validate_projection(p: &ProjectionSection) -> Result<(), CliError> {
-        let n = p.times.len();
-        if n == 0 || p.voltage.len() != n || p.censored.len() != n {
-            return Err(CliError::Invalid(format!(
-                "projection.times ({n}), projection.censored ({}) and projection.voltage ({}) \
+                "{section}.times ({n}), {section}.censored ({}) and {section}.voltage ({}) \
                  must be nonempty and have equal lengths",
-                p.censored.len(),
-                p.voltage.len()
+                censored.len(),
+                voltage.len()
             )));
         }
-        for (key, values) in [("times", &p.times), ("voltage", &p.voltage)] {
+        for (key, values) in [("times", times), ("voltage", voltage)] {
             if let Some(i) = values.iter().position(|v| !v.is_finite() || *v <= 0.0) {
                 return Err(CliError::Invalid(format!(
-                    "projection.{key}[{i}] must be positive and finite"
+                    "{section}.{key}[{i}] must be positive and finite"
                 )));
             }
         }
         // Positive finite voltages have unique bit patterns. Check for failures
         // at the original stress levels before any law transforms the voltage.
         let mut levels = std::collections::BTreeMap::new();
-        for (&v, &censored) in p.voltage.iter().zip(&p.censored) {
-            *levels.entry(v.to_bits()).or_insert(false) |= !censored;
+        for (&v, &is_censored) in voltage.iter().zip(censored) {
+            *levels.entry(v.to_bits()).or_insert(false) |= !is_censored;
         }
         if levels.len() < 2 {
-            return Err(CliError::Invalid(
-                "projection.voltage needs at least two distinct stress voltages".into(),
-            ));
+            return Err(CliError::Invalid(format!(
+                "{section}.voltage needs at least two distinct stress voltages"
+            )));
         }
         if let Some((v, _)) = levels.into_iter().find(|(_, failed)| !failed) {
             return Err(CliError::Invalid(format!(
-                "projection.censored must include a failure at each projection.voltage level \
-                 (all observations at {} V are censored)",
+                "{section}.censored: {} ({section}.voltage = {} V)",
+                FitError::LevelAllCensored,
                 f64::from_bits(v)
             )));
         }
+        Ok(())
+    }
+
+    fn validate_projection(p: &ProjectionSection) -> Result<(), CliError> {
+        Self::validate_stress_observations("projection", &p.times, &p.censored, &p.voltage)?;
         match (p.use_voltage, &p.levels) {
             (Some(_), None) => {
                 if p.period.is_some() {

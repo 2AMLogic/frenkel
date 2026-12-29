@@ -3,6 +3,8 @@
 //! ties, and unusable input is refused by name.
 
 use std::fs;
+use std::path::Path;
+use std::process::Command;
 
 use frenkel::comparison::Law;
 use frenkel::stats::model_selection::{covariate, fit, FitError, StressFit, TIE_TOL};
@@ -128,6 +130,38 @@ fn example_compares_all_four_laws_by_default() {
 }
 
 #[test]
+fn a_stack_run_removes_the_previous_runs_comparison_csv() {
+    let dir = std::env::temp_dir().join(format!(
+        "frenkel-model-selection-rerun-{}",
+        std::process::id()
+    ));
+    let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+    let run = |example: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_frenkel-cli"))
+            .current_dir(&examples)
+            .args(["run", example, "-o"])
+            .arg(&dir)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    let csv = dir.join("model_selection.csv");
+    run("model_selection.toml");
+    assert!(csv.is_file());
+    run("stack.toml");
+    let summary: Value =
+        serde_json::from_slice(&fs::read(dir.join("summary.json")).unwrap()).unwrap();
+    assert!(summary["stack"].is_object());
+    assert!(summary.get("model_selection").is_none());
+    assert!(!csv.try_exists().unwrap());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_subset_keeps_its_order_and_deltas_are_within_it() {
     check(
         &good("laws = [\"one_over_e\", \"thermochemical_e\"]"),
@@ -230,6 +264,20 @@ fn a_failed_fit_fails_the_run_with_the_library_message() {
     // One exact time per level on a straight line: no finite maximum.
     let e = error(&input(&[10.0, 1.0], &[false, false], &[2.0, 3.0], ""));
     assert!(e.contains(&FitError::Degenerate.to_string()), "{e}");
+}
+
+#[test]
+fn a_censored_voltage_is_detected_even_when_covariates_round_together() {
+    let v = 3.569_f64;
+    let text = input(
+        &[1.0, 2.0, 1.0, 2.0],
+        &[false, false, true, true],
+        &[v, v, v.next_up(), v.next_up()],
+        "",
+    );
+    let e = error(&text);
+    assert!(e.contains(&FitError::LevelAllCensored.to_string()), "{e}");
+    assert!(e.contains(&v.next_up().to_string()), "{e}");
 }
 
 #[test]

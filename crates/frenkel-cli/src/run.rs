@@ -1289,10 +1289,11 @@ pub fn run_text_in(
 /// Writes the summary, samples, optional grown cells and the
 /// `[model_selection]` comparison table into `dir`. A run
 /// with no per-sample rows (`[stack]` alone) writes no `samples.csv`.
+/// A run without `[model_selection]` removes any previous comparison table.
 ///
 /// # Errors
 ///
-/// [`CliError::Io`] if a file or directory cannot be written.
+/// [`CliError::Io`] if writing the report or removing the previous table fails.
 pub fn write_report(report: &Report, dir: &Path) -> Result<(), CliError> {
     let io = |what: &Path, e: std::io::Error| CliError::Io(format!("{}: {e}", what.display()));
     std::fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
@@ -1306,11 +1307,14 @@ pub fn write_report(report: &Report, dir: &Path) -> Result<(), CliError> {
         let grown = dir.join("grown.csv");
         std::fs::write(&grown, table.to_csv()).map_err(|e| io(&grown, e))?;
     }
+    let path = dir.join("model_selection.csv");
     if let Some(table) = &report.model_selection_table {
-        let path = dir.join("model_selection.csv");
-        std::fs::write(&path, table.to_csv()).map_err(|e| io(&path, e))?;
+        return std::fs::write(&path, table.to_csv()).map_err(|e| io(&path, e));
     }
-    Ok(())
+    match std::fs::remove_file(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result.map_err(|e| io(&path, e)),
+    }
 }
 
 #[cfg(test)]
