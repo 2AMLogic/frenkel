@@ -761,6 +761,58 @@ pub struct Summary {
     /// One entry per section that loaded its layers from a structure file.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub structure_files: Vec<StructureFileSummary>,
+    /// Present when `[network]` ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network: Option<NetworkSummary>,
+}
+
+/// Summary of a `[network]` run (`frenkel::network`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NetworkSummary {
+    /// `ladder` or `capacity`.
+    pub mode: String,
+    /// The capacity search, for `capacity`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capacity: Option<NetworkCapacity>,
+    /// The solved ladder: the input one, or that of `capacity.max_spots`.
+    /// Its keys are in the block itself. Absent when the target is missed
+    /// without spots.
+    #[serde(flatten)]
+    pub solve: Option<NetworkSolve>,
+}
+
+/// The outcome of `[network.capacity]`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NetworkCapacity {
+    /// `maximum` or `target_missed_without_spots`.
+    pub outcome: String,
+    /// The largest number of spots that meets the target (it may be 0).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_spots: Option<u64>,
+    /// `near` or `far`.
+    pub position: String,
+    /// The delivered fraction asked for.
+    pub target_fraction: f64,
+    /// The bound of the search.
+    pub n_limit: u64,
+}
+
+/// A solved ladder, fixed at the sample's pre-breakdown state.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NetworkSolve {
+    /// Zero-based node of the sample.
+    pub sample: u64,
+    /// Node voltages (V), node 0 first.
+    pub node_voltages: Vec<f64>,
+    /// Voltage at the sample (V), computed.
+    pub delivered_voltage: f64,
+    /// `delivered_voltage` over the source voltage.
+    pub delivered_fraction: f64,
+    /// Current into each node's shunt (A), node 0 first, without the
+    /// parallel leakage.
+    pub shunt_currents: Vec<f64>,
+    /// Current of the sample's parallel leakage (A), counted once, here.
+    pub parallel_current: f64,
 }
 
 /// The structure file a section took its layers from.

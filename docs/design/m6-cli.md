@@ -891,6 +891,77 @@ model's own and is tested; the magnitude waits on a read source
 Out of scope: resistance quantiles over many runs, I-V of the broken spot,
 shunt networks (#346), continued stress (#345).
 
+### `[network]` (M4/M6, #883)
+
+`frenkel::network`: a sample on a supply line that also carries other
+conducting elements. A source feeds node 0 through `source_resistance`,
+adjacent nodes are joined by `segment_resistance`, and each node has one
+shunt. The CLI computes no circuit of its own. There are two modes, chosen
+by the keys given: an explicit ladder (`sample` and `shunts`) or a capacity
+query (`[network.capacity]`).
+
+| Key | Type / unit | Meaning |
+|---|---|---|
+| `[network].source_voltage` | number, V, > 0 | Source voltage. |
+| `[network].source_resistance` | number, ohm, >= 0 | Resistance between the source and node 0. |
+| `[network].segment_resistance` | number, ohm, >= 0 | Line resistance between adjacent nodes. `0`: every node is one node. |
+| `[network].parallel_conductance` | number, S, >= 0, default 0 | Linear leakage across the sample, in addition to the sample's shunt. |
+| `[network].sample` | integer | Zero-based node of the sample. |
+| `[[network.shunts]]` | one table per node, at least one | Node 0, the source end, first. |
+| `[network.capacity].position` | `near` or `far`, required | The sample at node 0, or after all the spots. |
+| `[network.capacity].target_fraction` | number in (0, 1) | Delivered fraction the sample must still get. |
+| `[network.capacity].n_limit` | integer, 1 to 100 000, default 10 000 | Bound of the search. |
+| `[network.capacity].sample`, `.spot` | shunt tables | The sample's own shunt, and each of the identical spots. |
+
+A shunt table has `law` and that law's keys, and no other:
+
+| `law` | Keys | Current |
+|---|---|---|
+| `linear` | `conductance` (S, >= 0) | `g v`. `0` is an unloaded node. |
+| `ohmic` | `resistance` (ohm, > 0) | The ohmic spot, `frenkel::conduction::qpc::ohmic_current`. |
+| `qpc` | `qpc_modes` (1, >= 0), `qpc_phi` (J), `qpc_alpha` (1/J, > 0) | `frenkel::conduction::qpc::QuantumPointContact`, as in `[circuit]`. |
+
+**Voltage ownership.** An explicit ladder runs alone, or drives
+`[integrator]`. A coupled input gives `[lattice]`, `[rate_law]`,
+`[stress]` with `mode = "constant_voltage"` and `temperature`, and
+`[integrator]` (with its optional `[population]`, `[initial_defects]` or
+`[radiation]`). The network owns the voltage: `stress.voltage` is refused,
+and the delivered voltage sets the drive and the field across the lattice.
+The ladder is solved once, with the sample at its **pre-breakdown** shunt,
+and stays fixed for the whole stress: the growing leakage of the sample
+during stress is not fed back. No other section may be combined with
+`[network]`, `[circuit]` included, and a capacity query is standalone.
+See `examples/network.toml`.
+
+**Capacity** is `UniformLine::largest_n`: the largest number of identical
+spots for which the delivered fraction is at least the target, found by
+doubling then bisection up to `n_limit`. The line has one node per spot plus
+the sample, so the bound also bounds the memory and time of a run. The
+default 10 000 and the maximum 100 000 are numerical choices, not physics.
+`summary.network.capacity.outcome` is `maximum`, with `max_spots` (which
+may be 0: the sample alone meets the target and one spot does not), or
+`target_missed_without_spots`, with no `max_spots` and no solve. A target
+still met at `n_limit` is an error, not a capped answer, and no report is
+written. This happens for any bound with a `near` sample on a resistive line
+whose fraction levels off above the target.
+
+**Output.** `summary.network` has `mode` (`ladder` or `capacity`), for
+capacity the `capacity` block (`outcome`, `max_spots`, `position`,
+`target_fraction`, `n_limit`), and the solved ladder (for capacity, the one
+with `max_spots` spots): `sample`, `node_voltages` (V), `delivered_voltage`
+(V), `delivered_fraction` (`delivered_voltage / source_voltage`),
+`shunt_currents` (A, node order) and `parallel_current` (A). The parallel
+leakage is counted once, in `parallel_current`; it is **not** part of the
+sample's entry in `shunt_currents`. A network-only run writes `summary.json`
+and no `samples.csv`.
+
+`summary.parameters` lists the numeric inputs under their key paths
+(`network.source_voltage`, `network.shunts[1].qpc_phi`,
+`network.capacity.spot.conductance`, ...) with units and source `assumed`,
+and keeps a stated `uncertainty`. The uncertainty is recorded only, not
+propagated. A solved ladder adds `network.delivered_voltage` with source
+`formula` and a `reference` that says it is computed.
+
 ### `[growth]` (M7, #828)
 
 The optional `[growth]` section runs a dielectric breakdown model (DBM)

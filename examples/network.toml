@@ -1,0 +1,41 @@
+# A sample on a supply line shared with two other conducting elements
+# (M4, docs/design/m6-cli.md, "[network]"). The line lowers the voltage at
+# the sample, and the integrator runs at that delivered voltage. Every number
+# here is assumed and illustrative (docs/data-provenance.md).
+schema_version = 1
+
+[lattice]
+area = 6.4e-17        # m^2
+thickness = 3.0e-9    # m
+
+[network]
+source_voltage = 5.0          # V
+source_resistance = 100.0     # ohm
+segment_resistance = 20.0     # ohm
+parallel_conductance = 1.0e-6 # S, across the sample
+sample = 2                    # zero-based node
+
+[[network.shunts]]            # node 0: a broken spot, ohmic branch
+law = "ohmic"
+resistance = 5.0e3            # ohm
+
+[[network.shunts]]            # node 1: a broken spot, point contact
+law = "qpc"
+qpc_modes = 1.0
+qpc_phi = 1.6e-20             # J
+qpc_alpha = 1.25e20           # 1/J
+
+[[network.shunts]]            # node 2: the sample, its own leakage
+law = "linear"
+conductance = 0.0             # S
+
+[rate_law]
+law = "power_law"             # voltage-dependent: the delivered voltage sets t_BD
+
+[stress]
+mode = "constant_voltage"     # no stress.voltage: the network delivers it
+temperature = 398.15          # K
+
+[integrator]
+seed = 1
+samples = 16

@@ -382,6 +382,11 @@ impl Input {
     }
 
     pub(crate) fn validate(&self) -> Result<(), CliError> {
+        // Report incompatible [network] combinations before validating the
+        // individual sections.
+        if let Some(n) = &self.network {
+            self.validate_network(n)?;
+        }
         self.validate_layer_sources()?;
         if let Some(g) = &self.gap {
             self.validate_gap(g)?;
@@ -425,10 +430,12 @@ impl Input {
             && self.circuit.is_none()
             && self.low_tail.is_none()
             && self.rating.is_none()
+            && self.network.is_none()
         {
             return Err(CliError::Invalid(
                 "nothing to run: give [percolation], [integrator], [stack_mc], [weibull], \
-                 [circuit], [stack], [growth], [gap], [low_tail], [projection] and/or [rating]"
+                 [circuit], [stack], [growth], [gap], [low_tail], [projection], [rating] and/or \
+                 [network]"
                     .into(),
             ));
         }
@@ -1048,6 +1055,11 @@ impl Input {
             ];
             let mut present: Vec<(&str, bool)> =
                 scalars.iter().map(|(k, n)| (*k, n.is_some())).collect();
+            // With `[network]` the voltage is the delivered one.
+            if self.network.is_some() {
+                present.retain(|(k, _)| *k != "voltage");
+                present.push(("voltage", true));
+            }
             present.push(("segments", s.segments.is_some()));
             present.push(("cap", s.cap.is_some()));
             present.push(("termination", s.termination.is_some()));
