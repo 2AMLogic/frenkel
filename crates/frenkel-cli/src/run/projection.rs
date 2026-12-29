@@ -7,7 +7,7 @@ use frenkel::stats::projection::{
     self, LawProjection, MaxVoltage, NoLimit, Observations, Statement, Target, UseCondition,
 };
 use frenkel::stats::projection_profile::{
-    project_profile, Level, ProfileLawProjection, UseProfile,
+    max_profile_voltage, project_profile, Level, ProfileLawProjection, UseProfile,
 };
 use frenkel::stats::projection_uncertainty::{self as unc, Declared};
 use frenkel::stats::uncertainty::{Alternative, InputStatus, INDEPENDENCE};
@@ -25,6 +25,14 @@ fn law_id(law: Law) -> &'static str {
         Law::HydrogenRelease => LawName::HydrogenRelease,
     }
     .name()
+}
+
+fn no_limit_id(reason: NoLimit) -> &'static str {
+    match reason {
+        NoLimit::BracketTop => "bracket_top",
+        NoLimit::BracketBottom => "bracket_bottom",
+        NoLimit::NotDecreasing => "not_decreasing",
+    }
 }
 
 // A finite input can still overflow an extrapolation or interval. Check
@@ -166,11 +174,7 @@ fn law_summary(l: LawProjection) -> Result<out::LawSummary, CliError> {
         life_over_longest: finite("life_over_longest", l.life_over_longest)?,
         max_voltage: match l.max_voltage {
             MaxVoltage::Limit(v) => out::MaxVoltage::Limit(finite("max_voltage.limit", v)?),
-            MaxVoltage::NoLimit(reason) => out::MaxVoltage::NoLimit(match reason {
-                NoLimit::BracketTop => "bracket_top",
-                NoLimit::BracketBottom => "bracket_bottom",
-                NoLimit::NotDecreasing => "not_decreasing",
-            }),
+            MaxVoltage::NoLimit(reason) => out::MaxVoltage::NoLimit(no_limit_id(reason)),
         },
         uncertainty: None,
     })
@@ -266,6 +270,22 @@ fn scalar(
     })
 }
 
+// `peak_active` is the highest supplied voltage that adds damage, in volts.
+fn profile_max_voltage(
+    max_voltage: MaxVoltage,
+    peak_active: f64,
+) -> Result<out::ProfileMaxVoltage, CliError> {
+    Ok(match max_voltage {
+        MaxVoltage::Limit(v) => out::ProfileMaxVoltage::Limit {
+            limit: finite("max_voltage.limit", v)?,
+            scale: finite("max_voltage.scale", v / peak_active)?,
+        },
+        MaxVoltage::NoLimit(reason) => out::ProfileMaxVoltage::NoLimit {
+            no_limit: no_limit_id(reason),
+        },
+    })
+}
+
 fn profile_law_summary(l: ProfileLawProjection) -> Result<out::ProfileLawSummary, CliError> {
     Ok(out::ProfileLawSummary {
         law: law_id(l.law),
@@ -281,6 +301,7 @@ fn profile_law_summary(l: ProfileLawProjection) -> Result<out::ProfileLawSummary
             .period_average_bound
             .map(|b| finite("period_average_bound", b))
             .transpose()?,
+        max_voltage: None,
     })
 }
 
@@ -296,17 +317,35 @@ fn profile(
             fraction: l.fraction,
         })
         .collect();
-    let result = project_profile(
-        data,
-        &UseProfile {
-            levels: &library,
-            period: p.period,
-            temperature_factor: p.temperature_factor,
-            area_ratio: p.area_ratio,
-        },
-        p.target_fraction,
-    )
-    .map_err(|e| CliError::Run(format!("[projection]: {e}")))?;
+    let use_profile = UseProfile {
+        levels: &library,
+        period: p.period,
+        temperature_factor: p.temperature_factor,
+        area_ratio: p.area_ratio,
+    };
+    let refused = |e| CliError::Run(format!("[projection]: {e}"));
+    let result = project_profile(data, &use_profile, p.target_fraction).map_err(refused)?;
+    let mut laws = result
+        .laws
+        .into_iter()
+        .map(profile_law_summary)
+        .collect::<Result<Vec<_>, _>>()?;
+    if let Some(life) = p.target_life {
+        let target = Target {
+            fraction: p.target_fraction,
+            life,
+        };
+        let solved = max_profile_voltage(data, &use_profile, &target).map_err(refused)?;
+        let peak_active = library
+            .iter()
+            .filter(|l| l.voltage > 0.0 && l.fraction > 0.0)
+            .map(|l| l.voltage)
+            .fold(0.0, f64::max);
+        // Both library calls return the laws in `Law::ALL` order.
+        for (row, s) in laws.iter_mut().zip(solved) {
+            row.max_voltage = Some(profile_max_voltage(s.max_voltage, peak_active)?);
+        }
+    }
     let e = result.extrapolation;
     Ok(out::ProfileSummary {
         levels: levels
@@ -321,11 +360,8 @@ fn profile(
         // `[projection.uncertainty]` is refused with `levels`: τ is exact.
         temperature_factor: temperature_factor(p.temperature_factor, true),
         target_fraction: p.target_fraction,
-        laws: result
-            .laws
-            .into_iter()
-            .map(profile_law_summary)
-            .collect::<Result<_, _>>()?,
+        target_life: p.target_life,
+        laws,
         statement: statement_summary(result.statement)?,
         extrapolation: out::ProfileExtrapolation {
             highest_over_highest: finite("highest_over_highest", e.highest_over_highest)?,
@@ -354,5 +390,21 @@ pub(super) fn run(p: &ProjectionSection) -> Result<out::ProjectionReport, CliErr
         _ => Err(CliError::Invalid(
             "[projection] needs exactly one of projection.use_voltage and projection.levels".into(),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Unreachable from an input file: a profile far enough below the data to
+    // overflow the scale overflows the forward life first.
+    #[test]
+    fn an_overflowing_voltage_scale_names_the_field() {
+        let e = profile_max_voltage(MaxVoltage::Limit(3.0), 1e-320).unwrap_err();
+        assert!(
+            e.to_string().contains("non-finite max_voltage.scale"),
+            "{e}"
+        );
     }
 }

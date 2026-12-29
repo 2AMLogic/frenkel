@@ -173,6 +173,10 @@ pub struct ProfileSummary {
     pub area_ratio: f64,
     pub temperature_factor: TemperatureFactor,
     pub target_fraction: f64,
+    /// The life the voltage-scale solve meets, in the unit of `times`; absent
+    /// when `projection.target_life` is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_life: Option<f64>,
     pub laws: Vec<ProfileLawSummary>,
     pub statement: Statement,
     pub extrapolation: ProfileExtrapolation,
@@ -201,6 +205,25 @@ pub struct ProfileLawSummary {
     /// Relative to `life`; absent without a period.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub period_average_bound: Option<f64>,
+    /// Present with `projection.target_life`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_voltage: Option<ProfileMaxVoltage>,
+}
+
+/// The largest common scale of the level voltages meeting the target life, at
+/// fixed duty fractions, or the reason there is no limit.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum ProfileMaxVoltage {
+    Limit {
+        /// Peak active voltage of the scaled profile, V.
+        limit: f64,
+        /// `limit` over the highest supplied active voltage.
+        scale: f64,
+    },
+    NoLimit {
+        no_limit: &'static str,
+    },
 }
 
 /// Distance from the data, over the levels that add damage.

@@ -112,6 +112,7 @@ It writes:
   columns are `sample,defects,N_BD`. An input whose sections produce no
   per-sample rows writes no `samples.csv` at all; of the examples below,
   `circuit.toml`, `low_tail_splitting.toml`, `projection.toml`,
+  `projection_profile.toml`,
   `rating.toml`, `stack.toml`
   and `stack_coaxial.toml` write only `summary.json`.
 - **`grown.csv`** is optional. In `examples/growth.toml`, `save_paths = 3`
@@ -327,6 +328,7 @@ The `summary.json` sections column names the top-level blocks in each report.
 | [`examples/low_tail_splitting.toml`](../examples/low_tail_splitting.toml) | M11 | The same low-tail probability by multilevel splitting instead of the analytic route, on a case whose exact value is known: 64 / C(256, 4) = 3.66e-7. | `low_tail` |
 | [`examples/low_tail_uncertainty.toml`](../examples/low_tail_uncertainty.toml) | M11 | The low-tail probability of `low_tail.toml` with the uncertainty of the extension slope stated: sampling, parameter and combined intervals, the dominant input, and the sensitivity rows. | `weibull`, `low_tail` |
 | [`examples/projection.toml`](../examples/projection.toml) | M11 | Projected life at a use voltage from right-censored data at three stress voltages, with four fits, their spread and maximum use voltages. | `projection` |
+| [`examples/projection_profile.toml`](../examples/projection_profile.toml) | M11 | The same data under a duty-cycled voltage profile: projected life and how far the profile's voltages can be scaled together to meet a target life. | `projection` |
 | [`examples/sweep.toml`](../examples/sweep.toml) | M6 | Not a `run` input: the `sweep` file used above, sweeping `stress.voltage` over three values of `examples/integrator.toml`. | — (writes `results.csv`) |
 
 To compare projected lives at 10% cumulative failure, run
@@ -352,13 +354,31 @@ period = 0.01   # optional, in the unit of `times` (hours here)
 ```
 
 Voltages are in V, fractions sum to 1, and 0 V is an off state.
-`target_life` is not needed. In Python the same keys go in the dictionary
+`target_life` is optional. In Python the same keys go in the dictionary
 given to `frenkel.run`. `projection.laws[*].life` is then the life under the
 profile, assuming additive damage with no recovery. With a `period`,
 `period_average_bound` is the most that the position within a partial cycle
 can move that life, as a fraction of it. For the keys, output fields and
 refusals (including non-finite results) see the
 [projection section of the M6 note](design/m6-cli.md#projection-m11-830).
+
+To ask how far a profile's voltages can be scaled together to meet a target
+life, give `target_life` with `levels`, as
+[`examples/projection_profile.toml`](../examples/projection_profile.toml) does:
+
+```sh
+cargo run --release -p frenkel-cli -- run examples/projection_profile.toml -o /tmp/profile
+```
+
+Each entry of `projection.laws` then has `max_voltage`: `limit` is the peak
+active voltage in volts and `scale` the dimensionless factor on every
+supplied voltage, at unchanged duty fractions. Where there is no limit it has
+`no_limit` instead (`bracket_top`, `bracket_bottom` or `not_decreasing`).
+Every law is reported; `candidate` marks those the data do not reject. The
+solve uses the period-average point estimate under additive damage with no
+recovery. It applies neither the fit interval nor the period bound:
+`period_average_bound` still belongs to the forward `life` at the supplied
+levels.
 
 Every `run` input in this table is also exercised by the test suite
 (including `crates/frenkel-cli/tests/examples.rs`, `growth.rs`,

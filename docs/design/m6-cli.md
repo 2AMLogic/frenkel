@@ -112,7 +112,8 @@ sets only the rayon pool size and cannot change results.
 This section can run alone with `schema_version = 1`. The use condition is
 exactly one of `use_voltage` (one constant voltage) and `levels` (a
 duty-cycled profile, #870). The keys of the table
-below are required, except that `target_life` is optional with `levels`.
+below are required, except that `target_life` is optional with `levels`,
+where it asks for the maximum voltage scale of the profile.
 `period` is optional with `levels`, and
 [`[projection.uncertainty]`](#projectionuncertainty-871) is optional with
 `use_voltage`.
@@ -133,7 +134,7 @@ section. See [the synthetic example](../../examples/projection.toml).
 | `area_ratio` | positive number | Use area divided by test area. |
 | `temperature_factor` | positive number | Caller-supplied Weibull scale ratio η(use temperature) / η(stress temperature), shared by all four laws. |
 | `target_fraction` | number in (0, 1) | Cumulative failure fraction at the use area. |
-| `target_life` | positive number, same unit as `times` | Life to meet when finding the maximum use voltage. The CLI uses and reports this target only with `use_voltage`. With `levels` it is optional and must be positive and finite if supplied. |
+| `target_life` | positive number, same unit as `times` | Life to meet when finding the maximum use voltage (`use_voltage`) or the maximum voltage scale of the profile (`levels`, optional there; #890). |
 
 A profile replaces `use_voltage = 3.0` with, for example,
 
@@ -1288,7 +1289,22 @@ statement are those above. The block differs from the scalar one as follows.
 - `levels` echoes the supplied `{voltage, fraction}` pairs (V, dimensionless)
   in input order, including inactive ones. `period` echoes the supplied
   period in the unit of `times` and is absent if none was given. There is no
-  `use_voltage`, `target_life` or `max_voltage`.
+  `use_voltage`. Without `target_life` there is also no `target_life` or
+  `max_voltage`.
+- With `target_life` (#890) the block echoes it, in the unit of `times`, and
+  every law, candidate or not, adds `max_voltage` from
+  `stats::projection_profile::max_profile_voltage`. All level voltages are
+  multiplied by one factor at fixed duty fractions. A solved law gives
+  `limit`, the peak active voltage in V of the largest scaled profile whose
+  life meets the target at `target_fraction`, `area_ratio` and
+  `temperature_factor`, and `scale`, that voltage over the highest supplied
+  **active** voltage (dimensionless, positive). Otherwise it gives
+  `no_limit`: `bracket_top`, `bracket_bottom` or `not_decreasing`, as for the
+  scalar solve, with the bracket in peak volts. The solve uses the
+  period-average point estimate under additive damage with no recovery. It
+  uses neither the fit interval nor `period`: `period_average_bound` still
+  applies to the forward `life` at the supplied levels, not at the limit.
+  The forward results do not change with a target.
 - Each law adds `effective_scale`, η_eff in the unit of `times`, before the
   temperature, area and fraction factors.
 - With a `period`, each law also has `period_average_bound`: a bound on the

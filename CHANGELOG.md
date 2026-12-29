@@ -12,6 +12,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- With `levels` and `target_life`, the `[projection]` section of
+  `frenkel-cli run` and `frenkel.run` reports for each law the largest common
+  scale of the profile's voltages meeting the target (#890, M11): the peak
+  active voltage and the multiplier, or a typed no-limit reason. A profile's
+  `target_life` was previously accepted and ignored. `ProfileSummary` gains
+  the public field `target_life` and `ProfileLawSummary` the field
+  `max_voltage`.
 - A `[network]` section of `frenkel-cli run` and `frenkel.run` (#883, M4/M6,
   [`docs/design/m6-cli.md`](docs/design/m6-cli.md)): the shunt-loaded supply
   line of `frenkel::network`, solved alone or driving a constant-voltage

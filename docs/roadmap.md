@@ -1031,8 +1031,9 @@ one factor at fixed duty fractions and returns, for each of the four laws, the
 highest peak voltage (V) whose period-average life at `F` meets a target, or a
 typed reason why there is none, over the bracket of the one-voltage solve. It
 agrees with that solve within `2e-12 V` for one level and for an on/off wave
-([`reports/m11-projection.md`](reports/m11-projection.md), section 7). CLI and
-Python exposure of this solve are not built.
+([`reports/m11-projection.md`](reports/m11-projection.md), section 7). The CLI
+and Python report it when `[projection]` has both `levels` and `target_life`
+(issue #890).
 
 **Status (issue #403): parameter-uncertainty primitive in.** `stats::uncertainty` propagates
 declared input uncertainties to a derived output (first order, log space, independent inputs) and
