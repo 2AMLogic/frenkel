@@ -153,7 +153,7 @@ fn run(args: &[String]) -> Result<(), CliError> {
             let report = run_text_in(&text, base_dir, a.threads)?;
             write_report(&report, &a.out)?;
             if let Some(Statement::Disagree { .. }) =
-                report.summary.projection.as_ref().map(|p| &p.statement)
+                report.summary.projection.as_ref().map(|p| p.statement())
             {
                 eprintln!(
                     "warning: [projection] candidate laws disagree. See individual lives in summary.json."
