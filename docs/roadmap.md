@@ -308,6 +308,9 @@ extrapolation.
 laws reproduce their papers' behaviour, and the comparison is in
 [`reports/m2-model-comparison.md`](reports/m2-model-comparison.md) with
 use-condition ratios in [`reports/m2-rating.md`](reports/m2-rating.md).
+The voltage rating and its declared parameter uncertainty run from
+`frenkel-cli` and the Python bindings as `[rating]` (#877), at the anchor's
+2.67 nm and 413.15 K only.
 Open: the 1/E law has a sourced field coefficient for hole generation
 and `Q_BD` (H = 78 MV/cm over 7.4 to 14.2 MV/cm, Chen, Holland and Hu 1986,
 [read]), but no `t_BD` constant `G`: the 1985 paper is [read] (#702) and
@@ -1017,13 +1020,23 @@ section 5). The limits are stated there (section 6): the absolute time error
 from a partial cycle is at most `P Σ_i f_i (η_eff / η(V_i) − 1)₊`,
 reported per law when the profile carries its period; recovery between pulses
 makes the damage history-dependent and is neither modelled nor detected; the
-frequency term of #235, a maximum use voltage for a profile and a coverage
-study of the interval under a profile are not built.
+frequency term of #235 and a coverage study of the interval under a profile are
+not built.
+
+**Status (issue #872): maximum voltage scale of a profile in.**
+`stats::projection_profile::max_profile_voltage` scales every level voltage by
+one factor at fixed duty fractions and returns, for each of the four laws, the
+highest peak voltage (V) whose period-average life at `F` meets a target, or a
+typed reason why there is none, over the bracket of the one-voltage solve. It
+agrees with that solve within `2e-12 V` for one level and for an on/off wave
+([`reports/m11-projection.md`](reports/m11-projection.md), section 7). CLI and
+Python exposure of this solve are not built.
 
 **Status (issue #403): parameter-uncertainty primitive in.** `stats::uncertainty` propagates
 declared input uncertainties to a derived output (first order, log space, independent inputs) and
 reports parameter apart from sampling variance ([`design/m11-parameter-uncertainty.md`](design/m11-parameter-uncertainty.md)).
-Wiring into low-tail, projection and rating is open.
+Low-tail (#406) and rating (#877, `[rating.uncertainty]`) are wired into the
+command line; wiring into projection is open.
 
 A two-mode (intrinsic plus extrinsic) Weibull mixture fit with profile bounds and
 per-mode area scaling is in (#367, `stats::mixture`, `docs/weibull-statistics.md`

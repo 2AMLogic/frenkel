@@ -15,11 +15,11 @@ use serde::Deserialize;
 use crate::error::CliError;
 
 use super::{
-    CircuitSection, DoseSource, GapGeometryKind, GapSection, GradingInput, GradingKeys, Input,
-    IntegratorSection, IntegratorTable, LawName, LowTailMethod, LowTailSection, MechanismInput,
-    Number, PopulationSection, ProjectionSection, Quantity, RateLawSection, SegmentInput,
-    StackGeometry, StackMcSection, StackSection, StressMode, StressSection, UncertaintySection,
-    SUPPORTED_VERSIONS,
+    CircuitSection, DoseSource, FrequencyTermSection, GapGeometryKind, GapSection, GradingInput,
+    GradingKeys, Input, IntegratorSection, IntegratorTable, LawName, LowTailMethod, LowTailSection,
+    MechanismInput, Number, PopulationSection, ProjectionSection, Quantity, RateLawSection,
+    RatingSection, SegmentInput, SlopeUncertainty, StackGeometry, StackMcSection, StackSection,
+    StressMode, StressSection, UncertaintySection, SUPPORTED_VERSIONS,
 };
 
 fn names<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> String {
@@ -383,10 +383,11 @@ impl Input {
             && self.growth.is_none()
             && self.circuit.is_none()
             && self.low_tail.is_none()
+            && self.rating.is_none()
         {
             return Err(CliError::Invalid(
                 "nothing to run: give [percolation], [integrator], [stack_mc], [weibull], \
-                 [circuit], [stack], [growth], [gap], [low_tail] and/or [projection]"
+                 [circuit], [stack], [growth], [gap], [low_tail], [projection] and/or [rating]"
                     .into(),
             ));
         }
@@ -490,6 +491,14 @@ impl Input {
             }
             Self::validate_projection(p)?;
         }
+        if let Some(r) = &self.rating {
+            if self.uncertainty.is_some() {
+                return Err(CliError::Invalid(
+                    "[uncertainty] declares inputs of [low_tail] and cannot be combined with [rating]; use [rating.uncertainty]".into(),
+                ));
+            }
+            Self::validate_rating(r)?;
+        }
         if let Some(l) = &self.low_tail {
             self.validate_low_tail(l)?;
         }
@@ -556,6 +565,76 @@ impl Input {
 
     // The population runners build their own sample problems. Reject anything
     // they cannot apply before loading initial defects or building a stack.
+    /// `[rating]`: domains, the budget form and the declarations.
+    fn validate_rating(r: &RatingSection) -> Result<(), CliError> {
+        let positive = |key: &str, v: f64| {
+            if v.is_finite() && v > 0.0 {
+                Ok(())
+            } else {
+                Err(CliError::Invalid(format!(
+                    "{key} must be positive and finite, got {v}"
+                )))
+            }
+        };
+        let fraction = |key: &str, v: f64| {
+            if v > 0.0 && v < 1.0 {
+                Ok(())
+            } else {
+                Err(CliError::Invalid(format!(
+                    "{key} must be in (0, 1), got {v}"
+                )))
+            }
+        };
+        let reference = &r.reference;
+        positive("rating.beta", r.beta)?;
+        positive("rating.area", r.area)?;
+        fraction("rating.fraction", r.fraction)?;
+        positive("rating.reference.voltage", reference.voltage)?;
+        positive("rating.reference.time", reference.time)?;
+        positive("rating.reference.area", reference.area)?;
+        fraction("rating.reference.fraction", reference.fraction)?;
+        // The anchored laws are built from the reference field; a voltage
+        // whose field or dipole moment overflows or underflows would panic.
+        let slope_field = frenkel::comparison::ANCHOR_SLOPE.value() * reference.voltage
+            / frenkel::comparison::OXIDE_THICKNESS.value();
+        let p_eff = frenkel::comparison::p_eff(reference.voltage);
+        positive("rating.reference.voltage (its anchored field)", slope_field)?;
+        positive(
+            "rating.reference.voltage (its anchored dipole moment)",
+            p_eff,
+        )?;
+        if reference
+            .source
+            .as_ref()
+            .is_some_and(|s| s.trim().is_empty())
+        {
+            return Err(CliError::Invalid(
+                "rating.reference.source must not be blank; omit it for an assumed reference"
+                    .into(),
+            ));
+        }
+        if r.segments.is_empty() {
+            return Err(CliError::Invalid(
+                "`rating.segments` needs at least one segment".into(),
+            ));
+        }
+        check_rating_segments("rating.segments", &r.segments)?;
+        validate_entries("rating.segments", &r.segments, true)?;
+        if let Some(u) = &r.uncertainty {
+            if let Some(d) = &u.reference_fraction {
+                check_declaration("rating.uncertainty.reference_fraction", d, |v| {
+                    (v > 0.0 && v < 1.0, "in (0, 1)")
+                })?;
+            }
+            if let Some(d) = &u.exponent {
+                check_declaration("rating.uncertainty.exponent", d, |v| {
+                    (v.is_finite() && v > 0.0, "positive and finite")
+                })?;
+            }
+        }
+        Ok(())
+    }
+
     fn validate_population(&self, p: &PopulationSection) -> Result<(), CliError> {
         let invalid = |reason: &str| CliError::Invalid(format!("[population] {reason}"));
         if self.integrator.is_none() && self.stack_mc.is_none() {
@@ -875,6 +954,7 @@ impl Input {
             present.push(("segments", s.segments.is_some()));
             present.push(("cap", s.cap.is_some()));
             present.push(("termination", s.termination.is_some()));
+            present.push(("frequency_term", s.frequency_term.is_some()));
             if s.temperature.is_none() {
                 return Err(CliError::Invalid("`stress.temperature` is required".into()));
             }
@@ -911,6 +991,9 @@ impl Input {
             }
             if mode == StressMode::ClosedLoop {
                 self.validate_closed_loop(s)?;
+            }
+            if let Some(term) = &s.frequency_term {
+                self.validate_frequency_term(term)?;
             }
             if let Some(i) = &self.integrator {
                 Self::validate_integrator_table(i, mode)?;
@@ -1006,6 +1089,38 @@ impl Input {
                  and spot: give [circuit] with `series_resistance` or `compliance_current`"
                     .into(),
             ));
+        }
+        Ok(())
+    }
+
+    /// `[stress.frequency_term]`: the term's parameters, and a rate law built
+    /// with the matching local-field factor `L(f0)`. The frequency range of
+    /// `stress.period` is the library's check, made when the stress is built.
+    fn validate_frequency_term(&self, term: &FrequencyTermSection) -> Result<(), CliError> {
+        let term = term.to_library()?;
+        let Some(r) = &self.rate_law else {
+            return Ok(());
+        };
+        let law = parse_law(r.law.as_deref())?;
+        if law != LawName::ThermochemicalE {
+            return Err(CliError::Invalid(format!(
+                "`rate_law.law = \"{}\"` cannot apply `stress.frequency_term`: the term \
+                 scales the field against the local-field factor `rate_law.L` of \
+                 \"thermochemical_e\"",
+                law.name()
+            )));
+        }
+        let want = term.reference_local_field_factor().value();
+        // `check_rate_law_section` requires `L` of this law.
+        let got = r.l.expect("checked by check_rate_law_section").value;
+        // Relative slack for a decimal writing of `(2 + eps_r) / 3`.
+        let matches = (got - want).abs() <= 1.0e-9 * want;
+        if !matches {
+            return Err(CliError::Invalid(format!(
+                "rate_law.L: {got} does not match the frequency term; it must be \
+                 (2 + eps_r(f0)) / 3 = {want} for stress.frequency_term.eps_r = {}",
+                term.eps_r_f0()
+            )));
         }
         Ok(())
     }
@@ -1581,6 +1696,82 @@ fn validate_entries(path: &str, entries: &[SegmentInput], last: bool) -> Result<
         ] {
             if let Some(n) = n {
                 check_number(&key(k), n)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What a rating budget refuses of the `stress.segments` entry form: a
+/// segment temperature (the anchor fixes it), an uncertainty on a number (the
+/// rating propagates none) and an open-ended segment.
+fn check_rating_segments(path: &str, entries: &[SegmentInput]) -> Result<(), CliError> {
+    for (i, seg) in entries.iter().enumerate() {
+        let here = format!("{path}[{i}]");
+        if seg.temperature.is_some() {
+            return Err(CliError::Invalid(format!(
+                "`{here}.temperature` does not apply to a rating: it is fixed at the anchor temperature"
+            )));
+        }
+        for (k, n) in [
+            ("duration", seg.duration),
+            ("start", seg.start),
+            ("end", seg.end),
+            ("rate", seg.rate),
+            ("repeat", seg.repeat),
+        ] {
+            if n.is_some_and(|n| n.uncertainty.is_some()) {
+                return Err(CliError::Invalid(format!(
+                    "`{here}.{k}` takes a bare number: a rating propagates uncertainty from [rating.uncertainty] only"
+                )));
+            }
+        }
+        match &seg.segments {
+            Some(group) => check_rating_segments(&format!("{here}.segments"), group)?,
+            None if seg.duration.is_none() => {
+                return Err(CliError::Invalid(format!(
+                    "`{here}.duration` is required: a rating needs a finite budget"
+                )))
+            }
+            None => {}
+        }
+    }
+    Ok(())
+}
+
+/// A `sigma` and/or sourced alternatives of `[rating.uncertainty]`; `domain`
+/// says whether an alternative value is allowed, and names the range.
+fn check_declaration(
+    path: &str,
+    d: &SlopeUncertainty,
+    domain: fn(f64) -> (bool, &'static str),
+) -> Result<(), CliError> {
+    let invalid = |m: String| Err(CliError::Invalid(m));
+    if d.sigma.is_none() && d.alternatives.is_none() {
+        return invalid(format!("{path} needs sigma and/or alternatives"));
+    }
+    if let Some(s) = d.sigma {
+        if !s.is_finite() || s < 0.0 {
+            return invalid(format!("{path}.sigma must be finite and >= 0, got {s}"));
+        }
+    }
+    if let Some(alternatives) = &d.alternatives {
+        if alternatives.is_empty() {
+            return invalid(format!(
+                "{path}.alternatives is empty: give at least one {{ value, source }} or omit it"
+            ));
+        }
+        for (i, a) in alternatives.iter().enumerate() {
+            let here = format!("{path}.alternatives[{i}]");
+            let Some(v) = a.value else {
+                return invalid(format!("{here} needs value"));
+            };
+            let (ok, range) = domain(v);
+            if !ok {
+                return invalid(format!("{here}.value must be {range}, got {v}"));
+            }
+            if a.source.as_ref().is_none_or(|s| s.trim().is_empty()) {
+                return invalid(format!("{here} needs a non-empty source"));
             }
         }
     }

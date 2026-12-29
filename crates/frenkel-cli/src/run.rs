@@ -26,13 +26,14 @@ use frenkel::stats::weibull::{self, WeibullFit};
 use frenkel::stress::schedule::{
     failure_by_segment, repeat, Schedule, ScheduledStress, Segment, Terminal,
 };
-use frenkel::stress::{ConstantVoltage, PulsedStress, VoltageRamp};
+use frenkel::stress::{ConstantVoltage, FrequencyTerm, PulsedStress, VoltageRamp};
 use frenkel::validation::SWEEP_A0;
 
 use crate::error::CliError;
 use crate::input::{
-    parse_ion_flux, DoseSource, Input, IntegratorSection, IntegratorTable, LatticeSection, LawName,
-    LowTailMethod, Number, Quantity, RateLawSection, SegmentInput, StressMode, StressSection,
+    parse_ion_flux, DoseSource, FrequencyTermSection, Input, IntegratorSection, IntegratorTable,
+    LatticeSection, LawName, LowTailMethod, Number, Quantity, RateLawSection, SegmentInput,
+    StressMode, StressSection,
 };
 use crate::output::{
     AlternativeBound, AlternativesSummary, Bounds, Column, DamageExportSummary, IntegratorSummary,
@@ -46,6 +47,7 @@ mod circuit;
 mod gap;
 mod growth;
 mod projection;
+mod rating;
 mod stack;
 
 use circuit::{run_circuit, run_loop};
@@ -228,11 +230,12 @@ type UserNumber<'a> = dyn FnMut(&str, Number, &'static str) -> Result<f64, CliEr
 /// group) written `repeat` times is expanded in place. `path` names the
 /// array in messages.
 fn flatten_segments(
+    root: &str,
     path: &str,
     entries: &[SegmentInput],
     user: &mut UserNumber<'_>,
 ) -> Result<Vec<Segment>, CliError> {
-    let invalid = |e| CliError::Invalid(format!("stress.segments: {e}"));
+    let invalid = |e| CliError::Invalid(format!("{root}: {e}"));
     let mut out = Vec::new();
     for (i, seg) in entries.iter().enumerate() {
         let here = format!("{path}[{i}]");
@@ -246,7 +249,7 @@ fn flatten_segments(
             None => 1,
         };
         let body = if let Some(group) = &seg.segments {
-            flatten_segments(&key("segments"), group, user)?
+            flatten_segments(root, &key("segments"), group, user)?
         } else {
             let duration = match seg.duration {
                 Some(n) => user(&key("duration"), n, "s")?,
@@ -279,6 +282,41 @@ fn flatten_segments(
     Ok(out)
 }
 
+/// The three effective values of the frequency term, each `user` or with the
+/// library's citation, and the factor applied to the on-state field.
+fn report_frequency_term(
+    section: &FrequencyTermSection,
+    term: &FrequencyTerm,
+    period: f64,
+) -> Vec<ReportedParameter> {
+    let mut reported: Vec<ReportedParameter> = term
+        .parameters()
+        .iter()
+        .zip(section.entries())
+        .map(|((key, p), (_, _, given))| {
+            let name = format!("stress.frequency_term.{key}");
+            match given {
+                Some(_) => ReportedParameter::user(&name, p),
+                None => ReportedParameter::library(&name, p),
+            }
+        })
+        .collect();
+    // The frequency as `PulsedStress::with_frequency_term` takes it: within
+    // its boundary slack it is clamped to the fitted range.
+    let f = (1.0 / period).clamp(term.f0(), FrequencyTerm::MAX_FREQUENCY);
+    let scale = Parameter::new(
+        term.field_scale(f),
+        "1",
+        Source::Formula("doi:10.1063/5.0150268 Eqs. (16), (18)-(19): L(1 / period) / L(f0)"),
+        None,
+    );
+    reported.push(ReportedParameter::library(
+        "stress.frequency_term.field_scale",
+        &scale,
+    ));
+    reported
+}
+
 /// The stress of `[stress]` across an oxide of thickness `t_ox` (m), and
 /// its parameters (all `user`).
 fn build_stress(s: &StressSection, t_ox: f64) -> Result<BuiltStress, CliError> {
@@ -293,6 +331,7 @@ fn build_stress(s: &StressSection, t_ox: f64) -> Result<BuiltStress, CliError> {
         .map(|n| user("stress.current_density", n, "A/m^2"))
         .transpose()?;
     let mut kept = None;
+    let mut frequency = None;
     let boxed: Box<dyn Stress> = match s.mode_name() {
         StressMode::ConstantVoltage => {
             let v = user("stress.voltage", s.voltage.expect(given), "V")?;
@@ -313,7 +352,7 @@ fn build_stress(s: &StressSection, t_ox: f64) -> Result<BuiltStress, CliError> {
         }
         StressMode::Schedule => {
             let entries = s.segments.as_deref().expect(given);
-            let built = flatten_segments("stress.segments", entries, &mut user)?;
+            let built = flatten_segments("stress.segments", "stress.segments", entries, &mut user)?;
             let schedule_error = |e| CliError::Invalid(format!("stress.segments: {e}"));
             let schedule = Schedule::new(built).map_err(schedule_error)?;
             let stress =
@@ -337,12 +376,18 @@ fn build_stress(s: &StressSection, t_ox: f64) -> Result<BuiltStress, CliError> {
             let v_on = user("stress.v_on", s.v_on.expect(given), "V")?;
             let v_off = user("stress.v_off", s.v_off.expect(given), "V")?;
             let horizon = user("stress.horizon", s.horizon.expect(given), "s")?;
-            Box::new(
+            let mut stress =
                 PulsedStress::new(period, duty, v_on, v_off, t_ox, temperature, horizon)
-                    .map_err(stress_refused)?,
-            )
+                    .map_err(stress_refused)?;
+            if let Some(section) = &s.frequency_term {
+                let term = section.to_library()?;
+                stress = stress.with_frequency_term(term).map_err(stress_refused)?;
+                frequency = Some(report_frequency_term(section, &term, period));
+            }
+            Box::new(stress)
         }
     };
+    reported.extend(frequency.into_iter().flatten());
     Ok((boxed, reported, kept))
 }
 
@@ -1096,6 +1141,12 @@ pub(crate) fn execute_with_export<'a>(
         (None, None)
     };
 
+    let rating = input
+        .rating
+        .as_ref()
+        .map(|r| rating::run(r, &mut parameters))
+        .transpose()?;
+
     let population = population.map(|p| p.append_to(&mut columns));
     Ok(Report {
         summary: Summary {
@@ -1106,6 +1157,7 @@ pub(crate) fn execute_with_export<'a>(
             integrator: integrator_summary,
             weibull: weibull_summary_out,
             projection: input.projection.as_ref().map(projection::run).transpose()?,
+            rating,
             low_tail: low_tail_summary_out,
             stack: stack_summary,
             stack_mc: stack_mc_summary,
