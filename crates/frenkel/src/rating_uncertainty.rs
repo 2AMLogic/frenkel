@@ -65,11 +65,11 @@ pub struct Declared<'a> {
     /// Standard uncertainty of the reference fraction `F_ref`.
     pub reference_fraction_sigma: Option<f64>,
     /// Alternative sourced values of `F_ref`.
-    pub reference_fraction_alternatives: &'a [Alternative],
+    pub reference_fraction_alternatives: &'a [Alternative<'a>],
     /// Standard uncertainty of the power-law exponent `n`.
     pub exponent_sigma: Option<f64>,
     /// Alternative sourced values of `n`.
-    pub exponent_alternatives: &'a [Alternative],
+    pub exponent_alternatives: &'a [Alternative<'a>],
 }
 
 impl Declared<'_> {
@@ -118,11 +118,11 @@ impl From<UncertaintyError> for RatingUncertaintyError {
 
 /// One law's rating with the parameter interval of the rated bias.
 #[derive(Debug, Clone, PartialEq)]
-pub struct LawBias {
+pub struct LawBias<'a> {
     /// The unchanged rating.
     pub rating: Rating,
     /// The propagation, `None` when the rating is a `NoLimit`.
-    pub propagation: Option<Propagation>,
+    pub propagation: Option<Propagation<'a>>,
     /// The 95 % interval of the rated peak bias from the declared parameters;
     /// `None` when no input has a positive uncertainty or there is no limit.
     pub parameter_interval: Option<Interval>,
@@ -132,9 +132,9 @@ pub struct LawBias {
 
 /// The four ratings with parameter uncertainty beside them.
 #[derive(Debug, Clone, PartialEq)]
-pub struct UncertainRating {
+pub struct UncertainRating<'a> {
     /// One entry per law, in [`Law::ALL`] order.
-    pub laws: [LawBias; 4],
+    pub laws: [LawBias<'a>; 4],
 }
 
 fn peak(ratings: &[Rating; 4], law: Law) -> f64 {
@@ -166,10 +166,10 @@ fn held_budget(request: &Request<'_>) -> Option<f64> {
 /// `(0, 1)` by a finite-difference step);
 /// [`RatingUncertaintyError::ExponentNeedsHeldBudget`] for a declared exponent
 /// with any other budget.
-pub fn rate_with_uncertainty(
+pub fn rate_with_uncertainty<'a>(
     request: &Request<'_>,
-    declared: &Declared<'_>,
-) -> Result<UncertainRating, RatingUncertaintyError> {
+    declared: &Declared<'a>,
+) -> Result<UncertainRating<'a>, RatingUncertaintyError> {
     let nominal = rate(request)?;
     let held = held_budget(request);
     if declared.exponent_declared() && held.is_none() {
@@ -252,7 +252,7 @@ pub fn rate_with_uncertainty(
             unused: unused(law, declared),
         });
     }
-    let laws: [LawBias; 4] = out
+    let laws: [LawBias<'_>; 4] = out
         .try_into()
         .unwrap_or_else(|_| unreachable!("rate returns four laws"));
     Ok(UncertainRating { laws })
@@ -269,7 +269,7 @@ fn unused(law: Law, declared: &Declared<'_>) -> Vec<&'static str> {
 /// The plain-text report: per law the rated bias, its parameter interval, the
 /// dominant input, the inputs treated as exact and the sensitivity rows.
 #[must_use]
-pub fn render_uncertainty(u: &UncertainRating) -> String {
+pub fn render_uncertainty(u: &UncertainRating<'_>) -> String {
     let mut s = String::new();
     let _ = writeln!(
         s,
