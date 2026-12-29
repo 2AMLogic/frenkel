@@ -19,13 +19,17 @@
 //! (the module documentation of [`super::projection`] derives it). `ln t_F` is
 //! linear in `ln τ` (sensitivity exactly 1), so a standard uncertainty `σ_τ`
 //! on `τ` gives a standard deviation `σ_τ / τ` of `ln t_F`. The sensitivity to
-//! `F` is `∂ln t_F/∂F = 1 / (β (1 - F) ln(1/(1 - F)))` (**derived**), checked
-//! against central finite differences in the tests.
+//! `F` is `∂ln t_F/∂F = 1 / (β (1 - F) L)` with `L = ln(1/(1 - F))`
+//! (**derived**), and the second derivative is that times
+//! `(L - 1) / ((1 - F) L)`. Both are used in closed form: a finite difference
+//! loses accuracy as `F` approaches 1.
 //!
 //! # Three intervals, and what is not merged
 //!
-//! The sampling variance is the fit interval's, recovered from its width,
-//! `((ln upper - ln lower) / 2 z)²` with [`super::projection::Z_95`]. The parameter
+//! The sampling variance is that of the fit's `ln t_F`, the one behind the fit
+//! interval ([`super::projection`]), with `z` = [`super::projection::Z_95`].
+//! Lives are carried as `ln t_F` up to the interval bounds, so that only a
+//! bound itself can overflow or underflow. The parameter
 //! interval uses the parameter variance alone, and the combined interval
 //! their sum (independent: [`INDEPENDENCE`]). Each is `t_F exp(±z sd)` with
 //! the same `z`. The spread across rate laws (the statement of
@@ -42,10 +46,12 @@ use crate::comparison::Law;
 use crate::parameter::Parameter;
 use crate::stats::model_selection;
 use crate::stats::projection::{
-    project, Observations, Projection, ProjectionError, Statement, Target, UseCondition, Z_95,
+    ln_c, ln_life_at_scale, project, Observations, Projection, ProjectionError, Statement, Target,
+    UseCondition, Z_95,
 };
+use crate::stats::projection_profile::life_under_levels;
 use crate::stats::uncertainty::{
-    propagate, Alternative, Input, InputStatus, Propagation, Scale, UncertaintyError,
+    propagate_ln, Alternative, Input, InputStatus, Propagation, Scale, UncertaintyError,
 };
 use crate::stats::weibull::Interval;
 
@@ -66,11 +72,11 @@ pub struct Declared<'a> {
     /// Standard uncertainty of the temperature factor `τ`.
     pub temperature_factor_sigma: Option<f64>,
     /// Alternative sourced values of `τ`.
-    pub temperature_factor_alternatives: &'a [Alternative],
+    pub temperature_factor_alternatives: &'a [Alternative<'a>],
     /// Standard uncertainty of the target fraction `F`.
     pub fraction_sigma: Option<f64>,
     /// Alternative sourced values of `F`.
-    pub fraction_alternatives: &'a [Alternative],
+    pub fraction_alternatives: &'a [Alternative<'a>],
 }
 
 /// Why an uncertain projection failed.
@@ -107,7 +113,7 @@ impl From<UncertaintyError> for ProjectionUncertaintyError {
 
 /// One law's projected life with the three intervals.
 #[derive(Debug, Clone, PartialEq)]
-pub struct LawUncertainty {
+pub struct LawUncertainty<'a> {
     /// The law.
     pub law: Law,
     /// The projected life (the fit's own value).
@@ -122,22 +128,22 @@ pub struct LawUncertainty {
     pub combined_interval: Interval,
     /// The propagation: sensitivity rows, dominant input, exact list,
     /// alternative ranges.
-    pub propagation: Propagation,
+    pub propagation: Propagation<'a>,
 }
 
 /// A projection with parameter uncertainty beside it.
 #[derive(Debug, Clone, PartialEq)]
-pub struct UncertainProjection {
+pub struct UncertainProjection<'a> {
     /// The unchanged projection, including the spread across rate laws.
     pub projection: Projection,
     /// One entry per law, in the order of `projection.laws`.
-    pub laws: Vec<LawUncertainty>,
+    pub laws: Vec<LawUncertainty<'a>>,
 }
 
-fn interval(nominal: f64, sd_ln: f64) -> Interval {
+fn interval(ln_life: f64, sd_ln: f64) -> Interval {
     Interval {
-        lower: nominal * (-Z_95 * sd_ln).exp(),
-        upper: nominal * (Z_95 * sd_ln).exp(),
+        lower: (ln_life - Z_95 * sd_ln).exp(),
+        upper: (ln_life + Z_95 * sd_ln).exp(),
     }
 }
 
@@ -151,46 +157,60 @@ fn interval(nominal: f64, sd_ln: f64) -> Interval {
 /// (negative or non-finite `σ`, empty citation, …) or a `τ`/`F` (nominal, at a
 /// finite-difference point or at an alternative) outside the function's
 /// domain.
-pub fn project_with_uncertainty(
+pub fn project_with_uncertainty<'a>(
     data: &Observations<'_>,
     use_cond: &UseCondition,
     target: &Target,
-    declared: &Declared<'_>,
-) -> Result<UncertainProjection, ProjectionUncertaintyError> {
+    declared: &Declared<'a>,
+) -> Result<UncertainProjection<'a>, ProjectionUncertaintyError> {
     let projection = project(data, use_cond, target)?;
-    let mut tau = Input::new(TAU, Parameter::assumed(use_cond.temperature_factor, "1")).log_scale();
+    // `ln t_F` is linear in `ln τ` with slope exactly 1.
+    let mut tau =
+        Input::new(TAU, Parameter::assumed(use_cond.temperature_factor, "1")).power_law(1.0);
     if let Some(s) = declared.temperature_factor_sigma {
         tau = tau.with_standard_uncertainty(s);
     }
     tau = tau.with_alternatives(declared.temperature_factor_alternatives);
+    // `L = -ln(1 - F)` and `1 - F`, for the derivatives of `ln t_F` in `F`.
+    let (hazard, survival) = (-(-target.fraction).ln_1p(), 1.0 - target.fraction);
     let mut fraction = Input::new(FRACTION, Parameter::assumed(target.fraction, "1"));
     if let Some(s) = declared.fraction_sigma {
         fraction = fraction.with_standard_uncertainty(s);
     }
     fraction = fraction.with_alternatives(declared.fraction_alternatives);
-    let inputs = [tau, fraction];
 
     let mut laws = Vec::with_capacity(projection.laws.len());
     for lp in &projection.laws {
         let x_u = model_selection::covariate(lp.law, use_cond.voltage);
         let a_u = lp.fit.intercept + lp.fit.slope * x_u;
         let (beta, rho) = (lp.fit.beta, use_cond.area_ratio);
-        let life = |x: &[f64]| -> f64 {
-            let c = -(-x[1]).ln_1p() / rho;
-            x[0] * a_u.exp() * c.powf(1.0 / beta)
+        let slope = 1.0 / (beta * survival * hazard);
+        let relative_curvature = (hazard - 1.0) / (survival * hazard);
+        let inputs = [
+            tau.clone(),
+            fraction.clone().derivatives(slope, relative_curvature),
+        ];
+        // `ln c` is taken as `ln(-ln(1 - F)) - ln ρ`, so `c` itself may
+        // underflow. NaN outside the domain is refused by the propagation.
+        let ln_life = |x: &[f64]| -> f64 {
+            ln_c(x[1], rho).map_or(f64::NAN, |l| ln_life_at_scale(&lp.fit, a_u, x[0].ln(), l))
         };
-        // The fit interval's own variance, from its width.
+        // The fit's own `ln t_F` and its standard error.
+        let estimate = life_under_levels(
+            lp.law,
+            &lp.fit,
+            data,
+            &[(x_u, 1.0)],
+            use_cond.temperature_factor.ln(),
+            ln_c(target.fraction, rho)?,
+        )?;
         let (fit_life, fit_interval) = (lp.life, lp.interval);
-        let sampling_variance = {
-            let half = (fit_interval.upper / fit_interval.lower).ln() / (2.0 * Z_95);
-            half * half
-        };
-        let propagation = propagate(&inputs, life, Some(sampling_variance))?;
+        let propagation = propagate_ln(&inputs, ln_life, Some(estimate.sd_ln * estimate.sd_ln))?;
         let declared_any = propagation.parameter_variance > 0.0;
         let parameter_interval =
-            declared_any.then(|| interval(propagation.nominal, propagation.parameter_sd()));
+            declared_any.then(|| interval(estimate.ln_life, propagation.parameter_sd()));
         let combined_interval = if declared_any {
-            interval(propagation.nominal, propagation.combined_sd())
+            interval(estimate.ln_life, propagation.combined_sd())
         } else {
             fit_interval
         };
@@ -221,7 +241,7 @@ fn pair(i: &Interval) -> String {
 /// the inputs treated as exact and the sensitivity table, then the spread
 /// across rate laws on its own line.
 #[must_use]
-pub fn render_uncertainty(u: &UncertainProjection) -> String {
+pub fn render_uncertainty(u: &UncertainProjection<'_>) -> String {
     let mut s = String::new();
     let _ = writeln!(s, "Parameter uncertainty ({INDEPENDENCE}).");
     for l in &u.laws {
@@ -294,7 +314,7 @@ pub fn render_uncertainty(u: &UncertainProjection) -> String {
 
 /// The status of an input by name in a law's propagation, for callers.
 #[must_use]
-pub fn status_of(l: &LawUncertainty, name: &str) -> Option<InputStatus> {
+pub fn status_of(l: &LawUncertainty<'_>, name: &str) -> Option<InputStatus> {
     l.propagation
         .inputs
         .iter()

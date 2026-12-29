@@ -308,6 +308,22 @@ each candidate's life and the ratio of the longest to the shortest.
 `statement.kind` is `disagree`.
 These synthetic times illustrate extrapolation and carry no calibration.
 
+For a duty-cycled use, replace the `use_voltage` line with a profile:
+
+```toml
+levels = [{ voltage = 3.0, fraction = 0.25 }, { voltage = 0.0, fraction = 0.75 }]
+period = 0.01   # optional, in the unit of `times` (hours here)
+```
+
+Voltages are in V, fractions sum to 1, and 0 V is an off state.
+`target_life` is not needed. In Python the same keys go in the dictionary
+given to `frenkel.run`. `projection.laws[*].life` is then the life under the
+profile, assuming additive damage with no recovery. With a `period`,
+`period_average_bound` is the most that the position within a partial cycle
+can move that life, as a fraction of it. For the keys, output fields and
+refusals (including non-finite results) see the
+[projection section of the M6 note](design/m6-cli.md#projection-m11-830).
+
 Every `run` input in this table is also exercised by the test suite
 (including `crates/frenkel-cli/tests/examples.rs`, `growth.rs`,
 `population.rs`, `projection.rs` and `radiation_export.rs`), and

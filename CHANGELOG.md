@@ -5,6 +5,11 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The period-average bound of a duty-cycled projection (#870, M11) no longer
+  cancels to zero when one level holds nearly the whole period.
+
 ### Added
 
 - An opt-in coupled spot law for the stack I–V (#857,
@@ -24,6 +29,13 @@ All notable changes to this project are recorded here. The format follows
   and `render_coupled`, `Branches` on `LimitResult` (the median member's
   spot branch at the first stress sample, at the stop and at the read) and
   `branch_start` on `Member`.
+- `[projection]` takes a duty-cycled use profile (#870, M11): `levels` in
+  place of `use_voltage`, with an optional `period`, for `frenkel-cli run` and
+  `frenkel.run`. The summary reports each law's life, interval, effective
+  scale and, with a period, the relative period-average bound. Scalar inputs
+  and their summaries are unchanged. For Rust users of `frenkel-cli`,
+  `Summary::projection` is now a `ProjectionReport` enum, and
+  `ProjectionSection::use_voltage` and `target_life` are `Option`s.
 - The voltage rating on the command line and in Python (#877, M11): a
   `[rating]` section (`schema_version = 1`) with a reference failure point, a
   target area and fraction and a finite budget, and `[rating.uncertainty]` for
@@ -74,8 +86,7 @@ All notable changes to this project are recorded here. The format follows
   every case agrees within 3.5 standard deviations of sampling and fitting
   plus the period-average bound; the block is in
   `docs/reports/m11-projection.md`, section 5, with the limits of period
-  averaging in section 6. Not built: the CLI `[projection]` table for profiles,
-  and recovery.
+  averaging and the assumption of no recovery in section 6.
 - `frenkel-cli run` and `frenkel.run` accept an optional `[gap]` section
   (#859) for breakdown across a lateral or vertical gap at constant voltage
   (`frenkel::gap`, M8), with either geometry, an optional spacing spread, an

@@ -274,13 +274,14 @@ fn validate(profile: &UseProfile<'_>) -> Result<(), ProjectionError> {
     Ok(())
 }
 
-/// The projected log-life and its interval, with the scale and the
-/// dimensionless period bound derived from the same combined damage rate.
+/// The projected log-life and its interval, with the effective scale.
 pub(super) struct LevelLife {
     pub(super) ln_life: f64,
+    /// Standard error of `ln_life`, kept because the interval bounds may not
+    /// be representable.
+    pub(super) sd_ln: f64,
     pub(super) interval: Interval,
     effective_scale: f64,
-    excess_share: f64,
 }
 
 /// The combined damage rate `ḡ = Σ_i f_i g_i = e^reference · total` of active
@@ -324,8 +325,52 @@ fn combined_rate(fit: &StressFit, levels: &[(f64, f64)]) -> CombinedRate {
     }
 }
 
+/// `Σ_i (ω_i − f_i)₊`, the damage share of the faster levels in excess of
+/// their time fraction: the dimensionless `B / P` of the module documentation.
+///
+/// `ω_i − f_i` is not formed by subtraction: for a level holding nearly the
+/// whole period it rounds to zero although `B` is a large part of the life.
+/// Instead each rate is taken as its difference `d_i = g_i − g_p` from the
+/// level with the largest fraction, and `ω_i − f_i = f_i (d_i − d̄) / ḡ`,
+/// with `d̄` the time mean of `d`. `levels` are the active ones and `idle` is
+/// the fraction of the period that adds no damage (`g = 0`).
+fn excess_share(fit: &StressFit, levels: &[(f64, f64)], idle: f64) -> f64 {
+    let rate = combined_rate(fit, levels);
+    let Some(&(x_p, _)) = levels.iter().max_by(|a, b| a.1.total_cmp(&b.1)) else {
+        return 0.0;
+    };
+    let ln_g_p = -(fit.intercept + fit.slope * x_p) - rate.reference;
+    let differences: Vec<f64> = levels
+        .iter()
+        .map(|&(xi, _)| {
+            // ln g_i − ln g_p. `exp_m1` takes the non-positive one of the two
+            // signs, so it cannot overflow.
+            let step = -fit.slope * (xi - x_p);
+            if step > 0.0 {
+                -(ln_g_p + step).exp() * (-step).exp_m1()
+            } else {
+                ln_g_p.exp() * step.exp_m1()
+            }
+        })
+        .collect();
+    let time = idle + levels.iter().map(|&(_, f)| f).sum::<f64>();
+    let mean: f64 = (levels
+        .iter()
+        .zip(&differences)
+        .map(|(&(_, f), &d)| f * d)
+        .sum::<f64>()
+        - idle * ln_g_p.exp())
+        / time;
+    let excess: f64 = levels
+        .iter()
+        .zip(&differences)
+        .map(|(&(_, f), &d)| (f * (d - mean)).max(0.0))
+        .sum();
+    excess / rate.total
+}
+
 /// The projected life of a fitted law under the active `levels` `(x_i, f_i)`
-/// (covariate, positive fraction), with its scale, period bound and 95 % interval
+/// (covariate, positive fraction), with its scale and 95 % interval
 /// by the delta method of the module documentation. The one-voltage projection of
 /// [`super::projection`] is the case `levels = [(x_u, 1)]`.
 pub(super) fn life_under_levels(
@@ -353,27 +398,26 @@ pub(super) fn life_under_levels(
     let ln_eta_eff = rate.ln_eta_eff();
     let CombinedRate { total, terms, .. } = rate;
     let mut mean_offset = 0.0;
-    let mut excess_share = 0.0;
-    for (&(xi, fraction), rate) in levels.iter().zip(terms) {
+    for (&(xi, _), rate) in levels.iter().zip(terms) {
         let share = rate / total;
         if share > 0.0 {
             mean_offset += share * (xi - x_ref);
         }
-        excess_share += (share - fraction).max(0.0);
     }
 
     let g = [-ln_c / fit.beta, 1.0, mean_offset];
     let var = quadratic_form_inverse(&info, &g).ok_or(ProjectionError::Singular)?;
     let ln_life = ln_life_at_scale(fit, ln_eta_eff, ln_tau, ln_c);
-    let half = Z_95 * var.sqrt();
+    let sd_ln = var.sqrt();
+    let half = Z_95 * sd_ln;
     Ok(LevelLife {
         ln_life,
+        sd_ln,
         interval: Interval {
             lower: (ln_life - half).exp(),
             upper: (ln_life + half).exp(),
         },
         effective_scale: ln_eta_eff.exp(),
-        excess_share,
     })
 }
 
@@ -451,13 +495,20 @@ pub fn project_profile(
         .map(|(_, f)| f.aic())
         .fold(f64::INFINITY, f64::min);
     let longest = data.times.iter().copied().fold(0.0, f64::max);
+    let idle: f64 = profile
+        .levels
+        .iter()
+        .filter(|l| !is_active(l))
+        .map(|l| l.fraction)
+        .sum();
     let mut laws = Vec::with_capacity(fits.len());
     for (law, fit) in &fits {
+        let levels = active_levels(*law, profile.levels, |v| v);
         let estimate = life_under_levels(
             *law,
             fit,
             data,
-            &active_levels(*law, profile.levels, |v| v),
+            &levels,
             profile.temperature_factor.ln(),
             ln_c,
         )?;
@@ -472,9 +523,10 @@ pub fn project_profile(
             life,
             interval: estimate.interval,
             life_over_longest: life / longest,
-            period_average_bound: profile
-                .period
-                .map(|period| (period.ln() + estimate.excess_share.ln() - estimate.ln_life).exp()),
+            period_average_bound: profile.period.map(|period| {
+                let excess = excess_share(fit, &levels, idle);
+                (period.ln() + excess.ln() - estimate.ln_life).exp()
+            }),
         });
     }
     let extrapolation = extrapolation(data, profile.levels, fraction, profile.area_ratio)?;

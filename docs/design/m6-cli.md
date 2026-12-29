@@ -56,8 +56,9 @@ declares the uncertainty of the inputs of the extrapolation, which
 `schema_version = 1`: no meaning, unit or default of an existing key changes,
 so no version bump. **One table, one subtable per named input** was chosen
 over per-parameter keys in `[low_tail]` to keep the declarations separate
-from the question asked. The CLI has no input for `projection_uncertainty`
-or `rating_uncertainty`. A run containing both `[uncertainty]` and
+from the question asked. `projection_uncertainty` has its own table,
+[`[projection.uncertainty]`](#projectionuncertainty-871), and rating has
+`[rating.uncertainty]` (below). A run containing both `[uncertainty]` and
 `[projection]` fails even if it also requests an analytic low tail.
 
 The refusal is deliberate (#830). `[uncertainty]` is a run-wide table and
@@ -65,7 +66,8 @@ does not say which result it describes. Its `area-ratio` subtable names a
 quantity that `[projection]` also has (`area_ratio`), and the projection's
 `interval_95` would ignore that declaration. A warning on stderr does not
 travel with `summary.json`, so a saved report could be read as if the
-declared uncertainty were included in the projected life. The cost is that a
+declared uncertainty were included in the projected life (the projection's own
+inputs are declared in `[projection.uncertainty]`). The cost is that a
 meaningful low-tail declaration cannot share a run with `[projection]`: put
 the two questions in separate input files. Allowing the combination later
 is additive.
@@ -107,7 +109,13 @@ sets only the rayon pool size and cannot change results.
 
 ### `[projection]` (M11, #830)
 
-This section can run alone with `schema_version = 1`. All keys are required.
+This section can run alone with `schema_version = 1`. The use condition is
+exactly one of `use_voltage` (one constant voltage) and `levels` (a
+duty-cycled profile, #870). The keys of the table
+below are required, except that `target_life` is optional with `levels`.
+`period` is optional with `levels`, and
+[`[projection.uncertainty]`](#projectionuncertainty-871) is optional with
+`use_voltage`.
 Use bare finite numbers and a single time unit throughout. The three
 nonempty arrays must have equal length. Entry `i` in each describes the same
 device. Supply at least two distinct stress voltages and at least one failure
@@ -119,11 +127,55 @@ section. See [the synthetic example](../../examples/projection.toml).
 | `times` | array of positive numbers | Time of failure or end of observation. |
 | `censored` | array of booleans | `true` for right censoring, `false` for an observed failure. |
 | `voltage` | array of positive numbers, V | Stress voltage for each observation. |
-| `use_voltage` | positive number, V | Voltage at which to project life. |
+| `use_voltage` | positive number, V | Constant voltage at which to project life. |
+| `levels` | array of `{ voltage, fraction }` | Periodic use profile. `voltage` is a non-negative number in V (0 is an off state with no damage); `fraction` is the non-negative share of the period at it. Fractions sum to 1 within 1e-9, and at least one level has positive voltage and positive fraction. |
+| `period` | positive number, same unit as `times`, optional | Only with `levels`. Adds the period-average bound. |
 | `area_ratio` | positive number | Use area divided by test area. |
 | `temperature_factor` | positive number | Caller-supplied Weibull scale ratio η(use temperature) / η(stress temperature), shared by all four laws. |
 | `target_fraction` | number in (0, 1) | Cumulative failure fraction at the use area. |
-| `target_life` | positive number, same unit as `times` | Life to meet when finding the maximum use voltage. |
+| `target_life` | positive number, same unit as `times` | Life to meet when finding the maximum use voltage. The CLI uses and reports this target only with `use_voltage`. With `levels` it is optional and must be positive and finite if supplied. |
+
+A profile replaces `use_voltage = 3.0` with, for example,
+
+```toml
+levels = [{ voltage = 3.0, fraction = 0.25 }, { voltage = 0.0, fraction = 0.75 }]
+period = 0.01
+```
+
+Giving both selectors, neither, `period` with `use_voltage`, or `use_voltage`
+without `target_life` is an invalid-input error.
+
+#### `[projection.uncertainty]` (#871)
+
+Optional, with `use_voltage` only: together with `levels` it is an
+invalid-input error, because the propagation takes one use voltage and a
+profile would otherwise ignore the declaration. So a profile's
+`temperature_factor` is always treated as exact.
+
+It declares the uncertainty of the two inputs the fit interval holds
+exact, which `frenkel::stats::projection_uncertainty` propagates. It is
+additive under `schema_version = 1`. Give `temperature_factor` and/or
+`target_fraction`, each a table with `sigma` and/or `alternatives`:
+
+| Key | Type / unit | Meaning |
+|---|---|---|
+| `sigma` | number >= 0, **absolute**, in the unit of the value (both are dimensionless) | Standard uncertainty. `0` declares the input exact. |
+| `alternatives` | array of `{ value, source }`, not empty | Alternative sourced values, evaluated one at a time. `value` is > 0 and finite for `temperature_factor`, in (0, 1) for `target_fraction`; `source` is a citation key, required and not empty (`CONTRIBUTING.md`, "Data"). |
+
+```toml
+[projection.uncertainty.temperature_factor]
+sigma = 0.05
+
+[projection.uncertainty.target_fraction]
+alternatives = [{ value = 0.01, source = "example-key" }]
+```
+
+A refusal names the key, for example
+`projection.uncertainty.temperature_factor.sigma`. The two inputs are taken as
+independent of each other and of the sampling of the fit. A declaration whose
+interval or alternative result is not a finite positive number, or whose
+finite-difference points leave the domain (a `sigma` of `target_fraction` far
+above the fraction itself), fails the run and writes no report.
 
 ### `[rating]` and `[rating.uncertainty]` (M2/M11, #877)
 
@@ -1022,8 +1074,10 @@ When `[projection]` runs, `summary.json` includes `projection`. This section
 contributes no `samples.csv` rows. As for the analytic low tail, the query
 inputs appear directly in this block. It echoes `use_voltage`, `area_ratio`,
 `target_fraction` and `target_life`. The `temperature_factor` object gives
-the caller's `value`, `source = "user"` and `treated_exact = true`. The 95%
-intervals cover fit uncertainty with that factor held fixed. All lives,
+the caller's `value`, `source = "user"` and `treated_exact`, which is `false`
+only when `[projection.uncertainty]` gives the factor a positive `sigma` or at
+least one alternative. `interval_95` covers fit uncertainty with the factor
+held fixed, declared or not. All lives,
 including interval bounds, use the unit of `times`. All voltages are in V.
 
 - `laws` preserves the order of `stats::projection::project`. The `law` IDs
@@ -1054,8 +1108,61 @@ including interval bounds, use the unit of `times`. All voltages are in V.
   (the smallest failure plotting position across levels) and their ratio
   `fraction_over_lowest`.
 
+With `[projection.uncertainty]` the block gains `independence`, and each row
+of `laws` gains the following, equal to `project_with_uncertainty`. Without it
+none of these fields is present.
+
+- `parameter_interval`: 95 % interval from the declared `sigma`s alone.
+  Omitted when no `sigma` is positive.
+- `combined_interval`: sampling and parameters. It is `interval_95` when no
+  `sigma` is positive.
+- `inputs`: one sensitivity row of `ln life` per input, with the fields of
+  `low_tail.uncertainty.inputs`. `dominant_input` names the input with the
+  largest parameter variance (omitted when there is none), `treated_exact`
+  lists the inputs with no positive `sigma` and no alternative, and
+  `first_order_adequate` is `false` when a curvature ratio exceeds 0.2.
+- `alternatives`: for each input with alternatives, `{input, low, high}`, the
+  ends being `{life, value, source}`. A range is not in the intervals. The
+  list is empty when none are declared.
+
+The report uses the library's input names, `temperature factor` and
+`fraction`, not the TOML keys `temperature_factor` and `target_fraction`.
+`life`, `max_voltage` and `statement` (the spread across rate laws, which is
+not parameter uncertainty) do not change with a declaration.
+
+#### Duty-cycled profile
+
+With `levels` the block comes from
+`stats::projection_profile::project_profile`: additive damage with **no
+recovery**, so the life is Weibull with the fitted shape and the effective
+scale `1 / η_eff = Σ f_i / η(V_i)`. The fits, factors, interval method and
+statement are those above. The block differs from the scalar one as follows.
+
+- `levels` echoes the supplied `{voltage, fraction}` pairs (V, dimensionless)
+  in input order, including inactive ones. `period` echoes the supplied
+  period in the unit of `times` and is absent if none was given. There is no
+  `use_voltage`, `target_life` or `max_voltage`.
+- Each law adds `effective_scale`, η_eff in the unit of `times`, before the
+  temperature, area and fraction factors.
+- With a `period`, each law also has `period_average_bound`: a bound on the
+  difference between the exact and period-average quantiles, **as a fraction
+  of that law's `life`** (dimensionless). The difference comes from where
+  breakdown falls within a partial cycle. The bound holds under additive
+  damage without recovery only; it says nothing about the error of that
+  assumption or of the fit. A computed zero (a single active level filling
+  the period) is reported as `0.0`. For an on/off wave of duty D it is
+  (1 − D) × `period` / `life`. A value that is not small means the period is
+  not short against the life.
+- `extrapolation` has `highest_over_highest` and `lowest_over_lowest`, the
+  highest and lowest **active** level voltages (positive voltage and
+  fraction) over the highest and lowest tested voltages, in place of
+  `voltage_over_highest` and `voltage_over_lowest`.
+
 If any projected number is non-finite, including an interval bound, the
-run fails before writing the report.
+run fails before writing the report, with an error naming the field. This
+includes `effective_scale`: it can overflow while `life` and the bound are
+finite, and the run is then refused too (there is no overflow
+representation).
 
 ### Numeric representation
 

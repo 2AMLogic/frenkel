@@ -727,7 +727,7 @@ pub struct Summary {
     pub weibull: Option<WeibullSummary>,
     /// Present when `[projection]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub projection: Option<projection::ProjectionSummary>,
+    pub projection: Option<projection::ProjectionReport>,
     /// Present when `[rating]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rating: Option<rating::RatingSummary>,

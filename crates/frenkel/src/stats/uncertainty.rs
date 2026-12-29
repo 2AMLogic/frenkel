@@ -17,8 +17,8 @@
 //! ```
 //!
 //! The derivative is a deterministic central difference (a four-point
-//! Richardson stencil), so the result does not depend on thread count; no
-//! parallelism is used. The variance is split into **sampling** (supplied by
+//! Richardson stencil), or analytic where the caller knows it in closed form,
+//! so the result does not depend on thread count; no parallelism is used. The variance is split into **sampling** (supplied by
 //! the caller), **parameter** (this module) and **combined** (their sum, the
 //! two being independent), with the input of the largest parameter share
 //! named.
@@ -96,11 +96,11 @@ impl InputStatus {
 
 /// An alternative sourced value of an input.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Alternative {
+pub struct Alternative<'a> {
     /// The value, in the input's unit.
     pub value: f64,
     /// Citation key (`CONTRIBUTING.md`, "Data"). Not empty.
-    pub citation: &'static str,
+    pub citation: &'a str,
 }
 
 /// Why a propagation was refused.
@@ -121,6 +121,8 @@ pub enum UncertaintyError {
     /// The function returned a value that is not finite and positive, so
     /// `ln y` is undefined. The value is the offending output.
     NonPositiveOutput(f64),
+    /// The sensitivity to an input is too large to represent.
+    NonFiniteSensitivity(&'static str),
 }
 
 impl fmt::Display for UncertaintyError {
@@ -141,6 +143,7 @@ impl fmt::Display for UncertaintyError {
             Self::InvalidSamplingVariance => {
                 f.write_str("sampling variance must be finite and non-negative")
             }
+            Self::NonFiniteSensitivity(n) => write!(f, "{n}: sensitivity is not finite"),
             Self::NonPositiveOutput(y) => {
                 write!(
                     f,
@@ -155,15 +158,18 @@ impl std::error::Error for UncertaintyError {}
 
 /// One declared input of a propagation.
 #[derive(Debug, Clone)]
-pub struct Input {
+pub struct Input<'a> {
     name: &'static str,
     parameter: Parameter,
     sigma: Option<f64>,
     scale: Scale,
-    alternatives: Vec<Alternative>,
+    /// Analytic `(sensitivity on the input's scale, ∂²ln y/∂x² / ∂ln y/∂x)`,
+    /// the second against `x` itself and used for a [`Scale::Linear`] input.
+    analytic: Option<(f64, f64)>,
+    alternatives: Vec<Alternative<'a>>,
 }
 
-impl Input {
+impl<'a> Input<'a> {
     /// An input taking its value and standard uncertainty from `parameter`.
     pub fn new(name: &'static str, parameter: Parameter) -> Self {
         Self {
@@ -171,6 +177,7 @@ impl Input {
             sigma: parameter.uncertainty(),
             parameter,
             scale: Scale::Linear,
+            analytic: None,
             alternatives: Vec::new(),
         }
     }
@@ -189,9 +196,32 @@ impl Input {
         self
     }
 
+    /// A log-scale input in which `ln y` is known to be linear in `ln x` with
+    /// slope `s`: `s` is used as is, with no finite difference (a perturbed
+    /// value or output may not be distinguishable from the nominal one).
+    #[must_use]
+    pub(crate) fn power_law(mut self, s: f64) -> Self {
+        self.scale = Scale::Log;
+        self.analytic = Some((s, 0.0));
+        self
+    }
+
+    /// A linear-scale input with known derivatives of `ln y`: `slope` is
+    /// `∂ln y/∂x` and `relative_curvature` is `(∂²ln y/∂x²) / slope`. No
+    /// finite difference is taken, so the accuracy does not depend on how
+    /// close the value is to the edge of the function's domain. A declared
+    /// `σ` must still leave `ln y` defined a few thousandths of `σ` to either
+    /// side.
+    #[must_use]
+    pub(crate) fn derivatives(mut self, slope: f64, relative_curvature: f64) -> Self {
+        self.scale = Scale::Linear;
+        self.analytic = Some((slope, relative_curvature));
+        self
+    }
+
     /// Add alternative sourced values, evaluated one at a time.
     #[must_use]
-    pub fn with_alternatives(mut self, alternatives: &[Alternative]) -> Self {
+    pub fn with_alternatives(mut self, alternatives: &[Alternative<'a>]) -> Self {
         self.alternatives.extend_from_slice(alternatives);
         self
     }
@@ -228,13 +258,13 @@ impl Input {
 
 /// The range of the output over one input's alternatives.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct AlternativeSpread {
+pub struct AlternativeSpread<'a> {
     /// The input.
     pub input: &'static str,
     /// Smallest output, and the alternative that gives it.
-    pub low: (f64, Alternative),
+    pub low: (f64, Alternative<'a>),
     /// Largest output, and the alternative that gives it.
-    pub high: (f64, Alternative),
+    pub high: (f64, Alternative<'a>),
 }
 
 /// What the propagation says about one input.
@@ -256,7 +286,7 @@ pub struct InputReport {
 
 /// The result of [`propagate`].
 #[derive(Debug, Clone, PartialEq)]
-pub struct Propagation {
+pub struct Propagation<'a> {
     /// `f` at the nominal inputs.
     pub nominal: f64,
     /// One report per input, in input order.
@@ -272,10 +302,10 @@ pub struct Propagation {
     /// (the first one on a tie).
     pub dominant: Option<&'static str>,
     /// Output range over each input that has alternatives.
-    pub spreads: Vec<AlternativeSpread>,
+    pub spreads: Vec<AlternativeSpread<'a>>,
 }
 
-impl Propagation {
+impl Propagation<'_> {
     /// Standard deviation of `ln y` from the parameters.
     pub fn parameter_sd(&self) -> f64 {
         self.parameter_variance.sqrt()
@@ -329,13 +359,63 @@ impl Propagation {
 /// # Errors
 ///
 /// See [`UncertaintyError`].
-pub fn propagate<F>(
-    inputs: &[Input],
+pub fn propagate<'a, F>(
+    inputs: &[Input<'a>],
     f: F,
     sampling_variance: Option<f64>,
-) -> Result<Propagation, UncertaintyError>
+) -> Result<Propagation<'a>, UncertaintyError>
 where
     F: Fn(&[f64]) -> f64,
+{
+    let value = |x: &[f64]| positive(f(x));
+    let ln_value = |x: &[f64]| value(x).map(f64::ln);
+    propagate_with(inputs, ln_value, value, sampling_variance)
+}
+
+/// [`propagate`] for a function given as `ln y`, so that neither `y` nor an
+/// intermediate has to be representable at the nominal and finite-difference
+/// points. [`Propagation::nominal`] is `exp(ln y)` and may then be zero or
+/// infinite. An alternative's output is reported as `y` and must still be
+/// finite and positive.
+pub(crate) fn propagate_ln<'a, F>(
+    inputs: &[Input<'a>],
+    ln_f: F,
+    sampling_variance: Option<f64>,
+) -> Result<Propagation<'a>, UncertaintyError>
+where
+    F: Fn(&[f64]) -> f64,
+{
+    let checked = |x: &[f64]| {
+        let l = ln_f(x);
+        if l.is_finite() {
+            Ok(l)
+        } else {
+            Err(UncertaintyError::NonPositiveOutput(l.exp()))
+        }
+    };
+    let value = |x: &[f64]| positive(ln_f(x).exp());
+    propagate_with(inputs, checked, value, sampling_variance)
+}
+
+fn positive(y: f64) -> Result<f64, UncertaintyError> {
+    if y.is_finite() && y > 0.0 {
+        Ok(y)
+    } else {
+        Err(UncertaintyError::NonPositiveOutput(y))
+    }
+}
+
+/// The body of [`propagate`]: `ln_f` is evaluated at the nominal and
+/// finite-difference points, `value` at the alternatives.
+fn propagate_with<'a, L, V>(
+    inputs: &[Input<'a>],
+    ln_f: L,
+    value: V,
+    sampling_variance: Option<f64>,
+) -> Result<Propagation<'a>, UncertaintyError>
+where
+    L: Fn(&[f64]) -> Result<f64, UncertaintyError>,
+    V: Fn(&[f64]) -> Result<f64, UncertaintyError>,
 {
     if inputs.is_empty() {
         return Err(UncertaintyError::NoInputs);
@@ -349,16 +429,8 @@ where
         i.validate()?;
     }
     let x0: Vec<f64> = inputs.iter().map(|i| i.parameter.value()).collect();
-    let ln_f = |x: &[f64]| -> Result<f64, UncertaintyError> {
-        let y = f(x);
-        if y.is_finite() && y > 0.0 {
-            Ok(y.ln())
-        } else {
-            Err(UncertaintyError::NonPositiveOutput(y))
-        }
-    };
     let l0 = ln_f(&x0)?;
-    let nominal = f(&x0);
+    let nominal = value(&x0).unwrap_or_else(|_| l0.exp());
 
     let mut reports = Vec::with_capacity(inputs.len());
     let mut spreads = Vec::new();
@@ -367,11 +439,15 @@ where
     for (k, input) in inputs.iter().enumerate() {
         let x = x0[k];
         let sigma = input.sigma.unwrap_or(0.0);
-        // Step in the sensitivity variable: ln x for Log, x for Linear.
-        let h = match input.scale {
-            Scale::Log => STEP,
-            Scale::Linear => STEP * x.abs().max(sigma).max(f64::MIN_POSITIVE.sqrt()),
+        // For g = ln y against ln x, d ln y/dx = g'/x and d²ln y/dx² =
+        // (g'' - g')/x². Use the relative sigma directly so neither x² nor
+        // (g'/x)² has to be representable.
+        let scaled_sigma = match input.scale {
+            Scale::Linear => sigma,
+            Scale::Log => sigma / x,
         };
+        // `relative_curvature` is `(d²ln y/dx²)/(dln y/dx)`, times `x` for a
+        // log input, so that it times `scaled_sigma` is the curvature ratio.
         let at = |t: f64| -> Result<f64, UncertaintyError> {
             let mut xs = x0.clone();
             xs[k] = match input.scale {
@@ -380,26 +456,48 @@ where
             };
             ln_f(&xs)
         };
-        let (p1, m1, p2, m2) = (at(h)?, at(-h)?, at(2.0 * h)?, at(-2.0 * h)?);
-        // Four-point central difference, error O(h^4); and the three-point
-        // second difference.
-        let slope = (8.0 * (p1 - m1) - (p2 - m2)) / (12.0 * h);
-        let curv = (p1 - 2.0 * l0 + m1) / (h * h);
-        // d ln y / d x for the variance, whatever the reported scale.
-        let slope_x = match input.scale {
-            Scale::Linear => slope,
-            Scale::Log => slope / x,
+        let (slope, relative_curvature) = match input.analytic {
+            Some((slope, linear)) => {
+                if !slope.is_finite() {
+                    return Err(UncertaintyError::NonFiniteSensitivity(input.name));
+                }
+                match input.scale {
+                    Scale::Linear => {
+                        if sigma > 0.0 {
+                            at(2.0 * STEP * sigma)?;
+                            at(-2.0 * STEP * sigma)?;
+                        }
+                        (slope, linear)
+                    }
+                    // `ln y` linear in `ln x`: g'' = 0.
+                    Scale::Log => (slope, -1.0),
+                }
+            }
+            None => {
+                // Step in the sensitivity variable: ln x for Log, x for Linear.
+                let h = match input.scale {
+                    Scale::Log => STEP,
+                    Scale::Linear => STEP * x.abs().max(sigma).max(f64::MIN_POSITIVE.sqrt()),
+                };
+                let (p1, m1, p2, m2) = (at(h)?, at(-h)?, at(2.0 * h)?, at(-2.0 * h)?);
+                // Four-point central difference, error O(h^4); and the three-point
+                // second difference.
+                let slope = (8.0 * (p1 - m1) - (p2 - m2)) / (12.0 * h);
+                let curv = (p1 - 2.0 * l0 + m1) / (h * h);
+                let curvature_term = match input.scale {
+                    Scale::Linear => curv,
+                    Scale::Log => curv - slope,
+                };
+                (slope, curvature_term / slope)
+            }
         };
-        let variance = slope_x * slope_x * sigma * sigma;
-        let ratio = if sigma > 0.0 && slope_x != 0.0 {
-            let curv_x = match input.scale {
-                Scale::Linear => curv,
-                // d²/dx² = (g'' - g') / x² for g = ln y against ln x.
-                Scale::Log => (curv - slope) / (x * x),
-            };
-            (curv_x * sigma / slope_x).abs()
+        let (variance, ratio) = if sigma > 0.0 && slope != 0.0 {
+            (
+                (slope * scaled_sigma).powi(2),
+                relative_curvature.abs() * scaled_sigma,
+            )
         } else {
-            0.0
+            (0.0, 0.0)
         };
         parameter_variance += variance;
         if variance > 0.0 && dominant.is_none_or(|(_, v)| variance > v) {
@@ -414,13 +512,12 @@ where
             curvature_ratio: ratio,
         });
         if !input.alternatives.is_empty() {
-            let mut lo: Option<(f64, Alternative)> = None;
-            let mut hi: Option<(f64, Alternative)> = None;
+            let mut lo: Option<(f64, Alternative<'_>)> = None;
+            let mut hi: Option<(f64, Alternative<'_>)> = None;
             for a in &input.alternatives {
                 let mut xs = x0.clone();
                 xs[k] = a.value;
-                ln_f(&xs)?;
-                let y = f(&xs);
+                let y = value(&xs)?;
                 if lo.is_none_or(|(v, _)| y < v) {
                     lo = Some((y, *a));
                 }
@@ -463,7 +560,7 @@ mod tests {
         (x[1] / x[2]).powf(x[0])
     }
 
-    fn power_law_inputs(sigma_n: Option<f64>) -> Vec<Input> {
+    fn power_law_inputs(sigma_n: Option<f64>) -> Vec<Input<'static>> {
         vec![
             Input::new("n", Parameter::new(44.0, "1", SRC, sigma_n)),
             Input::new("V1", Parameter::assumed(V1, "V")).log_scale(),

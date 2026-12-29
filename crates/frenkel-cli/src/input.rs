@@ -190,6 +190,7 @@ pub struct WeibullSection {
 }
 
 /// `[projection]` (M11). Row i of the three arrays is one observation.
+/// The use condition is exactly one of `use_voltage` and `levels`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectionSection {
@@ -199,8 +200,12 @@ pub struct ProjectionSection {
     pub censored: Vec<bool>,
     /// Stress voltage of each observation (V).
     pub voltage: Vec<f64>,
-    /// Voltage at which to project life (V).
-    pub use_voltage: f64,
+    /// Constant voltage at which to project life (V).
+    pub use_voltage: Option<f64>,
+    /// Levels of a periodic use profile.
+    pub levels: Option<Vec<ProfileLevel>>,
+    /// Profile period, in the unit of `times`; only with `levels`.
+    pub period: Option<f64>,
     /// Use area divided by test area.
     pub area_ratio: f64,
     /// Caller-supplied ratio of Weibull scales at use and stress temperatures.
@@ -208,7 +213,33 @@ pub struct ProjectionSection {
     /// Cumulative failure fraction at the use area.
     pub target_fraction: f64,
     /// Life required for the maximum voltage, in the unit of `times`.
-    pub target_life: f64,
+    /// Required with `use_voltage`; unused with `levels`.
+    pub target_life: Option<f64>,
+    /// `[projection.uncertainty]`: declared uncertainty of
+    /// `temperature_factor` and `target_fraction`.
+    pub uncertainty: Option<ProjectionUncertaintySection>,
+}
+
+/// `[projection.uncertainty]` (#871): declared uncertainty of the two inputs
+/// the fit interval holds exact, propagated by
+/// `frenkel::stats::projection_uncertainty`. At least one key.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectionUncertaintySection {
+    /// Uncertainty of `projection.temperature_factor`.
+    pub temperature_factor: Option<ValueUncertainty>,
+    /// Uncertainty of `projection.target_fraction`.
+    pub target_fraction: Option<ValueUncertainty>,
+}
+
+/// One entry of `projection.levels`, as `frenkel::stats::projection_profile::Level`.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProfileLevel {
+    /// Voltage (V); zero is an off state.
+    pub voltage: f64,
+    /// Fraction of the period spent at `voltage`.
+    pub fraction: f64,
 }
 
 /// The route of `[low_tail]`.
@@ -266,7 +297,7 @@ impl LowTailSection {
     }
 }
 
-/// One sourced alternative value of `[uncertainty.extension-slope]`.
+/// One sourced alternative value of a [`ValueUncertainty`].
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AlternativeEntry {
@@ -277,15 +308,16 @@ pub struct AlternativeEntry {
     pub source: Option<String>,
 }
 
-/// `[uncertainty.extension-slope]`: the Weibull slope used to extend the fit
-/// to the target area and time, stated as an absolute 1-sigma (same unit as
-/// the slope, which is dimensionless) and/or sourced alternatives.
+/// An input's uncertainty, stated as an absolute 1-sigma (in the unit of the
+/// value) and/or sourced alternatives: `[uncertainty.extension-slope]` (the
+/// Weibull slope used to extend the fit to the target area and time) and the
+/// tables of `[projection.uncertainty]`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct SlopeUncertainty {
+pub struct ValueUncertainty {
     /// Absolute standard uncertainty, `>= 0`; `0` declares the input exact.
     pub sigma: Option<f64>,
-    /// Alternative sourced slopes; at least one when the key is present.
+    /// Alternative sourced values; at least one when the key is present.
     pub alternatives: Option<Vec<AlternativeEntry>>,
 }
 
@@ -310,7 +342,7 @@ pub struct UncertaintySection {
     pub anchor_quantile: Option<f64>,
     /// The extension slope (absolute sigma, or alternatives).
     #[serde(rename = "extension-slope")]
-    pub extension_slope: Option<SlopeUncertainty>,
+    pub extension_slope: Option<ValueUncertainty>,
     /// The area ratio (relative sigma).
     #[serde(rename = "area-ratio")]
     pub area_ratio: Option<RelativeUncertainty>,
@@ -365,10 +397,10 @@ pub struct RatingReference {
 #[serde(deny_unknown_fields)]
 pub struct RatingUncertaintySection {
     /// Uncertainty of `rating.reference.fraction`.
-    pub reference_fraction: Option<SlopeUncertainty>,
+    pub reference_fraction: Option<ValueUncertainty>,
     /// Uncertainty of the power-law exponent `n`; needs a budget of one held
     /// segment.
-    pub exponent: Option<SlopeUncertainty>,
+    pub exponent: Option<ValueUncertainty>,
 }
 
 /// A rate law of `frenkel::kinetics` (M2), as named by `rate_law.law`.

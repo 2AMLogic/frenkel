@@ -1035,8 +1035,8 @@ Python exposure of this solve are not built.
 **Status (issue #403): parameter-uncertainty primitive in.** `stats::uncertainty` propagates
 declared input uncertainties to a derived output (first order, log space, independent inputs) and
 reports parameter apart from sampling variance ([`design/m11-parameter-uncertainty.md`](design/m11-parameter-uncertainty.md)).
-Low-tail (#406) and rating (#877, `[rating.uncertainty]`) are wired into the
-command line; wiring into projection is open.
+Low-tail (#406), projection (#871, `[projection.uncertainty]`) and rating (#877,
+`[rating.uncertainty]`) are wired into the command line.
 
 A two-mode (intrinsic plus extrinsic) Weibull mixture fit with profile bounds and
 per-mode area scaling is in (#367, `stats::mixture`, `docs/weibull-statistics.md`
