@@ -920,10 +920,8 @@ pre-breakdown channel and no other defect, so the resistance is the spot's
 alone. It needs `[lattice]` and cannot be combined with `[stack_mc]`. It adds
 a section and no `schema_version` meaning change.
 
-Every key is a number you state, a source or `assumed`: the library has no
-default for any of them, and each is reported as `user` in `parameters`. The
-section shares its name with the shunt network of #346, which adds its own
-keys and takes none of these.
+State the numeric parameters for the selected law. Each supplied physical
+parameter is reported as `user` in `parameters`.
 
 | Key | Unit | Meaning |
 |---|---|---|
@@ -933,17 +931,26 @@ keys and takes none of these.
 | `temperature`, `eps_r`, `barrier_offset` (eV), `mass_ratio` | K, 1, eV, 1 | The film (`ConductionLayer::from_ev`; the thickness is `[lattice].thickness`). |
 | `D0`, `E_a`, `f1` | m^2/s, J, 1 | `GrowthLaw`. |
 | `r_th`, `f2` | K/W, 1 | `SpotHeating` (ambient is `temperature`). |
-| `qpc_modes`, `qpc_phi`, `qpc_alpha`, `branch_cutoff` | 1, J, 1/J, 1 | `QuantumPointContact` and `BranchThreshold`. |
+| `spot_law` | optional string | `"fixed"` (default) or `"coupled"`. Below the cut-off, the coupled contact's zero-bias conductance equals the spot conductance. At and above the cut-off both laws are ohmic. |
+| `qpc_modes` | 1 | Mode count, required for `fixed`. Omit for `coupled`, which derives it from the spot conductance. |
+| `qpc_phi`, `qpc_alpha`, `branch_cutoff` | J, 1/J, 1 | Contact barrier, curvature and cut-off in units of the conductance quantum. Required for both laws. |
 | `g_initial`, `dt`, `steps` | S, s, integer | Growth stepping, `steps` at least 1. |
 | `t_obs`, `stop_eps` | s, 1 | `StopCriterion` and the regime window. |
 | `i_fail`, `hard_fraction` | A, (0, 1) | `RegimeCriteria`. |
 | `t_warn`, `i_runaway`, `max_radius` | K, A, m | `ValidityLimits`; a set flag shows as `out_of_range`. |
 
 With neither `series_resistance` nor `compliance_current` the source is ideal:
-the section does nothing and the output is unchanged. Otherwise every other
-key is required, and a zero or negative `series_resistance` or
-`compliance_current` is refused. The run must last at least `t_obs`
-(`steps * dt`).
+the section does nothing and the output is unchanged. For an active circuit,
+supply the growth and contact parameters for the selected law. A zero or
+negative `series_resistance` or `compliance_current` is refused. The run
+must last at least `t_obs` (`steps * dt`).
+
+The law applies during growth, during read-out of the median ensemble member,
+and to read currents and delivered energy under `stress.mode = "closed_loop"`.
+When supplied, `spot_law` appears in the `circuit` and `closed_loop` summary
+blocks for those runs. Omission selects the fixed law and omits the field.
+The [coupled example](../../examples/circuit_coupled.toml) keeps the spot
+below the cut-off during growth and read-out.
 
 `summary.json` has a `circuit` block: `drive` (`voltage` or `compliance`),
 `series_resistance`, `compliance_current`, `regime` (`stable_soft`,
@@ -957,8 +964,9 @@ apply is absent, not `null`. If growth has not stopped, `stopped` is
 direction (a lower compliance gives a higher final resistance) is the
 model's own and is tested; the magnitude waits on a read source
 (`docs/literature/m5-compliance-trend.md`). `examples/circuit.toml` runs it.
-Out of scope: resistance quantiles over many runs, I-V of the broken spot,
-shunt networks (#346), continued stress (#345).
+With `ensemble_samples` and `ensemble_seed`, the `ensemble` block includes
+resistance quantiles. Supply `read_voltage_low` and `read_voltage_high` to
+read the median member at those terminal voltages.
 
 ### `[network]` (M4/M6, #883)
 
