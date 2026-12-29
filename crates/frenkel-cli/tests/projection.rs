@@ -1128,39 +1128,74 @@ fn far_from_data(times: &[f64], voltage: &[f64], levels: &[(f64, f64)]) -> toml:
 }
 
 #[test]
-fn an_unrepresentable_voltage_scale_names_the_field() {
-    let times = [4.0, 1.0, 3.8];
-    let voltage = [1e-100, 1e-80, 1e-60];
-    // A limit near 2.5e-101 V over a 1e240 V peak rounds to a zero factor. The
-    // target is the forward life of that limit beside an idle level.
-    let at_limit = far_from_data(&times, &voltage, &[(2.5e-101, 0.5), (0.0, 0.5)]);
-    let life = summary(&at_limit)["laws"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["law"] == "one_over_e")
-        .unwrap()["life"]
+fn tiny_voltage_scales_respect_the_solved_peak() {
+    fn one_over_e(report: &Value) -> &Value {
+        report["laws"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["law"] == "one_over_e")
+            .unwrap()
+    }
+    let profile = |peak, low| {
+        far_from_data(
+            &[4.0, 1.0, 3.8],
+            &[1e-100, 1e-80, 1e-60],
+            &[(peak, 0.5), (low, 0.5)],
+        )
+    };
+    // Set the target to the forward life at the lower bracket endpoint.
+    let limit = 2.5e-101;
+    let life = one_over_e(&summary(&profile(limit, 0.0)))["life"]
         .as_f64()
         .unwrap();
-    let underflow = far_from_data(&times, &voltage, &[(1e240, 0.5), (1e-60, 0.5)]);
-    // A limit far above a 1e-308 V peak overflows the factor.
-    let overflow = far_from_data(
-        &[1.0, 1.1, 8.0, 8.8, 0.5, 0.55],
-        &[1e-155, 1e-155, 1e-70, 1e-70, 100.0, 100.0],
-        &[(1e-308, 1.0)],
-    );
-    for (mut input, life, error) in [
-        (underflow, life, "max_voltage.scale rounds to zero"),
-        (overflow, 0.2, "non-finite max_voltage.scale"),
-    ] {
-        // The forward report succeeds; only the solve is refused.
+    let with_target = |peak| {
+        let mut input = profile(peak, 1e-60);
+        // The forward report succeeds even when the solve cannot report a scale.
         summary(&input);
         input["projection"]
             .as_table_mut()
             .unwrap()
             .insert("target_life".into(), life.into());
-        refused(&input, error);
+        input
+    };
+    refused(&with_target(1e240), "max_voltage.scale rounds to zero");
+    let smallest = 0.0_f64.next_up();
+    let exact_peak = limit / smallest;
+    for peak in [8e222, 3e222, exact_peak.next_up().next_up()] {
+        refused(
+            &with_target(peak),
+            "max_voltage.scale rounds the peak above the solved limit",
+        );
     }
+
+    // The smallest positive multiplier is usable when it reproduces the limit.
+    let solved = summary(&with_target(exact_peak));
+    let max = &one_over_e(&solved)["max_voltage"];
+    bits(&max["scale"], smallest);
+    bits(&max["limit"], limit);
+    let scale = max["scale"].as_f64().unwrap();
+    let applied = summary(&profile(exact_peak * scale, 1e-60 * scale));
+    bits(&one_over_e(&applied)["life"], life);
+
+    // One floating-point step above this limit is within relative roundoff.
+    let nearby = summary(&with_target(exact_peak.next_up()));
+    bits(&one_over_e(&nearby)["max_voltage"]["scale"], smallest);
+}
+
+#[test]
+fn overflowing_voltage_scale_names_the_field() {
+    let mut input = far_from_data(
+        &[1.0, 1.1, 8.0, 8.8, 0.5, 0.55],
+        &[1e-155, 1e-155, 1e-70, 1e-70, 100.0, 100.0],
+        &[(1e-308, 1.0)],
+    );
+    summary(&input);
+    input["projection"]
+        .as_table_mut()
+        .unwrap()
+        .insert("target_life".into(), 0.2.into());
+    refused(&input, "non-finite max_voltage.scale");
 }
 
 #[test]

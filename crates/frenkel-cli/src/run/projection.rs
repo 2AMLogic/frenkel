@@ -278,11 +278,18 @@ fn profile_max_voltage(
     Ok(match max_voltage {
         MaxVoltage::Limit(v) => {
             let limit = finite("max_voltage.limit", v)?;
-            let scale = finite("max_voltage.scale", v / peak_active)?;
+            let scale = finite("max_voltage.scale", limit / peak_active)?;
             // A zero factor would turn every level off instead of giving `limit`.
             if scale <= 0.0 {
                 return Err(CliError::Run(
                     "[projection] max_voltage.scale rounds to zero".into(),
+                ));
+            }
+            // A subnormal factor can be positive yet overshoot the limit by a
+            // large fraction. Allow ordinary relative roundoff at the solved peak.
+            if scale.is_subnormal() && scale * peak_active - limit > f64::EPSILON * limit {
+                return Err(CliError::Run(
+                    "[projection] max_voltage.scale rounds the peak above the solved limit".into(),
                 ));
             }
             out::ProfileMaxVoltage::Limit { limit, scale }
