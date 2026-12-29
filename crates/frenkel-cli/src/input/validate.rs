@@ -15,11 +15,11 @@ use serde::Deserialize;
 use crate::error::CliError;
 
 use super::{
-    CircuitSection, DoseSource, GapGeometryKind, GapSection, GradingInput, GradingKeys, Input,
-    IntegratorSection, IntegratorTable, LawName, LowTailMethod, LowTailSection, MechanismInput,
-    Number, PopulationSection, ProjectionSection, Quantity, RateLawSection, SegmentInput,
-    StackGeometry, StackMcSection, StackSection, StressMode, StressSection, UncertaintySection,
-    SUPPORTED_VERSIONS,
+    CircuitSection, DoseSource, FrequencyTermSection, GapGeometryKind, GapSection, GradingInput,
+    GradingKeys, Input, IntegratorSection, IntegratorTable, LawName, LowTailMethod, LowTailSection,
+    MechanismInput, Number, PopulationSection, ProjectionSection, Quantity, RateLawSection,
+    SegmentInput, StackGeometry, StackMcSection, StackSection, StressMode, StressSection,
+    UncertaintySection, SUPPORTED_VERSIONS,
 };
 
 fn names<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> String {
@@ -875,6 +875,7 @@ impl Input {
             present.push(("segments", s.segments.is_some()));
             present.push(("cap", s.cap.is_some()));
             present.push(("termination", s.termination.is_some()));
+            present.push(("frequency_term", s.frequency_term.is_some()));
             if s.temperature.is_none() {
                 return Err(CliError::Invalid("`stress.temperature` is required".into()));
             }
@@ -911,6 +912,9 @@ impl Input {
             }
             if mode == StressMode::ClosedLoop {
                 self.validate_closed_loop(s)?;
+            }
+            if let Some(term) = &s.frequency_term {
+                self.validate_frequency_term(term)?;
             }
             if let Some(i) = &self.integrator {
                 Self::validate_integrator_table(i, mode)?;
@@ -1006,6 +1010,38 @@ impl Input {
                  and spot: give [circuit] with `series_resistance` or `compliance_current`"
                     .into(),
             ));
+        }
+        Ok(())
+    }
+
+    /// `[stress.frequency_term]`: the term's parameters, and a rate law built
+    /// with the matching local-field factor `L(f0)`. The frequency range of
+    /// `stress.period` is the library's check, made when the stress is built.
+    fn validate_frequency_term(&self, term: &FrequencyTermSection) -> Result<(), CliError> {
+        let term = term.to_library()?;
+        let Some(r) = &self.rate_law else {
+            return Ok(());
+        };
+        let law = parse_law(r.law.as_deref())?;
+        if law != LawName::ThermochemicalE {
+            return Err(CliError::Invalid(format!(
+                "`rate_law.law = \"{}\"` cannot apply `stress.frequency_term`: the term \
+                 scales the field against the local-field factor `rate_law.L` of \
+                 \"thermochemical_e\"",
+                law.name()
+            )));
+        }
+        let want = term.reference_local_field_factor().value();
+        // `check_rate_law_section` requires `L` of this law.
+        let got = r.l.expect("checked by check_rate_law_section").value;
+        // Relative slack for a decimal writing of `(2 + eps_r) / 3`.
+        let matches = (got - want).abs() <= 1.0e-9 * want;
+        if !matches {
+            return Err(CliError::Invalid(format!(
+                "rate_law.L: {got} does not match the frequency term; it must be \
+                 (2 + eps_r(f0)) / 3 = {want} for stress.frequency_term.eps_r = {}",
+                term.eps_r_f0()
+            )));
         }
         Ok(())
     }
