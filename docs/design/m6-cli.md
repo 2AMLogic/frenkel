@@ -269,17 +269,10 @@ or data whose likelihood has no finite maximum, fails the run with the
 library's `FitError` message; no requested law is dropped. Each law fits a
 Weibull with a shared shape `beta` and `ln eta = a + b x`, where `x` is the
 field `V / t_ox` (`thermochemical_e`), `t_ox / V` (`one_over_e`) or `ln V`
-(the other two), with `t_ox = comparison::OXIDE_THICKNESS` (2.67 nm). The
-output is described under "Model-selection report".
-
-```toml
-schema_version = 1
-
-[model_selection]
-times    = [41.0, 77.0, 150.0, 9.0, 17.5, 33.0]
-censored = [false, false, true, false, false, true]
-voltage  = [2.6, 2.6, 2.6, 3.0, 3.0, 3.0]
-```
+(the other two), with `t_ox = comparison::OXIDE_THICKNESS` (2.67 nm).
+The [runnable example](../../examples/model_selection.toml) compares all four
+laws at three voltages. See the [model-selection report](#model-selection-report)
+for the output fields.
 
 ### `[rating]` and `[rating.uncertainty]` (M2/M11, #877)
 
@@ -1501,7 +1494,7 @@ adds nothing to `samples.csv`.
 | `law` | The law's name. |
 | `beta` | Fitted Weibull shape. |
 | `intercept`, `slope` | `a` and `b` of `ln eta = a + b x`, with `x` as above. |
-| `k` | Number of fitted parameters (3). |
+| `k` | Number of fitted parameters. With multiple distinct covariate values, the fit estimates `beta`, `intercept` and `slope` (3). If all values round to one level, the fit fixes `slope` at zero (2). |
 | `n` | Number of observations, censored included. |
 | `failures` | Number of failures. |
 | `log_likelihood` | Maximised log-likelihood (density form, in the unit of `times`). |
@@ -1513,11 +1506,11 @@ adds nothing to `samples.csv`.
 in its `best` column. `power_law` and `hydrogen_release` use the same
 covariate here, so they always tie, and a win of that form is reported as both.
 
-All candidates have the same `k` and `n`, so **AIC and BIC rank them
-identically** and `delta_bic` equals `delta_aic` up to rounding. In BIC, `n`
-counts **all observations, censored included**. That is the library's
-convention, not Schwarz's: his result does not cover censored data
-(`model_selection` module documentation).
+All candidates use the same `n`, which counts **all observations, censored
+included**. When the candidates also have the same `k`, **AIC and BIC rank
+them identically** and `delta_bic` equals `delta_aic` up to rounding. The
+library uses all observations for BIC by convention. Schwarz's result does
+not cover censored data (see the `model_selection` module documentation).
 
 ### Numeric representation
 

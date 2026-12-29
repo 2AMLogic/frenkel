@@ -120,8 +120,11 @@ fn check(text: &str, laws: &[Law]) {
 }
 
 #[test]
-fn all_four_laws_by_default() {
-    check(&good(""), &Law::ALL);
+fn example_compares_all_four_laws_by_default() {
+    check(
+        include_str!("../../../examples/model_selection.toml"),
+        &Law::ALL,
+    );
 }
 
 #[test]
@@ -130,6 +133,26 @@ fn a_subset_keeps_its_order_and_deltas_are_within_it() {
         &good("laws = [\"one_over_e\", \"thermochemical_e\"]"),
         &[Law::OneOverE, Law::ThermochemicalE],
     );
+}
+
+#[test]
+fn parameter_count_uses_each_laws_distinct_covariates() {
+    // These adjacent voltages give the same V / t_ox but distinct t_ox / V.
+    let v = 3.2_f64;
+    let text = input(
+        &[1.0, 2.0, 1.0, 2.0],
+        &[false; 4],
+        &[v, v, v.next_up(), v.next_up()],
+        r#"laws = ["thermochemical_e", "one_over_e"]"#,
+    );
+    let rows = run_text(&text)
+        .unwrap()
+        .summary
+        .model_selection
+        .unwrap()
+        .laws;
+    assert_eq!(rows[0].k, 2);
+    assert_eq!(rows[1].k, 3);
 }
 
 #[test]

@@ -1,0 +1,8 @@
+# Synthetic lifetimes in hours at three stress voltages. At each voltage,
+# three devices failed and the fourth was still running when observation ended.
+schema_version = 1
+
+[model_selection]
+times    = [41.0, 77.0, 118.0, 150.0, 9.0, 17.5, 26.0, 33.0, 2.1, 4.4, 6.0, 8.0]
+censored = [false, false, false, true, false, false, false, true, false, false, false, true]
+voltage  = [2.6, 2.6, 2.6, 2.6, 3.0, 3.0, 3.0, 3.0, 3.4, 3.4, 3.4, 3.4]
