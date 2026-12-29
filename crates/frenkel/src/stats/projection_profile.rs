@@ -259,6 +259,9 @@ fn validate(profile: &UseProfile<'_>) -> Result<(), ProjectionError> {
 /// dimensionless period bound derived from the same combined damage rate.
 pub(super) struct LevelLife {
     pub(super) ln_life: f64,
+    /// Standard error of `ln_life`, kept because the interval bounds may not
+    /// be representable.
+    pub(super) sd_ln: f64,
     pub(super) interval: Interval,
     effective_scale: f64,
     excess_share: f64,
@@ -322,9 +325,11 @@ pub(super) fn life_under_levels(
     let var = quadratic_form_inverse(&info, &g).ok_or(ProjectionError::Singular)?;
     let ln_eta_eff = -(reference + total.ln());
     let ln_life = ln_tau + ln_eta_eff + ln_c / fit.beta;
-    let half = Z_95 * var.sqrt();
+    let sd_ln = var.sqrt();
+    let half = Z_95 * sd_ln;
     Ok(LevelLife {
         ln_life,
+        sd_ln,
         interval: Interval {
             lower: (ln_life - half).exp(),
             upper: (ln_life + half).exp(),

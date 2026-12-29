@@ -160,6 +160,7 @@ pub struct Input<'a> {
     parameter: Parameter,
     sigma: Option<f64>,
     scale: Scale,
+    exact_sensitivity: Option<f64>,
     alternatives: Vec<Alternative<'a>>,
 }
 
@@ -171,6 +172,7 @@ impl<'a> Input<'a> {
             sigma: parameter.uncertainty(),
             parameter,
             scale: Scale::Linear,
+            exact_sensitivity: None,
             alternatives: Vec::new(),
         }
     }
@@ -186,6 +188,16 @@ impl<'a> Input<'a> {
     #[must_use]
     pub fn log_scale(mut self) -> Self {
         self.scale = Scale::Log;
+        self
+    }
+
+    /// A log-scale input in which `ln y` is known to be linear in `ln x` with
+    /// slope `s`: `s` is used as is, with no finite difference (a perturbed
+    /// value or output may not be distinguishable from the nominal one).
+    #[must_use]
+    pub(crate) fn power_law(mut self, s: f64) -> Self {
+        self.scale = Scale::Log;
+        self.exact_sensitivity = Some(s);
         self
     }
 
@@ -337,6 +349,56 @@ pub fn propagate<'a, F>(
 where
     F: Fn(&[f64]) -> f64,
 {
+    let value = |x: &[f64]| positive(f(x));
+    let ln_value = |x: &[f64]| value(x).map(f64::ln);
+    propagate_with(inputs, ln_value, value, sampling_variance)
+}
+
+/// [`propagate`] for a function given as `ln y`, so that neither `y` nor an
+/// intermediate has to be representable at the nominal and finite-difference
+/// points. [`Propagation::nominal`] is `exp(ln y)` and may then be zero or
+/// infinite. An alternative's output is reported as `y` and must still be
+/// finite and positive.
+pub(crate) fn propagate_ln<'a, F>(
+    inputs: &[Input<'a>],
+    ln_f: F,
+    sampling_variance: Option<f64>,
+) -> Result<Propagation<'a>, UncertaintyError>
+where
+    F: Fn(&[f64]) -> f64,
+{
+    let checked = |x: &[f64]| {
+        let l = ln_f(x);
+        if l.is_finite() {
+            Ok(l)
+        } else {
+            Err(UncertaintyError::NonPositiveOutput(l.exp()))
+        }
+    };
+    let value = |x: &[f64]| positive(ln_f(x).exp());
+    propagate_with(inputs, checked, value, sampling_variance)
+}
+
+fn positive(y: f64) -> Result<f64, UncertaintyError> {
+    if y.is_finite() && y > 0.0 {
+        Ok(y)
+    } else {
+        Err(UncertaintyError::NonPositiveOutput(y))
+    }
+}
+
+/// The body of [`propagate`]: `ln_f` is evaluated at the nominal and
+/// finite-difference points, `value` at the alternatives.
+fn propagate_with<'a, L, V>(
+    inputs: &[Input<'a>],
+    ln_f: L,
+    value: V,
+    sampling_variance: Option<f64>,
+) -> Result<Propagation<'a>, UncertaintyError>
+where
+    L: Fn(&[f64]) -> Result<f64, UncertaintyError>,
+    V: Fn(&[f64]) -> Result<f64, UncertaintyError>,
+{
     if inputs.is_empty() {
         return Err(UncertaintyError::NoInputs);
     }
@@ -349,16 +411,8 @@ where
         i.validate()?;
     }
     let x0: Vec<f64> = inputs.iter().map(|i| i.parameter.value()).collect();
-    let ln_f = |x: &[f64]| -> Result<f64, UncertaintyError> {
-        let y = f(x);
-        if y.is_finite() && y > 0.0 {
-            Ok(y.ln())
-        } else {
-            Err(UncertaintyError::NonPositiveOutput(y))
-        }
-    };
     let l0 = ln_f(&x0)?;
-    let nominal = f(&x0);
+    let nominal = value(&x0).unwrap_or_else(|_| l0.exp());
 
     let mut reports = Vec::with_capacity(inputs.len());
     let mut spreads = Vec::new();
@@ -367,24 +421,30 @@ where
     for (k, input) in inputs.iter().enumerate() {
         let x = x0[k];
         let sigma = input.sigma.unwrap_or(0.0);
-        // Step in the sensitivity variable: ln x for Log, x for Linear.
-        let h = match input.scale {
-            Scale::Log => STEP,
-            Scale::Linear => STEP * x.abs().max(sigma).max(f64::MIN_POSITIVE.sqrt()),
+        let (slope, curv) = match input.exact_sensitivity {
+            Some(s) => (s, 0.0),
+            None => {
+                // Step in the sensitivity variable: ln x for Log, x for Linear.
+                let h = match input.scale {
+                    Scale::Log => STEP,
+                    Scale::Linear => STEP * x.abs().max(sigma).max(f64::MIN_POSITIVE.sqrt()),
+                };
+                let at = |t: f64| -> Result<f64, UncertaintyError> {
+                    let mut xs = x0.clone();
+                    xs[k] = match input.scale {
+                        Scale::Log => x * t.exp(),
+                        Scale::Linear => x + t,
+                    };
+                    ln_f(&xs)
+                };
+                let (p1, m1, p2, m2) = (at(h)?, at(-h)?, at(2.0 * h)?, at(-2.0 * h)?);
+                // Four-point central difference, error O(h^4); and the three-point
+                // second difference.
+                let slope = (8.0 * (p1 - m1) - (p2 - m2)) / (12.0 * h);
+                let curv = (p1 - 2.0 * l0 + m1) / (h * h);
+                (slope, curv)
+            }
         };
-        let at = |t: f64| -> Result<f64, UncertaintyError> {
-            let mut xs = x0.clone();
-            xs[k] = match input.scale {
-                Scale::Log => x * t.exp(),
-                Scale::Linear => x + t,
-            };
-            ln_f(&xs)
-        };
-        let (p1, m1, p2, m2) = (at(h)?, at(-h)?, at(2.0 * h)?, at(-2.0 * h)?);
-        // Four-point central difference, error O(h^4); and the three-point
-        // second difference.
-        let slope = (8.0 * (p1 - m1) - (p2 - m2)) / (12.0 * h);
-        let curv = (p1 - 2.0 * l0 + m1) / (h * h);
         // For g = ln y against ln x, d ln y/dx = g'/x and d²ln y/dx² =
         // (g'' - g')/x². Use the relative sigma directly so neither x² nor
         // (g'/x)² has to be representable.
@@ -416,8 +476,7 @@ where
             for a in &input.alternatives {
                 let mut xs = x0.clone();
                 xs[k] = a.value;
-                ln_f(&xs)?;
-                let y = f(&xs);
+                let y = value(&xs)?;
                 if lo.is_none_or(|(v, _)| y < v) {
                     lo = Some((y, *a));
                 }

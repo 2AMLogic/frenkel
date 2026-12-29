@@ -572,3 +572,71 @@ fn a_declaration_that_overflows_or_leaves_the_domain_writes_no_report() {
         refused(&declaring(declaration), message);
     }
 }
+
+/// The example with every time multiplied by `scale`.
+fn scaled_times(declaration: &str, scale: f64, factor: f64) -> toml::Table {
+    let mut input = declaring(declaration);
+    for t in input["projection"]["times"].as_array_mut().unwrap() {
+        *t = (t.as_float().unwrap() * scale).into();
+    }
+    input["projection"]["temperature_factor"] = factor.into();
+    input
+}
+
+#[test]
+fn a_life_too_small_to_perturb_keeps_the_temperature_uncertainty() {
+    // Lives near 2e-322: scaled by the finite-difference step they round to
+    // the same number, yet the sensitivity to the factor is still 1.
+    let input = scaled_times("temperature_factor.sigma = 1e-201\n", 1e-122, 1e-200);
+    for row in projection(&input)["laws"].as_array().unwrap() {
+        let tau = &row["inputs"][0];
+        assert_eq!(tau["sensitivity"], 1.0);
+        assert!((tau["variance"].as_f64().unwrap() - 0.01).abs() < 1e-12);
+        assert!(row.get("parameter_interval").is_some());
+    }
+    for (sigma, scale, factor) in [
+        ("1e100", 1e-122, 1e-200),
+        // Here the perturbed factor itself rounds back.
+        ("1e-316", 1.0, 1e-322),
+    ] {
+        let declaration = format!("temperature_factor.sigma = {sigma}\n");
+        refused(
+            &scaled_times(&declaration, scale, factor),
+            "parameter_interval",
+        );
+    }
+}
+
+#[test]
+fn only_the_final_bounds_have_to_be_representable() {
+    // exp(±z·363) overflows before it is scaled by the life.
+    let mut wide = declaring("temperature_factor.sigma = 3.63\n");
+    wide["projection"]["temperature_factor"] = 0.01.into();
+    // The factor times the area and voltage terms overflows before the
+    // fraction is applied.
+    let mut large = declaring("temperature_factor.sigma = 0.0\n");
+    large["projection"]["temperature_factor"] = 4e307.into();
+    // The ratio of the fit bounds overflows.
+    let mut far = declaring("temperature_factor.sigma = 0.01\n");
+    let p = far["projection"].as_table_mut().unwrap();
+    let times: Vec<f64> = [1.0, 2.0, 3.0, 4.0].repeat(3);
+    let voltage: Vec<f64> = [2.9, 3.0, 3.1].iter().flat_map(|&v| [v; 4]).collect();
+    p.insert("times".into(), times.into());
+    p.insert("censored".into(), vec![false; 12].into());
+    p.insert("voltage".into(), voltage.into());
+    p.insert("use_voltage".into(), 150.0.into());
+
+    for input in [wide, large, far] {
+        for row in projection(&input)["laws"].as_array().unwrap() {
+            for name in ["combined_interval", "parameter_interval"] {
+                let Some(interval) = row.get(name) else {
+                    continue;
+                };
+                for end in ["lower", "upper"] {
+                    let v = interval[end].as_f64().unwrap();
+                    assert!(v.is_finite() && v > 0.0, "{name}.{end}: {v}");
+                }
+            }
+        }
+    }
+}

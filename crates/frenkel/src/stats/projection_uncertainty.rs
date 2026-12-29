@@ -24,8 +24,10 @@
 //!
 //! # Three intervals, and what is not merged
 //!
-//! The sampling variance is the fit interval's, recovered from its width,
-//! `((ln upper - ln lower) / 2 z)²` with [`super::projection::Z_95`]. The parameter
+//! The sampling variance is that of the fit's `ln t_F`, the one behind the fit
+//! interval ([`super::projection`]), with `z` = [`super::projection::Z_95`].
+//! Lives are carried as `ln t_F` up to the interval bounds, so that only a
+//! bound itself can overflow or underflow. The parameter
 //! interval uses the parameter variance alone, and the combined interval
 //! their sum (independent: [`INDEPENDENCE`]). Each is `t_F exp(±z sd)` with
 //! the same `z`. The spread across rate laws (the statement of
@@ -42,10 +44,11 @@ use crate::comparison::Law;
 use crate::parameter::Parameter;
 use crate::stats::model_selection;
 use crate::stats::projection::{
-    project, Observations, Projection, ProjectionError, Statement, Target, UseCondition, Z_95,
+    ln_c, project, Observations, Projection, ProjectionError, Statement, Target, UseCondition, Z_95,
 };
+use crate::stats::projection_profile::life_under_levels;
 use crate::stats::uncertainty::{
-    propagate, Alternative, Input, InputStatus, Propagation, Scale, UncertaintyError,
+    propagate_ln, Alternative, Input, InputStatus, Propagation, Scale, UncertaintyError,
 };
 use crate::stats::weibull::Interval;
 
@@ -134,10 +137,10 @@ pub struct UncertainProjection<'a> {
     pub laws: Vec<LawUncertainty<'a>>,
 }
 
-fn interval(nominal: f64, sd_ln: f64) -> Interval {
+fn interval(ln_life: f64, sd_ln: f64) -> Interval {
     Interval {
-        lower: nominal * (-Z_95 * sd_ln).exp(),
-        upper: nominal * (Z_95 * sd_ln).exp(),
+        lower: (ln_life - Z_95 * sd_ln).exp(),
+        upper: (ln_life + Z_95 * sd_ln).exp(),
     }
 }
 
@@ -158,7 +161,9 @@ pub fn project_with_uncertainty<'a>(
     declared: &Declared<'a>,
 ) -> Result<UncertainProjection<'a>, ProjectionUncertaintyError> {
     let projection = project(data, use_cond, target)?;
-    let mut tau = Input::new(TAU, Parameter::assumed(use_cond.temperature_factor, "1")).log_scale();
+    // `ln t_F` is linear in `ln τ` with slope exactly 1.
+    let mut tau =
+        Input::new(TAU, Parameter::assumed(use_cond.temperature_factor, "1")).power_law(1.0);
     if let Some(s) = declared.temperature_factor_sigma {
         tau = tau.with_standard_uncertainty(s);
     }
@@ -175,22 +180,26 @@ pub fn project_with_uncertainty<'a>(
         let x_u = model_selection::covariate(lp.law, use_cond.voltage);
         let a_u = lp.fit.intercept + lp.fit.slope * x_u;
         let (beta, rho) = (lp.fit.beta, use_cond.area_ratio);
-        let life = |x: &[f64]| -> f64 {
+        let ln_life = |x: &[f64]| -> f64 {
             let c = -(-x[1]).ln_1p() / rho;
-            x[0] * a_u.exp() * c.powf(1.0 / beta)
+            x[0].ln() + a_u + c.ln() / beta
         };
-        // The fit interval's own variance, from its width.
+        // The fit's own `ln t_F` and its standard error.
+        let estimate = life_under_levels(
+            lp.law,
+            &lp.fit,
+            data,
+            &[(x_u, 1.0)],
+            use_cond.temperature_factor.ln(),
+            ln_c(target.fraction, rho)?,
+        )?;
         let (fit_life, fit_interval) = (lp.life, lp.interval);
-        let sampling_variance = {
-            let half = (fit_interval.upper / fit_interval.lower).ln() / (2.0 * Z_95);
-            half * half
-        };
-        let propagation = propagate(&inputs, life, Some(sampling_variance))?;
+        let propagation = propagate_ln(&inputs, ln_life, Some(estimate.sd_ln * estimate.sd_ln))?;
         let declared_any = propagation.parameter_variance > 0.0;
         let parameter_interval =
-            declared_any.then(|| interval(propagation.nominal, propagation.parameter_sd()));
+            declared_any.then(|| interval(estimate.ln_life, propagation.parameter_sd()));
         let combined_interval = if declared_any {
-            interval(propagation.nominal, propagation.combined_sd())
+            interval(estimate.ln_life, propagation.combined_sd())
         } else {
             fit_interval
         };
