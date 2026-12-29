@@ -197,6 +197,10 @@ pub struct BimodalFit {
     /// `0`/`+∞`): Wilks' theorem is then not established and the intervals
     /// must not be read as 95 % intervals.
     pub bounds_regular: bool,
+    /// `true` when the data bound a side of some `β` or `η` but the bound is
+    /// outside the floating-point range, so its interval holds `0` or `+∞`
+    /// there although that side is not unbounded.
+    pub bounds_out_of_range: bool,
     /// Maximised log-likelihood (density form, as `WeibullFit`).
     pub log_likelihood: f64,
     /// AIC of this fit, `10 - 2 ln L`.
@@ -260,7 +264,8 @@ impl ScaledModes {
     /// The mixture CDF is a weighted mean of the two mode CDFs, so the root
     /// lies between the two modes' quantiles at `level`; it is bisected there
     /// on `ln x`, to a relative tolerance of `1e-12`. The residual is the
-    /// one of [`ScaledModes::quantile_residual`], not `cdf(x) - level`, which
+    /// one of log tail sums `ln P - ln N`, where `cdf(x) - level = P - N`, not
+    /// `cdf(x) - level` itself, which
     /// rounds to zero over a range of `x` between well separated modes.
     ///
     /// # Errors
@@ -735,6 +740,22 @@ pub fn fit_bimodal(samples: &[f64], censored: &[bool]) -> Result<BimodalFit, Mix
 
     let logit = |p: f64| (p / (1.0 - p)).ln();
     let expit = |s: f64| 1.0 / (1.0 + (-s).exp());
+    // Set by a `β` or `η` side that is bounded but not representable; `p` is
+    // not concerned, its ends `0` and `1` are its limits.
+    let mut out_of_range = false;
+    let mut positive = |t0: f64, f: &mut dyn FnMut(f64) -> f64| {
+        search_bounds(
+            t0,
+            0.1,
+            f,
+            |t| {
+                let bound = t.exp();
+                out_of_range |= !(bound > 0.0 && bound.is_finite());
+                bound
+            },
+            (0.0, f64::INFINITY),
+        )
+    };
     let p_bounds = search_bounds(
         logit(q.p),
         0.5,
@@ -742,34 +763,18 @@ pub fn fit_bimodal(samples: &[f64], censored: &[bool]) -> Result<BimodalFit, Mix
         expit,
         (0.0, 1.0),
     );
-    let beta_i = search_bounds(
-        q.mode[0].0.ln(),
-        0.1,
-        |t| profile(Fixed::Beta(0, t.exp())) - threshold,
-        f64::exp,
-        (0.0, f64::INFINITY),
-    );
-    let eta_i = search_bounds(
-        q.mode[0].1,
-        0.1,
-        |t| profile(Fixed::LnEta(0, t)) - threshold,
-        f64::exp,
-        (0.0, f64::INFINITY),
-    );
-    let beta_e = search_bounds(
-        q.mode[1].0.ln(),
-        0.1,
-        |t| profile(Fixed::Beta(1, t.exp())) - threshold,
-        f64::exp,
-        (0.0, f64::INFINITY),
-    );
-    let eta_e = search_bounds(
-        q.mode[1].1,
-        0.1,
-        |t| profile(Fixed::LnEta(1, t)) - threshold,
-        f64::exp,
-        (0.0, f64::INFINITY),
-    );
+    let beta_i = positive(q.mode[0].0.ln(), &mut |t| {
+        profile(Fixed::Beta(0, t.exp())) - threshold
+    });
+    let eta_i = positive(q.mode[0].1, &mut |t| {
+        profile(Fixed::LnEta(0, t)) - threshold
+    });
+    let beta_e = positive(q.mode[1].0.ln(), &mut |t| {
+        profile(Fixed::Beta(1, t.exp())) - threshold
+    });
+    let eta_e = positive(q.mode[1].1, &mut |t| {
+        profile(Fixed::LnEta(1, t)) - threshold
+    });
     let regular = p_bounds.lower > 0.0
         && p_bounds.upper < 1.0
         && [beta_i, eta_i, beta_e, eta_e]
@@ -792,6 +797,7 @@ pub fn fit_bimodal(samples: &[f64], censored: &[bool]) -> Result<BimodalFit, Mix
         beta_e_bounds: beta_e,
         eta_e_bounds: eta_e,
         bounds_regular: regular,
+        bounds_out_of_range: out_of_range,
         log_likelihood: ll,
         aic: mixture_aic,
         single_aic,
@@ -804,14 +810,14 @@ pub fn fit_bimodal(samples: &[f64], censored: &[bool]) -> Result<BimodalFit, Mix
 /// profile log-likelihood minus threshold (positive at `t0`). `map` takes the
 /// search variable to the parameter; a side with no sign change within
 /// [`MAX_SPAN`] is reported as `limits` (`(0, +∞)` or `(0, 1)`).
-fn search_bounds<F, M>(t0: f64, step: f64, mut f: F, map: M, limits: (f64, f64)) -> Interval
+fn search_bounds<F, M>(t0: f64, step: f64, mut f: F, mut map: M, limits: (f64, f64)) -> Interval
 where
     F: FnMut(f64) -> f64,
-    M: Fn(f64) -> f64,
+    M: FnMut(f64) -> f64,
 {
     let mut side = |dir: f64, limit: f64| -> f64 {
         match expand_bracket(&mut f, t0, true, dir, step, MAX_SPAN) {
-            Some((a, b)) => bisect(&mut f, a, b, TOL_BOUND, MAX_ITER).map_or(limit, &map),
+            Some((a, b)) => bisect(&mut f, a, b, TOL_BOUND, MAX_ITER).map_or(limit, &mut map),
             None => limit,
         }
     };

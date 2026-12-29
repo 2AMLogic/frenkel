@@ -157,7 +157,8 @@ No area is defaulted, from `[lattice].area` or otherwise.
 
 Every bounds object is `{lower, upper}`. **`upper` is `null` when that side
 is unbounded (`+inf`)**; it is never omitted, and in Python it is `None`. An
-unbounded lower side is `0`.
+unbounded lower side is `0`. A fitted value, or a bound the data do set, that
+is outside the floating-point range fails the run instead.
 
 `area_scaling.scaled` has `p`, `weight_rule`, `weight_rule_source`,
 `intrinsic` and `extrinsic` (`beta`, `eta`), and, when asked for, `at_values`

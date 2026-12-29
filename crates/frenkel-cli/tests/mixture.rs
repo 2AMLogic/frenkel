@@ -66,7 +66,7 @@ fn area_ratio_one_returns_the_unscaled_values() {
     let s = run_text(&text).unwrap().summary.mixture.unwrap();
     let scaled = s.area_scaling.unwrap().scaled.unwrap();
     let close = |a: f64, b: f64| assert!((a / b - 1.0).abs() < 1e-12, "{a} {b}");
-    close(scaled.p, s.p.unwrap());
+    assert_eq!(scaled.p.to_bits(), s.p.unwrap().to_bits());
     close(scaled.intrinsic.eta, s.intrinsic.unwrap().eta);
     close(scaled.extrinsic.eta, s.extrinsic.unwrap().eta);
 }
@@ -149,6 +149,46 @@ fn an_unrepresentable_estimate_is_refused() {
     x.resize(32, 1e308);
     let censored: Vec<bool> = (0..32).map(|k| k >= 8).collect();
     let e = refusal(&input(&x, &format!("censored = {censored:?}\n")));
+    assert!(e.contains("outside the floating-point range"), "{e}");
+}
+
+#[test]
+fn unit_area_scaling_keeps_a_quantile_between_separated_modes() {
+    // A quarter of the values from one mode, the rest a thousand times later:
+    // the CDF is flat at 0.25, so one rounding step of the weight moves the
+    // quantile by nearly sixfold.
+    let group = |n: u32, eta: f64| {
+        (0..n).map(move |k| eta * (-(-(f64::from(k) + 0.5) / f64::from(n)).ln_1p()).powf(1.0 / 8.0))
+    };
+    let x: Vec<f64> = group(16, 1.0).chain(group(48, 1000.0)).collect();
+    let text = input(
+        &x,
+        "[mixture.area_scaling]\narea_ratio = 1.0\nquantiles = [0.25]\n",
+    );
+    let s = run_text(&text).unwrap().summary.mixture.unwrap();
+    let scaled = s.area_scaling.unwrap().scaled.unwrap();
+    assert_eq!(scaled.p.to_bits(), s.p.unwrap().to_bits());
+    // Independent 110-digit inversion of the unscaled fitted modes.
+    let got = scaled.at_quantiles[0].value;
+    assert!((got / 1.601_319_466 - 1.0).abs() < 1e-6, "{got}");
+}
+
+#[test]
+fn an_overflowing_bound_is_refused_not_unbounded() {
+    let mut x: Vec<f64> = (1..=8).map(|k| f64::from(k) / 8.0).collect();
+    x.resize(10, 1.0);
+    let censored: Vec<bool> = (0..10).map(|k| k >= 8).collect();
+    let rest = format!("censored = {censored:?}\n");
+    let s = run_text(&input(&x, &rest))
+        .unwrap()
+        .summary
+        .mixture
+        .unwrap();
+    let upper = s.single.unwrap().eta_bounds_95.upper.unwrap();
+    assert!((upper / 1.343_673_397_4 - 1.0).abs() < 1e-8, "{upper}");
+    // The same data in a unit where only that bound overflows.
+    let big: Vec<f64> = x.iter().map(|v| v * 1.55e308).collect();
+    let e = refusal(&input(&big, &rest));
     assert!(e.contains("outside the floating-point range"), "{e}");
 }
 

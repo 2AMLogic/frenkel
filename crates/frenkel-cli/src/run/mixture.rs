@@ -71,7 +71,11 @@ pub(super) fn run(
         }
     };
     let summary = match fit {
+        Ok(fit) if fit.bounds_out_of_range => return Err(out_of_range()),
         Ok(fit) => bimodal(&fit, m.area_scaling.as_ref())?,
+        Err(MixtureError::NotBimodal(n)) if n.single.eta_bounds_out_of_range => {
+            return Err(out_of_range())
+        }
         Err(MixtureError::NotBimodal(n)) => MixtureSummary {
             n: n.single.n,
             failures: n.single.failures,
@@ -140,11 +144,15 @@ fn check_representable(s: &MixtureSummary) -> Result<(), CliError> {
     if parameters && likelihoods.iter().flatten().all(|x| x.is_finite()) {
         Ok(())
     } else {
-        Err(refused(
-            &"a fitted value is outside the floating-point range; give the samples in a \
-              larger unit",
-        ))
+        Err(out_of_range())
     }
+}
+
+fn out_of_range() -> CliError {
+    refused(
+        &"a fitted value or bound is outside the floating-point range; give the samples in a \
+          unit that brings them closer to one",
+    )
 }
 
 /// A summary with every optional key absent.
