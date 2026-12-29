@@ -221,7 +221,7 @@ fn inline_layers<'a, T>(
             "give `{section}.layers` or `{section}.structure`"
         ))),
         (None, Some([])) => Err(CliError::Invalid(format!(
-            "`{section}.layers` needs at least one layer"
+            "[{section}] requires a non-empty `{section}.layers` array"
         ))),
         (None, Some(layers)) => Ok(layers),
         (Some(_), None) => Ok(&[]),

@@ -158,7 +158,7 @@ fn each_section_requires_exactly_one_layer_source_at_parse_time() {
             ),
             (
                 "layers = []",
-                format!("`{section}.layers` needs at least one layer"),
+                format!("[{section}] requires a non-empty `{section}.layers` array"),
             ),
             ("structure = 's.json'\nlayers = []", "not both".to_owned()),
         ] {
