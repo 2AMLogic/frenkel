@@ -1352,11 +1352,13 @@ DIR/manifest.json -o NEW_DIR [--threads N]` replays a finished sweep.
 
 - **Sweep file.** `schema_version = 1`, `base = "input.toml"` (relative to the
   sweep file) and axes as `[[axis]] key = "stress.voltage"; values = [...]`.
-  `key` is a dotted path into the base input; the value replaces the one
-  there, or creates it if absent. A path that crosses a non-table is refused,
-  naming the key. The grid is the Cartesian product in declared axis order,
-  last axis fastest; a seed is just an axis (`percolation.seed`). With no
-  axis the grid is the base alone. Rejected: zip or derived axes and a second
+  `key` is a TOML dotted path into the base input, including quoted components
+  such as `key = 'stack_mc.layer_settings."high.k".rate_law.lambda_ref'`.
+  The value replaces the one there, or creates it if absent. A path that
+  crosses a non-table is refused, naming the key. The grid is the Cartesian
+  product in declared axis order, last axis fastest; a seed is just an axis
+  (`percolation.seed`). With no axis the grid is the base alone. Rejected:
+  zip or derived axes and a second
   input format (new optional keys can add them later).
 - **Run id.** The first 12 hex digits of the SHA-256 of the resolved input
   text (the base with the axis values applied, written by `toml`, whose key

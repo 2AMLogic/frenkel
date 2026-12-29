@@ -17,6 +17,7 @@ serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 sha2.workspace = true
 toml.workspace = true
+toml_edit.workspace = true
 
 [dev-dependencies]
 # float_roundtrip makes the tests' JSON parser correctly rounding, so a

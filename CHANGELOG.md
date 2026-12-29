@@ -18,7 +18,8 @@ All notable changes to this project are recorded here. The format follows
   with their lattices and permittivity provenance. On the command line `[stack]` and
   `[stack_mc]` take `structure = "file.json"` in place of `layers`, with
   `[stack_mc.layer_settings.<name>]` for the run settings; `summary.json`
-  gains `structure_files`, and sweeps hash and capture the file.
+  gains `structure_files`, and sweeps hash and capture the file and support
+  quoted axis paths for layer names containing periods.
   `StackSection` and `StackMcSection` gain the public field `structure`
   (the latter also `layer_settings`). Their `layers` fields
   are now optional to distinguish an omitted key from an empty array.

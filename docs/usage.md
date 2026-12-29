@@ -151,8 +151,12 @@ structure = "stack.json"  # relative to this input file
 The file lists layers bottom to top; the run orders them from the `voltage`
 electrode, which is the **top** of the file. `[stack_mc]` also needs
 `lattice_constant` and `lateral_extent`, and takes per-layer settings by name
-in `[stack_mc.layer_settings.<name>]`. The full rules, including when a layer
-needs an inline `eps_r`, are in [`design/m6-cli.md`](design/m6-cli.md),
+in `[stack_mc.layer_settings.<name>]`. Quote a name containing a period in
+both the table header (e.g. `[stack_mc.layer_settings."high.k".rate_law]`)
+and a sweep axis, for example
+`key = 'stack_mc.layer_settings."high.k".rate_law.lambda_ref'`.
+The full rules, including when a layer needs an inline `eps_r`, are in
+[`design/m6-cli.md`](design/m6-cli.md),
 "Structure files".
 
 ### Voltage rating

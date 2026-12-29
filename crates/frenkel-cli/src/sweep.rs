@@ -155,14 +155,19 @@ pub struct Plan {
     structure_files: BTreeMap<String, StructureSnapshot>,
 }
 
-/// Sets the dotted `key` in `table`, creating missing tables on the way.
-fn set_path(table: &mut toml::Table, key: &str, value: toml::Value) -> Result<(), CliError> {
-    let parts: Vec<&str> = key.split('.').collect();
-    let (last, parents) = parts.split_last().expect("split yields one part");
+/// Sets the parsed dotted path in `table`, creating missing tables on the way.
+fn set_path(
+    table: &mut toml::Table,
+    key: &str,
+    parts: &[toml_edit::Key],
+    value: toml::Value,
+) -> Result<(), CliError> {
+    let (last, parents) = parts.split_last().expect("validated non-empty path");
     let mut cur = table;
     for p in parents {
+        let p = p.get();
         let next = cur
-            .entry((*p).to_owned())
+            .entry(p.to_owned())
             .or_insert_with(|| toml::Value::Table(toml::Table::new()));
         cur = next.as_table_mut().ok_or_else(|| {
             CliError::Invalid(format!(
@@ -170,7 +175,7 @@ fn set_path(table: &mut toml::Table, key: &str, value: toml::Value) -> Result<()
             ))
         })?;
     }
-    cur.insert((*last).to_owned(), value);
+    cur.insert(last.get().to_owned(), value);
     Ok(())
 }
 
@@ -180,21 +185,24 @@ fn to_json(v: &toml::Value) -> serde_json::Value {
 
 /// Expands `base` and `axes` to the Cartesian grid.
 fn expand(base: &toml::Table, axes: &[AxisSpec], base_dir: &Path) -> Result<Plan, CliError> {
-    let mut seen_keys: Vec<&str> = Vec::new();
+    let mut paths = Vec::with_capacity(axes.len());
     for a in axes {
-        if a.key.is_empty() || a.key.split('.').any(str::is_empty) {
+        let path = toml_edit::Key::parse(&a.key).map_err(|e| {
+            CliError::Invalid(format!("axis `{}`: invalid TOML dotted path: {e}", a.key))
+        })?;
+        if path.is_empty() || path.iter().any(|part| part.get().is_empty()) {
             return Err(CliError::Invalid(format!(
                 "axis `{}`: key must be a dotted path with no empty part",
                 a.key
             )));
         }
-        if seen_keys.contains(&a.key.as_str()) {
+        if paths.contains(&path) {
             return Err(CliError::Invalid(format!(
                 "axis `{}` is declared twice",
                 a.key
             )));
         }
-        seen_keys.push(&a.key);
+        paths.push(path);
         if a.values.is_empty() {
             return Err(CliError::Invalid(format!("axis `{}` has no values", a.key)));
         }
@@ -229,8 +237,8 @@ fn expand(base: &toml::Table, axes: &[AxisSpec], base_dir: &Path) -> Result<Plan
         }
         let mut table = base.clone();
         let mut axis_values = BTreeMap::new();
-        for (a, &p) in axes.iter().zip(&picks) {
-            set_path(&mut table, &a.key, a.values[p].clone())?;
+        for ((a, path), &p) in axes.iter().zip(&paths).zip(&picks) {
+            set_path(&mut table, &a.key, path, a.values[p].clone())?;
             axis_values.insert(a.key.clone(), to_json(&a.values[p]));
         }
         let input = toml::to_string(&table)

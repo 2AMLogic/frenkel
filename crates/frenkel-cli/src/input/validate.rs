@@ -370,6 +370,13 @@ impl Input {
         }
         if let Some(m) = &self.stack_mc {
             check_layer_source("stack_mc", m.structure.is_some(), m.layers.as_deref())?;
+            if m.layer_settings.is_some() && m.structure.is_none() {
+                return Err(CliError::Invalid(
+                    "stack_mc.layer_settings goes with stack_mc.structure: give the keys in \
+                     `stack_mc.layers`"
+                        .into(),
+                ));
+            }
         }
         Ok(())
     }
@@ -1313,13 +1320,6 @@ impl Input {
             ));
         }
         let layers = m.layers.as_deref().unwrap_or_default();
-        if m.layer_settings.is_some() && m.structure.is_none() {
-            return Err(CliError::Invalid(
-                "stack_mc.layer_settings goes with stack_mc.structure: give the keys in \
-                 `stack_mc.layers`"
-                    .into(),
-            ));
-        }
         check_number("stack_mc.voltage", m.voltage)?;
         // The layer fields are the signed solution of the stack, and the
         // field-driven laws read them as magnitudes. A stack with no electrode

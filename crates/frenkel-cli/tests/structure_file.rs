@@ -191,6 +191,28 @@ fn execute_checks_layer_sources_before_opening_files() {
 }
 
 #[test]
+fn execute_refuses_named_settings_on_inline_layers() {
+    let mut input = Input::parse(include_str!("../../../examples/stack_mc.toml")).unwrap();
+    let settings = toml::from_str(
+        r#"
+        [hk.rate_law]
+        law = "one_over_e"
+        lambda_ref = 1e3
+        E_ref = 5e8
+        G = 3e9
+        "#,
+    )
+    .unwrap();
+    input.stack_mc.as_mut().unwrap().layer_settings = Some(settings);
+    let error = execute(&input).expect_err("named settings require a structure file");
+    assert!(
+        matches!(&error, CliError::Invalid(message)
+            if message.contains("stack_mc.layer_settings goes with stack_mc.structure")),
+        "{error}"
+    );
+}
+
+#[test]
 fn refusals_name_the_section_and_the_cause() {
     let d = dir("refusals", FILE);
     let refused = |input: &str, what: &str| {
@@ -271,4 +293,66 @@ fn the_structure_file_is_part_of_a_sweep_run_id() {
     )
     .unwrap();
     assert!(replay.mismatches.is_empty(), "{:?}", replay.mismatches);
+}
+
+#[test]
+fn a_sweep_axis_can_set_the_rate_of_a_layer_named_with_a_period() {
+    let d = dir("dotted-layer", &FILE.replace("\"hk\"", "\"high.k\""));
+    let base = r#"
+        schema_version = 1
+
+        [rate_law]
+        law = "one_over_e"
+        lambda_ref = 1e-3
+        E_ref = 5e8
+        G = 3e9
+
+        [stack_mc]
+        voltage = 2
+        temperature = 300
+        seed = 7
+        samples = 2
+        structure = "s.json"
+
+        [stack_mc.layer_settings."high.k".rate_law]
+        law = "one_over_e"
+        lambda_ref = 2e-3
+        E_ref = 5e8
+        G = 3e9
+    "#;
+    std::fs::write(d.join("base.toml"), base).unwrap();
+    for (name, axis) in [
+        (
+            "basic",
+            r#"key = 'stack_mc.layer_settings."high.k".rate_law.lambda_ref'"#,
+        ),
+        (
+            "literal",
+            r#"key = "stack_mc.layer_settings.'high.k'.rate_law.lambda_ref""#,
+        ),
+    ] {
+        let spec = format!(
+            "schema_version = 1\nbase = 'base.toml'\n[[axis]]\n{axis}\nvalues = [0.004, 0.008]"
+        );
+        let plan = sweep::plan_from_text(&spec, &d).unwrap();
+        let out = d.join(name);
+        let (manifest, outcome) = sweep::execute(&plan, &out, Some(1), &mut |_| {}).unwrap();
+        assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+        assert_eq!(manifest.runs.len(), 2);
+        for (run, expected) in manifest.runs.iter().zip([0.004, 0.008]) {
+            let summary: serde_json::Value = serde_json::from_slice(
+                &std::fs::read(out.join("runs").join(&run.id).join("summary.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(summary["structure_files"][0]["layers"][0]["name"], "high.k");
+            let parameters = summary["parameters"].as_array().unwrap();
+            let rate = |name| {
+                parameters.iter().find(|p| p["name"] == name).unwrap()["value"]
+                    .as_f64()
+                    .unwrap()
+            };
+            assert_eq!(rate("stack_mc.layers[0].rate_law.lambda_ref"), expected);
+            assert_eq!(rate("rate_law.lambda_ref"), 1e-3);
+        }
+    }
 }

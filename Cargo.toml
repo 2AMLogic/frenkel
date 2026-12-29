@@ -58,6 +58,8 @@ geode-core = { git = "https://github.com/rjwalters/geode-fem", rev = "edfc87d958
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1.2"
+# Parse quoted sweep-axis paths with the TOML key parser (already in Cargo.lock).
+toml_edit = { version = "0.25", default-features = false, features = ["parse"] }
 # SHA-256 for the sweep driver's run ids and output hashes (docs/design/m6-cli.md,
 # "Sweep"). 0.11 is the line the pinned lindhard brings (above), so one
 # RustCrypto hash stack is built. (The 0.10 line was in Cargo.lock until #816,
