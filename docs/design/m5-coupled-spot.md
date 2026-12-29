@@ -191,6 +191,13 @@ contact is evaluated as ohmic. In a narrow window straddling the barrier top
 (`u <= 1`) `L` is formed as `ln_1p(sigma(x − u) (e^{2u} − 1))`, without the
 cancellation of two softplus terms.
 
+The current and its slope have separate overflow limits. At `x = -740`,
+`alpha = 1480/eV` and `V = 1 V`, the upper edge of the window meets the
+barrier. For `G_BD = 1e-12 S`, the current is approximately
+`G_BD exp(740) ln(2) / 1480` in amperes, about `1.118e306 A`. The slope
+is approximately `G_BD exp(740) / 4`, about `5.97e308 S`, so only the
+derivative returns `QpcError::NonFiniteResult`.
+
 If the full dimensionless width `2u` exceeds the range of `f64`, the current
 uses the fraction of the energy window `[−q|V|/2, q|V|/2]` above the
 barrier. The correction from the logistic transmission is at most
@@ -219,6 +226,12 @@ coupled contact. So:
   | Top above `E_F` (`x < 0`) | `> 1` | steps down | steps up |
   | Top at `E_F` (`x = 0`) | `= 1` | continuous | continuous |
   | Top below `E_F` (`x > 0`) | `< 1` | steps up | steps down |
+
+  At a subnormal cut-off the resistance `1 / G_BD` can overflow. The
+  stack then evaluates the ohmic current directly as `G_BD V_c`. With
+  `g_c = 1e-305 G0` the example contact carries about `2.60e-309 A` at
+  `1 V` one representable conductance below the cut-off and `7.75e-310 A`
+  at the cut-off.
 
   For the example's contact (`x < 0`, as in the Linder comparison) `F` is
   `3.5` at `1.2 V` and `3.9` at `2.5 V`, so at the clamp of a growth run the
@@ -270,9 +283,13 @@ and the QPC rows above it.
 No new solver, quadrature or constant. The coupled current is the fixed
 contact's closed form with its mode count substituted; it reuses `window`,
 `window_below` and `softplus` of `conduction::qpc` and adds two private
-ratios. The series solve, the drive modes, `compliance::StackCircuit` and
-`compliance::read_out` are unchanged and exercise the law through the same
-`SpotModel`. Neither sibling engine exports a Landauer integrator or a
+ratios. The series solve, `compliance::StackCircuit` and
+`compliance::read_out` exercise the law through the same `SpotModel`.
+For a current drive the stack checks that `V_c + R_s I_target` fits in
+`f64` after bisection. An overflowing trial current can still bracket a
+root. If the small residual in `I_tot` would overflow the series drop at
+the root, the stack uses the imposed current for the terminal voltage.
+Neither sibling engine exports a Landauer integrator or a
 scalar root finder (`CONTRIBUTING.md`, Tier A table), so there was nothing
 to take.
 
@@ -292,7 +309,9 @@ from simulator output.
 | Through the stack solve on both drive modes, with a series element and background columns | `conduction_stack.rs` `the_coupled_spot_has_its_grown_conductance_through_the_stack_solve` |
 | The voltage headroom a crossing needs | `conduction_stack.rs` `crossing_the_cut_off_needs_voltage_headroom` |
 | The starting branch is the first sample's; an invalid limit is a growth error | `m5_linder2001.rs` `the_starting_branch_is_that_of_the_first_sample`, `an_invalid_limit_is_a_growth_error` |
-| The step at the cut-off on both drive modes | `conduction_stack.rs` `the_coupled_spot_at_its_boundaries_and_the_cut_off` |
+| The step at the cut-off on both drive modes and at a subnormal cut-off | `conduction_stack.rs` `the_coupled_spot_at_its_boundaries_and_the_cut_off`, `a_subnormal_cut_off_still_carries_ohmic_current` |
+| A finite current with an overflowing slope | `conduction_qpc.rs` `coupled_contact_keeps_the_scale_of_the_whole_product` |
+| Overflow at the ceiling and the limit of the terminal voltage | `conduction_stack.rs` `an_overflowing_ceiling_does_not_lose_a_reachable_clamp`, `clamp_voltage_uses_the_imposed_current_at_the_limit_of_f64` |
 | Bit-identical on 1, 2 and 8 threads | `conduction_stack.rs` `coupled_outputs_are_bit_identical_across_threads`; `m5_linder2001.rs` `the_coupled_runs_are_the_same_on_every_thread_count` |
 | Through the growth solve and the read-out, with the crossings at `1 G0` | `m5_linder2001.rs` `the_coupled_runs_carry_every_limit_and_cross_at_the_sweeps_cut_off`, `the_coupled_spot_carries_the_clamp_at_the_stop_and_the_grown_conductance_at_the_read` |
 

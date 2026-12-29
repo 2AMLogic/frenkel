@@ -140,6 +140,13 @@ fn coupled_model(g_c: f64) -> SpotModel {
     SpotModel::coupled(qpc(), BranchThreshold::new(p(g_c, "1")).unwrap())
 }
 
+/// A barrier with x = -740 and u = 740 at 1 V.
+fn steep_coupled_model() -> SpotModel {
+    let contact =
+        QuantumPointContact::new(p(1.0, "1"), p(0.5 * Q, "J"), p(1480.0 / Q, "1/J")).unwrap();
+    SpotModel::coupled(contact, BranchThreshold::new(p(1.0, "1")).unwrap())
+}
+
 fn coupled_stack(
     layers: Vec<ConductionLayer>,
     lat: Lattice,
@@ -903,6 +910,26 @@ fn the_coupled_spot_at_its_boundaries_and_the_cut_off() {
     assert!(qpc().coupled_modes(g).unwrap() * CONDUCTANCE_QUANTUM.value() > g);
 }
 
+#[test]
+fn a_subnormal_cut_off_still_carries_ohmic_current() {
+    let lat = lattice(2, 2);
+    let path = column_path(&lat, 1, 1);
+    let model = coupled_model(1e-305);
+    let cut = model.threshold().conductance();
+    assert!(cut.is_subnormal() && (1.0 / cut).is_infinite());
+    let below = f64::from_bits(cut.to_bits() - 1);
+    let s = stack(single(2), lat, Vec::new(), 0.0, 0.0).with_spot_model(model);
+    for v in [1.0, -1.0] {
+        let qpc = s.at_stack_voltage(&spot_state(&path, below), v).unwrap();
+        assert_eq!(qpc.branch, Some(SpotBranch::Qpc));
+        assert!(qpc.i_spot.abs() > cut);
+        let ohmic = s.at_stack_voltage(&spot_state(&path, cut), v).unwrap();
+        assert_eq!(ohmic.branch, Some(SpotBranch::Ohmic));
+        assert_eq!(ohmic.i_spot, cut * v);
+        assert_eq!(ohmic.i_total, ohmic.i_spot);
+    }
+}
+
 /// A crossing of the cut-off under a current drive needs voltage headroom:
 /// at the cut-off the spot is ohmic and carries at most `G_BD v_max`, while
 /// just below it the supra-ohmic coupled contact carries more.
@@ -932,10 +959,7 @@ fn crossing_the_cut_off_needs_voltage_headroom() {
 fn a_reachable_clamp_is_not_lost_to_underflow() {
     let lat = lattice(2, 2);
     let path = column_path(&lat, 1, 1);
-    let contact =
-        QuantumPointContact::new(p(1.0, "1"), p(0.5 * Q, "J"), p(1480.0 / Q, "1/J")).unwrap();
-    let spot = SpotModel::coupled(contact, BranchThreshold::new(p(1.0, "1")).unwrap());
-    let s = stack(single(2), lat, Vec::new(), 0.0, 0.0).with_spot_model(spot);
+    let s = stack(single(2), lat, Vec::new(), 0.0, 0.0).with_spot_model(steep_coupled_model());
     let solution = s
         .solve(
             &spot_state(&path, f64::from_bits(1)),
@@ -2809,9 +2833,7 @@ fn coaxial_outputs_are_bit_identical_across_threads() {
 fn an_overflowing_ceiling_does_not_lose_a_reachable_clamp() {
     let lat = lattice(2, 2);
     let path = column_path(&lat, 1, 1);
-    let contact =
-        QuantumPointContact::new(p(1.0, "1"), p(0.5 * Q, "J"), p(1480.0 / Q, "1/J")).unwrap();
-    let spot = SpotModel::coupled(contact, BranchThreshold::new(p(1.0, "1")).unwrap());
+    let spot = steep_coupled_model();
     let s = stack(single(2), lat, Vec::new(), 0.0, 0.0).with_spot_model(spot);
     let g = 1e-6;
     for sign in [1.0, -1.0] {
@@ -2837,4 +2859,32 @@ fn an_overflowing_ceiling_does_not_lose_a_reachable_clamp() {
         .solve(&spot_state(&path, g), Drive::Voltage(1.0))
         .unwrap();
     assert!(rel(solution.v_c + 1e6 * solution.i_total, 1.0) < 1e-9);
+}
+
+/// A small positive residual in |I_tot| can overflow the series drop even
+/// though the drop at the imposed current fits in f64.
+#[test]
+fn clamp_voltage_uses_the_imposed_current_at_the_limit_of_f64() {
+    let lat = lattice(2, 2);
+    let path = column_path(&lat, 1, 1);
+    let state = spot_state(&path, 1e-6);
+    let r_s = 8.988_465_674_311_57e307;
+    let s = stack(single(2), lat, Vec::new(), r_s, 0.0).with_spot_model(steep_coupled_model());
+    let overflow =
+        stack(single(2), lat, Vec::new(), 1e308, 0.0).with_spot_model(steep_coupled_model());
+    for i_target in [2.0, -2.0] {
+        let drive = Drive::Current {
+            i_target,
+            v_max: 1.0,
+        };
+        let point = s.solve(&state, drive).unwrap();
+        assert!(rel(point.i_total, i_target) < 1e-9);
+        assert_eq!(point.i_total, point.i_spot);
+        assert_eq!(point.v_terminal, point.v_c + r_s * i_target);
+        assert!(point.v_terminal.is_finite());
+        assert_eq!(
+            overflow.solve(&state, drive),
+            Err(StackError::InvalidVoltage(f64::INFINITY.copysign(i_target)))
+        );
+    }
 }

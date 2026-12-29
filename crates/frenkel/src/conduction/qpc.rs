@@ -276,7 +276,7 @@ pub enum QpcError {
     InvalidSpotConductance(f64),
     /// The spot resistance is not finite and strictly positive, in ohm.
     InvalidSpotResistance(f64),
-    /// The current came out non-finite (an input beyond the range of `f64`).
+    /// The current or differential conductance is outside the range of `f64`.
     NonFiniteResult,
 }
 
@@ -298,7 +298,10 @@ impl fmt::Display for QpcError {
             Self::InvalidSpotResistance(r) => {
                 write!(f, "spot resistance {r} ohm is not finite and positive")
             }
-            Self::NonFiniteResult => write!(f, "the spot current is not finite"),
+            Self::NonFiniteResult => write!(
+                f,
+                "the spot current or differential conductance is not finite"
+            ),
         }
     }
 }
@@ -499,9 +502,9 @@ impl QuantumPointContact {
     ///
     /// [`QpcError::InvalidSpotConductance`] for a `g_bd` that is negative or
     /// not finite, [`QpcError::InvalidVoltage`] for a non-finite `v_c`, and
-    /// [`QpcError::NonFiniteResult`] if it overflows `f64` (a closed
-    /// barrier at a large bias, where it grows like `e^u`; the current
-    /// overflows there too).
+    /// [`QpcError::NonFiniteResult`] if the differential conductance overflows
+    /// `f64`. Near the edge of a steep barrier the slope can overflow while
+    /// the integrated current is still finite.
     pub fn coupled_differential_conductance(&self, g_bd: f64, v_c: f64) -> Result<f64, QpcError> {
         self.check_coupled(g_bd, v_c)?;
         let u = u_of(self.alpha.value(), v_c);

@@ -41,7 +41,8 @@
 //!   the path crosses. The branch is #16's selector,
 //!   [`BranchThreshold::select`] on the spot's small-signal conductance
 //!   `g_spot`: [`SpotBranch::Qpc`] uses [`QuantumPointContact::current`] and
-//!   [`SpotBranch::Ohmic`] uses [`ohmic_current`] with `R_spot = 1/g_spot`.
+//!   [`SpotBranch::Ohmic`] uses [`ohmic_current`] with `R_spot = 1/g_spot`,
+//!   or evaluates `g_spot V_c` directly if the resistance overflows.
 //!   On the QPC branch `g_spot` only selects the branch: it is **not** forced
 //!   equal to the contact's own [`QuantumPointContact::zero_bias_conductance`]
 //!   (keeping them consistent is the caller's). How a spot size or a path maps
@@ -50,9 +51,7 @@
 //!   ([`SpotModel::coupled`], #857) changes only that: below the cut-off the
 //!   current is [`QuantumPointContact::coupled_current`] at `g_spot`, the
 //!   same barrier with its mode count set so that the zero-bias conductance
-//!   is the grown `g_spot` (`docs/design/m5-coupled-spot.md`). The ohmic
-//!   branch, the selection and every result with the option absent are
-//!   unchanged.
+//!   is the grown `g_spot` (`docs/design/m5-coupled-spot.md`).
 //! - **Step at breakdown.** Adding the spot changes the current by
 //!   `I_spot(V) − (current of the removed columns)`, not by exactly `I_spot`:
 //!   the removed columns carried their background and their TAT current.
@@ -102,7 +101,8 @@
 //!   bracket `[0, V]`: `g(0) = −V` and `g(V) = R_s I_tot(V)` has the sign of
 //!   `V`, so the bracket is always valid.
 //! - [`Drive::Current`]: `V_c` is the root of `I_tot(V_c) − I_target` between
-//!   `0` and `±v_max` (the sign of `I_target`), and `V = V_c + R_s I_tot`.
+//!   `0` and `±v_max` (the sign of `I_target`). The series drop at the
+//!   imposed current must fit in the terminal voltage `V = V_c + R_s I_target`.
 //!   `|I_tot(±v_max)| < |I_target|` is [`StackError::TargetUnreachable`],
 //!   never a wrong value. `v_max` has no default.
 //!
@@ -582,9 +582,16 @@ impl SpotModel {
         match (branch, self.law) {
             (SpotBranch::Qpc, SpotLaw::Fixed) => self.qpc.current(v_c),
             (SpotBranch::Qpc, SpotLaw::Coupled) => self.qpc.coupled_current(g_spot, v_c),
-            // `g_spot >= g_c G0 > 0` on this branch, so `1 / g_spot` is finite
-            // and positive.
-            (SpotBranch::Ohmic, _) => ohmic_current(1.0 / g_spot, v_c),
+            (SpotBranch::Ohmic, _) => {
+                let resistance = 1.0 / g_spot;
+                if resistance.is_finite() {
+                    ohmic_current(resistance, v_c)
+                } else {
+                    // A subnormal conductance can have an overflowing
+                    // reciprocal. Its product with finite v_c always fits.
+                    Ok(g_spot * v_c)
+                }
+            }
         }
     }
 }
@@ -634,7 +641,8 @@ pub enum Drive {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct IvPoint {
     /// Terminal voltage `V`. For [`Drive::Voltage`] the driven value; else
-    /// `v_c + R_s i_total`.
+    /// `v_c + R_s i_total`, using the imposed current if the root residual
+    /// would overflow the series drop.
     pub v_terminal: f64,
     /// Voltage across the stack and the spot, `V_c`.
     pub v_c: f64,
@@ -1471,9 +1479,11 @@ impl StackIv {
     ///
     /// # Errors
     ///
-    /// - [`StackError::InvalidVoltage`], [`StackError::InvalidCurrent`] or
-    ///   [`StackError::InvalidVoltageBound`] for a non-finite drive or a bound
-    ///   that is not finite and positive;
+    /// - [`StackError::InvalidVoltage`] for a non-finite voltage drive or
+    ///   an overflowing terminal voltage at the imposed current,
+    ///   [`StackError::InvalidCurrent`] for a non-finite current drive, or
+    ///   [`StackError::InvalidVoltageBound`] for a bound that is not finite
+    ///   and positive;
     /// - [`StackError::CellOutsideLattice`], [`StackError::DuplicateDefect`],
     ///   [`StackError::EmptySpotPath`], [`StackError::NoSpotModel`], and
     ///   [`StackError::Qpc`] for a `g_spot` that is negative or not finite;
@@ -1527,10 +1537,20 @@ impl StackIv {
                     _ => {}
                 }
                 let v_c = self.bisect_point(&prep, |p| p.i_total - i_target, 0.0, bound)?;
-                let p = self.point(&prep, v_c)?;
+                let mut p = self.point(&prep, v_c)?;
                 let residual = (p.i_total - i_target).abs() / i_target.abs();
                 if residual > RESIDUAL_TOLERANCE {
                     return Err(StackError::NoRoot { v_c, residual });
+                }
+                // The residual can put the computed series drop on either
+                // side of overflow. Check the imposed current and keep the
+                // original rounding of finite solutions.
+                let imposed_voltage = v_c + self.circuit.r_series.value() * i_target;
+                if !imposed_voltage.is_finite() {
+                    return Err(StackError::InvalidVoltage(imposed_voltage));
+                }
+                if !p.v_terminal.is_finite() {
+                    p.v_terminal = imposed_voltage;
                 }
                 Ok(p)
             }

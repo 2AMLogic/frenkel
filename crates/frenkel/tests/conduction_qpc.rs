@@ -680,6 +680,18 @@ fn coupled_contact_keeps_the_scale_of_the_whole_product() {
     let d = c.coupled_differential_conductance(g, 1.0).unwrap();
     assert!((d / (scale / 4.0) - 1.0).abs() < 1e-10, "{d}");
 
+    // At the same edge, g exp(740)/4 can overflow while the current
+    // g exp(740) ln(2)/1480 still fits. Scale before exponentiating.
+    let g: f64 = 1e-12;
+    let expected = (g.ln() + 740.0 - 1480.0_f64.ln()).exp() * std::f64::consts::LN_2;
+    for v in [1.0, -1.0] {
+        let current = c.coupled_current(g, v).unwrap();
+        assert!((current / (v * expected) - 1.0).abs() < 1e-10);
+        assert_eq!(
+            c.coupled_differential_conductance(g, v),
+            Err(QpcError::NonFiniteResult)
+        );
+    }
     // `x = 5`, `u = 20`.
     let c = contact(1.0, 20.0, 5.0);
     let i = c.coupled_current(1e308, 2.0).unwrap();
