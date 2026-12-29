@@ -111,7 +111,7 @@ It writes:
 - **`samples.csv`** — a header and one row per sample. For this input the
   columns are `sample,defects,N_BD`. An input whose sections produce no
   per-sample rows writes no `samples.csv` at all; of the examples below,
-  `circuit.toml`, `low_tail_splitting.toml`, `projection.toml`,
+  `circuit.toml`, `circuit_coupled.toml`, `low_tail_splitting.toml`, `projection.toml`,
   `rating.toml`, `stack.toml`
   and `stack_coaxial.toml` write only `summary.json`.
 - **`grown.csv`** is optional. In `examples/growth.toml`, `save_paths = 3`
@@ -311,6 +311,7 @@ The `summary.json` sections column names the top-level blocks in each report.
 | [`examples/stack.toml`](../examples/stack.toml) | M3 | The field in each layer of a planar two-layer stack, solved in 1-D from continuity of the normal displacement field. One solve, no samples. | `stack` |
 | [`examples/stack_coaxial.toml`](../examples/stack_coaxial.toml) | M3 | The same two layers as concentric shells around an inner electrode (`geometry = "coaxial_cylindrical"`, `r_inner` in metres): the field falls as `1 / r` through each shell and the capacitance is per unit axial length. One solve, no samples. | `stack` |
 | [`examples/circuit.toml`](../examples/circuit.toml) | M5/M6 | A breakdown spot grown through a current limit (compliance), reported at the stop of its growth. The lower the limit, the higher the final spot resistance. | `circuit` |
+| [`examples/circuit_coupled.toml`](../examples/circuit_coupled.toml) | M5/M6 | A current-limited spot on the QPC branch with `spot_law = "coupled"`. Reports its final conductance and the median ensemble member's current at two read voltages. | `circuit` |
 | [`examples/network.toml`](../examples/network.toml) | M4/M6 | Time to breakdown of a sample on a supply line shared with other conducting elements: the integrator runs at the voltage the line delivers. `network` gives the node voltages and currents. | `network`, `integrator` |
 | [`examples/growth.toml`](../examples/growth.toml) | M7 | Paths grow from a needle towards two electrodes. Compare `growth.touched.left.probability` and `growth.touched.right.probability` and trace the first three paths in `grown.csv`. | `growth` |
 | [`examples/rating.toml`](../examples/rating.toml) | M2/M11 | The maximum held bias for a ten-year budget under each of four laws, with the interval from a declared reference-fraction and exponent uncertainty. A synthetic reference, reported as `assumed`. | `rating` |
