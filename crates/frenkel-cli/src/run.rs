@@ -26,14 +26,14 @@ use frenkel::stats::weibull::{self, WeibullFit};
 use frenkel::stress::schedule::{
     failure_by_segment, repeat, Schedule, ScheduledStress, Segment, Terminal,
 };
-use frenkel::stress::{ConstantVoltage, PulsedStress, VoltageRamp};
+use frenkel::stress::{ConstantVoltage, FrequencyTerm, PulsedStress, VoltageRamp};
 use frenkel::validation::SWEEP_A0;
 
 use crate::error::CliError;
 use crate::input::{
-    parse_ion_flux, DoseSource, Input, IntegratorSection, IntegratorTable, LatticeSection, LawName,
-    LowTailMethod, Number, Quantity, RateLawSection, SegmentInput, StressMode, StressSection,
-    ValueUncertainty,
+    parse_ion_flux, DoseSource, FrequencyTermSection, Input, IntegratorSection, IntegratorTable,
+    LatticeSection, LawName, LowTailMethod, Number, Quantity, RateLawSection, SegmentInput,
+    StressMode, StressSection, ValueUncertainty,
 };
 use crate::output::{
     AlternativeBound, AlternativesSummary, Bounds, Column, DamageExportSummary, IntegratorSummary,
@@ -280,6 +280,41 @@ fn flatten_segments(
     Ok(out)
 }
 
+/// The three effective values of the frequency term, each `user` or with the
+/// library's citation, and the factor applied to the on-state field.
+fn report_frequency_term(
+    section: &FrequencyTermSection,
+    term: &FrequencyTerm,
+    period: f64,
+) -> Vec<ReportedParameter> {
+    let mut reported: Vec<ReportedParameter> = term
+        .parameters()
+        .iter()
+        .zip(section.entries())
+        .map(|((key, p), (_, _, given))| {
+            let name = format!("stress.frequency_term.{key}");
+            match given {
+                Some(_) => ReportedParameter::user(&name, p),
+                None => ReportedParameter::library(&name, p),
+            }
+        })
+        .collect();
+    // The frequency as `PulsedStress::with_frequency_term` takes it: within
+    // its boundary slack it is clamped to the fitted range.
+    let f = (1.0 / period).clamp(term.f0(), FrequencyTerm::MAX_FREQUENCY);
+    let scale = Parameter::new(
+        term.field_scale(f),
+        "1",
+        Source::Formula("doi:10.1063/5.0150268 Eqs. (16), (18)-(19): L(1 / period) / L(f0)"),
+        None,
+    );
+    reported.push(ReportedParameter::library(
+        "stress.frequency_term.field_scale",
+        &scale,
+    ));
+    reported
+}
+
 /// The stress of `[stress]` across an oxide of thickness `t_ox` (m), and
 /// its parameters (all `user`).
 fn build_stress(s: &StressSection, t_ox: f64) -> Result<BuiltStress, CliError> {
@@ -294,6 +329,7 @@ fn build_stress(s: &StressSection, t_ox: f64) -> Result<BuiltStress, CliError> {
         .map(|n| user("stress.current_density", n, "A/m^2"))
         .transpose()?;
     let mut kept = None;
+    let mut frequency = None;
     let boxed: Box<dyn Stress> = match s.mode_name() {
         StressMode::ConstantVoltage => {
             let v = user("stress.voltage", s.voltage.expect(given), "V")?;
@@ -338,12 +374,18 @@ fn build_stress(s: &StressSection, t_ox: f64) -> Result<BuiltStress, CliError> {
             let v_on = user("stress.v_on", s.v_on.expect(given), "V")?;
             let v_off = user("stress.v_off", s.v_off.expect(given), "V")?;
             let horizon = user("stress.horizon", s.horizon.expect(given), "s")?;
-            Box::new(
+            let mut stress =
                 PulsedStress::new(period, duty, v_on, v_off, t_ox, temperature, horizon)
-                    .map_err(stress_refused)?,
-            )
+                    .map_err(stress_refused)?;
+            if let Some(section) = &s.frequency_term {
+                let term = section.to_library()?;
+                stress = stress.with_frequency_term(term).map_err(stress_refused)?;
+                frequency = Some(report_frequency_term(section, &term, period));
+            }
+            Box::new(stress)
         }
     };
+    reported.extend(frequency.into_iter().flatten());
     Ok((boxed, reported, kept))
 }
 

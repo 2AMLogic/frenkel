@@ -206,6 +206,7 @@ fn bad_parameters_are_refused() {
     let bad = |e, f, n| FrequencyTerm::new(e, f, n).unwrap_err().name;
     assert_eq!(bad(p(0.0, "1"), p(1e3, "Hz"), p(0.01, "1")), "eps_r");
     assert_eq!(bad(p(4.0, "1"), p(1e3, "kHz"), p(0.01, "1")), "f0");
+    assert_eq!(bad(p(4.0, "1"), p(F_MAX + 0.5, "Hz"), p(0.01, "1")), "f0");
     assert_eq!(bad(p(4.0, "1"), p(1e3, "Hz"), p(-0.1, "1")), "n");
     assert!(FrequencyTerm::new(p(4.0, "1"), p(1e3, "Hz"), p(0.01, "1")).is_ok());
     assert_eq!(ok.n(), 0.01);

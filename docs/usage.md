@@ -123,6 +123,35 @@ row. The full output contract, column by column, is
 key, its unit and its meaning — is the table in the same file under "Input
 contract".
 
+### Pulse frequency
+
+A pulsed stress has no frequency dependence unless you ask for it. To turn on
+the term of McPherson, *AIP Advances* 13, 055217 (2023), add a table to the
+input; in [`examples/pulsed.toml`](../examples/pulsed.toml) that also means
+changing the law, since only `thermochemical_e` can apply it:
+
+```toml
+[rate_law]
+law = "thermochemical_e"
+lambda_ref = 1.0          # 1/s, illustrative: absolute times are uncalibrated
+E_ref = 1.5e9             # V/m
+T_ref = 398.15            # K
+dH0 = 3.845e-19           # J
+p0 = 1.089e-28            # C m
+L = 2.0                   # must be (2 + eps_r) / 3
+
+[stress.frequency_term]   # empty: eps_r = 4, f0 = 1e3 Hz, n = 0.01
+# eps_r = 4.0
+# f0 = 1.0e3
+# n = 0.01
+```
+
+`1 / stress.period` must lie between `f0` and 1 GHz. The exponent `n` was
+calibrated to the data the paper compares with, so agreement with its
+frequency figure is not independent evidence for the model. The full contract
+is in [`design/m6-cli.md`](design/m6-cli.md), "`[rate_law]`, `[stress]` and
+`[integrator]`".
+
 Any other example runs the same way; substitute its file name. All of them
 finish in seconds: the slowest, [`examples/pulsed.toml`](../examples/pulsed.toml),
 took about 2 s on eight cores and about 6 s on one when this page was written.

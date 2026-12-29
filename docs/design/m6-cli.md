@@ -282,7 +282,7 @@ The keys of each stress mode, besides `temperature` and `current_density`:
 | `constant_voltage` | `voltage` (V) | `stress::ConstantVoltage` |
 | `voltage_ramp` | `v0` (V), `ramp_rate` (V/s) | `stress::VoltageRamp` |
 | `schedule` | `segments`, an array of `{ duration, start, end }` or `{ duration, start, rate }`, each with optional `temperature` (K) and `repeat` (positive integer), or a group `{ repeat, segments = [...] }` (#341, additive under `schema_version = 1`) | `stress::schedule::ScheduledStress` |
-| `pulsed` | `period` (s), `duty` (1, in (0, 1]), `v_on` (V), `v_off` (V), `horizon` (s), all required | `stress::PulsedStress::new` (#213) |
+| `pulsed` | `period` (s), `duty` (1, in (0, 1]), `v_on` (V), `v_off` (V), `horizon` (s), all required; `frequency_term`, an optional table (#864, additive under `schema_version = 1`) | `stress::PulsedStress::new` (#213), `with_frequency_term` (#235) |
 | `closed_loop` | `on` (s, > 0), `off` (s, >= 0), `v_first` (V, > 0), `v_max` (V, > 0), `v_read` (V, > 0), `threshold` (A, > 0), `cap` (integer, 1 to 2^32-1), all required; `v_step` (V, default 0); `termination` (`end_of_pulse`, the default, or `after_crossing`) with `delay` (s, >= 0), required with `after_crossing` and refused otherwise (#414, additive under `schema_version = 1`) | `stress::closed_loop::run_closed_loop` (#361) |
 
 A `closed_loop` stress maps its keys one for one onto `LoopConfig`
@@ -363,6 +363,42 @@ a schedule with a finite last segment. The library refuses `duty` outside
 key (`stress.duty: must be in (0, 1]`, `stress.horizon: gives more than
 MAX_PULSE_EDGES edges`). `duty = 1` has no edges and is the constant voltage
 `v_on`.
+
+`[stress.frequency_term]` (#864) turns on the frequency term of McPherson,
+*AIP Advances* 13, 055217 (2023), doi:10.1063/5.0150268, Eqs. (16) and
+(18)–(19) (`stress::FrequencyTerm`): at `f = 1 / period` the on-state field is
+scaled by `L(f) / L(f0)`, with `L(f) = (2 + eps_r(f0) (f0/f)^n) / 3`. The
+voltage and the off state are unchanged. The table's presence enables the
+term, so an empty table takes all three published values:
+
+| Key | Type / unit | Default |
+|---|---|---|
+| `eps_r` | number, 1, > 0 | 4 (Table I) |
+| `f0` | number, Hz, 0 < `f0` ≤ 1e9 | 1e3 (read from Fig. 19) |
+| `n` | number, 1, >= 0 | 0.01 (calibrated to the data of Arabi et al. 2022) |
+
+```toml
+[rate_law]
+law = "thermochemical_e"
+# lambda_ref, E_ref, T_ref, dH0, p0 as usual
+L = 2.0                 # (2 + eps_r) / 3
+
+[stress.frequency_term] # beside the keys of mode = "pulsed"
+```
+
+Only `thermochemical_e` can apply the term, because it alone has the
+local-field factor the term is defined against: `rate_law.L` must equal
+`(2 + eps_r) / 3` (to a relative 1e-9), and is refused otherwise. Every other
+law is refused naming `rate_law.law`; `power_law` reads the voltage, which the
+term does not change, and `one_over_e` has no `L`. `1 / period` must lie in
+`[f0, 1 GHz]` (to a relative 1e-9), the fitted range, or `stress.period` is
+refused. `summary.json` lists `stress.frequency_term.eps_r`, `.f0` and `.n`
+(source `user`, or `citation` for a default) and `.field_scale`, the factor
+applied (source `formula`). The CLI materialises the pulse edges, so
+`horizon / period` stays within `MAX_PULSE_EDGES / 2`.
+
+Because `n` was chosen to match the only data the paper compares with,
+agreement with its Fig. 19 checks the implementation, not the physics.
 
 Decision: `stress.current_density` is refused with `pulsed`. `PulsedStress`
 has no current-density setter, so there is no `Q_BD` column for it, and a
