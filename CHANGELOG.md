@@ -8,14 +8,14 @@ All notable changes to this project are recorded here. The format follows
 ### Added
 
 - A reader of the shared dielectric structure file, `format_version` 1 (#878,
-  M8, M6). `frenkel::structure::read` returns the layers from the electrode at
-  the applied voltage (the file's top) to ground, with their lattices and the
-  provenance of each permittivity. On the command line `[stack]` and
+  M8, M6). With the `structure` Cargo feature, `frenkel::structure::read` returns
+  the layers from the applied-voltage electrode (the file's top) to ground,
+  with their lattices and permittivity provenance. On the command line `[stack]` and
   `[stack_mc]` take `structure = "file.json"` in place of `layers`, with
   `[stack_mc.layer_settings.<name>]` for the run settings; `summary.json`
-  gains `structure_files`, and sweeps hash and capture the file. `frenkel` now
-  depends on `serde_json`. `StackSection` and `StackMcSection` gain the public
-  field `structure` (the latter also `layer_settings`). Their `layers` fields
+  gains `structure_files`, and sweeps hash and capture the file.
+  `StackSection` and `StackMcSection` gain the public field `structure`
+  (the latter also `layer_settings`). Their `layers` fields
   are now optional to distinguish an omitted key from an empty array.
   `Summary` and the sweep `Manifest` gain `structure_files`.
   `LatticeError::Unrepresentable` reports a derived area or thickness

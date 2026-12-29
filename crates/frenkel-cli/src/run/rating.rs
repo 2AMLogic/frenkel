@@ -11,7 +11,7 @@ use frenkel::stats::uncertainty::{Alternative, Scale};
 use frenkel::stress::schedule::{Schedule, ScheduledStress};
 
 use super::{flatten_segments, reported_user};
-use crate::input::{Number, RatingSection, SlopeUncertainty};
+use crate::input::{Number, RatingSection, ValueUncertainty};
 use crate::output::rating as out;
 use crate::output::{Bounds, Origin, ReportedParameter};
 use crate::CliError;
@@ -66,7 +66,7 @@ fn uncertainty_error(e: RatingUncertaintyError) -> CliError {
     }
 }
 
-fn alternatives(d: Option<&SlopeUncertainty>) -> Vec<Alternative> {
+fn alternatives(d: Option<&ValueUncertainty>) -> Vec<Alternative<'static>> {
     d.and_then(|d| d.alternatives.as_deref())
         .unwrap_or_default()
         .iter()
@@ -79,7 +79,7 @@ fn alternatives(d: Option<&SlopeUncertainty>) -> Vec<Alternative> {
 
 /// The caller's source of the alternative the library picked: the first with
 /// its value, which is the one the library keeps on a tie.
-fn source_of(d: Option<&SlopeUncertainty>, value: f64) -> String {
+fn source_of(d: Option<&ValueUncertainty>, value: f64) -> String {
     d.and_then(|d| d.alternatives.as_deref())
         .unwrap_or_default()
         .iter()

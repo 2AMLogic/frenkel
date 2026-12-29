@@ -275,7 +275,7 @@ fn check_uncertainty(got: &Value, want: &LawBias, sources: &[(f64, &str)]) {
     }
 }
 
-fn alternatives(values: &[f64]) -> Vec<Alternative> {
+fn alternatives(values: &[f64]) -> Vec<Alternative<'static>> {
     values
         .iter()
         .map(|&value| Alternative {

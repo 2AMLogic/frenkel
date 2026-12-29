@@ -4,6 +4,9 @@ use frenkel::comparison::Law;
 use frenkel::stats::projection::{
     self, LawProjection, MaxVoltage, NoLimit, Observations, Statement, Target, UseCondition,
 };
+use frenkel::stats::projection_uncertainty::{self as unc, Declared};
+use frenkel::stats::uncertainty::{Alternative, InputStatus, INDEPENDENCE};
+use frenkel::stats::weibull::Interval;
 
 use crate::input::{LawName, ProjectionSection};
 use crate::output::{projection as out, Bounds, Origin};
@@ -27,6 +30,69 @@ fn finite(field: &str, value: f64) -> Result<f64, CliError> {
     } else {
         Err(CliError::Run(format!("[projection] non-finite {field}")))
     }
+}
+
+// An underflow to zero stands in for a result as much as an overflow does.
+fn parameter_bounds(field: &str, i: Interval) -> Result<Bounds, CliError> {
+    let end = |side: &str, v: f64| {
+        let field = format!("{field}.{side}");
+        if v > 0.0 {
+            finite(&field, v)
+        } else {
+            Err(CliError::Run(format!("[projection] non-positive {field}")))
+        }
+    };
+    Ok(Bounds {
+        lower: end("lower", i.lower)?,
+        upper: end("upper", i.upper)?,
+    })
+}
+
+fn law_uncertainty(l: &unc::LawUncertainty<'_>) -> Result<out::LawUncertainty, CliError> {
+    let p = &l.propagation;
+    let parameter_interval = l
+        .parameter_interval
+        .map(|i| parameter_bounds("parameter_interval", i))
+        .transpose()?;
+    // Without a positive sigma this is the fit interval, checked as such.
+    let combined_interval = match parameter_interval {
+        Some(_) => parameter_bounds("combined_interval", l.combined_interval)?,
+        None => Bounds {
+            lower: l.combined_interval.lower,
+            upper: l.combined_interval.upper,
+        },
+    };
+    for r in &p.inputs {
+        finite("inputs.sensitivity", r.sensitivity)?;
+        finite("inputs.variance", r.variance)?;
+        finite("inputs.curvature_ratio", r.curvature_ratio)?;
+    }
+    let end = |(life, a): (f64, Alternative<'_>)| {
+        Ok::<_, CliError>(out::AlternativeLife {
+            life: finite("alternatives.life", life)?,
+            value: a.value,
+            source: a.citation.to_owned(),
+        })
+    };
+    Ok(out::LawUncertainty {
+        parameter_interval,
+        combined_interval,
+        dominant_input: p.dominant,
+        treated_exact: p.treated_exact(),
+        inputs: p.inputs.iter().map(super::input_row).collect(),
+        alternatives: p
+            .spreads
+            .iter()
+            .map(|s| {
+                Ok(out::AlternativeRange {
+                    input: s.input,
+                    low: end(s.low)?,
+                    high: end(s.high)?,
+                })
+            })
+            .collect::<Result<_, CliError>>()?,
+        first_order_adequate: p.first_order_adequate(),
+    })
 }
 
 fn law_summary(l: LawProjection) -> Result<out::LawSummary, CliError> {
@@ -58,27 +124,76 @@ fn law_summary(l: LawProjection) -> Result<out::LawSummary, CliError> {
                 NoLimit::NotDecreasing => "not_decreasing",
             }),
         },
+        uncertainty: None,
     })
 }
 
 pub(super) fn run(p: &ProjectionSection) -> Result<out::ProjectionSummary, CliError> {
-    let result = projection::project(
-        &Observations {
-            times: &p.times,
-            censored: &p.censored,
-            voltage: &p.voltage,
-        },
-        &UseCondition {
-            voltage: p.use_voltage,
-            area_ratio: p.area_ratio,
-            temperature_factor: p.temperature_factor,
-        },
-        &Target {
-            fraction: p.target_fraction,
-            life: p.target_life,
-        },
-    )
-    .map_err(|e| CliError::Run(format!("[projection]: {e}")))?;
+    let data = Observations {
+        times: &p.times,
+        censored: &p.censored,
+        voltage: &p.voltage,
+    };
+    let use_condition = UseCondition {
+        voltage: p.use_voltage,
+        area_ratio: p.area_ratio,
+        temperature_factor: p.temperature_factor,
+    };
+    let target = Target {
+        fraction: p.target_fraction,
+        life: p.target_life,
+    };
+    let (result, uncertain, tau_declared) = match &p.uncertainty {
+        None => {
+            let result = projection::project(&data, &use_condition, &target)
+                .map_err(|e| CliError::Run(format!("[projection]: {e}")))?;
+            (result, None, false)
+        }
+        Some(u) => {
+            let tau = u.temperature_factor.as_ref();
+            let fraction = u.target_fraction.as_ref();
+            let tau_alternatives = super::alternatives(tau);
+            let fraction_alternatives = super::alternatives(fraction);
+            let declared = Declared {
+                temperature_factor_sigma: tau.and_then(|t| t.sigma),
+                temperature_factor_alternatives: &tau_alternatives,
+                fraction_sigma: fraction.and_then(|t| t.sigma),
+                fraction_alternatives: &fraction_alternatives,
+            };
+            let r = unc::project_with_uncertainty(&data, &use_condition, &target, &declared)
+                .map_err(|e| match e {
+                    unc::ProjectionUncertaintyError::Projection(e) => {
+                        CliError::Run(format!("[projection]: {e}"))
+                    }
+                    unc::ProjectionUncertaintyError::Uncertainty(e) => {
+                        CliError::Run(format!("[projection.uncertainty]: {e}"))
+                    }
+                })?;
+            // τ is shared by every law. Copy the report's citations before the
+            // borrowed alternatives go out of scope.
+            let tau_declared = r
+                .laws
+                .first()
+                .is_some_and(|l| unc::status_of(l, unc::TAU) == Some(InputStatus::Declared));
+            let uncertainty = r
+                .laws
+                .iter()
+                .map(law_uncertainty)
+                .collect::<Result<Vec<_>, _>>()?;
+            (r.projection, Some(uncertainty), tau_declared)
+        }
+    };
+    let mut laws = result
+        .laws
+        .into_iter()
+        .map(law_summary)
+        .collect::<Result<Vec<_>, _>>()?;
+    let independence = uncertain.as_ref().map(|_| INDEPENDENCE);
+    if let Some(uncertain) = uncertain {
+        for (row, u) in laws.iter_mut().zip(uncertain) {
+            row.uncertainty = Some(u);
+        }
+    }
     let e = result.extrapolation;
     Ok(out::ProjectionSummary {
         use_voltage: p.use_voltage,
@@ -86,15 +201,11 @@ pub(super) fn run(p: &ProjectionSection) -> Result<out::ProjectionSummary, CliEr
         temperature_factor: out::TemperatureFactor {
             value: p.temperature_factor,
             source: Origin::User,
-            treated_exact: true,
+            treated_exact: !tau_declared,
         },
         target_fraction: p.target_fraction,
         target_life: p.target_life,
-        laws: result
-            .laws
-            .into_iter()
-            .map(law_summary)
-            .collect::<Result<_, _>>()?,
+        laws,
         statement: match result.statement {
             Statement::Agree {
                 law,
@@ -131,5 +242,6 @@ pub(super) fn run(p: &ProjectionSection) -> Result<out::ProjectionSummary, CliEr
             )?,
             fraction_over_lowest: finite("fraction_over_lowest", e.fraction_over_lowest)?,
         },
+        independence,
     })
 }
