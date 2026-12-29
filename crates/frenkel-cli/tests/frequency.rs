@@ -171,6 +171,32 @@ fn summary_records_the_effective_values_and_the_applied_scale() {
 }
 
 #[test]
+fn pulsed_stress_and_projection_use_their_own_periods() {
+    let profile = "
+[projection]
+times = [2.0, 4.0, 6.0, 1.0, 2.0, 3.0]
+censored = [false, false, false, false, false, false]
+voltage = [2.9, 2.9, 2.9, 3.1, 3.1, 3.1]
+levels = [{ voltage = 3.0, fraction = 0.25 }, { voltage = 0.0, fraction = 0.75 }]
+period = 0.01
+area_ratio = 1.0
+temperature_factor = 1.0
+target_fraction = 0.1
+";
+    let pulse = input(2.0, 1.0e-5, 0.05, 4, DEFAULT_TERM);
+    let combined = run_text(&format!("{pulse}{profile}")).unwrap();
+    let projection = run_text(&format!("schema_version = 1\n{profile}")).unwrap();
+    assert_eq!(
+        combined.samples_csv(),
+        run_text(&pulse).unwrap().samples_csv()
+    );
+    assert_eq!(
+        combined.summary.projection.unwrap(),
+        projection.summary.projection.unwrap()
+    );
+}
+
+#[test]
 fn reference_frequency_has_an_inclusive_one_ghz_limit() {
     let run = |term| run_text(&input(2.0, 1.0e-9, 2.0e-8, 2, term));
     run("frequency_term = { f0 = 1000000000.0 }").unwrap();

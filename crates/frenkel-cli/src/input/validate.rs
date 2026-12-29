@@ -10,6 +10,7 @@
 //! nothing else here is a path of the crate.
 
 use frenkel::kinetics::sqrt_e::IonFlux;
+use frenkel::stats::projection_profile::FRACTION_SUM_TOL;
 use serde::Deserialize;
 
 use crate::error::CliError;
@@ -17,9 +18,10 @@ use crate::error::CliError;
 use super::{
     CircuitSection, DoseSource, FrequencyTermSection, GapGeometryKind, GapSection, GradingInput,
     GradingKeys, Input, IntegratorSection, IntegratorTable, LawName, LowTailMethod, LowTailSection,
-    MechanismInput, Number, PopulationSection, ProjectionSection, Quantity, RateLawSection,
-    RatingSection, SegmentInput, StackGeometry, StackMcLayerInput, StackMcSection, StackSection,
-    StressMode, StressSection, UncertaintySection, ValueUncertainty, SUPPORTED_VERSIONS,
+    MechanismInput, Number, PopulationSection, ProfileLevel, ProjectionSection, Quantity,
+    RateLawSection, RatingSection, SegmentInput, StackGeometry, StackMcLayerInput, StackMcSection,
+    StackSection, StressMode, StressSection, UncertaintySection, ValueUncertainty,
+    SUPPORTED_VERSIONS,
 };
 
 fn names<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> String {
@@ -577,13 +579,47 @@ impl Input {
                 f64::from_bits(v)
             )));
         }
+        match (p.use_voltage, &p.levels) {
+            (Some(_), None) => {
+                if p.period.is_some() {
+                    return Err(CliError::Invalid(
+                        "projection.period needs projection.levels".into(),
+                    ));
+                }
+                if p.target_life.is_none() {
+                    return Err(CliError::Invalid(
+                        "projection.target_life is required with projection.use_voltage".into(),
+                    ));
+                }
+            }
+            (None, Some(levels)) => {
+                // The propagation takes one use voltage; a profile would
+                // silently drop the declaration.
+                if p.uncertainty.is_some() {
+                    return Err(CliError::Invalid(
+                        "projection.uncertainty needs projection.use_voltage: it is not \
+                         supported with projection.levels"
+                            .into(),
+                    ));
+                }
+                Self::validate_levels(levels)?;
+            }
+            _ => {
+                return Err(CliError::Invalid(
+                    "[projection] needs exactly one of projection.use_voltage and \
+                     projection.levels"
+                        .into(),
+                ));
+            }
+        }
         for (key, value) in [
             ("use_voltage", p.use_voltage),
-            ("area_ratio", p.area_ratio),
-            ("temperature_factor", p.temperature_factor),
+            ("period", p.period),
+            ("area_ratio", Some(p.area_ratio)),
+            ("temperature_factor", Some(p.temperature_factor)),
             ("target_life", p.target_life),
         ] {
-            if !value.is_finite() || value <= 0.0 {
+            if value.is_some_and(|v| !v.is_finite() || v <= 0.0) {
                 return Err(CliError::Invalid(format!(
                     "projection.{key} must be positive and finite"
                 )));
@@ -620,8 +656,36 @@ impl Input {
         Ok(())
     }
 
-    // The population runners build their own sample problems. Reject anything
-    // they cannot apply before loading initial defects or building a stack.
+    fn validate_levels(levels: &[ProfileLevel]) -> Result<(), CliError> {
+        if levels.is_empty() {
+            return Err(CliError::Invalid(
+                "projection.levels must not be empty".into(),
+            ));
+        }
+        for (i, l) in levels.iter().enumerate() {
+            for (key, value) in [("voltage", l.voltage), ("fraction", l.fraction)] {
+                if !value.is_finite() || value < 0.0 {
+                    return Err(CliError::Invalid(format!(
+                        "projection.levels[{i}].{key} must be non-negative and finite"
+                    )));
+                }
+            }
+        }
+        let sum: f64 = levels.iter().map(|l| l.fraction).sum();
+        if (sum - 1.0).abs() > FRACTION_SUM_TOL {
+            return Err(CliError::Invalid(format!(
+                "projection.levels fractions must sum to 1 within {FRACTION_SUM_TOL:e}, got {sum}"
+            )));
+        }
+        if !levels.iter().any(|l| l.voltage > 0.0 && l.fraction > 0.0) {
+            return Err(CliError::Invalid(
+                "projection.levels needs a level with positive voltage and positive fraction"
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// `[rating]`: domains, the budget form and the declarations.
     fn validate_rating(r: &RatingSection) -> Result<(), CliError> {
         let positive = |key: &str, v: f64| {
@@ -692,6 +756,8 @@ impl Input {
         Ok(())
     }
 
+    // The population runners build their own sample problems. Reject anything
+    // they cannot apply before loading initial defects or building a stack.
     fn validate_population(&self, p: &PopulationSection) -> Result<(), CliError> {
         let invalid = |reason: &str| CliError::Invalid(format!("[population] {reason}"));
         if self.integrator.is_none() && self.stack_mc.is_none() {

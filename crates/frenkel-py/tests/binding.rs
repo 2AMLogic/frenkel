@@ -492,6 +492,88 @@ mod validate_tests {
     }
 }
 
+// --- duty-cycled projection profiles (#870) ---
+
+/// A TOML value as the tree a Python dictionary converts to.
+fn from_toml(t: &toml::Value) -> Value {
+    match t {
+        toml::Value::String(s) => Value::Str(s.clone()),
+        toml::Value::Integer(i) => Value::Int(*i),
+        toml::Value::Float(f) => Value::Float(*f),
+        toml::Value::Boolean(b) => Value::Bool(*b),
+        toml::Value::Array(a) => Value::List(a.iter().map(from_toml).collect()),
+        toml::Value::Table(m) => {
+            Value::Map(m.iter().map(|(k, v)| (k.clone(), from_toml(v))).collect())
+        }
+        toml::Value::Datetime(d) => Value::Str(d.to_string()),
+    }
+}
+
+/// `examples/projection.toml` with `selector` lines in place of the scalar
+/// use voltage.
+fn profile_text(selector: &str) -> String {
+    let text = example("projection.toml");
+    let line = "use_voltage = 3.0        # V";
+    assert!(text.contains(line));
+    text.replace(line, selector)
+}
+
+fn through_dict(text: &str) -> String {
+    let parsed: toml::Value = toml::from_str(text).unwrap();
+    core::value_to_toml(&from_toml(&parsed)).unwrap()
+}
+
+#[test]
+fn profile_dict_and_text_match_the_cli() {
+    for levels in [
+        "levels = [{ voltage = 3.1, fraction = 0.25 }, { voltage = 2.9, fraction = 0.75 }]",
+        "levels = [{ voltage = 3.0, fraction = 0.25 }, { voltage = 0.0, fraction = 0.75 }]",
+    ] {
+        for period in ["", "\nperiod = 0.01"] {
+            let text = profile_text(&format!("{levels}{period}"));
+            let want = core::report_to_output(&run_text(&text).unwrap());
+            for n in DEFAULT_THREAD_COUNTS {
+                for input in [text.clone(), through_dict(&text)] {
+                    let got = core::run(&input, Some(n)).unwrap();
+                    assert!(same(&got.summary, &want.summary), "{input} {n}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn profile_errors_reach_the_binding() {
+    for (selector, needle) in [
+        ("levels = [{ voltage = 3.0, fraction = 0.5 }]", "sum to 1"),
+        (
+            "levels = [{ voltage = 0.0, fraction = 1.0 }]",
+            "positive voltage",
+        ),
+        (
+            "levels = [{ voltage = 3.0, fraction = 1.0 }]\nperiod = -1.0",
+            "projection.period",
+        ),
+        (
+            "use_voltage = 3.0\nlevels = [{ voltage = 3.0, fraction = 1.0 }]",
+            "exactly one of",
+        ),
+        (
+            "levels = [{ voltage = 3.0, fraction = 1.0 }]\n\
+             uncertainty.temperature_factor.sigma = 0.2",
+            "projection.uncertainty needs projection.use_voltage",
+        ),
+    ] {
+        let text = profile_text(selector);
+        let want = run_text(&text).unwrap_err().to_string();
+        assert!(want.contains(needle), "{want}");
+        for input in [text.clone(), through_dict(&text)] {
+            let e = core::run(&input, None).unwrap_err();
+            assert_eq!(e.to_string(), want);
+        }
+    }
+}
+
 /// A dict input (#877): the value tree the Python layer builds from a dict,
 /// with uncertainty, gives the CLI's summary for the same TOML.
 #[test]
