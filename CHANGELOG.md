@@ -12,6 +12,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- A `[network]` section of `frenkel-cli run` and `frenkel.run` (#883, M4/M6,
+  [`docs/design/m6-cli.md`](docs/design/m6-cli.md)): the shunt-loaded supply
+  line of `frenkel::network`, solved alone or driving a constant-voltage
+  `[integrator]` at the delivered voltage, and the bounded search for the
+  largest number of identical spots. `frenkel::network` gains
+  `Ladder::shunt_currents`, and `UniformLine::ladder` is now public.
+  Outputs of inputs without the section are unchanged.
 - An opt-in coupled spot law for the stack I–V (#857,
   [`docs/design/m5-coupled-spot.md`](docs/design/m5-coupled-spot.md)).
   `SpotModel::coupled` keeps the contact's barrier and sets its mode count
