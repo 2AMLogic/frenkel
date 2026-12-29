@@ -1049,12 +1049,18 @@ Energies in J, times in s, currents in A, temperatures in K.
   `l_series_h > 0`).
 - `energy`: `initial` (stored energy at the start, counted once), `supplied`
   (in-segment supplies, signed), `reset_work` (stored energy added by the
-  voltage resets, signed), `delivered` (to the spot node, `G_P` included),
+  voltage resets, signed: `C (V_after^2 - V_before^2) / 2` of the capacitor
+  voltages, zero without a reset), `delivered` (to the spot node, `G_P` included),
   `series_loss`, `charge_loss`, `final_capacitor`, `final_inductor`, and
   `residual = initial + supplied + reset_work - delivered - series_loss -
   charge_loss - final_capacitor - final_inductor`. It equals the sum of the
   segments' `energy_residual` to rounding.
 - `out_of_range`: a validity flag was set at some sample.
+
+Every number in the block and in `samples.csv` is finite. If a derived one is
+not representable (for example `tau_growth = 1 / alpha` for a subnormal
+`alpha`, or a stored energy that overflows), the run fails with an error naming
+the field, and no report is written.
 
 #### `samples.csv`
 
@@ -1067,8 +1073,9 @@ appears twice: the last sample of one segment and the first of the next
 
 #### Provenance
 
-Every input number, barrier points included, is in `parameters` under its key
-path with `source = "user"`; a defaulted `l_series_h` or `g_parallel_s` is
+Every input number but the step counts, barrier points included, is in
+`parameters` under its key path with `source = "user"`. The step counts are in
+`capacitive.segments[].steps`. A defaulted `l_series_h` or `g_parallel_s` is
 zero and not listed. Example:
 
 ```toml

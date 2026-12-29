@@ -504,3 +504,72 @@ fn invalid_inputs_are_refused() {
         assert!(m.contains(key), "{key}: {m}");
     }
 }
+
+/// `reset_work` of each segment.
+fn reset_works(text: &str) -> Vec<f64> {
+    let report = run_text(text).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&report.summary_json()).unwrap();
+    json["capacitive"]["segments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["reset_work"].as_f64().unwrap())
+        .collect()
+}
+
+#[test]
+fn reset_work_is_the_change_in_capacitor_storage() {
+    // The inductor energy left in the loop dwarfs both reset energies.
+    let case = Case { steps: 300, ..RLC };
+    let text = format!(
+        "{}[[capacitive.pulses]]\nv0_v = 0.0\nsteps = 1\ndt_s = 1e-18\n\
+         [[capacitive.pulses]]\nv0_v = 1e-9\nsteps = 1\n",
+        case.toml()
+    );
+    let a = case.first(None);
+    let b = case.next(&a.end.recharged(0.0, 0.0).unwrap(), None, 1e-18, 1);
+    assert!(b.inductor_energy > 1e-9);
+    let storage = |v: f64| 0.5 * case.c * v * v;
+    let want = [
+        0.0,
+        -storage(a.end.cap_voltage),
+        storage(1e-9) - storage(b.end.cap_voltage),
+    ];
+    let got = reset_works(&text);
+    assert_eq!(got.len(), want.len());
+    for (got, want) in got.iter().zip(want) {
+        close(*got, want, want.abs(), "reset work");
+    }
+    assert!(got[2] > 0.0);
+}
+
+#[test]
+fn a_pause_does_no_reset_work() {
+    let text = format!(
+        "{}[capacitive.barrier]\npoints = [[-100.0, -100.0], [0.0, 0.0], [100.0, 100.0]]\n\
+         provenance = \"assumed: synthetic linear fixture\"\nrel_uncertainty = 0.0\n\
+         [[capacitive.pulses]]\npause_s = 1e-3\nsteps = 1\ndt_s = 1e-18\n",
+        Case { steps: 300, ..RLC }.toml()
+    );
+    assert_eq!(reset_works(&text), [0.0, 0.0]);
+}
+
+#[test]
+fn unrepresentable_results_are_refused() {
+    let one_step = Case { steps: 1, ..RC }.toml();
+    let failure = |text: &str| match run_text(text) {
+        Err(CliError::Run(m)) => m,
+        other => panic!("expected a failed run, got {other:?}"),
+    };
+    // A subnormal initial alpha: its reciprocal overflows.
+    let slow = one_step
+        .replace("temperature_k = 300.0", "temperature_k = 8.2")
+        .replace("v0_v = 2e0", "v0_v = 1e-3")
+        .replace(&format!("t_ox_m = {T_OX:e}"), "t_ox_m = 1e-6");
+    let m = failure(&slow);
+    assert!(m.contains("capacitive.governing_limit.tau_growth"), "{m}");
+    // A stored energy beyond `f64`.
+    let huge = one_step.replace("c_f = 1e-5", "c_f = 1e308");
+    let m = failure(&huge);
+    assert!(m.contains("capacitive.energy."), "{m}");
+}

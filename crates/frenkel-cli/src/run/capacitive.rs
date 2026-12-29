@@ -160,11 +160,12 @@ pub(super) fn run_capacitive(s: &CapacitiveSection) -> Result<CapacitiveOutput, 
             Some(n) => reported_user(&mut reported, &format!("{key}.pause_s"), n, "s")?.value(),
             None => 0.0,
         };
-        let start: CoupledState = match p.v0_v {
-            Some(n) => {
-                let v = reported_user(&mut reported, &format!("{key}.v0_v"), n, "V")?.value();
-                prev.end.recharged(v, pause)
-            }
+        let reset_to = match p.v0_v {
+            Some(n) => Some(reported_user(&mut reported, &format!("{key}.v0_v"), n, "V")?.value()),
+            None => None,
+        };
+        let start: CoupledState = match reset_to {
+            Some(v) => prev.end.recharged(v, pause),
             None => prev.end.after_pause(pause),
         }
         .map_err(|e| invalid(&key, e))?;
@@ -192,14 +193,60 @@ pub(super) fn run_capacitive(s: &CapacitiveSection) -> Result<CapacitiveOutput, 
             continue_discharge_with(&start, &src, rate, &heating, dt, steps, &limits)
         }
         .map_err(|e| run(i + 1, e))?;
-        // The stored energy the voltage reset added (negative if it removed
-        // some); zero when the voltage is carried over.
-        reset_work.push(next.initial_energy - (prev.remaining_energy + prev.inductor_energy));
+        // The capacitor storage the voltage reset added (negative if it
+        // removed some); zero when the voltage is carried over. The inductor
+        // energy is unchanged and left out: in a difference of total stored
+        // energies it can round the reset away.
+        let (before, after) = (prev.end.cap_voltage, start.cap_voltage);
+        reset_work.push(0.5 * c.value() * (after - before) * (after + before));
         segments.push(next);
     }
 
     let summary = summarise(s, &segments, &reset_work, &stop)?;
-    Ok((summary, reported, columns(&segments)))
+    let columns = columns(&segments);
+    refuse_non_finite(&summary, &columns)?;
+    Ok((summary, reported, columns))
+}
+
+/// Refuses a result that a finite input drove out of `f64` range: the report
+/// holds finite numbers only, and JSON would write any other as `null`.
+fn refuse_non_finite(
+    summary: &CapacitiveSummary,
+    columns: &[(Cow<'static, str>, Column)],
+) -> Result<(), CliError> {
+    let refuse = |field: &str| {
+        Err(CliError::Run(format!(
+            "[capacitive] {field}: the result is not a finite number"
+        )))
+    };
+    // Absent optional fields are skipped, so a `null` is a non-finite number.
+    let json = serde_json::to_value(summary)
+        .map_err(|e| CliError::Run(format!("[capacitive] summary: {e}")))?;
+    if let Some(field) = first_null(&json, "capacitive") {
+        return refuse(&field);
+    }
+    for (name, column) in columns {
+        if matches!(column, Column::Float(v) if v.iter().any(|x| !x.is_finite())) {
+            return refuse(&format!("samples.csv column {name}"));
+        }
+    }
+    Ok(())
+}
+
+/// The path of the first `null` in `v`.
+fn first_null(v: &serde_json::Value, path: &str) -> Option<String> {
+    use serde_json::Value;
+    match v {
+        Value::Null => Some(path.to_owned()),
+        Value::Array(a) => a
+            .iter()
+            .enumerate()
+            .find_map(|(i, x)| first_null(x, &format!("{path}[{i}]"))),
+        Value::Object(o) => o
+            .iter()
+            .find_map(|(k, x)| first_null(x, &format!("{path}.{k}"))),
+        _ => None,
+    }
 }
 
 fn peak_temperature(t: &Trajectory) -> f64 {
