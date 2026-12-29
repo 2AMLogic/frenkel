@@ -12,6 +12,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- `[circuit]` accepts `spot_law = "coupled"` in `frenkel-cli run` and
+  `frenkel.run` (#889). The spot conductance sets the contact mode count
+  for growth, ensemble read-out and closed-loop stress. The default is `"fixed"`.
+
 - A coverage study of the projection interval under a duty-cycled use profile
   (#888, M11; `docs/reports/m11-projection.md`, section 8). 35 of 36 cells with
   at least 30 mean failures lie in 95 ± 2 %; one covers 0.929 and fails.

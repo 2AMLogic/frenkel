@@ -40,7 +40,9 @@ use frenkel::stress::schedule::{Schedule, ScheduledStress, Segment, Terminal};
 
 use super::{build_law, reported_user};
 use crate::error::CliError;
-use crate::input::{CircuitSection, IntegratorSection, Number, RateLawSection, StressSection};
+use crate::input::{
+    CircuitSection, CircuitSpotLaw, IntegratorSection, Number, RateLawSection, StressSection,
+};
 use crate::output::{
     CircuitSummary, ClosedLoopSummary, Column, EnsembleSummary, Quantile, ReadOut, ReadOutPoint,
     ReportedParameter,
@@ -152,7 +154,8 @@ struct ReadStack {
     barrier_offset: f64,
     mass_ratio: f64,
     series_resistance: f64,
-    qpc_modes: f64,
+    spot_law: CircuitSpotLaw,
+    qpc_modes: Option<f64>,
     qpc_phi: f64,
     qpc_alpha: f64,
     branch_cutoff: f64,
@@ -177,17 +180,22 @@ impl ReadStack {
         let circuit = SeriesCircuit::new(assumed(self.series_resistance, "ohm"), assumed(0.0, "S"))
             .map_err(|e| invalid("series_resistance", &e))?;
         let qpc = QuantumPointContact::new(
-            assumed(self.qpc_modes, "1"),
+            // The coupled contact derives its mode count and ignores this argument.
+            assumed(self.qpc_modes.unwrap_or(1.0), "1"),
             assumed(self.qpc_phi, "J"),
             assumed(self.qpc_alpha, "1/J"),
         )
         .map_err(|e| invalid("qpc", &e))?;
         let threshold = BranchThreshold::new(assumed(self.branch_cutoff, "1"))
             .map_err(|e| invalid("branch_cutoff", &e))?;
+        let model = match self.spot_law {
+            CircuitSpotLaw::Fixed => SpotModel::new(qpc, threshold),
+            CircuitSpotLaw::Coupled => SpotModel::coupled(qpc, threshold),
+        };
         Ok(
             StackIv::new(vec![film], lattice, Vec::new(), self.temperature, circuit)
                 .map_err(|e| invalid("stack", &e))?
-                .with_spot_model(SpotModel::new(qpc, threshold)),
+                .with_spot_model(model),
         )
     }
 }
@@ -220,7 +228,7 @@ pub(super) fn run_circuit(
     let (d0, e_a, f1) = (get("D0")?, get("E_a")?, get("f1")?);
     let (r_th, f2) = (get("r_th")?, get("f2")?);
     let (modes, phi, alpha, cutoff) = (
-        get("qpc_modes")?,
+        c.qpc_modes.map(|_| get("qpc_modes")).transpose()?,
         get("qpc_phi")?,
         get("qpc_alpha")?,
         get("branch_cutoff")?,
@@ -259,6 +267,7 @@ pub(super) fn run_circuit(
         barrier_offset: barrier,
         mass_ratio: mass,
         series_resistance: r_s,
+        spot_law: c.spot_law.unwrap_or_default(),
         qpc_modes: modes,
         qpc_phi: phi,
         qpc_alpha: alpha,
@@ -333,6 +342,7 @@ pub(super) fn run_circuit(
         Regime::Hard => "hard",
     };
     let summary = CircuitSummary {
+        spot_law: c.spot_law,
         drive: if compliance.is_some() {
             "compliance"
         } else {
@@ -455,7 +465,8 @@ pub(super) fn run_loop(
         barrier_offset: value("barrier_offset"),
         mass_ratio: value("mass_ratio"),
         series_resistance: c.series_resistance.map_or(0.0, |n| n.value),
-        qpc_modes: value("qpc_modes"),
+        spot_law: c.spot_law.unwrap_or_default(),
+        qpc_modes: c.qpc_modes.map(|n| n.value),
         qpc_phi: value("qpc_phi"),
         qpc_alpha: value("qpc_alpha"),
         branch_cutoff: value("branch_cutoff"),
@@ -527,6 +538,7 @@ pub(super) fn run_loop(
     let mean_delivered_energy = energies.iter().sum::<f64>() / count;
     let summary = ClosedLoopSummary {
         law: r.law_name().name().to_owned(),
+        spot_law: c.spot_law,
         seed: i.seed,
         first_sample: first,
         samples: sum.samples,

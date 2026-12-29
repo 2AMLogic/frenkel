@@ -1479,11 +1479,31 @@ impl GapSection {
     }
 }
 
+/// The contact law on the QPC branch of a `[circuit]` spot.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CircuitSpotLaw {
+    /// Use the supplied contact mode count.
+    #[default]
+    Fixed,
+    /// Derive the mode count from the spot conductance.
+    Coupled,
+}
+
+// TOML also accepts a table as an externally tagged enum. The schema
+// specifies a string, so deserialize the variant from that string alone.
+fn deserialize_spot_law<'de, D: de::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<CircuitSpotLaw>, D::Error> {
+    use serde::de::IntoDeserializer;
+    let name = String::deserialize(d)?;
+    CircuitSpotLaw::deserialize(name.into_deserializer()).map(Some)
+}
+
 /// `[circuit]`: the stress delivered through a source resistance or a current
 /// limit, and the spot that grows under it (M5, `frenkel::compliance`).
 ///
-/// Every key is a number the caller states (a source or `assumed`); the
-/// library has no default for any of them. With neither `series_resistance`
+/// The caller supplies the physical parameters. With neither `series_resistance`
 /// nor `compliance_current` the source is ideal and the section does
 /// nothing. Needs `[lattice]` (the film's cells and thickness).
 #[derive(Debug, Clone, Deserialize)]
@@ -1516,7 +1536,10 @@ pub struct CircuitSection {
     pub r_th: Option<Number>,
     /// Heat fraction `f2`, in (0, 1] (dimensionless).
     pub f2: Option<Number>,
-    /// Contact mode count `N` (dimensionless).
+    /// QPC law. Omission selects the fixed contact.
+    #[serde(default, deserialize_with = "deserialize_spot_law")]
+    pub spot_law: Option<CircuitSpotLaw>,
+    /// Fixed-contact mode count `N` (dimensionless).
     pub qpc_modes: Option<Number>,
     /// Contact barrier above the Fermi level (J).
     pub qpc_phi: Option<Number>,
@@ -1574,7 +1597,12 @@ impl CircuitSection {
             ("f1", "1", true, self.f1),
             ("r_th", "K/W", true, self.r_th),
             ("f2", "1", true, self.f2),
-            ("qpc_modes", "1", true, self.qpc_modes),
+            (
+                "qpc_modes",
+                "1",
+                !matches!(self.spot_law, Some(CircuitSpotLaw::Coupled)),
+                self.qpc_modes,
+            ),
             ("qpc_phi", "J", true, self.qpc_phi),
             ("qpc_alpha", "1/J", true, self.qpc_alpha),
             ("branch_cutoff", "1", true, self.branch_cutoff),

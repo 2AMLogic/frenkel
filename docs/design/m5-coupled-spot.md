@@ -349,5 +349,7 @@ from simulator output.
    requests of `docs/literature/m5-compliance-trend.md`.
 2. Whether the transition at the cut-off should be smooth. No source
    motivates a blend, so the step stays and is reported.
-3. Exposure in the CLI and Python (`[circuit]` section): not done here; the
-   opt-in is a library call, `SpotModel::coupled`.
+3. The CLI and Python expose `SpotModel::coupled` through
+   `spot_law = "coupled"` in `[circuit]`. See the
+   [CLI design](m6-cli.md#circuit-m5-350) and
+   [example input](../../examples/circuit_coupled.toml).

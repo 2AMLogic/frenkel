@@ -7,8 +7,9 @@ use frenkel_cli::output::Column;
 use frenkel_cli::run::{run_text, run_text_threads};
 use frenkel_py::core::{self, Value};
 
-const EXAMPLES: [&str; 8] = [
+const EXAMPLES: [&str; 9] = [
     "growth.toml",
+    "circuit_coupled.toml",
     "percolation.toml",
     "weibull.toml",
     "integrator.toml",

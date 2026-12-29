@@ -16,11 +16,11 @@ use serde::Deserialize;
 use crate::error::CliError;
 
 use super::{
-    CircuitSection, DoseSource, FrequencyTermSection, GapGeometryKind, GapSection, GradingInput,
-    GradingKeys, Input, IntegratorSection, IntegratorTable, LawName, LowTailMethod, LowTailSection,
-    MechanismInput, Number, PopulationSection, ProfileLevel, ProjectionSection, Quantity,
-    RateLawSection, RatingSection, SegmentInput, StackGeometry, StackMcLayerInput, StackMcSection,
-    StackSection, StressMode, StressSection, UncertaintySection, ValueUncertainty,
+    CircuitSection, CircuitSpotLaw, DoseSource, FrequencyTermSection, GapGeometryKind, GapSection,
+    GradingInput, GradingKeys, Input, IntegratorSection, IntegratorTable, LawName, LowTailMethod,
+    LowTailSection, MechanismInput, Number, PopulationSection, ProfileLevel, ProjectionSection,
+    Quantity, RateLawSection, RatingSection, SegmentInput, StackGeometry, StackMcLayerInput,
+    StackMcSection, StackSection, StressMode, StressSection, UncertaintySection, ValueUncertainty,
     SUPPORTED_VERSIONS,
 };
 
@@ -1237,6 +1237,11 @@ impl Input {
     /// `[circuit]`: the keys, and the signs and ranges the library would
     /// refuse with a less specific message.
     fn validate_circuit(c: &CircuitSection) -> Result<(), CliError> {
+        if c.spot_law == Some(CircuitSpotLaw::Coupled) && c.qpc_modes.is_some() {
+            return Err(CliError::Invalid(
+                "omit `circuit.qpc_modes` when `circuit.spot_law` is \"coupled\": the spot conductance sets the mode count".into(),
+            ));
+        }
         for (key, _, required, n) in c.entries() {
             if let Some(n) = n {
                 check_number(&format!("circuit.{key}"), n)?;

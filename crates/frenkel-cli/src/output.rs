@@ -16,6 +16,8 @@ use std::fmt::Write as _;
 use frenkel::parameter::{Parameter, Source};
 use serde::Serialize;
 
+use crate::input::CircuitSpotLaw;
+
 pub mod projection;
 pub mod rating;
 mod stack;
@@ -117,6 +119,9 @@ pub struct PercolationSummary {
 /// `stopped = false`, and no resistance is invented).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CircuitSummary {
+    /// QPC contact law, when specified in `[circuit]`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spot_law: Option<CircuitSpotLaw>,
     /// `voltage` (through `series_resistance`) or `compliance`.
     pub drive: String,
     /// Series resistance (ohm); 0 if none.
@@ -517,6 +522,9 @@ impl From<frenkel::population::FailureFractions> for PopulationSummary {
 pub struct ClosedLoopSummary {
     /// The input name of the law (`rate_law.law`).
     pub law: String,
+    /// QPC contact law used for the reads and energy, when specified in `[circuit]`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spot_law: Option<CircuitSpotLaw>,
     /// Seed.
     pub seed: u64,
     /// Index of the first sample.

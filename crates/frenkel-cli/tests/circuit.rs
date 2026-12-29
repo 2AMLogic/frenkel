@@ -35,6 +35,7 @@ fn summary(text: &str) -> serde_json::Value {
 #[test]
 fn the_example_reports_final_resistance_and_regime() {
     let c = &summary(&example())["circuit"];
+    assert!(c.get("spot_law").is_none());
     assert_eq!(c["drive"], "compliance");
     assert_eq!(c["stopped"], true);
     assert!(c["final_spot_resistance"].as_f64().unwrap() > 0.0);
@@ -119,6 +120,21 @@ fn unknown_keys_and_missing_keys_are_refused() {
     assert!(invalid(&text).contains("shunt"));
     let text = example().replace("f2 = 0.5", "");
     assert!(invalid(&text).contains("`circuit.f2` is required"));
+}
+
+#[test]
+fn spot_law_and_mode_count_must_agree() {
+    for value in ["\"unknown\"", "{ coupled = {} }"] {
+        let text = example().replace("qpc_modes = 1.0", &format!("spot_law = {value}"));
+        assert!(invalid(&text).contains("spot_law"));
+    }
+
+    for fixed in ["", "spot_law = \"fixed\""] {
+        let text = example().replace("qpc_modes = 1.0", fixed);
+        assert!(invalid(&text).contains("`circuit.qpc_modes` is required"));
+    }
+    let text = format!("{}\nspot_law = \"coupled\"\n", example());
+    assert!(invalid(&text).contains("circuit.qpc_modes"));
 }
 
 #[test]
