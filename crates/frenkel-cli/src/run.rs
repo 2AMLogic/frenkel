@@ -47,6 +47,7 @@ mod circuit;
 mod gap;
 mod growth;
 mod mixture;
+mod network;
 mod projection;
 mod rating;
 mod stack;
@@ -54,6 +55,7 @@ pub(crate) mod structure;
 
 use circuit::{run_circuit, run_loop};
 use gap::run_gap;
+use network::run_network;
 use stack::{run_stack, run_stack_mc};
 
 /// A user number as a library parameter. The library `Source` has no user
@@ -320,8 +322,13 @@ fn report_frequency_term(
 }
 
 /// The stress of `[stress]` across an oxide of thickness `t_ox` (m), and
-/// its parameters (all `user`).
-fn build_stress(s: &StressSection, t_ox: f64) -> Result<BuiltStress, CliError> {
+/// its parameters (all `user`). `delivered` is the voltage a `[network]`
+/// delivers, which then stands for `stress.voltage`.
+fn build_stress(
+    s: &StressSection,
+    t_ox: f64,
+    delivered: Option<f64>,
+) -> Result<BuiltStress, CliError> {
     let mut reported = Vec::new();
     let mut user = |key: &str, n: Number, unit: &'static str| -> Result<f64, CliError> {
         reported_user(&mut reported, key, n, unit).map(|p| p.value())
@@ -336,7 +343,10 @@ fn build_stress(s: &StressSection, t_ox: f64) -> Result<BuiltStress, CliError> {
     let mut frequency = None;
     let boxed: Box<dyn Stress> = match s.mode_name() {
         StressMode::ConstantVoltage => {
-            let v = user("stress.voltage", s.voltage.expect(given), "V")?;
+            let v = match delivered {
+                Some(v) => v,
+                None => user("stress.voltage", s.voltage.expect(given), "V")?,
+            };
             let cv = ConstantVoltage::try_new(v, t_ox, temperature).map_err(stress_refused)?;
             Box::new(match j {
                 Some(j) => cv.try_with_current_density(j).map_err(stress_refused)?,
@@ -536,19 +546,19 @@ fn starting_defects<'a>(
 
 /// Runs `[integrator]`.
 fn run_integrator(
-    lattice: Lattice,
-    rule: crate::input::NeighbourRule,
+    (lattice, rule): (Lattice, crate::input::NeighbourRule),
     r: &RateLawSection,
     s: &StressSection,
     i: &IntegratorSection,
     input: &Input,
     initial_defects: Option<&InitialDefects>,
+    delivered: Option<f64>,
 ) -> Result<SampleOutput<IntegratorSummary>, CliError> {
     let initial = input.initial_defects.as_ref();
     let radiation = input.radiation.as_ref();
     let t_ox = lattice.thickness().value();
     let (law, mut reported) = build_law(r, t_ox)?;
-    let (stress, stress_reported, schedule) = build_stress(s, t_ox)?;
+    let (stress, stress_reported, schedule) = build_stress(s, t_ox, delivered)?;
     reported.extend(stress_reported);
     let mut problem = Problem::new(lattice, rule.to_library(), law.as_ref(), stress.as_ref())
         .map_err(|e| CliError::Run(format!("[integrator]: {e}")))?;
@@ -977,6 +987,18 @@ pub(crate) fn execute_with_files<'a, 'b>(
         None => None,
     };
 
+    // Before the integrator, which runs at the delivered voltage. The ladder
+    // stays at this pre-breakdown state for the whole stress.
+    let network_summary = input
+        .network
+        .as_ref()
+        .map(|n| run_network(n, &mut parameters))
+        .transpose()?;
+    let delivered = network_summary
+        .as_ref()
+        .and_then(|n| n.solve.as_ref())
+        .map(|s| s.delivered_voltage);
+
     if let (Some((lattice, rule)), Some(r), Some(s), Some(i)) =
         (lattice, &input.rate_law, &input.stress, &input.integrator)
     {
@@ -989,7 +1011,7 @@ pub(crate) fn execute_with_files<'a, 'b>(
         } else {
             let (defects, export) = starting_defects(input, &lattice, read_export)?;
             let (summary, reported, cols, pop) =
-                run_integrator(lattice, rule, r, s, i, input, defects.as_ref())?;
+                run_integrator((lattice, rule), r, s, i, input, defects.as_ref(), delivered)?;
             damage_export_summary = export;
             parameters.extend(reported);
             integrator_summary = Some(summary);
@@ -1197,6 +1219,7 @@ pub(crate) fn execute_with_files<'a, 'b>(
             closed_loop: closed_loop_summary,
             damage_export: damage_export_summary,
             structure_files: loaded.summaries,
+            network: network_summary,
         },
         samples: SampleTable { columns },
         grown,

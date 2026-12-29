@@ -106,6 +106,7 @@ pub(super) fn run(
         },
         Err(e) => return Err(refused(&e)),
     };
+    check_representable(&summary)?;
     let summary = MixtureSummary {
         quantity: quantity.name().to_owned(),
         unit: quantity.unit().to_owned(),
@@ -113,6 +114,37 @@ pub(super) fn run(
         ..summary
     };
     Ok((summary, table))
+}
+
+/// Refuses a fit with a number outside the floating-point range: JSON would
+/// write it as `null`, which in a fit means an unbounded upper side only.
+fn check_representable(s: &MixtureSummary) -> Result<(), CliError> {
+    let single = s
+        .single
+        .as_ref()
+        .map(|m| (&m.beta_bounds_95, m.beta, &m.eta_bounds_95, m.eta));
+    let modes = [&s.intrinsic, &s.extrinsic]
+        .into_iter()
+        .flatten()
+        .map(|m| (&m.beta_bounds_95, m.beta, &m.eta_bounds_95, m.eta));
+    let parameters = single.into_iter().chain(modes).all(|(bb, beta, eb, eta)| {
+        [beta, eta].iter().all(|x| x.is_finite() && *x > 0.0)
+            && [bb.lower, eb.lower].iter().all(|x| x.is_finite())
+    });
+    let likelihoods = [
+        s.log_likelihood,
+        s.single.as_ref().map(|m| m.log_likelihood),
+        s.mixture_aic,
+        Some(s.single_aic),
+    ];
+    if parameters && likelihoods.iter().flatten().all(|x| x.is_finite()) {
+        Ok(())
+    } else {
+        Err(refused(
+            &"a fitted value is outside the floating-point range; give the samples in a \
+              larger unit",
+        ))
+    }
 }
 
 /// A summary with every optional key absent.

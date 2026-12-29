@@ -143,6 +143,16 @@ fn an_infinite_censoring_time_is_refused() {
 }
 
 #[test]
+fn an_unrepresentable_estimate_is_refused() {
+    // Finite input whose fitted scale overflows.
+    let mut x: Vec<f64> = (1..=8).map(|k| f64::from(k) / 8.0 * 1e308).collect();
+    x.resize(32, 1e308);
+    let censored: Vec<bool> = (0..32).map(|k| k >= 8).collect();
+    let e = refusal(&input(&x, &format!("censored = {censored:?}\n")));
+    assert!(e.contains("outside the floating-point range"), "{e}");
+}
+
+#[test]
 fn bad_input_is_refused() {
     let ok = unimodal(10);
     for (text, needle) in [

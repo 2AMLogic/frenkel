@@ -203,6 +203,46 @@ fn projection_uncertainty_reaches_the_binding_bit_for_bit() {
 }
 
 #[test]
+fn network_reaches_the_binding_bit_for_bit() {
+    let ladder = "schema_version = 1\n[network]\nsource_voltage = 3.0\n\
+                  source_resistance = 200.0\nsegment_resistance = 0.0\n\
+                  parallel_conductance = 2.0e-4\nsample = 0\n\
+                  [[network.shunts]]\nlaw = \"linear\"\nconductance = 1.0e-3\n";
+    let capacity = "schema_version = 1\n[network]\nsource_voltage = 1.0\n\
+                    source_resistance = 10.0\nsegment_resistance = 1.0\n\
+                    [network.capacity]\nposition = \"far\"\ntarget_fraction = 0.7\n\
+                    sample = { law = \"linear\", conductance = 0.0 }\n\
+                    spot = { law = \"qpc\", qpc_modes = 1.0, qpc_phi = 1.6e-20, \
+                    qpc_alpha = 1.25e20 }\n";
+    for text in [
+        ladder.to_owned(),
+        capacity.to_owned(),
+        example("network.toml"),
+    ] {
+        let want = core::report_to_output(&run_text(&text).unwrap());
+        for n in DEFAULT_THREAD_COUNTS {
+            let got = core::run(&text, Some(n)).unwrap();
+            assert!(same(&got.summary, &want.summary));
+            assert_eq!(got.samples.len(), want.samples.len());
+            for ((a, x), (b, y)) in got.samples.iter().zip(&want.samples) {
+                assert_eq!(a, b);
+                assert!(x.iter().zip(y).all(|(x, y)| same(x, y)), "{a}");
+            }
+        }
+    }
+    let field = |v: &Value, key: &str| match v {
+        Value::Map(m) => m.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()),
+        _ => None,
+    };
+    let out = core::run(ladder, None).unwrap();
+    let network = field(&out.summary, "network").unwrap();
+    let Some(Value::Float(v)) = field(&network, "delivered_voltage") else {
+        panic!("no delivered voltage");
+    };
+    assert!((v / (3.0 / (1.0 + 200.0 * 1.2e-3)) - 1.0).abs() < 1.0e-12);
+}
+
+#[test]
 fn errors_map_to_cli_messages() {
     let text = example("weibull.toml");
     let e = core::run(&text, Some(0)).unwrap_err();

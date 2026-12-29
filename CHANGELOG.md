@@ -12,6 +12,13 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- A `[network]` section of `frenkel-cli run` and `frenkel.run` (#883, M4/M6,
+  [`docs/design/m6-cli.md`](docs/design/m6-cli.md)): the shunt-loaded supply
+  line of `frenkel::network`, solved alone or driving a constant-voltage
+  `[integrator]` at the delivered voltage, and the bounded search for the
+  largest number of identical spots. `frenkel::network` gains
+  `Ladder::shunt_currents`, and `UniformLine::ladder` is now public.
+  Outputs of inputs without the section are unchanged.
 - A reader of the shared dielectric structure file, `format_version` 1 (#878,
   M8, M6). With the `structure` Cargo feature, `frenkel::structure::read` returns
   the layers from the applied-voltage electrode (the file's top) to ground,

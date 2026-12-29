@@ -13,9 +13,13 @@ use serde::Deserialize;
 use crate::error::CliError;
 
 mod growth;
+mod network;
 mod validate;
 
 pub use growth::{GrowthChannel, GrowthConductor, GrowthSection};
+pub use network::{
+    CapacityInput, NetworkSection, ShuntInput, ShuntLaw, DEFAULT_N_LIMIT, MAX_N_LIMIT,
+};
 
 pub(crate) use validate::parse_ion_flux;
 use validate::{
@@ -1695,4 +1699,6 @@ pub struct Input {
     pub growth: Option<GrowthSection>,
     /// `[circuit]`.
     pub circuit: Option<CircuitSection>,
+    /// `[network]`: the supply line, alone or driving `[integrator]`.
+    pub network: Option<NetworkSection>,
 }

@@ -259,7 +259,9 @@ impl ScaledModes {
     ///
     /// The mixture CDF is a weighted mean of the two mode CDFs, so the root
     /// lies between the two modes' quantiles at `level`; it is bisected there
-    /// on `ln x`, to a relative tolerance of `1e-12`.
+    /// on `ln x`, to a relative tolerance of `1e-12`. The residual is the
+    /// one of [`ScaledModes::quantile_residual`], not `cdf(x) - level`, which
+    /// rounds to zero over a range of `x` between well separated modes.
     ///
     /// # Errors
     ///
@@ -281,7 +283,7 @@ impl ScaledModes {
                 "mode quantile is outside the floating-point range",
             ));
         }
-        let g = |t: f64| self.cdf(t.exp()) - level;
+        let g = |t: f64| self.quantile_residual(t, level);
         let (t_lo, t_hi) = (lo.ln(), hi.ln());
         // Rounding can leave no sign change when an end is itself the root
         // (equal modes, or a weight of 0 or 1).
@@ -294,6 +296,54 @@ impl ScaledModes {
         bisect(g, t_lo, t_hi, TOL_QUANTILE, MAX_ITER)
             .map(f64::exp)
             .map_err(|_| MixtureError::InvalidArgument("quantile root search failed"))
+    }
+
+    /// `ln P - ln N` at `ln x = t`, where `cdf(x) - level = P - N` with `P`,
+    /// `N` non-negative: increasing in `t`, with the sign of
+    /// `cdf(x) - level`, saturated to the finite range.
+    ///
+    /// Each mode enters by the smaller of its two tails, `π F` or
+    /// `π - π S`, and the constants left over are collected with `level`
+    /// first. So a small tail is never added to a number near one, and at
+    /// `p' = level = 1/2` the root is `F_i(x) = S_e(x)` itself. The terms are
+    /// summed as logarithms, so tails below the floating-point range still
+    /// count.
+    fn quantile_residual(&self, t: f64, level: f64) -> f64 {
+        // `ln` of the smaller tail of a mode, and whether it is the survival.
+        let tail = |w: &Weibull| {
+            let ln_hazard = w.beta * (t - w.eta.ln());
+            let hazard = ln_hazard.exp();
+            if hazard > core::f64::consts::LN_2 {
+                (-hazard, true)
+            } else if hazard < 1e-20 {
+                // `F` is the hazard to rounding.
+                (ln_hazard, false)
+            } else {
+                ((-(-hazard).exp_m1()).ln(), false)
+            }
+        };
+        let p = self.p;
+        let (ln_i, upper_i) = tail(&self.intrinsic);
+        let (ln_e, upper_e) = tail(&self.extrinsic);
+        let constant = match (upper_i, upper_e) {
+            (false, false) => -level,
+            (false, true) => p - level,
+            (true, false) => {
+                // `1 - p = s + err` exactly.
+                let s = 1.0 - p;
+                let err = (1.0 - s) - p;
+                (s - level) + err
+            }
+            (true, true) => 1.0 - level,
+        };
+        // `[P, N]`, each as a logarithm.
+        let mut sides = [f64::NEG_INFINITY; 2];
+        sides[usize::from(constant < 0.0)] = constant.abs().ln();
+        for (ln_term, upper) in [((-p).ln_1p() + ln_i, upper_i), (p.ln() + ln_e, upper_e)] {
+            let side = &mut sides[usize::from(upper)];
+            *side = ln_add(*side, ln_term);
+        }
+        (sides[0] - sides[1]).clamp(f64::MIN, f64::MAX)
     }
 
     /// Scales again by `r2`; equals scaling once by `r1 r2`.
@@ -309,6 +359,16 @@ impl ScaledModes {
             self.area_ratio * r2,
             r2,
         )
+    }
+}
+
+/// `ln(e^a + e^b)`.
+fn ln_add(a: f64, b: f64) -> f64 {
+    let m = a.max(b);
+    if m == f64::NEG_INFINITY {
+        m
+    } else {
+        m + ((a - m).exp() + (b - m).exp()).ln()
     }
 }
 
@@ -855,6 +915,35 @@ mod tests {
         for bad in [0.0, 1.0, -0.1, f64::NAN] {
             assert!(s.quantile(bad).is_err());
         }
+    }
+
+    #[test]
+    fn quantile_between_separated_modes_keeps_both_tails() {
+        // Two equal clusters a factor 1000 apart: between them the CDF
+        // rounds to 0.5. The reference is the fitted modes evaluated in
+        // 80-digit arithmetic.
+        let w = Weibull::new(8.0, 1.0).unwrap();
+        let low: Vec<f64> = (0..32)
+            .map(|k| w.quantile((f64::from(k) + 0.5) / 32.0))
+            .collect();
+        let x: Vec<f64> = low
+            .iter()
+            .copied()
+            .chain(low.iter().map(|v| 1000.0 * v))
+            .collect();
+        let fit = fit_bimodal(&x, &[]).unwrap();
+        let s = scale_modes_to_area(&fit, 1.0).unwrap();
+        let q = s.quantile(0.5).unwrap();
+        assert!((q / 1.623_072_457 - 1.0).abs() < 1e-8, "{q}");
+
+        // Both tails far below the floating-point range: at equal weights
+        // `F_i = S_e`, here `x^100 = 100 ln(1e6 / x)`.
+        let e = Weibull::new(100.0, 1.0).unwrap();
+        let i = Weibull::new(100.0, 1e6).unwrap();
+        let s = scale_parts(0.5, &i, &e, 1.0, 1.0).unwrap();
+        let want = (0..50).fold(1.0_f64, |x, _| (100.0 * (1e6 / x).ln()).powf(0.01));
+        let q = s.quantile(0.5).unwrap();
+        assert!((q / want - 1.0).abs() < 1e-11, "{q} {want}");
     }
 
     #[test]
