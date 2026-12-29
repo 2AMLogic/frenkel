@@ -18,10 +18,10 @@ use crate::error::CliError;
 use super::{
     CircuitSection, DoseSource, FrequencyTermSection, GapGeometryKind, GapSection, GradingInput,
     GradingKeys, Input, IntegratorSection, IntegratorTable, LawName, LowTailMethod, LowTailSection,
-    MechanismInput, Number, PopulationSection, ProfileLevel, ProjectionSection, Quantity,
-    RateLawSection, RatingSection, SegmentInput, StackGeometry, StackMcLayerInput, StackMcSection,
-    StackSection, StressMode, StressSection, UncertaintySection, ValueUncertainty,
-    SUPPORTED_VERSIONS,
+    MechanismInput, MixtureScalingSection, MixtureSection, Number, PopulationSection, ProfileLevel,
+    ProjectionSection, Quantity, RateLawSection, RatingSection, SegmentInput, StackGeometry,
+    StackMcLayerInput, StackMcSection, StackSection, StressMode, StressSection, UncertaintySection,
+    ValueUncertainty, SUPPORTED_VERSIONS,
 };
 
 fn names<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> String {
@@ -421,6 +421,7 @@ impl Input {
         }
         if self.percolation.is_none()
             && self.weibull.is_none()
+            && self.mixture.is_none()
             && self.projection.is_none()
             && self.integrator.is_none()
             && self.stack.is_none()
@@ -434,8 +435,8 @@ impl Input {
         {
             return Err(CliError::Invalid(
                 "nothing to run: give [percolation], [integrator], [stack_mc], [weibull], \
-                 [circuit], [stack], [growth], [gap], [low_tail], [projection], [rating] and/or \
-                 [network]"
+                 [circuit], [stack], [growth], [gap], [low_tail], [mixture], [projection], \
+                 [rating] and/or [network]"
                     .into(),
             ));
         }
@@ -531,6 +532,9 @@ impl Input {
                 }
             }
         }
+        if let Some(m) = &self.mixture {
+            self.validate_mixture(m)?;
+        }
         if let Some(p) = &self.projection {
             if self.uncertainty.is_some() {
                 return Err(CliError::Invalid(
@@ -554,6 +558,126 @@ impl Input {
         }
         if let Some(u) = &self.uncertainty {
             self.validate_uncertainty(u)?;
+        }
+        Ok(())
+    }
+
+    /// `[mixture]`: where its data come from, the data, and the scaling.
+    fn validate_mixture(&self, m: &MixtureSection) -> Result<(), CliError> {
+        let invalid = |msg: String| Err(CliError::Invalid(msg));
+        if let Some(samples) = &m.samples {
+            for (name, writes_samples) in [
+                ("[percolation]", self.percolation.is_some()),
+                ("[integrator]", self.integrator.is_some()),
+                ("[stack_mc]", self.stack_mc.is_some()),
+                ("[gap]", self.gap.is_some()),
+                ("[growth]", self.growth.is_some()),
+                (
+                    "weibull.samples",
+                    self.weibull.as_ref().is_some_and(|w| w.samples.is_some()),
+                ),
+            ] {
+                if writes_samples {
+                    return invalid(format!(
+                        "mixture.samples cannot be combined with {name}: \
+                         samples.csv holds one table, one row per sample"
+                    ));
+                }
+            }
+            if let Some(c) = &m.censored {
+                if c.len() != samples.len() {
+                    return invalid(format!(
+                        "mixture.censored has {} entries but mixture.samples has {}",
+                        c.len(),
+                        samples.len()
+                    ));
+                }
+            }
+            if let Some(i) = samples.iter().position(|v| !v.is_finite() || *v <= 0.0) {
+                return invalid(format!("mixture.samples[{i}] must be positive and finite"));
+            }
+        } else {
+            if m.censored.is_some() {
+                return invalid("mixture.censored applies to `samples` only".into());
+            }
+            let Some(i) = &self.integrator else {
+                return invalid(
+                    "[mixture] without `samples` fits the t_BD of [integrator] and needs it".into(),
+                );
+            };
+            if i.table_name() != IntegratorTable::Samples {
+                return invalid(
+                    "[mixture] without `samples` needs integrator.table = \"samples\": the \
+                     quantile table keeps no t_BD per sample"
+                        .into(),
+                );
+            }
+            let closed_loop = self
+                .stress
+                .as_ref()
+                .is_some_and(|s| s.mode_name() == StressMode::ClosedLoop);
+            if closed_loop {
+                return invalid(
+                    "[mixture] without `samples` does not apply to stress.mode = \
+                     \"closed_loop\": it has no t_BD column"
+                        .into(),
+                );
+            }
+            if m.quantity.is_some_and(|q| q != Quantity::TBd) {
+                return invalid(
+                    "[mixture] without `samples` fits t_BD: mixture.quantity must be \"t_BD\""
+                        .into(),
+                );
+            }
+        }
+        m.area_scaling
+            .as_ref()
+            .map_or(Ok(()), Self::validate_mixture_scaling)
+    }
+
+    fn validate_mixture_scaling(s: &MixtureScalingSection) -> Result<(), CliError> {
+        let invalid = |msg: String| Err(CliError::Invalid(msg));
+        let positive = |v: f64| v.is_finite() && v > 0.0;
+        match (s.area_ratio, s.source_area, s.target_area) {
+            (Some(_), None, None) | (None, Some(_), Some(_)) => {}
+            _ => {
+                return invalid(
+                    "[mixture.area_scaling] needs exactly one of `area_ratio` and the pair \
+                     `source_area`, `target_area`"
+                        .into(),
+                )
+            }
+        }
+        for (key, v) in [
+            ("area_ratio", s.area_ratio),
+            ("source_area", s.source_area),
+            ("target_area", s.target_area),
+        ] {
+            if let Some(v) = v.filter(|v| !positive(*v)) {
+                return invalid(format!(
+                    "mixture.area_scaling.{key} must be positive and finite, got {v}"
+                ));
+            }
+        }
+        if !positive(s.ratio()) {
+            return invalid(
+                "mixture.area_scaling: target_area / source_area is not positive and finite".into(),
+            );
+        }
+        if let Some(i) = s.values.iter().flatten().position(|v| !positive(*v)) {
+            return invalid(format!(
+                "mixture.area_scaling.values[{i}] must be positive and finite"
+            ));
+        }
+        if let Some(i) = s
+            .quantiles
+            .iter()
+            .flatten()
+            .position(|q| !(*q > 0.0 && *q < 1.0))
+        {
+            return invalid(format!(
+                "mixture.area_scaling.quantiles[{i}] must be in (0, 1)"
+            ));
         }
         Ok(())
     }

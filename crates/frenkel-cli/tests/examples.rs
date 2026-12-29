@@ -127,6 +127,77 @@ fn weibull_example_matches_the_library_fit() {
 }
 
 #[test]
+fn mixture_example_matches_the_library() {
+    use frenkel::stats::mixture::{fit_bimodal, scale_modes_to_area};
+    let text = example("mixture.toml");
+    let report = run_text(&text).unwrap();
+    let input = frenkel_cli::input::Input::parse(&text).unwrap();
+    let m = input.mixture.unwrap();
+    let (x, c) = (m.samples.unwrap(), m.censored.unwrap());
+    let fit = fit_bimodal(&x, &c).unwrap();
+    let (json, csv) = report_on_disk("mixture.toml", &report);
+    assert!(csv.unwrap().starts_with("sample,t_BD,censored\n"));
+    let s = report.summary.mixture.clone().unwrap();
+    assert_eq!(s.verdict, "bimodal");
+    assert_eq!(s.data_source, "user");
+    assert_eq!((s.n, s.failures), (fit.n, fit.failures));
+    let bits = f64::to_bits;
+    assert_eq!(s.p.map(bits), Some(bits(fit.p)));
+    assert_eq!(s.p_bounds_95, Some(fit.p_bounds.into()));
+    for (got, w, beta, eta) in [
+        (
+            s.intrinsic,
+            fit.intrinsic,
+            fit.beta_i_bounds,
+            fit.eta_i_bounds,
+        ),
+        (
+            s.extrinsic,
+            fit.extrinsic,
+            fit.beta_e_bounds,
+            fit.eta_e_bounds,
+        ),
+    ] {
+        let got = got.unwrap();
+        assert_eq!(bits(got.beta), bits(w.beta));
+        assert_eq!(bits(got.eta), bits(w.eta));
+        assert_eq!(got.beta_bounds_95, beta.into());
+        assert_eq!(got.eta_bounds_95, eta.into());
+    }
+    assert_eq!(s.bounds_regular, Some(fit.bounds_regular));
+    assert_eq!(s.log_likelihood.map(bits), Some(bits(fit.log_likelihood)));
+    assert_eq!(s.mixture_aic.map(bits), Some(bits(fit.aic)));
+    assert_eq!(bits(s.single_aic), bits(fit.single_aic));
+
+    let area = s.area_scaling.unwrap();
+    let ratio = 1.0e-11 / 1.0e-12;
+    assert_eq!(bits(area.area_ratio), bits(ratio));
+    let want = scale_modes_to_area(&fit, ratio).unwrap();
+    let got = area.scaled.unwrap();
+    assert_eq!(got.weight_rule_source, "assumed");
+    assert_eq!(bits(got.p), bits(want.p));
+    assert_eq!(bits(got.intrinsic.eta), bits(want.intrinsic.eta));
+    assert_eq!(bits(got.extrinsic.eta), bits(want.extrinsic.eta));
+    assert_eq!(got.at_values.len(), 3);
+    for v in got.at_values {
+        assert_eq!(bits(v.probability), bits(want.cdf(v.value)));
+    }
+    assert_eq!(got.at_quantiles.len(), 2);
+    for q in got.at_quantiles {
+        assert_eq!(bits(q.value), bits(want.quantile(q.p).unwrap()));
+    }
+    assert_eq!(json["mixture"]["verdict"], "bimodal");
+
+    let threads = |n| {
+        let r = frenkel_cli::run::run_text_threads(&text, Some(n)).unwrap();
+        (r.summary_json(), r.samples_csv())
+    };
+    for n in DEFAULT_THREAD_COUNTS {
+        assert_eq!(threads(n), (report.summary_json(), report.samples_csv()));
+    }
+}
+
+#[test]
 fn low_tail_example_matches_the_library() {
     use frenkel::stats::low_tail::{low_tail, IntervalBasis, Query};
     let report = run_text(&example("low_tail.toml")).unwrap();
