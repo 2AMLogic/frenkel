@@ -8,8 +8,40 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ## Entries
 
+### 2026-12-29
+
+- **PR #886**: M11/M6: expose two-mode Weibull mixture fitting and area scaling ([mixture])
+- **PR #891**: M11: coverage of the projection interval under a duty-cycled profile
+- **PR #884**: feat(cli): expose the shunt-loaded supply line and spot capacity as [network] (#883)
+- **PR #879**: M8/M6: read the shared dielectric structure file v1
+- **PR #861**: M5: couple the non-linear contact to the grown spot conductance (#857)
+- **PR #875**: Expose duty-cycled voltage profiles and period-average bounds in [projection]
+- **PR #873**: Declared parameter uncertainty in [projection] (temperature_factor, target_fraction)
+- **PR #880**: feat(cli): expose voltage rating and its declared parameter uncertainty ([rating], [rating.uncertainty])
+- **PR #874**: M11: solve the maximum voltage scale of a use profile for a target life
+- **PR #868**: Add the frequency term to pulsed stress in the command-line input
+- **Issue #882** (closed): M11/M6: expose two-mode censored Weibull mixture fitting and per-mode area scaling ([mixture]) in frenkel-cli and frenkel-py
+- **Issue #888** (closed): M11: measure the coverage of the projection interval under a duty-cycled profile
+- **Issue #883** (closed): M4/M6: expose shunt-loaded stress ladder network solve and maximum shunt capacity ([network]) in frenkel-cli
+- **Issue #878** (closed): M8/M6: implement the shared dielectric structure file v1 reader per docs/design/shared-blocks.md §13
+- **Issue #857** (closed): Couple the non-linear contact to the grown spot conductance and rerun the Linder comparison
+- **Issue #870** (closed): M11/M6: expose duty-cycled voltage profile projection and period-average bounds in [projection]
+- **Issue #871** (closed): M11/M6: wire declared parameter uncertainty of temperature_factor and target_fraction into [projection]
+- **Issue #877** (closed): M11/M6: expose voltage rating and its declared parameter uncertainty ([rating], [rating.uncertainty]) in frenkel-cli and frenkel-py
+- **Issue #872** (closed): M11: solve maximum use-profile voltage scale for a target lifetime in stats::projection_profile
+- **Issue #864** (closed): Add the frequency term to pulsed stress in the command-line input
+
 ### 2026-12-28
 
+- **PR #869**: Use a damage-export file as the dose input of a breakdown run
+- **PR #867**: Let [gap] run the square-root-E and impact-damage laws
+- **PR #862**: Project lifetime under a duty-cycled use voltage (#858)
+- **PR #852**: Bump Repo Skills 0.29.29 -> 0.31.11
+- **PR #860**: Add a gap section to the command-line input
+- **Issue #865** (closed): Use a damage-export file as the dose input of a breakdown run
+- **Issue #863** (closed): Let the gap section run the square-root-E and impact-damage laws
+- **Issue #858** (closed): Project lifetime under a duty-cycled use voltage
+- **Issue #859** (closed): Add a gap section to the command-line input
 - **PR #854**: M5: compare the compliance model with the measured leakage of Linder et al. 2001
 - **Issue #851** (closed): Compare the current-limited breakdown model with the measured leakage of Linder et al. 2001
 
