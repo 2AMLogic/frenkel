@@ -96,6 +96,8 @@ const EM_TOL: f64 = 1e-10;
 const EM_TOL_PROFILE: f64 = 1e-8;
 /// Tolerance of the `ln β` root inside an M-step.
 const TOL_M: f64 = 1e-10;
+/// Absolute tolerance on `ln x` in [`ScaledModes::quantile`].
+const TOL_QUANTILE: f64 = 1e-12;
 /// Absolute tolerance on a bound in its search variable.
 const TOL_BOUND: f64 = 1e-5;
 const MAX_ITER: usize = 200;
@@ -251,6 +253,47 @@ impl ScaledModes {
     #[must_use]
     pub fn cdf(&self, x: f64) -> f64 {
         mixture_cdf(self.p, &self.intrinsic, &self.extrinsic, x)
+    }
+
+    /// Inverse of [`ScaledModes::cdf`]: the value `x` with `cdf(x) = level`.
+    ///
+    /// The mixture CDF is a weighted mean of the two mode CDFs, so the root
+    /// lies between the two modes' quantiles at `level`; it is bisected there
+    /// on `ln x`, to a relative tolerance of `1e-12`.
+    ///
+    /// # Errors
+    ///
+    /// [`MixtureError::InvalidArgument`] unless `level` is in `(0, 1)` and the
+    /// two mode quantiles are positive and finite.
+    pub fn quantile(&self, level: f64) -> Result<f64, MixtureError> {
+        if !(level > 0.0 && level < 1.0) {
+            return Err(MixtureError::InvalidArgument(
+                "quantile level must be in (0, 1)",
+            ));
+        }
+        let (a, b) = (
+            self.intrinsic.quantile(level),
+            self.extrinsic.quantile(level),
+        );
+        let (lo, hi) = (a.min(b), a.max(b));
+        if !(lo > 0.0 && hi.is_finite()) {
+            return Err(MixtureError::InvalidArgument(
+                "mode quantile is outside the floating-point range",
+            ));
+        }
+        let g = |t: f64| self.cdf(t.exp()) - level;
+        let (t_lo, t_hi) = (lo.ln(), hi.ln());
+        // Rounding can leave no sign change when an end is itself the root
+        // (equal modes, or a weight of 0 or 1).
+        if g(t_lo) >= 0.0 {
+            return Ok(lo);
+        }
+        if g(t_hi) <= 0.0 {
+            return Ok(hi);
+        }
+        bisect(g, t_lo, t_hi, TOL_QUANTILE, MAX_ITER)
+            .map(f64::exp)
+            .map_err(|_| MixtureError::InvalidArgument("quantile root search failed"))
     }
 
     /// Scales again by `r2`; equals scaling once by `r1 r2`.
@@ -790,6 +833,27 @@ mod tests {
         match fit_bimodal(&x, &[]) {
             Err(MixtureError::NotBimodal(n)) => assert!(n.single.beta > 0.0),
             other => panic!("expected NotBimodal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn scaled_quantile_inverts_the_scaled_cdf() {
+        let e = Weibull::new(1.5, 1.0).unwrap();
+        let i = Weibull::new(4.0, 10.0).unwrap();
+        for p in [0.0, 0.25, 1.0] {
+            for r in [1e-3, 1.0, 1e3] {
+                let s = scale_parts(p, &i, &e, r, r).unwrap();
+                for u in [1e-6, 0.01, 0.25, 0.632, 0.99] {
+                    let x = s.quantile(u).unwrap();
+                    assert!((s.cdf(x) - u).abs() < 1e-9 * u.max(1e-3), "{p} {r} {u}");
+                }
+            }
+        }
+        // Weight zero: the intrinsic mode's own quantile.
+        let s = scale_parts(0.0, &i, &e, 1.0, 1.0).unwrap();
+        assert!((s.quantile(0.5).unwrap() / i.quantile(0.5) - 1.0).abs() < 1e-9);
+        for bad in [0.0, 1.0, -0.1, f64::NAN] {
+            assert!(s.quantile(bad).is_err());
         }
     }
 

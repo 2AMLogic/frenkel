@@ -1,0 +1,30 @@
+# M11: two-mode (intrinsic plus extrinsic) Weibull mixture fit of your own
+# censored breakdown data, with the fitted modes scaled to another area.
+# The numbers are made up for illustration (quantiles of an assumed mixture,
+# censored at 11 s); they are not measurements.
+schema_version = 1
+
+[mixture]
+quantity = "t_BD"     # t_BD (s), Q_BD (C/m^2) or N_BD (m^-3)
+samples  = [
+  0.122, 0.261, 0.379, 0.492, 0.604, 0.722, 0.847, 0.987,
+  1.148, 1.347, 1.621, 2.102, 3.471, 4.543, 5.18, 5.655,
+  6.045, 6.381, 6.68, 6.952, 7.204, 7.44, 7.663, 7.876,
+  8.081, 8.28, 8.473, 8.663, 8.849, 9.033, 9.216, 9.398,
+  9.581, 9.765, 9.952, 10.141, 10.336, 10.536, 10.743, 10.961,
+  11.0, 11.0, 11.0, 11.0, 11.0, 11.0, 11.0, 11.0,
+]
+censored = [
+  false, false, false, false, false, false, false, false,
+  false, false, false, false, false, false, false, false,
+  false, false, false, false, false, false, false, false,
+  false, false, false, false, false, false, false, false,
+  false, false, false, false, false, false, false, false,
+  true, true, true, true, true, true, true, true,
+]
+
+[mixture.area_scaling]
+source_area = 1.0e-12     # m^2, area of the parts the samples are from
+target_area = 1.0e-11     # m^2; or give area_ratio instead of the two
+values      = [0.1, 1.0, 5.0]    # failure fraction at these times (s)
+quantiles   = [1.0e-3, 0.5]      # time at these failure fractions

@@ -46,6 +46,7 @@ use crate::output::{
 mod circuit;
 mod gap;
 mod growth;
+mod mixture;
 mod projection;
 mod rating;
 mod stack;
@@ -1091,6 +1092,16 @@ pub(crate) fn execute_with_export<'a>(
         }
     }
 
+    let mixture_summary_out = match &input.mixture {
+        // The `[integrator]` columns are in `columns` by now.
+        Some(m) => {
+            let (summary, table) = mixture::run(m, &columns)?;
+            columns.extend(table);
+            Some(summary)
+        }
+        None => None,
+    };
+
     if let (Some(r), Some(m)) = (&input.rate_law, &input.stack_mc) {
         let (summary, reported, cols, pop) = run_stack_mc(r, m, input.population.as_ref())?;
         parameters.extend(reported);
@@ -1154,6 +1165,7 @@ pub(crate) fn execute_with_export<'a>(
             percolation: percolation_summary,
             integrator: integrator_summary,
             weibull: weibull_summary_out,
+            mixture: mixture_summary_out,
             projection: input.projection.as_ref().map(projection::run).transpose()?,
             rating,
             low_tail: low_tail_summary_out,
