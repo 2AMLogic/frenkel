@@ -19,6 +19,13 @@ All notable changes to this project are recorded here. The format follows
   on, at the constant on field, divided by the duty). `Input` and `Summary`
   gain the public field `recovery`. Outputs of inputs without the section
   are unchanged.
+- A coverage study of the projection interval under a duty-cycled use profile
+  (#888, M11; `docs/reports/m11-projection.md`, section 8). 35 of 36 cells with
+  at least 30 mean failures lie in 95 ± 2 %; one covers 0.929 and fails.
+  `frenkel::stats::projection_profile` gains `run_profile_study`,
+  `run_profile_cell`, `true_profile_life`, `STUDY_PROFILES` and the two table
+  renderers.
+
 - A `[network]` section of `frenkel-cli run` and `frenkel.run` (#883, M4/M6,
   [`docs/design/m6-cli.md`](docs/design/m6-cli.md)): the shunt-loaded supply
   line of `frenkel::network`, solved alone or driving a constant-voltage
