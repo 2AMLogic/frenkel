@@ -1117,6 +1117,52 @@ fn profile_overflow_names_the_field() {
     refused(&input, "non-finite effective_scale");
 }
 
+/// A profile input with these uncensored observations and unit factors.
+fn far_from_data(times: &[f64], voltage: &[f64], levels: &[(f64, f64)]) -> toml::Table {
+    let mut input = profile_input(levels, None);
+    let t = input["projection"].as_table_mut().unwrap();
+    t.insert("times".into(), times.to_vec().into());
+    t.insert("voltage".into(), voltage.to_vec().into());
+    t.insert("censored".into(), vec![false; times.len()].into());
+    input
+}
+
+#[test]
+fn an_unrepresentable_voltage_scale_names_the_field() {
+    let times = [4.0, 1.0, 3.8];
+    let voltage = [1e-100, 1e-80, 1e-60];
+    // A limit near 2.5e-101 V over a 1e240 V peak rounds to a zero factor. The
+    // target is the forward life of that limit beside an idle level.
+    let at_limit = far_from_data(&times, &voltage, &[(2.5e-101, 0.5), (0.0, 0.5)]);
+    let life = summary(&at_limit)["laws"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["law"] == "one_over_e")
+        .unwrap()["life"]
+        .as_f64()
+        .unwrap();
+    let underflow = far_from_data(&times, &voltage, &[(1e240, 0.5), (1e-60, 0.5)]);
+    // A limit far above a 1e-308 V peak overflows the factor.
+    let overflow = far_from_data(
+        &[1.0, 1.1, 8.0, 8.8, 0.5, 0.55],
+        &[1e-155, 1e-155, 1e-70, 1e-70, 100.0, 100.0],
+        &[(1e-308, 1.0)],
+    );
+    for (mut input, life, error) in [
+        (underflow, life, "max_voltage.scale rounds to zero"),
+        (overflow, 0.2, "non-finite max_voltage.scale"),
+    ] {
+        // The forward report succeeds; only the solve is refused.
+        summary(&input);
+        input["projection"]
+            .as_table_mut()
+            .unwrap()
+            .insert("target_life".into(), life.into());
+        refused(&input, error);
+    }
+}
+
 #[test]
 fn a_profile_refuses_declared_uncertainty() {
     let mut input = profile_input(&[(3.0, 0.25), (0.0, 0.75)], None);

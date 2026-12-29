@@ -276,10 +276,17 @@ fn profile_max_voltage(
     peak_active: f64,
 ) -> Result<out::ProfileMaxVoltage, CliError> {
     Ok(match max_voltage {
-        MaxVoltage::Limit(v) => out::ProfileMaxVoltage::Limit {
-            limit: finite("max_voltage.limit", v)?,
-            scale: finite("max_voltage.scale", v / peak_active)?,
-        },
+        MaxVoltage::Limit(v) => {
+            let limit = finite("max_voltage.limit", v)?;
+            let scale = finite("max_voltage.scale", v / peak_active)?;
+            // A zero factor would turn every level off instead of giving `limit`.
+            if scale <= 0.0 {
+                return Err(CliError::Run(
+                    "[projection] max_voltage.scale rounds to zero".into(),
+                ));
+            }
+            out::ProfileMaxVoltage::Limit { limit, scale }
+        }
         MaxVoltage::NoLimit(reason) => out::ProfileMaxVoltage::NoLimit {
             no_limit: no_limit_id(reason),
         },
@@ -390,21 +397,5 @@ pub(super) fn run(p: &ProjectionSection) -> Result<out::ProjectionReport, CliErr
         _ => Err(CliError::Invalid(
             "[projection] needs exactly one of projection.use_voltage and projection.levels".into(),
         )),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // Unreachable from an input file: a profile far enough below the data to
-    // overflow the scale overflows the forward life first.
-    #[test]
-    fn an_overflowing_voltage_scale_names_the_field() {
-        let e = profile_max_voltage(MaxVoltage::Limit(3.0), 1e-320).unwrap_err();
-        assert!(
-            e.to_string().contains("non-finite max_voltage.scale"),
-            "{e}"
-        );
     }
 }

@@ -1416,7 +1416,8 @@ statement are those above. The block differs from the scalar one as follows.
   `limit`, the peak active voltage in V of the largest scaled profile whose
   life meets the target at `target_fraction`, `area_ratio` and
   `temperature_factor`, and `scale`, that voltage over the highest supplied
-  **active** voltage (dimensionless, positive). Otherwise it gives
+  **active** voltage (dimensionless, positive; a factor that overflows or
+  rounds to zero is an error naming `max_voltage.scale`). Otherwise it gives
   `no_limit`: `bracket_top`, `bracket_bottom` or `not_decreasing`, as for the
   scalar solve, with the bracket in peak volts. The solve uses the
   period-average point estimate under additive damage with no recovery. It
