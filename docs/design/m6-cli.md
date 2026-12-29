@@ -105,7 +105,8 @@ combined with `[percolation]` (one `[lattice]` serves both). Example:
 both). For the same reason `[percolation]` and `[integrator]` cannot be
 combined. `[lattice]` also goes with `[circuit]`. A run needs at least one of
 `[percolation]`, `[integrator]`, `[weibull]`, `[mixture]`, `[circuit]`, `[stack]`, `[stack_mc]`,
-`[gap]`, `[low_tail]`, `[projection]` and `[rating]`. The command-line option `--threads N`
+`[gap]`, `[low_tail]`, `[projection]`, `[model_selection]`, `[rating]`,
+`[growth]`, `[network]` and `[recovery]`. The command-line option `--threads N`
 sets only the rayon pool size and cannot change results.
 
 ### `[mixture]` (M11, #882)
@@ -246,6 +247,39 @@ independent of each other and of the sampling of the fit. A declaration whose
 interval or alternative result is not a finite positive number, or whose
 finite-difference points leave the domain (a `sigma` of `target_fraction` far
 above the fraction itself), fails the run and writes no report.
+
+### `[model_selection]` (M11 clause (b), #899)
+
+Compares the rate laws on a right-censored multi-voltage lifetime dataset by
+AIC and BIC (`frenkel::stats::model_selection`), with no use condition. It can
+run alone with `schema_version = 1`. It cannot be combined with `[network]` or
+`[recovery]`.
+
+| Key in `[model_selection]` | Type / unit | Meaning |
+|---|---|---|
+| `times` | array of positive numbers, one common unit | Time of failure or end of observation. |
+| `censored` | array of booleans | `true` for right censoring, `false` for an observed failure. |
+| `voltage` | array of positive numbers, V | Stress voltage for each observation. |
+| `laws` | array of names, optional | A nonempty subset, without repeats, of `thermochemical_e`, `one_over_e`, `power_law` and `hydrogen_release`. Default: all four, in this order. |
+
+The three arrays are required, nonempty and of equal length, and entry `i` in
+each describes the same device. At least two distinct voltages are needed:
+with one, every law has the same likelihood. A voltage level with no failure,
+or data whose likelihood has no finite maximum, fails the run with the
+library's `FitError` message; no requested law is dropped. Each law fits a
+Weibull with a shared shape `beta` and `ln eta = a + b x`, where `x` is the
+field `V / t_ox` (`thermochemical_e`), `t_ox / V` (`one_over_e`) or `ln V`
+(the other two), with `t_ox = comparison::OXIDE_THICKNESS` (2.67 nm). The
+output is described under "Model-selection report".
+
+```toml
+schema_version = 1
+
+[model_selection]
+times    = [41.0, 77.0, 150.0, 9.0, 17.5, 33.0]
+censored = [false, false, true, false, false, true]
+voltage  = [2.6, 2.6, 2.6, 3.0, 3.0, 3.0]
+```
 
 ### `[rating]` and `[rating.uncertainty]` (M2/M11, #877)
 
@@ -1456,6 +1490,35 @@ includes `effective_scale`: it can overflow while `life` and the bound are
 finite, and the run is then refused too (there is no overflow
 representation).
 
+### Model-selection report
+
+When `[model_selection]` runs, `summary.json` includes `model_selection` and the
+run writes `model_selection.csv`, one row per law in the order requested. It
+adds nothing to `samples.csv`.
+
+| Field of a `model_selection.laws` entry (and CSV column) | Meaning |
+|---|---|
+| `law` | The law's name. |
+| `beta` | Fitted Weibull shape. |
+| `intercept`, `slope` | `a` and `b` of `ln eta = a + b x`, with `x` as above. |
+| `k` | Number of fitted parameters (3). |
+| `n` | Number of observations, censored included. |
+| `failures` | Number of failures. |
+| `log_likelihood` | Maximised log-likelihood (density form, in the unit of `times`). |
+| `aic`, `bic` | `2k - 2 ln L` and `k ln n - 2 ln L`. |
+| `delta_aic`, `delta_bic` | The value minus the smallest among the requested laws. |
+
+`model_selection.best` names every law whose `delta_aic` is at most
+`model_selection.tie_tolerance` (`TIE_TOL`, 1e-9); the CSV marks the same rows
+in its `best` column. `power_law` and `hydrogen_release` use the same
+covariate here, so they always tie, and a win of that form is reported as both.
+
+All candidates have the same `k` and `n`, so **AIC and BIC rank them
+identically** and `delta_bic` equals `delta_aic` up to rounding. In BIC, `n`
+counts **all observations, censored included**. That is the library's
+convention, not Schwarz's: his result does not cover censored data
+(`model_selection` module documentation).
+
 ### Numeric representation
 
 `summary.json` carries no per-sample values, so no `t_BD`: a sample that
@@ -1592,7 +1655,8 @@ DIR/manifest.json -o NEW_DIR [--threads N]` replays a finished sweep.
   running grid points concurrently (a second level of parallelism; the
   per-run result does not depend on it).
 - **Outputs.** `DIR/runs/<id>/summary.json` and `samples.csv` (absent for a
-  run with no per-sample rows), plus `grown.csv` for saved growth paths,
+  run with no per-sample rows), plus `grown.csv` for saved growth paths and
+  `model_selection.csv` for `[model_selection]`,
   written by `write_report`.
 - **Manifest.** `DIR/manifest.json`, `manifest_version = 1`: `engine`
   (`version`, and `commit` embedded by `build.rs` from `git rev-parse HEAD`,

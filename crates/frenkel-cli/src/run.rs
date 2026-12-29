@@ -47,6 +47,7 @@ mod circuit;
 mod gap;
 mod growth;
 mod mixture;
+mod model_selection;
 mod network;
 mod projection;
 mod rating;
@@ -1207,6 +1208,13 @@ pub(crate) fn execute_with_files<'a, 'b>(
         .map(|r| rating::run(r, &mut parameters))
         .transpose()?;
 
+    let (model_selection, model_selection_table) = input
+        .model_selection
+        .as_ref()
+        .map(model_selection::run)
+        .transpose()?
+        .unzip();
+
     let population = population.map(|p| p.append_to(&mut columns));
     Ok(Report {
         summary: Summary {
@@ -1218,6 +1226,7 @@ pub(crate) fn execute_with_files<'a, 'b>(
             weibull: weibull_summary_out,
             mixture: mixture_summary_out,
             projection: input.projection.as_ref().map(projection::run).transpose()?,
+            model_selection,
             rating,
             low_tail: low_tail_summary_out,
             stack: stack_summary,
@@ -1234,6 +1243,7 @@ pub(crate) fn execute_with_files<'a, 'b>(
         },
         samples: SampleTable { columns },
         grown,
+        model_selection_table,
     })
 }
 
@@ -1276,7 +1286,8 @@ pub fn run_text_in(
     })
 }
 
-/// Writes the summary, samples and optional grown cells into `dir`. A run
+/// Writes the summary, samples, optional grown cells and the
+/// `[model_selection]` comparison table into `dir`. A run
 /// with no per-sample rows (`[stack]` alone) writes no `samples.csv`.
 ///
 /// # Errors
@@ -1294,6 +1305,10 @@ pub fn write_report(report: &Report, dir: &Path) -> Result<(), CliError> {
     if let Some(table) = &report.grown {
         let grown = dir.join("grown.csv");
         std::fs::write(&grown, table.to_csv()).map_err(|e| io(&grown, e))?;
+    }
+    if let Some(table) = &report.model_selection_table {
+        let path = dir.join("model_selection.csv");
+        std::fs::write(&path, table.to_csv()).map_err(|e| io(&path, e))?;
     }
     Ok(())
 }

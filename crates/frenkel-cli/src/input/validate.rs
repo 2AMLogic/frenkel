@@ -18,10 +18,10 @@ use crate::error::CliError;
 use super::{
     CircuitSection, CircuitSpotLaw, DoseSource, FrequencyTermSection, GapGeometryKind, GapSection,
     GradingInput, GradingKeys, Input, IntegratorSection, IntegratorTable, LawName, LowTailMethod,
-    LowTailSection, MechanismInput, MixtureScalingSection, MixtureSection, Number,
-    PopulationSection, ProfileLevel, ProjectionSection, Quantity, RateLawSection, RatingSection,
-    SegmentInput, StackGeometry, StackMcLayerInput, StackMcSection, StackSection, StressMode,
-    StressSection, UncertaintySection, ValueUncertainty, SUPPORTED_VERSIONS,
+    LowTailSection, MechanismInput, MixtureScalingSection, MixtureSection, ModelSelectionSection,
+    Number, PopulationSection, ProfileLevel, ProjectionSection, Quantity, RateLawSection,
+    RatingSection, SegmentInput, StackGeometry, StackMcLayerInput, StackMcSection, StackSection,
+    StressMode, StressSection, UncertaintySection, ValueUncertainty, SUPPORTED_VERSIONS,
 };
 
 fn names<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> String {
@@ -428,6 +428,7 @@ impl Input {
             && self.weibull.is_none()
             && self.mixture.is_none()
             && self.projection.is_none()
+            && self.model_selection.is_none()
             && self.integrator.is_none()
             && self.stack.is_none()
             && self.stack_mc.is_none()
@@ -442,7 +443,7 @@ impl Input {
             return Err(CliError::Invalid(
                 "nothing to run: give [percolation], [integrator], [stack_mc], [weibull], \
                  [circuit], [stack], [growth], [gap], [low_tail], [mixture], [projection], \
-                 [rating], [network] and/or [recovery]"
+                 [model_selection], [rating], [network] and/or [recovery]"
                     .into(),
             ));
         }
@@ -551,6 +552,9 @@ impl Input {
                 ));
             }
             Self::validate_projection(p)?;
+        }
+        if let Some(m) = &self.model_selection {
+            Self::validate_model_selection(m)?;
         }
         if let Some(r) = &self.rating {
             if self.uncertainty.is_some() {
@@ -687,6 +691,35 @@ impl Input {
             ));
         }
         Ok(())
+    }
+
+    fn validate_model_selection(m: &ModelSelectionSection) -> Result<(), CliError> {
+        let n = m.times.len();
+        if n == 0 || m.censored.len() != n || m.voltage.len() != n {
+            return Err(CliError::Invalid(format!(
+                "model_selection.times ({n}), model_selection.censored ({}) and \
+                 model_selection.voltage ({}) must be nonempty and have equal lengths",
+                m.censored.len(),
+                m.voltage.len()
+            )));
+        }
+        for (key, values) in [("times", &m.times), ("voltage", &m.voltage)] {
+            if let Some(i) = values.iter().position(|v| !v.is_finite() || *v <= 0.0) {
+                return Err(CliError::Invalid(format!(
+                    "model_selection.{key}[{i}] must be positive and finite"
+                )));
+            }
+        }
+        // With one voltage every law has the same likelihood: nothing to select.
+        if m.voltage
+            .iter()
+            .all(|v| v.to_bits() == m.voltage[0].to_bits())
+        {
+            return Err(CliError::Invalid(
+                "model_selection.voltage needs at least two distinct stress voltages".into(),
+            ));
+        }
+        m.selected_laws().map(|_| ())
     }
 
     fn validate_projection(p: &ProjectionSection) -> Result<(), CliError> {

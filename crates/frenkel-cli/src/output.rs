@@ -19,6 +19,7 @@ use serde::Serialize;
 use crate::input::CircuitSpotLaw;
 
 pub mod mixture;
+pub mod model_selection;
 pub mod projection;
 pub mod rating;
 pub mod recovery;
@@ -741,6 +742,9 @@ pub struct Summary {
     /// Present when `[projection]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub projection: Option<projection::ProjectionReport>,
+    /// Present when `[model_selection]` ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_selection: Option<model_selection::ModelSelectionSummary>,
     /// Present when `[rating]` ran.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rating: Option<rating::RatingSummary>,
@@ -1014,6 +1018,9 @@ pub struct Report {
     pub samples: SampleTable,
     /// Optional per-step table for the first `growth.save_paths` paths.
     pub grown: Option<SampleTable>,
+    /// `model_selection.csv`: one row per law, present when
+    /// `[model_selection]` ran.
+    pub model_selection_table: Option<SampleTable>,
 }
 
 impl Report {

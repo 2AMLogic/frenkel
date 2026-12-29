@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use frenkel::comparison::Law;
 use serde::de::{self, MapAccess, Visitor};
 use serde::Deserialize;
 
@@ -247,6 +248,69 @@ impl MixtureScalingSection {
             self.target_area.expect(given) / self.source_area.expect(given)
         })
     }
+}
+
+/// `[model_selection]` (M11 clause (b), #899). Row i of the three arrays is
+/// one observation.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelSelectionSection {
+    /// Failure or censoring times in one common unit.
+    pub times: Vec<f64>,
+    /// True for a right-censored observation.
+    pub censored: Vec<bool>,
+    /// Stress voltage of each observation (V).
+    pub voltage: Vec<f64>,
+    /// Rate laws to compare, by name; all four of [`Law::ALL`] when absent.
+    pub laws: Option<Vec<String>>,
+}
+
+impl ModelSelectionSection {
+    /// The requested laws, in the order given.
+    ///
+    /// # Errors
+    ///
+    /// [`CliError::Invalid`] for an empty list or an unknown or repeated name.
+    pub(crate) fn selected_laws(&self) -> Result<Vec<Law>, CliError> {
+        let Some(names) = &self.laws else {
+            return Ok(Law::ALL.to_vec());
+        };
+        if names.is_empty() {
+            return Err(CliError::Invalid(
+                "model_selection.laws must not be empty (omit it to compare all four)".into(),
+            ));
+        }
+        let mut laws = Vec::with_capacity(names.len());
+        for (i, name) in names.iter().enumerate() {
+            let Some(law) = Law::ALL
+                .into_iter()
+                .find(|&l| comparison_law_name(l) == name)
+            else {
+                return Err(CliError::Invalid(format!(
+                    "model_selection.laws[{i}]: unknown law `{name}`; expected one of {}",
+                    Law::ALL.map(comparison_law_name).join(", ")
+                )));
+            };
+            if laws.contains(&law) {
+                return Err(CliError::Invalid(format!(
+                    "model_selection.laws[{i}]: `{name}` is given more than once"
+                )));
+            }
+            laws.push(law);
+        }
+        Ok(laws)
+    }
+}
+
+/// The input and report name of a law of `frenkel::comparison`.
+pub(crate) fn comparison_law_name(law: Law) -> &'static str {
+    match law {
+        Law::ThermochemicalE => LawName::ThermochemicalE,
+        Law::OneOverE => LawName::OneOverE,
+        Law::PowerLaw => LawName::PowerLaw,
+        Law::HydrogenRelease => LawName::HydrogenRelease,
+    }
+    .name()
 }
 
 /// `[projection]` (M11). Row i of the three arrays is one observation.
@@ -1717,6 +1781,8 @@ pub struct Input {
     pub mixture: Option<MixtureSection>,
     /// `[projection]`.
     pub projection: Option<ProjectionSection>,
+    /// `[model_selection]`.
+    pub model_selection: Option<ModelSelectionSection>,
     /// `[low_tail]`.
     pub low_tail: Option<LowTailSection>,
     /// `[uncertainty]`: declared uncertainty of the `[low_tail]` inputs.

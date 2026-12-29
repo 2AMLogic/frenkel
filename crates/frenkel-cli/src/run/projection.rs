@@ -1,7 +1,6 @@
 //! Run the library projection (scalar or profile) once and preserve both
 //! library orderings.
 
-use frenkel::comparison::Law;
 use frenkel::stats::model_selection::StressFit;
 use frenkel::stats::projection::{
     self, LawProjection, MaxVoltage, NoLimit, Observations, Statement, Target, UseCondition,
@@ -13,19 +12,9 @@ use frenkel::stats::projection_uncertainty::{self as unc, Declared};
 use frenkel::stats::uncertainty::{Alternative, InputStatus, INDEPENDENCE};
 use frenkel::stats::weibull::Interval;
 
-use crate::input::{LawName, ProfileLevel, ProjectionSection};
+use crate::input::{comparison_law_name as law_id, ProfileLevel, ProjectionSection};
 use crate::output::{projection as out, Bounds, Origin};
 use crate::CliError;
-
-fn law_id(law: Law) -> &'static str {
-    match law {
-        Law::ThermochemicalE => LawName::ThermochemicalE,
-        Law::OneOverE => LawName::OneOverE,
-        Law::PowerLaw => LawName::PowerLaw,
-        Law::HydrogenRelease => LawName::HydrogenRelease,
-    }
-    .name()
-}
 
 fn no_limit_id(reason: NoLimit) -> &'static str {
     match reason {
