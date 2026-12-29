@@ -1032,6 +1032,55 @@ and keeps a stated `uncertainty`. The uncertainty is recorded only, not
 propagated. A solved ladder adds `network.delivered_voltage` with source
 `formula` and a `reference` that says it is computed.
 
+### `[recovery]` (M9, #887)
+
+`frenkel::recovery` ([design](m9-recovery.md)): the two-state defect model of
+McPherson 2023 (doi:10.1063/5.0150268) on `[lattice]`, under a square-wave
+oxide **field**. The CLI computes nothing of the model.
+
+| Key | Type / unit | Meaning |
+|---|---|---|
+| `[recovery].capture_rate` | number, 1/s, > 0, required | Capture rate `c` of the metastable state. **It has no measured source**: the paper gives none. There is no default, and it is reported as `assumed`. |
+| `[recovery].on_field`, `.off_field` | number, V/m, signed, required | Oxide field while on and while off. A negative value is a reversed field. |
+| `[recovery].on_time`, `.off_time` | number, s, > 0 and >= 0 | The wave, as times. |
+| `[recovery].period`, `.duty` | number, s, > 0; in (0, 1] | The wave, as period and duty. Give one pair, not both. |
+| `[recovery].temperature` | number, K, > 0, required | Temperature. |
+| `[recovery].reversed_field` | `literal` (default) or `magnitude` | How the rate equations are read at `E < 0`. Both are assumed (design note, section 5). |
+| `[recovery].seed`, `.samples` | integers, required | As `[percolation]`. |
+| `[recovery].first_sample` | integer, default 0 | Index of the first sample. |
+
+**The reference is the duty identity, not "recovery off".** Each sample is
+run twice with the same seed: under the wave, and under the **same model with
+recovery on** at the constant on field (duty 1, same period). The second time
+divided by the duty `D` is the duty-identity lifetime. In this model recovery
+**shortens life relative to the duty identity**: the metastable state built
+up in the on time is still captured while it decays in the off time
+(design note, sections 4 and 5). This says nothing about a run with recovery
+switched off (`k_BA = 0`), which is a different model that the CLI does not
+offer.
+
+**Output.** `summary.recovery` has `seed`, `first_sample`, `samples`,
+`neighbour_rule`, `cells`, `period`, `duty`, `reversed_field` with
+`reversed_field_source` (`assumed`), `reference` (the definition above, as
+text), `percolated`, `never_percolated`, `duty_identity_never_percolated`
+and `quantiles`: for each level `p` of the `t_bd_quantiles` levels, `t_bd`,
+`duty_identity_t_bd` and `ratio_to_duty_identity` (type 7). A sample that
+never percolates counts as an infinite time, and a key whose quantile falls
+on one is absent. `samples.csv` has `sample`, `defects`, `t_BD` (`inf` for a
+sample that never percolates), `duty_identity_t_BD` (divided by `D`; empty if
+it never percolates) and `censored`. `summary.parameters` lists the numeric
+inputs, the capture rate as `assumed` and the others as `user`, and the
+paper's constants `recovery.nu0`, `dH0_1`, `p0_1`, `dH0_2`, `p0_2` and
+`eps_r` with their citation. A stated `uncertainty` is recorded, not
+propagated.
+
+**Refusals.** `[lattice]` is required and no other section may be given,
+`[stress]` (with `stress.frequency_term`), `[circuit]` and `[network]`
+included. Unknown keys, out-of-range values, a rate that overflows and a
+stress without time-scale separation (`CycleError::NoSeparation`) are errors
+that name the key. Recovery of trapped charge or of a permanent site and the
+frequency term are outside the model. See `examples/recovery.toml`.
+
 ### `[growth]` (M7, #828)
 
 The optional `[growth]` section runs a dielectric breakdown model (DBM)
