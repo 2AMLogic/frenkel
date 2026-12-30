@@ -1526,15 +1526,6 @@ impl GapGeometryKind {
             Self::Vertical => &[("area", true), ("eps_r", true)],
         }
     }
-
-    /// The keys that give the facing area of the gap, in input order.
-    #[must_use]
-    pub const fn area_keys(self) -> &'static [&'static str] {
-        match self {
-            Self::Lateral => &["gap.length", "gap.thickness"],
-            Self::Vertical => &["gap.area"],
-        }
-    }
 }
 
 /// `[gap]`: breakdown across a gap between conductors (`frenkel::gap`, M8,
