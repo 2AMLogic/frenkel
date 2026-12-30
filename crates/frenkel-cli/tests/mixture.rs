@@ -8,12 +8,8 @@ use frenkel::testing::DEFAULT_THREAD_COUNTS;
 use frenkel_cli::output::Column;
 use frenkel_cli::run::{run_text, run_text_threads};
 
-fn example(name: &str) -> String {
-    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples")
-        .join(name);
-    std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
-}
+mod common;
+use common::example;
 
 /// The `n` mid-point quantiles of one Weibull: a unimodal sample.
 fn unimodal(n: u32) -> Vec<f64> {

@@ -11,7 +11,7 @@
 //! (`assumed`, `docs/data-provenance.md`); the sample counts and capacities
 //! below are test-only.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use frenkel::compliance::quantile;
 use frenkel::integrator::{run, run_quantiles, Problem};
@@ -23,15 +23,11 @@ use frenkel::testing::{assert_identical_across_threads, DEFAULT_THREAD_COUNTS};
 use frenkel_cli::run::{run_text, write_report};
 use frenkel_cli::CliError;
 
+mod common;
+use common::{example, summary};
+
 /// The probability levels `t_bd_quantiles` reports, and no others.
 const LEVELS: [f64; 7] = [0.001, 0.01, 0.1, 0.5, 0.9, 0.99, 0.999];
-
-fn example(name: &str) -> String {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples")
-        .join(name);
-    std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
-}
 
 /// `example` with the first `from` replaced by `to`; `from` must be there.
 fn with(name: &str, from: &str, to: &str) -> String {
@@ -63,10 +59,6 @@ fn refused(text: &str) -> String {
 }
 
 /// `summary.json` of the run of `text`, parsed.
-fn summary(text: &str) -> serde_json::Value {
-    serde_json::from_str(&run_text(text).unwrap().summary_json()).unwrap()
-}
-
 /// The `t_bd_quantiles` block of `json`: its `capacity`,
 /// `rank_error_bound` and `quantile_rank_error_bound`, and its rows as
 /// `(p, t_bd)` with the bits of `t_bd`.

@@ -26,12 +26,8 @@ use frenkel_cli::output::{Report, ReportedParameter};
 use frenkel_cli::run::{run_text, write_report};
 use frenkel_cli::CliError;
 
-fn example(name: &str) -> String {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples")
-        .join(name);
-    std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
-}
+mod common;
+use common::{column, err, example, param, summary};
 
 /// Writes `report` to a fresh temporary directory named for `name`, reads
 /// `summary.json` and `samples.csv` back as a consumer would, removes the
@@ -661,13 +657,6 @@ fn output_is_identical_on_1_2_and_8_threads() {
     assert_output_identical_across_threads(&example("percolation.toml"));
 }
 
-fn err(text: &str) -> String {
-    match run_text(text) {
-        Ok(_) => panic!("expected an error"),
-        Err(e) => e.to_string(),
-    }
-}
-
 #[test]
 fn schema_version_errors_name_the_supported_versions() {
     let missing = err("[weibull]\nsamples=[1.0,2.0]\n");
@@ -784,36 +773,11 @@ fn error_type_is_displayed_without_a_prefix() {
 // ---- #216: [rate_law], [stress], [integrator] and [stack] ----
 
 /// The CSV column `name` as text cells.
-fn column(csv: &str, name: &str) -> Vec<String> {
-    let mut lines = csv.lines();
-    let header: Vec<&str> = lines.next().unwrap().split(',').collect();
-    let col = header
-        .iter()
-        .position(|h| *h == name)
-        .unwrap_or_else(|| panic!("no column {name} in {header:?}"));
-    lines
-        .map(|l| l.split(',').nth(col).unwrap().to_owned())
-        .collect()
-}
-
 fn bits(cells: &[String]) -> Vec<u64> {
     cells
         .iter()
         .map(|c| c.parse::<f64>().unwrap().to_bits())
         .collect()
-}
-
-fn param<'a>(json: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
-    json["parameters"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["name"] == name)
-        .unwrap_or_else(|| panic!("no parameter {name}"))
-}
-
-fn summary(text: &str) -> serde_json::Value {
-    serde_json::from_str(&run_text(text).unwrap().summary_json()).unwrap()
 }
 
 #[test]
