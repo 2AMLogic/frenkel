@@ -20,6 +20,7 @@ use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use frenkel::gap::{self, Gap, GapError, GapGeometry, GapSample};
+use frenkel::integrator::time_calibrated;
 use frenkel::kinetics::impact_damage::{LLOYD2006, TDDB_FIELD_RANGE};
 use frenkel::kinetics::sqrt_e::{chen_2006, CHEN2006};
 use frenkel::kinetics::{Drive, GenerationRate, OutOfRange, Validity};
@@ -105,16 +106,6 @@ fn gap_weibull(results: &[GapSample], end_time: f64) -> GapWeibull {
         },
         Err(e) => unavailable(e.to_string()),
     }
-}
-
-/// Whether the law's `lambda_ref` is a calibrated one: the rule of
-/// `frenkel::integrator::SampleResult::time_calibrated`, which the gap
-/// sample does not carry.
-fn time_calibrated(law: &dyn GenerationRate) -> bool {
-    law.parameters()
-        .iter()
-        .find(|p| p.name == "lambda_ref")
-        .is_some_and(|p| !p.parameter.is_assumed())
 }
 
 /// The range of the paper data behind a law, and how to name it. The limits
