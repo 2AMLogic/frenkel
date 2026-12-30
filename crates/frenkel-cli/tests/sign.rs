@@ -5,16 +5,10 @@
 //! bit-identical to the positive value. Nothing returns a different number
 //! with exit 0.
 
-use std::path::Path;
-
 use frenkel_cli::run::run_text;
 
-fn example(name: &str) -> String {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples")
-        .join(name);
-    std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
-}
+mod common;
+use common::example;
 
 /// `example` with the first `from` replaced by `to`; `from` must be there.
 fn with(name: &str, from: &str, to: &str) -> String {

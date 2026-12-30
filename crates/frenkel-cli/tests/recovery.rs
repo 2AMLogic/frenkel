@@ -13,20 +13,14 @@ use frenkel_cli::output::T_BD_QUANTILE_LEVELS;
 use frenkel_cli::run::{run_text, run_text_threads};
 use serde_json::Value;
 
-fn example() -> String {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/recovery.toml");
-    std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
-}
+mod common;
+use common::{example, summary};
 
 /// The example with `from` replaced by `to`.
 fn with(from: &str, to: &str) -> String {
-    let text = example();
+    let text = example("recovery.toml");
     assert!(text.contains(from), "the example has no `{from}`");
     text.replace(from, to)
-}
-
-fn summary(text: &str) -> Value {
-    serde_json::from_str(&run_text(text).unwrap().summary_json()).unwrap()
 }
 
 fn lattice() -> Lattice {
@@ -86,7 +80,7 @@ fn assert_matches_library(text: &str, model: &RecoveryModel, fields: (f64, f64))
 #[test]
 fn the_report_is_the_library_run_bit_for_bit_on_any_thread_count() {
     let model = RecoveryModel::new(1.0e8).unwrap();
-    assert_matches_library(&example(), &model, (1.0e9, 0.0));
+    assert_matches_library(&example("recovery.toml"), &model, (1.0e9, 0.0));
     let bipolar = with("off_field = 0.0 ", "off_field = -1.0e9 ").replace(
         "reversed_field = \"literal\"",
         "reversed_field = \"magnitude\"",
@@ -97,14 +91,14 @@ fn the_report_is_the_library_run_bit_for_bit_on_any_thread_count() {
         (1.0e9, -1.0e9),
     );
     assert_identical_across_threads(&DEFAULT_THREAD_COUNTS, || {
-        let r = run_text(&example()).unwrap();
+        let r = run_text(&example("recovery.toml")).unwrap();
         (r.summary_json(), r.samples_csv())
     });
 }
 
 #[test]
 fn the_example_pins_the_ratio_to_the_duty_identity() {
-    let s = summary(&example());
+    let s = summary(&example("recovery.toml"));
     let r = &s["recovery"];
     assert_eq!(r["percolated"], 100);
     assert_eq!(r["never_percolated"], 0);
@@ -245,7 +239,7 @@ fn a_stress_without_time_scale_separation_is_refused() {
 
 #[test]
 fn every_other_section_is_refused() {
-    let appended = |section: &str| format!("{}\n{section}\n", example());
+    let appended = |section: &str| format!("{}\n{section}\n", example("recovery.toml"));
     for (name, section) in [
         ("[percolation]", "[percolation]\nseed = 1\nsamples = 2"),
         ("[weibull]", "[weibull]\nsamples = [1.0, 2.0]"),
@@ -301,7 +295,7 @@ fn growth_and_a_missing_lattice_are_refused() {
     .unwrap()
     .replace("schema_version = 1", "");
     refused(
-        &format!("{}\n{growth}", example()),
+        &format!("{}\n{growth}", example("recovery.toml")),
         &["[recovery]", "[growth]"],
     );
     let no_lattice = with("[lattice]\n", "")

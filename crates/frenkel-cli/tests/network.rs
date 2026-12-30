@@ -2,8 +2,6 @@
 //! integrator run at the delivered voltage, checked against closed forms and
 //! `frenkel::network`.
 
-use std::path::Path;
-
 use frenkel::conduction::qpc::{ohmic_current, QuantumPointContact};
 use frenkel::conduction::stack::SeriesCircuit;
 use frenkel::network::{Ladder, SamplePosition, Shunt, UniformLine};
@@ -13,16 +11,8 @@ use frenkel_cli::run::{run_text, write_report};
 use frenkel_cli::CliError;
 use serde_json::Value;
 
-fn example(name: &str) -> String {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../examples")
-        .join(name);
-    std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
-}
-
-fn summary(text: &str) -> Value {
-    serde_json::from_str(&run_text(text).unwrap().summary_json()).unwrap()
-}
+mod common;
+use common::{example, summary};
 
 fn floats(v: &Value) -> Vec<f64> {
     v.as_array()

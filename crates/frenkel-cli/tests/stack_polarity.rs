@@ -10,17 +10,11 @@ use frenkel_cli::run::run_text;
 use frenkel_cli::sweep;
 use serde_json::Value;
 
-fn example() -> String {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/stack_mc_polarity.toml");
-    fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
-}
+mod common;
+use common::{example, summary};
 
 fn with_voltage(text: &str, v: f64) -> String {
     text.replace("voltage = 2.0 ", &format!("voltage = {v:?} "))
-}
-
-fn summary(text: &str) -> Value {
-    serde_json::from_str(&run_text(text).unwrap().summary_json()).unwrap()
 }
 
 fn stack(text: &str) -> Value {
@@ -52,11 +46,11 @@ const B: &str =
 
 #[test]
 fn the_examples_two_rows_are_reproduced_from_toml() {
-    let plus = stack(&with_voltage(&example(), 2.0));
+    let plus = stack(&with_voltage(&example("stack_mc_polarity.toml"), 2.0));
     let c = &plus["conduction"];
     assert!(rel_err(f(&c["median_t_bd"]), 6.09e8) <= 5e-3, "{c}");
     assert_eq!(c["failing_layer"], 0);
-    let minus = stack(&with_voltage(&example(), -2.0));
+    let minus = stack(&with_voltage(&example("stack_mc_polarity.toml"), -2.0));
     let c = &minus["conduction"];
     assert!(rel_err(f(&c["median_t_bd"]), 5.17e3) <= 5e-3, "{c}");
     assert_eq!(c["failing_layer"], 1);
@@ -240,7 +234,7 @@ fn a_sweep_over_voltage_and_sign_has_one_row_per_run_with_the_columns() {
     let d = std::env::temp_dir().join(format!("frenkel-polarity-sweep-{}", std::process::id()));
     let _ = fs::remove_dir_all(&d);
     fs::create_dir_all(&d).unwrap();
-    fs::write(d.join("base.toml"), example()).unwrap();
+    fs::write(d.join("base.toml"), example("stack_mc_polarity.toml")).unwrap();
     fs::write(
         d.join("sweep.toml"),
         "schema_version = 1\nbase = \"base.toml\"\n[[axis]]\nkey = \"stack_mc.voltage\"\n\
@@ -312,7 +306,7 @@ fn a_model_the_run_used_is_not_in_not_in_effect() {
 
 #[test]
 fn conduction_summary_paths_match_prepared_problems_in_layer_order() {
-    let base = stack(&example());
+    let base = stack(&example("stack_mc_polarity.toml"));
     assert_eq!(
         base["paths"],
         serde_json::json!(["next_reaction", "next_reaction"])

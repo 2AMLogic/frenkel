@@ -15,7 +15,9 @@ use frenkel::stack::{self, Stack, StackLayer};
 use frenkel::stress::ConstantVoltage;
 use frenkel::testing::{assert_identical_across_threads, DEFAULT_THREAD_COUNTS};
 use frenkel_cli::run::run_text;
-use serde_json::Value;
+
+mod common;
+use common::{column, err, param, summary};
 
 const SQRT_E: &str = "law = \"sqrt_e\"\nlambda_ref = 1.0e-3\nE_ref = 5.0e8\nT_ref = 423.15\n\
                       Ea0 = 3.81318e-19\ng = 1.3173e-23\n";
@@ -85,44 +87,11 @@ fn stack_text(top: &str, second: Option<&str>) -> String {
     )
 }
 
-fn summary(text: &str) -> Value {
-    serde_json::from_str(&run_text(text).unwrap().summary_json()).unwrap()
-}
-
-fn err(text: &str) -> String {
-    match run_text(text) {
-        Ok(_) => panic!("expected an error"),
-        Err(e) => e.to_string(),
-    }
-}
-
-fn column(csv: &str, name: &str) -> Vec<String> {
-    let mut lines = csv.lines();
-    let col = lines
-        .next()
-        .unwrap()
-        .split(',')
-        .position(|h| h == name)
-        .unwrap_or_else(|| panic!("no column {name}"));
-    lines
-        .map(|l| l.split(',').nth(col).unwrap().to_owned())
-        .collect()
-}
-
 fn bits(csv: &str) -> Vec<u64> {
     column(csv, "t_BD")
         .iter()
         .map(|c| c.parse::<f64>().unwrap().to_bits())
         .collect()
-}
-
-fn param<'a>(json: &'a Value, name: &str) -> &'a Value {
-    json["parameters"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["name"] == name)
-        .unwrap_or_else(|| panic!("no parameter {name}"))
 }
 
 /// The gap warnings of `law` at `spread`, `voltage` (4 nm mean spacing) and

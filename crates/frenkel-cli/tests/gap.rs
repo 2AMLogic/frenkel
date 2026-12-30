@@ -16,6 +16,9 @@ use frenkel::testing::{assert_identical_across_threads, DEFAULT_THREAD_COUNTS};
 use frenkel_cli::run::{run_text, write_report};
 use serde_json::Value;
 
+mod common;
+use common::{column, err, param, summary};
+
 const EXAMPLE: &str = include_str!("../../../examples/gap.toml");
 
 const ONE_OVER_E: &str = "law = \"one_over_e\"\nlambda_ref = 1.0e-3\nE_ref = 5.0e8\nG = 3.0e9";
@@ -73,43 +76,11 @@ fn library(
     gap::run(&gap, seed, first, count).unwrap()
 }
 
-fn column(csv: &str, name: &str) -> Vec<String> {
-    let mut lines = csv.lines();
-    let header: Vec<&str> = lines.next().unwrap().split(',').collect();
-    let col = header
-        .iter()
-        .position(|h| *h == name)
-        .unwrap_or_else(|| panic!("no column {name} in {header:?}"));
-    lines
-        .map(|l| l.split(',').nth(col).unwrap().to_owned())
-        .collect()
-}
-
 fn bits(cells: &[String]) -> Vec<u64> {
     cells
         .iter()
         .map(|c| c.parse::<f64>().unwrap().to_bits())
         .collect()
-}
-
-fn err(text: &str) -> String {
-    match run_text(text) {
-        Ok(_) => panic!("expected an error"),
-        Err(e) => e.to_string(),
-    }
-}
-
-fn summary(text: &str) -> Value {
-    serde_json::from_str(&run_text(text).unwrap().summary_json()).unwrap()
-}
-
-fn param<'a>(json: &'a Value, name: &str) -> &'a Value {
-    json["parameters"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|p| p["name"] == name)
-        .unwrap_or_else(|| panic!("no parameter {name}"))
 }
 
 fn has_param(json: &Value, name: &str) -> bool {
