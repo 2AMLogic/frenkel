@@ -14,8 +14,10 @@
 //! and `assumed` (`docs/data-provenance.md`, "thermal coupling test inputs").
 
 mod common;
+#[path = "common/integrator.rs"]
+mod integrator;
 
-use common::{lattice_with, result_bits};
+use common::lattice_with;
 use frenkel::constants::BOLTZMANN;
 use frenkel::integrator::{
     run, run_sample, run_sample_with_events, variate, ConstantStress, IntegratorError, Path,
@@ -33,6 +35,7 @@ use frenkel::percolation::Detector;
 use frenkel::stress::schedule::{Schedule, ScheduledStress, Segment, Terminal};
 use frenkel::stress::VoltageRamp;
 use frenkel::testing::within_ref as close;
+use integrator::{assert_bit_identical, typical_t_bd};
 
 const A0: f64 = 0.5e-9;
 const T_REF: f64 = 400.0;
@@ -152,18 +155,6 @@ fn check_against_brute_force(
     }
 }
 
-/// The median `t_BD` of a few samples, to place a breakpoint inside the
-/// range of breakdown times.
-fn typical_t_bd(p: &Problem<'_>) -> f64 {
-    let mut t: Vec<f64> = run(p, SEED, 0, 25)
-        .unwrap()
-        .iter()
-        .map(|r| r.t_bd.unwrap())
-        .collect();
-    t.sort_unstable_by(f64::total_cmp);
-    t[t.len() / 2]
-}
-
 #[test]
 fn weighted_time_change_matches_brute_force_and_orders_by_e_over_h() {
     let l = lattice_with(A0, 4, 3);
@@ -180,7 +171,7 @@ fn weighted_time_change_matches_brute_force_and_orders_by_e_over_h() {
     let step = Step {
         a: base,
         b: base.with_voltage(3.8).with_current_density(2.0),
-        at: [0.5 * typical_t_bd(&p0)],
+        at: [0.5 * typical_t_bd(&p0, SEED)],
     };
     let p = Problem::new(l, NeighbourRule::Face, &law, &step)
         .unwrap()
@@ -247,7 +238,7 @@ fn per_cell_hazards_match_brute_force_across_a_breakpoint() {
     let step = Step {
         a: base,
         b: base.with_field(7.0e8).with_current_density(3.0),
-        at: [0.5 * typical_t_bd(&p0)],
+        at: [0.5 * typical_t_bd(&p0, SEED)],
     };
     let p = Problem::new(l, NeighbourRule::Face, &law, &step)
         .unwrap()
@@ -277,7 +268,7 @@ fn per_cell_hazards_under_a_state_dependent_stress_match_brute_force() {
         .unwrap()
         .with_temperatures(&temps)
         .unwrap();
-    assert!(typical_t_bd(&p) < typical_t_bd(&p0));
+    assert!(typical_t_bd(&p, SEED) < typical_t_bd(&p0, SEED));
 }
 
 /// Mean relative error of `t_BD` against the brute-force reference, over
@@ -527,7 +518,7 @@ fn ramp_for(
         .unwrap()
         .with_temperatures(temps)
         .unwrap();
-    let t_typ = typical_t_bd(&p0);
+    let t_typ = typical_t_bd(&p0, SEED);
     let s0 = e0 / t_typ;
     LinearRamp {
         e0,
@@ -697,19 +688,6 @@ fn a_law_sandwiched_but_not_monotone_inside_a_bin_still_matches() {
     check_single_segment_closed_form(&p, l, &law, &temps, LINEAR.e0, LINEAR.s0, 20);
 }
 
-fn assert_bit_identical(a: &Problem<'_>, b: &Problem<'_>) {
-    for sample in 0..40 {
-        let (ra, ea) = run_sample_with_events(a, SEED, sample);
-        let (rb, eb) = run_sample_with_events(b, SEED, sample);
-        assert_eq!(
-            result_bits(&ra, &ea),
-            result_bits(&rb, &eb),
-            "sample {sample}"
-        );
-        assert_eq!(ra.out_of_range, rb.out_of_range);
-    }
-}
-
 #[test]
 fn uniform_field_at_the_reference_is_bit_identical_to_no_field() {
     let l = lattice_with(A0, 4, 3);
@@ -740,13 +718,13 @@ fn uniform_field_at_the_reference_is_bit_identical_to_no_field() {
         let field = plain.with_temperatures(&at_ref).unwrap();
         assert_eq!(field.weights(), None);
         assert_eq!(field.path(), plain.path());
-        assert_bit_identical(&plain, &field);
+        assert_bit_identical(&plain, &field, SEED);
     }
     let plain = Problem::new(l, face, &pl, &v)
         .unwrap()
         .with_cumulative(&gamma);
     let field = plain.with_temperatures(&at_ref).unwrap();
-    assert_bit_identical(&plain, &field);
+    assert_bit_identical(&plain, &field, SEED);
     // Next reaction: hydrogen release at its one temperature, and the power
     // law under a state-dependent stress.
     let hr = HydrogenRelease::new();
@@ -758,13 +736,13 @@ fn uniform_field_at_the_reference_is_bit_identical_to_no_field() {
     let plain = Problem::new(l, face, &hr, &h).unwrap();
     assert_eq!(plain.path(), Path::NextReaction);
     let field = plain.with_temperatures(&at_hr).unwrap();
-    assert_bit_identical(&plain, &field);
+    assert_bit_identical(&plain, &field, SEED);
     let fb = Feedback {
         cells: l.cell_count(),
     };
     let plain = Problem::new(l, face, &pl, &fb).unwrap();
     let field = plain.with_temperatures(&at_ref).unwrap();
-    assert_bit_identical(&plain, &field);
+    assert_bit_identical(&plain, &field, SEED);
     // Non-uniform, but every weight is 1 (hydrogen release reads no T): the
     // events and times are those of the uniform run; only validity differs.
     let hot = hot_spot(&l);

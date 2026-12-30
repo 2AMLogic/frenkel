@@ -15,6 +15,9 @@
 //! truncation error (`n`, `1/n`: about `4 (h/n)^4`, 1e-11); 1e-6 against the
 //! library's own output at a coarser step (`h = 1e-5`).
 
+#[path = "common/projection.rs"]
+mod projection;
+
 use frenkel::comparison::{Law, OXIDE_THICKNESS, TEMPERATURE};
 use frenkel::rating::{rate, Limit, Rating, Request, TEST_REFERENCE};
 use frenkel::rating_uncertainty::{
@@ -22,7 +25,7 @@ use frenkel::rating_uncertainty::{
     RatingUncertaintyError, EXPONENT, REFERENCE_FRACTION,
 };
 use frenkel::rng::{standard_normal, stream};
-use frenkel::stats::model_selection::{cells, draw, Cell};
+use frenkel::stats::model_selection::draw;
 use frenkel::stats::projection::{project, Observations, Target, UseCondition, Z_95};
 use frenkel::stats::projection_uncertainty::{
     project_with_uncertainty, render_uncertainty, status_of, Declared, ProjectionUncertaintyError,
@@ -31,15 +34,9 @@ use frenkel::stats::projection_uncertainty::{
 use frenkel::stats::uncertainty::{Alternative, InputStatus, UncertaintyError};
 use frenkel::stress::schedule::Schedule;
 use frenkel::testing::within_ref;
+use projection::cell;
 
 // ------------------------------------------------------------ projection
-
-fn cell(law: Law, ratio: f64, n: usize) -> Cell {
-    cells()
-        .into_iter()
-        .find(|c| c.law == law && c.ratio == ratio && c.n == n)
-        .expect("cell exists")
-}
 
 const TARGET: Target = Target {
     fraction: 0.01,
