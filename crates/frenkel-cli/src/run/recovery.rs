@@ -27,16 +27,17 @@ fn sorted_times(samples: &[RecoverySample], scale: f64) -> Vec<f64> {
 /// The type-7 quantile of `sorted`, `None` if it rests on an infinite order
 /// statistic.
 fn finite_quantile(sorted: &[f64], p: f64) -> Option<f64> {
+    // The rank is that of the whole cohort.
     let h = (sorted.len().checked_sub(1)?) as f64 * p;
+    let lo = h.floor();
     // The highest order statistic the interpolation reads with a weight.
     let top = h.ceil() as usize;
     if !sorted[top].is_finite() {
         return None;
     }
-    // Entries above `top` carry no weight: replace them, so that `0 * inf`
-    // cannot arise.
-    let capped: Vec<f64> = sorted.iter().map(|&t| t.min(sorted[top])).collect();
-    quantile(&capped, p)
+    // Pass only the order statistics with a weight (one or two), so that
+    // `0 * inf` cannot arise.
+    quantile(&sorted[lo as usize..=top], h - lo)
 }
 
 fn never(samples: &[RecoverySample]) -> u64 {
@@ -175,6 +176,7 @@ mod tests {
     fn a_quantile_on_a_never_percolating_sample_is_absent() {
         let t = [1.0, 2.0, 3.0, f64::INFINITY, f64::INFINITY];
         assert_eq!(finite_quantile(&t, 0.0), Some(1.0));
+        assert_eq!(finite_quantile(&t, 0.125), Some(1.5));
         assert_eq!(finite_quantile(&t, 0.5), Some(3.0));
         assert_eq!(finite_quantile(&t, 0.51), None);
         assert_eq!(finite_quantile(&t, 1.0), None);
