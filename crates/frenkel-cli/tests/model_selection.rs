@@ -57,7 +57,10 @@ fn check(text: &str, laws: &[Law]) {
     let dir = std::env::temp_dir().join(format!(
         "frenkel-model-selection-{}-{}",
         std::process::id(),
-        laws.len()
+        laws.iter()
+            .map(|&l| law_id(l))
+            .collect::<Vec<_>>()
+            .join("-")
     ));
     write_report(&report, &dir).unwrap();
     let csv = fs::read_to_string(dir.join("model_selection.csv")).unwrap();
@@ -170,6 +173,19 @@ fn a_subset_keeps_its_order_and_deltas_are_within_it() {
 }
 
 #[test]
+fn the_shared_fit_is_reported_under_each_requested_label() {
+    use Law::{HydrogenRelease, OneOverE, PowerLaw};
+    for laws in [
+        &[HydrogenRelease, PowerLaw][..],
+        &[PowerLaw, OneOverE, HydrogenRelease],
+        &[HydrogenRelease],
+    ] {
+        let ids: Vec<&str> = laws.iter().map(|&l| law_id(l)).collect();
+        check(&good(&format!("laws = {ids:?}")), laws);
+    }
+}
+
+#[test]
 fn parameter_count_uses_each_laws_distinct_covariates() {
     // These adjacent voltages give the same V / t_ox but distinct t_ox / V.
     let v = 3.2_f64;
@@ -264,6 +280,16 @@ fn a_failed_fit_fails_the_run_with_the_library_message() {
     // One exact time per level on a straight line: no finite maximum.
     let e = error(&input(&[10.0, 1.0], &[false, false], &[2.0, 3.0], ""));
     assert!(e.contains(&FitError::Degenerate.to_string()), "{e}");
+
+    // The first requested law is the one named, shared fit or not.
+    let e = error(&input(
+        &[10.0, 1.0],
+        &[false, false],
+        &[2.0, 3.0],
+        r#"laws = ["hydrogen_release", "power_law"]"#,
+    ));
+    let expected = format!("hydrogen_release: {}", FitError::Degenerate);
+    assert!(e.contains(&expected), "{e}");
 }
 
 #[test]
