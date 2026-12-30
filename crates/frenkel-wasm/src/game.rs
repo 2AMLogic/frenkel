@@ -858,8 +858,8 @@ impl OxideGameSession {
         GameSnapshot {
             seed_hex: format!("0x{:04X}", self.seed & 0xFFFF_FFFF),
             elapsed_s: self.elapsed_s,
-            level_index: desc.index,
-            level_id: desc.id,
+            level_index: self.current_level.index(),
+            level_id: self.current_level.id(),
             formula: desc.formula,
             kappa_display: desc.kappa_display,
             next_stage_in_s,

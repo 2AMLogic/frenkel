@@ -456,6 +456,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Changed
 
+- `frenkel-wasm`: the public Rust struct `DielectricDescriptor` no longer has
+  `id` and `index` (use `DielectricId::id()` and `DielectricId::index()`), and
+  `StackEval` no longer has `solution` (#855). The browser JSON is unchanged.
+
 - `docs/design/shared-blocks.md` gains section 13, frenkel's answer to four
   questions on the proposed structure file (#817), completing section 8.
   One stack-level `lattice_constant` and one `lateral_extent`, with every

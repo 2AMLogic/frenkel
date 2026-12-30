@@ -39,10 +39,6 @@ pub enum DielectricId {
 /// Static descriptor of one dielectric level for UI and scorecard rendering.
 #[derive(Debug, Clone)]
 pub struct DielectricDescriptor {
-    /// Stable URL/API identifier (`sio2`, `sion`, `al2o3`, `hfo2_sio2`).
-    pub id: &'static str,
-    /// Zero-based stage index (`0..=3`).
-    pub index: usize,
     /// Chemical formula label.
     pub formula: &'static str,
     /// Relative permittivity display string.
@@ -101,32 +97,24 @@ impl DielectricId {
     pub const fn descriptor(self) -> DielectricDescriptor {
         match self {
             Self::Sio2 => DielectricDescriptor {
-                id: "sio2",
-                index: 0,
                 formula: "SiO₂",
                 kappa_display: "3.9",
                 score_bonus: 1.0,
                 t_melt_k: 1900.0,
             },
             Self::Sion => DielectricDescriptor {
-                id: "sion",
-                index: 1,
                 formula: "SiON",
                 kappa_display: "5.2",
                 score_bonus: 1.35,
                 t_melt_k: 2000.0,
             },
             Self::Al2o3 => DielectricDescriptor {
-                id: "al2o3",
-                index: 2,
                 formula: "Al₂O₃",
                 kappa_display: "9.0",
                 score_bonus: 1.8,
                 t_melt_k: 2300.0,
             },
             Self::Hfo2Sio2 => DielectricDescriptor {
-                id: "hfo2_sio2",
-                index: 3,
                 formula: "HfO₂ / SiO₂",
                 kappa_display: "22.0 / 3.9",
                 score_bonus: 2.5,
@@ -236,8 +224,6 @@ pub fn build_thermochemical_law(lp: &LayerPhysics, lambda_ref_per_s: f64) -> The
 pub struct StackEval {
     /// Per-layer specifications.
     pub specs: Vec<LayerPhysics>,
-    /// Solved 1-D electrostatic fields and capacitances from [`frenkel::fields`].
-    pub solution: StackSolution,
     /// Equivalent SiO2 oxide thickness `EOT = 3.9 * eps0 / C_ox` (nm).
     pub eot_nm: f64,
     /// Capacitance density (`uF/cm^2`).
@@ -303,7 +289,6 @@ pub fn evaluate_stack(
 
     StackEval {
         specs,
-        solution,
         eot_nm,
         cap_density_uf_cm2,
         avg_field_mv_cm,
