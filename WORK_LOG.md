@@ -8,8 +8,37 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ## Entries
 
+### 2026-12-30
+
+- **PR #914**: refactor(cli): remove the uncalled GapGeometryKind::area_keys
+- **PR #913**: Share five duplicated frenkel test helpers under tests/common
+- **PR #912**: test(cli): share integration test helpers through tests/common
+- **PR #909**: Remove the per-quantile array copy from CLI recovery reports
+- **PR #907**: perf(cli): reuse the shared power-law fit in model selection
+- **PR #905**: refactor: share the breakdown time calibration rule
+- **PR #906**: refactor: use shared law names in the rating report
+- **PR #904**: refactor(wasm): remove the redundant seed_hex input from the Weibull lab request
+- **PR #900**: feat(cli): [capacitive] coupled discharge through a growing spot
+- **PR #901**: feat(cli): [model_selection] AIC/BIC multi-voltage rate-law comparison
+- **Issue #876** (closed): Remove the uncalled GapGeometryKind::area_keys method from the CLI input
+- **Issue #897** (closed): Move five duplicated frenkel library test helpers into shared test modules
+- **Issue #894** (closed): Share the duplicated frenkel-cli integration test helpers through tests/common
+- **Issue #902** (closed): Remove the per-quantile array copy from CLI recovery reports
+- **Issue #903** (closed): Reuse the shared power-law fit in CLI model selection
+- **Issue #881** (closed): Reuse the library's time_calibrated rule in the CLI gap runner instead of a hand copy
+- **Issue #885** (closed): Share one Law-to-name helper between the CLI rating and projection runners
+- **Issue #866** (closed): Remove the redundant seed_hex input from the WASM Weibull lab request
+- **Issue #898** (closed): M5/M6: expose coupled capacitive discharge through a growing spot ([capacitive]) in frenkel-cli
+- **Issue #899** (closed): M11/M6: expose AIC and BIC multi-voltage rate-law model selection ([model_selection]) in frenkel-cli
+
 ### 2026-12-29
 
+- **PR #892**: M11: expose the maximum voltage scale of a use profile in [projection]
+- **PR #895**: Expose the coupled spot law in circuit inputs
+- **PR #893**: M9: expose the two-state recovery model in the command-line input
+- **Issue #890** (closed): M11: expose the maximum voltage scale of a use profile in [projection]
+- **Issue #889** (closed): M5: let the [circuit] section select the coupled spot law
+- **Issue #887** (closed): M9: expose the two-state recovery model in the command-line input
 - **PR #886**: M11/M6: expose two-mode Weibull mixture fitting and area scaling ([mixture])
 - **PR #891**: M11: coverage of the projection interval under a duty-cycled profile
 - **PR #884**: feat(cli): expose the shunt-loaded supply line and spot capacity as [network] (#883)
