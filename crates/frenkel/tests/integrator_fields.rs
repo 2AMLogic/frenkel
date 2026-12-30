@@ -22,8 +22,10 @@
 //! (`docs/data-provenance.md`, "field weight test inputs").
 
 mod common;
+#[path = "common/integrator.rs"]
+mod integrator;
 
-use common::{lattice_with, p, result_bits};
+use common::{lattice_with, p};
 use frenkel::constants::BOLTZMANN;
 #[cfg(feature = "fieldmap")]
 use frenkel::fieldmap::{field_map, FieldMapSpec};
@@ -40,6 +42,7 @@ use frenkel::kinetics::{
 use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::percolation::Detector;
 use frenkel::testing::{assert_f64_bits_identical_across_threads, within_ref as close};
+use integrator::{assert_bit_identical, typical_t_bd};
 
 const A0: f64 = 0.5e-9;
 const T_REF: f64 = 400.0;
@@ -263,31 +266,6 @@ fn check_against_brute_force(
     }
 }
 
-/// The median `t_BD` of a few samples, to place a breakpoint inside the
-/// range of breakdown times.
-fn typical_t_bd(p: &Problem<'_>) -> f64 {
-    let mut t: Vec<f64> = run(p, SEED, 0, 25)
-        .unwrap()
-        .iter()
-        .map(|r| r.t_bd.unwrap())
-        .collect();
-    t.sort_unstable_by(f64::total_cmp);
-    t[t.len() / 2]
-}
-
-fn assert_bit_identical(a: &Problem<'_>, b: &Problem<'_>) {
-    for sample in 0..40 {
-        let (ra, ea) = run_sample_with_events(a, SEED, sample);
-        let (rb, eb) = run_sample_with_events(b, SEED, sample);
-        assert_eq!(
-            result_bits(&ra, &ea),
-            result_bits(&rb, &eb),
-            "sample {sample}"
-        );
-        assert_eq!(ra.out_of_range, rb.out_of_range);
-    }
-}
-
 #[test]
 fn uniform_field_at_the_reference_is_bit_identical_to_no_field() {
     let l = lattice_with(A0, 4, 3);
@@ -322,13 +300,13 @@ fn uniform_field_at_the_reference_is_bit_identical_to_no_field() {
         assert_eq!(field.path(), path);
         assert_eq!(field.weights(), None);
         assert_eq!(field.reference_field(), Some(E_REF));
-        assert_bit_identical(&plain, &field);
+        assert_bit_identical(&plain, &field, SEED);
     }
     // A closed-form Γ.
     let plain = Problem::new(l, face, &stub, &c)
         .unwrap()
         .with_cumulative(&gamma);
-    assert_bit_identical(&plain, &plain.with_fields(&uniform).unwrap());
+    assert_bit_identical(&plain, &plain.with_fields(&uniform).unwrap(), SEED);
     // With a temperature field, set before or after the field map: the
     // weights and every bit are those of the temperature alone.
     for (law, s) in [
@@ -356,7 +334,7 @@ fn uniform_field_at_the_reference_is_bit_identical_to_no_field() {
                     .weights()
                     .map(|w| w.iter().map(|x| x.to_bits()).collect::<Vec<_>>())
             );
-            assert_bit_identical(&thermal, p);
+            assert_bit_identical(&thermal, p, SEED);
         }
     }
 }
@@ -392,7 +370,7 @@ fn weights_are_the_field_weight_times_the_temperature_weight() {
         }
     }
     assert_eq!(swapped.weights(), both.weights());
-    assert_bit_identical(&both, &swapped);
+    assert_bit_identical(&both, &swapped, SEED);
 }
 
 #[test]
@@ -409,7 +387,7 @@ fn power_law_field_matches_brute_force_on_both_shared_clock_paths() {
     let step = Step {
         a: c.0,
         b: c.0.with_field(1.15 * E_REF).with_current_density(3.0),
-        at: [0.5 * typical_t_bd(&p0)],
+        at: [0.5 * typical_t_bd(&p0, SEED)],
     };
     let fb = FieldFeedback::new(l.cell_count(), E_REF, 0.2 * E_REF);
     for (s, path) in [
@@ -452,7 +430,7 @@ fn general_field_law_takes_per_cell_hazards_or_is_refused() {
     let step = Step {
         a: c.0,
         b: c.0.with_field(7.0e8).with_current_density(3.0),
-        at: [0.5 * typical_t_bd(&p0)],
+        at: [0.5 * typical_t_bd(&p0, SEED)],
     };
     for s in [&c as &dyn Stress, &step] {
         let p = Problem::new(l, NeighbourRule::Face, &em, s)
@@ -622,8 +600,8 @@ fn per_cell_time_change_takes_only_a_no_op_field_map() {
             assert_eq!(p.reference_field(), Some(E_REF));
         }
         if run_it {
-            assert_bit_identical(&thermal, &after);
-            assert_bit_identical(&thermal, &before);
+            assert_bit_identical(&thermal, &after, SEED);
+            assert_bit_identical(&thermal, &before, SEED);
         }
     }
     // A field map on a path other than the per-cell time change is
@@ -695,7 +673,7 @@ fn conductor_cells_never_fire_and_are_not_defects() {
     assert!(total_defects > 0);
     // A stress that stops early: the defects counted at the end are
     // dielectric cells whose key was reached, never a conductor.
-    let t_typ = typical_t_bd(&p);
+    let t_typ = typical_t_bd(&p, SEED);
     let early = c.until(0.2 * t_typ);
     let p = Problem::new(lat, NeighbourRule::Face, &stub, &early)
         .unwrap()
@@ -984,7 +962,7 @@ fn check_joule_with_fields(l: Lattice, law: &dyn GenerationRate, fields: &[Optio
         assert_eq!(p.path(), Path::PerCellHazards);
         assert_eq!(p.reference_field(), Some(E_REF));
     }
-    assert_bit_identical(&fields_first, &feedback_first);
+    assert_bit_identical(&fields_first, &feedback_first, SEED);
     for sample in 0..40 {
         let (r, events) = run_sample_with_events(&fields_first, SEED, sample);
         let (order, t) = brute_force_joule(l, law, c.0, fields, E_REF, &joule, sample);

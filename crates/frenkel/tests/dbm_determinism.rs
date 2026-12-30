@@ -6,9 +6,11 @@
 //! Inputs are test-only (`docs/data-provenance.md`, rows "`dbm` test inputs"
 //! and "`dbm` slice-2 test inputs").
 
-use frenkel::dbm::{
-    run, run_with, Channel, Conductor, Contact, DbmOptions, DbmRecord, DbmSpec, StopReason, StopSet,
-};
+#[path = "common/dbm.rs"]
+mod dbm;
+
+use dbm::{key, Key};
+use frenkel::dbm::{run, run_with, Channel, Conductor, DbmOptions, DbmRecord, DbmSpec, StopSet};
 use frenkel::numerics::stencil::{Grid, Settings};
 use frenkel::parameter::{unit, Parameter};
 use frenkel::rng::run_samples;
@@ -53,18 +55,6 @@ fn radial() -> DbmSpec {
         stop_on: StopSet::AllButOrigin,
         solver: Settings::default(),
     }
-}
-
-type Key = (StopReason, u32, Vec<u32>, Vec<Contact>, Vec<u64>);
-
-fn key(r: &DbmRecord) -> Key {
-    (
-        r.stop,
-        r.steps,
-        r.grown.clone(),
-        r.contacts.clone(),
-        r.chosen_field.iter().map(|e| e.to_bits()).collect(),
-    )
 }
 
 fn records() -> Vec<DbmRecord> {

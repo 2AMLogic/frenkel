@@ -17,9 +17,13 @@
 //! Every input is test-only and `assumed` (`docs/data-provenance.md`, row
 //! "`dbm_validation` inputs").
 
+#[path = "common/dbm.rs"]
+mod dbm;
+
 use std::sync::OnceLock;
 
-use frenkel::dbm::{Contact, DbmRecord, StopReason};
+use dbm::{key, Key};
+use frenkel::dbm::{DbmRecord, StopReason};
 use frenkel::dbm_stats::{
     contact_statistics, fourfold_harmonic, gyration_dimension, local_dimensions,
     rms_gyration_dimension, run_ensemble, runs_for_half_width, CorrectionExponent, GyrationCentre,
@@ -58,18 +62,6 @@ fn sweep() -> &'static SweepResult {
 fn radial_ci() -> &'static RadialResult {
     static RADIAL: OnceLock<RadialResult> = OnceLock::new();
     RADIAL.get_or_init(|| run_radial(&RADIAL_CI).unwrap())
-}
-
-type Key = (StopReason, u32, Vec<u32>, Vec<Contact>, Vec<u64>);
-
-fn key(r: &DbmRecord) -> Key {
-    (
-        r.stop,
-        r.steps,
-        r.grown.clone(),
-        r.contacts.clone(),
-        r.chosen_field.iter().map(|e| e.to_bits()).collect(),
-    )
 }
 
 /// A small radial case for the determinism test.

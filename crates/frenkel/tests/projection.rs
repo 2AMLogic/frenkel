@@ -7,29 +7,20 @@
 //! Regenerate a stale block with
 //! `cargo run --release --example m11_projection -- <block>`.
 
+#[path = "common/projection.rs"]
+mod projection;
+
 use std::sync::OnceLock;
 
 use frenkel::comparison::Law;
-use frenkel::stats::model_selection::{cells, draw, Cell, Sample};
+use frenkel::stats::model_selection::{draw, Sample};
 use frenkel::stats::projection::{
     project, render_projection, render_summary, render_table, run_cell, run_study, MaxVoltage,
     NoLimit, Observations, Projection, ProjectionError, Statement, Target, UseCondition,
     CANDIDATE_DELTA_AIC, REPLICATES, SPREAD_FACTOR,
 };
-use frenkel::testing::{assert_embedded_block, assert_f64_bits_identical_across_threads};
-
-const REPORT: &str = include_str!("../../../docs/reports/m11-projection.md");
-
-fn assert_block(name: &str, generated: &str) {
-    assert_embedded_block(
-        REPORT,
-        "m11-pj-",
-        "m11_projection",
-        "docs/reports/m11-projection.md",
-        name,
-        generated,
-    );
-}
+use frenkel::testing::assert_f64_bits_identical_across_threads;
+use projection::{assert_block, cell};
 
 fn study() -> &'static [frenkel::stats::projection::CoverageResult] {
     static STUDY: OnceLock<Vec<frenkel::stats::projection::CoverageResult>> = OnceLock::new();
@@ -54,13 +45,6 @@ fn cells_with_at_least_30_failures_cover_in_the_band() {
         assert!(r.replicates >= 1000);
         assert!(r.in_band(), "{:?}: coverage {}", r.cell, r.coverage());
     }
-}
-
-fn cell(law: Law, ratio: f64, n: usize) -> Cell {
-    cells()
-        .into_iter()
-        .find(|c| c.law == law && c.ratio == ratio && c.n == n)
-        .expect("cell exists")
 }
 
 fn use_at(voltage: f64) -> UseCondition {

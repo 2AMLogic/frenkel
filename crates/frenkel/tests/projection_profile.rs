@@ -38,12 +38,15 @@
 //! (summation order differs); 1e-4 relative for the numerical Hessian of the
 //! likelihood (central differences at `h = 3e-4`).
 
+#[path = "common/projection.rs"]
+mod projection;
+
 use frenkel::comparison::Law;
 use frenkel::numerics::solve_spd;
 use frenkel::projection_pulsed_validation::{
     render_pulsed, run_cases, CASES, PERIOD_BOUND_MAX, SEED_PULSED,
 };
-use frenkel::stats::model_selection::{cells, covariate, draw, log_likelihood, Cell, Sample};
+use frenkel::stats::model_selection::{covariate, draw, log_likelihood, Sample};
 use frenkel::stats::projection::{
     project, run_study, true_life, MaxVoltage, NoLimit, Observations, Projection, ProjectionError,
     Statement, Target, UseCondition, BRACKET_FACTOR, CANDIDATE_DELTA_AIC, REPLICATES,
@@ -54,27 +57,8 @@ use frenkel::stats::projection_profile::{
     render_profile_table, run_profile_cell, run_profile_study, true_profile_life, Level,
     UseProfile, FRACTION_SUM_TOL, STUDY_PROFILES,
 };
-use frenkel::testing::{assert_embedded_block, assert_f64_bits_identical_across_threads};
-
-const REPORT: &str = include_str!("../../../docs/reports/m11-projection.md");
-
-fn assert_block(name: &str, generated: &str) {
-    assert_embedded_block(
-        REPORT,
-        "m11-pj-",
-        "m11_projection",
-        "docs/reports/m11-projection.md",
-        name,
-        generated,
-    );
-}
-
-fn cell(law: Law, ratio: f64, n: usize) -> Cell {
-    cells()
-        .into_iter()
-        .find(|c| c.law == law && c.ratio == ratio && c.n == n)
-        .expect("cell exists")
-}
+use frenkel::testing::assert_f64_bits_identical_across_threads;
+use projection::{assert_block, cell};
 
 fn observations(s: &Sample) -> Observations<'_> {
     Observations {
