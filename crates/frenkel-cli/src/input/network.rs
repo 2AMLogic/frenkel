@@ -201,6 +201,7 @@ impl Input {
             ("[percolation]", self.percolation.is_some()),
             ("[weibull]", self.weibull.is_some()),
             ("[projection]", self.projection.is_some()),
+            ("[model_selection]", self.model_selection.is_some()),
             ("[low_tail]", self.low_tail.is_some()),
             ("[uncertainty]", self.uncertainty.is_some()),
             ("[rating]", self.rating.is_some()),

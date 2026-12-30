@@ -18,6 +18,13 @@ All notable changes to this project are recorded here. The format follows
   in-segment supply, a surviving barrier, and later pulses after pauses and
   voltage resets. `Input` and `Summary` gain the public field `capacitive`.
 
+- `[model_selection]` in `frenkel-cli run` and `frenkel.run` compares rate
+  laws by AIC and BIC on right-censored lifetime data from multiple voltages
+  (#899, M11). The new `model_selection` summary block lists each fit and
+  every law tied for the lowest AIC. The CLI writes it to `summary.json`
+  and writes one row per law to `model_selection.csv`. Rust struct literals
+  for `Input` and `Summary` gain a `model_selection` field, and `Report`
+  gains `model_selection_table`.
 - With `levels` and `target_life`, the `[projection]` section of
   `frenkel-cli run` and `frenkel.run` reports for each law the largest common
   scale of the profile's voltages meeting the target (#890, M11): the peak

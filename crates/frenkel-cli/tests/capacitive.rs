@@ -263,10 +263,14 @@ fn compare(text: &str, case: &Case, segments: &[CoupledDischarge]) -> serde_json
     let scale = segments[0].initial_energy;
     assert_eq!(num(&e["initial"]), scale);
     let sum = |f: fn(&CoupledDischarge) -> f64| segments.iter().map(f).sum::<f64>();
-    assert_eq!(num(&e["supplied"]), sum(|d| d.supplied_energy));
-    assert_eq!(num(&e["delivered"]), sum(|d| d.delivered_energy));
-    assert_eq!(num(&e["series_loss"]), sum(|d| d.series_dissipation));
-    assert_eq!(num(&e["charge_loss"]), sum(|d| d.charge_dissipation));
+    for (key, want) in [
+        ("supplied", sum(|d| d.supplied_energy)),
+        ("delivered", sum(|d| d.delivered_energy)),
+        ("series_loss", sum(|d| d.series_dissipation)),
+        ("charge_loss", sum(|d| d.charge_dissipation)),
+    ] {
+        close(num(&e[key]), want, want.abs(), key);
+    }
     assert_eq!(num(&e["final_capacitor"]), last.remaining_energy);
     assert_eq!(num(&e["final_inductor"]), last.inductor_energy);
     let reset: f64 = segments
@@ -593,7 +597,89 @@ fn cancelling_resets_do_not_hide_a_small_withdrawal() {
     let work = |k: usize| num(&c["segments"][k]["reset_work"]);
     assert!(work(1) < 0.0 && work(2) > 1e-6);
     assert_eq!(work(2), -work(3));
-    assert_eq!(num(&c["energy"]["reset_work"]), work(1));
+    close(
+        num(&c["energy"]["reset_work"]),
+        work(1),
+        work(1).abs(),
+        "cumulative reset work",
+    );
     let scale = num(&c["energy"]["initial"]);
     assert!(num(&c["energy"]["residual"]).abs() <= 1e-12 * scale);
+}
+
+/// A short, barely growing RC case from `v0`, followed by one pulse per entry
+/// of `pulses` (each the TOML after the header).
+fn pulse_train(v0: &str, edits: &[(&str, &str)], pulses: &[String]) -> serde_json::Value {
+    let mut text = Case { steps: 1, ..RC }
+        .toml()
+        .replace("v0_v = 2e0", &format!("v0_v = {v0}"));
+    for (from, to) in edits {
+        assert!(text.contains(from), "{from}");
+        text = text.replace(from, to);
+    }
+    for pulse in pulses {
+        text += &format!("[[capacitive.pulses]]\nsteps = 1\n{pulse}\n");
+    }
+    let report = run_text(&text).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&report.summary_json()).unwrap();
+    json["capacitive"].clone()
+}
+
+#[test]
+fn a_direct_reset_keeps_the_initial_storage() {
+    // 1e-8 V to 2 V to 0 V: the net work is minus the first small storage,
+    // which the first boundary alone rounds away.
+    let c = pulse_train(
+        "1e-8",
+        &[
+            ("l_series_h = 0e0", "l_series_h = 1e-2"),
+            ("dt_s = 3e-4", "dt_s = 1e-18"),
+        ],
+        &["v0_v = 2.0".to_owned(), "v0_v = 0.0".to_owned()],
+    );
+    let num = |v: &serde_json::Value| v.as_f64().unwrap();
+    let initial = 0.5 * RC.c * 1e-8 * 1e-8;
+    assert_eq!(num(&c["energy"]["initial"]), initial);
+    close(
+        num(&c["energy"]["reset_work"]),
+        -initial,
+        initial,
+        "reset work",
+    );
+    assert!(num(&c["energy"]["residual"]).abs() <= 1e-12 * initial);
+}
+
+#[test]
+fn large_supply_work_that_cancels_keeps_the_net_sign() {
+    let supply = "recharge = { v_supply_v = 1.0, r_charge_ohm = 1e4 }";
+    let mut pulses = vec![format!("v0_v = 1.00000005\ndt_s = 1e-12\n{supply}"); 8];
+    pulses.push(format!("v0_v = 0.0\ndt_s = 1e-3\n{supply}"));
+    let c = pulse_train(
+        "2.0",
+        &[
+            ("g_initial_s = 1e-6", "g_initial_s = 1e-18"),
+            ("dt_s = 3e-4", "dt_s = 1e-3"),
+            (
+                "steps = 1\n",
+                "steps = 1\nrecharge = { v_supply_v = 1.0, r_charge_ohm = 1e4 }\n",
+            ),
+        ],
+        &pulses,
+    );
+    let num = |v: &serde_json::Value| v.as_f64().unwrap();
+    // An exact oracle: every segment value is an integer multiple of 2^-130.
+    let scale = 2f64.powi(130);
+    let units: i128 = c["segments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            let x = num(&s["supplied"]) * scale;
+            assert_eq!(x.fract(), 0.0);
+            x as i128
+        })
+        .sum();
+    let want = units as f64 / scale;
+    assert!(want < 0.0, "{want}");
+    close(num(&c["energy"]["supplied"]), want, want.abs(), "supplied");
 }

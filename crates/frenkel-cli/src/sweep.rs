@@ -26,7 +26,12 @@ const ID_LEN: usize = 12;
 /// The commit the CLI was built from (`build.rs`).
 const COMMIT: &str = env!("FRENKEL_CLI_COMMIT");
 /// Output files of a run that the manifest hashes.
-const OUTPUT_FILES: [&str; 3] = ["summary.json", "samples.csv", "grown.csv"];
+const OUTPUT_FILES: [&str; 4] = [
+    "summary.json",
+    "samples.csv",
+    "grown.csv",
+    "model_selection.csv",
+];
 
 fn io_err(what: &Path, e: &std::io::Error) -> CliError {
     CliError::Io(format!("{}: {e}", what.display()))

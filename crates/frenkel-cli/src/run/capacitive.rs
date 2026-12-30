@@ -153,6 +153,9 @@ pub(super) fn run_capacitive(s: &CapacitiveSection) -> Result<CapacitiveOutput, 
 
     let mut segments: Vec<CoupledDischarge> = vec![first];
     let mut reset_work = vec![0.0];
+    // The same work as signed storage terms, for the cumulative account: a
+    // rounded per-boundary difference can already have lost the small part.
+    let mut reset_terms = Vec::new();
     for (i, p) in s.pulses.iter().enumerate() {
         let key = format!("capacitive.pulses[{i}]");
         let prev = segments.last().expect("the first segment");
@@ -199,10 +202,12 @@ pub(super) fn run_capacitive(s: &CapacitiveSection) -> Result<CapacitiveOutput, 
         // energies it can round the reset away.
         let (before, after) = (prev.end.cap_voltage, start.cap_voltage);
         reset_work.push(0.5 * c.value() * (after - before) * (after + before));
+        reset_terms.extend(storage_terms(c.value(), after));
+        reset_terms.extend(storage_terms(c.value(), before).map(|x| -x));
         segments.push(next);
     }
 
-    let summary = summarise(s, &segments, &reset_work, &stop)?;
+    let summary = summarise(s, &segments, &reset_work, &reset_terms, &stop)?;
     let columns = columns(&segments);
     refuse_non_finite(&summary, &columns)?;
     Ok((summary, reported, columns))
@@ -253,19 +258,42 @@ fn peak_temperature(t: &Trajectory) -> f64 {
     t.samples.iter().map(|x| x.t_spot).fold(0.0, f64::max)
 }
 
-/// Neumaier's compensated sum (Z. Angew. Math. Mech. 54, 39, 1974), in the
-/// order given: large resets that cancel do not round away a small one.
-fn compensated_sum(values: &[f64]) -> f64 {
-    let (sum, lost) = values.iter().fold((0.0_f64, 0.0_f64), |(sum, lost), &x| {
-        let t = sum + x;
-        let e = if sum.abs() >= x.abs() {
-            (sum - t) + x
-        } else {
-            (x - t) + sum
-        };
-        (t, lost + e)
-    });
-    sum + lost
+/// The sum of `values` to within an ulp of the exact result, by the
+/// error-free partials of Shewchuk (Discrete Comput. Geom. 18, 305, 1997):
+/// large terms that cancel do not round away a small one, nor turn its sign.
+/// A non-finite term or an overflow gives a non-finite result.
+fn exact_sum(values: impl IntoIterator<Item = f64>) -> f64 {
+    let mut partials: Vec<f64> = Vec::new();
+    for mut x in values {
+        let mut kept = 0;
+        for j in 0..partials.len() {
+            let mut y = partials[j];
+            if x.abs() < y.abs() {
+                std::mem::swap(&mut x, &mut y);
+            }
+            let hi = x + y;
+            let lo = y - (hi - x);
+            if lo != 0.0 {
+                partials[kept] = lo;
+                kept += 1;
+            }
+            x = hi;
+        }
+        partials.truncate(kept);
+        partials.push(x);
+    }
+    partials.iter().sum()
+}
+
+/// `C v^2 / 2` as terms for [`exact_sum`]: the rounded products and their
+/// fused-multiply-add rounding errors, so that the difference of two nearly
+/// equal or very unequal storage energies survives.
+fn storage_terms(c: f64, v: f64) -> [f64; 3] {
+    let half = 0.5 * c;
+    let square = v * v;
+    let square_error = v.mul_add(v, -square);
+    let product = half * square;
+    [product, half.mul_add(square, -product), half * square_error]
 }
 
 /// The joined history and the cumulative account.
@@ -273,6 +301,7 @@ fn summarise(
     s: &CapacitiveSection,
     segments: &[CoupledDischarge],
     reset_work: &[f64],
+    reset_terms: &[f64],
     stop: &StopCriterion,
 ) -> Result<CapacitiveSummary, CliError> {
     let history = Trajectory {
@@ -284,15 +313,14 @@ fn summarise(
     let stopped = stop_index(&history, stop)
         .map_err(|e| CliError::Run(format!("[capacitive] stop: {e}")))?
         .map(|k| history.samples[k]);
-    // Sums in segment order; the signed reset work is compensated.
-    let sum = |f: fn(&CoupledDischarge) -> f64| segments.iter().map(f).sum::<f64>();
+    let sum = |f: fn(&CoupledDischarge) -> f64| exact_sum(segments.iter().map(f));
     let max = |f: fn(&CoupledDischarge) -> f64| segments.iter().map(f).fold(0.0, f64::max);
     let first = &segments[0];
     let last = &segments[segments.len() - 1];
     let mut energy = CapacitiveEnergy {
         initial: first.initial_energy,
         supplied: sum(|d| d.supplied_energy),
-        reset_work: compensated_sum(reset_work),
+        reset_work: exact_sum(reset_terms.iter().copied()),
         delivered: sum(|d| d.delivered_energy),
         series_loss: sum(|d| d.series_dissipation),
         charge_loss: sum(|d| d.charge_dissipation),
@@ -300,12 +328,22 @@ fn summarise(
         final_inductor: last.inductor_energy,
         residual: 0.0,
     };
-    energy.residual = energy.initial + energy.supplied + energy.reset_work
-        - (energy.delivered
-            + energy.series_loss
-            + energy.charge_loss
-            + energy.final_capacitor
-            + energy.final_inductor);
+    // One sum over every term, not over the rounded totals above.
+    let spent = segments.iter().flat_map(|d| {
+        [
+            d.delivered_energy,
+            d.series_dissipation,
+            d.charge_dissipation,
+        ]
+    });
+    energy.residual = exact_sum(
+        [energy.initial]
+            .into_iter()
+            .chain(segments.iter().map(|d| d.supplied_energy))
+            .chain(reset_terms.iter().copied())
+            .chain(spent.map(|x| -x))
+            .chain([-energy.final_capacitor, -energy.final_inductor]),
+    );
     // `governing_limit` is undefined without a series resistance, or without
     // growth at the first sample: it is then left out.
     let r = s.r_series_ohm.value;

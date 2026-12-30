@@ -172,6 +172,7 @@ impl Input {
             circuit,
             network,
             recovery,
+            model_selection,
         } = self;
         for (name, present) in [
             ("[lattice]", lattice.is_some()),
@@ -195,6 +196,7 @@ impl Input {
             ("[circuit]", circuit.is_some()),
             ("[network]", network.is_some()),
             ("[recovery]", recovery.is_some()),
+            ("[model_selection]", model_selection.is_some()),
         ] {
             if present {
                 return Err(CliError::Invalid(format!(

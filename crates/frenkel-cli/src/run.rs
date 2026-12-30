@@ -48,6 +48,7 @@ mod circuit;
 mod gap;
 mod growth;
 mod mixture;
+mod model_selection;
 mod network;
 mod projection;
 mod rating;
@@ -1217,6 +1218,13 @@ pub(crate) fn execute_with_files<'a, 'b>(
         .map(|r| rating::run(r, &mut parameters))
         .transpose()?;
 
+    let (model_selection, model_selection_table) = input
+        .model_selection
+        .as_ref()
+        .map(model_selection::run)
+        .transpose()?
+        .unzip();
+
     let population = population.map(|p| p.append_to(&mut columns));
     Ok(Report {
         summary: Summary {
@@ -1228,6 +1236,7 @@ pub(crate) fn execute_with_files<'a, 'b>(
             weibull: weibull_summary_out,
             mixture: mixture_summary_out,
             projection: input.projection.as_ref().map(projection::run).transpose()?,
+            model_selection,
             rating,
             low_tail: low_tail_summary_out,
             stack: stack_summary,
@@ -1245,6 +1254,7 @@ pub(crate) fn execute_with_files<'a, 'b>(
         },
         samples: SampleTable { columns },
         grown,
+        model_selection_table,
     })
 }
 
@@ -1287,12 +1297,14 @@ pub fn run_text_in(
     })
 }
 
-/// Writes the summary, samples and optional grown cells into `dir`. A run
+/// Writes the summary, samples, optional grown cells and the
+/// `[model_selection]` comparison table into `dir`. A run
 /// with no per-sample rows (`[stack]` alone) writes no `samples.csv`.
+/// A run without `[model_selection]` removes any previous comparison table.
 ///
 /// # Errors
 ///
-/// [`CliError::Io`] if a file or directory cannot be written.
+/// [`CliError::Io`] if writing the report or removing the previous table fails.
 pub fn write_report(report: &Report, dir: &Path) -> Result<(), CliError> {
     let io = |what: &Path, e: std::io::Error| CliError::Io(format!("{}: {e}", what.display()));
     std::fs::create_dir_all(dir).map_err(|e| io(dir, e))?;
@@ -1306,7 +1318,14 @@ pub fn write_report(report: &Report, dir: &Path) -> Result<(), CliError> {
         let grown = dir.join("grown.csv");
         std::fs::write(&grown, table.to_csv()).map_err(|e| io(&grown, e))?;
     }
-    Ok(())
+    let path = dir.join("model_selection.csv");
+    if let Some(table) = &report.model_selection_table {
+        return std::fs::write(&path, table.to_csv()).map_err(|e| io(&path, e));
+    }
+    match std::fs::remove_file(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result.map_err(|e| io(&path, e)),
+    }
 }
 
 #[cfg(test)]

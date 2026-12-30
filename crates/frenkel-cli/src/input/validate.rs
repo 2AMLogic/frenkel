@@ -10,6 +10,7 @@
 //! nothing else here is a path of the crate.
 
 use frenkel::kinetics::sqrt_e::IonFlux;
+use frenkel::stats::model_selection::FitError;
 use frenkel::stats::projection_profile::FRACTION_SUM_TOL;
 use serde::Deserialize;
 
@@ -432,6 +433,7 @@ impl Input {
             && self.weibull.is_none()
             && self.mixture.is_none()
             && self.projection.is_none()
+            && self.model_selection.is_none()
             && self.integrator.is_none()
             && self.stack.is_none()
             && self.stack_mc.is_none()
@@ -446,7 +448,7 @@ impl Input {
             return Err(CliError::Invalid(
                 "nothing to run: give [percolation], [integrator], [stack_mc], [weibull], \
                  [circuit], [stack], [growth], [gap], [low_tail], [mixture], [projection], \
-                 [rating], [network], [recovery] or [capacitive]"
+                 [model_selection], [rating], [network], [recovery] or [capacitive]"
                     .into(),
             ));
         }
@@ -555,6 +557,15 @@ impl Input {
                 ));
             }
             Self::validate_projection(p)?;
+        }
+        if let Some(m) = &self.model_selection {
+            Self::validate_stress_observations(
+                "model_selection",
+                &m.times,
+                &m.censored,
+                &m.voltage,
+            )?;
+            m.selected_laws()?;
         }
         if let Some(r) = &self.rating {
             if self.uncertainty.is_some() {
@@ -693,41 +704,51 @@ impl Input {
         Ok(())
     }
 
-    fn validate_projection(p: &ProjectionSection) -> Result<(), CliError> {
-        let n = p.times.len();
-        if n == 0 || p.voltage.len() != n || p.censored.len() != n {
+    fn validate_stress_observations(
+        section: &str,
+        times: &[f64],
+        censored: &[bool],
+        voltage: &[f64],
+    ) -> Result<(), CliError> {
+        let n = times.len();
+        if n == 0 || censored.len() != n || voltage.len() != n {
             return Err(CliError::Invalid(format!(
-                "projection.times ({n}), projection.censored ({}) and projection.voltage ({}) \
+                "{section}.times ({n}), {section}.censored ({}) and {section}.voltage ({}) \
                  must be nonempty and have equal lengths",
-                p.censored.len(),
-                p.voltage.len()
+                censored.len(),
+                voltage.len()
             )));
         }
-        for (key, values) in [("times", &p.times), ("voltage", &p.voltage)] {
+        for (key, values) in [("times", times), ("voltage", voltage)] {
             if let Some(i) = values.iter().position(|v| !v.is_finite() || *v <= 0.0) {
                 return Err(CliError::Invalid(format!(
-                    "projection.{key}[{i}] must be positive and finite"
+                    "{section}.{key}[{i}] must be positive and finite"
                 )));
             }
         }
         // Positive finite voltages have unique bit patterns. Check for failures
         // at the original stress levels before any law transforms the voltage.
         let mut levels = std::collections::BTreeMap::new();
-        for (&v, &censored) in p.voltage.iter().zip(&p.censored) {
-            *levels.entry(v.to_bits()).or_insert(false) |= !censored;
+        for (&v, &is_censored) in voltage.iter().zip(censored) {
+            *levels.entry(v.to_bits()).or_insert(false) |= !is_censored;
         }
         if levels.len() < 2 {
-            return Err(CliError::Invalid(
-                "projection.voltage needs at least two distinct stress voltages".into(),
-            ));
+            return Err(CliError::Invalid(format!(
+                "{section}.voltage needs at least two distinct stress voltages"
+            )));
         }
         if let Some((v, _)) = levels.into_iter().find(|(_, failed)| !failed) {
             return Err(CliError::Invalid(format!(
-                "projection.censored must include a failure at each projection.voltage level \
-                 (all observations at {} V are censored)",
+                "{section}.censored: {} ({section}.voltage = {} V)",
+                FitError::LevelAllCensored,
                 f64::from_bits(v)
             )));
         }
+        Ok(())
+    }
+
+    fn validate_projection(p: &ProjectionSection) -> Result<(), CliError> {
+        Self::validate_stress_observations("projection", &p.times, &p.censored, &p.voltage)?;
         match (p.use_voltage, &p.levels) {
             (Some(_), None) => {
                 if p.period.is_some() {
