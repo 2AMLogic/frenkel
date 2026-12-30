@@ -58,7 +58,6 @@ fn refused(text: &str) -> String {
     }
 }
 
-/// `summary.json` of the run of `text`, parsed.
 /// The `t_bd_quantiles` block of `json`: its `capacity`,
 /// `rank_error_bound` and `quantile_rank_error_bound`, and its rows as
 /// `(p, t_bd)` with the bits of `t_bd`.

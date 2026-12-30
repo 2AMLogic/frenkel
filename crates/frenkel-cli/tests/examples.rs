@@ -772,7 +772,7 @@ fn error_type_is_displayed_without_a_prefix() {
 
 // ---- #216: [rate_law], [stress], [integrator] and [stack] ----
 
-/// The CSV column `name` as text cells.
+/// The bit pattern of each CSV cell parsed as an `f64`.
 fn bits(cells: &[String]) -> Vec<u64> {
     cells
         .iter()
