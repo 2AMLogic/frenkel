@@ -270,7 +270,7 @@ pub fn run_weibull_lab(req: &WeibullLabRequest) -> Result<WeibullLabResponse, &'
 
     Ok(WeibullLabResponse {
         seed_hex: format!("0x{:04X}", seed & 0xFFFF_FFFF),
-        dielectric_id: desc.id,
+        dielectric_id: dielectric.id(),
         formula: desc.formula,
         mode: if is_dbm {
             "dbm".to_owned()
