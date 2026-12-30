@@ -1066,7 +1066,10 @@ fn charge_until(gl: &GaussLegendre, stress: &dyn Stress, breakpoints: &[f64], t:
     })
 }
 
-fn time_calibrated(law: &dyn GenerationRate) -> bool {
+/// Absolute breakdown times are calibrated when the law supplies a
+/// `lambda_ref` parameter with a source other than `assumed`.
+#[must_use]
+pub fn time_calibrated(law: &dyn GenerationRate) -> bool {
     law.parameters()
         .iter()
         .find(|p| p.name == "lambda_ref")
