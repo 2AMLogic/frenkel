@@ -84,7 +84,7 @@ tracker wins.
   in PR #581): the adaptive window costs about 1.4x the pre-#522
   single-window integral on both converged fixtures, with 2 extra slabs each
   — negligible for the Monte Carlo / sweep callers
-  (`crates/frenkel/examples/m4_direct_tunnelling_window_cost.rs`).
+  (example at commit [`3641bd3`](https://github.com/2AMLogic/frenkel/commit/3641bd3307d7ac1935186fb8b532cfa98ad6612c)).
 - **Tagged release** (#318): PR #326 merged on 2026-11-18 and the issue is
   closed as completed. The release workflow is in
   (`.github/workflows/release.yml`, [`release.md`](release.md)) and builds
