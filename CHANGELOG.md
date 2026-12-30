@@ -12,6 +12,12 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- A `[capacitive]` section of `frenkel-cli run` and `frenkel.run` (#898,
+  M5/M6, [`docs/design/m6-cli.md`](docs/design/m6-cli.md)): the coupled
+  capacitive discharge through a growing spot, with series inductance, an
+  in-segment supply, a surviving barrier, and later pulses after pauses and
+  voltage resets. `Input` and `Summary` gain the public field `capacitive`.
+
 - `[model_selection]` in `frenkel-cli run` and `frenkel.run` compares rate
   laws by AIC and BIC on right-censored lifetime data from multiple voltages
   (#899, M11). The new `model_selection` summary block lists each fit and

@@ -245,6 +245,7 @@ impl Input {
             growth,
             circuit,
             network,
+            capacitive: _,
         } = self;
         for (name, present) in [
             ("[percolation]", percolation.is_some()),

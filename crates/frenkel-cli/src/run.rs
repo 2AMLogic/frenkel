@@ -43,6 +43,7 @@ use crate::output::{
     DAMAGE_EXPORT_ASSUMPTIONS, T_BD_QUANTILE_LEVELS,
 };
 
+mod capacitive;
 mod circuit;
 mod gap;
 mod growth;
@@ -55,6 +56,7 @@ mod recovery;
 mod stack;
 pub(crate) mod structure;
 
+use capacitive::run_capacitive;
 use circuit::{run_circuit, run_loop};
 use gap::run_gap;
 use network::run_network;
@@ -1202,6 +1204,14 @@ pub(crate) fn execute_with_files<'a, 'b>(
         columns = cols;
     }
 
+    let mut capacitive_summary = None;
+    if let Some(c) = &input.capacitive {
+        let (summary, reported, cols) = run_capacitive(c)?;
+        parameters.extend(reported);
+        capacitive_summary = Some(summary);
+        columns = cols;
+    }
+
     let rating = input
         .rating
         .as_ref()
@@ -1234,6 +1244,7 @@ pub(crate) fn execute_with_files<'a, 'b>(
             gap: gap_summary,
             growth,
             population,
+            capacitive: capacitive_summary,
             circuit: circuit_summary,
             closed_loop: closed_loop_summary,
             damage_export: damage_export_summary,
