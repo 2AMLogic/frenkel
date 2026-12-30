@@ -84,7 +84,6 @@ mod tests {
     fn weibull_lab_slope_rises_with_thickness_and_t_bd_falls_with_voltage() {
         let thin = lab::run_weibull_lab(&lab::WeibullLabRequest {
             seed: 42,
-            seed_hex: None,
             dielectric: "sio2".to_owned(),
             t_ox_nm: 1.5,
             lateral_cells: 6,
@@ -100,7 +99,6 @@ mod tests {
 
         let thick = lab::run_weibull_lab(&lab::WeibullLabRequest {
             seed: 42,
-            seed_hex: None,
             dielectric: "sio2".to_owned(),
             t_ox_nm: 4.5,
             lateral_cells: 6,
@@ -123,7 +121,6 @@ mod tests {
 
         let higher_v = lab::run_weibull_lab(&lab::WeibullLabRequest {
             seed: 42,
-            seed_hex: None,
             dielectric: "sio2".to_owned(),
             t_ox_nm: 3.0,
             lateral_cells: 6,
@@ -139,7 +136,6 @@ mod tests {
 
         let lower_v = lab::run_weibull_lab(&lab::WeibullLabRequest {
             seed: 42,
-            seed_hex: None,
             dielectric: "sio2".to_owned(),
             t_ox_nm: 3.0,
             lateral_cells: 6,

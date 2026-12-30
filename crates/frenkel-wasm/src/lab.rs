@@ -24,12 +24,9 @@ use crate::dielectrics::{
 /// Input parameters for [`run_weibull_lab`].
 #[derive(Debug, Clone, Deserialize)]
 pub struct WeibullLabRequest {
-    /// Deterministic seed (32-bit or 64-bit integer; optional hex string via `seed_hex`).
+    /// Deterministic seed (32-bit or 64-bit integer).
     #[serde(default = "default_seed")]
     pub seed: u64,
-    /// Optional hex seed string (`"0x2A07"`), overriding `seed` when non-empty.
-    #[serde(default)]
-    pub seed_hex: Option<String>,
     /// Dielectric material (`"sio2"`, `"sion"`, `"al2o3"`, `"hfo2_sio2"`).
     #[serde(default = "default_dielectric")]
     pub dielectric: String,
@@ -181,7 +178,7 @@ pub fn run_weibull_lab_json(request_json: &str) -> Result<String, &'static str> 
 
 /// Typed Rust entry point for the Weibull & TDDB lab (used by WASM and unit tests).
 pub fn run_weibull_lab(req: &WeibullLabRequest) -> Result<WeibullLabResponse, &'static str> {
-    let seed = parse_seed(req.seed, req.seed_hex.as_deref());
+    let seed = req.seed;
     let dielectric = DielectricId::parse(&req.dielectric);
     let desc = dielectric.descriptor();
 
@@ -315,22 +312,6 @@ fn sanitize_bound(v: f64) -> f64 {
     } else {
         0.0
     }
-}
-
-fn parse_seed(seed: u64, seed_hex: Option<&str>) -> u64 {
-    if let Some(s) = seed_hex {
-        let t = s.trim();
-        if !t.is_empty() {
-            let clean = t
-                .strip_prefix("0x")
-                .or_else(|| t.strip_prefix("0X"))
-                .unwrap_or(t);
-            if let Ok(v) = u64::from_str_radix(clean, 16).or_else(|_| t.parse::<u64>()) {
-                return v;
-            }
-        }
-    }
-    seed
 }
 
 fn build_lattice(lateral: u32, nz: u32) -> Result<Lattice, &'static str> {

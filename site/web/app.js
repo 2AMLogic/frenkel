@@ -1372,7 +1372,6 @@ function triggerLabSweep() {
 
   const request = {
     seed: state.seedNum,
-    seed_hex: state.seedHex,
     dielectric: state.lab.dielectric,
     t_ox_nm: state.lab.t_ox_nm,
     lateral_cells: state.lab.mode === "dbm" ? 6 : 8,
