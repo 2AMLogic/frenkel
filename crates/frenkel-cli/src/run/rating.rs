@@ -1,7 +1,7 @@
 //! `[rating]`: run `frenkel::rating` (and, when declared,
 //! `frenkel::rating_uncertainty`) once and keep the library's law order.
 
-use frenkel::comparison::{self, Law};
+use frenkel::comparison;
 use frenkel::parameter::{Parameter, Source};
 use frenkel::rating::{rate, Limit, NoLimit, Rating, RatingError, Reference, Request};
 use frenkel::rating_uncertainty::{
@@ -11,7 +11,7 @@ use frenkel::stats::uncertainty::{Alternative, Scale};
 use frenkel::stress::schedule::{Schedule, ScheduledStress};
 
 use super::{flatten_segments, reported_user};
-use crate::input::{Number, RatingSection, ValueUncertainty};
+use crate::input::{comparison_law_name as law_id, Number, RatingSection, ValueUncertainty};
 use crate::output::rating as out;
 use crate::output::{Bounds, Origin, ReportedParameter};
 use crate::CliError;
@@ -19,15 +19,6 @@ use crate::CliError;
 /// Stands in for a caller's source in the library's `Alternative`, whose
 /// citation is `&'static str`; the report takes the text from the input.
 const CALLER_SOURCE: &str = "caller";
-
-fn law_id(law: Law) -> &'static str {
-    match law {
-        Law::ThermochemicalE => "thermochemical_e",
-        Law::OneOverE => "one_over_e",
-        Law::PowerLaw => "power_law",
-        Law::HydrogenRelease => "hydrogen_release",
-    }
-}
 
 // A finite input can still overflow a derived value. Refuse it here, before
 // serde_json can turn it into null.
