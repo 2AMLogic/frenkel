@@ -113,6 +113,46 @@ fn each_sample_matches_the_library() {
 }
 
 #[test]
+fn a_mid_run_stress_failure_is_reported_separately_from_ordinary_censoring() {
+    let text = edit("current = 1.0e-9", "current = 1.0e-21")
+        .replace("barrier_offset = 3.0", "barrier_offset = 1.0");
+    let (csv, json) = assert_identical_across_threads(&[1, 8], || {
+        let report = run_text(&text).unwrap();
+        (report.samples_csv(), report.summary_json())
+    });
+
+    // Ordinary censoring under this open-ended stress records an infinite t_BD.
+    // A failed solve stops the sample early and leaves t_BD empty.
+    assert_eq!(column(&csv, "censored"), ["true"; 16]);
+    assert_eq!(column(&csv, "Q_BD"), [""; 16]);
+    assert_eq!(column(&csv, "V_BD"), [""; 16]);
+    let defects = column(&csv, "defects");
+    let times = column(&csv, "t_BD");
+    let mut failed = 0;
+    for (sample, reason) in column(&csv, "stress_failure").iter().enumerate() {
+        match reason.as_str() {
+            "no_operating_point" => {
+                assert_eq!(defects[sample], "1", "sample {sample}");
+                assert_eq!(times[sample], "", "sample {sample}");
+                failed += 1;
+            }
+            "" => assert_eq!(times[sample], "inf", "sample {sample}"),
+            _ => panic!("unexpected stress_failure {reason:?} in sample {sample}"),
+        }
+    }
+    assert_eq!(failed, 6);
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["integrator"]["stress_failures"], failed);
+    assert_eq!(json["integrator"]["broken_down"], 0);
+
+    let e = err(&format!("{text}\n[mixture]\n"));
+    assert!(
+        e.contains("[mixture]") && e.contains("stress_failure"),
+        "{e}"
+    );
+}
+
+#[test]
 fn a_defect_independent_current_at_the_ceiling_stays_reachable() {
     // Poole–Frenkel ignores defects. The target is exactly the current of
     // the 16 identical columns at 3.9 V, including after reclassification.
