@@ -125,17 +125,31 @@ fn a_defect_independent_current_at_the_ceiling_stays_reachable() {
     let at_ceiling = format!("{pf}\n[integrator]{integrator}")
         .replace("v_max = 4.0", "v_max = 3.9")
         .replace("current = 1.0e-9", &format!("current = {target}"));
+    let csv = assert_reachable_at_ceiling(&at_ceiling, target);
+    for v in column(&csv, "V_BD") {
+        assert_eq!(v.parse::<f64>().unwrap(), 3.9);
+    }
+}
+
+#[test]
+fn a_more_conductive_column_keeps_the_ceiling_reachable() {
+    // At 0.73 V a middle-layer trap raises one column's current by only
+    // a few ulps. The other 35 columns still carry the fresh density.
+    let target = 7.806481479051258e-23_f64;
+    let at_ceiling = edit("area = 1.6e-17", "area = 3.6e-17")
+        .replace("v_max = 4.0", "v_max = 0.73")
+        .replace("current = 1.0e-9", &format!("current = {target}"));
+    assert_reachable_at_ceiling(&at_ceiling, target);
+}
+
+fn assert_reachable_at_ceiling(at_ceiling: &str, target: f64) -> String {
     let (csv, json) = assert_identical_across_threads(&[1, 8], || {
-        let report = run_text(&at_ceiling).unwrap();
+        let report = run_text(at_ceiling).unwrap();
         (report.samples_csv(), report.summary_json())
     });
     let json: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(json["integrator"]["broken_down"], 16, "{csv}");
     assert_eq!(json["integrator"]["stress_failures"], 0);
-    for v in column(&csv, "V_BD") {
-        assert_eq!(v.parse::<f64>().unwrap(), 3.9);
-    }
-
     let above = at_ceiling.replace(&target.to_string(), &target.next_up().to_string());
     let e = err(&above);
     assert!(
@@ -143,6 +157,7 @@ fn a_defect_independent_current_at_the_ceiling_stays_reachable() {
         "{e}"
     );
     assert!(e.contains("not reached"), "{e}");
+    csv
 }
 
 #[test]
