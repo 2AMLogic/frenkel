@@ -11,93 +11,54 @@ filed as issues titled with the milestone tag (`M1: …`). This page is the
 tracker: when a milestone's done-when holds, mark it done here in the PR
 that completes it.
 
-## Status as of 2026-12-05
+## Status as of 2026-12-30
 
 frenkel is a clean-room Rust engine for simulating dielectric breakdown.
-Status as of 2026-12-05, `main` @ `797711a`. This section is the short
-reading; the milestone sections below keep the full record and are not
-rewritten here.
+Status as of 2026-12-30, at [`ac65e9c2` on main](https://github.com/2AMLogic/frenkel/commit/ac65e9c26add3c8def4dd4b7e215f926a616f953).
 
 ### Where it stands
 
-- **M0 and M8 are done; M1–M7 and M9–M11 are partly done**, each with a named
-  open clause (table below). Three crates: `frenkel` (library), `frenkel-cli`
-  (`run`, `sweep`, `validate`) and `frenkel-py` (`frenkel.run`,
-  `frenkel.sweep`, `frenkel.validate`; #281, #370, #552).
-- **Landed since the 2026-11-08 audit and not yet in the milestone text
-  below**: the hydrogen-release yield over the full energy range with a
-  per-layer branch report (#473, #475,
-  [`reports/m2-hydrogen-release-high-energy.md`](reports/m2-hydrogen-release-high-energy.md));
-  a non-ballistic energy-loss length (#476); hole conduction (#470), signed
-  potential steps at internal interfaces (#471) and a semiconductor electrode
-  with band-correct carrier supply (#472, #474, #510–#520); a graded film or
-  stack on one lattice (#468, PR #489); the polarity comparison against read
-  stack data ([`validation/polarity-stack-data.md`](validation/polarity-stack-data.md)),
-  whose corrected-bias column and finding 1 are regenerated at the corrected
-  sign (#539, PR #542); the built-in field stated as the uncharged solve at
-  −V_fb (#538, PR #540); and a CI check that refuses a new inline
-  `Source::Assumed` constructor call (#541, PR #545).
-  Of these, only #538 and #539 are missing from the Unreleased section of
-  `CHANGELOG.md`; both are documentation and sign corrections, and are
-  recorded in their own issues and pull requests. Everything else in the list
-  above is in Unreleased.
-- **Cross-engine proposals answered** in
-  [`design/shared-blocks.md`](design/shared-blocks.md) (#532), and the
-  `Parameter::assumed` consolidation finished (#536, PR #537).
-- **What limits progress is reading, not code.** Most open clauses wait on a
-  paper nobody could fetch (#289). Nothing waits on a run larger than a
-  shared worker: #196's run has since been made on the Spot batch fleet, and
-  its result closed the question against the criterion rather than for it,
-  and #317 is closed as not planned under the operator's ruling of
-  2026-11-29 (see the M10 row below). The code-only queue has emptied:
-  **Now** is empty as of this pull request, and what remains is in **Next**.
+- **M0 and M8 are done.** The table below names the open clauses for M1–M7
+  and M9–M11. The CLI and Python bindings both expose `run`, `sweep` and
+  `validate` (#281, #370, #552). A fourth workspace crate, `frenkel-wasm`,
+  runs the Rust library in the browser (PR #736).
+- **Breakdown paths and populations.** Runs can follow field-driven growth
+  to a conductor (#828), sample intrinsic and extrinsic failures in a film
+  or planar stack (#829), and simulate lateral or vertical gaps (#859),
+  including the √E and impact-damage laws (#863). Stacks can read a v1
+  structure file (#878). A damage export can supply absorbed dose by layer
+  (#865). For large integrator runs, `integrator.table = "quantiles"`
+  writes breakdown-time quantiles and their rank error bound to
+  `summary.json` without retaining the per-sample table (#697).
+- **Stress and readout.** The pulsed integrator exposes the frequency term
+  (#864). The separate recovery run reports lifetime relative to the duty
+  identity (#887). A shunt-loaded supply line can drive the integrator
+  (#883), the circuit can use the grown spot conductance to set the contact
+  mode count (#857, #889), and a capacitor can discharge through a growing
+  spot across pulses (#898).
+- **Lifetime inference.** Runs compare rate laws by AIC and BIC (#899), fit
+  two-mode Weibull mixtures (#882), and report voltage ratings (#877).
+  Lifetime projection accepts censored data at several stress voltages
+  (#830). It supports declared uncertainty at a single use voltage (#871)
+  and duty-cycled use profiles under additive damage (#858, #870), including
+  voltage limits for a target life (#872, #890). In the synthetic profile
+  study, 35 of 36 cells with at least 30 mean failures met the 95 ± 2 %
+  coverage criterion (#888). [Projection report](reports/m11-projection.md)
 
 ### Now
 
-Nothing. Both items this table carried have closed issues: #196 has reported
-(see **Next** below), and #552 is closed as completed, its pull request #561
-having merged on 2026-11-14. The next code-only item gets a row here when its
-issue is filed.
-
-Keeping the table current: the PR that closes a Now item drops its row in
-that same PR. If an item's closing PR has already merged without dropping its
-row, the next PR that edits this page drops any row whose issue is closed; no
-separate issue is filed for it. An empty table is a legitimate state and means
-what it says — it is not a sign the page is stale. The issue tracker is the
-authoritative list of open work, so where it and this table disagree, the
-tracker wins.
+No milestone implementation issue is ready to build. The calibration and
+leakage comparisons (#343, #360) await measured data tracked in #289.
+The issue tracker governs this list. Remove completed entries when their
+PR merges or at the next roadmap edit.
 
 ### Next
 
-- **M7's negative result is recorded** (#196, 2026-11-14): the 1300-run
-  ensemble gives `D_inf = 1.740 ± 0.008`, which **excludes** 1.712 at the
-  criterion's bound and supports the full-window effective 1.752
-  (`reports/m7-dbm-statistics.md` section 3.3). The dimension criterion of
-  #188 does not hold, so M7 is **not** marked done. #64 is closed against
-  that written result: its statistics layer, determinism test and
-  three-conductor sweep are delivered, and its dimension clause is the one
-  that fails. What is left of M7 is to decide whether the unexplained
-  equal-size excess is worth another issue. Item 4 of #190 (one release run
-  of the ignored `dbm_stats` report tests) no longer waits on this run: the
-  `radial-resolve` block is the output of a real release-build ensemble.
-- **Wall-time cost of the adaptive direct-tunnelling window** (#524, measured
-  in PR #581): the adaptive window costs about 1.4x the pre-#522
-  single-window integral on both converged fixtures, with 2 extra slabs each
-  — negligible for the Monte Carlo / sweep callers
-  (example at commit [`3641bd3`](https://github.com/2AMLogic/frenkel/commit/3641bd3307d7ac1935186fb8b532cfa98ad6612c)).
-- **Tagged release** (#318): PR #326 merged on 2026-11-18 and the issue is
-  closed as completed. The release workflow is in
-  (`.github/workflows/release.yml`, [`release.md`](release.md)) and builds
-  CLI binaries and Python wheels on a `v*` tag. Only the tag is left to cut,
-  and the operator cuts it.
-- **Bring the M2, M4 and M8 milestone text below up to the list above.** #539
-  has settled what the polarity comparison shows — the flat-band convention
-  explains the direction and not the magnitude (finding 1 of
-  [`validation/polarity-stack-data.md`](validation/polarity-stack-data.md)) —
-  so this is now an ordinary documentation pass with nothing left to wait on.
-- **Streaming quantiles in the CLI output** for runs too large to keep every
-  sample. The sketch is in (`stats::streaming_quantile`), so nothing is left to
-  wait on; what remains is carrying it through to the CLI output.
+- Decide whether to investigate the unexplained equal-size excess in the
+  M7 growth ensemble (#196).
+- The operator decides when to cut the first `v*` tag and publish the
+  resulting draft release. The workflow landed in PR #326 (#318).
+  [Release procedure](release.md)
 
 ### Later
 
@@ -164,9 +125,9 @@ tracker wins.
   the three that were read give one or the other.
   A person supplies the PDF;
   PDFs never enter the repo.
-- **Operator decisions.** Nothing waiting: #342 and #344 were closed as
-  completed on 2026-11-29 on the operator's resolution recorded on each, and
-  #534 by PR #594, which removed the unused lumped-spot transient.
+- **Operator decisions.** In addition to the release tag, the operator
+  decides whether to reword M9 clause (c) for thin oxides (#259). Earlier
+  decisions on #342, #344 and #534 are recorded on the closed issues.
 - **Compute larger than a shared worker:** nothing waiting. #317 is closed
   as not planned under the operator's ruling of 2026-11-29 (see the M10 row
   below).
@@ -182,9 +143,7 @@ tracker wins.
 
 ## Status at a glance
 
-Audited against main on 2026-11-08, after the first M6–M11 slices; the M6, M7 and M10 rows were corrected on 2026-11-14 (Python sweep binding landed, #196 run and reported, #317 ruled, clause (d) named), and the M10 row again on 2026-12-05 (clause (d) holds, #551; #317 closed by the operator's ruling), and the M1 row on 2026-12-15 (the Suñé 2001 comparison is run, #768), and the M3 row on 2026-12-24 (the `geode-fem` pin of #816 carries factorization reuse, so trapped-charge feedback no longer waits on the solver), and the M5 row on 2026-12-28 (the Linder 2001 comparison shows four overpredictions, #851; the coupled spot law of #857, same day, raises those medians). "Partly" means the code is in place
-and a named clause of the done-when is still open; the status line under
-each milestone says which.
+"Partly" means at least one of the milestone's completion criteria is open.
 
 | Milestone | Status | What is open |
 |-----------|--------|--------------|
@@ -192,11 +151,11 @@ each milestone says which.
 | M1 Percolation core | partly | At the largest sweep area, the two-layer slope intervals contain Suñé 2001 Eq. (9) under every rule, and Face passes all three Eq. (5) Weibit checks (#768, [`validation/percolation.md`](validation/percolation.md) § 11). Thicker lattices show Weibit departures. The magnitude at device area is open. A starting defect population is supported by the time-change and next-reaction paths (#398). |
 | M2 Kinetics and TDDB | partly | 1/E law has a sourced field coefficient for `Q_BD` only (Chen 1986, [read]) and no `t_BD` `G`: Chen, Holland and Hu 1985 ([read], #702) gives one slope, for a 7.9 nm oxide, with no prefactor, Fowler–Nordheim `B` or temperature term; `λ_ref` is assumed for every law (calibration is M11); the √E and impact-damage laws are in, reproduce their papers (#372, [read]) and are in the [comparison report](reports/m2-model-comparison.md#4-inter-conductor-comparison-laws-sources-and-anchor) (#769), where the impact-damage row rests on the figure-fit constants of a simulation illustration and the 0.5 MV/cm use point is an extrapolation for both |
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (out of scope, #285; its solver side, factorization reuse, is in the `geode-fem` pin since #816) |
-| M4 Conduction | partly | Characteristics are checked against re-derived forms, not read papers |
+| M4 Conduction | partly | Read data confirm the high-field Fowler–Nordheim form (#683). Absolute low-bias leakage in thin films still needs measured curves (#360). The flat-band correction reproduces the direction of the stack polarity effect and underestimates its magnitude (#539). |
 | M5 Electro-thermal damage | partly | Trends hold in direction; the magnitude is compared for one device and one stress condition (Linder 2001, `1.7 nm` NFET at `3.4 V`, readout `1.2 V`) and misses at four limits. The ohmic median exceeds P90 by `26x` to `408x` with no spread; the opt-in coupled spot law (#857) raises it further. At `30 mA` the median satisfies the sole constraint, `> 1 mA` ([`validation/m5-linder2001.md`](validation/m5-linder2001.md), #851, #857); Linder 2000 and Lombardo 2005 ([read], #702) give no resistance against the current limit; no source for other thicknesses, polarities or pulse widths |
-| M6 Interfaces and release | partly | CLI v1 in (#211, #216), with the M8/M9 sections (#241); sweep driver with manifests, resume and replay (#364); Python bindings in (#281, sweep #370; `frenkel.validate` in #552; wheels not yet); the validation report carries the M8–M11 rows; the user guide is in ([`usage.md`](usage.md), #554); release workflow in (#318) |
+| M6 Interfaces and release | partly | The versioned CLI, sweep manifests with resume and replay, Python bindings and validation report are available (#211, #364, #281, #370, #552). The operator's first release tag will build CLI binaries and wheels (#318). [User guide](usage.md) |
 | M7 DBM growth | partly | Fractal dimension **discriminated and the criterion fails**: `D_inf = 1.740 ± 0.008` at 1300 runs excludes 1.712 and supports 1.752 (#196, report section 3.3); both lie within the `1.75 ± 0.02` that Niemeyer, Pietronero and Wiesmann 1984 simulate at `η = 1` ([read], #702); the equal-size excess is unexplained; continued stress of a broken spot across stress segments is one state with no reset at the boundary ([`design/m7-continued-stress.md`](design/m7-continued-stress.md), #345) |
-| M8 Stacks and materials | **done** | Clauses (a) (#212), (b) (#283) and (c) (#240, qualitative) hold |
+| M8 Stacks and materials | **done** | Clauses (a) (#212), (b) (#283) and (c) (#240, qualitative) hold. The CLI exposes the field solve in `[stack]` (#216) and weakest-link simulation in `[stack_mc]` (#241). Both accept a v1 structure file (#878). |
 | M9 Stress realism | partly | Clauses (a) and (b) hold (#213, #235); clause (c) open: Rosenbaum 1993 and Nafría 1996 are [read] (#702), and their direction belongs to oxides of 8.5 nm and thicker above a knee frequency, while for oxides below 6 nm they cite the opposite (Hwang and Lee 1992, unread), so rewording clause (c) for thin oxides is an operator decision (#259); recovery alone shortens lifetime and bipolar is shorter under McPherson 2023 Eq. (11) as printed (#259); stress schedules gain repeats, per-segment temperature and failure by segment (#341, `docs/design/m9-schedule.md`) |
 | M10 Scale and performance | partly | Baseline measured (#214); operator ruling 2026-11-08 keeps clause (a) at 1.00 ± 0.05 and the proposed restatement is not accepted; sparse neighbour prefetch landed in the library for lattices of 4e6 cells or more (#334, `branches` dependency): whole-sample slope 1e5 to 4.7e7 cells 1.123 and 1.145 against 1.180 and 1.196 before, no size slower, clause (a) still open; state-dependent per-cell hazards O(K) per event by default; composition–rejection over static temperature bins decided (`docs/design/m10-events.md`, #238) and built as an opt-in (#243): within 20 % of its 1e3 cost to 1e6 cells, 1.8–2.0× at 1e7; memory 2–3× estimate (#239); clause (d) holds (#551): `stats::streaming_quantile` is built and checked against an exact sort; clause (a) has no tuning step left: after the measurement studies of #317 (PR #340, PR #573; [`reports/m10-baseline.md`](reports/m10-baseline.md)) the operator ruled on 2026-11-29 that the 1.00 ± 0.05 band stays and the remaining 0.048 is accepted as this algorithm's memory-latency floor on this hardware, and #317 is closed as not planned |
 | M11 Calibration and inference | partly | Clause (a) holds on cells with ≥ 30 failures (#215); small-sample shortfall (#237); clause (b) met on synthetic data (#236); calibration (c) open, first slice on synthetic data (#261) and a restricted fit on the digitized Fig. 4 of Wu et al. 2002, held-out within 0.14 decades ([`validation/sio2-calibration.md`](validation/sio2-calibration.md), #343); parameter uncertainty of the low-tail result in, reported apart from the sampling interval (#404, [`reports/m11-parameter-uncertainty.md`](reports/m11-parameter-uncertainty.md)) |
@@ -239,6 +198,9 @@ helper is wired in, and the provenance and architecture docs exist.
 clean-room (`.github/workflows/ci.yml`); the determinism helper is
 `crates/frenkel/src/testing.rs`; `docs/data-provenance.md` (guarded by
 `crates/frenkel/tests/provenance_table.rs`) and `docs/architecture.md` exist.
+CI enforces the `Parameter::assumed` constructor (#536, #541). Decisions
+on blocks shared with sibling engines are recorded in the
+[shared-block design](design/shared-blocks.md) (#532).
 
 ## M1 — Percolation core
 
@@ -308,6 +270,11 @@ extrapolation.
 laws reproduce their papers' behaviour, and the comparison is in
 [`reports/m2-model-comparison.md`](reports/m2-model-comparison.md) with
 use-condition ratios in [`reports/m2-rating.md`](reports/m2-rating.md).
+The hydrogen-release law reports which yield branch each layer uses. Its
+3.5–6.5 eV branch comes from one figure in Suñé and Wu 2004 (#473, #475).
+The stack can also model carrier energy loss using an assumed length per
+layer (#476). [High-energy yield report](reports/m2-hydrogen-release-high-energy.md)
+
 The voltage rating and its declared parameter uncertainty run from
 `frenkel-cli` and the Python bindings as `[rating]` (#877), at the anchor's
 2.67 nm and 413.15 K only.
@@ -396,11 +363,25 @@ breakdown.
 **Status: partly.** The stressed-sample clause holds
 (`crates/frenkel/tests/conduction_stack.rs`,
 `crates/frenkel/tests/conduction_silc.rs`), and soft, progressive and hard
-regimes are classified (`crates/frenkel/src/growth.rs`). Open: Fowler–Nordheim,
-direct tunnelling, Poole–Frenkel and the quantum point contact are mostly
-[re-derived] or [unchecked], so "published characteristic" is today the
-formula's own shape, not a curve from a read paper. Open questions 2, 3
-and 5 of [`design/m4-conduction.md`](design/m4-conduction.md) §9 remain.
+regimes are classified (`crates/frenkel/src/growth.rs`). Lenzlinger and Snow
+1969 confirm the high-field Fowler–Nordheim form in thick SiO₂ (#683).
+Absolute low-bias leakage in thin SiO₂ and high-k films, and stress-induced
+leakage at a stated stress, still need measured curves (#360). Distinguishing
+Poole–Frenkel from trap-assisted current and choosing the contact-to-ohmic
+cut-off also need evidence (#360).
+[Leakage validation](validation/conduction-leakage.md)
+
+Stack I–V includes holes, signed potential steps at interfaces and a
+semiconductor electrode with electron and hole supply (#470–#472, #474,
+#510–#520). The built-in field is the uncharged solve at −V_fb (#538).
+In the repeat of the Casperson comparison, correcting the flat-band shift
+restores the observed direction of the slope ratio. The calculated ratios
+are 1.09–1.66 against measured values of 5.2 and 5.4 (#539, #544).
+[Polarity comparison](validation/polarity-stack-data.md#repeat-under-the-two-open-explanations-460)
+
+The adaptive direct-tunnelling window cost about 1.4 times the single-window
+integral on both converged fixtures (#524, PR #581). The timing example was
+retired after the measurement (#853).
 
 External network of the stress (#346): `frenkel::network` solves a driven
 line with leaking and broken-down shunts and returns the voltage delivered to
@@ -467,7 +448,7 @@ frenkel as a tool others can run.
 - A CLI driven by a TOML input file, with JSON/CSV output.
   First slice (#211): `frenkel-cli run` with the versioned input schema,
   the JSON/CSV writers and the M1 sections (`docs/design/m6-cli.md`). The
-  M2 and M3 sections follow in #216.
+  M2 and M3 sections landed in #216.
 - A sweep driver in the CLI (#364: `frenkel-cli sweep`): a grid of runs with
   a manifest of inputs, seeds, hashes and timings, resume, replay and a
   collected table; the Python half is #370.
@@ -491,13 +472,31 @@ input schema. The schema carries a version number from its first release,
 and a milestone may add fields but not change the meaning of an existing
 one without bumping it.
 
-**Status: partly.** `frenkel-cli run input.toml` takes a versioned
-(`schema_version = 1`) TOML input with percolation and Weibull sections
-(#211) and rate-law, stress, integrator and 1-D stack sections (#216),
-and writes JSON and CSV, bit-identical to the library on 1, 2 and 8
-threads ([`design/m6-cli.md`](design/m6-cli.md)), with the M8 stack Monte
-Carlo and M9 pulsed stress sections (#241, closed). Python bindings are in
-(#281; wheels and publishing not yet): `frenkel.run`, `frenkel.sweep` (#370)
+**Status: partly.** `frenkel-cli run input.toml` writes JSON and CSV.
+The top-level TOML sections in `schema_version = 1` are grouped below by
+what they control. [CLI schema and supported combinations](design/m6-cli.md)
+
+- **Breakdown simulation.** `[lattice]`, `[percolation]` (#211),
+  `[rate_law]`, `[stress]` and `[integrator]` (#216, #241) define the film
+  and stress. `[initial_defects]` seeds defects (#398), `[radiation]`
+  converts dose to defects (#399, #865), and `[population]` samples device
+  variation (#829).
+- **Geometry.** `[stack]` solves the layer fields (#216), `[stack_mc]` runs
+  layered breakdown (#241), `[gap]` models lateral or vertical spacing
+  (#859, #863), and `[growth]` follows field-driven paths (#828).
+- **Electrical stress.** `[network]` solves the shunt-loaded supply line
+  (#883), `[circuit]` drives a breakdown spot (#889), `[capacitive]`
+  discharges a capacitor through a growing spot (#898), and `[recovery]`
+  runs the two-state model under pulsed or bipolar stress (#887).
+- **Lifetime statistics.** `[weibull]` fits a distribution (#211) and
+  `[mixture]` fits two modes (#882). `[low_tail]` estimates rare failure
+  probabilities (#352, #353), with `[uncertainty]` for the analytic method
+  (#406). `[projection]` estimates use-condition life (#830),
+  `[model_selection]` compares acceleration laws (#899), and `[rating]`
+  finds the maximum peak bias for a target failure fraction over a given
+  stress schedule (#877).
+
+The Python bindings expose `frenkel.run` (#281), `frenkel.sweep` (#370)
 and `frenkel.validate` (#552), which returns the report below as
 `{"text", "failed"}` byte-identical to the command line's for the same build,
 so the milestone's report is reachable without the binary. The user
@@ -679,9 +678,11 @@ silently assumed away.
 **Status (issue #212): first slice done.** The weakest-link Monte Carlo for
 layered stacks (`stack`, composing `fields`, `integrator` and `rng`) is in, and
 the product-of-survivals check of clause (a) passes for independent cells.
-Design decisions are in [`docs/design/m8-stacks.md`](design/m8-stacks.md).
-Material parameter sets (clause b) were open at that point; see issue #283
-below. CLI exposure remains open.
+The CLI accepts inline layers or a shared `format_version = 1` structure
+file for both the 1-D field solve (`[stack]`, #216) and the Monte Carlo
+(`[stack_mc]`, #241, #878). A graded film or compatible stack can also use
+one lattice, so a breakdown path must span the whole film (#468, PR #489).
+[Stack design](design/m8-stacks.md#11-one-lattice-for-the-whole-film-468)
 
 **Status (issue #363): population variation built.** `population` draws per-sample thickness, area, edge enhancement and roughness and an extrinsic sub-population, and reports failure fraction against time by mode (`docs/design/m1-m8-population.md`); stacks are #390 (below), mixture fits and per-mode area scaling (#367).
 
@@ -703,8 +704,9 @@ for HfO2 or Al2O3, so none is stored. McPherson et al. 2003 (`doi:10.1063/1.1565
 phonon-coupled traps to currents of about 100 nm CVD SiN_x films with a
 thermal ionisation energy `W_T` of 1.5 to 1.7 eV and an optical one, `W_opt`,
 of 3 to 3.5 eV at `m* = 0.5 m0` (Fig. 4 caption, p. 093705-5); it prints no
-phonon energy, so nothing is added to the SiN set. Values are not yet wired into any
-model.
+phonon energy, so nothing is added to the SiN set. The structure reader can
+resolve a layer's permittivity from a material and phase and records its
+source (#878).
 
 **Status (issue #373): gap geometries built.** `gap` adds lateral and vertical
 gaps (spacing, length or overlap area) as `n` independent tiles of the existing
@@ -786,8 +788,10 @@ all bit-identical on 1, 2 and 8 threads.
 **Status (issue #213): partly built.** `stress::PulsedStress` (period,
 duty cycle, on and off voltages, exact edges) and the duty-cycle clause (a)
 are in place, bit-identical on 1, 2 and 8 threads. The `1 / duty` factor is
-derived and agrees with McPherson 2023 Eq. 20 ([read]). The frequency
-term, recovery and bipolar stress are not built.
+derived and agrees with McPherson 2023 Eq. 20 ([read]). Pulsed stress can
+enable the frequency term through `[stress.frequency_term]` (#864). The
+separate `[recovery]` run reports lifetime quantiles and their ratio to the
+duty identity (#887).
 
 **Status, clause (b) (issue #235): built.** `stress::FrequencyTerm` scales
 the on-state field of `PulsedStress` by `L(f)/L(f0)` (Eqs. (16), (18)–(19)),
@@ -1021,10 +1025,11 @@ against 0.14; [`reports/m11-projection.md`](reports/m11-projection.md),
 section 5). The limits are stated there (section 6): the absolute time error
 from a partial cycle is at most `P Σ_i f_i (η_eff / η(V_i) − 1)₊`,
 reported per law when the profile carries its period; recovery between pulses
-makes the damage history-dependent and is neither modelled nor detected; the
-frequency term of #235 is not built. The coverage of the interval under a
+makes the damage history-dependent and is neither modelled nor detected.
+The profile projection also omits the pulsed integrator's frequency term
+(#235, #864). The coverage of the interval under a
 profile was measured on synthetic data (#888, section 8 of the report): 35 of
-36 cells with at least 30 failures lie in 95 ± 2 %; one, under the E model at
+36 cells with at least 30 mean failures lie in 95 ± 2 %; one, under the E model at
 stress range 1.2 with 30 observations per level, covers 0.929 and fails.
 
 **Status (issue #872): maximum voltage scale of a profile in.**
@@ -1054,8 +1059,13 @@ data: under a time-constant stress `λ_ref` is a pure time scale, so the
 posterior needs the law of `S = t_BD(λ_ref = 1)` once and no Monte Carlo in
 the sampler, and a grid in `ln λ_ref` gives a 95 % credible interval that
 contains the maximum-likelihood value, bit-identical on 1, 2 and 8 threads.
-The real-data fit waits for a dataset: no row of `docs/data-provenance.md`
-lists measured breakdown times. The statistics-only check on Nelson's
+The restricted fit to Wu et al. 2002 reproduces the measured `T_63` within
+0.14 decades at three held-out voltages for one area. A calibrated preset
+still needs an independent thin-film dataset and a supported area dependence
+(#343).
+[SiO₂ calibration](validation/sio2-calibration.md)
+
+The statistics-only check on Nelson's
 insulating-fluid table (#265) stopped unbuilt on 2026-11-08 and is still
 unbuilt. Nelson 1972 was read on 2026-12-06 (#702): the table is Table I,
 p. 3, 76 times to breakdown in minutes at 26 to 38 kV, all complete, so the
