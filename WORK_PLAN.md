@@ -8,7 +8,7 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-30T17:42:06Z (snapshot; compare against live labels)_
+_Generated: 2026-12-31T09:59:37Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -44,15 +44,13 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-- **#853**: Remove the concluded M4 direct-tunnelling window-cost example (#524)
-- **#855**: Simplify WASM dielectric helper return values
+- **#921**: Expose constant-current stress in the command-line input ([stress].mode = "constant_current")
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
-- **#915**: Simplify WASM dielectric helper return values (#855)
-- **#916**: chore: retire the M4 tunnelling window timing example
+- **#922**: feat(cli): constant-current stress (stress.mode = "constant_current")
 
 ## Approved (Awaiting Merge)
 
@@ -72,6 +70,8 @@ Issues carrying `loom:curated`.
 - **#908**: Share CLI section conflict checks for capacitive and recovery runs *(hermit)*
 - **#910**: Keep one breakdown-density vector in percolation reports *(hermit)*
 - **#911**: Reuse one barrier spot across capacitive CLI pulses *(hermit)*
+- **#920**: Use one owl image cache for PNG scorecards *(hermit)*
+- **#923**: Initialize the oxide game thickness once per reset *(hermit)*
 
 ## Epics
 
@@ -85,11 +85,11 @@ _None._
 | Very important | 0 |
 | Important | 2 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 2 |
+| In Progress (`loom:building`) | 1 |
 | Held, no other bucket | 2 |
-| PRs awaiting review | 2 |
+| PRs awaiting review | 1 |
 | Approved PRs awaiting merge | 0 |
 | Curated | 2 |
-| Architect / Hermit proposals | 3 |
+| Architect / Hermit proposals | 5 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
