@@ -175,6 +175,16 @@ held-segment restriction on an exponent uncertainty, and the difference
 between the parameter interval and the sourced alternatives are in
 [`design/m6-cli.md`](design/m6-cli.md), "`[rating]`".
 
+### Constant current
+
+`stress.mode = "constant_current"` holds `stress.current` (A) fixed and solves
+for the voltage, up to `stress.v_max`, through the film and mechanisms of
+`[stress.conduction]`
+([`examples/constant_current.toml`](../examples/constant_current.toml)).
+This is the usual way `Q_BD` is measured, and it is a different experiment
+from constant voltage. The contract is in
+[`design/m6-cli.md`](design/m6-cli.md), "`constant_current` (#921)".
+
 ### Pulse frequency
 
 A pulsed stress has no frequency dependence unless you ask for it. To turn on
@@ -333,6 +343,7 @@ The `summary.json` sections column names the top-level blocks in each report.
 | [`examples/network.toml`](../examples/network.toml) | M4/M6 | Time to breakdown of a sample on a supply line shared with other conducting elements: the integrator runs at the voltage the line delivers. `network` gives the node voltages and currents. | `network`, `integrator` |
 | [`examples/growth.toml`](../examples/growth.toml) | M7 | Paths grow from a needle towards two electrodes. Compare `growth.touched.left.probability` and `growth.touched.right.probability` and trace the first three paths in `grown.csv`. | `growth` |
 | [`examples/rating.toml`](../examples/rating.toml) | M2/M11 | The maximum held bias for a ten-year budget under each of four laws, with the interval from a declared reference-fraction and exponent uncertainty. A synthetic reference, reported as `assumed`. | `rating` |
+| [`examples/constant_current.toml`](../examples/constant_current.toml) | M2 | Time and charge to breakdown under constant-current stress: the current is held fixed and the voltage solved for at every defect event. `samples.csv` gives the voltage at breakdown, `V_BD`. `time_calibrated = false`. | `integrator` |
 | [`examples/pulsed.toml`](../examples/pulsed.toml) | M8 | Time to breakdown under a unipolar pulsed stress: `v_on` for `duty × period` of each period, `v_off` for the rest, until `horizon`. `time_calibrated = false`. | `integrator` |
 | [`examples/population.toml`](../examples/population.toml) | M6/M8 | Failure fractions at four times for intrinsic and extrinsic samples under constant voltage. The CSV gives each sample's thickness ratio, realised area ratio, edge field factor and extrinsic flag. | `integrator`, `population` |
 | [`examples/stack_mc.toml`](../examples/stack_mc.toml) | M8 | Breakdown of a two-layer stack at constant voltage: each layer runs its own Monte Carlo under its own field, and the stack breaks down when its first layer does. `samples.csv` says which layer that was. | `stack_mc` |

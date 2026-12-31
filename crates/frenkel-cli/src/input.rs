@@ -727,16 +727,20 @@ pub enum StressMode {
     /// `frenkel::stress::closed_loop`: pulse, read the low-bias current,
     /// then stop, repeat or step the voltage (#414).
     ClosedLoop,
+    /// `frenkel::stress::ConstantCurrent`: the current held fixed and the
+    /// stack voltage solved for (#921).
+    ConstantCurrent,
 }
 
 impl StressMode {
     /// Every mode, in the order the error message lists them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::ConstantVoltage,
         Self::VoltageRamp,
         Self::Schedule,
         Self::Pulsed,
         Self::ClosedLoop,
+        Self::ConstantCurrent,
     ];
 
     /// The name used in the input and the summary.
@@ -748,6 +752,7 @@ impl StressMode {
             Self::Schedule => "schedule",
             Self::Pulsed => "pulsed",
             Self::ClosedLoop => "closed_loop",
+            Self::ConstantCurrent => "constant_current",
         }
     }
 
@@ -779,6 +784,7 @@ impl StressMode {
                 ("termination", false),
                 ("delay", false),
             ],
+            Self::ConstantCurrent => &[("current", true), ("v_max", true), ("conduction", true)],
         }
     }
 }
@@ -881,12 +887,29 @@ impl FrequencyTermSection {
     }
 }
 
+/// `[stress.conduction]`: the single uniform film that carries the current of
+/// a `constant_current` stress. Its thickness, `a0` and area are those of
+/// `[lattice]`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FilmConductionInput {
+    /// Relative permittivity (dimensionless).
+    pub eps_r: Number,
+    /// Barrier offset (eV).
+    pub barrier_offset: Number,
+    /// Tunnelling mass (ratio to the free-electron mass).
+    pub mass_ratio: Number,
+    /// Conduction mechanisms, at least one, with the keys of
+    /// `[stack_mc.conduction].mechanisms`.
+    pub mechanisms: Vec<MechanismInput>,
+}
+
 /// `[stress]`: the stress profile (M2). Which keys apply depends on `mode`
 /// ([`StressMode::keys`]); a key that does not apply is refused.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StressSection {
-    /// `constant_voltage`, `voltage_ramp`, `schedule` or `pulsed`.
+    /// One of the names of [`StressMode::ALL`].
     pub mode: Option<String>,
     /// Temperature (K), every mode.
     pub temperature: Option<Number>,
@@ -925,8 +948,14 @@ pub struct StressSection {
     /// (V), `closed_loop`. Default 0: constant pulses.
     pub v_step: Option<Number>,
     /// Ceiling on a pulse voltage (V, > 0), `closed_loop`. A step past it is
-    /// an error, not a clamp.
+    /// an error, not a clamp. With `constant_current`, the bound on the stack
+    /// voltage searched for.
     pub v_max: Option<Number>,
+    /// Terminal current held fixed (A, >= 0), `constant_current`.
+    pub current: Option<Number>,
+    /// `[stress.conduction]`: the film and its conduction mechanisms,
+    /// `constant_current`.
+    pub conduction: Option<FilmConductionInput>,
     /// Read bias across the stack (V, > 0), `closed_loop`.
     pub v_read: Option<Number>,
     /// Detection threshold on the read current (A, > 0), `closed_loop`.

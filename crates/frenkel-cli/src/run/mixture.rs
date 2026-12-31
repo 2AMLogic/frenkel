@@ -26,12 +26,26 @@ fn refused(e: &dyn std::fmt::Display) -> CliError {
 /// A sample that never breaks down under a stress with no end has
 /// `t_BD = inf`, which is not a censoring time: the run is refused, not
 /// fitted without it.
-fn integrator_data(columns: &Columns) -> Result<(&[f64], &[bool]), CliError> {
+fn integrator_data(columns: &Columns) -> Result<(Cow<'_, [f64]>, &[bool]), CliError> {
     let find = |name: &str| columns.iter().find(|(h, _)| h == name).map(|(_, c)| c);
-    let (Some(Column::Float(t_bd)), Some(Column::Flag(censored))) =
-        (find("t_BD"), find("censored"))
-    else {
-        return Err(refused(&"the run wrote no t_BD and censored columns"));
+    let missing = || refused(&"the run wrote no t_BD and censored columns");
+    let t_bd: Cow<'_, [f64]> = match find("t_BD") {
+        Some(Column::Float(t)) => Cow::Borrowed(t),
+        // A constant current: a stress failure leaves the cell empty.
+        Some(Column::OptionalFloat(t)) => {
+            let failed = t.iter().filter(|t| t.is_none()).count();
+            if failed > 0 {
+                return Err(refused(&format!(
+                    "{failed} sample(s) stopped with a stress_failure, so they have no t_BD \
+                     and no censoring time"
+                )));
+            }
+            Cow::Owned(t.iter().copied().flatten().collect())
+        }
+        _ => return Err(missing()),
+    };
+    let Some(Column::Flag(censored)) = find("censored") else {
+        return Err(missing());
     };
     let unbounded = t_bd.iter().filter(|t| t.is_infinite()).count();
     if unbounded > 0 {
@@ -67,7 +81,7 @@ pub(super) fn run(
         }
         None => {
             let (t_bd, censored) = integrator_data(columns)?;
-            (fit_bimodal(t_bd, censored), "integrator")
+            (fit_bimodal(&t_bd, censored), "integrator")
         }
     };
     let summary = match fit {

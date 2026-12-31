@@ -35,8 +35,8 @@ use frenkel::validation::SWEEP_A0;
 use super::{build_law, build_law_in, path_name, reported_user, PopulationOutput, SampleOutput};
 use crate::error::CliError;
 use crate::input::{
-    GradingKeys, Number, PopulationSection, RateLawSection, StackConductionInput, StackGeometry,
-    StackMcSection, StackSection, DEFAULT_IMAGE_FORCE_PIECES,
+    GradingKeys, MechanismInput, Number, PopulationSection, RateLawSection, StackConductionInput,
+    StackGeometry, StackMcSection, StackSection, DEFAULT_IMAGE_FORCE_PIECES,
 };
 use crate::output::{
     Column, InterfaceField, ReportedParameter, ShellBoundaryField, StackConductionSummary,
@@ -216,10 +216,129 @@ fn stack_population_error(e: StackPopulationError) -> CliError {
     }
 }
 
+/// The mechanisms of the `mechanisms` array of the conduction table `section`
+/// (`stack_mc.conduction` or `stress.conduction`), which names the parameters
+/// and the messages. `a0` is the cell edge of the lattice.
+pub(super) fn build_mechanisms(
+    section: &str,
+    entries: &[MechanismInput],
+    a0: Parameter,
+    reported: &mut Vec<ReportedParameter>,
+) -> Result<Vec<Box<dyn Conduction>>, CliError> {
+    let invalid = |what: &str, e: &dyn std::fmt::Display| {
+        CliError::Invalid(format!("[{section}] {what}: {e}"))
+    };
+    let mut mechanisms: Vec<Box<dyn Conduction>> = Vec::new();
+    for (j, mech) in entries.iter().enumerate() {
+        let base = format!("{section}.mechanisms[{j}]");
+        let mut get = |name: &str, unit: &'static str, n: Option<Number>| {
+            reported_user(
+                reported,
+                &format!("{base}.{name}"),
+                n.expect("checked by Input::parse"),
+                unit,
+            )
+        };
+        let built: Box<dyn Conduction> = match mech.kind.as_str() {
+            "direct_tunnelling" => {
+                let dt = DirectTunnelling::new(
+                    get("fermi_energy", "J", mech.fermi_energy)?,
+                    get("transverse_mass", "kg", mech.transverse_mass)?,
+                )
+                .map_err(|e| invalid(&base, &e))?;
+                // A `window_kt` in the input makes the window exact
+                // (`with_quadrature`, issue #521); without one the window
+                // adapts. Finite and positive: checked by `Input::parse`.
+                let dt = match mech.window_kt {
+                    Some(n) => dt
+                        .with_quadrature(DtQuadrature {
+                            window_kt: n.value,
+                            ..DtQuadrature::default()
+                        })
+                        .map_err(|e| invalid(&base, &e))?,
+                    None => dt,
+                };
+                Box::new(dt)
+            }
+            "poole_frenkel" => {
+                let lowering = match mech.lowering.as_deref() {
+                    Some("schottky") => Lowering::Schottky,
+                    _ => Lowering::CoulombCentre,
+                };
+                Box::new(
+                    PooleFrenkel::new(
+                        get("trap_depth", "J", mech.trap_depth)?,
+                        get("optical_permittivity", "1", mech.optical_permittivity)?,
+                        get("mobility_dos", "1/(V m s)", mech.mobility_dos)?,
+                        lowering,
+                    )
+                    .map_err(|e| invalid(&base, &e))?,
+                )
+            }
+            _ => Box::new(
+                TrapAssistedTunnelling::new(
+                    get("trap_depth", "J", mech.trap_depth)?,
+                    get("attempt_frequency", "1/s", mech.attempt_frequency)?,
+                    a0,
+                )
+                .map_err(|e| invalid(&base, &e))?,
+            ),
+        };
+        mechanisms.push(built);
+    }
+    Ok(mechanisms)
+}
+
+/// Each mechanism's window report with its provenance (issue #584): a
+/// mechanism with a report is `direct_tunnelling`, the only kind that takes
+/// `window_kt`, so its window was `given` when the key was present and
+/// `adaptive` otherwise.
+pub(super) fn paired_windows(
+    windows: Vec<Option<DtWindow>>,
+    entries: &[MechanismInput],
+) -> MechanismWindows {
+    windows
+        .into_iter()
+        .zip(entries)
+        .map(|(w, mech)| {
+            w.map(|w| {
+                let provenance = if mech.window_kt.is_some() {
+                    WindowProvenance::Given
+                } else {
+                    WindowProvenance::Adaptive
+                };
+                (w, provenance)
+            })
+        })
+        .collect()
+}
+
+/// The window reports as the summary's map, `mechanism_<j>`.
+pub(super) fn window_summaries(
+    windows: MechanismWindows,
+) -> std::collections::BTreeMap<String, StackMechanismWindow> {
+    windows
+        .into_iter()
+        .enumerate()
+        .filter_map(|(j, w)| {
+            w.map(|(w, provenance)| {
+                (
+                    format!("mechanism_{j}"),
+                    StackMechanismWindow {
+                        window_kt_used: w.window_kt_used,
+                        truncated: w.truncated,
+                        provenance,
+                    },
+                )
+            })
+        })
+        .collect()
+}
+
 /// Each mechanism's energy-window report paired with where its window came
 /// from (`None` for a mechanism without an energy window), in mechanism
 /// order (issues #521, #584).
-type MechanismWindows = Vec<Option<(DtWindow, WindowProvenance)>>;
+pub(super) type MechanismWindows = Vec<Option<(DtWindow, WindowProvenance)>>;
 
 /// The conduction solve of `[stack_mc.conduction]` at the signed `voltage`
 /// in the geometry of `[stack_mc]`: one call of `StackIv::injection_by_group`,
@@ -332,64 +451,7 @@ fn solve_stack_conduction(
         }
     }
 
-    let mut mechanisms: Vec<Box<dyn Conduction>> = Vec::new();
-    for (j, mech) in c.mechanisms.iter().enumerate() {
-        let base = format!("stack_mc.conduction.mechanisms[{j}]");
-        let mut get = |name: &str, unit: &'static str, n: Option<Number>| {
-            reported_user(
-                reported,
-                &format!("{base}.{name}"),
-                n.expect("checked by Input::parse"),
-                unit,
-            )
-        };
-        let built: Box<dyn Conduction> = match mech.kind.as_str() {
-            "direct_tunnelling" => {
-                let dt = DirectTunnelling::new(
-                    get("fermi_energy", "J", mech.fermi_energy)?,
-                    get("transverse_mass", "kg", mech.transverse_mass)?,
-                )
-                .map_err(|e| invalid(&base, &e))?;
-                // A `window_kt` in the input makes the window exact
-                // (`with_quadrature`, issue #521); without one the window
-                // adapts. Finite and positive: checked by `Input::parse`.
-                let dt = match mech.window_kt {
-                    Some(n) => dt
-                        .with_quadrature(DtQuadrature {
-                            window_kt: n.value,
-                            ..DtQuadrature::default()
-                        })
-                        .map_err(|e| invalid(&base, &e))?,
-                    None => dt,
-                };
-                Box::new(dt)
-            }
-            "poole_frenkel" => {
-                let lowering = match mech.lowering.as_deref() {
-                    Some("schottky") => Lowering::Schottky,
-                    _ => Lowering::CoulombCentre,
-                };
-                Box::new(
-                    PooleFrenkel::new(
-                        get("trap_depth", "J", mech.trap_depth)?,
-                        get("optical_permittivity", "1", mech.optical_permittivity)?,
-                        get("mobility_dos", "1/(V m s)", mech.mobility_dos)?,
-                        lowering,
-                    )
-                    .map_err(|e| invalid(&base, &e))?,
-                )
-            }
-            _ => Box::new(
-                TrapAssistedTunnelling::new(
-                    get("trap_depth", "J", mech.trap_depth)?,
-                    get("attempt_frequency", "1/s", mech.attempt_frequency)?,
-                    a0,
-                )
-                .map_err(|e| invalid(&base, &e))?,
-            ),
-        };
-        mechanisms.push(built);
-    }
+    let mechanisms = build_mechanisms("stack_mc.conduction", &c.mechanisms, a0, reported)?;
 
     // The terminal is the stack: no series resistance, no shunt.
     let circuit = SeriesCircuit::new(assumed(0.0, "ohm"), assumed(0.0, "S"))
@@ -434,28 +496,11 @@ fn solve_stack_conduction(
         .map_err(|e| CliError::Run(format!("[stack_mc.conduction]: {e}")))?;
     // The energy-window report of each mechanism behind that current
     // (issue #521): the summary carries it so a truncated current cannot be
-    // read as a result. Paired with where each window came from (issue
-    // #584): a mechanism with a report is `direct_tunnelling`, the only
-    // kind that takes `window_kt` (validation refuses it on the others), so
-    // its window was `given` when the key was present and `adaptive`
-    // otherwise.
+    // read as a result.
     let windows = iv
         .mechanism_windows(voltage, &groups)
         .map_err(|e| CliError::Run(format!("[stack_mc.conduction]: {e}")))?;
-    let windows = windows
-        .into_iter()
-        .zip(c.mechanisms.iter())
-        .map(|(w, mech)| {
-            w.map(|w| {
-                let provenance = if mech.window_kt.is_some() {
-                    WindowProvenance::Given
-                } else {
-                    WindowProvenance::Adaptive
-                };
-                (w, provenance)
-            })
-        })
-        .collect::<Vec<_>>();
+    let windows = paired_windows(windows, &c.mechanisms);
     Ok((injection, windows))
 }
 
@@ -665,22 +710,7 @@ pub(super) fn run_stack_mc(
                 )
             })
             .collect();
-        let mechanism_windows: std::collections::BTreeMap<String, StackMechanismWindow> = windows
-            .into_iter()
-            .enumerate()
-            .filter_map(|(j, w)| {
-                w.map(|(w, provenance)| {
-                    (
-                        format!("mechanism_{j}"),
-                        StackMechanismWindow {
-                            window_kt_used: w.window_kt_used,
-                            truncated: w.truncated,
-                            provenance,
-                        },
-                    )
-                })
-            })
-            .collect();
+        let mechanism_windows = window_summaries(windows);
         StackConductionSummary {
             current_density: solve.current_density,
             injected_flux: solve.flux,

@@ -1,0 +1,40 @@
+# M2: charge to breakdown under constant-current stress, the current held
+# fixed and the stack voltage solved for at every defect event. All film,
+# conduction and stress values are illustrative inputs, not measurements or
+# material data. The law's lambda_ref is the library's `assumed` default, so
+# absolute t_BD and Q_BD are uncalibrated (`time_calibrated = false` in
+# summary.json).
+schema_version = 1
+
+[lattice]
+area = 1.6e-17        # m^2   (sqrt(A)/a0 = 4 cells; a0 is the 1 nm default)
+thickness = 3.0e-9    # m     (3 layers)
+
+[rate_law]
+law = "hydrogen_release"
+
+[stress]
+mode = "constant_current"
+current = 1.0e-9      # A     (J = current / area = 6.25e7 A/m^2)
+v_max = 4.0           # V     (bound of the voltage solve)
+temperature = 300.0   # K
+
+[stress.conduction]
+eps_r = 3.9
+barrier_offset = 3.0  # eV
+mass_ratio = 0.5      # of the free-electron mass
+
+[[stress.conduction.mechanisms]]
+kind = "poole_frenkel"
+trap_depth = 2.403264951e-19     # J (1.5 eV)
+optical_permittivity = 4.0
+mobility_dos = 1.0e20            # 1/(V m s)
+
+[[stress.conduction.mechanisms]]
+kind = "trap_assisted_tunnelling"
+trap_depth = 1.602176634e-19     # J (1 eV)
+attempt_frequency = 1.0e13       # 1/s
+
+[integrator]
+seed = 1
+samples = 16
