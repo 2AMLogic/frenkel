@@ -354,9 +354,9 @@ is `[lattice].thickness`: there is one oxide, so it is given once.
 | `[integrator].first_sample` | integer, default 0 | Index of the first sample. |
 | `[integrator].table` | `samples` (default), `quantiles` | What the run keeps per sample (#697). |
 | `[integrator].quantile_capacity` | even integer, at least 2, default 1024; `quantiles` only | Compactor capacity `k` of the quantile sketch (#697). |
-| `[stress].mode` | `constant_voltage`, `voltage_ramp`, `schedule`, `pulsed`, `closed_loop`; required | The stress. |
+| `[stress].mode` | `constant_voltage`, `voltage_ramp`, `schedule`, `pulsed`, `closed_loop`, `constant_current`; required | The stress. |
 | `[stress].temperature` | number, K, required | Stress temperature. |
-| `[stress].current_density` | number, A/m^2, optional | Static current density at every `t`. Needed by `hydrogen_release`; gives the `Q_BD` column. |
+| `[stress].current_density` | number, A/m^2, optional | Static current density at every `t`. Needed by `hydrogen_release`; gives the `Q_BD` column. Refused with `closed_loop`, `pulsed` and `constant_current`. |
 
 `[integrator].table` (#697) is an **optional addition to
 `schema_version = 1`**: an input without it reads, runs and reports exactly
@@ -467,6 +467,61 @@ The keys of each stress mode, besides `temperature` and `current_density`:
 | `schedule` | `segments`, an array of `{ duration, start, end }` or `{ duration, start, rate }`, each with optional `temperature` (K) and `repeat` (positive integer), or a group `{ repeat, segments = [...] }` (#341, additive under `schema_version = 1`) | `stress::schedule::ScheduledStress` |
 | `pulsed` | `period` (s), `duty` (1, in (0, 1]), `v_on` (V), `v_off` (V), `horizon` (s), all required; `frequency_term`, an optional table (#864, additive under `schema_version = 1`) | `stress::PulsedStress::new` (#213), `with_frequency_term` (#235) |
 | `closed_loop` | `on` (s, > 0), `off` (s, >= 0), `v_first` (V, > 0), `v_max` (V, > 0), `v_read` (V, > 0), `threshold` (A, > 0), `cap` (integer, 1 to 2^32-1), all required; `v_step` (V, default 0); `termination` (`end_of_pulse`, the default, or `after_crossing`) with `delay` (s, >= 0), required with `after_crossing` and refused otherwise (#414, additive under `schema_version = 1`) | `stress::closed_loop::run_closed_loop` (#361) |
+| `constant_current` | `current` (A, >= 0), `v_max` (V, > 0), `conduction` (a table), all required (#921, additive under `schema_version = 1`) | `stress::ConstantCurrent` (#45) |
+
+#### `constant_current` (#921)
+
+The terminal current `I = stress.current` is held fixed and the stack voltage
+is the unknown, solved again at every defect event with `V_c` in
+`[0, v_max]` (`docs/design/m2-kinetics.md` section 6). The law sees
+`voltage = V_c`, `field = V_c / t_ox` and `J = I / A`, with `A` the area of
+the lattice (whole cells), so `Q_BD = J t_BD`.
+
+The stack is one uniform film, `[stress.conduction]`, whose thickness, `a0`
+and area are those of `[lattice]`, with no series resistance, shunt,
+electrode shift or image force:
+
+| Key | Type / unit | Meaning |
+|---|---|---|
+| `[stress.conduction].eps_r` | number, positive, required | Relative permittivity of the film. |
+| `[stress.conduction].barrier_offset` | number, eV, required | Barrier offset. |
+| `[stress.conduction].mass_ratio` | number, positive, required | Tunnelling mass over the free-electron mass. |
+| `[stress.conduction].mechanisms` | array of tables, at least one | Conduction mechanisms, with the entries, keys and checks of `[stack_mc.conduction].mechanisms`. |
+
+Refusals, each a `CliError::Invalid`:
+
+- `current_density`: the mode computes `J`.
+- `[initial_defects]` and `[radiation]`: the run starts without defects. A
+  seeded population would need the operating point of an arbitrary defect set
+  before any event, and a voltage for a sample already broken down at
+  `t = 0`.
+- `integrator.table = "quantiles"`: the quantile run reports neither stress
+  failures nor voltages.
+- `[population]` and `[network]`: both require `constant_voltage`.
+- `conduction`, `current` with any other mode.
+- A `current` the defect-free film does not reach within `v_max`. This is
+  found when the run solves the stack, before any sample, and the message
+  names `stress.current` and `stress.v_max`. If a fixed tunnelling window
+  truncates the current at `v_max`, the refusal names the `window_kt` key
+  and explains that the current at the bound is only a lower bound.
+
+A later defect set for which there is no operating point stops the sample:
+`stress_failure` in its row, counted in
+`integrator.stress_failures` of `summary.json`. Nothing is clamped to `v_max`.
+
+With a `direct_tunnelling` mechanism, `integrator.mechanism_windows` reports
+its energy window, in the form of `stack_mc.conduction.mechanism_windows`,
+**at the defect-free operating point only**.
+The run keeps each explicit `window_kt` and checks for truncation at the
+operating voltages used by the samples. If any current is truncated, the CLI
+warns on stderr and `integrator.truncated_samples` counts the affected samples
+once each, including those that used a truncated defect-free current. The
+count is absent at zero. A clear defect-free flag can precede truncation
+after a defect changes the voltage.
+
+The output columns are in Output, below. `[mixture]` without `samples` fits
+the `t_BD` of the run and refuses it if any sample has a `stress_failure`.
+`examples/constant_current.toml` is an example with illustrative inputs.
 
 A `closed_loop` stress maps its keys one for one onto `LoopConfig`
 (`docs/design/m9-closed-loop.md`) and emits its own schedule, so it takes no
@@ -1383,6 +1438,14 @@ Columns a section does not produce are absent, not blank.
   `integrator.table = "quantiles"` (#697) there is no `samples.csv`: the run
   keeps no per-sample row, and its quantiles of `t_BD` are in
   `summary.json` (`t_bd_quantiles`, below).
+  With `stress.mode = "constant_current"` (#921) the columns are
+  `sample,defects,N_BD,t_BD,Q_BD,V_BD,censored,stress_failure`. `V_BD` is the
+  stack voltage `V_c` in effect at breakdown, the operating point of the
+  defects before the last one; it is empty without breakdown.
+  `stress_failure` is empty, or `no_operating_point`. A sample with a
+  failure stopped before the end of the stress and did not break down:
+  `censored` = `true`, with `t_BD`, `Q_BD` and `V_BD` empty. It has no
+  censoring time, since its stop depends on its own defects.
 - `[stack_mc]`: `sample,layer,t_BD,censored,defects_0,...,defects_<n-1>`,
   one `defects_<i>` per layer (`SampleResult::defects` of that layer).
   `layer` is the 0-based index of the layer that broke down first

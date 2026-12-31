@@ -158,9 +158,9 @@
 //! # Determinism
 //!
 //! The defective columns are evaluated in parallel (rayon) into a `Vec` in
-//! column-index order and then summed sequentially, as
-//! [`crate::percolation::run`] does, so the result is bit-identical on any
-//! thread count. Everything else is sequential and pure.
+//! column-index order. Their densities and the repeated clean density are
+//! summed with one final rounding, so changing thread count or classifying
+//! a column as defective cannot by itself change the current.
 //!
 //! # Sources
 //!
@@ -198,6 +198,9 @@
 //! assert_eq!(stack.solve(&fresh, Drive::Voltage(0.0)).unwrap().i_total, 0.0);
 //! ```
 
+mod column_sum;
+
+use column_sum::ColumnSum;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -690,7 +693,7 @@ struct Prepared {
     /// Defect lists of the intact defective columns, in column-index order.
     defective: Vec<Vec<ColumnDefect>>,
     /// Number of intact columns without defects.
-    clean: u64,
+    clean: u32,
     /// The spot's branch and conductance.
     spot: Option<(SpotBranch, f64)>,
 }
@@ -1136,8 +1139,10 @@ impl StackIv {
                 columns.entry(c).or_default().push(defect);
             }
         }
-        let all = u64::from(nx) * u64::from(ny);
-        let clean = all - spot_columns.len() as u64 - columns.len() as u64;
+        // The spot and defective columns are disjoint subsets of the lattice.
+        let occupied = u32::try_from(spot_columns.len() + columns.len())
+            .expect("column count fits the lattice's u32 cell count");
+        let clean = nx * ny - occupied;
         Ok(Prepared {
             defective: columns.into_values().collect(),
             clean,
@@ -1331,6 +1336,37 @@ impl StackIv {
         Ok(j)
     }
 
+    /// Sum of densities in the intact columns. Both paths round the sum once.
+    fn sum_column_densities(
+        &self,
+        prep: &Prepared,
+        profile: &PotentialProfile,
+        contacts: &SupplyContacts,
+    ) -> Result<f64, StackError> {
+        let clean_density = if prep.clean > 0 {
+            self.column_density(profile, &[], contacts)?
+        } else {
+            0.0
+        };
+        if prep.defective.is_empty() {
+            return Ok(f64::from(prep.clean) * clean_density);
+        }
+        // Collect in column order so errors are deterministic too.
+        #[cfg(feature = "parallel")]
+        let defective = prep.defective.par_iter();
+        #[cfg(not(feature = "parallel"))]
+        let defective = prep.defective.iter();
+        let per_column: Vec<_> = defective
+            .map(|d| self.column_density(profile, d, contacts))
+            .collect();
+        let mut sum = ColumnSum::default();
+        sum.add(clean_density, prep.clean)?;
+        for density in per_column {
+            sum.add(density?, 1)?;
+        }
+        Ok(sum.rounded())
+    }
+
     /// The operating point at stack voltage `v_c` for a prepared state.
     fn point(&self, prep: &Prepared, v_c: f64) -> Result<IvPoint, StackError> {
         let branch = prep.spot.map(|(b, _)| b);
@@ -1349,30 +1385,7 @@ impl StackIv {
             0.0
         } else {
             let (profile, contacts) = self.current_profile_and_contacts(v_c)?;
-            let j_clean = if prep.clean > 0 {
-                self.column_density(&profile, &[], &contacts)?
-            } else {
-                0.0
-            };
-            // Parallel map into a Vec in column order, then a sequential sum:
-            // bit-identical on any thread count.
-            #[cfg(feature = "parallel")]
-            let per_column: Vec<Result<f64, ConductionError>> = prep
-                .defective
-                .par_iter()
-                .map(|d| self.column_density(&profile, d, &contacts))
-                .collect();
-            #[cfg(not(feature = "parallel"))]
-            let per_column: Vec<Result<f64, ConductionError>> = prep
-                .defective
-                .iter()
-                .map(|d| self.column_density(&profile, d, &contacts))
-                .collect();
-            #[allow(clippy::cast_precision_loss)]
-            let mut sum = prep.clean as f64 * j_clean;
-            for j in per_column {
-                sum += j?;
-            }
+            let sum = self.sum_column_densities(prep, &profile, &contacts)?;
             let a0 = self.lattice.a0().value();
             let magnitude = a0 * a0 * sum;
             if v_c < 0.0 {

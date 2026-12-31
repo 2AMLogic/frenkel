@@ -1208,6 +1208,7 @@ impl Input {
                 ("v_read", s.v_read),
                 ("threshold", s.threshold),
                 ("delay", s.delay),
+                ("current", s.current),
             ];
             let mut present: Vec<(&str, bool)> =
                 scalars.iter().map(|(k, n)| (*k, n.is_some())).collect();
@@ -1220,6 +1221,7 @@ impl Input {
             present.push(("cap", s.cap.is_some()));
             present.push(("termination", s.termination.is_some()));
             present.push(("frequency_term", s.frequency_term.is_some()));
+            present.push(("conduction", s.conduction.is_some()));
             if s.temperature.is_none() {
                 return Err(CliError::Invalid("`stress.temperature` is required".into()));
             }
@@ -1246,6 +1248,9 @@ impl Input {
                         .into(),
                 ));
             }
+            if mode == StressMode::ConstantCurrent {
+                self.validate_constant_current(s)?;
+            }
             for (key, n) in scalars {
                 if let Some(n) = n {
                     check_number(&format!("stress.{key}"), n)?;
@@ -1269,6 +1274,53 @@ impl Input {
 }
 
 impl Input {
+    /// `stress.mode = "constant_current"` (#921), once its keys are checked:
+    /// the combinations the run cannot serve, and `[stress.conduction]`.
+    fn validate_constant_current(&self, s: &StressSection) -> Result<(), CliError> {
+        // The mode computes `J = I / A`.
+        if s.current_density.is_some() {
+            return Err(CliError::Invalid(
+                "`stress.current_density` does not apply when `stress.mode = \
+                 \"constant_current\"`: the mode computes `J` from `stress.current`"
+                    .into(),
+            ));
+        }
+        for (name, given) in [
+            ("[initial_defects]", self.initial_defects.is_some()),
+            ("[radiation]", self.radiation.is_some()),
+        ] {
+            if given {
+                return Err(CliError::Invalid(format!(
+                    "{name} cannot be combined with `stress.mode = \"constant_current\"`"
+                )));
+            }
+        }
+        let c = s.conduction.as_ref().expect("checked by check_keys");
+        for (key, n) in [
+            ("eps_r", c.eps_r),
+            ("barrier_offset", c.barrier_offset),
+            ("mass_ratio", c.mass_ratio),
+        ] {
+            check_number(&format!("stress.conduction.{key}"), n)?;
+        }
+        // At zero current the stack returns zero voltage without solving
+        // the field, so the film still needs its permittivity checked here.
+        if c.eps_r.value <= 0.0 {
+            return Err(CliError::Invalid(
+                "stress.conduction.eps_r must be positive".into(),
+            ));
+        }
+        if c.mechanisms.is_empty() {
+            return Err(CliError::Invalid(
+                "`stress.conduction.mechanisms` needs at least one mechanism".into(),
+            ));
+        }
+        for (j, mech) in c.mechanisms.iter().enumerate() {
+            validate_mechanism(&format!("stress.conduction.mechanisms[{j}]"), mech)?;
+        }
+        Ok(())
+    }
+
     /// `integrator.table` with `integrator.quantile_capacity` (#697), once
     /// `stress.mode` is validated: the table's value, the capacity, and the
     /// stress modes the quantile table cannot serve.
@@ -1298,6 +1350,13 @@ impl Input {
                 "`integrator.table = \"quantiles\"` does not apply when `stress.mode = \
                  \"closed_loop\"`: the loop emits its own schedule and reports `closed_loop`, \
                  with every sample's pulses to detection"
+                    .into(),
+            )),
+            // `QuantileRun` carries neither stress failures nor voltages.
+            (IntegratorTable::Quantiles, StressMode::ConstantCurrent) => Err(CliError::Invalid(
+                "`integrator.table = \"quantiles\"` does not apply when `stress.mode = \
+                 \"constant_current\"`: the quantile run reports neither stress failures nor \
+                 the voltage at breakdown"
                     .into(),
             )),
             _ => Ok(()),

@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 use frenkel::initial_defects::InitialDefects;
-use frenkel::integrator::{self, Path as IntegrationPath, Problem, Stress};
+use frenkel::integrator::{self, Path as IntegrationPath, Problem, SampleResult, Stress};
 use frenkel::kinetics::hydrogen_release::HydrogenRelease;
 use frenkel::kinetics::impact_damage::ImpactDamage;
 use frenkel::kinetics::injection_energy::InjectionEnergy;
@@ -45,6 +45,7 @@ use crate::output::{
 
 mod capacitive;
 mod circuit;
+mod constant_current;
 mod gap;
 mod growth;
 mod mixture;
@@ -58,6 +59,7 @@ pub(crate) mod structure;
 
 use capacitive::run_capacitive;
 use circuit::{run_circuit, run_loop};
+use constant_current::Film;
 use gap::run_gap;
 use network::run_network;
 use recovery::run_recovery;
@@ -221,6 +223,8 @@ fn stress_key(name: &str) -> &'static str {
         "V_off" => "stress.v_off",
         "horizon" => "stress.horizon",
         "J" => "stress.current_density",
+        "I" => "stress.current",
+        "v_max" => "stress.v_max",
         _ => "[stress]",
     }
 }
@@ -381,6 +385,12 @@ fn build_stress(
                     .map_err(|e| CliError::Invalid(format!("stress.current_density: {e}")))?,
                 None => stress,
             })
+        }
+        StressMode::ConstantCurrent => {
+            return Err(CliError::Run(
+                "stress.mode = \"constant_current\" borrows its stack: run it with run_integrator"
+                    .into(),
+            ))
         }
         StressMode::ClosedLoop => {
             return Err(CliError::Run(
@@ -549,6 +559,61 @@ fn starting_defects<'a>(
     }
 }
 
+/// The outcome columns of an `[integrator]` run, after `N_BD`. `v_bd`, the
+/// stack voltage at breakdown of each sample, is given for a constant-current
+/// stress only, which also adds the `stress_failure` column.
+///
+/// A sample with no breakdown is censored at the stress end time. An
+/// open-ended stress whose rate stays zero (a rest at 0 V, a constant 0 V)
+/// ends at `f64::INFINITY`: the sample never breaks down, and the cell is
+/// `inf` with `censored = true`, the documented encoding
+/// (docs/design/m6-cli.md, Output). A sample stopped by a stress failure did
+/// not reach the end time, so its `t_BD` is empty.
+fn outcome_columns(
+    results: &[SampleResult],
+    end: f64,
+    has_charge: bool,
+    v_bd: Option<Vec<Option<f64>>>,
+) -> Vec<(Cow<'static, str>, Column)> {
+    let t_bd = results.iter().map(|r| r.t_bd.unwrap_or(end));
+    let t_bd = if v_bd.is_some() {
+        Column::OptionalFloat(
+            t_bd.zip(results)
+                .map(|(t, r)| r.stress_failure.is_none().then_some(t))
+                .collect(),
+        )
+    } else {
+        Column::Float(t_bd.collect())
+    };
+    let mut columns: Vec<(Cow<'static, str>, Column)> = vec![("t_BD".into(), t_bd)];
+    if has_charge {
+        columns.push((
+            "Q_BD".into(),
+            Column::OptionalFloat(results.iter().map(|r| r.q_bd).collect()),
+        ));
+    }
+    let constant_current = v_bd.is_some();
+    if let Some(v) = v_bd {
+        columns.push(("V_BD".into(), Column::OptionalFloat(v)));
+    }
+    columns.push((
+        "censored".into(),
+        Column::Flag(results.iter().map(|r| r.t_bd.is_none()).collect()),
+    ));
+    if constant_current {
+        columns.push((
+            "stress_failure".into(),
+            Column::Text(
+                results
+                    .iter()
+                    .map(|r| r.stress_failure.map(constant_current::failure_name))
+                    .collect(),
+            ),
+        ));
+    }
+    columns
+}
+
 /// Runs `[integrator]`.
 fn run_integrator(
     (lattice, rule): (Lattice, crate::input::NeighbourRule),
@@ -563,9 +628,26 @@ fn run_integrator(
     let radiation = input.radiation.as_ref();
     let t_ox = lattice.thickness().value();
     let (law, mut reported) = build_law(r, t_ox)?;
-    let (stress, stress_reported, schedule) = build_stress(s, t_ox, delivered)?;
-    reported.extend(stress_reported);
-    let mut problem = Problem::new(lattice, rule.to_library(), law.as_ref(), stress.as_ref())
+    // A constant current borrows the film's stack, so it is built here.
+    let film = (s.mode_name() == StressMode::ConstantCurrent)
+        .then(|| Film::build(s, lattice, &mut reported))
+        .transpose()?;
+    let constant_current = film.as_ref().map(Film::stress).transpose()?;
+    let mut windows = Vec::new();
+    let other;
+    let (stress, schedule): (&dyn Stress, _) = match (&film, &constant_current) {
+        (Some(film), Some(cc)) => {
+            windows = film.windows(cc)?;
+            (cc, None)
+        }
+        _ => {
+            let (built, stress_reported, schedule) = build_stress(s, t_ox, delivered)?;
+            reported.extend(stress_reported);
+            other = built;
+            (other.as_ref(), schedule)
+        }
+    };
+    let mut problem = Problem::new(lattice, rule.to_library(), law.as_ref(), stress)
         .map_err(|e| CliError::Run(format!("[integrator]: {e}")))?;
     if let Some(d) = initial_defects {
         problem = problem
@@ -599,12 +681,30 @@ fn run_integrator(
     let mut schedule_summary = None;
     let mut t_bd_quantiles = None;
     let mut population = None;
+    let mut stress_failures = None;
+    let mut truncated_samples = None;
     // What both tables report of the run. `integrator.table` picks what else
     // it keeps: a row per sample, or the quantile sketch and no table (#697).
     let table = i.table_name();
     let (broken_down, time_calibrated, out_of_range): (u64, bool, Vec<OutOfRange>) = match table {
         IntegratorTable::Samples => {
-            let results = if let Some(p) = &input.population {
+            let mut v_bd = None;
+            let results = if let Some(cc) = &constant_current {
+                let samples = constant_current::run_samples_with_voltage(
+                    rule.to_library(),
+                    law.as_ref(),
+                    cc,
+                    &windows,
+                    i,
+                    first,
+                )?;
+                stress_failures = Some(constant_current::failures(&samples.results));
+                if samples.truncated_samples > 0 {
+                    truncated_samples = Some(samples.truncated_samples);
+                }
+                v_bd = Some(samples.voltages);
+                samples.results
+            } else if let Some(p) = &input.population {
                 let runner = Population::new(
                     p.spec(),
                     lattice,
@@ -656,26 +756,9 @@ fn run_integrator(
                             .collect(),
                     ),
                 ),
-                // A sample with no breakdown is censored at the stress end time. An
-                // open-ended stress whose rate stays zero (a rest at 0 V, a constant
-                // 0 V) ends at `f64::INFINITY`: the sample never breaks down, and
-                // the cell is `inf` with `censored = true`, the documented encoding
-                // (docs/design/m6-cli.md, Output).
-                (
-                    "t_BD".into(),
-                    Column::Float(results.iter().map(|r| r.t_bd.unwrap_or(end)).collect()),
-                ),
             ];
-            if stress.drive_at(0.0, &[]).current_density.is_some() {
-                columns.push((
-                    "Q_BD".into(),
-                    Column::OptionalFloat(results.iter().map(|r| r.q_bd).collect()),
-                ));
-            }
-            columns.push((
-                "censored".into(),
-                Column::Flag(results.iter().map(|r| r.t_bd.is_none()).collect()),
-            ));
+            let has_charge = stress.drive_at(0.0, &[]).current_density.is_some();
+            columns.extend(outcome_columns(&results, end, has_charge, v_bd));
             schedule_summary = schedule.map(|sched| {
                 let t_bd: Vec<Option<f64>> = results.iter().map(|r| r.t_bd).collect();
                 let (rows, failing) = failure_by_segment(&sched, &t_bd);
@@ -714,6 +797,9 @@ fn run_integrator(
     let summary = IntegratorSummary {
         law: r.law_name().name().to_owned(),
         stress: s.mode_name().name().to_owned(),
+        stress_failures,
+        mechanism_windows: stack::window_summaries(windows),
+        truncated_samples,
         path: population
             .is_none()
             .then(|| path_name(problem.path()).to_owned()),

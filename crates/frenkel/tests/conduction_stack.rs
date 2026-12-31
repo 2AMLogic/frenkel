@@ -276,6 +276,32 @@ fn zero_defect_stack_is_the_background() {
 }
 
 #[test]
+fn reclassifying_columns_that_carry_the_same_current_preserves_the_total() {
+    let lat = lattice(4, 3);
+    let s = stack(
+        single(3),
+        lat,
+        vec![Box::new(pf()), Box::new(tat())],
+        0.0,
+        0.0,
+    );
+    // The first trap conducts. The others are in a layer where their
+    // contribution is below the rounding of the Poole–Frenkel background.
+    let mut defects = vec![lat.index(0, 0, 0).unwrap()];
+    let v = 3.9;
+    let mixed = volt(&s, &none(&defects), v).i_columns;
+    assert!(mixed > volt(&s, &none(&[]), v).i_columns);
+    for y in 0..4 {
+        for x in 0..4 {
+            if (x, y) != (0, 0) {
+                defects.push(lat.index(x, y, 2).unwrap());
+                assert_eq!(volt(&s, &none(&defects), v).i_columns, mixed);
+            }
+        }
+    }
+}
+
+#[test]
 fn leakage_rises_with_nested_defect_sets() {
     let lat = lattice(5, 4);
     // Conducting traps (#131): 1 eV traps add less than the rounding of the

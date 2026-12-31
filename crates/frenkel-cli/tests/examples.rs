@@ -3121,3 +3121,16 @@ fn stack_mc_cli_coaxial_validation_names_the_keys() {
     );
     run_text(&conduction("")).unwrap();
 }
+
+#[test]
+fn constant_current_example_runs_and_writes_its_columns() {
+    let report = run_text(&example("constant_current.toml")).unwrap();
+    let (json, csv) = report_on_disk("constant_current.toml", &report);
+    assert_eq!(json["integrator"]["stress"], "constant_current");
+    assert_eq!(json["integrator"]["broken_down"], 16);
+    let csv = csv.expect("samples.csv");
+    assert_eq!(
+        csv.lines().next().unwrap(),
+        "sample,defects,N_BD,t_BD,Q_BD,V_BD,censored,stress_failure"
+    );
+}
