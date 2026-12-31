@@ -8,8 +8,15 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ## Entries
 
+### 2026-12-31
+
+- **PR #919**: docs: refresh the roadmap and milestone status
+- **Issue #918** (closed): Bring docs/roadmap.md status, Next list and M6/M8 rows up to main
+
 ### 2026-12-30
 
+- **PR #916**: chore: retire the M4 tunnelling window timing example
+- **PR #915**: Simplify WASM dielectric helper return values (#855)
 - **PR #914**: refactor(cli): remove the uncalled GapGeometryKind::area_keys
 - **PR #913**: Share five duplicated frenkel test helpers under tests/common
 - **PR #912**: test(cli): share integration test helpers through tests/common
@@ -20,6 +27,8 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 - **PR #904**: refactor(wasm): remove the redundant seed_hex input from the Weibull lab request
 - **PR #900**: feat(cli): [capacitive] coupled discharge through a growing spot
 - **PR #901**: feat(cli): [model_selection] AIC/BIC multi-voltage rate-law comparison
+- **Issue #853** (closed): Remove the concluded M4 direct-tunnelling window-cost example (#524)
+- **Issue #855** (closed): Simplify WASM dielectric helper return values
 - **Issue #876** (closed): Remove the uncalled GapGeometryKind::area_keys method from the CLI input
 - **Issue #897** (closed): Move five duplicated frenkel library test helpers into shared test modules
 - **Issue #894** (closed): Share the duplicated frenkel-cli integration test helpers through tests/common
