@@ -449,6 +449,10 @@ pub struct IntegratorSummary {
     /// `stack_mc.conduction.mechanism_windows`.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub mechanism_windows: std::collections::BTreeMap<String, StackMechanismWindow>,
+    /// Samples that used a truncated direct-tunnelling current at one or
+    /// more operating points, including the defect-free point. Omitted at zero.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub truncated_samples: Option<u64>,
     /// The integration path. A population has a separate problem per
     /// sample and does not expose its paths.
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -1303,6 +1303,13 @@ impl Input {
         ] {
             check_number(&format!("stress.conduction.{key}"), n)?;
         }
+        // At zero current the stack returns zero voltage without solving
+        // the field, so the film still needs its permittivity checked here.
+        if c.eps_r.value <= 0.0 {
+            return Err(CliError::Invalid(
+                "stress.conduction.eps_r must be positive".into(),
+            ));
+        }
         if c.mechanisms.is_empty() {
             return Err(CliError::Invalid(
                 "`stress.conduction.mechanisms` needs at least one mechanism".into(),

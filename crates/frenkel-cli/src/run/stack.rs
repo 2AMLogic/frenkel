@@ -21,8 +21,9 @@ use std::borrow::Cow;
 use super::structure::LoadedLayer;
 use frenkel::conduction::stack::{GroupInjection, SeriesCircuit, StackIv, StackState};
 use frenkel::conduction::{
-    Conduction, ConductionLayer, DirectTunnelling, DtQuadrature, DtWindow, ElectrodeOffsets,
-    GradedLayer, Grading, ImageForce, Lowering, PooleFrenkel, TrapAssistedTunnelling,
+    Conduction, ConductionError, ConductionLayer, DirectTunnelling, DtQuadrature, DtWindow,
+    ElectrodeOffsets, GradedLayer, Grading, ImageForce, Lowering, PooleFrenkel,
+    TrapAssistedTunnelling,
 };
 use frenkel::fields::{self, Geometry, GeometrySolution, Layer};
 use frenkel::kinetics::{GenerationRate, OutOfRange, YieldBranch};
@@ -225,12 +226,15 @@ pub(super) fn build_mechanisms(
     a0: Parameter,
     reported: &mut Vec<ReportedParameter>,
 ) -> Result<Vec<Box<dyn Conduction>>, CliError> {
-    let invalid = |what: &str, e: &dyn std::fmt::Display| {
-        CliError::Invalid(format!("[{section}] {what}: {e}"))
-    };
     let mut mechanisms: Vec<Box<dyn Conduction>> = Vec::new();
     for (j, mech) in entries.iter().enumerate() {
         let base = format!("{section}.mechanisms[{j}]");
+        let invalid = |e: ConductionError| match e {
+            ConductionError::InvalidParameter { name, value } => {
+                CliError::Invalid(format!("{base}.{name}: {value} is out of range"))
+            }
+            _ => CliError::Invalid(format!("{base}: {e}")),
+        };
         let mut get = |name: &str, unit: &'static str, n: Option<Number>| {
             reported_user(
                 reported,
@@ -245,7 +249,7 @@ pub(super) fn build_mechanisms(
                     get("fermi_energy", "J", mech.fermi_energy)?,
                     get("transverse_mass", "kg", mech.transverse_mass)?,
                 )
-                .map_err(|e| invalid(&base, &e))?;
+                .map_err(invalid)?;
                 // A `window_kt` in the input makes the window exact
                 // (`with_quadrature`, issue #521); without one the window
                 // adapts. Finite and positive: checked by `Input::parse`.
@@ -255,7 +259,7 @@ pub(super) fn build_mechanisms(
                             window_kt: n.value,
                             ..DtQuadrature::default()
                         })
-                        .map_err(|e| invalid(&base, &e))?,
+                        .map_err(invalid)?,
                     None => dt,
                 };
                 Box::new(dt)
@@ -272,7 +276,7 @@ pub(super) fn build_mechanisms(
                         get("mobility_dos", "1/(V m s)", mech.mobility_dos)?,
                         lowering,
                     )
-                    .map_err(|e| invalid(&base, &e))?,
+                    .map_err(invalid)?,
                 )
             }
             _ => Box::new(
@@ -281,7 +285,7 @@ pub(super) fn build_mechanisms(
                     get("attempt_frequency", "1/s", mech.attempt_frequency)?,
                     a0,
                 )
-                .map_err(|e| invalid(&base, &e))?,
+                .map_err(invalid)?,
             ),
         };
         mechanisms.push(built);

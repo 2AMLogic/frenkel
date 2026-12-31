@@ -113,6 +113,39 @@ fn each_sample_matches_the_library() {
 }
 
 #[test]
+fn a_defect_independent_current_at_the_ceiling_stays_reachable() {
+    // Poole–Frenkel ignores defects. The target is exactly the current of
+    // the 16 identical columns at 3.9 V, including after reclassification.
+    let text = input();
+    let (pf, tat) = text
+        .split_once("\n[[stress.conduction.mechanisms]]\nkind = \"trap_assisted_tunnelling\"")
+        .unwrap();
+    let (_, integrator) = tat.split_once("[integrator]").unwrap();
+    let target = 2.0348143544751555e-9_f64;
+    let at_ceiling = format!("{pf}\n[integrator]{integrator}")
+        .replace("v_max = 4.0", "v_max = 3.9")
+        .replace("current = 1.0e-9", &format!("current = {target}"));
+    let (csv, json) = assert_identical_across_threads(&[1, 8], || {
+        let report = run_text(&at_ceiling).unwrap();
+        (report.samples_csv(), report.summary_json())
+    });
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["integrator"]["broken_down"], 16, "{csv}");
+    assert_eq!(json["integrator"]["stress_failures"], 0);
+    for v in column(&csv, "V_BD") {
+        assert_eq!(v.parse::<f64>().unwrap(), 3.9);
+    }
+
+    let above = at_ceiling.replace(&target.to_string(), &target.next_up().to_string());
+    let e = err(&above);
+    assert!(
+        e.contains("stress.current") && e.contains("stress.v_max"),
+        "{e}"
+    );
+    assert!(e.contains("not reached"), "{e}");
+}
+
+#[test]
 fn direct_tunnelling_reports_its_window() {
     let text = edit(
         "kind = \"poole_frenkel\"\n\
@@ -131,6 +164,162 @@ fn direct_tunnelling_reports_its_window() {
     let window = &json["integrator"]["mechanism_windows"]["mechanism_0"];
     assert_eq!(window["provenance"], "given");
     assert_eq!(window["window_kt_used"], 40.0);
+}
+
+/// A 9 nm film with a single column. The cell size sets the number of
+/// layers, so the one-cell run sees only the fresh operating point.
+fn tunnelling_film(a0: f64, current: f64, v_max: f64) -> String {
+    format!(
+        r#"schema_version = 1
+[lattice]
+a0 = {a0}
+area = {area}
+thickness = 9e-9
+[rate_law]
+law = "hydrogen_release"
+[stress]
+mode = "constant_current"
+current = {current}
+v_max = {v_max}
+temperature = 300.0
+[stress.conduction]
+eps_r = 3.9
+barrier_offset = 1.0
+mass_ratio = 0.5
+[[stress.conduction.mechanisms]]
+kind = "direct_tunnelling"
+fermi_energy = 8.01088317e-19
+transverse_mass = 9.1093837e-31
+window_kt = 20
+[integrator]
+seed = 1
+samples = 1
+"#,
+        area = a0 * a0,
+    )
+}
+
+#[test]
+fn a_truncated_ceiling_qualifies_the_refusal() {
+    let text = tunnelling_film(9e-9, 8.1e-20, 1.0);
+    let e = err(&text);
+    for key in [
+        "stress.current",
+        "stress.v_max",
+        "stress.conduction.mechanisms[0].window_kt",
+        "truncated",
+        "lower bound",
+    ] {
+        assert!(e.contains(key), "missing {key} in {e}");
+    }
+    let adaptive = run_text(&text.replace("window_kt = 20", "")).unwrap();
+    let csv = adaptive.samples_csv();
+    let voltage: f64 = column(&csv, "V_BD")[0].parse().unwrap();
+    assert!((voltage - 0.9250791).abs() < 1e-6, "{csv}");
+    assert!(adaptive
+        .summary
+        .integrator
+        .unwrap()
+        .truncated_samples
+        .is_none());
+    let clear = err(&text
+        .replace("window_kt = 20", "window_kt = 120")
+        .replace("v_max = 1", "v_max = 0.5"));
+    assert!(
+        clear.contains("not reached") && !clear.contains("lower bound"),
+        "{clear}"
+    );
+}
+
+#[test]
+fn a_truncated_fresh_current_counts_each_sample_once() {
+    let text = tunnelling_film(9e-9, 1e-20, 1.0).replace("samples = 1", "samples = 4");
+    let json = summary(&text);
+    let run = &json["integrator"];
+    assert_eq!(run["mechanism_windows"]["mechanism_0"]["truncated"], true);
+    assert_eq!(
+        run["mechanism_windows"]["mechanism_0"]["window_kt_used"],
+        20.0
+    );
+    assert_eq!(run["truncated_samples"], 4);
+    assert_eq!(run["broken_down"], 4);
+}
+
+#[test]
+fn a_sample_can_use_a_truncated_current_after_a_clear_fresh_window() {
+    let text = tunnelling_film(3e-9, 9e-14, 3.0)
+        .replace(
+            "[integrator]",
+            "[[stress.conduction.mechanisms]]\n\
+         kind = \"trap_assisted_tunnelling\"\n\
+         trap_depth = 1.602176634e-19\n\
+         attempt_frequency = 1e15\n\
+         [integrator]",
+        )
+        .replace("samples = 1", "samples = 4");
+    let dir = std::env::temp_dir().join(format!("frenkel-constant-current-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("input.toml"), &text).unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_frenkel-cli"))
+        .current_dir(&dir)
+        .args(["run", "input.toml", "--threads", "8"])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(out.status.success(), "{stderr}");
+    let csv = std::fs::read_to_string(dir.join("samples.csv")).unwrap();
+    let json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("summary.json")).unwrap()).unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    let voltage: f64 = column(&csv, "V_BD")[0].parse().unwrap();
+    assert!((voltage - 2.03744).abs() < 1e-5, "{csv}");
+    assert_eq!(
+        json["integrator"]["mechanism_windows"]["mechanism_0"]["truncated"],
+        false
+    );
+    assert_eq!(json["integrator"]["truncated_samples"], 4);
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    for word in [
+        "warning",
+        "truncated",
+        "lower bound",
+        "stress.conduction.mechanisms[0].window_kt",
+    ] {
+        assert!(stderr.contains(word), "missing {word} in {stderr}");
+    }
+}
+
+#[test]
+fn refusals_name_the_input_that_the_library_rejected() {
+    for (from, to, key) in [
+        ("eps_r = 3.9", "eps_r = -1", "stress.conduction.eps_r"),
+        (
+            "temperature = 300.0",
+            "temperature = 0",
+            "stress.temperature",
+        ),
+        (
+            "mass_ratio = 0.5",
+            "mass_ratio = -1",
+            "stress.conduction.mass_ratio",
+        ),
+        (
+            "mobility_dos = 1.0e20",
+            "mobility_dos = 0",
+            "stress.conduction.mechanisms[0].mobility_dos",
+        ),
+        (
+            "attempt_frequency = 1.0e13",
+            "attempt_frequency = -1",
+            "stress.conduction.mechanisms[1].attempt_frequency",
+        ),
+        ("v_max = 4.0", "v_max = 0", "stress.v_max"),
+    ] {
+        let e = err(&edit(from, to));
+        assert!(e.starts_with(key), "{e}");
+    }
+    let zero = edit("eps_r = 3.9", "eps_r = 0").replace("current = 1.0e-9", "current = 0");
+    assert!(err(&zero).starts_with("stress.conduction.eps_r"));
 }
 
 #[test]

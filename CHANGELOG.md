@@ -7,6 +7,11 @@ All notable changes to this project are recorded here. The format follows
 
 ### Fixed
 
+- Constant-current stress (#921) preserves the current of identical columns
+  at the voltage ceiling. The CLI names rejected input keys, qualifies a
+  truncated ceiling current and warns when samples use a truncated
+  direct-tunnelling current. `IntegratorSummary` gains `truncated_samples`.
+
 - The period-average bound of a duty-cycled projection (#870, M11) no longer
   cancels to zero when one level holds nearly the whole period.
 

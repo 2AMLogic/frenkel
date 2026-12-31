@@ -630,20 +630,23 @@ fn run_integrator(
     let (law, mut reported) = build_law(r, t_ox)?;
     // A constant current borrows the film's stack, so it is built here.
     let film = (s.mode_name() == StressMode::ConstantCurrent)
-        .then(|| Film::build(s, lattice))
+        .then(|| Film::build(s, lattice, &mut reported))
         .transpose()?;
     let constant_current = film.as_ref().map(Film::stress).transpose()?;
+    let mut windows = Vec::new();
     let other;
-    let (stress, stress_reported, schedule): (&dyn Stress, _, _) = match (&film, &constant_current)
-    {
-        (Some(film), Some(cc)) => (cc, film.reported.clone(), None),
+    let (stress, schedule): (&dyn Stress, _) = match (&film, &constant_current) {
+        (Some(film), Some(cc)) => {
+            windows = film.windows(cc)?;
+            (cc, None)
+        }
         _ => {
-            let (built, reported, schedule) = build_stress(s, t_ox, delivered)?;
+            let (built, stress_reported, schedule) = build_stress(s, t_ox, delivered)?;
+            reported.extend(stress_reported);
             other = built;
-            (other.as_ref(), reported, schedule)
+            (other.as_ref(), schedule)
         }
     };
-    reported.extend(stress_reported);
     let mut problem = Problem::new(lattice, rule.to_library(), law.as_ref(), stress)
         .map_err(|e| CliError::Run(format!("[integrator]: {e}")))?;
     if let Some(d) = initial_defects {
@@ -679,6 +682,7 @@ fn run_integrator(
     let mut t_bd_quantiles = None;
     let mut population = None;
     let mut stress_failures = None;
+    let mut truncated_samples = None;
     // What both tables report of the run. `integrator.table` picks what else
     // it keeps: a row per sample, or the quantile sketch and no table (#697).
     let table = i.table_name();
@@ -686,11 +690,20 @@ fn run_integrator(
         IntegratorTable::Samples => {
             let mut v_bd = None;
             let results = if let Some(cc) = &constant_current {
-                let (results, voltages) =
-                    constant_current::run_samples_with_voltage(&problem, cc, i, first)?;
-                stress_failures = Some(constant_current::failures(&results));
-                v_bd = Some(voltages);
-                results
+                let samples = constant_current::run_samples_with_voltage(
+                    rule.to_library(),
+                    law.as_ref(),
+                    cc,
+                    &windows,
+                    i,
+                    first,
+                )?;
+                stress_failures = Some(constant_current::failures(&samples.results));
+                if samples.truncated_samples > 0 {
+                    truncated_samples = Some(samples.truncated_samples);
+                }
+                v_bd = Some(samples.voltages);
+                samples.results
             } else if let Some(p) = &input.population {
                 let runner = Population::new(
                     p.spec(),
@@ -785,7 +798,8 @@ fn run_integrator(
         law: r.law_name().name().to_owned(),
         stress: s.mode_name().name().to_owned(),
         stress_failures,
-        mechanism_windows: film.as_ref().map(|f| f.windows.clone()).unwrap_or_default(),
+        mechanism_windows: stack::window_summaries(windows),
+        truncated_samples,
         path: population
             .is_none()
             .then(|| path_name(problem.path()).to_owned()),

@@ -483,9 +483,9 @@ electrode shift or image force:
 
 | Key | Type / unit | Meaning |
 |---|---|---|
-| `[stress.conduction].eps_r` | number, required | Relative permittivity of the film. |
+| `[stress.conduction].eps_r` | number, positive, required | Relative permittivity of the film. |
 | `[stress.conduction].barrier_offset` | number, eV, required | Barrier offset. |
-| `[stress.conduction].mass_ratio` | number, required | Tunnelling mass over the free-electron mass. |
+| `[stress.conduction].mass_ratio` | number, positive, required | Tunnelling mass over the free-electron mass. |
 | `[stress.conduction].mechanisms` | array of tables, at least one | Conduction mechanisms, with the entries, keys and checks of `[stack_mc.conduction].mechanisms`. |
 
 Refusals, each a `CliError::Invalid`:
@@ -501,7 +501,9 @@ Refusals, each a `CliError::Invalid`:
 - `conduction`, `current` with any other mode.
 - A `current` the defect-free film does not reach within `v_max`. This is
   found when the run solves the stack, before any sample, and the message
-  names `stress.current` and `stress.v_max`.
+  names `stress.current` and `stress.v_max`. If a fixed tunnelling window
+  truncates the current at `v_max`, the refusal names the `window_kt` key
+  and explains that the current at the bound is only a lower bound.
 
 A later defect set for which there is no operating point stops the sample:
 `stress_failure` in its row, counted in
@@ -510,6 +512,12 @@ A later defect set for which there is no operating point stops the sample:
 With a `direct_tunnelling` mechanism, `integrator.mechanism_windows` reports
 its energy window, in the form of `stack_mc.conduction.mechanism_windows`,
 **at the defect-free operating point only**.
+The run keeps each explicit `window_kt` and checks for truncation at the
+operating voltages used by the samples. If any current is truncated, the CLI
+warns on stderr and `integrator.truncated_samples` counts the affected samples
+once each, including those that used a truncated defect-free current. The
+count is absent at zero. A clear defect-free flag can precede truncation
+after a defect changes the voltage.
 
 The output columns are in Output, below. `[mixture]` without `samples` fits
 the `t_BD` of the run and refuses it if any sample has a `stress_failure`.

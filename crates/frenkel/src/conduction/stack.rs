@@ -1349,13 +1349,16 @@ impl StackIv {
             0.0
         } else {
             let (profile, contacts) = self.current_profile_and_contacts(v_c)?;
-            let j_clean = if prep.clean > 0 {
-                self.column_density(&profile, &[], &contacts)?
-            } else {
-                0.0
-            };
-            // Parallel map into a Vec in column order, then a sequential sum:
-            // bit-identical on any thread count.
+            // Count equal densities before multiplying. A defect that leaves
+            // a column's current unchanged must preserve the total bit for
+            // bit, even at the strict reachability bound. The ordered map
+            // also fixes the sum order when other columns differ.
+            let mut counts = BTreeMap::new();
+            if prep.clean > 0 {
+                let j = self.column_density(&profile, &[], &contacts)?;
+                counts.insert(j.to_bits(), prep.clean);
+            }
+            // Collect in column order so errors are deterministic too.
             #[cfg(feature = "parallel")]
             let per_column: Vec<Result<f64, ConductionError>> = prep
                 .defective
@@ -1368,11 +1371,15 @@ impl StackIv {
                 .iter()
                 .map(|d| self.column_density(&profile, d, &contacts))
                 .collect();
-            #[allow(clippy::cast_precision_loss)]
-            let mut sum = prep.clean as f64 * j_clean;
             for j in per_column {
-                sum += j?;
+                *counts.entry(j?.to_bits()).or_default() += 1;
             }
+            // The number of columns is bounded by the u32 cell count.
+            #[allow(clippy::cast_precision_loss)]
+            let sum: f64 = counts
+                .into_iter()
+                .map(|(bits, count)| count as f64 * f64::from_bits(bits))
+                .sum();
             let a0 = self.lattice.a0().value();
             let magnitude = a0 * a0 * sum;
             if v_c < 0.0 {
