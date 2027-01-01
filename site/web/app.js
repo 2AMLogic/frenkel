@@ -39,7 +39,6 @@ const state = {
   zapOverlayTimer: null,
   owlState: "idle",
   owlRecoverTimer: null,
-  owlImage: null,
   keysHeld: { up: false, down: false },
 
   // Lab state
@@ -1738,7 +1737,6 @@ async function exportScorecardPng() {
       weibullCanvas: el.weibullCanvas,
       specimenCanvas: el.specimenCanvas,
       wasmBytesRaw: state.wasmBytesRaw,
-      owlImage: state.owlImage,
     });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -1943,9 +1941,7 @@ function wireUiEvents() {
 }
 
 async function bootstrap() {
-  preloadScorecardOwl().then((img) => {
-    state.owlImage = img;
-  });
+  preloadScorecardOwl();
   readHashState();
   syncControlsFromState();
   wireUiEvents();
