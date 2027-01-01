@@ -56,12 +56,8 @@ export async function renderScorecardPng({
   weibullCanvas,
   specimenCanvas,
   wasmBytesRaw,
-  owlImage,
 }) {
-  const resolvedOwl =
-    owlImage && owlImage.complete && owlImage.naturalWidth > 0
-      ? owlImage
-      : await preloadScorecardOwl();
+  const resolvedOwl = await preloadScorecardOwl();
 
   const W = 1200;
   const H = 675;
