@@ -10,7 +10,9 @@ Direction lives in [`docs/roadmap.md`](docs/roadmap.md); this file is history, n
 
 ### 2026-12-31
 
+- **PR #922**: feat(cli): constant-current stress (stress.mode = "constant_current")
 - **PR #919**: docs: refresh the roadmap and milestone status
+- **Issue #921** (closed): Expose constant-current stress in the command-line input ([stress].mode = "constant_current")
 - **Issue #918** (closed): Bring docs/roadmap.md status, Next list and M6/M8 rows up to main
 
 ### 2026-12-30
