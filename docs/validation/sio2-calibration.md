@@ -8,17 +8,18 @@ Extraction: `scripts/sio2-wu2002-fig4-extract.py`. Method:
 stays `assumed`, `SampleResult::time_calibrated` stays `false`, no preset is
 added and the law's `VALIDITY` is unchanged.
 
-## Result in one line
+## Result
 
-**A restricted fit is viable: with only the time scale fitted on two points of
-the 10⁻⁸ cm² series, the three held-out points of the same series are
-reproduced within 0.14 decades (factor 1.4), against a tolerance of 0.30
-decades declared before the result.** This is one figure of one database read
-by symbol positions, not an independent replication, and it says nothing about
-sub-millisecond or hard breakdown. The same time scale over-predicts the three
-larger areas by 0.17 to 0.65 decades, because the model's area law
-(`β_sim` ≈ 2.0 for a two-layer lattice) is shallower than the measured slope
-of 1.64.
+**The restricted fit passes its same-series check.** Fitting only the time
+scale at two voltages on the 10⁻⁸ cm² capacitor reproduces the other three
+times within 0.14 decades (factor 1.4), inside the predeclared 0.30-decade
+tolerance. At the three larger areas the model overpredicts time by 0.17 to
+0.65 decades. Its two-layer lattice gives a weaker area dependence
+(`β_sim ≈ 2.0`) than the paper infers from area scaling (β = 1.64).
+
+[Independent validation](#9-independent-validation-review) remains open.
+The pulse studies reach sub-millisecond times but cannot establish the
+accuracy of this fit for another dataset or for hard breakdown.
 
 ## 1. Source and conditions
 
@@ -243,3 +244,126 @@ keeps it whole, as `fig4` → `fig4.calib.json`). The regression
 `scripts/tests/test_sio2_wu2002_fig4_outputs.py`, also run by the
 `python-scripts` CI job, writes a synthetic row and calibration under each of
 these names and reads both files back (#807).
+
+## 9. Independent validation review
+
+**No qualifying comparison series yet (2027-01-01, #343).** Sections 3–6
+still use only E. Y. Wu et al. (2002). The calibration set remains 4.2 and
+4.4 V at 1 µm². The 0.30-decade test at 4.6, 4.8 and 5.0 V checks that same
+series. The following measurements establish how far the experiments reach
+in time. The [literature note](../literature/sio2-breakdown-time.md#short-pulse-evidence)
+details their materials, endpoints and sample provenance.
+
+### Ille et al. 2007, Fig. 2
+
+[Ille et al.](https://doi.org/10.1109/EOSESD.2007.4401771) **[read]**, p. 341.
+Only the light grey squares represent 2.65 nm. These are digitized centres
+at 25 °C in nFET inversion, normalized by the authors to 1.2 µm². The nine
+symbols span **8.92 decades**. The four highest voltages have plotted
+`T_63` below 1 ms. The figure gives time percentiles without specifying
+each pulse width.
+
+| Voltage (V) | log₁₀(T₆₃ / s) | T₆₃ (s) |
+|---|---|---|
+| 4.30 | 1.97 | 93.2 |
+| 4.59 | 0.66 | 4.60 |
+| 4.99 | −0.85 | 0.140 |
+| 5.23 | −1.74 | 0.0183 |
+| 5.64 | −2.88 | 0.00131 |
+| 6.15 | −4.27 | 5.31e−5 |
+| 6.53 | −5.00 | 1.01e−5 |
+| 7.10 | −6.27 | 5.34e−7 |
+| 7.49 | −6.95 | 1.11e−7 |
+
+Both axes are logarithmic. In PDF points from the top left, the 2 and
+20 V ticks are at x = 347.674 and 481.936. The frame extends past 20 V.
+The top and bottom ticks at y = 94.969 and 210.099 give +10 and −10
+decades. Intermediate voltage ticks agree within 0.06 pt and decade ticks
+within 0.08 pt. Allow 0.2 pt for a centre relative to the ticks (twice
+the larger residual rounded up to 0.1 pt per coordinate). That corresponds
+to about ±0.35% in voltage and ±0.035 decades in time. This estimates
+digitization error only. The paper gives no bounds on experimental or area
+normalization error. The last symbol also agrees with the ≈7.5 V nFET point
+at 100 ns in Fig. 4, a cross-check within the paper.
+
+To reproduce with Python and `pypdfium2` 5.16.1, supply the paper locally
+(PDF SHA-256 prefix `a8f56e04c1e941cf`). The selection excludes the legend
+on the right and uses the square fill color, so the overlaid fit lines
+and hatched band contribute no points. Reading the rectangle centres with
+MuPDF separately gave the same rounded results.
+
+```sh
+python3 - ~/share/papers/10.1109_EOSESD.2007.4401771.pdf <<'PY'
+import ctypes
+import sys
+import pypdfium2 as pdf
+import pypdfium2.raw as raw
+
+doc = pdf.PdfDocument(sys.argv[1])
+page = doc[1]
+points = []
+for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_PATH]):
+    left, bottom, right, top = obj.get_bounds()
+    x = (left + right) / 2
+    y = page.get_height() - (bottom + top) / 2
+    if not (348 < x < 480 and 95 < y < 210):
+        continue
+    rgba = [ctypes.c_uint() for _ in range(4)]
+    if not raw.FPDFPageObj_GetFillColor(obj, *rgba):
+        continue
+    if [c.value for c in rgba] == [192, 192, 192, 255]:
+        v = 2 * 10**((x - 347.674) / (481.936 - 347.674))
+        log_s = 10 - 20 * (y - 94.969) / (210.099 - 94.969)
+        points.append((v, log_s))
+assert len(points) == 9
+for v, log_s in sorted(points):
+    print(f"{v:.2f} {log_s:.2f} {10**log_s:.3g}")
+PY
+```
+
+### J. Wu and Rosenbaum 2004, Fig. 1(a)
+
+[Corrected reprint](https://doi.org/10.1109/TED.2004.834683) **[read]**,
+p. 1529. Three identifiable 2.2 nm squares illustrate the observed span
+on the `10⁻⁴ cm²` accumulation devices. Overlapping symbols preclude a full
+count. The axis reports inverse oxide field, with an unquantified series
+resistance error. The ordinate is nominal time to hard breakdown.
+
+| Square | Centre (px) | `1/E_ox` (10⁻⁸ cm/V) | `t_BD` (s) |
+|---|---|---|---|
+| Filled, Fowler–Nordheim | 575, 930 | 2.68 | 6.5e−8 |
+| Filled, Fowler–Nordheim | 1060, 460 | 5.68 | 0.052 |
+| Open, direct tunnelling | 1414, 66 | 7.86 | 4.6e3 |
+
+Use the native 1898 × 2974 px bitmap on PDF page 2 (SHA-256 prefix
+`19bc4b843e5461d3` for the PDF), origin at top left. The linear abscissa
+runs from 2 to 10 in the table units between x ≈ 464 and 1761. The
+log-time axis runs from +4 to −10 between y ≈ 39 and 1154. Half a square
+(13 px) allows ±0.08 in the table's field units and ±0.17 decades in time
+for reading the plot. The fit line and other marker shapes are excluded.
+
+### Why the comparison stops here
+
+- Ille's series has no confirmed SiO2 composition or independent sample
+  provenance. The original areas and normalization slope are missing.
+  Treating 1.2 µm² as the original area would hide any dependence of
+  these times on the authors’ scaling assumptions. The two-layer lattice
+  already misses the Wu area trend (§6), with β = 1.985 against 1.64
+  from area scaling.
+- Even with known areas, 25 °C falls below the 30 °C lower limit of
+  [`PowerLaw`](../../crates/frenkel/src/kinetics/power_law.rs), and the four
+  sub-ms points exceed its 6 V upper limit.
+  Transferring the 140 °C fit would activate the assumed `E_A_REF` and
+  change from a `p+`-gate capacitor to an nFET in inversion. The pulse
+  detector can miss the first event.
+- J. Wu and Rosenbaum give neither a gate-voltage series with a known
+  stress temperature nor a `T_63` statistic. The direct β fit in Lee et al.
+  belongs to a different dielectric. No candidate supplies individual
+  failure and censoring records for the M11 likelihood.
+
+The independent comparison set is empty. There are no new simulated times,
+β residuals or pass/fail verdicts. Resume with independently sourced SiO2
+measurements at matched stress, injection and endpoint, with original area
+and a measured distribution to test the geometry. Declare the area mapping
+and tolerance before scoring. Hard-breakdown validation requires its own
+matched endpoint. The production calibration and validity range stay unchanged.
