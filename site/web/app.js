@@ -328,7 +328,7 @@ function resetGameSession(autoStart = false) {
   state.prevStageTransitions = 0;
   state.zapTimestampMs = 0;
 
-  setTargetTox(state.targetToxNm, false);
+  updateToxControls();
   el.zapOverlay.classList.add("hidden");
 
   if (autoStart) {
@@ -371,20 +371,23 @@ function canQuickReplayAfterZap() {
   );
 }
 
-function setTargetTox(nm, triggerStart = true) {
-  const clamped = clamp(nm, MIN_TOX, MAX_TOX);
-  state.targetToxNm = clamped;
-  el.toxFader.value = clamped.toFixed(2);
-  el.caliperReadout.textContent = `${clamped.toFixed(2)} nm`;
+// Shows the thickness target on the caliper fader and its readout.
+function updateToxControls() {
+  el.toxFader.value = state.targetToxNm.toFixed(2);
+  el.caliperReadout.textContent = `${state.targetToxNm.toFixed(2)} nm`;
+}
+
+// A thickness change from the player: an armed session takes it at once, and the run starts.
+function setTargetTox(nm) {
+  state.targetToxNm = clamp(nm, MIN_TOX, MAX_TOX);
+  updateToxControls();
 
   if (!state.running && state.session && state.snap && !state.snap.broken_down) {
-    state.session.set_thickness_immediate(clamped);
+    state.session.set_thickness_immediate(state.targetToxNm);
     state.snap = JSON.parse(state.session.snapshot_json());
     updateHud(state.snap);
   }
-  if (triggerStart) {
-    startLiveRunIfArmed();
-  }
+  startLiveRunIfArmed();
 }
 
 function updateHud(snap) {
@@ -1127,11 +1130,11 @@ function installGameInputHandlers() {
           pinchStartTox = state.targetToxNm;
         }
         const ratio = touchDist(e.touches[0], e.touches[1]) / pinchStartDist;
-        setTargetTox(pinchStartTox * ratio, true);
+        setTargetTox(pinchStartTox * ratio);
       } else if (e.touches.length === 1 && touchMode === "drag") {
         const dy = e.touches[0].clientY - dragStartY;
         const deltaNm = (dy * dragInvert) * 0.028;
-        setTargetTox(dragStartTox + deltaNm, true);
+        setTargetTox(dragStartTox + deltaNm);
       }
     },
     { passive: false }
@@ -1173,7 +1176,7 @@ function installGameInputHandlers() {
   window.addEventListener("mousemove", (e) => {
     if (!mouseDragging || state.snap?.broken_down) return;
     const dy = e.clientY - dragStartY;
-    setTargetTox(dragStartTox + dy * dragInvert * 0.026, true);
+    setTargetTox(dragStartTox + dy * dragInvert * 0.026);
   });
 
   window.addEventListener("mouseup", () => {
@@ -1188,10 +1191,10 @@ function installGameInputHandlers() {
     if (e.ctrlKey) {
       // Trackpad 2-finger pinch: deltaY > 0 is pinch-in (thinner), deltaY < 0 is spread-out (wider)
       const next = state.targetToxNm * Math.exp(-e.deltaY * 0.016);
-      setTargetTox(next, true);
+      setTargetTox(next);
     } else {
       const next = state.targetToxNm - e.deltaY * 0.0045;
-      setTargetTox(next, true);
+      setTargetTox(next);
     }
   };
   canvas.addEventListener("wheel", handleScopeWheel, { passive: false });
@@ -1206,7 +1209,7 @@ function installGameInputHandlers() {
   canvas.addEventListener("gesturechange", (e) => {
     e.preventDefault();
     if (typeof e.scale === "number" && !state.snap?.broken_down) {
-      setTargetTox(gestureBaseTox * e.scale, true);
+      setTargetTox(gestureBaseTox * e.scale);
     }
   });
 
@@ -1217,7 +1220,7 @@ function installGameInputHandlers() {
     if (canQuickReplayAfterZap()) {
       resetGameSession(true);
     }
-    setTargetTox(val, true);
+    setTargetTox(val);
   });
 
   // 5. Keyboard Fallback (Up/W = spread wider, Down/S = pinch thinner, Space/Enter/R = start/retry)
@@ -1273,10 +1276,10 @@ function animationTick(nowMs) {
 
   if (state.mode === "game" && state.wasmReady && state.session) {
     if (state.keysHeld.up && !state.snap?.broken_down) {
-      setTargetTox(state.targetToxNm + 4.8 * dt, true);
+      setTargetTox(state.targetToxNm + 4.8 * dt);
     }
     if (state.keysHeld.down && !state.snap?.broken_down) {
-      setTargetTox(state.targetToxNm - 4.8 * dt, true);
+      setTargetTox(state.targetToxNm - 4.8 * dt);
     }
 
     if (state.running && state.snap && !state.snap.broken_down) {
