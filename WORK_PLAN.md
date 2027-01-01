@@ -8,7 +8,7 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-31T09:59:37Z (snapshot; compare against live labels)_
+_Generated: 2027-01-01T11:37:42Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -44,13 +44,18 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-- **#921**: Expose constant-current stress in the command-line input ([stress].mode = "constant_current")
+- **#908**: Share CLI section conflict checks for capacitive and recovery runs
+- **#910**: Keep one breakdown-density vector in percolation reports
+- **#911**: Reuse one barrier spot across capacitive CLI pulses
+- **#920**: Use one owl image cache for PNG scorecards
+- **#923**: Initialize the oxide game thickness once per reset
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
-- **#922**: feat(cli): constant-current stress (stress.mode = "constant_current")
+- **#925**: Reuse the cached owl promise for PNG scorecards
+- **#926**: refactor(cli): hold one barrier spot across [capacitive] segments
 
 ## Approved (Awaiting Merge)
 
@@ -67,11 +72,7 @@ Issues carrying `loom:curated`.
 
 ## Proposed (Architect / Hermit)
 
-- **#908**: Share CLI section conflict checks for capacitive and recovery runs *(hermit)*
-- **#910**: Keep one breakdown-density vector in percolation reports *(hermit)*
-- **#911**: Reuse one barrier spot across capacitive CLI pulses *(hermit)*
-- **#920**: Use one owl image cache for PNG scorecards *(hermit)*
-- **#923**: Initialize the oxide game thickness once per reset *(hermit)*
+_None._
 
 ## Epics
 
@@ -85,11 +86,11 @@ _None._
 | Very important | 0 |
 | Important | 2 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 1 |
+| In Progress (`loom:building`) | 5 |
 | Held, no other bucket | 2 |
-| PRs awaiting review | 1 |
+| PRs awaiting review | 2 |
 | Approved PRs awaiting merge | 0 |
 | Curated | 2 |
-| Architect / Hermit proposals | 5 |
+| Architect / Hermit proposals | 0 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
