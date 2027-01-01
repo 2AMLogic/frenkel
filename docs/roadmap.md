@@ -67,10 +67,11 @@ PR merges or at the next roadmap edit.
   `docs/data-provenance.md` does. The 17 plotted `T_63` of Wu et al. 2002
   Fig. 4 are digitized and a restricted fit of the time scale reproduces the
   held-out points of one series within 0.14 decades
-  ([`validation/sio2-calibration.md`](validation/sio2-calibration.md),
-  2026-12-21); a per-device table, a second database and a lattice slope that
-  meets a measured slope are still needed before any preset claims
-  `time_calibrated`.
+  ([calibration study](validation/sio2-calibration.md)). The
+  [pulse studies](validation/sio2-calibration.md#9-independent-validation-review)
+  reach sub-millisecond times but lack a comparable independent SiO2 series.
+  A preset still needs per-device data and a lattice that reproduces the
+  measured area dependence.
 - **Leakage and trends in magnitude (M4 #360, M5).** First: a read measured
   I–V curve for SiO2 and one high-k film, and a gate-oxide measurement at
   several compliance currents.
