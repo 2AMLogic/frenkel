@@ -6,7 +6,7 @@ use serde::Deserialize;
 
 use frenkel::recovery::{Cycle, CycleError, RecoveryModel, RecoveryStress, ReversedField};
 
-use super::validate::check_number;
+use super::validate::{check_number, Alone};
 use super::{Input, Number};
 use crate::error::CliError;
 
@@ -218,62 +218,10 @@ impl Input {
                     .into(),
             );
         }
-        // Every field is named, so a new section does not compile until it is
-        // placed here.
-        let Self {
-            schema_version: _,
-            base_dir: _,
-            lattice,
-            recovery: _,
-            percolation,
-            weibull,
-            mixture,
-            projection,
-            model_selection,
-            low_tail,
-            uncertainty,
-            rating,
-            rate_law,
-            stress,
-            integrator,
-            population,
-            initial_defects,
-            radiation,
-            stack,
-            stack_mc,
-            gap,
-            growth,
-            circuit,
-            network,
-            capacitive: _,
-        } = self;
-        for (name, present) in [
-            ("[percolation]", percolation.is_some()),
-            ("[weibull]", weibull.is_some()),
-            ("[mixture]", mixture.is_some()),
-            ("[projection]", projection.is_some()),
-            ("[model_selection]", model_selection.is_some()),
-            ("[low_tail]", low_tail.is_some()),
-            ("[uncertainty]", uncertainty.is_some()),
-            ("[rating]", rating.is_some()),
-            ("[rate_law]", rate_law.is_some()),
-            ("[stress]", stress.is_some()),
-            ("[integrator]", integrator.is_some()),
-            ("[population]", population.is_some()),
-            ("[initial_defects]", initial_defects.is_some()),
-            ("[radiation]", radiation.is_some()),
-            ("[stack]", stack.is_some()),
-            ("[stack_mc]", stack_mc.is_some()),
-            ("[gap]", gap.is_some()),
-            ("[growth]", growth.is_some()),
-            ("[circuit]", circuit.is_some()),
-            ("[network]", network.is_some()),
-        ] {
-            if present {
-                return invalid(format!("[recovery] cannot be combined with {name}"));
-            }
+        if let Some(name) = self.first_conflict(Alone::Recovery) {
+            return invalid(format!("[recovery] cannot be combined with {name}"));
         }
-        if lattice.is_none() {
+        if self.lattice.is_none() {
             return invalid("[recovery] needs [lattice]".into());
         }
         r.build().map(|_| ())

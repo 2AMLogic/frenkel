@@ -237,6 +237,10 @@ fn a_stress_without_time_scale_separation_is_refused() {
     refused(&text, &["k_AB / (k_BA + c)", "recovery.capture_rate"]);
 }
 
+/// The least that deserialises as a `[model_selection]` section.
+const MODEL_SELECTION: &str =
+    "[model_selection]\ntimes = [1.0]\ncensored = [false]\nvoltage = [1.0]";
+
 #[test]
 fn every_other_section_is_refused() {
     let appended = |section: &str| format!("{}\n{section}\n", example("recovery.toml"));
@@ -249,6 +253,7 @@ fn every_other_section_is_refused() {
             "[projection]\ntimes = [1.0]\ncensored = [false]\nvoltage = [1.0]\n\
              area_ratio = 1.0\ntemperature_factor = 1.0\ntarget_fraction = 0.1",
         ),
+        ("[model_selection]", MODEL_SELECTION),
         ("[low_tail]", "[low_tail]\ntime = 1.0"),
         ("[uncertainty]", "[uncertainty]"),
         (
@@ -285,6 +290,20 @@ fn every_other_section_is_refused() {
         &appended("[stress]\nmode = \"pulsed\"\n[stress.frequency_term]"),
         &["stress.frequency_term", "[recovery]"],
     );
+}
+
+#[test]
+fn model_selection_is_reported_before_low_tail() {
+    let text = format!(
+        "{}\n[low_tail]\ntime = 1.0\n{MODEL_SELECTION}\n",
+        example("recovery.toml")
+    );
+    let e = run_text(&text).expect_err("accepted").to_string();
+    assert!(
+        e.contains("[recovery] cannot be combined with [model_selection]"),
+        "{e}"
+    );
+    assert!(!e.contains("[low_tail]"), "{e}");
 }
 
 #[test]

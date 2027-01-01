@@ -4,7 +4,7 @@
 
 use serde::Deserialize;
 
-use super::validate::check_number;
+use super::validate::{check_number, Alone};
 use super::{Input, Number};
 use crate::error::CliError;
 
@@ -145,64 +145,10 @@ impl Input {
     /// `[capacitive]` runs alone (its `samples.csv` is a time series); its
     /// values are checked here so that the refusal names the key.
     pub(super) fn validate_capacitive(&self, c: &CapacitiveSection) -> Result<(), CliError> {
-        // Every other section, so that a new one is refused until it is
-        // listed here: the pattern is exhaustive.
-        let Self {
-            schema_version: _,
-            base_dir: _,
-            capacitive: _,
-            lattice,
-            percolation,
-            weibull,
-            mixture,
-            projection,
-            low_tail,
-            uncertainty,
-            rating,
-            rate_law,
-            stress,
-            integrator,
-            population,
-            initial_defects,
-            radiation,
-            stack,
-            stack_mc,
-            gap,
-            growth,
-            circuit,
-            network,
-            recovery,
-            model_selection,
-        } = self;
-        for (name, present) in [
-            ("[lattice]", lattice.is_some()),
-            ("[percolation]", percolation.is_some()),
-            ("[weibull]", weibull.is_some()),
-            ("[mixture]", mixture.is_some()),
-            ("[projection]", projection.is_some()),
-            ("[low_tail]", low_tail.is_some()),
-            ("[uncertainty]", uncertainty.is_some()),
-            ("[rating]", rating.is_some()),
-            ("[rate_law]", rate_law.is_some()),
-            ("[stress]", stress.is_some()),
-            ("[integrator]", integrator.is_some()),
-            ("[population]", population.is_some()),
-            ("[initial_defects]", initial_defects.is_some()),
-            ("[radiation]", radiation.is_some()),
-            ("[stack]", stack.is_some()),
-            ("[stack_mc]", stack_mc.is_some()),
-            ("[gap]", gap.is_some()),
-            ("[growth]", growth.is_some()),
-            ("[circuit]", circuit.is_some()),
-            ("[network]", network.is_some()),
-            ("[recovery]", recovery.is_some()),
-            ("[model_selection]", model_selection.is_some()),
-        ] {
-            if present {
-                return Err(CliError::Invalid(format!(
-                    "[capacitive] cannot be combined with {name}: it runs alone"
-                )));
-            }
+        if let Some(name) = self.first_conflict(Alone::Capacitive) {
+            return Err(CliError::Invalid(format!(
+                "[capacitive] cannot be combined with {name}: it runs alone"
+            )));
         }
 
         for (key, n, range) in [
