@@ -2157,3 +2157,90 @@ pub(super) fn check_number(key: &str, n: Number) -> Result<(), CliError> {
     }
     Ok(())
 }
+
+/// A section that refuses every other one: `[capacitive]`, whose
+/// `samples.csv` is a time series, and `[recovery]`, which takes `[lattice]`.
+#[derive(Clone, Copy)]
+pub(super) enum Alone {
+    Capacitive,
+    Recovery,
+}
+
+fn first_given(mut sections: impl Iterator<Item = (&'static str, bool)>) -> Option<&'static str> {
+    sections.find_map(|(name, given)| given.then_some(name))
+}
+
+impl Input {
+    /// The first other section that is given, in the order `alone` reports
+    /// it: `[lattice]` first and `[model_selection]` last for `[capacitive]`;
+    /// in the order of the fields of [`Input`], from `[percolation]`, for
+    /// `[recovery]`, which takes `[lattice]` and never sees `[capacitive]`
+    /// because `validate` runs the capacitive checks first.
+    ///
+    /// Every field is named, so a new section is refused by neither
+    /// validator until it is placed here.
+    pub(super) fn first_conflict(&self, alone: Alone) -> Option<&'static str> {
+        let Self {
+            schema_version: _,
+            base_dir: _,
+            lattice,
+            percolation,
+            weibull,
+            mixture,
+            projection,
+            model_selection,
+            low_tail,
+            uncertainty,
+            rating,
+            rate_law,
+            stress,
+            integrator,
+            population,
+            initial_defects,
+            radiation,
+            stack,
+            stack_mc,
+            gap,
+            growth,
+            circuit,
+            capacitive: _,
+            network,
+            recovery,
+        } = self;
+        let head = [
+            ("[percolation]", percolation.is_some()),
+            ("[weibull]", weibull.is_some()),
+            ("[mixture]", mixture.is_some()),
+            ("[projection]", projection.is_some()),
+        ];
+        let model_selection = [("[model_selection]", model_selection.is_some())];
+        let tail = [
+            ("[low_tail]", low_tail.is_some()),
+            ("[uncertainty]", uncertainty.is_some()),
+            ("[rating]", rating.is_some()),
+            ("[rate_law]", rate_law.is_some()),
+            ("[stress]", stress.is_some()),
+            ("[integrator]", integrator.is_some()),
+            ("[population]", population.is_some()),
+            ("[initial_defects]", initial_defects.is_some()),
+            ("[radiation]", radiation.is_some()),
+            ("[stack]", stack.is_some()),
+            ("[stack_mc]", stack_mc.is_some()),
+            ("[gap]", gap.is_some()),
+            ("[growth]", growth.is_some()),
+            ("[circuit]", circuit.is_some()),
+            ("[network]", network.is_some()),
+        ];
+        match alone {
+            Alone::Capacitive => first_given(
+                [("[lattice]", lattice.is_some())]
+                    .into_iter()
+                    .chain(head)
+                    .chain(tail)
+                    .chain([("[recovery]", recovery.is_some())])
+                    .chain(model_selection),
+            ),
+            Alone::Recovery => first_given(head.into_iter().chain(model_selection).chain(tail)),
+        }
+    }
+}

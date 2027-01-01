@@ -509,6 +509,28 @@ fn invalid_inputs_are_refused() {
     }
 }
 
+#[test]
+fn the_first_conflict_in_a_fixed_order_is_named() {
+    let base = RC.toml();
+    let low_tail = "[low_tail]\ntime = 1.0\n";
+    let model_selection = "[model_selection]\ntimes = [1.0]\ncensored = [false]\nvoltage = [1.0]\n";
+    let m = invalid(&format!("{base}{low_tail}{model_selection}"));
+    assert!(m.contains("cannot be combined with [low_tail]"), "{m}");
+    assert!(!m.contains("[model_selection]"), "{m}");
+    let m = invalid(&format!("{base}{model_selection}"));
+    assert!(
+        m.contains("cannot be combined with [model_selection]"),
+        "{m}"
+    );
+    let recovery = "[recovery]\ncapture_rate = 1.0e8\non_field = 1.0e9\noff_field = 0.0\n\
+                    period = 1.0\nduty = 0.5\ntemperature = 398.15\nseed = 1\nsamples = 1\n";
+    let m = invalid(&format!("{base}{recovery}"));
+    assert!(
+        m.contains("[capacitive] cannot be combined with [recovery]"),
+        "{m}"
+    );
+}
+
 /// `reset_work` of each segment.
 fn reset_works(text: &str) -> Vec<f64> {
     let report = run_text(text).unwrap();
