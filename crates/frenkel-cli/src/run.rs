@@ -1047,7 +1047,6 @@ pub(crate) fn execute_with_files<'a, 'b>(
     let mut weibull_summary_out = None;
     let mut low_tail_summary_out = None;
     let mut columns: Vec<(Cow<'static, str>, Column)> = Vec::new();
-    let mut n_bd: Vec<f64> = Vec::new();
     let mut integrator_summary = None;
     let mut damage_export_summary = None;
     let mut stack_summary = None;
@@ -1117,7 +1116,7 @@ pub(crate) fn execute_with_files<'a, 'b>(
             .map_err(|e| CliError::Run(format!("[percolation]: {e}")))?;
         let count = results.len();
         let defects: Vec<u32> = results.iter().map(|r| r.defects).collect();
-        n_bd = results.iter().map(|r| r.n_bd).collect();
+        let n_bd: Vec<f64> = results.iter().map(|r| r.n_bd).collect();
         // Sequential sums in sample order: independent of the thread count.
         let denom = count as f64;
         let mean_defects = defects.iter().map(|&d| f64::from(d)).sum::<f64>() / denom;
@@ -1137,7 +1136,7 @@ pub(crate) fn execute_with_files<'a, 'b>(
             Column::Index(results.iter().map(|r| r.sample).collect()),
         ));
         columns.push(("defects".into(), Column::Count(defects)));
-        columns.push(("N_BD".into(), Column::Float(n_bd.clone())));
+        columns.push(("N_BD".into(), Column::Float(n_bd)));
     }
 
     if let (Some((lattice, rule)), Some(lt)) = (
@@ -1153,7 +1152,14 @@ pub(crate) fn execute_with_files<'a, 'b>(
     if let Some(w) = &input.weibull {
         match &w.samples {
             None => {
-                let fit = weibull::fit(&n_bd, &[])
+                let n_bd = columns
+                    .iter()
+                    .find_map(|(h, c)| match c {
+                        Column::Float(v) if h == "N_BD" => Some(v.as_slice()),
+                        _ => None,
+                    })
+                    .expect("validated: [weibull] without samples needs [percolation]");
+                let fit = weibull::fit(n_bd, &[])
                     .map_err(|e| CliError::Run(format!("[weibull]: {e}")))?;
                 weibull_summary_out = Some(weibull_summary(&fit, Quantity::NBd, "percolation"));
             }
