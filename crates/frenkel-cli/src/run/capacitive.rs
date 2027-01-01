@@ -116,9 +116,8 @@ pub(super) fn run_capacitive(s: &CapacitiveSection) -> Result<CapacitiveOutput, 
     };
     // The spot variants only when there is something for them to add.
     let use_spot = barrier.is_some() || s.g_parallel_s.is_some();
-    let spot = |g: f64| {
-        PathBarrierSpot::new(1.0 / g, barrier.clone())
-            .map_err(|e| invalid("capacitive.g_initial_s", e))
+    let path = |g: f64, barrier| {
+        PathBarrierSpot::new(1.0 / g, barrier).map_err(|e| invalid("capacitive.g_initial_s", e))
     };
     let source = |v: Parameter, recharge| {
         CapacitiveSource::new(c, v, r, l, recharge).map_err(|e| invalid("[capacitive] source", e))
@@ -135,19 +134,14 @@ pub(super) fn run_capacitive(s: &CapacitiveSection) -> Result<CapacitiveOutput, 
     let first_source = source(v0, first_recharge)?;
     let rate = |t, v| law.alpha(t, v);
     let steps = steps_of(s.steps)?;
-    let first = if use_spot {
-        discharge_spot_with(
-            &first_source,
-            rate,
-            &heating,
-            &spot(g0)?,
-            g_p,
-            dt,
-            steps,
-            &limits,
-        )
-    } else {
-        discharge_with(&first_source, rate, &heating, g0, dt, steps, &limits)
+    // One spot holds the table for every segment: a continuation reads the
+    // table of its spot only, its path being that of `start`.
+    let spot = use_spot.then(|| path(g0, barrier)).transpose()?;
+    let first = match &spot {
+        Some(spot) => {
+            discharge_spot_with(&first_source, rate, &heating, spot, g_p, dt, steps, &limits)
+        }
+        None => discharge_with(&first_source, rate, &heating, g0, dt, steps, &limits),
     }
     .map_err(|e| run(0, e))?;
 
@@ -180,20 +174,16 @@ pub(super) fn run_capacitive(s: &CapacitiveSection) -> Result<CapacitiveOutput, 
         // A continued segment reads the voltage of `start`, not `V0`.
         let src = source(v0, recharge)?;
         let steps = steps_of(p.steps)?;
-        let next = if use_spot {
-            continue_discharge_spot_with(
-                &start,
-                &src,
-                rate,
-                &heating,
-                &spot(start.g_bd)?,
-                g_p,
-                dt,
-                steps,
-                &limits,
-            )
-        } else {
-            continue_discharge_with(&start, &src, rate, &heating, dt, steps, &limits)
+        let next = match &spot {
+            Some(spot) => {
+                // `1 / start.g_bd` is checked as for a fresh spot; the table
+                // stays in `spot`.
+                path(start.g_bd, None)?;
+                continue_discharge_spot_with(
+                    &start, &src, rate, &heating, spot, g_p, dt, steps, &limits,
+                )
+            }
+            None => continue_discharge_with(&start, &src, rate, &heating, dt, steps, &limits),
         }
         .map_err(|e| run(i + 1, e))?;
         // The capacitor storage the voltage reset added (negative if it
