@@ -12,8 +12,8 @@
 //!
 //! **Voltage dependence of the stress-induced leakage**, model side only: the
 //! elastic trap-assisted channel on pre-breakdown M1 defect populations of a
-//! 5.8 nm film. No measured stressed curve is in the tree, so nothing there
-//! is a comparison with a measurement.
+//! 5.8 nm film and a control with uniformly spaced traps. No measured
+//! stressed curve is in the tree.
 //!
 //! **Read-bias resistance** of the M4 stack for intact, stressed and
 //! broken-down films. Every barrier, mass, trap depth and spot parameter
@@ -32,11 +32,11 @@ use frenkel::conduction::stack::{
     SemiconductorSide, SeriesCircuit, Spot, SpotModel, StackIv, StackState,
 };
 use frenkel::conduction::{
-    Conduction, ConductionLayer, DirectTunnelling, DtQuadrature, ElectrodeOffsets, Lowering,
-    PooleFrenkel, TrapAssistedTunnelling,
+    ColumnDefect, Conduction, ConductionLayer, DirectTunnelling, DtQuadrature, ElectrodeOffsets,
+    Lowering, PooleFrenkel, PotentialProfile, TrapAssistedTunnelling,
 };
 use frenkel::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE, HBAR};
-use frenkel::fields::Layer;
+use frenkel::fields::{solve_stack_uncharged, Layer};
 use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::parameter::Source;
 use frenkel::percolation::{run_sample, DefectOrder, Detector};
@@ -677,6 +677,12 @@ fn tunnelling_alone_misses_the_measured_temperature_dependence() {
 const T_SILC: f64 = 5.8e-9;
 /// Lateral side of the film of the SILC scenario, cells.
 const SILC_SIDE: u32 = 20;
+/// Assumed depths below the local conduction-band edge, eV, one per curve.
+const SILC_DEPTHS: [f64; 5] = [1.0, 1.5, 2.0, 2.5, 3.0];
+
+fn silc_layer() -> ConductionLayer {
+    ConductionLayer::from_ev(Layer::new(T_SILC, 3.9), PHI_SIO2_EV, LO, M_SIO2, FIT_LO).unwrap()
+}
 
 /// Pre-breakdown M1 populations of a 5.8 nm film of `layers` cells: per
 /// sample, the first half of the defects of the draw that first percolates.
@@ -703,10 +709,9 @@ fn silc_populations(layers: u32) -> (Lattice, Vec<Vec<u32>>) {
 /// direct-tunnelling channel.
 fn silc_density(lat: Lattice, pops: &[Vec<u32>], depth_ev: f64, nu0: f64, f: f64) -> f64 {
     let a0 = lat.a0().value();
-    let layer = ConductionLayer::from_ev(Layer::new(T_SILC, 3.9), PHI_SIO2_EV, LO, M_SIO2, FIT_LO);
     let tat = TrapAssistedTunnelling::new(p(depth_ev * Q, "J"), p(nu0, "1/s"), p(a0, "m")).unwrap();
     let film = StackIv::new(
-        vec![layer.unwrap()],
+        vec![silc_layer()],
         lat,
         vec![Box::new(tat)],
         300.0,
@@ -727,50 +732,123 @@ fn silc_density(lat: Lattice, pops: &[Vec<u32>], depth_ev: f64, nu0: f64, f: f64
     total / (pops.len() as f64 * side * side) * 1.0e-4
 }
 
-/// Apparent Fowler-Nordheim barrier (eV) of two points `(F in V/m, J)`: the
-/// chord slope `-B` of `ln(J / F^2)` against `1 / F`, read as
+/// Apparent Fowler-Nordheim barrier (eV) for a window of `(F in V/m, J)`
+/// in increasing field order. Use the chord slope `-B` of `ln(J / F^2)`
+/// against `1 / F` only if every sampled interval has negative slope.
 /// `B = 4 sqrt(2 m) phi^(3/2) / (3 hbar q)` with `m` = [`M_SIO2`]
 /// (`docs/design/m4-conduction.md` section 2.1). Any overall scale of `J`
 /// cancels.
-fn apparent_barrier_ev((f1, j1): (f64, f64), (f2, j2): (f64, f64)) -> f64 {
-    let y = |f: f64, j: f64| (j / (f * f)).ln();
-    let b = (y(f2, j2) - y(f1, j1)) / (1.0 / f1 - 1.0 / f2);
-    assert!(b > 0.0, "ln(J/F^2) does not fall with 1/F: {b}");
-    (3.0 * HBAR.value() * Q * b / (4.0 * (2.0 * M_SIO2 * M0).sqrt())).powf(2.0 / 3.0) / Q
+fn apparent_barrier_ev(points: &[(f64, f64)]) -> Option<f64> {
+    assert!(points.len() >= 3, "need at least one interior point");
+    let y = |(f, j): (f64, f64)| j.ln() - 2.0 * f.ln();
+    for &(f, j) in points {
+        assert!(f > 0.0 && f.is_finite() && j > 0.0 && j.is_finite());
+    }
+    for pair in points.windows(2) {
+        assert!(pair[0].0 < pair[1].0);
+        if y(pair[1]) <= y(pair[0]) {
+            return None;
+        }
+    }
+    let first = points[0];
+    let last = points[points.len() - 1];
+    let b = (y(last) - y(first)) / (1.0 / first.0 - 1.0 / last.0);
+    Some((3.0 * HBAR.value() * Q * b / (4.0 * (2.0 * M_SIO2 * M0).sqrt())).powf(2.0 / 3.0) / Q)
+}
+
+/// Sample 4 to 8 MV/cm once in steps of 0.25 MV/cm. Return J at 6 MV/cm
+/// and the barriers for 4–6, 5–7 and 6–8 MV/cm (report section 5).
+fn silc_windows(j: impl Fn(f64) -> f64) -> (f64, [Option<f64>; 3]) {
+    let points: [_; 17] = std::array::from_fn(|i| {
+        let f = 4.0e8 + i as f64 * 0.25e8;
+        (f, j(f))
+    });
+    let barriers = [0, 4, 8].map(|i| apparent_barrier_ev(&points[i..=i + 8]));
+    (points[8].1, barriers)
 }
 
 #[test]
 fn apparent_barrier_recovers_a_fowler_nordheim_barrier() {
     let b = 4.0 * (2.0 * M_SIO2 * M0).sqrt() * (2.2 * Q).powf(1.5) / (3.0 * HBAR.value() * Q);
     let point = |f: f64| (f, 7.0e-9 * f * f * (-b / f).exp());
-    let phi = apparent_barrier_ev(point(5.0e8), point(7.0e8));
+    let phi = apparent_barrier_ev(&[5.0e8, 6.0e8, 7.0e8].map(point)).unwrap();
     assert!((phi - 2.2).abs() < 1.0e-9, "{phi}");
 }
 
 #[test]
-fn elastic_silc_voltage_dependence_is_set_by_the_assumed_trap_depth() {
-    const DEPTHS: [f64; 5] = [1.0, 1.5, 2.0, 2.5, 3.0];
-    const WINDOWS: [(f64, f64); 3] = [(4.0e8, 6.0e8), (5.0e8, 7.0e8), (6.0e8, 8.0e8)];
-    // Reported apparent barriers, eV, per depth and window (report section 5).
+fn apparent_barrier_requires_a_negative_slope_throughout() {
+    // J rises throughout and J/F² ends higher, but it dips at the midpoint.
+    let dip = [(1.0, 1.0), (2.0, 2.0), (3.0, 18.0)];
+    let flat = [(1.0, 1.0), (2.0, 4.0), (3.0, 18.0)];
+    let wrong_sign = [(1.0, 1.0), (2.0, 2.0), (3.0, 3.0)];
+    for window in [dip, flat, wrong_sign] {
+        assert_eq!(apparent_barrier_ev(&window), None);
+    }
+}
+
+/// Midpoint average over trap position at one fixed depth. The column
+/// area and the number of traps give only a common current scale.
+fn uniform_silc_barriers(depth_ev: f64, n: u32) -> [f64; 3] {
+    let layer = silc_layer();
+    let tat =
+        TrapAssistedTunnelling::new(p(depth_ev * Q, "J"), p(1.0e13, "1/s"), p(A0, "m")).unwrap();
+    let traps: Vec<_> = (0..n)
+        .map(|k| ColumnDefect::new((f64::from(k) + 0.5) * T_SILC / f64::from(n)))
+        .collect();
+    let (_, barriers) = silc_windows(|f| {
+        let solution = solve_stack_uncharged(&[layer.layer()], f * T_SILC).unwrap();
+        let profile = PotentialProfile::new(&[layer], &solution).unwrap();
+        tat.current_density(&profile, &traps, 300.0).unwrap() / f64::from(n)
+    });
+    barriers.map(|b| b.expect("the resolved Fowler-Nordheim plot must fall with 1/F"))
+}
+
+#[test]
+fn elastic_silc_barriers_converge_with_uniform_trap_positions() {
+    let stated = [
+        [2.59, 2.59, 2.59],
+        [2.23, 2.24, 2.23],
+        [1.66, 1.77, 1.83],
+        [0.64, 1.47, 2.17],
+        [0.34, 0.79, 1.72],
+    ];
+    for (depth, row) in SILC_DEPTHS.into_iter().zip(stated) {
+        let coarse = uniform_silc_barriers(depth, 200);
+        let fine = uniform_silc_barriers(depth, 400);
+        eprintln!(
+            "| {depth:.1} | {:.2} | {:.2} | {:.2} |",
+            fine[0], fine[1], fine[2]
+        );
+        for ((a, b), reported) in coarse.into_iter().zip(fine).zip(row) {
+            assert!((a - b).abs() < 1.0e-5, "{depth} eV: {a} vs {b}");
+            assert!((b - reported).abs() < 0.005, "{b} at {depth} eV");
+        }
+    }
+}
+
+#[test]
+fn elastic_silc_on_coarse_m1_lattices_has_slope_reversals() {
+    // Pin the current at 6 MV/cm even for rows where every window reverses.
+    // Each row gives J to two significant digits and three barriers in eV.
     let stated = [
         (
             6,
             [
-                [2.48, 2.17, 2.00],
-                [2.13, 2.36, 2.10],
-                [1.33, 0.99, 2.92],
-                [0.45, 1.24, 2.18],
-                [0.57, 0.56, 1.44],
+                ("7.9e-10", [None; 3]),
+                ("1.2e-7", [None; 3]),
+                ("1.8e-5", [None; 3]),
+                ("2.5e-6", [Some(0.45), Some(1.24), Some(2.18)]),
+                ("6.7e-8", [Some(0.57), Some(0.56), Some(1.44)]),
             ],
         ),
         (
             12,
             [
-                [2.66, 2.69, 2.63],
-                [2.23, 2.09, 2.22],
-                [1.54, 2.03, 1.82],
-                [0.72, 1.54, 2.12],
-                [0.04, 0.94, 1.87],
+                ("1.8e-8", [Some(2.66), Some(2.69), None]),
+                ("8.7e-6", [Some(2.23), Some(2.09), Some(2.22)]),
+                ("2.3e-3", [None; 3]),
+                ("3.4e-5", [None, Some(1.54), Some(2.12)]),
+                ("1.6e-7", [None, None, Some(1.87)]),
             ],
         ),
     ];
@@ -784,28 +862,14 @@ fn elastic_silc_voltage_dependence_is_set_by_the_assumed_trap_depth() {
             "{layers} layers: {mean:.1} defects ({fewest} to {most}), {:.2e} per cm^3",
             mean / (side * side * T_SILC) * 1.0e-6
         );
-        let mut all = Vec::new();
-        for (depth, row) in DEPTHS.into_iter().zip(table) {
-            let j = |f: f64| silc_density(lat, &pops, depth, 1.0e13, f);
-            let phi = WINDOWS.map(|(a, b)| apparent_barrier_ev((a, j(a)), (b, j(b))));
-            eprintln!(
-                "| {layers} | {depth:.1} | {:.1e} | {:.2} | {:.2} | {:.2} |",
-                j(6.0e8),
-                phi[0],
-                phi[1],
-                phi[2]
-            );
-            for (value, reported) in phi.iter().zip(row) {
-                assert!((value - reported).abs() < 0.0051, "{value} at {depth} eV");
-            }
-            all.extend(phi);
+        for (depth, (current, row)) in SILC_DEPTHS.into_iter().zip(table) {
+            let (j6, phi) = silc_windows(|f| silc_density(lat, &pops, depth, 1.0e13, f));
+            let [a, b, c] = phi.map(|v| v.map_or_else(|| "—".to_owned(), |x| format!("{x:.2}")));
+            eprintln!("| {layers} | {depth:.1} | {j6:.1e} | {a} | {b} | {c} |");
+            assert_eq!(format!("{j6:.1e}"), current, "{layers} layers, {depth} eV");
+            let rounded = phi.map(|v| v.map(|x| (100.0 * x).round() / 100.0));
+            assert_eq!(rounded, row, "{layers} layers, {depth} eV");
         }
-        // The same channel and defects give barriers on both sides of the
-        // measured value near 1 eV and of the 2.2 eV Takagi et al. report
-        // for their own elastic model, so the slope alone decides nothing
-        // while the trap depth is assumed.
-        let (lo, hi) = min_max(&all);
-        assert!(lo < 1.0 && hi > 2.2, "{layers} layers: {lo} to {hi}");
     }
     // The assumed attempt frequency scales the magnitude and not the shape.
     let (lat, pops) = silc_populations(6);
