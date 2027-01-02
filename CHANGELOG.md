@@ -34,7 +34,10 @@ All notable changes to this project are recorded here. The format follows
   in a 5.8 nm film with a control using evenly spaced traps (#360). The
   control gives apparent Fowler–Nordheim barriers of 0.34 to 2.59 eV across
   trap depths and field windows. The report flags slope reversals on coarse
-  M1 lattices. The comparison with a measured stressed curve remains open.
+  M1 lattices. Against Takagi et al. at 1.15 C/cm², the control rises too
+  steeply at four of five assumed depths. On intact 2.5 nm SiO2 from
+  Schuegraf and Hu, the unchanged Lo fit underpredicts by up to 309× over
+  4.83 decades through 2 V.
 
 - A `[capacitive]` section of `frenkel-cli run` and `frenkel.run` (#898,
   M5/M6, [`docs/design/m6-cli.md`](docs/design/m6-cli.md)): the coupled

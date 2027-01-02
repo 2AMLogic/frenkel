@@ -4,16 +4,16 @@
 //! Three parts.
 //!
 //! **Measured curves.** The direct-tunnelling channel against digitized
-//! measurements: thin SiO2 at four thicknesses (Lo et al. 1997, Fig. 2) and a
-//! deposited HfO2 film on SiO2 (Xu et al. 2002, Fig. 1). The points are in
-//! `docs/validation/conduction-leakage-*.csv`; only rows flagged `ok` are
-//! compared. The tests check the residual extrema to the precision of
-//! the report, including the misses at 0.55 V on SiO2 and on the HfO2 stack.
+//! measurements: SiO2 (Lo et al. 1997, Fig. 2 and Schuegraf and Hu 1994,
+//! Fig. 11) and a deposited HfO2 film on SiO2 (Xu et al. 2002, Fig. 1).
+//! The points are in `docs/validation/conduction-leakage-*.csv`. Only rows
+//! flagged `ok` are compared. The tests check the residual extrema to the
+//! precision of the report, including the misses on SiO2 and the HfO2 stack.
 //!
-//! **Voltage dependence of the stress-induced leakage**, model side only: the
+//! **Stress-induced leakage** against Takagi et al. 1999, Fig. 4. The
 //! elastic trap-assisted channel on pre-breakdown M1 defect populations of a
-//! 5.8 nm film and a control with uniformly spaced traps. No measured
-//! stressed curve is in the tree.
+//! 5.8 nm film and a control with uniformly spaced traps. Neither density
+//! nor attempt frequency is calibrated to the experimental stress.
 //!
 //! **Read-bias resistance** of the M4 stack for intact, stressed and
 //! broken-down films. Every barrier, mass, trap depth and spot parameter
@@ -488,7 +488,7 @@ fn sio2_mass_is_the_least_squares_value_on_the_fit_curve() {
 }
 
 #[test]
-fn sio2_direct_tunnelling_misses_the_factor_of_four_only_at_055_v() {
+fn lo_direct_tunnelling_misses_the_factor_of_four_only_at_055_v() {
     let stated = [
         (47, -0.26, 0.95),
         (43, -0.18, 0.48),
@@ -523,6 +523,80 @@ fn sio2_direct_tunnelling_misses_the_factor_of_four_only_at_055_v() {
         all.extend(points);
     }
     assert!(decades(&all) > 4.5);
+}
+
+/// Largest ratio in either direction, reported to three significant digits.
+fn check_magnitude(r: &[f64], low: f64, high: f64, factor: f64) {
+    let (lo, hi) = min_max(r);
+    assert_extrema((lo, hi), low, high);
+    let actual = 10.0_f64.powf(hi.max(-lo));
+    assert!(
+        (actual / factor - 1.0).abs() < 0.005,
+        "{actual} vs {factor}"
+    );
+}
+
+/// Schuegraf and Hu, IEEE Trans. Electron Devices 41, 764 (1994),
+/// doi:10.1109/16.285029, Fig. 11. Positive gate bias, ignoring the
+/// polysilicon drop, as in the Lo fit. No refit on any of these devices.
+#[test]
+fn schuegraf_held_out_sio2_with_lo_mass() {
+    let csv = include_str!("../../../docs/validation/conduction-leakage-schuegraf1994.csv");
+    // Label (nm), count, measured span, residual bounds, factor,
+    // then count, span and upper residual through 2 V where available.
+    let stated = [
+        (
+            "2.5",
+            44,
+            6.90,
+            -2.49,
+            -0.02,
+            309.0,
+            Some((20, 4.83, -0.24)),
+        ),
+        ("3.0", 43, 6.63, -1.90, 0.28, 79.8, Some((15, 2.59, -1.23))),
+        ("3.5", 37, 6.21, -2.61, 0.10, 407.0, Some((7, 0.81, -2.35))),
+        ("5.1", 34, 6.23, -1.28, -0.61, 19.0, None),
+        ("7.6", 44, 5.98, -0.85, -0.36, 7.08, None),
+    ];
+    eprintln!("figure,nm,Vg,measured_A_cm2,model_A_cm2,log10_ratio");
+    for (label, count, span, low, high, factor, low_bias) in stated {
+        let points = measured(csv, 1, |c| c[0] == label);
+        let t = finite(label) * 1e-9;
+        let film = sio2_film(t, M_SIO2);
+        let r = residuals(&film, t / 3.0, &points);
+        for (&(v, j), &log) in points.iter().zip(&r) {
+            assert!(
+                !film.mechanism_windows(v, &[1]).unwrap()[0]
+                    .unwrap()
+                    .truncated
+            );
+            eprintln!(
+                "schuegraf,{label},{v:.1},{j:.3e},{:.3e},{log:+.4}",
+                j * 10f64.powf(log)
+            );
+        }
+        eprintln!("{}", table_row(label, &points, &r));
+        assert_eq!(points.len(), count);
+        assert!((decades(&points) - span).abs() < 0.005);
+        check_magnitude(&r, low, high, factor);
+
+        // A second thickness spanning four decades without counting
+        // high-field points beyond the direct-tunnelling regime.
+        let n = points.partition_point(|&(v, _)| v <= 2.0);
+        if let Some((expected, decades_low, upper)) = low_bias {
+            eprintln!("{}", table_row(label, &points[..n], &r[..n]));
+            assert_eq!(n, expected);
+            assert!((decades(&points[..n]) - decades_low).abs() < 0.005);
+            check_magnitude(&r[..n], low, upper, factor);
+            if label == "2.5" {
+                assert_eq!(points[18], (1.9, 1.287));
+                assert!((r[18] + 2.49).abs() < 0.005);
+            }
+        } else {
+            assert_eq!(n, 0);
+        }
+    }
 }
 
 #[test]
@@ -669,11 +743,11 @@ fn tunnelling_alone_misses_the_measured_temperature_dependence() {
 }
 
 // ---------------------------------------------------------------------------
-// Voltage dependence of the stress-induced leakage: model side (#360)
+// Voltage dependence of the stress-induced leakage (#360)
 // ---------------------------------------------------------------------------
 
 /// Oxide thickness of the stressed devices of Takagi et al. 1999
-/// (doi:10.1109/16.740901), m. No curve of that paper is used here.
+/// (doi:10.1109/16.740901), m.
 const T_SILC: f64 = 5.8e-9;
 /// Lateral side of the film of the SILC scenario, cells.
 const SILC_SIDE: u32 = 20;
@@ -704,7 +778,7 @@ fn silc_populations(layers: u32) -> (Lattice, Vec<Vec<u32>>) {
 }
 
 /// Mean trap-assisted current density (A/cm^2) of the populations at the
-/// oxide field `f` (V/m), for traps `depth_ev` below the band edge and the
+/// signed oxide field `f` (V/m), for traps `depth_ev` below the band edge and the
 /// attempt frequency `nu0` (1/s). The stress-induced excess alone: no
 /// direct-tunnelling channel.
 fn silc_density(lat: Lattice, pops: &[Vec<u32>], depth_ev: f64, nu0: f64, f: f64) -> f64 {
@@ -725,7 +799,9 @@ fn silc_density(lat: Lattice, pops: &[Vec<u32>], depth_ev: f64, nu0: f64, f: f64
                 defects,
                 spot: None,
             };
-            film.at_stack_voltage(&state, f * T_SILC).unwrap().i_total
+            let current = film.at_stack_voltage(&state, f * T_SILC).unwrap().i_total;
+            assert!(current * f >= 0.0);
+            current.abs()
         })
         .sum();
     let side = a0 * f64::from(SILC_SIDE);
@@ -756,6 +832,16 @@ fn apparent_barrier_ev(points: &[(f64, f64)]) -> Option<f64> {
     Some((3.0 * HBAR.value() * Q * b / (4.0 * (2.0 * M_SIO2 * M0).sqrt())).powf(2.0 / 3.0) / Q)
 }
 
+/// Reject a reversal even between the measurement voltages. Require
+/// the same decision on the grid with twice the step.
+fn checked_barrier(window: &[(f64, f64)]) -> Option<f64> {
+    assert_eq!(window.len() % 2, 1);
+    let every_other: Vec<_> = window.iter().copied().step_by(2).collect();
+    let barrier = apparent_barrier_ev(window);
+    assert_eq!(barrier, apparent_barrier_ev(&every_other), "field step");
+    barrier
+}
+
 /// Sample 4 to 8 MV/cm once in steps of 0.03125 MV/cm. Return J at 6 MV/cm
 /// and the barriers for 4–6, 5–7 and 6–8 MV/cm (report section 5). Every
 /// other point must give the same result: a wider step can miss a slope
@@ -770,10 +856,7 @@ fn silc_windows(j: impl Fn(f64) -> f64) -> (f64, [Option<f64>; 3]) {
         .collect();
     let barriers = [0, 1, 2].map(|start| {
         let window = &points[start * PER_MV..=(start + 2) * PER_MV];
-        let every_other: Vec<_> = window.iter().copied().step_by(2).collect();
-        let barrier = apparent_barrier_ev(window);
-        assert_eq!(barrier, apparent_barrier_ev(&every_other), "field step");
-        barrier
+        checked_barrier(window)
     });
     (points[2 * PER_MV].1, barriers)
 }
@@ -797,20 +880,24 @@ fn apparent_barrier_requires_a_negative_slope_throughout() {
     }
 }
 
-/// Midpoint average over trap position at one fixed depth. The column
-/// area and the number of traps give only a common current scale.
-fn uniform_silc_barriers(depth_ev: f64, n: u32) -> [f64; 3] {
+/// Midpoint average over trap position at one fixed depth. Current
+/// density in A/cm² for one trap per column of area A0².
+fn uniform_silc_density(depth_ev: f64, n: u32) -> impl Fn(f64) -> f64 {
     let layer = silc_layer();
     let tat =
         TrapAssistedTunnelling::new(p(depth_ev * Q, "J"), p(1.0e13, "1/s"), p(A0, "m")).unwrap();
     let traps: Vec<_> = (0..n)
         .map(|k| ColumnDefect::new((f64::from(k) + 0.5) * T_SILC / f64::from(n)))
         .collect();
-    let (_, barriers) = silc_windows(|f| {
+    move |f| {
         let solution = solve_stack_uncharged(&[layer.layer()], f * T_SILC).unwrap();
         let profile = PotentialProfile::new(&[layer], &solution).unwrap();
-        tat.current_density(&profile, &traps, 300.0).unwrap() / f64::from(n)
-    });
+        tat.current_density(&profile, &traps, 300.0).unwrap() / f64::from(n) * 1.0e-4
+    }
+}
+
+fn uniform_silc_barriers(depth_ev: f64, n: u32) -> [f64; 3] {
+    let (_, barriers) = silc_windows(uniform_silc_density(depth_ev, n));
     barriers.map(|b| b.expect("the resolved Fowler-Nordheim plot must fall with 1/F"))
 }
 
@@ -888,5 +975,143 @@ fn elastic_silc_on_coarse_m1_lattices_has_slope_reversals() {
         let ratio =
             silc_density(lat, &pops, 2.5, 1.0e14, f) / silc_density(lat, &pops, 2.5, 1.0e13, f);
         assert!((ratio - 10.0).abs() < 1.0e-9, "{ratio}");
+    }
+}
+
+/// Takagi et al., doi:10.1109/16.740899, Eq. (1), in magnitudes.
+/// Use the 1.12 eV Si gap of doi:10.1109/16.740901, p. 352. F is a
+/// magnitude for the FN plot. The stack sees a negative gate voltage.
+fn takagi_field(v_gate: f64) -> f64 {
+    const DROP_V: f64 = 1.12;
+    assert!(v_gate < -DROP_V);
+    (-v_gate - DROP_V) / T_SILC
+}
+
+/// Raw and normalized residuals use the measured grid. Only the slope
+/// sign check samples more finely, at 1/8 and 1/4 of each voltage step.
+fn compare_takagi(
+    name: &str,
+    depth: f64,
+    data: &[(f64, f64)],
+    density: impl Fn(f64) -> f64,
+    expected: (f64, f64, f64, f64, f64, Option<f64>),
+) {
+    let mut r = Vec::new();
+    let mut fine: Vec<(f64, f64)> = Vec::new();
+    for &(v, observed) in data {
+        let f = takagi_field(v);
+        if let Some(&(prev, _)) = fine.last() {
+            for i in 1..8 {
+                let mid = prev + (f - prev) * f64::from(i) / 8.0;
+                fine.push((mid, density(-mid)));
+            }
+        }
+        let model = density(-f);
+        fine.push((f, model));
+        let log = (model / observed).log10();
+        r.push(log);
+        eprintln!(
+            "takagi,{name},{depth:.1},{v:.1},{observed:.3e},{model:.3e},{log:+.4},{:+.4}",
+            log - r[0]
+        );
+    }
+    let phi = checked_barrier(&fine);
+    let shape = r.last().unwrap() - r[0];
+    let worst = r.iter().map(|x| (x - r[0]).abs()).fold(0.0, f64::max);
+    eprintln!(
+        "{} {shape:+.2} | {worst:.2} | {phi:.3?} |",
+        table_row(&format!("{name} {depth:.1}"), data, &r)
+    );
+    let (low, high, factor, rise, deviation, barrier) = expected;
+    check_magnitude(&r, low, high, factor);
+    assert!((shape - rise).abs() < 0.005);
+    assert!((worst - deviation).abs() < 0.005);
+    assert_eq!(phi.map(|x| (1000.0 * x).round() / 1000.0), barrier);
+}
+
+#[test]
+fn takagi_stressed_oxide_against_elastic_silc() {
+    let csv = include_str!("../../../docs/validation/conduction-leakage-takagi1999.csv");
+    let data = measured(csv, 1, |c| c[0] == "5.8");
+    let fields: Vec<_> = data.iter().map(|&(v, j)| (takagi_field(v), j)).collect();
+    assert_eq!(data.len(), 15);
+    assert_eq!(data[0], (-3.8, 1.093e-9));
+    assert_eq!(data[14], (-5.2, 5.029e-8));
+    assert!(data
+        .windows(2)
+        .all(|w| (w[0].0 - w[1].0 - 0.1).abs() < 1e-12));
+    assert!((decades(&data) - 1.66).abs() < 0.005);
+    let phi = apparent_barrier_ev(&fields).unwrap();
+    assert!((phi - 0.910).abs() < 0.0005);
+
+    // Fig. 4 has no paired initial series. Compare directly to the
+    // SILC-dominated symbols. The intact Lo channel is a sensitivity
+    // check only, never subtracted as if it were a measurement.
+    let intact = sio2_film(T_SILC, M_SIO2);
+    let mut max_fraction: f64 = 0.0;
+    for &(f, j) in &fields {
+        assert!(1e9 / f > 1.4); // Fig. 5, inverse field in nm/V
+        let base = j_a_per_cm2(&intact, T_SILC / 3.0, -f * T_SILC);
+        assert!(base.is_finite() && base > 0.0);
+        max_fraction = max_fraction.max(base / j);
+        eprintln!("intact at {:.2} MV/cm {base:.2e} vs {j:.2e}", f * 1e-8);
+    }
+    assert!((max_fraction - 0.151).abs() < 0.0005);
+
+    // Section 5, in SILC_DEPTHS order: min and max log residual,
+    // factor, normalized end and worst deviation, FN barrier or reversal.
+    let control = [
+        (-4.42, 0.52, 2.64e4, 4.94, 4.94, Some(2.594)),
+        (-0.78, 2.92, 825.0, 3.69, 3.69, Some(2.234)),
+        (3.33, 5.41, 2.56e5, 2.07, 2.07, Some(1.721)),
+        (2.27, 3.35, 2.23e3, 0.92, 0.92, Some(1.301)),
+        (0.30, 0.82, 6.63, -0.40, 0.52, Some(0.713)),
+    ];
+    let six = [
+        (-4.49, 0.22, 3.07e4, 4.14, 4.71, None),
+        (-0.59, 3.37, 2.36e3, 3.96, 3.96, None),
+        (2.98, 4.27, 1.86e4, 0.46, 0.83, None),
+        (2.35, 3.27, 1.85e3, 0.43, 0.49, Some(1.102)),
+        (0.42, 1.07, 11.7, -0.64, 0.64, Some(0.576)),
+    ];
+    let twelve = [
+        (-3.25, 1.67, 1.80e3, 4.92, 4.92, None),
+        (0.29, 3.55, 3.54e3, 3.25, 3.25, None),
+        (4.03, 6.77, 5.92e6, 2.74, 2.74, None),
+        (3.19, 4.35, 2.22e4, 1.11, 1.11, Some(1.373)),
+        (1.17, 1.76, 57.6, -0.28, 0.59, None),
+    ];
+    eprintln!("figure,population,depth_eV,Vg,measured_A_cm2,model_A_cm2,log10_ratio,normalized");
+    for (layers, total, table) in [(6, 8462, six), (12, 22744, twelve)] {
+        let (lat, pops) = silc_populations(layers);
+        let count = pops.iter().map(Vec::len).sum::<usize>();
+        assert_eq!(count, total);
+        let side = lat.a0().value() * f64::from(SILC_SIDE);
+        let sheet = count as f64 / (pops.len() as f64 * side * side);
+        eprintln!(
+            "{layers} layers, {count} defects, {:.4e} cm^-3",
+            sheet / T_SILC * 1e-6
+        );
+        for (i, depth) in SILC_DEPTHS.into_iter().enumerate() {
+            if layers == 6 {
+                // Keep the six-layer mean trap count per area, varying
+                // only the distribution across the oxide.
+                let uniform = uniform_silc_density(depth, 400);
+                compare_takagi(
+                    "uniform",
+                    depth,
+                    &data,
+                    |f| uniform(f) * sheet * A0 * A0,
+                    control[i],
+                );
+            }
+            compare_takagi(
+                &format!("M1-{layers}"),
+                depth,
+                &data,
+                |f| silc_density(lat, &pops, depth, 1e13, f),
+                table[i],
+            );
+        }
     }
 }
