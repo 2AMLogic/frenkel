@@ -30,6 +30,12 @@ All notable changes to this project are recorded here. The format follows
   polarity and temperature dependence. The digitized points are in
   `docs/validation/conduction-leakage-*.csv`. No library code changes.
 
+- The leakage report compares elastic stress-induced leakage on M1 defects
+  in a 5.8 nm film with a control using evenly spaced traps (#360). The
+  control gives apparent Fowler–Nordheim barriers of 0.34 to 2.59 eV across
+  trap depths and field windows. The report flags slope reversals on coarse
+  M1 lattices. The comparison with a measured stressed curve remains open.
+
 - A `[capacitive]` section of `frenkel-cli run` and `frenkel.run` (#898,
   M5/M6, [`docs/design/m6-cli.md`](docs/design/m6-cli.md)): the coupled
   capacitive discharge through a growing spot, with series inductance, an

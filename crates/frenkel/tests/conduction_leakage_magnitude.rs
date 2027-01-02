@@ -1,7 +1,7 @@
 //! Pre-breakdown leakage in absolute magnitude (#360;
 //! `docs/validation/conduction-leakage.md`).
 //!
-//! Two parts.
+//! Three parts.
 //!
 //! **Measured curves.** The direct-tunnelling channel against digitized
 //! measurements: thin SiO2 at four thicknesses (Lo et al. 1997, Fig. 2) and a
@@ -9,6 +9,11 @@
 //! `docs/validation/conduction-leakage-*.csv`; only rows flagged `ok` are
 //! compared. The tests check the residual extrema to the precision of
 //! the report, including the misses at 0.55 V on SiO2 and on the HfO2 stack.
+//!
+//! **Voltage dependence of the stress-induced leakage**, model side only: the
+//! elastic trap-assisted channel on pre-breakdown M1 defect populations of a
+//! 5.8 nm film and a control with uniformly spaced traps. No measured
+//! stressed curve is in the tree.
 //!
 //! **Read-bias resistance** of the M4 stack for intact, stressed and
 //! broken-down films. Every barrier, mass, trap depth and spot parameter
@@ -27,14 +32,14 @@ use frenkel::conduction::stack::{
     SemiconductorSide, SeriesCircuit, Spot, SpotModel, StackIv, StackState,
 };
 use frenkel::conduction::{
-    Conduction, ConductionLayer, DirectTunnelling, DtQuadrature, ElectrodeOffsets, Lowering,
-    PooleFrenkel, TrapAssistedTunnelling,
+    ColumnDefect, Conduction, ConductionLayer, DirectTunnelling, DtQuadrature, ElectrodeOffsets,
+    Lowering, PooleFrenkel, PotentialProfile, TrapAssistedTunnelling,
 };
-use frenkel::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE};
-use frenkel::fields::Layer;
-use frenkel::lattice::NeighbourRule;
+use frenkel::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE, HBAR};
+use frenkel::fields::{solve_stack_uncharged, Layer};
+use frenkel::lattice::{Lattice, NeighbourRule};
 use frenkel::parameter::Source;
-use frenkel::percolation::{run_sample, DefectOrder};
+use frenkel::percolation::{run_sample, DefectOrder, Detector};
 use frenkel::rng::run_samples;
 use frenkel::testing::assert_f64_bits_identical_across_threads;
 
@@ -410,12 +415,13 @@ fn assert_extrema((lo, hi): (f64, f64), low: f64, high: f64) {
 /// One row of a residual table of `docs/validation/conduction-leakage.md`:
 /// number of points, voltage range, decades of measured current, then the
 /// mean, lowest and highest `log10(J_model / J_measured)` with the voltages
-/// of the two extremes.
+/// of the two extremes, and the factor the whole series is within (sections
+/// 3 and 4 leave that last column to the summary in section 9).
 fn table_row(name: &str, points: &[(f64, f64)], r: &[f64]) -> String {
     let at = |target: f64| points[r.iter().position(|&x| x == target).unwrap()].0;
     let (lo, hi) = min_max(r);
     format!(
-        "| {name} | {} | {:.2} to {:.2} | {:.2} | {:+.2} | {lo:+.2} ({:.2} V) | {hi:+.2} ({:.2} V) |",
+        "| {name} | {} | {:.2} to {:.2} | {:.2} | {:+.2} | {lo:+.2} ({:.2} V) | {hi:+.2} ({:.2} V) | {:.2e} |",
         points.len(),
         points[0].0,
         points[points.len() - 1].0,
@@ -423,6 +429,7 @@ fn table_row(name: &str, points: &[(f64, f64)], r: &[f64]) -> String {
         r.iter().sum::<f64>() / r.len() as f64,
         at(lo),
         at(hi),
+        10.0_f64.powf(hi.max(-lo)),
     )
 }
 
@@ -580,16 +587,19 @@ fn semiconductor_electrode_path_is_zero_below_the_surface_potential() {
 
 #[test]
 fn hfo2_stack_with_read_parameters_overestimates_xu_2002() {
-    // No parameter is fitted to these curves. (panel, temperature, stated
-    // residual range in decades.)
+    // No parameter is fitted to these curves.
+    // (panel, temperature, points, decades measured, residual range). Dropping
+    // points would change the means without moving the extrema.
     let stated = [
-        ("a", "25", 4.52, 5.36),
-        ("a", "125", 3.46, 5.21),
-        ("b", "25", 2.50, 3.54),
-        ("b", "125", 2.36, 3.44),
+        ("a", "25", 23, 4.60, 4.52, 5.36),
+        ("a", "125", 27, 5.85, 3.46, 5.21),
+        ("b", "25", 24, 2.17, 2.50, 3.54),
+        ("b", "125", 26, 2.29, 2.36, 3.44),
     ];
-    for (panel, celsius, low, high) in stated {
+    for (panel, celsius, count, span, low, high) in stated {
         let points = xu_points(panel, celsius);
+        assert_eq!(points.len(), count, "({panel}) {celsius} C");
+        assert!((decades(&points) - span).abs() < 0.005);
         let r = hfo2_residuals(panel, celsius, M_HFO2_ZHU);
         eprintln!(
             "{}",
@@ -597,9 +607,6 @@ fn hfo2_stack_with_read_parameters_overestimates_xu_2002() {
         );
         assert_extrema(min_max(&r), low, high);
     }
-    // The substrate-injection curve at 25 C is the one that spans more than
-    // four decades at low bias.
-    assert!(decades(&xu_points("a", "25")) > 4.0);
 }
 
 #[test]
@@ -658,5 +665,228 @@ fn tunnelling_alone_misses_the_measured_temperature_dependence() {
             / j_a_per_cm2(&hfo2_stack(M_HFO2_ZHU, si, 298.15), 1.0e-9, v);
         eprintln!("| {v:+.1} V | {data:.1} | {model:.2} |");
         assert!(model > 1.0 && model < 1.2, "{model}");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Voltage dependence of the stress-induced leakage: model side (#360)
+// ---------------------------------------------------------------------------
+
+/// Oxide thickness of the stressed devices of Takagi et al. 1999
+/// (doi:10.1109/16.740901), m. No curve of that paper is used here.
+const T_SILC: f64 = 5.8e-9;
+/// Lateral side of the film of the SILC scenario, cells.
+const SILC_SIDE: u32 = 20;
+/// Assumed depths below the local conduction-band edge, eV, one per curve.
+const SILC_DEPTHS: [f64; 5] = [1.0, 1.5, 2.0, 2.5, 3.0];
+
+fn silc_layer() -> ConductionLayer {
+    ConductionLayer::from_ev(Layer::new(T_SILC, 3.9), PHI_SIO2_EV, LO, M_SIO2, FIT_LO).unwrap()
+}
+
+/// Pre-breakdown M1 populations of a 5.8 nm film of `layers` cells: per
+/// sample, the first half of the defects of the draw that first percolates.
+/// This is the "stressed" convention of [`ensemble`] and carries no fluence.
+fn silc_populations(layers: u32) -> (Lattice, Vec<Vec<u32>>) {
+    let lat = lattice_with(T_SILC / f64::from(layers), SILC_SIDE, layers);
+    let populations = (0..SAMPLES)
+        .map(|sample| {
+            let k = run_sample(&lat, NeighbourRule::Face, 360, sample).defects as usize;
+            let mut film = Detector::new(lat, NeighbourRule::Face);
+            for cell in DefectOrder::new(360, sample, lat.cell_count()).take(k / 2) {
+                film.add(cell);
+            }
+            assert!(!film.is_broken_down(), "sample {sample}");
+            film.defects().to_vec()
+        })
+        .collect();
+    (lat, populations)
+}
+
+/// Mean trap-assisted current density (A/cm^2) of the populations at the
+/// oxide field `f` (V/m), for traps `depth_ev` below the band edge and the
+/// attempt frequency `nu0` (1/s). The stress-induced excess alone: no
+/// direct-tunnelling channel.
+fn silc_density(lat: Lattice, pops: &[Vec<u32>], depth_ev: f64, nu0: f64, f: f64) -> f64 {
+    let a0 = lat.a0().value();
+    let tat = TrapAssistedTunnelling::new(p(depth_ev * Q, "J"), p(nu0, "1/s"), p(a0, "m")).unwrap();
+    let film = StackIv::new(
+        vec![silc_layer()],
+        lat,
+        vec![Box::new(tat)],
+        300.0,
+        no_circuit(),
+    )
+    .unwrap();
+    let total: f64 = pops
+        .iter()
+        .map(|defects| {
+            let state = StackState {
+                defects,
+                spot: None,
+            };
+            film.at_stack_voltage(&state, f * T_SILC).unwrap().i_total
+        })
+        .sum();
+    let side = a0 * f64::from(SILC_SIDE);
+    total / (pops.len() as f64 * side * side) * 1.0e-4
+}
+
+/// Apparent Fowler-Nordheim barrier (eV) for a window of `(F in V/m, J)`
+/// in increasing field order. Use the chord slope `-B` of `ln(J / F^2)`
+/// against `1 / F` only if every sampled interval has negative slope.
+/// `B = 4 sqrt(2 m) phi^(3/2) / (3 hbar q)` with `m` = [`M_SIO2`]
+/// (`docs/design/m4-conduction.md` section 2.1). Any overall scale of `J`
+/// cancels.
+fn apparent_barrier_ev(points: &[(f64, f64)]) -> Option<f64> {
+    assert!(points.len() >= 3, "need at least one interior point");
+    let y = |(f, j): (f64, f64)| j.ln() - 2.0 * f.ln();
+    for &(f, j) in points {
+        assert!(f > 0.0 && f.is_finite() && j > 0.0 && j.is_finite());
+    }
+    for pair in points.windows(2) {
+        assert!(pair[0].0 < pair[1].0);
+        if y(pair[1]) <= y(pair[0]) {
+            return None;
+        }
+    }
+    let first = points[0];
+    let last = points[points.len() - 1];
+    let b = (y(last) - y(first)) / (1.0 / first.0 - 1.0 / last.0);
+    Some((3.0 * HBAR.value() * Q * b / (4.0 * (2.0 * M_SIO2 * M0).sqrt())).powf(2.0 / 3.0) / Q)
+}
+
+/// Sample 4 to 8 MV/cm once in steps of 0.03125 MV/cm. Return J at 6 MV/cm
+/// and the barriers for 4–6, 5–7 and 6–8 MV/cm (report section 5). Every
+/// other point must give the same result: a wider step can miss a slope
+/// reversal and accept its window.
+fn silc_windows(j: impl Fn(f64) -> f64) -> (f64, [Option<f64>; 3]) {
+    const PER_MV: usize = 32;
+    let points: Vec<_> = (0..=4 * PER_MV)
+        .map(|i| {
+            let f = 4.0e8 + i as f64 * 1.0e8 / PER_MV as f64;
+            (f, j(f))
+        })
+        .collect();
+    let barriers = [0, 1, 2].map(|start| {
+        let window = &points[start * PER_MV..=(start + 2) * PER_MV];
+        let every_other: Vec<_> = window.iter().copied().step_by(2).collect();
+        let barrier = apparent_barrier_ev(window);
+        assert_eq!(barrier, apparent_barrier_ev(&every_other), "field step");
+        barrier
+    });
+    (points[2 * PER_MV].1, barriers)
+}
+
+#[test]
+fn apparent_barrier_recovers_a_fowler_nordheim_barrier() {
+    let b = 4.0 * (2.0 * M_SIO2 * M0).sqrt() * (2.2 * Q).powf(1.5) / (3.0 * HBAR.value() * Q);
+    let point = |f: f64| (f, 7.0e-9 * f * f * (-b / f).exp());
+    let phi = apparent_barrier_ev(&[5.0e8, 6.0e8, 7.0e8].map(point)).unwrap();
+    assert!((phi - 2.2).abs() < 1.0e-9, "{phi}");
+}
+
+#[test]
+fn apparent_barrier_requires_a_negative_slope_throughout() {
+    // J rises throughout and J/F² ends higher, but it dips at the midpoint.
+    let dip = [(1.0, 1.0), (2.0, 2.0), (3.0, 18.0)];
+    let flat = [(1.0, 1.0), (2.0, 4.0), (3.0, 18.0)];
+    let wrong_sign = [(1.0, 1.0), (2.0, 2.0), (3.0, 3.0)];
+    for window in [dip, flat, wrong_sign] {
+        assert_eq!(apparent_barrier_ev(&window), None);
+    }
+}
+
+/// Midpoint average over trap position at one fixed depth. The column
+/// area and the number of traps give only a common current scale.
+fn uniform_silc_barriers(depth_ev: f64, n: u32) -> [f64; 3] {
+    let layer = silc_layer();
+    let tat =
+        TrapAssistedTunnelling::new(p(depth_ev * Q, "J"), p(1.0e13, "1/s"), p(A0, "m")).unwrap();
+    let traps: Vec<_> = (0..n)
+        .map(|k| ColumnDefect::new((f64::from(k) + 0.5) * T_SILC / f64::from(n)))
+        .collect();
+    let (_, barriers) = silc_windows(|f| {
+        let solution = solve_stack_uncharged(&[layer.layer()], f * T_SILC).unwrap();
+        let profile = PotentialProfile::new(&[layer], &solution).unwrap();
+        tat.current_density(&profile, &traps, 300.0).unwrap() / f64::from(n)
+    });
+    barriers.map(|b| b.expect("the resolved Fowler-Nordheim plot must fall with 1/F"))
+}
+
+#[test]
+fn elastic_silc_barriers_converge_with_uniform_trap_positions() {
+    let stated = [
+        [2.59, 2.59, 2.59],
+        [2.23, 2.24, 2.23],
+        [1.66, 1.77, 1.83],
+        [0.64, 1.47, 2.17],
+        [0.34, 0.79, 1.72],
+    ];
+    for (depth, row) in SILC_DEPTHS.into_iter().zip(stated) {
+        let coarse = uniform_silc_barriers(depth, 200);
+        let fine = uniform_silc_barriers(depth, 400);
+        eprintln!(
+            "| {depth:.1} | {:.2} | {:.2} | {:.2} |",
+            fine[0], fine[1], fine[2]
+        );
+        for ((a, b), reported) in coarse.into_iter().zip(fine).zip(row) {
+            assert!((a - b).abs() < 1.0e-5, "{depth} eV: {a} vs {b}");
+            assert!((b - reported).abs() < 0.005, "{b} at {depth} eV");
+        }
+    }
+}
+
+#[test]
+fn elastic_silc_on_coarse_m1_lattices_has_slope_reversals() {
+    // Pin the current at 6 MV/cm even for rows where every window reverses.
+    // Each row gives J to two significant digits and three barriers in eV.
+    let stated = [
+        (
+            6,
+            [
+                ("7.9e-10", [None; 3]),
+                ("1.2e-7", [None; 3]),
+                ("1.8e-5", [None; 3]),
+                ("2.5e-6", [Some(0.45), Some(1.24), Some(2.18)]),
+                ("6.7e-8", [Some(0.57), Some(0.56), Some(1.44)]),
+            ],
+        ),
+        (
+            12,
+            [
+                ("1.8e-8", [Some(2.66), None, None]),
+                ("8.7e-6", [Some(2.23), None, None]),
+                ("2.3e-3", [None; 3]),
+                ("3.4e-5", [None, Some(1.54), Some(2.12)]),
+                ("1.6e-7", [None, None, Some(1.87)]),
+            ],
+        ),
+    ];
+    for (layers, table) in stated {
+        let (lat, pops) = silc_populations(layers);
+        let counts: Vec<f64> = pops.iter().map(|d| d.len() as f64).collect();
+        let mean = counts.iter().sum::<f64>() / counts.len() as f64;
+        let (fewest, most) = min_max(&counts);
+        let side = lat.a0().value() * f64::from(SILC_SIDE);
+        eprintln!(
+            "{layers} layers: {mean:.1} defects ({fewest} to {most}), {:.2e} per cm^3",
+            mean / (side * side * T_SILC) * 1.0e-6
+        );
+        for (depth, (current, row)) in SILC_DEPTHS.into_iter().zip(table) {
+            let (j6, phi) = silc_windows(|f| silc_density(lat, &pops, depth, 1.0e13, f));
+            let [a, b, c] = phi.map(|v| v.map_or_else(|| "—".to_owned(), |x| format!("{x:.2}")));
+            eprintln!("| {layers} | {depth:.1} | {j6:.1e} | {a} | {b} | {c} |");
+            assert_eq!(format!("{j6:.1e}"), current, "{layers} layers, {depth} eV");
+            let rounded = phi.map(|v| v.map(|x| (100.0 * x).round() / 100.0));
+            assert_eq!(rounded, row, "{layers} layers, {depth} eV");
+        }
+    }
+    // The assumed attempt frequency scales the magnitude and not the shape.
+    let (lat, pops) = silc_populations(6);
+    for f in [4.0e8, 8.0e8] {
+        let ratio =
+            silc_density(lat, &pops, 2.5, 1.0e14, f) / silc_density(lat, &pops, 2.5, 1.0e13, f);
+        assert!((ratio - 10.0).abs() < 1.0e-9, "{ratio}");
     }
 }

@@ -1,15 +1,15 @@
 # Validation: pre-breakdown leakage magnitude and read-bias resistance (M4)
 
-Status: issue #360, **partly met**. Code under test: the direct-tunnelling
-channel and `StackIv` (`crates/frenkel/src/conduction/`). Test:
-`crates/frenkel/tests/conduction_leakage_magnitude.rs`; every number in the
-tables below is printed or bounded by that file.
+Issue #360 is **partly met**. The tests cover the direct and trap-assisted
+tunnelling channels and `StackIv` in `crates/frenkel/src/conduction/`.
+`crates/frenkel/tests/conduction_leakage_magnitude.rs` prints or bounds
+every number in the tables below.
 
 | Acceptance line of #360 | Result |
 |---|---|
 | Intact SiO2 `J(V)` at two thicknesses against a read measured curve | **Partly met.** Only the 2.91 nm fit curve spans four decades (4.24). At 0.55 V the model predicts 8.95 times the measured current. The other 146 points, including all three held-out thicknesses, are within a factor of four (section 3) |
 | One deposited high-k film | **Compared with a large error.** With read HfO2 parameters the channel is about 2.4 to 5.4 decades above the measurement. One fitted mass brings gate injection within a factor of four and leaves substrate injection 2.11 to 4.13 decades high (section 4) |
-| SILC magnitude at a stated stress | **Not compared.** The read source plots measured curves at stated fluences (1.15, 2 and 2.2 C/cm²), not digitized here; it gives no independent defect density, so the absolute magnitude cannot be calibrated (section 5) |
+| SILC at a stated stress | **Model only.** Measured curves at 1.15, 2 and 2.2 C/cm² remain to be digitized. The source gives no independent defect density for absolute calibration. The model slope depends on trap depth and field window, and coarse M1 layers can reverse its sign in a Fowler–Nordheim plot (section 5) |
 | Area and perimeter terms | No read source reports a perimeter term; none is in the code (section 6) |
 | `R_read` for intact, stressed and broken-down films | Built in #378 (section 7) |
 | Design note §9, questions 2, 3 and 5 | Section 8 |
@@ -211,9 +211,10 @@ not carry from one polarity to the other, so the model does not reproduce
 the polarity asymmetry of this stack. The fitted mass is used only for
 this comparison.
 
-**Temperature.** Current at 125 °C over current at 25 °C:
+**Temperature.** Current at 125 °C over current at 25 °C, the model with the
+read HfO2 mass of 0.100 m0 (not the fitted 0.190 m0):
 
-| `V_G` | Measured | Model |
+| `V_G` | Measured | Model, 0.100 m0 |
 |---|---|---|
 | +1.5 V | 14.0 | 1.13 |
 | −1.5 V | 1.6 | 1.04 |
@@ -245,11 +246,12 @@ accounts for the miss was not measured. A polarity dependence the model
 does not reproduce is also recorded, for other stacks, in
 [`polarity-stack-data.md`](polarity-stack-data.md).
 
-## 5. SILC: not compared
+## 5. SILC: model side only, not compared with a measurement
 
 The acceptance line asks for the stress-induced leakage of one read
 measurement at a stated stress, with the defect density taken from the M1
-integrator. **No comparison was run.** What was read, and what limits it:
+integrator. **No comparison with a measurement was run.** What was read, and
+what limits it:
 
 - **Sources.** S. Takagi, N. Yasuda and A. Toriumi, "Experimental evidence
   of inelastic tunneling in stress-induced leakage current," *IEEE Trans.
@@ -290,14 +292,97 @@ integrator. **No comparison was run.** What was read, and what limits it:
   absolute magnitude.
 - **What the papers say about that voltage dependence.** The electrons of
   the stress-induced current arrive about 1.5 eV below the energy of
-  elastic tunnelling (first paper, Figs. 6 and 7). An elastic two-step
-  model with uniform traps gives an apparent Fowler–Nordheim barrier near
-  2.2 eV against a measured one near 1 eV, and matches the measured I–V
-  only with a trap concentration that falls by two orders of magnitude
-  over 1 nm (second paper, pp. 351 and 353, Fig. 10). The trap-assisted
-  channel of this crate is elastic (design note §2.4 and §9 question 1). A
-  slope too steep is therefore what those papers lead one to expect of it;
-  **that was not measured here.**
+  elastic tunnelling (first paper, Figs. 6 and 7). On p. 351 of the second
+  paper, Takagi et al. cite Yasuda, Patel and Toriumi (their ref. 3) for
+  an apparent Fowler–Nordheim barrier of about 2.2 eV for two-step elastic
+  tunnelling with uniform traps. They cite refs. 2 and 18 for the measured
+  value near 1 eV. Both values are [secondhand]. In their own elastic
+  calculation, matching the measured I–V requires a trap concentration that
+  falls by two orders of magnitude over 1 nm (p. 353, Fig. 10).
+
+**Voltage dependence of the elastic channel.** We compare the M1 defect
+populations with a control that resolves trap position across the oxide.
+Both calculations use one trap depth at a time. Takagi et al. take the
+trap density as constant in both position and energy level (second paper,
+p. 350). The single-depth scan below therefore cannot rule out their
+finding that the elastic slope is too steep.
+
+- *Film.* 5.8 nm SiO2, the thickness of the stressed devices, with the
+  3.15 eV barrier and 0.460 m0 of section 3, at 300 K.
+- *Current.* We compute the stress-induced excess using only the
+  trap-assisted channel (design note §2.4). The assumed attempt frequency
+  of 10¹³ s⁻¹ scales the current and leaves the shape unchanged.
+- *Shape measure.* We sample the oxide field `F` from 4 to 8 MV/cm in
+  steps of 0.03125 MV/cm. In each window we check that `ln(J/F²)` falls
+  with `1/F` on **every adjacent pair**. Only then do we convert the
+  endpoint slope to an apparent Fowler–Nordheim barrier using 0.460 m0.
+  The test requires every other point (0.0625 MV/cm) to accept the same
+  windows, in the control and on the M1 lattices.
+  This measures the average slope over the window. It cancels any overall
+  current scale and does not establish that the plot is linear.
+
+**Control with uniform trap positions.** We average the current of
+`TrapAssistedTunnelling` over 400 equally weighted `ColumnDefect` positions
+at the midpoints of equal intervals across the film. All 15 windows pass
+the sign check. Doubling the position count from 200 to 400 changes each
+barrier by less than 0.00001 eV. Across the assumed depths and windows,
+the apparent barriers span **0.34 to 2.59 eV**.
+
+| Trap depth (eV) | Barrier, 4 to 6 MV/cm (eV) | 5 to 7 MV/cm | 6 to 8 MV/cm |
+|---|---|---|---|
+| 1.0 | 2.59 | 2.59 | 2.59 |
+| 1.5 | 2.23 | 2.24 | 2.23 |
+| 2.0 | 1.66 | 1.77 | 1.83 |
+| 2.5 | 0.64 | 1.47 | 2.17 |
+| 3.0 | 0.34 | 0.79 | 1.72 |
+
+**Coarse M1 lattices (assumed scenario).** The film has 20 × 20 columns
+of 6 or 12 cells (0.97 or 0.48 nm). For each of 32 samples (seed 360, face
+neighbours), we keep the first half of the defects of the draw that first
+percolates. We read them from `Detector::defects`, place them in columns
+with `cell_column_defect` and average the current over samples. No sample
+is broken down. That is 264.4 defects on average (136 to 380) or
+1.22 × 10²⁰ cm⁻³ with 6 cells, and 710.8 (618 to 792) or 1.31 × 10²¹ cm⁻³
+with 12. The density follows the assumed cell size. **Neither value
+represents 1.15 C/cm²** because M1 has no fluence calibration.
+
+A dash marks a slope reversal in the sampled Fowler–Nordheim plot.
+
+| Cells | Trap depth (eV) | `J` at 6 MV/cm (A/cm²) | Barrier, 4 to 6 MV/cm (eV) | 5 to 7 MV/cm | 6 to 8 MV/cm |
+|---|---|---|---|---|---|
+| 6 | 1.0 | 7.9e-10 | — | — | — |
+| 6 | 1.5 | 1.2e-7 | — | — | — |
+| 6 | 2.0 | 1.8e-5 | — | — | — |
+| 6 | 2.5 | 2.5e-6 | 0.45 | 1.24 | 2.18 |
+| 6 | 3.0 | 6.7e-8 | 0.57 | 0.56 | 1.44 |
+| 12 | 1.0 | 1.8e-8 | 2.66 | — | — |
+| 12 | 1.5 | 8.7e-6 | 2.23 | — | — |
+| 12 | 2.0 | 2.3e-3 | — | — | — |
+| 12 | 2.5 | 3.4e-5 | — | 1.54 | 2.12 |
+| 12 | 3.0 | 1.6e-7 | — | — | 1.87 |
+
+**Effect of discretization.** Traps in a cell layer reach the cathode
+Fermi level together as the field rises. The Fowler–Nordheim plot is
+non-monotone in 8 of the 10 rows (19 of 30 windows). Some dips are
+narrow: steps of 0.25 MV/cm miss the reversal in three of these windows
+(12 cells; 1.0 eV at 5 to 7 MV/cm, 1.5 eV at 5 to 7 and 6 to 8 MV/cm).
+One-off runs with steps down to 0.0078125 MV/cm reject the same 19.
+For 12 cells and 3.0 eV traps, `ln(J/F²)` falls and then rises from 4 to
+6 MV/cm. The nearly equal endpoints give a spurious 0.04 eV, so no barrier
+can be assigned. The resolved control gives 0.34 eV. For 6 cells and 2.0 eV
+traps, using only the endpoints gives 0.99 and 2.92 eV in the last two
+windows, against 1.77 and 1.83 eV in the control. Even the coarse windows
+that pass the sign check differ from the control by up to about 0.28 eV.
+
+**Implications for the measured curve.** The resolved slope depends on
+both trap depth and field window. For instance, at 2.5 eV depth the
+apparent barrier rises from 0.64 to 2.17 eV across the three windows.
+Fitting one depth to the measured curve would leave the shape free.
+The comparison needs a depth from an independent source or a scan of
+depths, a gate-to-oxide voltage conversion and the sign check over the
+actual measured interval, on a field grid fine enough that halving the
+step changes no window. The windows here are illustrative. The mass
+and field intervals behind the values cited on p. 351 remain unchecked.
 
 ## 6. Area and perimeter
 
@@ -357,14 +442,45 @@ span nor the absolute values may be quoted as a prediction.
 
 ## 9. What remains open on #360
 
-1. The SILC comparison (section 5). Takagi et al. 1999 has the measured
-   curves at stated fluences; the next step is to digitize Fig. 4 of the
-   second paper (5.8 nm, 1.15 C/cm²) and compare the voltage dependence. The
-   absolute magnitude also needs a defect density measured independently of
-   the leakage, which no read source gives.
-2. A second SiO2 thickness spanning four decades (section 3). Schuegraf
-   and Hu 1994, Fig. 11, is a candidate.
-3. The high-k miss (section 4). It is recorded, not explained. The
-   parameters a closer comparison needs are a barrier and a mass measured
-   on the same film, and a treatment of the silicon electrode that carries
+**Each comparison against the target** (a stated factor, over at least four
+decades of measured current). The factor is the largest ratio of model to
+measurement, either way up, over the compared points.
+
+| Comparison | HfO2 mass | Role | Within a factor of | Decades measured | Four decades? |
+|---|---|---|---|---|---|
+| SiO2 2.91 nm | | fit | 8.95 | 4.24 | yes |
+| SiO2 3.2 nm | | held out | 3.02 | 3.25 | **no** |
+| SiO2 3.5 nm | | held out | 2.86 | 2.33 | **no** |
+| SiO2 3.61 nm | | held out | 3.06 | 1.98 | **no** |
+| HfO2 (a) substrate, 25 °C | 0.100 m0, read | no fit | 2.3 × 10⁵ | 4.60 | yes, **missed** |
+| HfO2 (a) substrate, 125 °C | 0.100 m0, read | no fit | 1.6 × 10⁵ | 5.85 | yes, **missed** |
+| HfO2 (b) gate, 25 °C | 0.100 m0, read | no fit | 3.5 × 10³ | 2.17 | **no** |
+| HfO2 (b) gate, 125 °C | 0.100 m0, read | no fit | 2.7 × 10³ | 2.29 | **no** |
+| HfO2 (b) gate, 25 °C | 0.190 m0 | fit | 3.59 | 2.17 | **no** |
+| HfO2 (b) gate, 125 °C | 0.190 m0 | held out | 2.80 | 2.29 | **no** |
+| HfO2 (a) substrate, 25 °C | 0.190 m0 | held out | 1.35 × 10⁴ | 4.60 | yes, **missed** |
+| HfO2 (a) substrate, 125 °C | 0.190 m0 | held out | 2.7 × 10³ | 5.85 | yes, **missed** |
+
+On the HfO2 stack no series has both: the polarity that spans four decades
+is the one the model misses by three orders of magnitude or more.
+
+1. **The SILC comparison with a measurement** (section 5). Takagi et al. 1999
+   give measured curves at stated fluences. The next step is to digitize
+   Fig. 4 of the second paper (5.8 nm, 1.15 C/cm²) and compare its voltage
+   dependence with the resolved control and M1 results of section 5
+   recomputed over the measured interval. The absolute magnitude also needs
+   a defect density measured independently of the leakage, which no read
+   source gives.
+2. **A second SiO2 thickness spanning four decades** (section 3). Schuegraf
+   and Hu 1994, Fig. 11, is a candidate, not yet digitized.
+3. **The high-k miss** (section 4). It is recorded, not explained. Missing
+   for the film of Xu et al. 2002: its HfO2/Si barrier and tunnelling mass
+   (those used are from the jet-vapor-deposited film of Zhu et al. 2002),
+   the work function of its TiN gate (4.70 eV is assumed), and for the
+   hopping the paper infers, a trap density and the prefactor `μ N_c`. The
+   electrodes also limit it: both are a 5 eV Fermi sea, the accumulated
+   silicon has no band bending, and the semiconductor electrode gives no
    current below the surface potential (#520).
+
+Items 1 and 2 need the figures of the papers themselves, which are not in
+this repository.

@@ -312,16 +312,24 @@ with theirs for a spinless level. With their factor 2 it is
 `2 q ν_in ν_out (f_c − f_a) / (ν_in (1 + f_c) + ν_out (1 + f_a))`: the same zero
 at `V = 0`, continuity and bias window, but a magnitude between 1 and 2 times
 larger. M4 keeps the spinless form; `ν0` is `assumed`, so the difference lies
-inside its uncertainty. The Takagi/Toriumi and Larcher papers remain
-[unchecked]. (#360, 2027-01-02: Takagi, Yasuda and Toriumi, IEEE Trans.
+inside its uncertainty. The Larcher paper remains [unchecked].
+
+**Voltage dependence (#360).** Takagi, Yasuda and Toriumi, IEEE Trans.
 Electron Devices 46, 335 and 348 (1999), doi:10.1109/16.740899 and
-doi:10.1109/16.740901, were read in text, **[read]**; their figures were
-not digitized. They measure an energy loss of about 1.5 eV for the
-electrons of the stress-induced current in 5.8 nm SiO2, and find that an
-elastic two-step model with uniform traps gives an apparent
-Fowler–Nordheim barrier near 2.2 eV against a measured one near 1 eV. The
-channel here is elastic; the comparison of #360 with those curves was not
-run, `docs/validation/conduction-leakage.md` section 5.)
+doi:10.1109/16.740901, **[read]**, measure an energy loss of about 1.5 eV
+for the electrons of the stress-induced current in 5.8 nm SiO2. On p. 351
+of the second paper they cite Yasuda, Patel and Toriumi (ref. 3) for an
+apparent Fowler–Nordheim barrier near 2.2 eV for two-step elastic tunnelling
+with uniform traps and refs. 2 and 18 for measurements near 1 eV
+(both [secondhand]).
+
+The elastic channel here gives apparent barriers of **0.34 to 2.59 eV**
+in a 5.8 nm film with uniformly spaced traps, scanning one depth `φ_t`
+at a time from 1 to 3 eV over three field windows. Coarse M1 layers can
+make the Fowler–Nordheim plot non-monotone. A comparison with a measured
+curve needs a sourced depth or a depth scan and a slope check within the
+measured window. The figures remain to be digitized
+(`docs/validation/conduction-leakage.md` section 5).
 
 **The low-bias dip: measured in #131.** On the example of the issue (a 3 nm,
 3 eV, 0.5 m0 layer, 1 eV traps, a 4 x 4 x 3 lattice, seed 9, before breakdown,
