@@ -50,7 +50,7 @@ Status as of 2026-12-30, at [`ac65e9c2` on main](https://github.com/2AMLogic/fre
 No milestone implementation issue is ready to build. The calibration
 comparison (#343) awaits measured data tracked in #289. The leakage
 comparison (#360) now has measured SiO2 and HfO2 curves; its
-stress-induced-leakage part is not run. Takagi et al. 1999 plot measured
+stress-induced-leakage part has the model side only. Takagi et al. 1999 plot measured
 curves at stated fluences (1.15, 2 and 2.2 C/cm²), still to be digitized;
 no read source gives an independent defect density, so that comparison can
 test the voltage dependence but not the absolute magnitude.
@@ -82,7 +82,8 @@ PR merges or at the next roadmap edit.
   and within a factor of four elsewhere. Only one thickness spans four
   decades. The HfO2 stack is about 2 to 5 decades high. The next step is
   to digitize the stress-induced-leakage curve of Takagi et al. 1999
-  (5.8 nm, 1.15 C/cm²) and compare its voltage dependence. Further work
+  (5.8 nm, 1.15 C/cm²) and compare its voltage dependence; the elastic
+  channel's own slope depends on the assumed trap depth. Further work
   needs an independent defect density, a barrier and mass measured on
   the same high-k film as the curve, and a gate-oxide measurement at
   several compliance currents.

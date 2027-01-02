@@ -320,8 +320,11 @@ not digitized. They measure an energy loss of about 1.5 eV for the
 electrons of the stress-induced current in 5.8 nm SiO2, and find that an
 elastic two-step model with uniform traps gives an apparent
 Fowler–Nordheim barrier near 2.2 eV against a measured one near 1 eV. The
-channel here is elastic; the comparison of #360 with those curves was not
-run, `docs/validation/conduction-leakage.md` section 5.)
+channel here is elastic. On M1 defects in a 5.8 nm film its own apparent
+barrier runs from 0.04 to 2.92 eV as the assumed trap depth goes from 1 to
+3 eV, so `φ_t` sets the slope and has to be sourced or scanned before the
+elastic form can be judged. The comparison of #360 with the measured curves
+was not run, `docs/validation/conduction-leakage.md` section 5.)
 
 **The low-bias dip: measured in #131.** On the example of the issue (a 3 nm,
 3 eV, 0.5 m0 layer, 1 eV traps, a 4 x 4 x 3 lattice, seed 9, before breakdown,

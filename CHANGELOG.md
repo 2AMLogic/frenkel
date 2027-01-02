@@ -27,6 +27,11 @@ All notable changes to this project are recorded here. The format follows
   polarity and temperature dependence. The digitized points are in
   `docs/validation/conduction-leakage-*.csv`. No library code changes.
 
+- The report also computes the voltage dependence of the elastic
+  stress-induced leakage channel on M1 defects in a 5.8 nm film (#360). The
+  apparent Fowler–Nordheim barrier runs from 0.04 to 2.92 eV with the
+  assumed trap depth. No measured stressed curve is compared yet.
+
 - A `[capacitive]` section of `frenkel-cli run` and `frenkel.run` (#898,
   M5/M6, [`docs/design/m6-cli.md`](docs/design/m6-cli.md)): the coupled
   capacitive discharge through a growing spot, with series inductance, an
