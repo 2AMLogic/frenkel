@@ -47,8 +47,13 @@ Status as of 2026-12-30, at [`ac65e9c2` on main](https://github.com/2AMLogic/fre
 
 ### Now
 
-No milestone implementation issue is ready to build. The calibration and
-leakage comparisons (#343, #360) await measured data tracked in #289.
+No milestone implementation issue is ready to build. The calibration
+comparison (#343) awaits measured data tracked in #289. The leakage
+comparison (#360) now has measured SiO2 and HfO2 curves; its
+stress-induced-leakage part is not run. Takagi et al. 1999 plot measured
+curves at stated fluences (1.15, 2 and 2.2 C/cm²), still to be digitized;
+no read source gives an independent defect density, so that comparison can
+test the voltage dependence but not the absolute magnitude.
 The issue tracker governs this list. Remove completed entries when their
 PR merges or at the next roadmap edit.
 
@@ -71,8 +76,15 @@ PR merges or at the next roadmap edit.
   2026-12-21); a per-device table, a second database and a lattice slope that
   meets a measured slope are still needed before any preset claims
   `time_calibrated`.
-- **Leakage and trends in magnitude (M4 #360, M5).** First: a read measured
-  I–V curve for SiO2 and one high-k film, and a gate-oxide measurement at
+- **Leakage and trends in magnitude (M4 #360, M5).** Read measured I–V
+  curves for SiO2 (Lo et al. 1997) and one HfO2 stack (Xu et al. 2002) are
+  compared (#360). The SiO2 fit is 8.95 times the measurement at 0.55 V
+  and within a factor of four elsewhere. Only one thickness spans four
+  decades. The HfO2 stack is about 2 to 5 decades high. The next step is
+  to digitize the stress-induced-leakage curve of Takagi et al. 1999
+  (5.8 nm, 1.15 C/cm²) and compare its voltage dependence. Further work
+  needs an independent defect density, a barrier and mass measured on
+  the same high-k film as the curve, and a gate-oxide measurement at
   several compliance currents.
 - **Trapped-charge feedback on the field (M3, M9).** The solver side is in
   place: the `geode-fem` pin of #816 reuses a factorization across solves
@@ -116,8 +128,11 @@ PR merges or at the next roadmap edit.
   and Nafría et al. 1996 (M9 clause (c)), Nelson 1972 (M11), Wu et al. 2002
   (*IEEE Trans. Electron Devices* 49, 2244; #343), and the three low-k
   papers of #372. What the readings leave open: no read paper gives a
-  thin-film table of breakdown times (#343, M11), calibrated thin-film
-  low-bias I–V (#360 still asks for Lo et al. 1997 and Zhu et al. 2002) or
+  thin-film table of breakdown times (#343, M11), a defect density measured
+  independently of a stress-induced-leakage curve (#360; Lo et al. 1997, Zhu
+  et al. 2002 and Xu et al. 2002 were read on 2027-01-02 and give the intact
+  low-bias I–V, and the two papers of Takagi et al. 1999 give
+  stress-induced curves at stated fluences but only a fitted density) or
   a measured `R(I_C)` (M5); clause (c) of M9 now waits on an operator
   decision and on Hwang and Lee 1992 (*IEEE Electron Device Lett.* 13, 485),
   the thin-oxide bipolar direction that Nafría et al. cite; and the Nelson
@@ -158,7 +173,7 @@ PR merges or at the next roadmap edit.
 | M1 Percolation core | partly | At the largest sweep area, the two-layer slope intervals contain Suñé 2001 Eq. (9) under every rule, and Face passes all three Eq. (5) Weibit checks (#768, [`validation/percolation.md`](validation/percolation.md) § 11). Thicker lattices show Weibit departures. The magnitude at device area is open. A starting defect population is supported by the time-change and next-reaction paths (#398). |
 | M2 Kinetics and TDDB | partly | 1/E law has a sourced field coefficient for `Q_BD` only (Chen 1986, [read]) and no `t_BD` `G`: Chen, Holland and Hu 1985 ([read], #702) gives one slope, for a 7.9 nm oxide, with no prefactor, Fowler–Nordheim `B` or temperature term; `λ_ref` is assumed for every law (calibration is M11); the √E and impact-damage laws are in, reproduce their papers (#372, [read]) and are in the [comparison report](reports/m2-model-comparison.md#4-inter-conductor-comparison-laws-sources-and-anchor) (#769), where the impact-damage row rests on the figure-fit constants of a simulation illustration and the 0.5 MV/cm use point is an extrapolation for both |
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (out of scope, #285; its solver side, factorization reuse, is in the `geode-fem` pin since #816) |
-| M4 Conduction | partly | Read data confirm the high-field Fowler–Nordheim form (#683). Absolute low-bias leakage in thin films still needs measured curves (#360). The flat-band correction reproduces the direction of the stack polarity effect and underestimates its magnitude (#539). |
+| M4 Conduction | partly | Read data confirm the high-field Fowler–Nordheim form (#683). At low bias (#360), direct tunnelling predicts 8.95 times the measured current for 2.91 nm SiO₂ at 0.55 V. The other 146 SiO₂ points are within a factor of four with one fitted mass. The 4 nm HfO₂ / 1 nm SiO₂ stack is about 2 to 5 decades high with read HfO₂ parameters. Stress-induced leakage is not yet compared. The flat-band correction reproduces the direction of the stack polarity effect and underestimates its magnitude (#539). |
 | M5 Electro-thermal damage | partly | Trends hold in direction; the magnitude is compared for one device and one stress condition (Linder 2001, `1.7 nm` NFET at `3.4 V`, readout `1.2 V`) and misses at four limits. The ohmic median exceeds P90 by `26x` to `408x` with no spread; the opt-in coupled spot law (#857) raises it further. At `30 mA` the median satisfies the sole constraint, `> 1 mA` ([`validation/m5-linder2001.md`](validation/m5-linder2001.md), #851, #857); Linder 2000 and Lombardo 2005 ([read], #702) give no resistance against the current limit; no source for other thicknesses, polarities or pulse widths |
 | M6 Interfaces and release | partly | The versioned CLI, sweep manifests with resume and replay, Python bindings and validation report are available (#211, #364, #281, #370, #552). The operator's first release tag will build CLI binaries and wheels (#318). [User guide](usage.md) |
 | M7 DBM growth | partly | Fractal dimension **discriminated and the criterion fails**: `D_inf = 1.740 ± 0.008` at 1300 runs excludes 1.712 and supports 1.752 (#196, report section 3.3); both lie within the `1.75 ± 0.02` that Niemeyer, Pietronero and Wiesmann 1984 simulate at `η = 1` ([read], #702); the equal-size excess is unexplained; continued stress of a broken spot across stress segments is one state with no reset at the boundary ([`design/m7-continued-stress.md`](design/m7-continued-stress.md), #345) |
@@ -372,10 +387,15 @@ breakdown.
 `crates/frenkel/tests/conduction_silc.rs`), and soft, progressive and hard
 regimes are classified (`crates/frenkel/src/growth.rs`). Lenzlinger and Snow
 1969 confirm the high-field Fowler–Nordheim form in thick SiO₂ (#683).
-Absolute low-bias leakage in thin SiO₂ and high-k films, and stress-induced
-leakage at a stated stress, still need measured curves (#360). Distinguishing
-Poole–Frenkel from trap-assisted current and choosing the contact-to-ohmic
-cut-off also need evidence (#360).
+For low-bias leakage (#360), only the 2.91 nm SiO₂ curve of Lo et al. 1997
+spans four decades (4.24). Direct tunnelling with one fitted mass predicts
+8.95 times the measured current at 0.55 V and stays within a factor of four
+at the other 146 points across four thicknesses. It is about 2 to 5 decades
+above Xu et al. 2002 for a 4 nm HfO₂ / 1 nm SiO₂ stack, whose polarity and
+temperature dependence it does not reproduce.
+Stress-induced leakage at a stated stress is not yet compared (#360).
+Distinguishing Poole–Frenkel from trap-assisted current and choosing the
+contact-to-ohmic cut-off also need evidence (#360).
 [Leakage validation](validation/conduction-leakage.md)
 
 Stack I–V includes holes, signed potential steps at interfaces and a
