@@ -175,7 +175,11 @@ a fitted mass of 0.460 m0 over 4.24 decades. The model predicts 8.95 times
 the measured gate current at 0.55 V. The other 146 points across the four
 devices (2.9 to 3.6 nm) are within a factor of four. The fitted mass
 depends on the one-band parabolic form and the assumed metal electrode.
-The paper uses 0.55 m0 with a Franz-type dispersion. On a 4 nm HfO2 / 1 nm SiO2
+The paper uses 0.55 m0 with a Franz-type dispersion. Holding the fit fixed
+on Schuegraf and Hu 1994 (doi:10.1109/16.285029, Fig. 11, [read]) gives
+a 309-fold underestimate at 1.9 V on 2.5 nm dry SiO2. That held-out curve
+spans 4.83 decades through 2 V with the full gate voltage assigned to the
+oxide (polysilicon depletion neglected). On a 4 nm HfO2 / 1 nm SiO2
 stack (Xu et al. 2002, [read]) with the HfO2 offset and mass of Zhu et al.
 2002 ([read]) the channel is 2.36 to 5.36 decades above the measurement, and
 one fitted mass does not carry from one polarity to the other. `φ_B` and
@@ -326,10 +330,14 @@ with uniform traps and refs. 2 and 18 for measurements near 1 eV
 The elastic channel here gives apparent barriers of **0.34 to 2.59 eV**
 in a 5.8 nm film with uniformly spaced traps, scanning one depth `φ_t`
 at a time from 1 to 3 eV over three field windows. Coarse M1 layers can
-make the Fowler–Nordheim plot non-monotone. A comparison with a measured
-curve needs a sourced depth or a depth scan and a slope check within the
-measured window. The figures remain to be digitized
-(`docs/validation/conduction-leakage.md` section 5).
+make the Fowler–Nordheim plot non-monotone. In Fig. 4 of the second
+paper, after 1.15 C/cm², the symbols give **0.910 eV** from −3.8 to
+−5.2 V, taking the voltage magnitude less 1.12 V across the film and
+using 0.460 m0. Over this interval the uniform model rises 0.92 to 4.94
+decades more than measured for depths 1 to 2.5 eV, and 0.40 decade less
+at 3 eV. Seven of ten coarse M1 plots reverse slope. The comparison
+assumes the excess dominates the initial current and leaves the defect
+density and ν₀ uncalibrated (`docs/validation/conduction-leakage.md` §5).
 
 **The low-bias dip: measured in #131.** On the example of the issue (a 3 nm,
 3 eV, 0.5 m0 layer, 1 eV traps, a 4 x 4 x 3 lattice, seed 9, before breakdown,
