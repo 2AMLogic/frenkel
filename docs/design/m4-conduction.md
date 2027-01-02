@@ -706,9 +706,10 @@ here.
    film with the two channels separated and a known trap density. Xu et al.
    2002 ([read]) is the closest: tunnelling below about +1 V and
    Frenkel–Poole hopping above, told apart by temperature dependence only,
-   with no trap density and no prefactor. On that film the tunnelling
-   channel alone is already 2 to 5 decades above the measurement, so an
-   excess from counting a defect twice cannot be looked for there.
+   with no trap density and no prefactor. Nor can this code pose the question
+   on that film: the PF channel (section 2.3) is single-layer only, returns
+   `OutsideRegime` for the HfO2/SiO2 stack, and ignores defects. The film
+   needed is a single layer with a known trap density and a sourced `μ N_c`.
 3. The QPC logistic-transmission form and the `sinh` form: **settled in
    #37**. They do not coincide; `sinh` is the deep-tunnelling limit of the
    logistic form (section 3.1), so #16 implements the logistic form and tests

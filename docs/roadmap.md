@@ -50,8 +50,10 @@ Status as of 2026-12-30, at [`ac65e9c2` on main](https://github.com/2AMLogic/fre
 No milestone implementation issue is ready to build. The calibration
 comparison (#343) awaits measured data tracked in #289. The leakage
 comparison (#360) now has measured SiO2 and HfO2 curves; its
-stress-induced-leakage part is not run (no read source gives a defect
-density or the fluence of a plotted curve).
+stress-induced-leakage part is not run. Takagi et al. 1999 plot measured
+curves at stated fluences (1.15, 2 and 2.2 C/cm²), still to be digitized;
+no read source gives an independent defect density, so that comparison can
+test the voltage dependence but not the absolute magnitude.
 The issue tracker governs this list. Remove completed entries when their
 PR merges or at the next roadmap edit.
 
@@ -77,9 +79,11 @@ PR merges or at the next roadmap edit.
 - **Leakage and trends in magnitude (M4 #360, M5).** Read measured I–V
   curves for SiO2 (Lo et al. 1997) and one HfO2 stack (Xu et al. 2002) are
   compared (#360): SiO2 within a factor 4, the HfO2 stack a miss of 2 to 5
-  decades. First: a stress-induced-leakage curve at a stated stress, a
-  barrier and mass measured on the same high-k film as the curve, and a
-  gate-oxide measurement at several compliance currents.
+  decades. First: digitize the stress-induced-leakage curve of Takagi et al.
+  1999 (5.8 nm, 1.15 C/cm²) and compare its voltage dependence; then a
+  defect density measured independently of the leakage, a barrier and mass
+  measured on the same high-k film as the curve, and a gate-oxide
+  measurement at several compliance currents.
 - **Trapped-charge feedback on the field (M3, M9).** The solver side is in
   place: the `geode-fem` pin of #816 reuses a factorization across solves
   (`ElectrostaticFactor`; upstream gap 3 of
@@ -115,11 +119,11 @@ PR merges or at the next roadmap edit.
   and Nafría et al. 1996 (M9 clause (c)), Nelson 1972 (M11), Wu et al. 2002
   (*IEEE Trans. Electron Devices* 49, 2244; #343), and the three low-k
   papers of #372. What the readings leave open: no read paper gives a
-  thin-film table of breakdown times (#343, M11), a stress-induced-leakage
-  curve at a stated stress with a defect density (#360; Lo et al. 1997, Zhu
+  thin-film table of breakdown times (#343, M11), a defect density measured
+  independently of a stress-induced-leakage curve (#360; Lo et al. 1997, Zhu
   et al. 2002 and Xu et al. 2002 were read on 2027-01-02 and give the intact
   low-bias I–V, and the two papers of Takagi et al. 1999 give
-  stress-induced curves without either) or
+  stress-induced curves at stated fluences but only a fitted density) or
   a measured `R(I_C)` (M5); clause (c) of M9 now waits on an operator
   decision and on Hwang and Lee 1992 (*IEEE Electron Device Lett.* 13, 485),
   the thin-oxide bipolar direction that Nafría et al. cite; and the Nelson

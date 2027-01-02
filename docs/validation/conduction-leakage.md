@@ -9,7 +9,7 @@ tables below is printed or bounded by that file.
 |---|---|
 | Intact SiO2 `J(V)` at two thicknesses against a read measured curve | **Met within a factor 4** at four thicknesses (section 3), one tunnelling mass fitted on one of them. No single curve spans four decades above the measurement floor (2.0 to 3.6 decades each, 4.6 together) |
 | One deposited high-k film | **Compared; a miss.** With read parameters the channel is 2.4 to 5.4 decades above the measurement; one fitted mass brings one polarity within a factor 4 and leaves the other 2.1 to 4.2 decades high (section 4) |
-| SILC magnitude at a stated stress | **Not compared.** The read source states no fluence for its plotted curves and no independent defect density (section 5) |
+| SILC magnitude at a stated stress | **Not compared.** The read source plots measured curves at stated fluences (1.15, 2 and 2.2 C/cm²), not digitized here; it gives no independent defect density, so the absolute magnitude cannot be calibrated (section 5) |
 | Area and perimeter terms | No read source reports a perimeter term; none is in the code (section 6) |
 | `R_read` for intact, stressed and broken-down films | Built in #378 (section 7) |
 | Design note §9, questions 2, 3 and 5 | Section 8 |
@@ -210,11 +210,21 @@ anywhere as a material value.
 
 Direct tunnelling carries almost no temperature dependence, and the
 measurement under substrate injection has a strong one. The paper assigns
-it to Frenkel–Poole hopping in the HfO2. The Poole–Frenkel channel here
-needs a trap density and a mobility prefactor, and **no read source gives
-either for this film**, so that channel is not switched on for the
-comparison: with a free prefactor it would be a second fit, and it would
-add current to a model that is already too high. No channel is added.
+it to Frenkel–Poole hopping in the HfO2. The Poole–Frenkel channel of this
+crate cannot represent that, for two separate reasons:
+
+- **It is single-layer only.** `PooleFrenkel` returns `OutsideRegime` for a
+  profile of more than one layer (`crates/frenkel/src/conduction/poole_frenkel.rs`),
+  and `StackIv` passes the error on
+  (`crates/frenkel/tests/conduction_stack.rs`), so it gives no current on
+  this HfO2/SiO2 stack whatever its parameters. Bulk emission in one layer
+  in series with tunnelling through the other is not modelled.
+- **Its prefactor has no source.** The channel has one prefactor, `μ N_c`
+  (mobility times effective density of states), and takes no trap density:
+  it ignores the defects of the column. No read source gives `μ N_c` for
+  this film, so even a single-layer estimate would be a second fit.
+
+No channel is added.
 
 **What the miss does not show.** It does not separate the causes. The HfO2
 barrier and mass come from a different film; the silicon is treated as a
@@ -229,7 +239,7 @@ does not reproduce is also recorded, for other stacks, in
 
 The acceptance line asks for the stress-induced leakage of one read
 measurement at a stated stress, with the defect density taken from the M1
-integrator. **No comparison was run.** What was read, and what blocks it:
+integrator. **No comparison was run.** What was read, and what limits it:
 
 - **Sources.** S. Takagi, N. Yasuda and A. Toriumi, "Experimental evidence
   of inelastic tunneling in stress-induced leakage current," *IEEE Trans.
@@ -239,14 +249,21 @@ integrator. **No comparison was run.** What was read, and what blocks it:
   Both were read in text for this issue; their figures were looked at and
   **not digitized**. Devices: MOSFETs with an n+ polysilicon gate and a
   5.8 nm dry oxide (ellipsometry); Fowler–Nordheim stress at constant
-  current, both polarities, injected fluence 0.1 to 2 C/cm². Measured gate
-  current before and after stress is in Figs. 4 and 11 of the first paper
-  and Figs. 4, 5 and 8 of the second (Fig. 8 also has a 3.4 nm oxide
-  before stress).
-- **The stress of the plotted curves is not stated.** Neither the captions
-  nor the text give the fluence of those I–V curves. The second paper
-  states 0.15 and 1.15 C/cm² only for the trap distributions it derives
-  (its Figs. 9 and 10). No measurement temperature is stated.
+  current, both polarities.
+- **The stress of the plotted curves is stated**, in the figure legends
+  (not in the captions or the text):
+
+  | Paper | Figure | Measured curve after stress | Fluence |
+  |---|---|---|---|
+  | first | Fig. 4, p. 337 | gate and source current, p-channel, 5.8 nm | 2 C/cm² |
+  | first | Fig. 11, p. 340 | gate and substrate current, n-channel, 5.8 nm | 2.2 C/cm² |
+  | second | Fig. 4, p. 351 | leakage current density against gate voltage, 5.8 nm | 1.15 C/cm² |
+  | second | Fig. 8, p. 353 | I–V of capacitors, 5.8 nm (also 5.8 and 3.4 nm before stress) | 1.15 C/cm² |
+
+  So a measured curve at a stated stress is available; Fig. 4 of the second
+  paper is the direct one. Its Fig. 5, a Fowler–Nordheim plot of current
+  before and after stress, carries no fluence in its legend. No measurement
+  temperature is stated.
 - **No read source ties the leakage to a defect density.** The second paper
   sets the magnitude with a dimensionless product of an effective
   thickness, a capture cross-section and a trap concentration, about 10⁻³
@@ -254,12 +271,13 @@ integrator. **No comparison was run.** What was read, and what blocks it:
   then reads the trap distribution back out of the curve. That is a fit,
   not an independent density. The M1 integrator cannot supply one either:
   its generation rate is not calibrated in time or in injected charge
-  (`time_calibrated` is false throughout), so a density "at 1 C/cm²" from
-  it would be `assumed`, as the issue's fallback foresees.
+  (`time_calibrated` is false throughout), so a density "at 1.15 C/cm²"
+  from it would be `assumed`, as the issue's fallback foresees.
 - **The magnitude would be a product of two assumed numbers.** The
   trap-assisted channel scales with the defect count and with its attempt
-  frequency `ν0`, which is `assumed` (design note §2.4). A comparison could
-  therefore test the voltage dependence only.
+  frequency `ν0`, which is `assumed` (design note §2.4). A comparison at the
+  stated fluence could therefore test the voltage dependence, not the
+  absolute magnitude.
 - **What the papers say about that voltage dependence.** The electrons of
   the stress-induced current arrive about 1.5 eV below the energy of
   elastic tunnelling (first paper, Figs. 6 and 7). An elastic two-step
@@ -314,10 +332,13 @@ span nor the absolute values may be quoted as a prediction.
   al. 2002 is the closest read source: its band diagrams put direct and
   trap-assisted tunnelling below about +1 V and tunnelling with
   Frenkel–Poole hopping above, but from the temperature dependence alone,
-  with no trap density and no prefactor. On that film the
-  tunnelling channel by itself is already 2 to 5 decades above the
-  measurement (section 4), so adding both defect channels and looking for an
-  excess cannot test the question there.
+  with no trap density and no prefactor. The question also cannot be put to
+  this code on that film: the Poole–Frenkel channel is single-layer only and
+  returns `OutsideRegime` for the HfO2/SiO2 stack, and it ignores defects,
+  so its current does not follow a trap density (section 4). The film
+  needed is therefore a **single layer** with a known trap density and a
+  sourced `μ N_c`. The tunnelling channel by itself is moreover already 2 to
+  5 decades above the measurement on the Xu stack.
 - **Q3 (QPC/ohmic cut-off): restated; blocked.** None of the papers read for
   this issue concerns conduction after breakdown. Lombardo et al. 2005, read
   in #702, lists its post-breakdown spot models without a criterion for
@@ -327,8 +348,10 @@ span nor the absolute values may be quoted as a prediction.
 ## 9. What remains open on #360
 
 1. The SILC comparison (section 5). Takagi et al. 1999 has the measured
-   curves; the comparison can test the voltage dependence only, and needs
-   the figures digitized and a fluence for them.
+   curves at stated fluences; the next step is to digitize Fig. 4 of the
+   second paper (5.8 nm, 1.15 C/cm²) and compare the voltage dependence. The
+   absolute magnitude also needs a defect density measured independently of
+   the leakage, which no read source gives.
 2. A single SiO2 curve of four decades (section 3): Schuegraf and Hu 1994,
    Fig. 11, is the candidate.
 3. The high-k miss (section 4). It is recorded, not explained. The

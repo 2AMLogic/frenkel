@@ -262,18 +262,26 @@ const P_SI_SHIFT_EV: f64 = 1.12;
 /// al. report at 125 C (about 4.1 V).
 const XU_LOW_BIAS: f64 = 2.0;
 
+/// A digitized number. `NaN` and infinities parse as `f64` and `f64::min` and
+/// `f64::max` skip a `NaN`, so a bad point would otherwise pass every bound.
+fn finite(text: &str) -> f64 {
+    let x: f64 = text.parse().unwrap();
+    assert!(x.is_finite(), "not a finite number: {text}");
+    x
+}
+
 /// The `ok` rows of a digitized file as `(V_G, J in A/cm^2)`, selected by
-/// `keep` on the leading columns.
+/// `keep` on the leading columns. Panics on a voltage that is not finite and
+/// on a current density that is not finite and positive.
 fn measured(csv: &str, lead: usize, keep: impl Fn(&[&str]) -> bool) -> Vec<(f64, f64)> {
     csv.lines()
         .skip(1)
         .filter_map(|line| {
             let c: Vec<&str> = line.split(',').collect();
             (c[c.len() - 1] == "ok" && keep(&c)).then(|| {
-                (
-                    c[lead].parse::<f64>().unwrap(),
-                    c[lead + 1].parse::<f64>().unwrap(),
-                )
+                let (v, j) = (finite(c[lead]), finite(c[lead + 1]));
+                assert!(j > 0.0, "measured current density {j} in: {line}");
+                (v, j)
             })
         })
         .collect()
@@ -285,7 +293,7 @@ fn lo_points(label: &str) -> Vec<(f64, f64)> {
 
 fn xu_points(panel: &str, celsius: &str) -> Vec<(f64, f64)> {
     measured(XU_2002, 2, |c| {
-        c[0] == panel && c[1] == celsius && c[2].parse::<f64>().unwrap().abs() <= XU_LOW_BIAS
+        c[0] == panel && c[1] == celsius && finite(c[2]).abs() <= XU_LOW_BIAS
     })
 }
 
@@ -366,15 +374,23 @@ fn j_a_per_cm2(s: &StackIv, a0: f64, v: f64) -> f64 {
     i.abs() / (a0 * a0) * 1.0e-4
 }
 
-/// `log10(J_model / J_measured)` at every measured point.
+/// `log10(J_model / J_measured)` at every measured point. Panics on one that
+/// is not finite.
 fn residuals(s: &StackIv, a0: f64, points: &[(f64, f64)]) -> Vec<f64> {
     points
         .iter()
-        .map(|&(v, j)| (j_a_per_cm2(s, a0, v) / j).log10())
+        .map(|&(v, j)| {
+            let r = (j_a_per_cm2(s, a0, v) / j).log10();
+            assert!(r.is_finite(), "residual {r} at {v} V, {j} A/cm^2");
+            r
+        })
         .collect()
 }
 
+/// Lowest and highest value; panics on an empty slice and on a `NaN` or an
+/// infinity, which `f64::min` and `f64::max` would hide.
 fn min_max(r: &[f64]) -> (f64, f64) {
+    assert!(!r.is_empty() && r.iter().all(|x| x.is_finite()), "{r:?}");
     r.iter()
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), &x| {
             (lo.min(x), hi.max(x))
@@ -422,6 +438,27 @@ fn hfo2_residuals(panel: &str, celsius: &str, m_hfo2: f64) -> Vec<f64> {
         1.0e-9,
         &xu_points(panel, celsius),
     )
+}
+
+#[test]
+fn invalid_measured_points_are_rejected() {
+    let read = |v: &str, j: &str| {
+        let csv = format!("curve,v,j,flag\n36,1.70,3.0e-8,ok\n36,{v},{j},ok\n");
+        std::panic::catch_unwind(move || measured(&csv, 1, |c| c[0] == "36"))
+    };
+    assert_eq!(
+        read("1.75", "5.0e-8").unwrap(),
+        [(1.70, 3.0e-8), (1.75, 5.0e-8)]
+    );
+    for j in ["NaN", "inf", "-inf", "0.0", "-5.0e-8"] {
+        assert!(read("1.75", j).is_err(), "current density {j} accepted");
+    }
+    assert!(read("NaN", "5.0e-8").is_err(), "voltage NaN accepted");
+    // The extrema do not skip an invalid residual either.
+    for bad in [f64::NAN, f64::INFINITY] {
+        assert!(std::panic::catch_unwind(|| min_max(&[0.1, bad, 0.2])).is_err());
+    }
+    assert!(std::panic::catch_unwind(|| min_max(&[])).is_err());
 }
 
 #[test]
@@ -566,9 +603,14 @@ fn hfo2_mass_fitted_under_gate_injection_does_not_transfer_to_substrate_injectio
         );
         min_max(&r)
     };
+    // Gate injection: within a factor 4 at both temperatures, and no lower
+    // than 0.45 decade below the measurement.
     for celsius in ["25", "125"] {
         let (lo, hi) = row("b", celsius);
-        assert!(lo > -0.45 && hi < 0.65, "(b) {celsius} C: {lo} to {hi}");
+        assert!(
+            lo > -0.45 && hi < 4.0_f64.log10(),
+            "(b) {celsius} C: {lo} to {hi}"
+        );
     }
     // Held out: the other polarity stays two to four decades too high.
     for (celsius, low, high) in [("25", 2.9, 4.2), ("125", 2.1, 3.5)] {
