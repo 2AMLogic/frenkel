@@ -23,6 +23,13 @@ did settle is stated at each source line and in section 9. The first
 implementation issue to use a model reads its paper if it can be had and
 upgrades the mark; until then a parameter is not "literature".
 
+Read for #360 (2027-01-02), each **[read]**: Lo, Buchanan, Taur and Wang,
+IEEE Electron Device Lett. 18, 209 (1997), doi:10.1109/55.568766; Zhu, Ma,
+Tamagawa, Kim and Di, IEEE Electron Device Lett. 23, 97 (2002),
+doi:10.1109/55.981318; Xu, Houssa, De Gendt and Heyns, Appl. Phys. Lett. 80,
+1975 (2002), doi:10.1063/1.1435411. What each gives is in
+`docs/validation/conduction-leakage.md`, section 1.
+
 ## 1. Scope and conventions
 
 - SI units internally. Fields `F` in V/m, energies in J (eV at the interface
@@ -162,6 +169,18 @@ trapezoidal barrier is part of the verification plan, not assumed small.
 | `E_F`, `m_t` | electrode | `assumed` |
 | `U(z)` | potential profile | from M3 (section 5) |
 
+**Measured in #360** (`docs/validation/conduction-leakage.md`): with the
+3.15 eV barrier of Lo et al. 1997 ([read]) and one mass fitted on their
+29.1 angstrom device (0.455 m0, with the assumed electrode below), this
+channel is within a factor 4 of their measured gate current at 2.9 to
+3.6 nm between 0.7 and 2.95 V. The fitted mass is a parameter of this
+one-band parabolic form with that electrode, not a material constant: the
+paper uses 0.55 m0 with a Franz-type dispersion. On a 4 nm HfO2 / 1 nm SiO2
+stack (Xu et al. 2002, [read]) with the HfO2 offset and mass of Zhu et al.
+2002 ([read]) the channel is 2.4 to 5.4 decades above the measurement, and
+one fitted mass does not carry from one polarity to the other. `φ_B` and
+`m_ox` therefore stay `assumed` per layer.
+
 Source: Tsu and Esaki, Appl. Phys. Lett. 22, 562 (1973); [unchecked] (added here).
 Simmons, J. Appl. Phys. 34, 1793 (1963), is the analytic alternative;
 [unchecked] (added here), and not planned unless WKB proves too slow.
@@ -294,7 +313,15 @@ with theirs for a spinless level. With their factor 2 it is
 at `V = 0`, continuity and bias window, but a magnitude between 1 and 2 times
 larger. M4 keeps the spinless form; `ν0` is `assumed`, so the difference lies
 inside its uncertainty. The Takagi/Toriumi and Larcher papers remain
-[unchecked].
+[unchecked]. (#360, 2027-01-02: Takagi, Yasuda and Toriumi, IEEE Trans.
+Electron Devices 46, 335 and 348 (1999), doi:10.1109/16.740899 and
+doi:10.1109/16.740901, were read in text, **[read]**; their figures were
+not digitized. They measure an energy loss of about 1.5 eV for the
+electrons of the stress-induced current in 5.8 nm SiO2, and find that an
+elastic two-step model with uniform traps gives an apparent
+Fowler–Nordheim barrier near 2.2 eV against a measured one near 1 eV. The
+channel here is elastic; the comparison of #360 with those curves was not
+run, `docs/validation/conduction-leakage.md` section 5.)
 
 **The low-bias dip: measured in #131.** On the example of the issue (a 3 nm,
 3 eV, 0.5 m0 layer, 1 eV traps, a 4 x 4 x 3 lattice, seed 9, before breakdown,
@@ -675,12 +702,22 @@ here.
 2. Double counting between PF and TAT in a defect-containing column (section 4).
    **Restated in #360:** not measured; needs a read source that separates the
    two channels in one film (`docs/validation/conduction-leakage.md`).
+   **Restated again in #360 (2027-01-02), with what blocks it:** it needs one
+   film with the two channels separated and a known trap density. Xu et al.
+   2002 ([read]) is the closest: tunnelling below about +1 V and
+   Frenkel–Poole hopping above, told apart by temperature dependence only,
+   with no trap density and no prefactor. On that film the tunnelling
+   channel alone is already 2 to 5 decades above the measurement, so an
+   excess from counting a defect twice cannot be looked for there.
 3. The QPC logistic-transmission form and the `sinh` form: **settled in
    #37**. They do not coincide; `sinh` is the deep-tunnelling limit of the
    logistic form (section 3.1), so #16 implements the logistic form and tests
    the `sinh` limit. Still open: whether the paper gives a better criterion for
    the QPC/ohmic cut-off than a conductance threshold (section 3.2). Decided in
-   #16. **Restated in #360:** no such paper has been read.
+   #16. **Restated in #360:** no such paper has been read. The three papers
+   read for #360 on 2027-01-02 (Lo 1997, Zhu 2002, Xu 2002) are all
+   pre-breakdown; what would close this is a read measurement of
+   post-breakdown `I–V` across the range of spot conductance.
 4. Interface from M1: how to read the defect set at an arbitrary time
    (section 5). Needs agreement when #5 lands.
    **Resolved in #18:** the defect set at a time is a prefix of the insertion
