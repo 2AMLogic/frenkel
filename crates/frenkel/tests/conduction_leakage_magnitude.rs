@@ -756,15 +756,26 @@ fn apparent_barrier_ev(points: &[(f64, f64)]) -> Option<f64> {
     Some((3.0 * HBAR.value() * Q * b / (4.0 * (2.0 * M_SIO2 * M0).sqrt())).powf(2.0 / 3.0) / Q)
 }
 
-/// Sample 4 to 8 MV/cm once in steps of 0.25 MV/cm. Return J at 6 MV/cm
-/// and the barriers for 4–6, 5–7 and 6–8 MV/cm (report section 5).
+/// Sample 4 to 8 MV/cm once in steps of 0.03125 MV/cm. Return J at 6 MV/cm
+/// and the barriers for 4–6, 5–7 and 6–8 MV/cm (report section 5). Every
+/// other point must give the same result: a wider step can miss a slope
+/// reversal and accept its window.
 fn silc_windows(j: impl Fn(f64) -> f64) -> (f64, [Option<f64>; 3]) {
-    let points: [_; 17] = std::array::from_fn(|i| {
-        let f = 4.0e8 + i as f64 * 0.25e8;
-        (f, j(f))
+    const PER_MV: usize = 32;
+    let points: Vec<_> = (0..=4 * PER_MV)
+        .map(|i| {
+            let f = 4.0e8 + i as f64 * 1.0e8 / PER_MV as f64;
+            (f, j(f))
+        })
+        .collect();
+    let barriers = [0, 1, 2].map(|start| {
+        let window = &points[start * PER_MV..=(start + 2) * PER_MV];
+        let every_other: Vec<_> = window.iter().copied().step_by(2).collect();
+        let barrier = apparent_barrier_ev(window);
+        assert_eq!(barrier, apparent_barrier_ev(&every_other), "field step");
+        barrier
     });
-    let barriers = [0, 4, 8].map(|i| apparent_barrier_ev(&points[i..=i + 8]));
-    (points[8].1, barriers)
+    (points[2 * PER_MV].1, barriers)
 }
 
 #[test]
@@ -844,8 +855,8 @@ fn elastic_silc_on_coarse_m1_lattices_has_slope_reversals() {
         (
             12,
             [
-                ("1.8e-8", [Some(2.66), Some(2.69), None]),
-                ("8.7e-6", [Some(2.23), Some(2.09), Some(2.22)]),
+                ("1.8e-8", [Some(2.66), None, None]),
+                ("8.7e-6", [Some(2.23), None, None]),
                 ("2.3e-3", [None; 3]),
                 ("3.4e-5", [None, Some(1.54), Some(2.12)]),
                 ("1.6e-7", [None, None, Some(1.87)]),

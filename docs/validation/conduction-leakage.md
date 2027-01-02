@@ -313,9 +313,11 @@ finding that the elastic slope is too steep.
   trap-assisted channel (design note §2.4). The assumed attempt frequency
   of 10¹³ s⁻¹ scales the current and leaves the shape unchanged.
 - *Shape measure.* We sample the oxide field `F` from 4 to 8 MV/cm in
-  steps of 0.25 MV/cm. In each window we check that `ln(J/F²)` falls
+  steps of 0.03125 MV/cm. In each window we check that `ln(J/F²)` falls
   with `1/F` on **every adjacent pair**. Only then do we convert the
   endpoint slope to an apparent Fowler–Nordheim barrier using 0.460 m0.
+  The test requires every other point (0.0625 MV/cm) to accept the same
+  windows, in the control and on the M1 lattices.
   This measures the average slope over the window. It cancels any overall
   current scale and does not establish that the plot is linear.
 
@@ -353,18 +355,21 @@ A dash marks a slope reversal in the sampled Fowler–Nordheim plot.
 | 6 | 2.0 | 1.8e-5 | — | — | — |
 | 6 | 2.5 | 2.5e-6 | 0.45 | 1.24 | 2.18 |
 | 6 | 3.0 | 6.7e-8 | 0.57 | 0.56 | 1.44 |
-| 12 | 1.0 | 1.8e-8 | 2.66 | 2.69 | — |
-| 12 | 1.5 | 8.7e-6 | 2.23 | 2.09 | 2.22 |
+| 12 | 1.0 | 1.8e-8 | 2.66 | — | — |
+| 12 | 1.5 | 8.7e-6 | 2.23 | — | — |
 | 12 | 2.0 | 2.3e-3 | — | — | — |
 | 12 | 2.5 | 3.4e-5 | — | 1.54 | 2.12 |
 | 12 | 3.0 | 1.6e-7 | — | — | 1.87 |
 
 **Effect of discretization.** Traps in a cell layer reach the cathode
 Fermi level together as the field rises. The Fowler–Nordheim plot is
-non-monotone in 7 of the 10 rows (16 of 30 windows). For 12 cells and
-3.0 eV traps, `ln(J/F²)` falls and then rises from 4 to 6 MV/cm. The
-nearly equal endpoints give a spurious 0.04 eV, so no barrier can be
-assigned. The resolved control gives 0.34 eV. For 6 cells and 2.0 eV
+non-monotone in 8 of the 10 rows (19 of 30 windows). Some dips are
+narrow: steps of 0.25 MV/cm miss the reversal in three of these windows
+(12 cells; 1.0 eV at 5 to 7 MV/cm, 1.5 eV at 5 to 7 and 6 to 8 MV/cm).
+One-off runs with steps down to 0.0078125 MV/cm reject the same 19.
+For 12 cells and 3.0 eV traps, `ln(J/F²)` falls and then rises from 4 to
+6 MV/cm. The nearly equal endpoints give a spurious 0.04 eV, so no barrier
+can be assigned. The resolved control gives 0.34 eV. For 6 cells and 2.0 eV
 traps, using only the endpoints gives 0.99 and 2.92 eV in the last two
 windows, against 1.77 and 1.83 eV in the control. Even the coarse windows
 that pass the sign check differ from the control by up to about 0.28 eV.
@@ -375,7 +380,8 @@ apparent barrier rises from 0.64 to 2.17 eV across the three windows.
 Fitting one depth to the measured curve would leave the shape free.
 The comparison needs a depth from an independent source or a scan of
 depths, a gate-to-oxide voltage conversion and the sign check over the
-actual measured interval. The windows here are illustrative. The mass
+actual measured interval, on a field grid fine enough that halving the
+step changes no window. The windows here are illustrative. The mass
 and field intervals behind the values cited on p. 351 remain unchecked.
 
 ## 6. Area and perimeter
