@@ -19,10 +19,12 @@ All notable changes to this project are recorded here. The format follows
 
 - The direct-tunnelling channel is compared with measured low-bias leakage
   (#360, M4; [`docs/validation/conduction-leakage.md`](docs/validation/conduction-leakage.md)).
-  Against Lo et al. 1997 it is within a factor 4 for 2.9 to 3.6 nm SiO2 with
-  one fitted mass. Against Xu et al. 2002, a 4 nm HfO2 / 1 nm SiO2 stack, it
-  is 2.4 to 5.4 decades high with read parameters and does not reproduce the
-  polarity or temperature dependence. The digitized points are in
+  For Lo et al. 1997, the 2.91 nm SiO2 curve spans 4.24 decades. With one
+  fitted mass the model predicts 8.95 times the measured current at 0.55 V
+  and stays within a factor of four at the other 146 points across four
+  thicknesses. Against Xu et al. 2002, a 4 nm HfO2 / 1 nm SiO2 stack, it
+  is 2.36 to 5.36 decades high with read HfO2 parameters and misses the
+  polarity and temperature dependence. The digitized points are in
   `docs/validation/conduction-leakage-*.csv`. No library code changes.
 
 - A `[capacitive]` section of `frenkel-cli run` and `frenkel.run` (#898,

@@ -7,8 +7,8 @@ tables below is printed or bounded by that file.
 
 | Acceptance line of #360 | Result |
 |---|---|
-| Intact SiO2 `J(V)` at two thicknesses against a read measured curve | **Met within a factor 4** at four thicknesses (section 3), one tunnelling mass fitted on one of them. No single curve spans four decades above the measurement floor (2.0 to 3.6 decades each, 4.6 together) |
-| One deposited high-k film | **Compared; a miss.** With read parameters the channel is 2.4 to 5.4 decades above the measurement; one fitted mass brings one polarity within a factor 4 and leaves the other 2.1 to 4.2 decades high (section 4) |
+| Intact SiO2 `J(V)` at two thicknesses against a read measured curve | **Partly met.** Only the 2.91 nm fit curve spans four decades (4.24). At 0.55 V the model predicts 8.95 times the measured current. The other 146 points, including all three held-out thicknesses, are within a factor of four (section 3) |
+| One deposited high-k film | **Compared with a large error.** With read HfO2 parameters the channel is about 2.4 to 5.4 decades above the measurement. One fitted mass brings gate injection within a factor of four and leaves substrate injection 2.11 to 4.13 decades high (section 4) |
 | SILC magnitude at a stated stress | **Not compared.** The read source plots measured curves at stated fluences (1.15, 2 and 2.2 C/cm²), not digitized here; it gives no independent defect density, so the absolute magnitude cannot be calibrated (section 5) |
 | Area and perimeter terms | No read source reports a perimeter term; none is in the code (section 6) |
 | `R_read` for intact, stressed and broken-down films | Built in #378 (section 7) |
@@ -65,8 +65,8 @@ Snow 1969 (doi:10.1063/1.1657043, [read] in #683) has 64 to 500 nm oxides
 in pure Fowler–Nordheim conduction, and Schuegraf and Hu 1994
 (doi:10.1109/16.285029, [read] in #702) prints no barrier, temperature or
 area for its Fig. 11. Fig. 11 of the latter covers 2.5 to 7.6 nm and is the
-candidate for a single SiO2 curve of four decades; it is a full-page scan
-and was not digitized here.
+candidate for a second SiO2 thickness spanning four decades. It is a
+full-page scan and was not digitized here.
 
 ## 2. Digitization
 
@@ -75,7 +75,7 @@ are read from the native pixels by `scripts/conduction-lo1997-fig2-extract.py`
 and `scripts/conduction-xu2002-fig1-extract.py` (axes by least squares on
 the tick marks, filled symbols by erosion, open symbols by their enclosed
 white area; details in each script). The results are
-`conduction-leakage-lo1997.csv` (168 rows) and `conduction-leakage-xu2002.csv`
+`conduction-leakage-lo1997.csv` (167 rows) and `conduction-leakage-xu2002.csv`
 (315 rows) in this directory, with the pixel position and a flag for every
 point. The PDFs and bitmaps are not in the repository.
 
@@ -87,10 +87,19 @@ point. The PDFs and bitmaps are not in the repository.
 
 The error of a point is an estimate from the symbol size (about 10 px) and
 the calibration residual, not a measured quantity. Only rows flagged `ok`
-are compared. Excluded: points on the measurement floor (`floor`: below
-3 × 10⁻⁸ A/cm² in Lo's figure, where all four curves flatten onto one level;
-below 10⁻⁸ A/cm², 2 pA on the capacitor, in Xu's), and six points at 0.55
-to 0.65 V in Lo's figure where two dots share an abscissa (`double`).
+are compared. The extractor flags tracked points as `floor` below
+3 × 10⁻⁸ A/cm² in Lo's figure, where the curves flatten onto a common
+level, and below 10⁻⁸ A/cm² (2 pA on the capacitor) in Xu's.
+
+Lo's 29 angstrom curve has extra dots at low bias. Tracking selects the
+nearest dot within 8 px of the extrapolated position. A separate check
+looks for a second series within 45 px below the tracked dot at the same
+voltage. If an unassigned dot also clears the **same current floor**, the
+figure does not identify which series to use, so both are excluded
+(`double` and `double-second`). This happens at 0.60 and 0.65 V.
+At **0.55 V** the tracked dot (7.074 × 10⁻⁸ A/cm²) is 5.1 px from the
+prediction. The unassigned dot (1.686 × 10⁻⁸ A/cm²) is 43.6 px away and
+below the floor. Only the tracked dot enters the CSV and the fit.
 
 One check of the Xu digitization against the paper's text: at −1.5 V the
 digitized current rises by a factor 1.6 from 25 to 125 °C, and the paper's
@@ -108,43 +117,45 @@ voltage and the surface potential are each about 1 V and cancel to within
 reference metal of the other M4 tests (Fermi energy 5 eV, transverse mass
 m0, both **assumed**), not a quantized inversion layer.
 
-**Fit.** One parameter, the tunnelling mass, by least squares of
-`log10(J_model / J_measured)` on the 29.1 angstrom curve alone, on a grid of
-0.005 m0: **0.455 m0**, rms residual 0.216 decade. This is a parameter of
-this reduced model, not a material constant: the paper uses 0.55 m0 with a
-Franz-type dispersion, and the fitted value absorbs the assumed electrode.
-With a Fermi energy of 0.2 eV the best value is 0.430 m0, and with 0.1 eV
-and a transverse mass of 0.19 m0 it is 0.360 m0.
+**Fit.** Minimizing the rms of `log10(J_model / J_measured)` over all 47
+points retained on the 29.1 angstrom curve gives **0.460 m0** on a grid of
+0.005 m0, with an rms residual of 0.256 decade. This mass depends on the
+reduced model and its assumed electrode. The paper uses 0.55 m0 with a
+Franz-type dispersion. With a Fermi energy of 0.2 eV the best value here
+is 0.430 m0, and with 0.1 eV and a transverse mass of 0.19 m0 it is
+0.365 m0.
 
 **Residuals**, `log10(J_model / J_measured)`, in decades:
 
 | Curve | Thickness | Role | Points | `V_G` (V) | Decades measured | Mean | Lowest | Highest |
 |---|---|---|---|---|---|---|---|---|
-| 29 | 2.91 nm (printed) | **fit** | 46 | 0.70 to 2.95 | 3.59 | +0.04 | −0.18 (1.60 V) | +0.59 (0.70 V) |
-| 32 | 3.2 nm (label) | held out | 43 | 0.85 to 2.95 | 3.25 | +0.10 | −0.09 (1.65 V) | +0.55 (2.95 V) |
-| 35 | 3.5 nm (label) | held out | 31 | 1.45 to 2.95 | 2.33 | −0.13 | −0.36 (1.60 V) | +0.33 (2.95 V) |
-| 36 | 3.61 nm (printed) | **held out** | 26 | 1.70 to 2.95 | 1.98 | −0.12 | −0.39 (1.75 V) | +0.30 (2.95 V) |
+| 29 | 2.91 nm (printed) | **fit** | 47 | 0.55 to 2.95 | 4.24 | −0.02 | −0.26 (1.60 V) | +0.95 (0.55 V) |
+| 32 | 3.2 nm (label) | held out | 43 | 0.85 to 2.95 | 3.25 | +0.02 | −0.18 (1.55 V) | +0.48 (2.95 V) |
+| 35 | 3.5 nm (label) | held out | 31 | 1.45 to 2.95 | 2.33 | −0.21 | −0.46 (1.60 V) | +0.25 (2.95 V) |
+| 36 | 3.61 nm (printed) | **held out** | 26 | 1.70 to 2.95 | 1.98 | −0.21 | −0.49 (1.75 V) | +0.22 (2.95 V) |
 
-The held-out 36.1 angstrom device, whose thickness the paper prints, is
-within a factor 2.5 (0.39 decade); all four are within a factor 4
-(0.6 decade). The thicknesses of the two middle devices are known only as
-the two-digit labels on the curves: half a unit of the last digit
-(0.5 angstrom) moves the model by 0.23 decade, so their residuals test the
-model no more closely than that.
+**The fit misses at 0.55 V.** The model predicts 8.95 times the measured
+current there. The other 46 fit points are within 0.51 decade and all 100
+held-out points are within 0.49 decade, so only those 146 comparisons
+meet the factor-of-four bound. The two middle devices have only two-digit
+thickness labels. Half a unit of the last digit (0.5 angstrom) moves the
+model by 0.23 decade, so their residuals test the model no more closely
+than that.
 
 **Limits of this result.**
 
-- *Span.* The acceptance line asks for four decades. No single curve has
-  them: the figure's floor (1 to 2 × 10⁻⁸ A/cm²) and its 3 V axis leave 2.0
-  to 3.6 decades per device. The four devices together span 4.6 decades
+- *Span.* Only the fit curve spans four decades. Its 4.24 decades include
+  the 0.55 V point across the gap at 0.60 and 0.65 V. The contiguous
+  points from 0.70 V span 3.59 decades. The three held-out curves span
+  1.98 to 3.25 decades each, so #360 still needs a second thickness with
+  four decades of data. All four curves together span 4.6 decades
   (3.0 × 10⁻⁸ to 1.2 × 10⁻³ A/cm²).
 - *Regime.* All points are at `V_G` below the 3.15 eV barrier, so this is
   direct tunnelling throughout; the crossover to Fowler–Nordheim is not
   reached by these data.
-- *Shape.* The residual is not flat: on every curve it is lowest near 1.6
-  to 1.75 V and highest at an end of the range. A one-band parabolic
-  barrier with a fixed mass bends differently from the measurement; a
-  single mass cannot remove that.
+- *Shape.* On every curve the residual is lowest between 1.55 and 1.75 V
+  and highest at an end of the range. A one-band parabolic barrier with
+  a fixed mass bends differently from the measurement.
 - *Temperature and area.* One assumed temperature and no stated area: this
   is `J(V)`, not `J(V, T)`.
 - *Silicon electrode.* The same film with the semiconductor electrode of
@@ -152,15 +163,15 @@ model no more closely than that.
   equal to the silicon electron affinity; all **assumed**) gives **exactly
   zero** electron current below about 1.1 V, where the measurement reads
   3 × 10⁻⁷ A/cm² at 0.7 V: the profile is driven by `V − ψ_s`, which is
-  negative there (the stated limit of #520). Above 1.2 V that path is 0 to
-  1.1 decade below the measurement (36 points, mean −0.73). It is therefore
-  not the path used for the comparison above.
+  negative there (the stated limit of #520). From 1.2 V that path is 0.03
+  to 1.20 decades below the measurement (36 points, mean −0.79). The
+  comparison above therefore uses the metal electrode.
 
 ## 4. HfO2 on SiO2 (Xu et al. 2002)
 
 **Model.** Gate at `z = 0`; 4 nm HfO2 (permittivity 25, which with 1 nm of
 SiO2 gives an equivalent oxide thickness of 1.62 nm against the paper's
-1.61 nm) on 1 nm SiO2 (3.15 eV, 0.455 m0 from section 3); direct tunnelling
+1.61 nm) on 1 nm SiO2 (3.15 eV, 0.460 m0 from section 3); direct tunnelling
 only, at 298.15 and 398.15 K. Barriers are referred to the silicon
 conduction band. The TiN Fermi level is placed 0.65 eV below it (work
 function 4.70 eV, **assumed**). The silicon Fermi level is at the
@@ -171,35 +182,34 @@ in (a) and −0.47 V in (b) and the stack carries the field of `V_G − V_fb`.
 The comparison stops at |`V_G`| = 2.0 V, half the breakdown voltage the
 paper reports at 125 °C (about 4.1 V).
 
-**No fitted parameter.** HfO2 offset 1.13 eV and mass 0.1 m0 from Zhu et
-al. 2002, which are values for a different deposition (jet vapor) and a
-different gate metal:
+**No fit to Xu et al.** The HfO2 offset of 1.13 eV and mass of 0.1 m0
+come from Zhu et al. 2002, who used a different deposition (jet vapor) and
+a different gate metal.
 
 | Series | Points | `V_G` (V) | Decades measured | Mean | Lowest | Highest |
 |---|---|---|---|---|---|---|
-| (a) substrate injection, 25 °C | 23 | 0.75 to 1.95 | 4.60 | +4.94 | +4.55 (1.70 V) | +5.39 (0.90 V) |
-| (a) substrate injection, 125 °C | 27 | 0.65 to 2.00 | 5.85 | +4.23 | +3.49 (1.70 V) | +5.24 (0.70 V) |
-| (b) gate injection, 25 °C | 24 | −0.85 to −2.00 | 2.17 | +2.95 | +2.52 (−2.00 V) | +3.57 (−0.85 V) |
-| (b) gate injection, 125 °C | 26 | −0.75 to −2.00 | 2.29 | +2.80 | +2.39 (−2.00 V) | +3.47 (−0.75 V) |
+| (a) substrate injection, 25 °C | 23 | 0.75 to 1.95 | 4.60 | +4.91 | +4.52 (1.70 V) | +5.36 (0.90 V) |
+| (a) substrate injection, 125 °C | 27 | 0.65 to 2.00 | 5.85 | +4.21 | +3.46 (1.70 V) | +5.21 (0.70 V) |
+| (b) gate injection, 25 °C | 24 | −0.85 to −2.00 | 2.17 | +2.92 | +2.50 (−2.00 V) | +3.54 (−0.85 V) |
+| (b) gate injection, 125 °C | 26 | −0.75 to −2.00 | 2.29 | +2.77 | +2.36 (−2.00 V) | +3.44 (−0.75 V) |
 
-The channel is **2.4 to 5.4 decades above the measurement**. This is the
-result of the comparison, and it is a miss.
+The channel is **2.36 to 5.36 decades above the measurement**.
 
-**One fitted parameter**, the HfO2 tunnelling mass, by least squares on
-series (b) at 25 °C: **0.190 m0**, rms 0.263 decade.
+**One fit to Xu et al.** Least squares on series (b) at 25 °C gives an
+HfO2 tunnelling mass of **0.190 m0** and an rms residual of 0.257 decade.
 
 | Series | Role | Mean | Lowest | Highest |
 |---|---|---|---|---|
-| (b) gate injection, 25 °C | **fit** | +0.06 | −0.27 (−2.00 V) | +0.59 (−0.85 V) |
-| (b) gate injection, 125 °C | held out | −0.09 | −0.39 (−2.00 V) | +0.48 (−0.75 V) |
-| (a) substrate injection, 25 °C | held out | +3.28 | +2.97 (0.75 V) | +4.16 (1.95 V) |
-| (a) substrate injection, 125 °C | held out | +2.62 | +2.13 (1.45 V) | +3.46 (2.00 V) |
+| (b) gate injection, 25 °C | **fit** | +0.03 | −0.30 (−2.00 V) | +0.55 (−0.85 V) |
+| (b) gate injection, 125 °C | held out | −0.12 | −0.42 (−2.00 V) | +0.45 (−0.75 V) |
+| (a) substrate injection, 25 °C | held out | +3.25 | +2.94 (0.75 V) | +4.13 (1.95 V) |
+| (a) substrate injection, 125 °C | held out | +2.59 | +2.11 (1.45 V) | +3.44 (2.00 V) |
 
 Gate injection is then within a factor 4 at both temperatures.
-**Substrate injection stays 2.1 to 4.2 decades too high**: one mass does
+**Substrate injection stays 2.11 to 4.13 decades too high.** One mass does
 not carry from one polarity to the other, so the model does not reproduce
-the polarity asymmetry of this stack. The fitted mass is not entered
-anywhere as a material value.
+the polarity asymmetry of this stack. The fitted mass is used only for
+this comparison.
 
 **Temperature.** Current at 125 °C over current at 25 °C:
 
@@ -352,8 +362,8 @@ span nor the absolute values may be quoted as a prediction.
    second paper (5.8 nm, 1.15 C/cm²) and compare the voltage dependence. The
    absolute magnitude also needs a defect density measured independently of
    the leakage, which no read source gives.
-2. A single SiO2 curve of four decades (section 3): Schuegraf and Hu 1994,
-   Fig. 11, is the candidate.
+2. A second SiO2 thickness spanning four decades (section 3). Schuegraf
+   and Hu 1994, Fig. 11, is a candidate.
 3. The high-k miss (section 4). It is recorded, not explained. The
    parameters a closer comparison needs are a barrier and a mass measured
    on the same film, and a treatment of the silicon electrode that carries

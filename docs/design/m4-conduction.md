@@ -169,15 +169,15 @@ trapezoidal barrier is part of the verification plan, not assumed small.
 | `E_F`, `m_t` | electrode | `assumed` |
 | `U(z)` | potential profile | from M3 (section 5) |
 
-**Measured in #360** (`docs/validation/conduction-leakage.md`): with the
-3.15 eV barrier of Lo et al. 1997 ([read]) and one mass fitted on their
-29.1 angstrom device (0.455 m0, with the assumed electrode below), this
-channel is within a factor 4 of their measured gate current at 2.9 to
-3.6 nm between 0.7 and 2.95 V. The fitted mass is a parameter of this
-one-band parabolic form with that electrode, not a material constant: the
-paper uses 0.55 m0 with a Franz-type dispersion. On a 4 nm HfO2 / 1 nm SiO2
+**Measured in #360** (`docs/validation/conduction-leakage.md`). With the
+3.15 eV barrier of Lo et al. 1997 ([read]), the 29.1 angstrom device gives
+a fitted mass of 0.460 m0 over 4.24 decades. The model predicts 8.95 times
+the measured gate current at 0.55 V. The other 146 points across the four
+devices (2.9 to 3.6 nm) are within a factor of four. The fitted mass
+depends on the one-band parabolic form and the assumed metal electrode.
+The paper uses 0.55 m0 with a Franz-type dispersion. On a 4 nm HfO2 / 1 nm SiO2
 stack (Xu et al. 2002, [read]) with the HfO2 offset and mass of Zhu et al.
-2002 ([read]) the channel is 2.4 to 5.4 decades above the measurement, and
+2002 ([read]) the channel is 2.36 to 5.36 decades above the measurement, and
 one fitted mass does not carry from one polarity to the other. `φ_B` and
 `m_ox` therefore stay `assumed` per layer.
 

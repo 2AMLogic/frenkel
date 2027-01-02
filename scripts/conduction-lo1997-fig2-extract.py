@@ -30,16 +30,18 @@ Pipeline (native figure pixels, 300 dpi):
      nearest candidate within 8 px.
   5. Flags. `floor`: below 3e-8 A/cm^2, where every chain flattens onto a
      common level of 1e-8 to 2e-8 A/cm^2 (the bottom of the plot). `double`:
-     at 0.55 to 0.65 V the figure shows two dots per abscissa near the
-     29 angstrom curve; both are listed, the chain one as `double` and the
-     other as `double-second`, and neither is used in a comparison. `ok`:
-     everything else.
+     at 0.60 and 0.65 V two dots clear the same floor near the 29 angstrom
+     curve. Both are listed, the chain one as `double` and the other as
+     `double-second`, and neither is compared. At 0.55 V only the tracked
+     dot clears the floor, so it is `ok`, as are the remaining points.
 """
 import csv
 import sys
 
 import numpy as np
 from PIL import Image
+
+from conduction_lo1997_flags import flag_dots
 
 path, out_csv = sys.argv[1], sys.argv[2]
 ink = np.asarray(Image.open(path).convert("L")) < 128
@@ -49,7 +51,6 @@ if (W, H) != (979, 905):
 print(f"{W} x {H} px, {int(ink.sum())} ink pixels")
 
 ERODE_D2, GRID_TOL, MIN_CORE, TRACK_TOL = 12, 2.5, 2, 8.0
-FLOOR = 3e-8
 LABELS = ["29", "32", "35", "36"]
 
 
@@ -186,24 +187,12 @@ for chain in chains:
 rows_out = []
 for label, chain in zip(LABELS, chains):
     for k, cy, cx in chain:
-        j = 10.0 ** log10_j(cy)
-        flag = "ok" if j >= FLOOR else "floor"
-        rows_out.append([label, k, cx, cy, j, flag])
-# second dots beside the 29 angstrom chain: above the floor, unassigned, and
-# within 45 px below a chain point at the same abscissa
-first = {k: cy for k, cy, _ in chains[0]}
-doubles = set()
-for k, items in grid.items():
-    for cy, cx in items:
-        if (k, cy) in used or k not in first:
-            continue
-        j = 10.0 ** log10_j(cy)
-        if 0 < cy - first[k] < 45 and j >= 1.5e-8:
-            rows_out.append([LABELS[0], k, cx, cy, j, "double-second"])
-            doubles.add(k)
-for row in rows_out:
-    if row[0] == LABELS[0] and row[1] in doubles and row[5] != "double-second":
-        row[5] = "double"
+        tracked = (cx, cy, 10.0 ** log10_j(cy))
+        unassigned = (
+            (x, y, 10.0 ** log10_j(y)) for y, x in grid[k] if (k, y) not in used
+        )
+        for dot in flag_dots(label, tracked, unassigned):
+            rows_out.append([label, k, *dot])
 rows_out.sort(key=lambda r: (r[0], r[1], r[3]))
 
 with open(out_csv, "w", newline="") as f:

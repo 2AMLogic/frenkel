@@ -7,10 +7,8 @@
 //! measurements: thin SiO2 at four thicknesses (Lo et al. 1997, Fig. 2) and a
 //! deposited HfO2 film on SiO2 (Xu et al. 2002, Fig. 1). The points are in
 //! `docs/validation/conduction-leakage-*.csv`; only rows flagged `ok` are
-//! compared. Each bound below is the residual the report states, so a change
-//! of the model that moves a residual fails here and the report is updated
-//! with it. A bound that records a miss (the HfO2 stack) is a measured miss,
-//! not a target.
+//! compared. The tests check the residual extrema to the precision of
+//! the report, including the misses at 0.55 V on SiO2 and on the HfO2 stack.
 //!
 //! **Read-bias resistance** of the M4 stack for intact, stressed and
 //! broken-down films. Every barrier, mass, trap depth and spot parameter
@@ -229,7 +227,7 @@ const PHI_SIO2_EV: f64 = 3.15;
 /// of the rms log residual on the 29.1 angstrom curve, on a 0.005 m0 grid.
 /// A parameter of this reduced model, not a material constant: Lo et al.
 /// use 0.55 m0 with a Franz-type dispersion, which this channel does not have.
-const M_SIO2: f64 = 0.455;
+const M_SIO2: f64 = 0.460;
 /// The four devices of Fig. 2: curve label and oxide thickness in m. 29.1
 /// and 36.1 angstrom are printed in the text; 32 and 35 are the labels on
 /// the curves, so they carry half a unit of the last digit.
@@ -401,6 +399,14 @@ fn rms(r: &[f64]) -> f64 {
     (r.iter().map(|x| x * x).sum::<f64>() / r.len() as f64).sqrt()
 }
 
+/// Compare against a table rounded to hundredths of a decade.
+fn assert_extrema((lo, hi): (f64, f64), low: f64, high: f64) {
+    assert!(
+        (lo - low).abs() < 0.005 && (hi - high).abs() < 0.005,
+        "residuals {lo} to {hi}, reported {low} to {high}"
+    );
+}
+
 /// One row of a residual table of `docs/validation/conduction-leakage.md`:
 /// number of points, voltage range, decades of measured current, then the
 /// mean, lowest and highest `log10(J_model / J_measured)` with the voltages
@@ -467,7 +473,7 @@ fn sio2_mass_is_the_least_squares_value_on_the_fit_curve() {
     let at = |m: f64| rms(&sio2_residuals(label, t, m));
     let best = at(M_SIO2);
     eprintln!("SiO2 fit: rms log10 residual {best:.3} at {M_SIO2} m0");
-    assert!(best < 0.22, "rms log residual on the fit curve: {best}");
+    assert!((best - 0.256).abs() < 0.0005, "rms log residual: {best}");
     for step in [-3, -2, -1, 1, 2, 3] {
         let m = M_SIO2 + 0.005 * f64::from(step);
         assert!(at(m) > best, "m = {m} fits better than {M_SIO2}");
@@ -475,33 +481,51 @@ fn sio2_mass_is_the_least_squares_value_on_the_fit_curve() {
 }
 
 #[test]
-fn sio2_direct_tunnelling_is_within_a_factor_four_of_lo_1997() {
-    // (label, stated bound on |log10 residual|): the fit curve, two curves
-    // whose thickness is a two-digit label, and the held-out 36.1 angstrom.
-    let bounds = [0.60, 0.60, 0.40, 0.40];
+fn sio2_direct_tunnelling_misses_the_factor_of_four_only_at_055_v() {
+    let stated = [
+        (47, -0.26, 0.95),
+        (43, -0.18, 0.48),
+        (31, -0.46, 0.25),
+        (26, -0.49, 0.22),
+    ];
     let mut all = Vec::new();
-    for ((label, t), bound) in LO_DEVICES.into_iter().zip(bounds) {
+    for ((label, t), (count, low, high)) in LO_DEVICES.into_iter().zip(stated) {
         let points = lo_points(label);
         let r = sio2_residuals(label, t, M_SIO2);
-        let (lo, hi) = min_max(&r);
         eprintln!("{}", table_row(label, &points, &r));
-        assert!(lo > -bound && hi < bound, "{label}: {lo} to {hi}");
+        assert_eq!(points.len(), count, "{label}");
+        assert_extrema(min_max(&r), low, high);
+        if label == "29" {
+            // The second dot at 0.55 V is below the floor. Only the pairs at
+            // 0.60 and 0.65 V are ambiguous. Include 0.55 V in the fit and span.
+            assert_eq!(points[0], (0.55, 7.074e-8));
+            assert_eq!(points[1].0, 0.70);
+            assert!((decades(&points) - 4.24).abs() < 0.005);
+            assert!((decades(&points[1..]) - 3.59).abs() < 0.005);
+            let factor = 10.0_f64.powf(r[0]);
+            eprintln!("29 angstrom at 0.55 V: {factor:.2} times the measurement");
+            assert!((factor - 8.95).abs() < 0.005, "{factor}");
+            let (lo, hi) = min_max(&r[1..]);
+            assert!(lo > -0.27 && hi < 0.51, "{label}: {lo} to {hi}");
+        } else {
+            // Each held-out curve stays within 0.49 decade but spans less than four.
+            assert!(decades(&points) < 4.0);
+            let (lo, hi) = min_max(&r);
+            assert!(lo > -0.49 && hi < 0.49, "{label}: {lo} to {hi}");
+        }
         all.extend(points);
     }
-    // No single curve reaches four decades above the measurement floor; the
-    // four together do.
-    assert!(decades(&lo_points("29")) > 3.5 && decades(&lo_points("29")) < 4.0);
     assert!(decades(&all) > 4.5);
 }
 
 #[test]
 fn sio2_fitted_mass_moves_with_the_assumed_electrode_and_the_thickness() {
     // The fitted mass absorbs the assumed electrode. A shallow Fermi sea of
-    // 0.2 eV moves the best value from 0.455 to 0.430 m0; 0.1 eV with the
-    // 0.19 m0 transverse mass of silicon, to 0.360 m0.
+    // 0.2 eV moves the best value from 0.460 to 0.430 m0. With 0.1 eV and
+    // the 0.19 m0 transverse mass of silicon it moves to 0.365 m0.
     let (label, t) = LO_DEVICES[0];
     let points = lo_points(label);
-    for (electrode, best) in [((0.2, 1.0), 0.430), ((0.1, 0.19), 0.360)] {
+    for (electrode, best) in [((0.2, 1.0), 0.430), ((0.1, 0.19), 0.365)] {
         let at = |m: f64| rms(&residuals(&sio2_film_on(electrode, t, m), t / 3.0, &points));
         eprintln!("electrode {electrode:?}: rms {:.3} at {best} m0", at(best));
         assert!(at(best) < at(best - 0.005) && at(best) < at(best + 0.005));
@@ -550,9 +574,8 @@ fn semiconductor_electrode_path_is_zero_below_the_surface_potential() {
     assert_eq!(j_a_per_cm2(&s, t / 3.0, 1.0), 0.0);
     let above: Vec<(f64, f64)> = lo_points("29").into_iter().filter(|x| x.0 >= 1.2).collect();
     let r = residuals(&s, t / 3.0, &above);
-    let (lo, hi) = min_max(&r);
     eprintln!("{}", table_row("29, silicon electrode", &above, &r));
-    assert!(lo > -1.2 && hi < 0.1, "{lo} to {hi}");
+    assert_extrema(min_max(&r), -1.20, -0.03);
 }
 
 #[test]
@@ -560,20 +583,19 @@ fn hfo2_stack_with_read_parameters_overestimates_xu_2002() {
     // No parameter is fitted to these curves. (panel, temperature, stated
     // residual range in decades.)
     let stated = [
-        ("a", "25", 4.5, 5.4),
-        ("a", "125", 3.4, 5.3),
-        ("b", "25", 2.5, 3.6),
-        ("b", "125", 2.3, 3.5),
+        ("a", "25", 4.52, 5.36),
+        ("a", "125", 3.46, 5.21),
+        ("b", "25", 2.50, 3.54),
+        ("b", "125", 2.36, 3.44),
     ];
     for (panel, celsius, low, high) in stated {
         let points = xu_points(panel, celsius);
         let r = hfo2_residuals(panel, celsius, M_HFO2_ZHU);
-        let (lo, hi) = min_max(&r);
         eprintln!(
             "{}",
             table_row(&format!("({panel}) {celsius} C, 0.100 m0"), &points, &r)
         );
-        assert!(lo > low && hi < high, "({panel}) {celsius} C: {lo} to {hi}");
+        assert_extrema(min_max(&r), low, high);
     }
     // The substrate-injection curve at 25 C is the one that spans more than
     // four decades at low bias.
@@ -587,7 +609,7 @@ fn hfo2_mass_fitted_under_gate_injection_does_not_transfer_to_substrate_injectio
     let at = |m: f64| rms(&hfo2_residuals("b", "25", m));
     let best = at(M_FIT);
     eprintln!("HfO2 fit: rms log10 residual {best:.3} at {M_FIT} m0");
-    assert!(best < 0.30, "{best}");
+    assert!((best - 0.257).abs() < 0.0005, "{best}");
     for m in [0.18, 0.185, 0.195, 0.20] {
         assert!(at(m) > best, "m = {m} fits better than {M_FIT}");
     }
@@ -605,18 +627,17 @@ fn hfo2_mass_fitted_under_gate_injection_does_not_transfer_to_substrate_injectio
     };
     // Gate injection: within a factor 4 at both temperatures, and no lower
     // than 0.45 decade below the measurement.
-    for celsius in ["25", "125"] {
+    for (celsius, low, high) in [("25", -0.30, 0.55), ("125", -0.42, 0.45)] {
         let (lo, hi) = row("b", celsius);
+        assert_extrema((lo, hi), low, high);
         assert!(
             lo > -0.45 && hi < 4.0_f64.log10(),
             "(b) {celsius} C: {lo} to {hi}"
         );
     }
     // Held out: the other polarity stays two to four decades too high.
-    for (celsius, low, high) in [("25", 2.9, 4.2), ("125", 2.1, 3.5)] {
-        let (lo, hi) = row("a", celsius);
-        assert!(lo > low && hi < high, "(a) {celsius} C: {lo} to {hi}");
-    }
+    assert_extrema(row("a", "25"), 2.94, 4.13);
+    assert_extrema(row("a", "125"), 2.11, 3.44);
 }
 
 #[test]

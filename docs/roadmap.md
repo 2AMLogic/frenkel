@@ -78,12 +78,14 @@ PR merges or at the next roadmap edit.
   `time_calibrated`.
 - **Leakage and trends in magnitude (M4 #360, M5).** Read measured I–V
   curves for SiO2 (Lo et al. 1997) and one HfO2 stack (Xu et al. 2002) are
-  compared (#360): SiO2 within a factor 4, the HfO2 stack a miss of 2 to 5
-  decades. First: digitize the stress-induced-leakage curve of Takagi et al.
-  1999 (5.8 nm, 1.15 C/cm²) and compare its voltage dependence; then a
-  defect density measured independently of the leakage, a barrier and mass
-  measured on the same high-k film as the curve, and a gate-oxide
-  measurement at several compliance currents.
+  compared (#360). The SiO2 fit is 8.95 times the measurement at 0.55 V
+  and within a factor of four elsewhere. Only one thickness spans four
+  decades. The HfO2 stack is about 2 to 5 decades high. The next step is
+  to digitize the stress-induced-leakage curve of Takagi et al. 1999
+  (5.8 nm, 1.15 C/cm²) and compare its voltage dependence. Further work
+  needs an independent defect density, a barrier and mass measured on
+  the same high-k film as the curve, and a gate-oxide measurement at
+  several compliance currents.
 - **Trapped-charge feedback on the field (M3, M9).** The solver side is in
   place: the `geode-fem` pin of #816 reuses a factorization across solves
   (`ElectrostaticFactor`; upstream gap 3 of
@@ -164,7 +166,7 @@ PR merges or at the next roadmap edit.
 | M1 Percolation core | partly | At the largest sweep area, the two-layer slope intervals contain Suñé 2001 Eq. (9) under every rule, and Face passes all three Eq. (5) Weibit checks (#768, [`validation/percolation.md`](validation/percolation.md) § 11). Thicker lattices show Weibit departures. The magnitude at device area is open. A starting defect population is supported by the time-change and next-reaction paths (#398). |
 | M2 Kinetics and TDDB | partly | 1/E law has a sourced field coefficient for `Q_BD` only (Chen 1986, [read]) and no `t_BD` `G`: Chen, Holland and Hu 1985 ([read], #702) gives one slope, for a 7.9 nm oxide, with no prefactor, Fowler–Nordheim `B` or temperature term; `λ_ref` is assumed for every law (calibration is M11); the √E and impact-damage laws are in, reproduce their papers (#372, [read]) and are in the [comparison report](reports/m2-model-comparison.md#4-inter-conductor-comparison-laws-sources-and-anchor) (#769), where the impact-damage row rests on the figure-fit constants of a simulation illustration and the 0.5 MV/cm use point is an extrapolation for both |
 | M3 Field maps | partly | Edge clause holds (#210); trapped-charge feedback not built (out of scope, #285; its solver side, factorization reuse, is in the `geode-fem` pin since #816) |
-| M4 Conduction | partly | Read data confirm the high-field Fowler–Nordheim form (#683). Against measured low-bias curves (#360), direct tunnelling is within a factor 4 for 2.9 to 3.6 nm SiO₂ with one fitted mass, and 2 to 5 decades high for a 4 nm HfO₂ / 1 nm SiO₂ stack with read parameters; stress-induced leakage is not yet compared. The flat-band correction reproduces the direction of the stack polarity effect and underestimates its magnitude (#539). |
+| M4 Conduction | partly | Read data confirm the high-field Fowler–Nordheim form (#683). At low bias (#360), direct tunnelling predicts 8.95 times the measured current for 2.91 nm SiO₂ at 0.55 V. The other 146 SiO₂ points are within a factor of four with one fitted mass. The 4 nm HfO₂ / 1 nm SiO₂ stack is about 2 to 5 decades high with read HfO₂ parameters. Stress-induced leakage is not yet compared. The flat-band correction reproduces the direction of the stack polarity effect and underestimates its magnitude (#539). |
 | M5 Electro-thermal damage | partly | Trends hold in direction; the magnitude is compared for one device and one stress condition (Linder 2001, `1.7 nm` NFET at `3.4 V`, readout `1.2 V`) and misses at four limits. The ohmic median exceeds P90 by `26x` to `408x` with no spread; the opt-in coupled spot law (#857) raises it further. At `30 mA` the median satisfies the sole constraint, `> 1 mA` ([`validation/m5-linder2001.md`](validation/m5-linder2001.md), #851, #857); Linder 2000 and Lombardo 2005 ([read], #702) give no resistance against the current limit; no source for other thicknesses, polarities or pulse widths |
 | M6 Interfaces and release | partly | The versioned CLI, sweep manifests with resume and replay, Python bindings and validation report are available (#211, #364, #281, #370, #552). The operator's first release tag will build CLI binaries and wheels (#318). [User guide](usage.md) |
 | M7 DBM growth | partly | Fractal dimension **discriminated and the criterion fails**: `D_inf = 1.740 ± 0.008` at 1300 runs excludes 1.712 and supports 1.752 (#196, report section 3.3); both lie within the `1.75 ± 0.02` that Niemeyer, Pietronero and Wiesmann 1984 simulate at `η = 1` ([read], #702); the equal-size excess is unexplained; continued stress of a broken spot across stress segments is one state with no reset at the boundary ([`design/m7-continued-stress.md`](design/m7-continued-stress.md), #345) |
@@ -378,10 +380,12 @@ breakdown.
 `crates/frenkel/tests/conduction_silc.rs`), and soft, progressive and hard
 regimes are classified (`crates/frenkel/src/growth.rs`). Lenzlinger and Snow
 1969 confirm the high-field Fowler–Nordheim form in thick SiO₂ (#683).
-Low-bias leakage is compared with measured curves (#360): direct tunnelling
-is within a factor 4 of Lo et al. 1997 for 2.9 to 3.6 nm SiO₂ with one fitted
-mass, and 2 to 5 decades above Xu et al. 2002 for a 4 nm HfO₂ / 1 nm SiO₂
-stack, whose polarity and temperature dependence it does not reproduce.
+For low-bias leakage (#360), only the 2.91 nm SiO₂ curve of Lo et al. 1997
+spans four decades (4.24). Direct tunnelling with one fitted mass predicts
+8.95 times the measured current at 0.55 V and stays within a factor of four
+at the other 146 points across four thicknesses. It is about 2 to 5 decades
+above Xu et al. 2002 for a 4 nm HfO₂ / 1 nm SiO₂ stack, whose polarity and
+temperature dependence it does not reproduce.
 Stress-induced leakage at a stated stress is not yet compared (#360).
 Distinguishing Poole–Frenkel from trap-assisted current and choosing the
 contact-to-ohmic cut-off also need evidence (#360).
