@@ -736,9 +736,8 @@ here.
    (`max |ln(T_wkb/T_exact)|` = 1.64, 174 energies). A **double barrier**
    (3.0, 1.5, 3.0 eV) has a resonance in its well that WKB without
    reflection cannot see: the error reaches a factor 3.4e3 (8.1 in `ln`).
-   So the DT channel is a prefactor-level model on stacks without a well and
-   is not to be trusted at a resonance; a transfer-matrix DT channel would be
-   needed there.
+   The monotone control shows a prefactor-level error. At a resonance
+   the DT channel would need the transfer matrix to resolve the peak.
    **Stacks under 3 nm, measured in #553** (2026-11-14, same file, method,
    bias and `[4, 14]` exponent window): a **single 1.5 nm layer** (3.0 eV,
    0.5 m0) is within a factor 3.5 (`max |ln(T_wkb/T_exact)|` = 1.249, 263
@@ -760,18 +759,10 @@ here.
    decades-scale failure — but any single number for it is partly a property
    of the assumed lead rather than of the stack, so the convention has to be
    quoted with it.
-   Both #553 bounds are on `T`, not on `J`: with the **current default**
-   quadrature the DT integral runs only to `window_kt * k_B T` above the
-   cathode Fermi level (`window_kt = 40`, about 1.03 eV at 300 K), while
-   these two stacks' maxima of `U` sit 3.0 and 2.4 eV above it. That cut-off
-   is a property of the default quadrature and not of the model — #521 is
-   replacing it with an adaptive window that stops where a bound on the
-   whole omitted tail (the supply function with `T <= 1` above the window
-   top) falls below tolerance —
-   so the above-barrier inaccuracy sits outside the *integrated* window for
-   unlowered stacks like these only for as long as that default holds. It
-   becomes reachable regardless once image-force lowering collapses a thin
-   barrier toward the Fermi level.
+   Both #553 bounds measure transmission. The initial DT window ends at
+   40 kT above the cathode Fermi level (1.034 eV at 300 K), below those
+   maxima of 3.0 and 2.4 eV. Since #521 the default is adaptive and can
+   extend this window. An explicit quadrature keeps its specified cut-off.
    **The image-force-lowered profile, measured in #565** (2026-11-14, same
    file and method, `PotentialProfile::with_image_force` at 100 pieces): a
    **0.8 nm layer** (1.5 eV, 0.5 m0, `ε_opt` 2.5) at 0.5 V is lowered from a
@@ -787,11 +778,42 @@ here.
    because lowering thins the barrier the exponent integrates over. The
    figures are unchanged at 200 pieces and from `n_per` 4 to 32, so they are
    WKB-vs-exact statements rather than discretisation artefacts.
-   **Every range named in this question is now measured.** The DT channel is
-   prefactor-level on stacks without a well — three-layer, sub-3 nm,
-   above-barrier and image-force-lowered alike — and the #442 double-barrier
-   resonance remains the only decades-scale failure found, for which a
-   transfer-matrix DT channel would still be needed.
+
+   **Which shipped stacks have a well? (#936)** The 1/2/1 nm mirror test at
+   ±2 V warrants a DT warning. Inside the integration window, WKB and
+   transfer-matrix transmissions differ by orders of magnitude at both
+   signs, even with image-force lowering. Reproduce the survey with
+   `cargo test -p frenkel --test conduction_barrier wells -- --nocapture --test-threads=1`.
+   [Section 19](#19-well-intervals-and-transmission) gives the test, energy
+   ranges, sampling and limits. The columns give the well layer counted
+   from zero at the voltage electrode, with lowering off and on. Thicknesses
+   are in nm. The survey is in `crates/frenkel/tests/conduction_barrier/wells.rs`.
+   Library paths start at `crates/frenkel`. Test filenames refer to
+   `crates/frenkel/tests` or, for the CLI, `crates/frenkel-cli/tests`.
+
+   | Stack and input source | Applied V | Off | On |
+   |---|---|---|---|
+   | #442 and #553 monotone / #442 double barrier in `conduction_barrier.rs` | +1 | none / L1 | none / L1 |
+   | 2/2 gate in `examples/stack_mc_polarity.toml`, `docs/usage.md`, `crates/frenkel/examples/m8_polarity.rs`, `stack_conduction.rs`, `polarity_validation.rs`, CLI `stack_polarity.rs` | ±2, also ±1.5, ±3, ±4, ±5 | none | none |
+   | 1/2/1 mirror in `stack_conduction.rs` and 2/2/2 mirror in CLI `stack_polarity.rs` | ±2 | L1 | L1 |
+   | 6 nm linear film in `crates/frenkel/examples/m8_graded_film.rs` | +2 at 2, 3, 4, 6, 8, 12, 24 steps. Also +3, +4, +5, +6, +6.5 at 6 steps | none | none |
+   | HfO2/interlayer 2/1, CLI `structure_file.rs` conduction run | +2 | none | none |
+   | Asymmetric 3/2/1 and reverse in `polarity_validation.rs` | ±6, ±9 | none | none |
+   | Same with interface steps in `conduction_interface_steps.rs` | 0, ±0.5, ±1.5, +2, ±3, ±4, ±5 by case | none | none |
+   | Casperson Si3N4 or HfO2 around Al2O3, Al electrode shift d in `polarity_validation.rs`, `docs/validation/polarity-stack-data.md` | ±5.5, ±8.8 and each plus d | none | none |
+   | Same sources, split Al2O3 instead of electrode shifts | ±5.5, ±8.8 | L2 only for Si3N4, d = 1.6 eV | same |
+   | 8 nm steps and crest, then Fig. 2.4 steps and triangle in `conduction_graded.rs`, `docs/reports/m4-graded-barriers.md` | +2, +3, +4 then +0.5 to +5 by 0.5, +6, +8 | none | none |
+   | Grading checks in `conduction_graded.rs`, `conduction_dt_window.rs`, CLI `conduction_window.rs` | −1, 0, +0.5, +1, +1.5, +2.5, +3, +4 by case | none | none |
+   | Radial 2/2 and graded 4/2, CLI `examples.rs` and library `stack_radial.rs` | ±2, −1.5, 0 for 2/2 and +2 for 4/2 | none | unsupported |
+   | **Additional assumptions** for the following profiles | | | |
+   | 1/4 and 1/1 bilayers and interlayer sweeps in `src/stack_validation.rs`, `stack_interlayer.rs`, `stack_layer_laws.rs`, including SiO2/high-k (1–4)/1 | +5 | none | none |
+   | `examples/stack.toml`, `examples/stack_coaxial.toml` (1/2), `examples/stack_mc.toml` (2/3) and CLI `examples.rs` | +1.5 (also −1.5, 0 radial), +2 | none | none planar, unsupported radial |
+   | Five layers in `src/fields.rs` and `src/stack_validation.rs` | +2.3 | none | none planar, unsupported radial |
+   | HfO2/interlayer in `docs/usage.md` and CLI `structure_file.rs` (2/1), `structure.rs` (3/1) | +1 | none | none |
+   | 1.5/2/1.5 in `conduction_silc.rs`, intact profile with assumed DT supply | ±1 | L1 | L1 |
+   | Floating plate in `src/stack_validation.rs` | +1.2 | no series path | n/a |
+   | Parallel gap paths in `m8_interconductor.rs` and `stack_layer_laws.rs` | fields and gaps in §19 | n/a | n/a |
+
 6. Sign and direction conventions for negative bias (section 1): fixed at the
    stack-I–V level (#18).
    **Resolved in #18:** the terminal current is positive for `V > 0` and
@@ -1123,3 +1145,138 @@ closed-form Fowler–Nordheim coefficients are refused with an explicit error
 (`ConductionError::PlanarOnlyOption`, `StackError::PlanarOnlyOption`) instead
 of being evaluated at a mean field. A local-field Poole–Frenkel form
 integrated over a shell is not decided here.
+
+## 19. Well intervals and transmission
+
+### What counts as a well
+
+For the survey in §9 question 5, build the uncharged profile at the **signed**
+bias. At each face of an interior layer require a drop in electron potential
+energy `U` from its neighbour into the layer (more than 1e-12 eV to exclude
+roundoff). Use the preceding layer's `u_end` and following layer's `u_start`
+as the two outside values, each compared with the inside value at that same
+interface. A single lookup at the boundary loses one side
+(`src/conduction/profile.rs`). Let `R` be the lower outside value and `F`,
+`C` the minimum and maximum inside. For **F < E < R**, carriers can propagate
+in part of the layer while both neighbours are forbidden at the interfaces.
+For **C < E < R** the whole layer is allowed. A tilted layer can have the first
+interval alone. This test excludes single-interface turning regions, including
+sawteeth from discretising a monotone grade. A bilayer has no interior layer.
+
+Each expanded grading step is a layer. Group image-force segments by
+`Segment::layer` and take extrema over all their endpoints. Lowering uses
+one assumed optical relative permittivity **2.5** across the stack and 200
+cosine-spaced intervals plus interface nodes (`src/conduction/image_force.rs`).
+The original runs use bare profiles. The lowered runs test sensitivity.
+Coaxial shells support only the bare check, with extrema at the shell faces.
+
+### Transmission results
+
+The table uses eV relative to the cathode. Subtract `max(0, −V)` eV from
+energies on the profile scale. The free-electron leads have mass m0 and band
+bottoms 5 eV below their respective Fermi levels (−V and 0 eV before shifting).
+The DT window starts at −5 eV. Its top comes from
+`DirectTunnelling::current_density_with_window`. The adaptive runs used 40 kT
+(1.0341 eV at 300 K, 1.4241 eV at 413.15 K for the two ±2 V mirrors).
+Casperson's polarity comparison fixes 120 kT (3.1022 eV at 300 K).
+Every well interval overlaps its DT window. The split cases lie wholly
+inside it. In the other cases the DT cut-off falls within the well interval.
+
+Scan the open well interval and the entire DT window **independently**, each
+at 4096 uniformly spaced bin midpoints. Each result gives the eligible count
+and sampled maximum of `|ln(T_wkb/T_exact)|`. Require propagation in both leads
+and WKB exponent in **[4, 14]** (`DEEP`, #442). For the same profile use
+BenDaniel–Duke transfer matrices with 400 constant midpoint slices per bare
+segment or 8 per lowered segment. Doubling those counts changes every sampled
+maximum by less than 0.001. Narrow resonances can fall between samples.
+“Empty” means zero eligible energies. In each such interval even the exponent
+at its upper edge is above 14, and the exponent only increases towards lower E.
+
+| Stack, bias | Lowering | Well (F, R) | C | Well scan | DT scan |
+|---|---|---|---:|---:|---:|
+| #442 double, +1 V | off | (0.786, 2.286) | 1.214 | 2063, 8.238 | empty |
+| | on | (0.625, 2.125) | 1.054 | 3003, 11.583 | 13, 1.719 |
+| 1/2/1, ±2 V | off | (0.337, 1.837) | 0.663 | 2426, 9.243 | 303, 9.192 |
+| | on | (0.184, 1.684) | 0.510 | 3274, 10.273 | 599, 9.917 |
+| 2/2/2, ±2 V | off | (0.411, 1.911) | 0.589 | 546, 2.800 | empty |
+| | on | (0.325, 1.825) | 0.503 | 844, 2.020 | empty |
+| SILC geometry, ±1 V | off | (0.942, 2.442) | 1.058 | 1162, 2.463 | empty |
+| | on | (0.833, 2.333) | 0.948 | 1671, 12.090 | empty |
+| Si3N4, split, −8.8 V | off | (−3.706, −3.306) | −2.400 | empty | 571, 1.697 |
+| | on | (−3.749, −3.349) | −2.400 | empty | 500, 1.246 |
+| Si3N4, split, −5.5 V | off | (−1.566, −1.166) | −0.750 | empty | 301, 2.276 |
+| | on | (−1.609, −1.209) | −0.750 | empty | 249, 2.087 |
+| Si3N4, split, +5.5 V | off | (−0.750, 0.466) | 0.066 | empty | 425, 1.809 |
+| | on | (−0.788, 0.423) | 0.023 | empty | 379, 1.588 |
+| Si3N4, split, +8.8 V | off | (−2.400, −0.800) | −1.094 | empty | 582, 1.300 |
+| | on | (−2.438, −0.838) | −1.094 | empty | 527, 1.288 |
+
+Each ± row gives the result **per sign**. The 1/2/1 maxima on the well grid
+occur at 1.160 and 0.527 eV, both inside the DT window with the whole
+middle layer allowed. This is the case to prioritise for a transfer-matrix
+channel. Both peaks are high above the cathode Fermi level, where the supply
+is small. The #442 maxima on the well grid and the large
+lowered SILC discrepancy lie above their DT cut-offs. The different grids
+also explain why the bare #442 maximum differs slightly from §9's original
+701-point scan. For split Al2O3 all eligible DT samples lie outside the well.
+The empty intersections leave transmission at larger exponents untested.
+These comparisons say nothing quantitative about integrated current.
+
+### Inputs and limits
+
+- The 2/2 gate layers have (relative permittivity, offset in eV, mass in m0)
+  (3.9, 3, 0.5) and (20, 1.5, 0.3). The CLI also reverses them at ±2 V,
+  splits the first into four identical steps or shifts the far electrode
+  by +0.5 eV at +2 V. The radial gate tests use a 20 nm inner radius.
+  `stack_radial.rs` adds electrode shifts (+0.3, −0.2) eV at −1.5 V
+  (also planar) and 0 V. The mirror tests flank the second layer with the
+  first material. The SILC check uses 0.2 m0 in the middle and adds the
+  assumed DT leads to the trap test's profile. The M8 film grades all
+  three parameters linearly between the gate values. Its prescribed
+  energy and rate studies supply no band diagram.
+- For Casperson use Table 2.1 as recorded in
+  [the polarity validation](../validation/polarity-stack-data.md).
+  From Al to Si the barriers are 2.4/2.8/2.4 eV (4 nm each, permittivities
+  7.6/9/7.6) or 1.5/2.8/1.5 eV (6 nm each, 40/9/40), mass 0.3 m0.
+  For d = 0.4, 0.8, 1.6 eV apply electrode shifts (d, 0) and solve both
+  at the quoted voltages and at those voltages plus d in volts, so the
+  latter have the quoted **acting** biases. Alternatively set both shifts
+  to zero and split the alumina equally at 2.8 + d/2 then 2.8 − d/2 eV.
+  Only d = 1.6 puts the second half below both neighbours in the nitride
+  stack. At d = 0.8 it ties the final nitride. The remaining asymmetric
+  and graded fixtures follow the tests in §9, including both face offsets
+  and all five masses of the Fig. 2.4 sweep. Varying lead depth there
+  leaves U unchanged.
+- **Field-only profiles with added assumptions.** For unnamed materials
+  use 3 eV and 0.5 m0 throughout. The 5 V tests use permittivities 8/4,
+  8/8 or (32, 24, 16, 12, 9)/8, the CLI field examples 3.9/22 (inner
+  radius 10 nm for shells), and the CLI Monte Carlo 5/3.9. For SiO2/high-k
+  (3.9/21) assume HfO2 for high-k. The JSON files list bottom first,
+  so solve HfO2/interlayer (25/3.9) from the top. For both use SiO2 and
+  HfO2 offsets to Si of 3.2 and 1.4 eV (RW15 Table 1 in `src/materials.rs`)
+  as illustrative barriers with masses 0.5 and 0.3 m0. The explicit 2 V
+  structure run instead supplies 1.5/3 eV and 0.3/0.5 m0. These are
+  individual choices within distinct fixtures. The catalog spans 1.3–2.0
+  eV for HfO2 and 1.6–2.8 eV for Al2O3. No unique lineup follows from
+  permittivity. In particular, the five-layer field check at +2.3 V
+  (also run as shells around a 10 nm electrode) lacks material assignments.
+  Its result only covers the assumed uniform barrier. The +1.2 V divider
+  has an intervening floating conductor, so there is no continuous
+  dielectric DT profile.
+- **Lateral gaps (#374).** In `tests/common/interconductor.rs` the bulk
+  and cap-interface rows each span the same gap in parallel. The
+  `stack_layer_laws.rs` SiCOH weakening sweep puts **each** path at
+  5 MV/cm across 1 or 4 nm (0.5 or 2 V) at 150 °C. The FSG/SiN case
+  puts both paths at 3.13, 2.5, 1.88, 1.25, 0.63 MV/cm across 4 nm at
+  250 °C. The FSG bulk uses 3.7 and the interface law uses a fitted 4.9.
+  `m8_interconductor.rs` has a uniform SiCOH gap at 5 MV/cm across
+  1, 2, 3, 4 or 100 nm at 150 °C, the 4 nm temperature comparison
+  at 125, 150 and 175 °C, and projection to 0.5 MV/cm across 4 nm.
+  The Chen comparison uses 4, 4.5, 5, 5.25, 5.5 MV/cm across 100 nm
+  (40–55 V) at 150 °C, comparing the endpoints. Suzumura uses a
+  200 nm FSG/SiN gap for the 0.63–3.13 MV/cm sweep at 250 °C and a
+  140 nm SiOC/SiC(N,O) gap at about 2.9, 3.6, 4.3, 5 MV/cm and 125 °C
+  (`src/kinetics/sqrt_e.rs`, `docs/reports/m8-interconductor.md`).
+  None puts bulk, interface and cap in series. The catalog gives no
+  conduction offset for SiCOH, SiC(N,O) or the interface. A Schottky
+  or activation energy cannot supply that missing input.

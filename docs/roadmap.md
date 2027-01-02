@@ -94,11 +94,18 @@ PR merges or at the next roadmap edit.
   ([`design/m9-trapped-charge.md`](design/m9-trapped-charge.md), section 3),
   and a source for the trapped sheet density. Out of scope under #285 until
   then.
-- **A transfer-matrix direct-tunnelling channel.** First: do the stacks that
-  matter have a well? WKB is wrong by a factor 3.4e3 at a double-barrier
-  resonance, and `design/m4-conduction.md` §9 question 5 records the rest of
-  the range too — prefactor-level below 3 nm and above the barrier — so a well
-  is the case that needs the channel.
+- **A transfer-matrix direct-tunnelling channel (#936).** Warn about WKB
+  transmission for the 1/2/1 nm mirror stack at ±2 V and prioritise it for
+  this channel. The largest sampled absolute log transmission errors in
+  its well occur inside the DT window, reaching 9.243 bare and 10.273
+  with assumed image-force lowering. The 2/2/2 nm mirror at ±2 V, the SILC
+  geometry at ±1 V and the split Al2O3 in Si3N4 at ±5.5 and ±8.8 V
+  (1.6 eV split) also have wells. For those,
+  no well energy in the DT window meets the tested exponent range [4, 14].
+  The surveyed gate bilayers and graded films have no such interior well.
+  [M4 §19](design/m4-conduction.md#19-well-intervals-and-transmission)
+  gives the inputs and sampling limits. The error in integrated current
+  remains open.
 - **Dielectric between neighbouring conductors (#359, #374).** The presets,
   the cap-interface check and the low-field spread are in (#374,
   [`reports/m8-interconductor.md`](reports/m8-interconductor.md)), and so

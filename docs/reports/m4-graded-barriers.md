@@ -33,7 +33,8 @@ barrier. The text (p. 31-32) says the three- and five-layer curves approximate
 the graded one, the five-layer one more closely, and that at 4 V the square
 barrier carries a current density "approximately 10^11 times lower". It gives
 no tunnelling mass, permittivity, electrode model or face offset of the
-triangle, so those are assumed here (`casperson_stacks` in the test file): mass
+triangle. The assumptions in `casperson_stacks` in
+`crates/frenkel/tests/common/graded.rs` are a mass of
 0.3 m0, `eps_r` 10, graded faces at 0 eV and at 1 eV (the outer value of the
 five-layer stack). The stacks above (Setup) are the earlier assumed ones and
 are not these.

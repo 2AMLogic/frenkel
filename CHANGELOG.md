@@ -17,6 +17,9 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- The [M4 well survey](docs/design/m4-conduction.md#19-well-intervals-and-transmission)
+  (#936) measures WKB transmission errors and flags the 1/2/1 nm mirror
+  stack at ±2 V for direct-tunnelling users.
 - The direct-tunnelling channel is compared with measured low-bias leakage
   (#360, M4; [`docs/validation/conduction-leakage.md`](docs/validation/conduction-leakage.md)).
   For Lo et al. 1997, the 2.91 nm SiO2 curve spans 4.24 decades. With one
