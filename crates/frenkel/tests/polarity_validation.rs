@@ -14,6 +14,8 @@
 //! and was not compared. Nothing was calibrated to a published number.
 
 mod common;
+#[path = "common/polarity.rs"]
+mod polarity;
 
 use common::{lattice, p, rel};
 use frenkel::conduction::stack::{Drive, SeriesCircuit, StackIv, StackState};
@@ -21,27 +23,14 @@ use frenkel::conduction::{
     Conduction, ConductionLayer, DirectTunnelling, DtQuadrature, ElectrodeOffsets,
 };
 use frenkel::constants::{ELECTRON_MASS, ELEMENTARY_CHARGE};
-use frenkel::fields::Layer;
 use frenkel::kinetics::injection_energy::InjectionEnergy;
 use frenkel::kinetics::{Drive as KDrive, GenerationRate};
 use frenkel::parameter::Source;
+use polarity::{casperson_stack, layer, split_al2o3, three_layer, CASPERSON_WINDOW_KT};
 
 const Q: f64 = ELEMENTARY_CHARGE.value();
 const M0: f64 = ELECTRON_MASS.value();
 const T: f64 = 300.0;
-
-/// A layer of `nm` nm with relative permittivity `eps`, barrier `phi` eV and
-/// mass `m` m0.
-fn layer(nm: f64, eps: f64, phi: f64, m: f64) -> ConductionLayer {
-    ConductionLayer::from_ev(
-        Layer::new(nm * 1e-9, eps),
-        phi,
-        Source::Assumed,
-        m,
-        Source::Assumed,
-    )
-    .unwrap()
-}
 
 /// The stack of `layers` with one [`DirectTunnelling`] mechanism whose energy
 /// window is `window_kt` (in units of `k_B T` above the cathode Fermi level).
@@ -103,15 +92,6 @@ fn fn_slope(iv: &StackIv, v1: f64, v2: f64) -> f64 {
 /// regime).
 fn polarity_ratio(iv: &StackIv) -> f64 {
     fn_slope(iv, 6.0, 9.0) / fn_slope(iv, -6.0, -9.0)
-}
-
-/// Three layers of different barrier, mass and permittivity.
-fn three_layer() -> Vec<ConductionLayer> {
-    vec![
-        layer(3.0, 7.0, 3.5, 0.5),
-        layer(2.0, 20.0, 1.0, 0.3),
-        layer(1.0, 3.9, 0.5, 0.3),
-    ]
 }
 
 #[test]
@@ -240,35 +220,12 @@ fn bilayer_defect_growth_under_one_polarity_is_positive_and_polarity_dependent()
 const SI3N4_STACK_RATIO: f64 = 8.9e9 / 1.7e9;
 const HFO2_STACK_RATIO: f64 = 8.1e9 / 1.5e9;
 
-/// Energy window of both Casperson comparisons below, in `k_B T` (#544).
-///
-/// Measured, not assumed. The default 40 is *not* converged for the HfO2
-/// stack: raising the window to 80 moves the applied-bias ratio at d = 1.6 eV
-/// by 15 % (0.769 to 0.884), because that fit drives its two branches at
-/// unequal acting bias and the low-`|V_eff|` branch reaches 3.9 V, where the
-/// 40 kT cut-off (1.03 eV at 300 K) truncates the supply below the 1.5 eV
-/// HfO2 face barrier. All 18 recorded values are identical to six significant
-/// figures at 80, 120, 240 and 480 kT, so this is converged with margin; 120
-/// is #521's converged value. The Si3N4 stack is already converged at 40.
-///
-/// `docs/validation/polarity-stack-data.md` records the comparison. Setting
-/// it here through `with_quadrature` also pins these numbers against a change
-/// to `DirectTunnelling::new`'s default window (#521, PR #522).
-const CASPERSON_WINDOW_KT: f64 = 120.0;
-
 /// Slope for injection from the electrode at `z = L` over the slope for
 /// injection from the `z = 0` electrode. The `z = 0` electrode is the Al
 /// gate; positive `V` puts it at the higher potential, so electrons come
 /// from the far (Si) end.
 fn si_over_al_slope(iv: &StackIv) -> f64 {
     fn_slope(iv, 5.5, 8.8) / fn_slope(iv, -5.5, -8.8)
-}
-
-fn casperson_stack(nm: f64, layers: [(f64, f64); 3]) -> Vec<ConductionLayer> {
-    layers
-        .iter()
-        .map(|&(eps, phi)| layer(nm, eps, phi, 0.3))
-        .collect()
 }
 
 /// **Negative result, pinned.** The pass rule of the issue is the same
@@ -364,17 +321,6 @@ fn fn_slope_eff(iv: &StackIv, v_fb: f64, v1: f64, v2: f64) -> f64 {
 /// Al-injection slope over Si-injection slope, fitted against `V_eff`.
 fn al_over_si_corrected(iv: &StackIv, v_fb: f64) -> f64 {
     fn_slope_eff(iv, v_fb, -5.5, -8.8) / fn_slope_eff(iv, v_fb, 5.5, 8.8)
-}
-
-/// The Casperson stacks with the Al2O3 layer split in two (see above).
-fn split_al2o3(nm: f64, outer: (f64, f64), d: f64) -> Vec<ConductionLayer> {
-    let (eps, phi) = outer;
-    vec![
-        layer(nm, eps, phi, 0.3),
-        layer(nm / 2.0, 9.0, 2.8 + d / 2.0, 0.3),
-        layer(nm / 2.0, 9.0, 2.8 - d / 2.0, 0.3),
-        layer(nm, eps, phi, 0.3),
-    ]
 }
 
 /// The 2x2 result, as measured (see the validation note), pinned: with the

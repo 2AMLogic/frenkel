@@ -6,14 +6,20 @@
 //! another simulator: the exact image-charge series (method of images
 //! \[re-derived\]) for the lowering, a dense scan for the barrier maximum, and
 //! a transfer matrix with BenDaniel–Duke matching \[textbook\] for the
-//! transmission. All thicknesses, barriers, masses, permittivities and
-//! biases are illustrative `assumed` numbers (`docs/data-provenance.md`).
+//! transmission. Inputs are illustrative (`assumed`) except where the
+//! well survey (#936) reuses sourced fixtures (`docs/data-provenance.md`).
 //!
 //! The 15 nm SiO2 barrier height is compared with Brewer et al., Appl. Phys.
 //! Lett. 85, 4133 (2004), Fig. 3, in `brewer_fig3_fall_with_bias_is_read_and_compared`
 //! (`docs/literature/image-force-barrier.md`).
 
 mod common;
+#[path = "common/graded.rs"]
+mod graded;
+#[path = "common/polarity.rs"]
+mod polarity;
+#[path = "conduction_barrier/wells.rs"]
+mod wells;
 
 use common::{layer, profile};
 use frenkel::conduction::{Conduction, DirectTunnelling, ImageForce, PotentialProfile};
@@ -244,6 +250,9 @@ fn transfer_t(slices: &[(f64, f64, f64)], u_left: f64, u_right: f64, e: f64) -> 
         let (cs, sn_k, k_sn) = if g > 0.0 {
             let k = g.sqrt();
             ((k * len).cos(), (k * len).sin() / k, k * (k * len).sin())
+        } else if g == 0.0 {
+            // At the threshold E = U, sin(k len) / k tends to len.
+            (1.0, len, 0.0)
         } else {
             let kp = (-g).sqrt();
             (
@@ -283,6 +292,10 @@ fn transfer_matrix_matches_the_rectangular_barrier_formula() {
     let want = 1.0
         / (1.0 + ((k * k + kp * kp).powi(2) / (4.0 * k * k * kp * kp)) * (kp * len).sinh().powi(2));
     assert!(rel_err_ref(t, want) < 1e-9, "{t} {want}");
+
+    // Threshold limit of the same formula as kp tends to zero.
+    let t = transfer_t(&[(len, e, m)], 0.0, 0.0, e);
+    assert!(rel_err_ref(t, 1.0 / (1.0 + (k * len / 2.0).powi(2))) < 1e-9);
 }
 
 /// Exponent window of a deep-tunnelling scan, as used by the #442 cases.
@@ -336,6 +349,22 @@ fn wkb_vs_transfer(
     lead_ev: f64,
     n_per: usize,
 ) -> (usize, f64) {
+    let steps = 700;
+    let grid = (0..=steps).map(|i| e_lo_ev + (e_hi_ev - e_lo_ev) * f64::from(i) / f64::from(steps));
+    let samples = transmission_errors(p, grid, win, lead_ev, n_per);
+    let worst = samples.iter().map(|&(_, err)| err).fold(0.0, f64::max);
+    (samples.len(), worst)
+}
+
+/// (Energy in eV, absolute log transmission error) for each eligible state.
+fn transmission_errors(
+    p: &PotentialProfile,
+    grid_ev: impl Iterator<Item = f64>,
+    win: (f64, f64),
+    lead_ev: f64,
+    n_per: usize,
+) -> Vec<(f64, f64)> {
+    assert!(!p.is_coaxial(), "segment interpolation is planar");
     // `with_image_force` leaves the applied bias unchanged, so the lead
     // convention below is the same for a lowered profile as for its parent.
     let v = p.applied_voltage();
@@ -351,19 +380,42 @@ fn wkb_vs_transfer(
     // Leads: free-electron bands whose bottoms lie `lead_ev` below the Fermi
     // levels (0 at z = L, -qV at z = 0).
     let (u_left, u_right) = (-(v + lead_ev) * Q, -lead_ev * Q);
-    let (mut worst, mut n): (f64, usize) = (0.0, 0);
-    let steps = 700;
-    for i in 0..=steps {
-        let e = (e_lo_ev + (e_hi_ev - e_lo_ev) * i as f64 / steps as f64) * Q;
+    let mut samples = Vec::new();
+    for ev in grid_ev {
+        let e = ev * Q;
+        // Both leads must propagate. In particular the cathode band
+        // bottom itself is not a scattering state.
+        if e <= u_left.max(u_right) {
+            continue;
+        }
         let wkb = mech.wkb_exponent(p, e);
+        assert!(wkb.is_finite(), "WKB at {ev} eV");
         if !(win.0..=win.1).contains(&wkb) {
             continue;
         }
         let exact = transfer_t(&slices, u_left, u_right, e);
-        n += 1;
-        worst = worst.max(((-wkb) - exact.ln()).abs());
+        assert!(exact.is_finite() && exact > 0.0, "T = {exact} at {ev} eV");
+        samples.push((ev, (-wkb - exact.ln()).abs()));
     }
-    (n, worst)
+    samples
+}
+
+fn monotone([a, b, c]: [f64; 3]) -> PotentialProfile {
+    profile(
+        &[layer(a, 3.0, 0.5), layer(b, 2.0, 0.4), layer(c, 1.0, 0.3)],
+        1.0,
+    )
+}
+
+fn double_barrier() -> PotentialProfile {
+    profile(
+        &[
+            layer(1.0e-9, 3.0, 0.5),
+            layer(1.5e-9, 1.5, 0.3),
+            layer(1.0e-9, 3.0, 0.5),
+        ],
+        1.0,
+    )
 }
 
 /// WKB against the transfer matrix on a three-layer stack. The numbers are
@@ -375,12 +427,7 @@ fn wkb_vs_transfer(
 ///   barriers. WKB without reflection cannot see the resonance.
 #[test]
 fn wkb_error_against_transfer_matrix_on_three_layers() {
-    let mono = [
-        layer(1e-9, 3.0, 0.5),
-        layer(1e-9, 2.0, 0.4),
-        layer(1e-9, 1.0, 0.3),
-    ];
-    let (n, worst) = wkb_vs_transfer(&profile(&mono, 1.0), -1.0, 3.0, DEEP, 5.0, 400);
+    let (n, worst) = wkb_vs_transfer(&monotone([1e-9; 3]), -1.0, 3.0, DEEP, 5.0, 400);
     eprintln!(
         "WKB vs transfer matrix, monotone three layers: {n} energies, \
          max |ln(T_wkb/T_exact)| = {worst:.3} (factor {:.2})",
@@ -389,12 +436,7 @@ fn wkb_error_against_transfer_matrix_on_three_layers() {
     assert!(n > 20);
     assert!(worst < 3.0, "{worst}");
 
-    let dbl = [
-        layer(1.0e-9, 3.0, 0.5),
-        layer(1.5e-9, 1.5, 0.3),
-        layer(1.0e-9, 3.0, 0.5),
-    ];
-    let (n, worst) = wkb_vs_transfer(&profile(&dbl, 1.0), -1.0, 2.5, DEEP, 5.0, 400);
+    let (n, worst) = wkb_vs_transfer(&double_barrier(), -1.0, 2.5, DEEP, 5.0, 400);
     eprintln!(
         "WKB vs transfer matrix, double barrier: {n} energies, \
          max |ln(T_wkb/T_exact)| = {worst:.3} (factor {:.2})",
@@ -442,13 +484,9 @@ fn wkb_error_against_transfer_matrix_under_three_nm() {
     assert!((worst - worst2).abs() < 0.05, "{worst} {worst2}");
 
     // Monotone multilayer, 2.0 nm total.
-    let multi = [
-        layer(0.8e-9, 3.0, 0.5),
-        layer(0.7e-9, 2.0, 0.4),
-        layer(0.5e-9, 1.0, 0.3),
-    ];
-    assert!(multi.iter().map(|l| l.layer().thickness).sum::<f64>() < 3e-9);
-    let (n, worst) = wkb_vs_transfer(&profile(&multi, 1.0), -1.0, 3.0, DEEP, 5.0, 400);
+    let multi = monotone([0.8e-9, 0.7e-9, 0.5e-9]);
+    assert!(multi.thickness() < 3e-9);
+    let (n, worst) = wkb_vs_transfer(&multi, -1.0, 3.0, DEEP, 5.0, 400);
     eprintln!(
         "WKB vs transfer matrix, monotone 0.8/0.7/0.5 nm stack: {n} energies, \
          max |ln(T_wkb/T_exact)| = {worst:.3} (factor {:.2})",

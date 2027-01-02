@@ -17,6 +17,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- The [M4 well survey](docs/design/m4-conduction.md#19-well-intervals-and-transmission)
+  (#936) measures WKB transmission errors and flags the 1/2/1 nm mirror
+  stack at ±2 V for direct-tunnelling users.
+
 - A `[capacitive]` section of `frenkel-cli run` and `frenkel.run` (#898,
   M5/M6, [`docs/design/m6-cli.md`](docs/design/m6-cli.md)): the coupled
   capacitive discharge through a growing spot, with series inductance, an
